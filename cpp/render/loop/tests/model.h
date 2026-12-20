@@ -156,6 +156,11 @@ struct WorldConfig {
   // submitted, ends Failed (no incident) instead of Invalidated. The loop must treat the two alike. The model applies
   // it to every dependency stop.
   bool dependencyStopFails = false;
+  // The hang guard: no submission's completion comes (a hung GPU), and with `watchdog` the layer's watchdog ends each
+  // withheld one as device-lost (an incident counted against it, then its delivery), an action that always comes, not
+  // an injection: without it the progress check must report the wait with no exit.
+  bool deliveryWithheld = false;
+  bool watchdog = false;
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
@@ -179,6 +184,7 @@ struct Action {
     Wake,      // the third form: the layer calls a room waiter it can now serve (index into ready)
     FreeDone,  // the third form: the reclaim thread completes the started frees
     Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
+    DeviceLost,  // the layer's watchdog (WorldConfig::watchdog): a submission withheld past its deadline ends lost
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -214,6 +220,13 @@ struct Witness {
                 deviceRefusals = 0, deviceStanding = 0, deviceWhileDraining = 0, deviceWhileFreeing = 0,
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
                 keptPlacements = 0, placementRetries = 0,
+                bindWakes = 0, deviceLosts = 0,
+                // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
+                stoppedButCommitted = 0,
+                cancelsLostToCommit = 0,  // the core's count of cancels that lost to their attempt's commit
+                // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
+                cancelGateStops = 0,
+                stopThenCancel = 0,  // a cancel that came after its attempt's job had stopped (too late: the stop decides)
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -255,6 +268,9 @@ class World {
   std::string check(const Core& core) const;
   // Progress and no leak, at a final state (nothing left but injections).
   std::string checkFinal(const Core& core) const;
+  // A live attempt whose commit was refused at its job's stop (refusedAtStop): its first cause stamped, dead, and its
+  // position abandoned; "" or what broke.
+  std::string refusedEnd(const Core& core, AttemptId att) const;
   bool final(const Core& core) const;
   // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
   void digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const;
@@ -444,6 +460,13 @@ class World {
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
   std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
+  // Cancels the core took while their attempt lived and had not committed. Not digested: while such an attempt lives
+  // the core's state shows the cancel (its death, or its pending cancel), and once its cause is stamped it never changes.
+  std::set<AttemptId> cancelTaken;
+  // Attempts alive when a refusal of their commit came, their job stopped by then (the answer's own count read
+  // included). Not digested, as cancelTaken: each is judged in the step that takes its refusal (refusedEnd), which
+  // stamps its end, and again at quiescence.
+  std::set<AttemptId> refusedAtStop;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;

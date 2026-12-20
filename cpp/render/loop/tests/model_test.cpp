@@ -448,8 +448,65 @@ TEST(NamedCase, CancelThenStale) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_GT(r.witness.staleRefusals, 0u);         // A's queued commit refused at the check
-  EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check came first, and won
+  EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check ran while the cancel's guard write was queued, and won
+  EXPECT_GT(r.witness.cancelsLostToCommit, 0u);    // ... and the record counts the cancel that lost (A keeps no cause)
   EXPECT_GT(r.witness.lateVerdicts, 0u);           // A's verdicts after B began, for accounting only
+}
+// A cancel that comes while its attempt's commit is in flight leaves the attempt to its commit's answer.
+TEST(Mutant, CancelKillsCommitting) {
+  expectRed(cancelThenStale(), Mutation::CancelKillsCommitting, "delivered");
+}
+
+// stop-lands-on-commit: the job is cancelled at any point, a commit in flight included: its check may run before the
+// stop's guard write reaches it (and win: the stop leaves that attempt and its position to the commit's answer), or
+// after (refused as stopped: the attempt and its position then end as the stop ends them).
+WorldConfig stopLandsOnCommit() {
+  WorldConfig w = world("stop-lands-on-commit", 2);
+  w.jobs.push_back(job(1, 2));
+  w.jobCancels = 1;
+  return w;
+}
+TEST(NamedCase, StopLandsOnCommit) {
+  const Result r = run(stopLandsOnCommit());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.stoppedButCommitted, 0u);  // a check ran while the stop's write was queued, and won
+  EXPECT_GT(r.witness.stopRefusals, 0u);         // a check ran after it, and was refused
+  EXPECT_TRUE(r.witness.ends.count("cancelled;"));
+  EXPECT_TRUE(r.witness.ends.count("none;"));
+}
+TEST(Mutant, StopKillsCommitting) {
+  expectRed(stopLandsOnCommit(), Mutation::StopKillsCommitting, "delivered");
+}
+TEST(Mutant, StopLeavesRefusedOpen) {
+  expectRed(stopLandsOnCommit(), Mutation::StopLeavesRefusedOpen, "stopped");
+}
+TEST(Mutant, StopRefusalUnstamped) {
+  expectRed(stopLandsOnCommit(), Mutation::StopRefusalUnstamped, "stopped");
+}
+TEST(Mutant, LostDeliveredOnStop) {
+  expectRed(stopLandsOnCommit(), Mutation::LostDeliveredOnStop, "delivered");
+}
+
+// cancel-then-gate: an attempt's cancel pending while its commit is in flight, a later submission's error counted
+// before the check: the check answers Gate, and that answer's count read fails the job closed. The cancel came first, so
+// the attempt is recorded Cancelled, not Stopped (the cancel check). And the other order: the incident stops the job
+// while the commit is in flight, then the cancel comes; the stop came first, so the attempt is recorded Stopped (the
+// stopped check, in the step that takes its refusal).
+WorldConfig cancelThenGate() {
+  WorldConfig w = world("cancel-then-gate", 2);
+  w.jobs.push_back(job(1, 2));
+  w.cancels = 1;
+  w.submissionFaults = 1;
+  return w;
+}
+TEST(NamedCase, CancelThenGate) {
+  const Result r = run(cancelThenGate());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.cancelGateStops, 0u);  // a pending cancel met a Gate answer whose read stopped its job
+  EXPECT_GT(r.witness.stopThenCancel, 0u);   // a cancel came after its job's stop, its commit in flight
+  EXPECT_GT(r.witness.failClosed, 0u);
 }
 
 // park-in-prepare and park-after-grant (core read, 2): A revoked while parked in each; B never gets what A can touch;
@@ -2210,6 +2267,20 @@ TEST(Credit, BindRefusedAlone) {
     expectComplete(ri);
     EXPECT_EQ(ri.witness.ends, std::set<std::string>{"impossible;"});
     EXPECT_EQ(ri.witness.recordTooLarge, 1u);
+    // Three plus two cannot fit: Never, not a Wait. Digest the counts so a second cold replay or
+    // a spurious bind wake on any path cannot hide behind a state reached with fewer.
+    WorldConfig d = bindRefusedAlone(false);
+    d.core.reclaimThread = reclaimThread;
+    d.digestTally = true;
+    d.name += std::string(reclaimThread ? "/reclaim-thread" : "") + "/counted";
+    const Result rd = run(d);
+    ASSERT_TRUE(rd.ok) << rd.violation;
+    expectComplete(rd);
+    EXPECT_EQ(rd.witness.ends, std::set<std::string>{"impossible;"});
+    EXPECT_EQ(rd.witness.colds, 1u);
+    EXPECT_EQ(rd.witness.bindRefusals, 2u);  // warm Never, cold Never
+    EXPECT_EQ(rd.witness.bindWakes, 0u);
+    EXPECT_EQ(rd.witness.recordTooLarge, 1u);
   }
 }
 
@@ -3224,6 +3295,29 @@ TEST(DeviceRoom, ReleasedTicket) {
 }
 TEST(DeviceRoom, KeepsProducts) {
   expectRed(evictProduct(), Mutation::KeepProducts, "progress: a job failed as impossible");
+}
+
+// The hang guard: a GPU that never completes. Without the layer's watchdog the run's wait has no exit, and the progress
+// check reports it (a hang is caught, never passed); with it, the watchdog's device-lost verdict is the exit: the
+// submission is delivered failed, and the job ends by name.
+WorldConfig hungGpu(bool watchdog) {
+  WorldConfig w = world(watchdog ? "hung-gpu/watchdog" : "hung-gpu", 4);
+  w.deliveryWithheld = true;
+  w.watchdog = watchdog;
+  w.jobs.push_back(job(1, 1, 1));
+  return w;
+}
+TEST(Hang, DeliveryNeverComes) {
+  if (coverageRun()) GTEST_SKIP() << "the hang's verdict is the release run's";
+  const Result hung = run(hungGpu(false));
+  EXPECT_FALSE(hung.ok) << "a GPU that never completes passed";
+  EXPECT_NE(hung.violation.find("a wait with no exit"), std::string::npos) << hung.violation.substr(0, 400);
+  const Result lost = run(hungGpu(true));
+  ASSERT_TRUE(lost.ok) << lost.violation;
+  expectComplete(lost);
+  EXPECT_GT(lost.witness.deviceLosts, 0u) << "no run took the watchdog's exit";
+  EXPECT_EQ(lost.witness.ends.count("none;"), 0u) << "a hung submission's job completed";
+  for (const std::string& e : lost.witness.ends) std::printf("[hang] watchdog end %s\n", e.c_str());
 }
 
 }  // namespace

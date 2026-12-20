@@ -293,6 +293,81 @@ static_assert(uint8_t(needplan::Obstacle::None) == uint8_t(RoomObstacle::None) &
                   uint8_t(needplan::Obstacle::Frame) == uint8_t(RoomObstacle::Frame),
               "needplan::Obstacle and gpu::RoomObstacle map one to one");
 
+// The frame's call and its room's sample live with the frame (the unnamed namespace below), declared here for the
+// ticket helper.
+namespace {
+class FrameImpl;
+class DeviceImpl;
+class FrameSample;
+
+// A call of a frame into the layer (gpu.h, "Stalls"; D1: its call ends the refusal it waits on, told or not; a
+// registered growth waits on), constructed in the entry's hold before anything the entry decides: for a frame of the
+// device that is not released, it ends that refusal, the one way to (DeviceImpl::beginCall is private to it). Every
+// public entry that takes a frame and can place for it constructs one: Frame::stream and Device::record (on each
+// attempt), both Frame::grow forms, Recording::holdReadback. A query (Frame::shortfall, reserved, used, held) is no
+// call, and Frame::release ends the frame instead (ended). It alone samples the frame's room for a ticket (sample).
+class FrameCall {
+public:
+    FrameCall(DeviceImpl& d, FrameImpl* f);  // under d's lock
+    // The refusal this call has just recorded, `serial` (TA::serial of its ticket), is answered as no wait
+    // (Recording::holdReadback, ReadsInHook): it ends as the call's start ended the one before.
+    void noWait(uint64_t serial);
+    // The frame's room as this call's hold found it: what a placement's ticket carries (TA::placement).
+    FrameSample sample() const;
+    FrameCall(const FrameCall&) = delete;
+    FrameCall& operator=(const FrameCall&) = delete;
+
+private:
+    DeviceImpl& d_;
+    FrameImpl* f_;
+};
+
+// A frame's usable-local-change generation as an entry's hold found it (FrameCall::sample), the only form a placement's
+// ticket takes it in (TA::placement, DeviceImpl::placementAnswer): a ticket answered in a later hold (a call's exit, a
+// pass refused after its open) carries the sample of the hold that decided, never one read where it is built, so a
+// slot coming back or a release in between calls it (the same-hold rule; gpu.h, RoomTicket).
+class FrameSample {
+public:
+    FrameSample() = default;
+    FrameImpl* frame() const { return f_; }
+    uint64_t seq() const { return seq_; }
+    uint64_t gen() const { return gen_; }
+
+private:
+    friend class FrameCall;
+    FrameSample(FrameImpl* f, uint64_t seq, uint64_t gen) : f_(f), seq_(seq), gen_(gen) {}
+    FrameImpl* f_ = nullptr;
+    uint64_t seq_ = 0, gen_ = 0;
+};
+
+// The one answer of a placement call (record, Frame::stream) or of a pass's memory refusal after its open: its Refusal
+// and, for a recording, its kind, diagnostic and shortfall (gpu.h, Recording::refused, refusal, refusalKind,
+// refusalShortfall). Only the Composer builds one, from the one fact it picks, so no path answers a call apart from it
+// and none mixes two facts into one answer. Not composed(): the call's own answer stands as its attempt built it.
+class Composer;
+class CallAnswer {
+public:
+    bool composed() const { return composed_; }
+    const Refusal& refused() const { return refused_; }
+    RefusalKind kind() const { return kind_; }
+    const std::string& why() const { return why_; }
+    uint64_t shortfall() const { return shortfall_; }
+    // The diagnostic, moved out (record's and a pass's report): a move, which cannot throw once a wait is recorded.
+    std::string takeWhy() { return std::move(why_); }
+
+private:
+    friend class Composer;
+    CallAnswer() = default;
+    CallAnswer(Refusal r, RefusalKind kind, std::string why)
+        : composed_(true), refused_(r), kind_(kind), why_(std::move(why)) {}
+    bool composed_ = false;
+    Refusal refused_;
+    RefusalKind kind_ = RefusalKind::None;
+    std::string why_;
+    uint64_t shortfall_ = 0;  // a physical refusal carries none (gpu.h, RefusalKind)
+};
+}  // namespace
+
 // The one place a ticket and a refusal are built and read (gpu.h, RoomTicket, Refusal): callers only pass them back.
 struct TicketAccess {
     // A ticket of `token` (needplan::Token), refused under `scope` on device `device`; `frame`: a frame's admission
@@ -327,6 +402,18 @@ struct TicketAccess {
     static uint64_t frame(const RoomTicket& t) { return t.frame_; }
     static uint64_t bytes(const RoomTicket& t) { return t.bytes_; }
     static uint64_t frameGen(const RoomTicket& t) { return t.frameGen_; }
+    // A device refusal no fresh make caused (a placed texture in an arena the frame holds, a pass's memory at its
+    // open): its request adds no charge, so a registration judges it on none (DeviceImpl::nowFor's `fits`).
+    static bool noMake(const RoomTicket& t) { return t.noMake_; }
+    static void markNoMake(Refusal& r) {
+        if (r.state_ == Refusal::State::Wait) r.ticket_.noMake_ = true;
+    }
+    // The serial of the refusal that recorded its frame's wait (DeviceImpl::placementAnswer), 0 for none: a wake of the
+    // ticket acts on that record alone.
+    static uint64_t serial(const RoomTicket& t) { return t.serial_; }
+    static void issue(Refusal& r, uint64_t serial) {
+        if (r.state_ == Refusal::State::Wait) r.ticket_.serial_ = serial;
+    }
     // Lineage (gpu.h): an admission's or a creation's gated entry, and what its retry presents.
     static Lineage lineage(uint64_t device, const void* root, uint64_t shape, uint64_t returnGen, uint64_t credits) {
         Lineage l;
@@ -342,9 +429,9 @@ struct TicketAccess {
     static void setLineage(Refusal& r, const Lineage& l) { r.lineage_ = l; }
     // A placement's ticket (not a Frame ticket, which samples the generation itself): its frame's identity and its
     // usable-local-change generation at the refusal, so a slot coming back to the frame calls it.
-    static void placement(Refusal& r, uint64_t frame, uint64_t gen) {
+    static void placement(Refusal& r, const FrameSample& s) {
         if (r.state_ != Refusal::State::Wait || r.ticket_.obstacle_ == uint8_t(needplan::Obstacle::Frame)) return;
-        r.ticket_.frame_ = frame, r.ticket_.frameGen_ = gen + 1;  // 0: none
+        r.ticket_.frame_ = s.seq(), r.ticket_.frameGen_ = s.gen() + 1;  // 0: none
     }
     static Refusal wait(const RoomTicket& t) {
         Refusal r;
@@ -375,12 +462,13 @@ using TA = TicketAccess;
 class DeviceImpl;
 class RecordingImpl;
 class FrameImpl;
+class WaitBook;
 class ProductImpl;
 class SurfaceImpl;
 class RangeImpl;
 class BudgetImpl;
 // A maker's entry (needplan::enter) and where it is charged: the budget whose chain it is charged along, and whether it
-// places or admits in that root's frame pool (the stall's scopes, DeviceImpl::outsideThing).
+// places or admits in that root's frame pool (the stall's scopes, needplan::StallBudget::poolMakers).
 struct MakerEntry : needplan::Entry {
     BudgetImpl* on = nullptr;
     bool pool = false;
@@ -952,6 +1040,8 @@ struct RoomSample {
     needplan::Token token;
     BudgetImpl* budget = nullptr;
     uint64_t bytes = 0, frameGen = 0;
+    bool noMake = false;  // TA::noMake: judged on no new charge
+    uint64_t serial = 0;  // TA::serial: the refusal this record is
 };
 
 struct Kept {
@@ -1190,23 +1280,58 @@ public:
     std::map<uint64_t, std::weak_ptr<RecordingImpl>> recs_;
     bool released_ = false, finished_ = false;
     bool inFlight = false;  // admitted and not finished (DeviceImpl::framesInFlight_)
-    bool waiting = false;  // a growth waits
-    uint64_t waitBytes = 0;
+    uint64_t waitBytes = 0;  // a registered growth's (wait().growthRegistered)
     uint32_t waitKey = 0;
     bool waitForGraph = false;      // the waiting growth is for a graph: served at its dry run's figure then
     std::vector<Place> waitPlaces;  // that graph's slots
     std::function<void(bool, const std::string&)> waitDone;
-    // Form S (gpu.h, "Room"): waiting by the one definition (DeviceImpl::setRoomWaiting keeps the device's count), from
-    // a refusal of one of its own requests on a room obstacle (the device, its chain's credit, the pool's bound, a
-    // growth, a frame-local deficit; not the gate, a maker in flight) until a runnable wake for room, its next call into
-    // the layer, or its end. Neither a call at a stall's edge nor the AHolderEnds answer ends it (`told_`: one of them
-    // came). `waitRec_`: what its refusal met and sampled; `waitNeed_`: the credit its chain refused.
-    bool roomWaiting_ = false;
-    bool deficitWaiting_ = false;  // on a frame-local deficit: its caller's grow answers it, as a growth waiter's does
-    uint64_t deficitNeed_ = 0;     // that deficit: the growth its placement needs
-    bool told_ = false;
-    RoomSample waitRec_;
-    uint64_t waitNeed_ = 0;
+    // What a placement request needs of the device (D8: the stall's Device and Pool obstacles are judged from it, not
+    // from the refusal's ticket alone): the fresh chunk it would make (`bytes`, 0 for none: a frame-local deficit, a
+    // readback's top-up, record-time memory) of `kind`, and the lineage key a device refusal of it records (`key`, 0
+    // for none). `reqChunk_`: the current request's, set by every placement refusal path before its answer;
+    // `deficitNeed_`: the growth a frame-local deficit of it needs. A refusal the frame waits on records both.
+    struct WaitChunk {
+        MemKind kind = MemKind::Scratch;
+        uint64_t bytes = 0, key = 0;
+    } reqChunk_;
+    uint64_t deficitNeed_ = 0;
+    // Form S (gpu.h, "Stalls"): the frame's wait record. Written only by the six frame wait transitions (WaitBook's:
+    // beginCall, refused, told, woke, growth, ended), which also keep the registered growths and the count of waiting
+    // frames; the stall reads it only through DeviceImpl::stallFact. A frame waits by the one definition while a growth
+    // of its own is registered (until served, refused or released), or from a refusal of one of its own requests on a
+    // room obstacle (the device, its chain's credit, the pool's bound, a growth, a frame-local deficit; not the gate, a
+    // maker in flight) until a runnable wake for room, its next call into the layer, or its end. Neither a call at a
+    // stall's edge nor the AHolderEnds answer ends it (`told`: one of them came).
+    struct Wait {
+        enum class Kind : uint8_t { None, Placement, Deficit } kind = Kind::None;  // the refusal it waits on
+        bool growthRegistered = false;  // a growth of its own registered (WaitBook::growths)
+        bool told = false;
+        bool ended = false;  // released: it waits no more, a registered growth's refusal still to come
+        RoomSample rec;      // what the refusal met and sampled: its ticket, the cohort included
+        uint64_t need = 0;   // the credit its chain refused, or the growth its frame-local deficit needs
+        WaitChunk chunk;     // the request's fresh chunk at the refusal
+        bool waits() const { return !ended && (kind != Kind::None || growthRegistered); }
+    };
+    // The record is private to WaitRecord, whose one friend is WaitBook (the six transitions); every other site, the
+    // frame's own members included, reads it through the const accessor wait(), so a write anywhere else does not
+    // compile, a whole replacement (a copy or a move into it) included. Every record carries the serial issued when its
+    // refusal was made (DeviceImpl::placementAnswer; its ticket carries the same), and a ticket's wake or an answer's
+    // withdrawal acts only on the record whose serial it holds: nothing is matched by generation and bytes alone (the
+    // frame's own call, and its end, end whatever it waits on).
+    class WaitRecord {
+    public:
+        WaitRecord() = default;
+        WaitRecord(const WaitRecord&) = delete;
+        WaitRecord(WaitRecord&&) = delete;
+        WaitRecord& operator=(const WaitRecord&) = delete;
+        WaitRecord& operator=(WaitRecord&&) = delete;
+        const Wait& get() const { return w_; }
+
+    private:
+        friend class WaitBook;
+        Wait w_;
+    } wait_;
+    const Wait& wait() const { return wait_.get(); }
     // Its lineage at the gate (gpu.h, "Room"; the model's kGateReads): `reqKey_`, this call's request (record: its
     // graph's placements; stream: key and bytes); for the lineage `linKey_` (that request and the fresh part it was
     // making), whether it made a gated entry the device refused (or met a record-time device refusal), and the marks
@@ -1415,6 +1540,25 @@ public:
     std::atomic<RecordingState> state_{RecordingState::Recording};
     std::string refusal_;
     RefusalKind refusalKind_ = RefusalKind::None;  // set where record refuses for memory: Placement or Physical
+    // The device's state and its frame's room in the hold that committed it (recordOnce), for a pass's memory refusal
+    // after its open, which the driver answers outside the lock: the refusal is judged against them (its finality and
+    // its ticket's samples), by the Composer alone (Composer::passOpen).
+    class OpenBase {
+    public:
+        OpenBase() = default;
+        OpenBase(uint64_t g, uint64_t c, uint64_t k, uint64_t n, const FrameSample& s)
+            : returnGen(g), credits(c), cohort(k), frees(n), frame(s) {}
+
+    private:
+        friend class Composer;
+        uint64_t returnGen = 0, credits = 0;  // DeviceImpl::AtCommit's
+        uint64_t cohort = 0;
+        uint64_t frees = 0;  // DeviceImpl::freesSettled_
+        FrameSample frame;
+    } openBase_;
+    // Its placements' request (DeviceImpl::requestKey, set where record sets its frame's): the lineage a device refusal
+    // of this recording's memory records, at record time or at a pass's open, whatever its frame recorded since.
+    uint64_t reqKey_ = 0;
     // A memory refusal's answer (Wait with the obstacle the placement met, or Never), under the lock; a refused
     // recording with none answers Never (refused()).
     Refusal refused_;
@@ -1516,6 +1660,97 @@ Incident layerIncident(LayerRule rule, const std::string& what);  // an interfac
 thread_local uint64_t tlRecording = 0;  // the recording whose list this thread is recording
 thread_local Serial tlSubmitting = 0;  // the submission this thread is handing to the backend (outside the lock)
 
+// The frame wait transitions (gpu.h, "Stalls"): the only code with write access to a frame's wait record
+// (FrameImpl::WaitRecord befriends this type alone), to the registered growths and to the count of waiting frames,
+// which it owns; every other site reads them through const views. Each transition that can change whether the frame
+// waits returns whether it did, so its device names a frame that starts waiting and marks the change (DeviceImpl's
+// transitions of the same names, the only callers). Under the device's lock.
+//  - beginCall: the frame's call into the layer ends the refusal it waits on (a registered growth waits on).
+//  - refused: a refusal it waits on, its record (ticket, need, the request's chunk); `deficit`: a frame-local one.
+//    `yield`: the second form's (none yet: always false).
+//  - told: a stall's report reached it (AHolderEnds, or a call at the stall's edge): it waits on until its call.
+//  - woke: the runnable wake of the wait it is in ends it (DeviceImpl::woke matches the ticket).
+//  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
+//  - ended: its end (release, or its last handle dropped): it waits no more.
+class WaitBook {
+public:
+    // One per device, never replaced whole: a copy or a move would write the growths and the count past the transitions.
+    WaitBook() = default;
+    WaitBook(const WaitBook&) = delete;
+    WaitBook(WaitBook&&) = delete;
+    WaitBook& operator=(const WaitBook&) = delete;
+    WaitBook& operator=(WaitBook&&) = delete;
+    bool beginCall(FrameImpl& f);
+    bool refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield,
+                 const FrameImpl::WaitChunk& chunk);
+    void told(FrameImpl& f);
+    bool woke(FrameImpl& f);
+    bool growth(FrameImpl& f, bool on);
+    bool ended(FrameImpl& f);
+    uint64_t count() const { return count_; }  // frames waiting by the one definition
+    const std::map<uint64_t, FrameImpl*>& growths() const { return growths_; }  // by admission order, oldest first
+
+private:
+    bool counted(const FrameImpl& f, bool was);
+    // The frames whose growth waits, by admission order (oldest first). The one list of frames the device keeps: no
+    // walk on the frame's path or in an admission depends on how many frames a caller still references (the threading
+    // model, "How much work a hold does"); with none waiting, a finish and an admission visit none.
+    std::map<uint64_t, FrameImpl*> growths_;
+    uint64_t count_ = 0;
+};
+
+inline bool WaitBook::counted(const FrameImpl& f, bool was) {
+    const bool now = f.wait().waits();
+    if (now == was) return false;
+    if (now) ++count_;
+    else --count_;
+    return true;
+}
+
+inline bool WaitBook::beginCall(FrameImpl& f) {
+    FrameImpl::Wait& w = f.wait_.w_;
+    const bool was = w.waits();
+    w.kind = FrameImpl::Wait::Kind::None, w.told = false;
+    return counted(f, was);
+}
+
+inline bool WaitBook::refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield,
+                              const FrameImpl::WaitChunk& chunk) {
+    (void)yield;  // the second form's: none yet
+    FrameImpl::Wait& w = f.wait_.w_;
+    const bool was = w.waits();
+    w.rec = rec, w.need = need, w.chunk = chunk, w.told = false;
+    w.kind = deficit ? FrameImpl::Wait::Kind::Deficit : FrameImpl::Wait::Kind::Placement;
+    return counted(f, was);
+}
+
+inline void WaitBook::told(FrameImpl& f) { f.wait_.w_.told = true; }
+
+inline bool WaitBook::woke(FrameImpl& f) {
+    FrameImpl::Wait& w = f.wait_.w_;
+    const bool was = w.waits();
+    w.kind = FrameImpl::Wait::Kind::None, w.told = false;
+    return counted(f, was);
+}
+
+inline bool WaitBook::growth(FrameImpl& f, bool on) {
+    FrameImpl::Wait& w = f.wait_.w_;
+    const bool was = w.waits();
+    if (on) growths_.emplace(f.seq_, &f);  // first, the one step that can throw: nothing else has changed yet
+    else growths_.erase(f.seq_);
+    // Its end ends only its own membership: a refusal recorded beside it waits on (its ticket woke with the frame's
+    // room, roomChanged; a told one counts until the frame's call, D1).
+    w.growthRegistered = on;
+    return counted(f, was);
+}
+
+inline bool WaitBook::ended(FrameImpl& f) {
+    FrameImpl::Wait& w = f.wait_.w_;
+    const bool was = w.waits();
+    w.ended = true, w.kind = FrameImpl::Wait::Kind::None, w.told = false;
+    return counted(f, was);
+}
+
 class DeviceImpl final : public Device, public Core {
 public:
     DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, DeviceFacts f, DeviceClass c);
@@ -1600,6 +1835,8 @@ public:
         uint64_t bytes = 0;
         uint64_t frame = 0;
         uint64_t frameGen = 0;  // a placement's: its frame's local generation at the refusal, plus one (0: none)
+        bool noMake = false;    // TA::noMake: judged on no new charge
+        uint64_t serial = 0;    // TA::serial: the frame's wait record its wake ends (0: none)
         std::function<void()> fn;
     };
     std::vector<Waiter> waiters_;
@@ -1615,52 +1852,76 @@ public:
     // The frames a ticket names, by admission number: entered by the refusal that names the frame, left as the frame
     // goes (~FrameImpl, by its ticketed_ flag), so Budget::whenRoom finds a frame's ticket's frame, or that it is gone.
     std::unordered_map<uint64_t, FrameImpl*> frames_;
-    // Form S (gpu.h, "Room"). Frames waiting by the one definition (the stall judgement's fast path: fewer than two, no
-    // stall), and the readback holds alive (a stall's other holders).
-    uint64_t roomWaitingCount_ = 0;
+    // Form S (gpu.h, "Room"): the readback holds alive (a stall's other holders). Frames waiting by the one definition
+    // (the stall judgement's fast path: fewer than two, no stall) are book_.count().
     uint64_t readbackHolds_ = 0;
-    void setRoomWaiting(FrameImpl& f, bool on);
-    // A placement's refusal `r` (a Wait) leaves its frame waiting; `deficit`: a frame-local one.
-    void startWaiting(FrameImpl& f, const Refusal& r, bool deficit);
-    // The stall's obstacle table (gpu.h, "Stalls"; the model's, beside kGateReads in tests/room_model.cpp): the
-    // obstacles a waiting frame's request meets now, judged at the judgement (waitingFrames), and each one's scope
-    // (inScope, holdingIn) and what besides its frames is outside it (outsideThing):
-    //   Device  a fresh chunk the device refused, while that refusal's ticket does not wake. Scope: every frame holding
-    //           memory; outside besides those: any maker, a free pending or in progress, and idle or kept memory while
-    //           a frame or a call waits on a Device ticket (the pressure step retires it then, and only then).
-    //   Node n  a placement's extra credit, or a grow (a registered growth; an answered local deficit's growth), refused
-    //           by node n of its chain (each node has its own limit). Scope: the frames under n; outside besides those:
-    //           the makers charged through n (a free returns no credit).
-    //   Pool    a fresh chunk past its root's pool's bound, while that refusal's ticket does not wake. Scope: the frames
-    //           under that root; outside besides those: the makers that place or admit there and its retiring chunks
-    //           (pending or in progress); never its idle chunks (a wait at the bound means its decision found them
-    //           unable to cover the shortfall, and nothing else returns them).
-    // A readback hold is outside the scopes its frame is charged through (the model's one hold is the frame root's);
-    // a persistent range is never outside (only a frame's end makes room beside it). A frame with no obstacle now is
-    // not stuck.
-    struct StallObstacle {
-        enum class Kind : uint8_t { Node, Pool, Device } kind = Kind::Device;
-        const BudgetImpl* b = nullptr;  // the node, or the pool's root
+    uint64_t refusalSerial_ = 0;  // the last serial a recorded refusal was issued (placementAnswer)
+    // The frame wait transitions (gpu.h, "Stalls"): WaitBook's, the one writer of a frame's wait record, of the
+    // registered growths and of the count of waiting frames (book_), with the device's part: a frame that starts
+    // waiting is named, and a change of waiting is marked (a pass judges the stall). Under the lock.
+    //  - beginCall: the frame's call into the layer ends the refusal it waits on (a registered growth waits on). Private:
+    //    a call reaches it only by constructing a FrameCall.
+    //  - refused: a placement's refusal `r` (a Wait) it waits on; `deficit`: a frame-local one. `yield`: the second
+    //    form's (none yet: always false).
+    //  - told: a stall's report reached it (AHolderEnds, or a call at the stall's edge): it waits on until its call.
+    //  - woke: a runnable wake of waiter `w`'s ticket ends the refusal the frame waits on only when it is that refusal:
+    //    its serial is the record's (WaitRecord). A growth registered beside it waits on (its grant or refusal ends
+    //    it). A stale ticket's wake (a refusal the frame has moved past) says nothing about it.
+    //  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
+    //  - ended: its end (release): it waits no more.
+    //  - withdraw: an answer that is not given (a throw after its refusal was recorded, or a refusal its call
+    //    consumes as no wait) takes back the record whose serial it issued, if the frame still waits on it; a later
+    //    record stays.
+private:
+    friend class FrameCall;
+    void beginCall(FrameImpl& f);
+
+public:
+    // `chunk`: the request's fresh chunk (a kept make's, taken at the make); null, the frame's current request's. `r`
+    // carries the serial placementAnswer issued it (TA::issue), which the record keeps.
+    void refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk = nullptr);
+    void told(FrameImpl& f);
+    void withdraw(FrameImpl& f, uint64_t serial);
+    void woke(const Waiter& w);
+    void growth(FrameImpl& f, bool on);
+    void ended(FrameImpl& f);
+    void waitFlipped(FrameImpl& f, bool flipped);  // the device's part of a transition that changed whether f waits
+    WaitBook book_;
+    // Growth order (needplan::behindGrowths) over the growths registered now (WaitBook::growths, by admission order): whether a
+    // request is held behind one, `self` the registered growth it is (null: any other request, on budget `on`).
+    // `counted`: a walk of the frame's path (Instruments::walkVisits, as forWaiting).
+    bool heldBehindGrowths(const BudgetImpl* on, const FrameImpl* self, bool counted) const;
+    // A frame's Device record the pressure step is due for (decide presses for it; the stall counts the idle memory it
+    // would retire as outside the device's scope): not woken, or told (the stall counts a told frame waiting whether or
+    // not its ticket woke: D1). Not a growth's or a frame-local deficit's.
+    // What the stall reads of a frame (gpu.h, "Stalls"), derived from its wait record alone: whether it waits, and on
+    // what (a registered growth, a frame-local deficit, a placement's refusal), whether it holds memory, whether it was
+    // told, its refusal's ticket (obstacle, cohort) and whether that ticket's wake has come, the credit or growth it
+    // needs, its request's chunk and whether that chunk's lineage is held at the gate. Every stall decision
+    // (stalledGroups, judgeStall's report, pressDue, detail::frameWaitView) reads a frame only through it.
+    struct StallFact {
+        enum class Kind : uint8_t { None, Growth, Deficit, Placement } kind = Kind::None;
+        bool waits = false, holds = false, told = false, woken = false, lineageHeld = false;
+        needplan::Obstacle obstacle = needplan::Obstacle::None;
+        uint64_t cohort = needplan::kNoCohort, need = 0;
+        FrameImpl::WaitChunk chunk;
     };
-    // A waiting frame as a stall sees it: its obstacles (none: nothing refuses it now), and whether it waits to grow (a
-    // registered growth, or an answered frame-local deficit, whose caller's grow answers it).
-    struct WaitingFrame {
-        FrameImpl* f = nullptr;
-        bool growth = false;
-        std::vector<StallObstacle> obstacles;
-    };
-    std::vector<WaitingFrame> waitingFrames() const;
-    bool inScope(const FrameImpl& f, const StallObstacle& o) const;
-    uint64_t holdingIn(const StallObstacle& o) const;   // frames holding memory charged through it
-    bool outsideThing(const StallObstacle& o) const;    // a maker, a pending free, idle memory or a readback hold there
+    StallFact stallFact(const FrameImpl& f) const;
+    bool pressDue(const FrameImpl& f) const {
+        const StallFact s = stallFact(f);
+        return s.kind == StallFact::Kind::Placement && s.obstacle == needplan::Obstacle::Device && (s.told || !s.woken);
+    }
     // A linked group of stalled frames, and its needplan::Scope (needplan::stalled, needplan::growthCircle read it).
     struct StallGroup {
         std::vector<FrameImpl*> frames;
         needplan::Scope scope;
     };
-    // The frames judged stalled now, by linked group: the one place the stall's scope rule lives (gpu.h, "Room").
-    std::vector<StallGroup> stalledGroups(const std::vector<WaitingFrame>& ws) const;
-    // Whether `self` (waiting, counted) is among the frames judged stalled: a refusal's own answer (AHolderEnds).
+    // The frames judged stalled now, by linked group (gpu.h, "Stalls"): needplan::stallGroups, the obstacle table,
+    // scopes, closure and links the model runs, over the facts of this hold (the waiting frames, every registered
+    // growth, each budget's and the device's counters), then needplan::stalled.
+    std::vector<StallGroup> stalledGroups() const;
+    // Whether `self` (waiting, counted) is among the frames of a stall that tells its waiters: a refusal's own answer
+    // (AHolderEnds). A growth circle's one end is the youngest growth's refusal (judgeStall): a refusal in one waits.
     bool stalledWith(FrameImpl& self) const;
     // The one stall judgement, level-triggered, at the end of every pass (decide): a stall all on growths refuses the
     // youngest registered growth (Frame::grow's done(false): end this frame); any other calls its waiters once.
@@ -1685,20 +1946,31 @@ public:
     // E6 (gpu.h, "Room"): nothing held, idle, being made or on its way to its free on the device, but `ownEntries`
     // frees of the caller's own rollback (R2) and, for a placement, what `ownFrame` holds for itself (G2).
     bool nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const;
-    // Now, for a waiter's token (needplan::wakes).
-    needplan::Now nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame) const;
+    // Now, for a waiter's token (needplan::wakes). `fits` judges the request's new charge against the limits now: none
+    // for a refusal no fresh make caused (`noMake`: a placed texture in an arena the frame holds, a pass's memory),
+    // since a lowered limit revokes nothing held; for every other request its whole `bytes`, so a ticket a cut made
+    // impossible is called at once and its retry, deciding against the state then, answers Never.
+    needplan::Now nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame,
+                         bool noMake) const;
     // needplan's predicate; and for a placement's ticket, a usable change of its frame's own room since the refusal (a
     // slot come back, the last readback hold dropped; not the recording's own unwind), or its frame gone.
-    bool wakes(const Waiter& w) const { return wakesOf(w.token, w.budget, w.bytes, w.frame, w.frameGen); }
-    bool wakesOf(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame, uint64_t frameGen) const {
-        if (needplan::wakes(t, nowFor(t, budget, bytes, frame))) return true;
+    bool wakes(const Waiter& w) const { return wakesOf(w.token, w.budget, w.bytes, w.frame, w.frameGen, w.noMake); }
+    bool wakesOf(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame, uint64_t frameGen,
+                 bool noMake) const {
+        if (needplan::wakes(t, nowFor(t, budget, bytes, frame, noMake))) return true;
         if (!frameGen) return false;
         const FrameImpl* f = ticketedFrame(frame);
         return !f || frameGenOf(*f) + 1 != frameGen;
     }
     static uint64_t frameGenOf(const FrameImpl& f);
-    // A placement's refusal (FrameImpl::allocBlock, the call's exit): its ticket names the frame and samples its room.
-    Refusal placementAnswer(Refusal r, FrameImpl& f);
+    // A placement's refusal (FrameImpl::allocBlock, the call's exit, a pass refused after its open): its ticket names
+    // the frame and carries its room as the deciding hold found it (`s`, a FrameCall's sample; never read here).
+    // `local` false: a refusal for the device's own memory outside the frame's arenas (a pass's attachment view at its
+    // open), which the frame's local room cannot answer: its ticket carries no frame generation (gpu.h, RoomTicket).
+    // `chunk`: the fresh chunk the refused request would make, when it is not the frame's current request's (a kept
+    // make's, answered at the call's exit: another call of the frame may have asked since).
+    Refusal placementAnswer(Refusal r, const FrameSample& s, bool local = true,
+                            const FrameImpl::WaitChunk* chunk = nullptr);
     // Budget::whenRoom, under the lock: false (keeping nothing) for another device's ticket or a Frame ticket whose
     // frame is gone; else judged now (a late registration sees what it missed) and called at once, or kept.
     bool registerTicket(const RoomTicket& t, std::function<void()> fn);
@@ -1706,9 +1978,11 @@ public:
     // ticket the maker's samples at its commit and its cohort; a Gate ticket the return generation now; a Frame ticket
     // the frame's generation now.
     // An admission's or a creation's call, on its thread (gpu.h, Lineage): the lineage its retry presented, its root and
-    // its shape. A presented value that matches is handed back by a refusal that made no gated entry; a refusal after a
-    // gated entry hands back a new one (deviceWait), carrying the marks the gate's decision read then (kGateReads: E2,
-    // the device's non-speculative return generation; E3, the root's credits).
+    // its shape. A presented value that matches is handed back by a refusal made before the call attempted anything
+    // (held back at the gate: the standing refusal; a room or gate wait); an attempt a lowered limit undid hands back
+    // none (its entry is cleared as it leaves: the retry is an arrival); a refusal after a gated entry hands back a new
+    // one (deviceWait), carrying the marks the gate's decision read then (kGateReads: E2, the device's
+    // non-speculative return generation; E3, the root's credits).
     struct LineageScope {
         LineageCall prev;
         LineageScope(const Lineage& l, uint64_t shape) : prev(tlLineage) { tlLineage = {true, l, nullptr, shape}; }
@@ -1775,19 +2049,42 @@ public:
         (void)ownEntries;
         return deviceWait(e, at, b, bytes, f);
     }
-    // A device refusal no fresh make caused (record's placed texture, a pass's attachment view): every device refusal
-    // in Normal gates the device, here with a recovery of no maker of its own; its Device ticket has no cohort.
-    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
-        // A retry with nothing the gate reads moved since its lineage's refusal: the standing refusal's finality.
-        const uint64_t key = f ? lineageKey(f->reqKey_, ~uint64_t(0), 0) : 0;
-        if (f && frameHeld(*f, key) && nothingBack(0, f)) {
-            const int l = loanBeforeNever(f);  // a frame that still holds a loan never gets Never (as standingRefusal)
+    // A device refusal no fresh make caused (record's placed texture; a pass's attachment view, Composer::passOpen,
+    // from the same parts): every device refusal in Normal gates the device, here with a recovery of no maker of its
+    // own; its Device ticket has no cohort unless the refusal was exposed. `request`: the refused recording's own
+    // placement key (RecordingImpl::reqKey_), not its frame's latest.
+    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, uint64_t request) {
+        const uint64_t key = withoutMakerKey(f, request);
+        if (const Refusal s = standingWithoutMaker(f, key)) return s;
+        const bool exposed = recordWithoutMaker(f, key);
+        Refusal r = deviceWait(needplan::Entry{false, exposed ? pressureState_.cohort : needplan::kNoCohort},
+                               atCommit(b), b, bytes, f);
+        TA::markNoMake(r);  // placed in an arena the frame holds: no new charge
+        return r;
+    }
+    // Its parts. Its lineage's key, recorded as the frame's request (record-time memory: no fresh chunk).
+    uint64_t withoutMakerKey(FrameImpl* f, uint64_t request) {
+        const uint64_t key = f ? lineageKey(request, ~uint64_t(0), 0) : 0;
+        if (f) f->reqChunk_ = {MemKind::Textures, 0, key};
+        return key;
+    }
+    // The standing refusal's finality: with nothing the gate reads moved since its lineage's refusal and nothing but
+    // what it holds for itself able to come back, Never, or LoansEnd while its frame holds a loan (as standingRefusal);
+    // else none (its loan given back, if one held no block).
+    Refusal standingWithoutMaker(FrameImpl* f, uint64_t key) {
+        if (f && frameHeld(*f, key) &&
+            needplan::deviceNever(needplan::Entry{true, needplan::kNoCohort}, false, !nothingBack(0, f))) {
+            const int l = loanBeforeNever(f);
             if (l == 2) return TA::ownEvent(Refusal::Action::LoansEnd);
             if (l == 0) return TA::never();
         }
-        // Exposed (a maker in flight or speculative bytes pending hold room it may need): one cleanup opportunity, its
-        // ticket in the recovery that completes when they drain. Isolated: no recovery; its retry with nothing moved
-        // gets the standing refusal (Never when nothing else can come back). Either way the device gates.
+        return {};
+    }
+    // The refusal recorded: the device gates, and the frame's lineage holds. Exposed (a maker in flight or
+    // speculative bytes pending hold room it may need): one cleanup opportunity, its ticket in the recovery that
+    // completes when they drain (true: its ticket takes the cohort). Isolated: no recovery; its retry with nothing
+    // moved gets the standing refusal (Never when nothing else can come back).
+    bool recordWithoutMaker(FrameImpl* f, uint64_t key) {
         const bool exposed = needplan::exposedRefusal(pressureState_);
         needplan::refusedWithoutMaker(pressureState_, exposed);
         m_.changed();
@@ -1796,8 +2093,7 @@ public:
             frameEntered(*f, key);  // the device refused it: the record holds, whatever this call's exit finds
             if (tlCall && tlCall->lineageFrame == f) tlCall->lineageFrame = nullptr;
         }
-        const needplan::Entry e{false, exposed ? pressureState_.cohort : needplan::kNoCohort};
-        return deviceWait(e, atCommit(b), b, bytes, f);
+        return exposed;
     }
     // A fresh-making call's reservation and exit (gpu.h, "Room"), under the lock: whether it may reserve now (else a
     // Gate ticket), its entry, and its exit in the one hold that also rolls back, retires its speculative bytes (`spec`),
@@ -1992,41 +2288,86 @@ public:
         }
         return false;
     }
-    // A chunk this thread's call took or made, kept for its retry: outside the idle set until the call returns.
+    // A chunk this thread's call took or made, kept for its retry: outside the idle set until the call returns. Its
+    // pushes do not allocate: takeChunk reserved room for them before the reservation the make was for.
     bool claim(BudgetImpl* root, const Allocation& a) {
         if (!tlClaims || !a.id) return false;
         root->pool.claimed.push_back({a, true, 0});
         tlClaims->push_back({root, a.id});
         return true;
     }
+    // What a placement call (record, Frame::stream) met on the way to its answer, recorded where it met it and read by
+    // the Composer alone, which picks one fact at the call's exit and composes the call's answer from it.
+    class CallFacts {
+    public:
+        // Each attempt's hold: the frame's room as its FrameCall found it. The retry, the call's last attempt, leaves
+        // its own, which an answer composed for the call carries (the same-hold rule; gpu.h, RoomTicket).
+        void attempt(const FrameSample& s) { sample_ = s; }
+        // The recording's slot a placement is for (record; a stream region has none), read by `making`.
+        void placing(uint32_t slot) { placing_ = slot; }
+        // The maker's commit, at its entry (takeChunk): what its Device ticket samples.
+        void committed(const AtCommit& at) { at_ = at; }
+        // A make's request: a fresh reservation's (takeChunk, for makeChunk), or the in-lock fallback's within the
+        // call's maker span. Its frame's budget, the reservation the frame needs (whether it can ever fit), the frame,
+        // the chunk, and the slot being placed: what the device's refusal of the make, or a cut, is reported for. And
+        // the chunk as the frame's wait records it (its kind, bytes and lineage key), taken now: a later request of
+        // the frame, another call's, replaces the frame's own (FrameImpl::reqChunk_).
+        void making(BudgetImpl* b, uint64_t needs, FrameImpl* f, MemKind kind, uint64_t chunk) {
+            made_ = {b, needs, f, kind, chunk, placing_, f->reqChunk_};
+        }
+        // A lowered limit undid the reservation before its make (makeChunk): its root's marks from before the cut.
+        void cut(uint64_t marks) { cutMarks_ = marks; }
+        // The call's own answer as its last attempt built it, at the exit (ClaimScope::finish). `memory`: a refusal
+        // for memory (else a rule broken, a released or another device's frame, a failed product read: final). `rec`:
+        // record's recording, whose slots the report names.
+        void own(const Refusal& r, bool memory, const RecordingImpl* rec) { own_ = r, ownMemory_ = memory, rec_ = rec; }
+
+    private:
+        friend class Composer;
+        FrameSample sample_;
+        uint32_t placing_ = UINT32_MAX;
+        AtCommit at_;
+        struct Made {
+            BudgetImpl* budget = nullptr;
+            uint64_t bytes = 0;
+            FrameImpl* frame = nullptr;
+            MemKind kind = MemKind::Scratch;
+            uint64_t chunk = 0;
+            uint32_t slot = UINT32_MAX;
+            FrameImpl::WaitChunk wait;
+        } made_;
+        uint64_t cutMarks_ = 0;
+        Refusal own_;
+        bool ownMemory_ = false;
+        const RecordingImpl* rec_ = nullptr;
+    };
     // A placement call (record, Frame::stream): what it did as a maker (gpu.h, "Room"). Its first Fresh reservation
     // (takeChunk, for a chunk made outside the lock by makeChunk) enters it as a fresh-making call, once per call; it
     // leaves as the call returns, in the exit hold that also publishes what its claims left unused (exitCall), so it
     // holds the gate, under pressure, from that reservation to its return. What makeChunk met (the device's refusal,
     // or a lowered limit that undid the reservation) is not made again by the retry, which reports it; its answer is
-    // built in the exit hold, after the call has left.
+    // composed in the exit hold, after the call has left (Composer::exit).
     struct Call {
         bool entered = false;
         MakerEntry entry;
-        AtCommit at;
         Growth pending;  // a Fresh reservation not yet taken by makeChunk: given back at an exceptional exit
+        // What makeChunk met: the retry makes nothing again (takeChunk), a cut's retry places nothing, and the call
+        // leaves as refused on the device's (exitCall). The answer to it is the Composer's, from the facts.
         enum class Met : uint8_t { None, Device, Cut } met = Met::None;
-        uint64_t cutMarks = 0;  // Met::Cut: its root's marks from before the cut
-        // The request the exit's answer is for (the placement that reported what makeChunk met): its frame's budget,
-        // the reservation the frame would need (whether it can ever fit), and the frame (G2).
-        BudgetImpl* budget = nullptr;
-        uint64_t bytes = 0;
-        FrameImpl* frame = nullptr;
-        // The frame whose lineage this call's gated entry recorded (takeChunk, frameEntered): the record holds only
-        // once the device has refused the entry, so the exit ends it unless the device refused this call's make.
+        // The frame whose lineage this call's attempt ends unless the device refuses it (takeChunk): the one its gated
+        // entry recorded (frameEntered: it holds only once the device has refused the entry), or the earlier one of the
+        // same request its Normal attempt meets (the model's). `lin*`: that record as the attempt found it; a newer one
+        // (another refusal since) is not this call's to end.
         FrameImpl* lineageFrame = nullptr;
+        uint64_t linKey = 0, linE2 = 0, linE3 = 0;
+        CallFacts facts;
     };
     static inline thread_local Call* tlCall = nullptr;
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
-    // (idle when the call published), needplan::leave counting them, and the answer to what makeChunk met (none when it
-    // met nothing). `published`: the call's result holds what it placed.
-    Refusal exitCall(Call& c, std::vector<Claim>& mine, bool published) {
-        DeviceLock l(m_);
+    // (idle when the call published), needplan::leave counting them (leaveCall, under the lock), then the call's one
+    // answer (Composer::exit). `published`: the call's result holds what it placed.
+    CallAnswer exitCall(Call& c, std::vector<Claim>& mine, bool published);
+    void leaveCall(Call& c, std::vector<Claim>& mine, bool published) {
         if (c.pending) {
             FramePool& p = c.pending.root->pool;
             p.held -= c.pending.size, --p.growing;
@@ -2069,20 +2410,12 @@ public:
             // makes the device served (published, left unclaimed, or undone by a cut or an exception) records nothing,
             // so the frame's next request is an arrival, as an admission or a creation gets a Lineage only from a
             // device refusal after its gated entry.
-            if (lineageFrame && c.met != Call::Met::Device) lineageFrame->linEntered_ = false;
+            if (lineageFrame && c.met != Call::Met::Device && lineageFrame->linKey_ == c.linKey &&
+                lineageFrame->linE2_ == c.linE2 && lineageFrame->linE3_ == c.linE3)
+                lineageFrame->linEntered_ = false;
         } else if (spec) {
             needplan::retiredSpeculative(pressureState_, spec);  // a claim outside a maker's span (none is expected)
         }
-        // Answered only when nothing was published: a call refused once and then served on its retry reports None,
-        // though the pressure state recorded the refusal above (Exit::Refused) and gates.
-        if (!c.budget || published) return {};
-        // Met only by a call that entered (makeChunk, or the in-lock fallback within its maker's span).
-        Refusal r;
-        if (c.met == Call::Met::Device) r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
-        else if (c.met == Call::Met::Cut)
-            r = c.budget->everFits(c.bytes) ? roomWait(needplan::Obstacle::Bound, c.budget, c.bytes, c.cutMarks)
-                                            : TA::never();
-        return c.frame ? placementAnswer(r, *c.frame) : r;
     }
     // A call that may make chunks for its retries (record, Frame::stream): its claims and its maker, left at its end
     // (finish on a return; the destructor on an exceptional exit, as undone).
@@ -2093,15 +2426,21 @@ public:
         }
         ~ClaimScope() {
             tlClaims = prevClaims_, tlCall = prevCall_;
-            if (!finished_ && (!mine_.empty() || call_.entered || call_.pending)) d_->exitCall(call_, mine_, false);
+            // An exceptional exit: undone, and nothing answered (its caller gets the exception).
+            if (!finished_ && (!mine_.empty() || call_.entered || call_.pending)) {
+                DeviceLock l(d_->m_);
+                d_->leaveCall(call_, mine_, false);
+            }
         }
-        // The exit: the answer to what makeChunk met (none when it met nothing), and whether it met anything.
-        Refusal finish(bool published) {
+        // The exit: the call's one answer (Composer::exit), from what it met and its own answer (`own`; `memory`: a
+        // refusal for memory; `rec`: record's recording, whose slots the report names).
+        CallAnswer finish(bool published, const Refusal& own, bool memory, const RecordingImpl* rec = nullptr) {
             tlClaims = prevClaims_, tlCall = prevCall_;
             finished_ = true;
+            call_.facts.own(own, memory, rec);
+            d_->parkAt(ParkPoint::Exiting);  // testing: the retry done, the exit's hold not yet taken
             return d_->exitCall(call_, mine_, published);
         }
-        const Call& state() const { return call_; }
         ClaimScope(const ClaimScope&) = delete;
         ClaimScope& operator=(const ClaimScope&) = delete;
 
@@ -2151,16 +2490,22 @@ public:
     // hold), its entry and samples, which the device's answer is built from.
     struct Took {
         AllocFail fail = AllocFail::None;
+        // Bound: the pool's decision scheduled a batch (its victims sent to their free) of `shortfall` idle bytes for
+        // this request, which waits for it; else a plain wait at the bound.
+        bool batched = false;
+        uint64_t shortfall = 0;
         bool ownMaker = false;
         MakerEntry entry;
         AtCommit at;
         FrameImpl* frame = nullptr;  // in: the placement's frame, the lineage's record
+        uint64_t needs = 0;          // in: the frame's reservation once the request's chunk is placed
     };
     // The gate form (gpu.h, "Room"): while the device is Gated, a lineage that made a gated entry makes another only
     // after a mark the gate's decision reads moved since (kGateReads: E2, E3 under its root); else it gets the standing
     // refusal without entering. Gate availability and a frame-local wake are no such mark.
     bool lineageHeld(bool entered, uint64_t e2, uint64_t e3, const BudgetImpl* root) const {
-        return pressureState_.gated && entered && pressureState_.returnGen == e2 && root->creditsLocked() == e3;
+        return needplan::lineageHeld(pressureState_.gated, entered,
+                                     pressureState_.returnGen != e2 || root->creditsLocked() != e3);
     }
     static uint64_t lineageKey(uint64_t request, uint64_t kind, uint64_t bytes) {
         uint64_t h = request ^ 0x9e3779b97f4a7c15ull;
@@ -2174,14 +2519,18 @@ public:
     void frameEntered(FrameImpl& f, uint64_t key);
     // The standing refusal (no entry): Never when nothing but what the frame holds for itself can come back (E6, every
     // pending free counted as able to), else Wait on a fresh Device ticket. Never's one judgement (gpu.h, "Room").
-    Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
+    // A frame that still holds a loan never gets Never (Never is judged only over a redo without loans): an unblocked
+    // loan is given back and `redecide` set, the caller deciding the whole request again (no answer here); a blocked
+    // one answers LoansEnd. A caller with a frame passes `redecide`.
+    Refusal standingRefusal(BudgetImpl* b, uint64_t bytes, FrameImpl* f, bool* redecide = nullptr) {
         m_.changed();  // a suppressed retry is a pass: its hold's end judges the stall
-        if (nothingBack(0, f)) {
-            // A frame that still holds a loan never gets Never (Never is judged only over a redo without loans): an
-            // unblocked loan is given back and the decision made again (a Wait: its chunk, idle on the device now, is
-            // something that can come back, which the pressure step retires); a blocked one answers LoansEnd.
+        // Its lineage held: no E2 or E3 since its refused gated entry; final when nothing else can come back (E6).
+        if (needplan::deviceNever(needplan::Entry{true, needplan::kNoCohort}, false, !nothingBack(0, f))) {
             switch (loanBeforeNever(f)) {
-                case 1: return standingRefusal(b, bytes, f);
+                case 1:
+                    assert(redecide && "an unblocked loan given back with no caller to decide the request again");
+                    if (redecide) *redecide = true;
+                    return {};
                 case 2: return TA::ownEvent(Refusal::Action::LoansEnd);
                 default: return TA::never();
             }
@@ -2248,11 +2597,15 @@ public:
     // final sentence): every root's marked change for any byte released, speculative included (physical room for the
     // room tickets), and E2 when non-speculative bytes are among them (needplan::acknowledged). Called by every thread
     // that releases, as it takes the lock after its release, so the calls it makes run there.
+    // Frees completed and acknowledged, speculative or not (noteReleases): a pass-open baseline's (RecordingImpl::
+    // openBase_), since a speculative drain moves neither E2 nor, outside a recovery, the cohort.
+    uint64_t freesSettled_ = 0;
     void noteReleases() {
         const BackendImpl::Released r = backend_->takeReleasedHere();
         if (!r.bytes) return;
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->deviceReleased();
         needplan::acknowledged(pressureState_, r.bytes, r.speculative);
+        ++freesSettled_;
         m_.changed();
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
@@ -2299,7 +2652,7 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven) &&
+             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven || p == ParkPoint::Exiting) &&
             k.parked)
             return;
         k.parked = true;
@@ -2379,7 +2732,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[12];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::PassRefused) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -2408,16 +2761,12 @@ public:
     uint64_t memIds_ = 0;
     uint64_t recordingIds_ = 0;
     uint64_t frameSeq_ = 0;
-    // The frames whose growth waits, by admission order (oldest first). The one list of frames the device keeps: no
-    // walk on the frame's path or in an admission depends on how many frames a caller still references (the threading
-    // model, "How much work a hold does"); with none waiting, a finish and an admission visit none.
-    std::map<uint64_t, FrameImpl*> waiting_;
-    // A walk of the waiting frames, counted (Instruments::walkVisits).
+    // A walk of the frames whose growth waits (book_.growths()), counted (Instruments::walkVisits).
     template <class F>
     void forWaiting(F&& f) {
-        if (waiting_.empty()) return;  // the frame's path with no waiter: no walk, and no counter touched
-        inst.walkVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
-        for (auto& [seq, w] : waiting_) f(w);
+        if (book_.growths().empty()) return;  // the frame's path with no waiter: no walk, and no counter touched
+        inst.walkVisits.fetch_add(book_.growths().size(), std::memory_order_relaxed);
+        for (auto& [seq, w] : book_.growths()) f(w);
     }
     struct Upload {
         std::shared_ptr<RangeImpl> range;
@@ -2437,6 +2786,153 @@ public:
     void forgetLive(RecordingImpl& r);  // out of live_ and its frame's list (under the lock)
     TableIndex tableNext_ = 0;
 };
+
+// ---- A placement call's one answer ----------------------------------------------------------------------------------
+
+// The one place a placement call's answer is composed (record, Frame::stream, and a pass's memory refusal after its
+// open). It reads the facts the call recorded as it met them (DeviceImpl::CallFacts, RecordingImpl::OpenBase), picks
+// one by a fixed precedence and composes the answer from that one alone: its action and ticket; its kind, slot,
+// diagnostic and shortfall; whether a stall is judged on it; and its finality. The precedence, first first:
+//  1. Terminal: the call's own answer is final (Never, an own event) or no memory refused it (a rule broken, a released
+//     or another device's frame, a failed product read). It stands.
+//  2. The device refused the call's make (Call::Met::Device): a Device ticket on the maker's commit, for the make's
+//     request (gpu.h, "Room": the device obstacle).
+//  3. A lowered limit undid the call's make before it began (Call::Met::Cut): a Bound ticket on its root's marks from
+//     before the cut, called at once; its retry answers never when its request no longer fits (gpu.h, "Room").
+//  4. The retry's own refusal, a wait: it stands, answered in its own hold (own).
+// 2 and 3 never meet in one call: the first one met ends the call's makes (takeChunk).
+class Composer {
+public:
+    // The retry's own refusal `a`, in the hold that met it for frame `f` (FrameImpl::allocBlock, record's placed
+    // texture): answered there as a placement's (the same-hold rule), unless a fact the exit composes outranks it (the
+    // call met the device or a cut, and `a` waits): then nothing is answered or recorded here.
+    static Refusal own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, FrameImpl* f);
+    // The call's exit hold, after it has left as a maker (DeviceImpl::exitCall). `published`: it placed.
+    static CallAnswer exit(DeviceImpl& d, const DeviceImpl::Call& c, bool published);
+    // A pass's memory refusal after its open (RecordingImpl::refuseOnRecorder; `why`, the driver's): the device refused
+    // memory no fresh make asked for, judged against the device and the frame's room as the recording's commit found
+    // them (OpenBase), the driver having answered outside the lock.
+    static CallAnswer passOpen(DeviceImpl& d, const RecordingImpl& r, std::string why);
+
+private:
+    static CallAnswer device(DeviceImpl& d, const DeviceImpl::Call& c);
+    static CallAnswer cut(DeviceImpl& d, const DeviceImpl::Call& c);
+    // The report's slot ("slot 'x': "), when the make was for one of the recording's slots.
+    static std::string slotOf(const DeviceImpl::CallFacts& x);
+};
+
+Refusal Composer::own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, FrameImpl* f) {
+    assert(c.facts.sample_.frame() == f && "a placement outside its frame's call");
+    if (c.met != DeviceImpl::Call::Met::None) {
+        // The exit answers the call (2 or 3) unless `a` is final, and its ticket will carry this retry's sample of the
+        // frame's room: the frame is named in this hold, so a cut before the exit changes its room
+        // (DeviceImpl::limitLowered walks the named frames) and calls that ticket. The retry's own `a` is empty when the
+        // device refused the call's make (allocBlock), so this does not wait on `a` waiting.
+        if (f) d.nameFrame(*f);
+        if (a.waits()) return {};  // 2 or 3: the exit answers
+    }
+    return d.placementAnswer(a, c.facts.sample_);
+}
+
+CallAnswer Composer::exit(DeviceImpl& d, const DeviceImpl::Call& c, bool published) {
+    const DeviceImpl::CallFacts& x = c.facts;
+    // Published, it answers None: a call refused once and served on its retry reports nothing, though the pressure
+    // state recorded the refusal (Exit::Refused) and gates.
+    if (published) return {};
+    if (!x.ownMemory_ || (x.own_ && !x.own_.waits())) return {};  // 1
+    switch (c.met) {
+        case DeviceImpl::Call::Met::Device: return device(d, c);  // 2
+        case DeviceImpl::Call::Met::Cut: return cut(d, c);        // 3
+        case DeviceImpl::Call::Met::None: break;
+    }
+    return {};  // 4
+}
+
+CallAnswer Composer::device(DeviceImpl& d, const DeviceImpl::Call& c) {
+    const DeviceImpl::CallFacts& x = c.facts;
+    const auto& m = x.made_;
+    assert(m.budget && m.frame == x.sample_.frame() && "a device refusal with no make's request for the retry's frame");
+    // Its report first, while nothing is recorded, and only a recording's (a stream region carries none): nothing
+    // fallible of the composer's runs once placementAnswer has recorded the frame's wait, so a throw cannot leave the
+    // frame counted as waiting with no answer given.
+    std::string why;
+    if (x.rec_)
+        why = slotOf(x) + "the device refused " + std::to_string(m.chunk) + " bytes of " + memKindName(m.kind) +
+              ": physical memory, which no growth answers (budget '" + m.budget->name() + "')";
+    // On the maker's commit, never Never itself (Never is the standing refusal's, on a retry that made no entry),
+    // answered as a placement's: its frame's room as the retry found it, its frame's wait, and a stall that tells its
+    // waiters (stalledWith: a growth circle's one end is judgeStall's).
+    const Refusal r =
+        d.placementAnswer(d.deviceWait(c.entry, x.at_, m.budget, m.bytes, m.frame), x.sample_, true, &m.wait);
+    return CallAnswer(r, RefusalKind::Physical, std::move(why));
+}
+
+CallAnswer Composer::cut(DeviceImpl& d, const DeviceImpl::Call& c) {
+    const DeviceImpl::CallFacts& x = c.facts;
+    const auto& m = x.made_;
+    assert(m.budget && m.frame == x.sample_.frame() && "a cut with no make's request for the retry's frame");
+    // A Bound ticket on its root's marks from before the cut, which the cut moved: called as it registers, so the frame
+    // does not wait on it and no stall reads it (a growth's stall answer never replaces it). Never Never here, even
+    // when the new limit cannot hold `m.bytes`: that is the frame's room as the make found it, sampled earlier in the
+    // call, and the frame's own room may have come back since (gpu.h, Refusal: Never only from the state at the moment
+    // of the answer). Its retry decides against the limit then (FrameImpl::allocBlock: Never when its request cannot
+    // fit). It carries its frame's room as any placement's ticket does.
+    Refusal r = d.roomWait(needplan::Obstacle::Bound, m.budget, m.bytes, x.cutMarks_);
+    d.nameFrame(*m.frame);
+    TA::placement(r, x.sample_);
+    std::string why;  // a recording's report (a stream region carries none)
+    if (x.rec_)
+        why = slotOf(x) + "the frame pool's limit (" + std::to_string(m.budget->root()->limit()) +
+              " bytes) was lowered below what it holds before a new " + memKindName(m.kind) + " chunk of " +
+              std::to_string(m.chunk) + " bytes was made (budget '" + m.budget->name() + "')";
+    return CallAnswer(r, RefusalKind::Physical, std::move(why));
+}
+
+std::string Composer::slotOf(const DeviceImpl::CallFacts& x) {
+    const RecordingImpl* r = x.rec_;
+    return r && x.made_.slot < r->graph->slots.size() ? "slot " + r->slotName(x.made_.slot) + ": " : std::string();
+}
+
+CallAnswer Composer::passOpen(DeviceImpl& d, const RecordingImpl& r, std::string why) {
+    const RecordingImpl::OpenBase& base = r.openBase_;
+    FrameImpl* const f = r.frame.get();
+    BudgetImpl* const b = f->budget_;
+    // What moved since the commit, each of the baseline's reads: a return (E2), a credit under its root (E3), a
+    // recovery completed (an exposure that ended in the gap: its cohort), a free settled (a speculative drain outside a
+    // recovery moves neither E2 nor the cohort).
+    const bool returned = d.pressureState_.returnGen != base.returnGen;
+    const bool credited = b->creditsLocked() != base.credits;
+    const bool recovered = d.pressureState_.cohort != base.cohort;
+    const bool freed = d.freesSettled_ != base.frees;
+    const uint64_t key = d.withoutMakerKey(f, r.reqKey_);
+    // Final only with nothing moved since the commit as well: what came back since may answer its retry.
+    Refusal a = returned || credited || recovered || freed ? Refusal() : d.standingWithoutMaker(f, key);
+    if (!a) {
+        const bool exposed = d.recordWithoutMaker(f, key);
+        // The device as the commit found it, so that what moved since calls it as it registers: a return or a credit
+        // through its samples, a recovery through the cohort the completion moved past, a settled free through a return
+        // generation the device has moved past. An extra wake costs a retry refused again; a lost one is a hang.
+        DeviceImpl::AtCommit at{base.returnGen, base.credits};
+        if (freed && !returned) at.returnGen = d.pressureState_.returnGen - 1;
+        // A recovery completed since the commit outranks a renewed exposure (e4's ruling): that recovery is an event
+        // the refusal did not see, so its ticket is called as it registers, not left for the new one's completion.
+        const uint64_t cohort = recovered ? base.cohort : exposed ? d.pressureState_.cohort : needplan::kNoCohort;
+        a = d.deviceWait(needplan::Entry{false, cohort}, at, b, f->reserved_, f);
+        TA::markNoMake(a);  // memory outside the frame's arenas, made by no chunk of its own: no new charge
+    }
+    // Memory outside the frame's arenas: no frame generation, so the recording's own teardown, which returns its slots
+    // to the frame, does not call it (a retry refused again would wake itself as it is dropped).
+    a = d.placementAnswer(a, base.frame, false);
+    if (a.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
+    if (a.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
+    return CallAnswer(a, RefusalKind::Physical, std::move(why));
+}
+
+CallAnswer DeviceImpl::exitCall(Call& c, std::vector<Claim>& mine, bool published) {
+    DeviceLock l(m_);
+    leaveCall(c, mine, published);
+    return Composer::exit(*this, c, published);
+}
 
 // ---- Budget ---------------------------------------------------------------------------------------------------------
 
@@ -2537,8 +3033,8 @@ bool BudgetImpl::whenRoom(const RoomTicket& t, std::function<void()> fn) {
 
 void DeviceImpl::nameFrame(FrameImpl& f) {
     if (f.ticketed_) return;
+    frames_.emplace(f.seq_, &f);  // first, the one step that can throw: a throw leaves the frame unnamed, as it was
     f.ticketed_ = true;
-    frames_.emplace(f.seq_, &f);
 }
 
 uint64_t DeviceImpl::frameGenOf(const FrameImpl& f) { return f.gen_; }
@@ -2561,221 +3057,218 @@ void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
     f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
 }
 
-Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f) {
-    if (!r.waits()) return r;
+Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local, const FrameImpl::WaitChunk* chunk) {
+    if (!r.waits() || !s.frame()) return r;
+    FrameImpl& f = *s.frame();
     const needplan::Obstacle o = TA::token(r.ticket()).obstacle;
     if (o == needplan::Obstacle::Frame) {  // a frame-local deficit: its caller grows the frame (never AHolderEnds)
-        startWaiting(f, r, true);
+        TA::issue(r, ++refusalSerial_);  // the record's identity, which its ticket carries
+        refused(f, r, true, false, chunk);
         return r;
     }
     nameFrame(f);
-    TA::placement(r, f.seq_, f.gen_);
+    if (local) TA::placement(r, s);
     if (o == needplan::Obstacle::Gate) return r;  // the gate is a maker in flight: no waiting
-    startWaiting(f, r, false);
-    // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told.
-    if (stalledWith(f)) {
-        f.told_ = true;
+    const uint64_t serial = ++refusalSerial_;
+    TA::issue(r, serial);  // the record's identity, which its ticket carries
+    refused(f, r, false, false, chunk);
+    // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told. The
+    // judgement allocates: should it throw, the wait just recorded goes with the answer that is not given.
+    bool stalled = false;
+    try {
+        stalled = stalledWith(f);
+    } catch (...) {
+        withdraw(f, serial);
+        throw;
+    }
+    if (stalled) {
+        told(f);
         return TA::ownEvent(Refusal::Action::AHolderEnds);
     }
     return r;
 }
 
-void DeviceImpl::setRoomWaiting(FrameImpl& f, bool on) {
-    if (f.roomWaiting_ == on) return;
-    f.roomWaiting_ = on;
-    if (on) {
-        ++roomWaitingCount_;
-        nameFrame(f);
-    } else {
-        --roomWaitingCount_;
-        f.deficitWaiting_ = false, f.told_ = false;
-    }
+// ---- The frame wait transitions: the device's part (WaitBook writes the record) ---------------------------------
+
+void DeviceImpl::waitFlipped(FrameImpl& f, bool flipped) {
+    if (!flipped) return;
+    if (f.wait().waits()) nameFrame(f);
     m_.changed();  // a pass judges the stall: a frame's waiting is what it reads
 }
 
-void DeviceImpl::startWaiting(FrameImpl& f, const Refusal& r, bool deficit) {
+void DeviceImpl::beginCall(FrameImpl& f) { waitFlipped(f, book_.beginCall(f)); }
+
+FrameCall::FrameCall(DeviceImpl& d, FrameImpl* f) : d_(d), f_(f && f->dev_ == &d && !f->released_ ? f : nullptr) {
+    if (f_) d_.beginCall(*f_);
+}
+
+void FrameCall::noWait(uint64_t serial) {
+    if (f_) d_.withdraw(*f_, serial);
+}
+
+FrameSample FrameCall::sample() const { return f_ ? FrameSample(f_, f_->seq_, f_->gen_) : FrameSample(); }
+
+void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk) {
     const RoomTicket& t = r.ticket();
-    f.waitRec_ = {TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
-                  TA::frameGen(t)};
-    f.waitNeed_ = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
-    f.told_ = false;
-    setRoomWaiting(f, true);
-    f.deficitWaiting_ = deficit;
+    const RoomSample rec{TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
+                         TA::frameGen(t), TA::noMake(t), TA::serial(t)};
+    const uint64_t need = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
+    nameFrame(f);  // may allocate: before the record changes
+    waitFlipped(f, book_.refused(f, rec, need, deficit, yield, chunk ? *chunk : f.reqChunk_));
 }
 
-std::vector<DeviceImpl::WaitingFrame> DeviceImpl::waitingFrames() const {
-    using K = StallObstacle::Kind;
-    std::vector<WaitingFrame> out;
+void DeviceImpl::told(FrameImpl& f) { book_.told(f); }
+
+void DeviceImpl::withdraw(FrameImpl& f, uint64_t serial) {
+    const FrameImpl::Wait& w = f.wait();
+    if (!serial || w.kind == FrameImpl::Wait::Kind::None || w.rec.serial != serial) return;
+    waitFlipped(f, book_.beginCall(f));  // the frame's state as before that refusal's record: none (its call began)
+}
+
+void DeviceImpl::woke(const Waiter& w) {
+    FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr;
+    if (!f || f->wait().kind == FrameImpl::Wait::Kind::None) return;
+    // It ends the frame's wait only when its ticket is the record's own, by the refusal's serial (WaitRecord): a stale
+    // ticket of the same frame wakes its own waiter and leaves a newer record waiting, whatever samples they share. A
+    // registered growth beside it waits on (WaitBook::woke keeps it and its count).
+    if (w.serial && w.serial == f->wait().rec.serial) waitFlipped(*f, book_.woke(*f));
+}
+
+void DeviceImpl::growth(FrameImpl& f, bool on) {
+    if (on) nameFrame(f);  // may allocate: before the growth is registered (a throw leaves nothing changed)
+    waitFlipped(f, book_.growth(f, on));
+}
+
+void DeviceImpl::ended(FrameImpl& f) { waitFlipped(f, book_.ended(f)); }
+
+DeviceImpl::StallFact DeviceImpl::stallFact(const FrameImpl& f) const {
+    const FrameImpl::Wait& w = f.wait();
+    StallFact s;
+    s.waits = w.waits(), s.holds = f.reserved_ && !f.finished_ && !f.released_;
+    if (!s.waits) return s;
+    s.told = w.told;
+    if (w.growthRegistered) {  // its growth's facts are the growth's (WaitBook::growths): it waits until served or refused
+        s.kind = StallFact::Kind::Growth, s.need = f.waitBytes;
+        return s;
+    }
+    s.kind = w.kind == FrameImpl::Wait::Kind::Deficit ? StallFact::Kind::Deficit : StallFact::Kind::Placement;
+    const RoomSample& r = w.rec;
+    s.woken = wakesOf(r.token, r.budget, r.bytes, f.seq_, r.frameGen, r.noMake);
+    s.obstacle = r.token.obstacle, s.cohort = r.token.cohort, s.need = w.need, s.chunk = w.chunk;
+    s.lineageHeld = w.chunk.key && frameHeld(f, w.chunk.key);
+    return s;
+}
+
+bool DeviceImpl::heldBehindGrowths(const BudgetImpl* on, const FrameImpl* self, bool counted) const {
+    if (book_.growths().empty()) return false;  // the frame's path with no growth registered: no walk, no counter touched
+    if (counted) inst.walkVisits.fetch_add(book_.growths().size(), std::memory_order_relaxed);
+    std::vector<const FrameImpl*> gs;
+    gs.reserve(book_.growths().size());
+    size_t me = needplan::kNotAGrowth;
+    for (const auto& [seq, g] : book_.growths()) {
+        if (g == self) me = gs.size();
+        gs.push_back(g);
+    }
+    const BudgetImpl* const req = self ? self->budget_ : on;
+    return needplan::behindGrowths(
+        gs.size(), me, [&](size_t i, size_t j) { return gs[i]->seq_ < gs[j]->seq_; },
+        [&](size_t i, size_t j) { return gs[i]->budget_->sharesChain(j == needplan::kNotAGrowth ? req : gs[j]->budget_); },
+        needplan::NoInherit{});
+}
+
+std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups() const {
+    using Node = const BudgetImpl*;
+    // The frames holding memory that wait, by gpu.h's one definition: a runnable wake not yet delivered ends a
+    // placement's wait (a told frame waits until its own next call); a registered growth's facts are its growth's
+    // (the growths' list below), a frame-local deficit waits for its caller's grow.
+    std::vector<needplan::StallWait<Node>> waits;
+    std::vector<FrameImpl*> frames;  // parallel to `waits`: the template's groups index into it
     for (const auto& [seq, f] : frames_) {
-        if (!f->roomWaiting_ || f->finished_ || f->released_ || !f->reserved_) continue;
-        WaitingFrame w;
-        w.f = f;
-        // Every node of its chain whose limit refuses `need` now (each node has its own limit: fits checks them all).
-        auto nodes = [&](uint64_t need) {
-            for (const BudgetImpl* b = f->budget_; b; b = b->parent())
-                if (b->usedLocked() + need > b->limit()) w.obstacles.push_back({K::Node, b});
-        };
-        if (f->waiting) {  // a registered growth
-            w.growth = true;
-            nodes(f->waitBytes);
-            // Refused nowhere now and not served by this pass's serveGrowths: behind an older growth on its chain
-            // (growths first, none overtakes an older one it shares a chain with), whose obstacles are its own.
-            if (w.obstacles.empty())
-                for (const auto& [gs, g] : waiting_) {
-                    if (g->seq_ >= f->seq_ || !g->budget_->sharesChain(f->budget_)) continue;
-                    for (const BudgetImpl* b = g->budget_; b; b = b->parent())
-                        if (b->usedLocked() + g->waitBytes > b->limit()) w.obstacles.push_back({K::Node, b});
-                }
-        } else if (f->deficitWaiting_) {  // its caller's grow answers it: stuck only where that grow would not fit now
-            w.growth = true;
-            nodes(f->waitNeed_);
+        const StallFact s = stallFact(*f);
+        if (!s.waits || !s.holds) continue;
+        needplan::StallWait<Node> w{seq, f->budget_, 0, false, 0, false, false};
+        if (s.kind == StallFact::Kind::Growth) {
+            w.need = s.need;
+        } else if (s.kind == StallFact::Kind::Deficit) {
+            // An answered local deficit waits while its Frame ticket does not wake (the model's stallWaiter): its
+            // frame's room come back (a slot returned) answers it, whether or not a callback is registered.
+            if (s.woken) continue;
+            w.need = s.need, w.deficit = true;
         } else {
-            const RoomSample& r = f->waitRec_;
-            // Room came back for it and its wake is not yet delivered (no waiter registered): not waiting. A frame told
-            // (AHolderEnds, or called at a stall's edge) waits until its own next call.
-            const bool woken = wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen);
-            if (!f->told_ && woken) continue;
-            nodes(f->waitNeed_);
-            // The pool's bound and the device are judged by the refusal's own ticket (their decision is not re-run
-            // here): an obstacle while it does not wake.
-            if (!woken && r.token.obstacle == needplan::Obstacle::Device) w.obstacles.push_back({K::Device, nullptr});
-            if (!woken && r.token.obstacle == needplan::Obstacle::Bound)
-                w.obstacles.push_back({K::Pool, f->budget_->root()});
+            const bool woken = s.woken;
+            if (!s.told && woken) continue;
+            // Its request's chunk (D8): the pool's bound judged against it now; the device by the evidence the layer
+            // has (needplan::deviceObstacle): its refusal's ticket while it does not wake and carries no recovery
+            // cohort, or the lineage for this very chunk held (the device refused it at a gated entry, nothing the gate
+            // reads moved since).
+            const FrameImpl::WaitChunk& c = s.chunk;
+            w.need = s.need, w.chunk = c.bytes;
+            w.exact = c.bytes && f->budget_->root()->pool.idle.hasExact(c.kind, c.bytes);
+            w.deviceRefused = needplan::deviceObstacle(s.obstacle, s.cohort != needplan::kNoCohort, woken,
+                                                       c.bytes && s.lineageHeld);
         }
-        out.push_back(std::move(w));
+        waits.push_back(w), frames.push_back(f);
     }
-    return out;
-}
-
-bool DeviceImpl::inScope(const FrameImpl& f, const StallObstacle& o) const {
-    switch (o.kind) {
-        case StallObstacle::Kind::Node: return o.b->holds(f.budget_);
-        case StallObstacle::Kind::Pool: return f.budget_->root() == o.b;
-        case StallObstacle::Kind::Device: return true;
-    }
-    return false;
-}
-
-uint64_t DeviceImpl::holdingIn(const StallObstacle& o) const {
-    if (o.kind != StallObstacle::Kind::Device) return o.b->subtreeHolding();
-    uint64_t n = 0;
-    for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) n += r->subtreeHolding();
-    return n;
-}
-
-bool DeviceImpl::outsideThing(const StallObstacle& o) const {
-    // By scope (the model's obstacle table, beside kGateReads): a free in progress gives memory, never credit; a maker
-    // is charged along its chain and, placing or admitting, takes its root's pool; idle memory is the pool's and the
-    // device's; a readback hold is its frame's chain's.
-    switch (o.kind) {
-        case StallObstacle::Kind::Node: return o.b->subtreeMakers() || o.b->subtreeHolds();
-        // Never the pool's idle chunks: a wait at the bound means its decision found them unable to cover the
-        // shortfall (it batches them when they can), and nothing else returns them.
-        case StallObstacle::Kind::Pool: return o.b->poolMakers() || o.b->pool.retiring || o.b->subtreeHolds();
-        case StallObstacle::Kind::Device: {
-            if (pressureState_.makers || freesInProgress_ || !retired_.empty() || readbackHolds_) return true;
-            // Idle and kept memory only while a frame or a call waits on a Device ticket: the pressure step retires it
-            // then, and only then.
-            bool deviceWaits = false;
-            for (const Waiter& w : waiters_) deviceWaits |= w.token.obstacle == needplan::Obstacle::Device;
-            for (const auto& [seq, f] : frames_)
-                deviceWaits |= f->roomWaiting_ && f->waitRec_.token.obstacle == needplan::Obstacle::Device;
-            if (!deviceWaits) return false;
-            if (!spare_.empty()) return true;
-            for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
-                if (r->pool.idle.size()) return true;
-            return false;
-        }
-    }
-    return true;
-}
-
-std::vector<DeviceImpl::StallGroup> DeviceImpl::stalledGroups(const std::vector<WaitingFrame>& ws) const {
-    // The closure (gpu.h, "Room"): the greatest set of waiting frames in which each frame has an obstacle that is
-    // closed (every frame holding memory in its scope is in the set, and nothing else there can give room) and in whose
-    // scope another member holds. A frame needs room at every obstacle that refuses it, so one closed obstacle keeps it;
-    // it is dropped only when each has something outside, and its drop can open its members' obstacles in turn.
-    const size_t n = ws.size();
-    std::vector<char> in(n, 1);
-    std::vector<std::vector<char>> open(n);
-    for (size_t i = 0; i < n; ++i) {
-        open[i].resize(ws[i].obstacles.size());
-        for (size_t k = 0; k < ws[i].obstacles.size(); ++k) open[i][k] = outsideThing(ws[i].obstacles[k]);
-    }
-    auto members = [&](const StallObstacle& o) {
-        uint64_t m = 0;
-        for (size_t j = 0; j < n; ++j) m += in[j] && inScope(*ws[j].f, o);
-        return m;
+    if (waits.size() < 2) return {};
+    std::vector<needplan::StallGrowth<Node>> growths;
+    growths.reserve(book_.growths().size());
+    for (const auto& [seq, g] : book_.growths()) growths.push_back({seq, g->budget_, g->waitBytes});
+    auto budget = [](Node b) {
+        return needplan::StallBudget<Node>{b->parent() ? b->parent() : b, b->usedLocked(), b->limit(),
+                                           b->subtreeHolding(), b->subtreeMakers() != 0, b->subtreeHolds() != 0,
+                                           b->pool.held, b->poolMakers() != 0, b->pool.retiring != 0};
     };
-    auto closed = [&](size_t i, size_t k) {
-        if (open[i][k]) return false;
-        const StallObstacle& o = ws[i].obstacles[k];
-        const uint64_t m = members(o);
-        return m >= 2 && m == holdingIn(o);
-    };
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (size_t i = 0; i < n; ++i) {
-            if (!in[i]) continue;
-            bool stays = false;
-            for (size_t k = 0; k < ws[i].obstacles.size() && !stays; ++k) stays = closed(i, k);
-            if (!stays) in[i] = 0, changed = true;
-        }
-    }
-    // Linked groups: members joined through a closed obstacle where both hold. Two frames not linked are not one stall.
-    std::vector<size_t> up(n);
-    for (size_t i = 0; i < n; ++i) up[i] = i;
-    auto find = [&](size_t i) {
-        while (up[i] != i) i = up[i] = up[up[i]];
-        return i;
-    };
-    for (size_t i = 0; i < n; ++i) {
-        if (!in[i]) continue;
-        for (size_t k = 0; k < ws[i].obstacles.size(); ++k) {
-            if (!closed(i, k)) continue;
-            for (size_t j = 0; j < n; ++j)
-                if (in[j] && inScope(*ws[j].f, ws[i].obstacles[k])) up[find(j)] = find(i);
-        }
-    }
+    // The device's scope: every frame holding memory; outside it besides those, a maker, a free pending or in
+    // progress, a readback hold, and idle or kept memory while a frame or a call waits on a Device ticket (told
+    // included: the pressure step is due for it, decide).
+    needplan::StallDevice dev{};
+    for (const BudgetImpl* r : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+        dev.frames += r->subtreeHolding(), dev.idle = dev.idle || r->pool.idle.size() != 0;
+    dev.idle = dev.idle || !spare_.empty();
+    dev.makers = pressureState_.makers != 0;
+    dev.pending = freesInProgress_ != 0 || !retired_.empty();
+    dev.readback = readbackHolds_ != 0;
+    // The same records decide presses for (pressDue): a registered Device ticket that does not wake, a frame's Device
+    // record not woken or told.
+    for (const Waiter& w : waiters_)
+        dev.deviceWaits = dev.deviceWaits || (w.token.obstacle == needplan::Obstacle::Device && !wakes(w));
+    for (const auto& [seq, f] : frames_) dev.deviceWaits = dev.deviceWaits || pressDue(*f);
+    const std::vector<needplan::StallGroup> gs = needplan::stallGroups<Node>(
+        std::span<const needplan::StallWait<Node>>(waits), std::span<const needplan::StallGrowth<Node>>(growths),
+        budget, dev, [](uint64_t a, uint64_t b) { return a < b; });
     std::vector<StallGroup> out;
-    std::vector<size_t> at(n, SIZE_MAX);
-    for (size_t i = 0; i < n; ++i) {
-        if (!in[i]) continue;
-        const size_t r = find(i);
-        if (at[r] == SIZE_MAX) at[r] = out.size(), out.emplace_back();
-        StallGroup& g = out[at[r]];
-        g.frames.push_back(ws[i].f);
-        ++g.scope.frames, ++g.scope.waiting, g.scope.growths += ws[i].growth;
+    for (const needplan::StallGroup& g : gs) {
+        if (!needplan::stalled(g.scope)) continue;  // its members hold, all wait, nothing else is in its closed scopes
+        StallGroup& o = out.emplace_back();
+        o.scope = g.scope;
+        for (size_t i : g.frames) o.frames.push_back(frames[i]);
     }
-    // Each group is fed to needplan::stalled (its members hold, all wait, nothing else is in its closed scopes).
-    out.erase(std::remove_if(out.begin(), out.end(), [](const StallGroup& g) { return !needplan::stalled(g.scope); }),
-              out.end());
     return out;
 }
 
 bool DeviceImpl::stalledWith(FrameImpl& self) const {
     // The fast path, a necessary condition for a non-empty closure: fewer than two frames waiting on anything (one
     // device-wide count, not waiters per obstacle) is never a stall.
-    if (roomWaitingCount_ < 2) return false;
-    for (const StallGroup& g : stalledGroups(waitingFrames()))
-        if (std::find(g.frames.begin(), g.frames.end(), &self) != g.frames.end()) return true;
+    if (book_.count() < 2) return false;
+    for (const StallGroup& g : stalledGroups())
+        if (!needplan::growthCircle(g.scope) && std::find(g.frames.begin(), g.frames.end(), &self) != g.frames.end())
+            return true;
     return false;
 }
 
 void DeviceImpl::judgeStall(Deferred& d) {
-    if (roomWaitingCount_ < 2) return;  // the fast path (stalledWith)
-    const std::vector<WaitingFrame> ws = waitingFrames();
-    if (ws.size() < 2) return;
-    for (const StallGroup& g : stalledGroups(ws)) {
+    if (book_.count() < 2) return;  // the fast path (stalledWith)
+    for (const StallGroup& g : stalledGroups()) {
         if (needplan::growthCircle(g.scope)) {
             // The one place the layer picks (a growth waiter waits on its grow's callback, with no call AHolderEnds could
             // answer): the youngest registered growth of the group is refused; that frame stops waiting, still holds its
             // memory and owes its end, its caller's own step. With none registered yet, the deficits' grows are their
             // answer.
-            FrameImpl* youngest = nullptr;
-            for (FrameImpl* f : g.frames)
-                if (f->waiting && (!youngest || f->seq_ > youngest->seq_)) youngest = f;
-            if (!youngest) continue;
+            const size_t y = needplan::youngestGrowth(
+                g.frames.size(), [&](size_t i) { return stallFact(*g.frames[i]).kind == StallFact::Kind::Growth; },
+                [&](size_t i, size_t j) { return g.frames[i]->seq_ < g.frames[j]->seq_; });
+            if (y == needplan::kNotAGrowth) continue;
+            FrameImpl* const youngest = g.frames[y];
             youngest->setWaiting(false);
             std::string why = "every frame holding memory on budget '" + youngest->budget_->name() +
                               "' and the budgets it shares room with waits to grow: the youngest's growth is refused "
@@ -2787,8 +3280,8 @@ void DeviceImpl::judgeStall(Deferred& d) {
         }
         // Every waiter there not on a growth or a frame-local deficit is called once; their frames stay waiting, told.
         for (FrameImpl* f : g.frames) {
-            if (f->waiting || f->deficitWaiting_) continue;
-            f->told_ = true;
+            if (stallFact(*f).kind != StallFact::Kind::Placement) continue;
+            told(*f);
             for (size_t i = 0; i < waiters_.size();) {
                 if (waiters_[i].frame != f->seq_) {
                     ++i;
@@ -2841,7 +3334,8 @@ bool DeviceImpl::nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const
     return retired_.size() + freesInProgress_ <= ownEntries;
 }
 
-needplan::Now DeviceImpl::nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame) const {
+needplan::Now DeviceImpl::nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame,
+                                  bool noMake) const {
     needplan::Now n;
     const BudgetImpl* root = budget->root();
     n.marks = root->marksLocked(), n.credits = root->creditsLocked();
@@ -2853,7 +3347,7 @@ needplan::Now DeviceImpl::nowFor(const needplan::Token& t, BudgetImpl* budget, u
         n.frameGone = !f || f->released_;
     }
     if (t.obstacle == needplan::Obstacle::Device) n.nothingBack = nothingBack(0, f);
-    n.fits = budget->everFits(bytes);
+    n.fits = budget->everFits(noMake ? 0 : bytes);
     return n;
 }
 
@@ -2863,13 +3357,14 @@ bool DeviceImpl::registerTicket(const RoomTicket& t, std::function<void()> fn) {
     w.token = TA::token(t);
     // A budget of this device (the ticket names this device): every budget lives as long as its device.
     w.budget = static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t)));
-    w.bytes = TA::bytes(t), w.frame = TA::frame(t), w.frameGen = TA::frameGen(t);
+    w.bytes = TA::bytes(t), w.frame = TA::frame(t), w.frameGen = TA::frameGen(t), w.noMake = TA::noMake(t);
+    w.serial = TA::serial(t);
     if (w.token.obstacle == needplan::Obstacle::Frame && !ticketedFrame(w.frame)) return false;  // its frame is gone
     w.fn = std::move(fn);
     // Judged now, against the state now: an event between the refusal and this call is not missed (late registration).
     if (wakes(w)) {
         if (w.budget->root() == frame_.get()) noteCall(frame_.get());
-        if (FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr) setRoomWaiting(*f, false);  // a runnable wake
+        woke(w);  // a runnable wake
         m_.defer(std::move(w.fn));
         return true;
     }
@@ -2900,7 +3395,7 @@ void DeviceImpl::decide() {
         }
         if (w.token.obstacle == needplan::Obstacle::Gate) --gateWaiters_;
         if (w.budget->root() == frame_.get()) noteCall(frame_.get());
-        if (FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr) setRoomWaiting(*f, false);  // a runnable wake
+        woke(w);  // a runnable wake
         d.push_back(std::move(w.fn));
         waiters_[i] = std::move(waiters_.back());
         waiters_.pop_back();
@@ -2908,13 +3403,9 @@ void DeviceImpl::decide() {
     // Waiting records not (yet) registered: a frame's device refusal that stays unresolved presses the device as a
     // registered one does (another root's frame ending credits only that root; its idle chunks need the pressure step
     // before an E2 can come).
-    if (roomWaitingCount_)
-        for (const auto& [seq, f] : frames_) {
-            if (!f->roomWaiting_ || f->waiting || f->deficitWaiting_) continue;
-            const RoomSample& r = f->waitRec_;
-            if (r.token.obstacle == needplan::Obstacle::Device && !wakesOf(r.token, r.budget, r.bytes, seq, r.frameGen))
-                stays.push_back(f->budget_->root());
-        }
+    if (book_.count())
+        for (const auto& [seq, f] : frames_)
+            if (pressDue(*f)) stays.push_back(f->budget_->root());
     if (!stays.empty()) pressDevice(stays);
     // Last, in the same hold: the one stall judgement, its callbacks after the growths' and the wakes' (gpu.h, "Room").
     judgeStall(d);
@@ -2927,9 +3418,11 @@ FrameImpl::~FrameImpl() {
     Deferred d;
     {
         DeviceLock l(dev_->m_);
+        // Released with its last handle (no release() call): its waiting ends with it, as release()'s does.
+        if (!released_) dev_->ended(*this);
         released_ = true;
         maybeFinish(d);
-        assert(finished_ && !waiting && "a frame destroyed unfinished, or on the device's waiting list");
+        assert(finished_ && !wait().growthRegistered && "a frame destroyed unfinished, or on the device's waiting list");
         if (ticketed_) {  // a ticket naming it finds it gone from now (Budget::whenRoom answers false)
             dev_->frames_.erase(seq_);
             dev_->m_.changed();
@@ -2950,16 +3443,13 @@ void FrameImpl::roomChanged() {
 }
 
 void FrameImpl::setWaiting(bool on) {
-    if (on == waiting) return;
-    waiting = on;
-    dev_->setRoomWaiting(*this, on);  // a growth waits on its chain's room: form S's waiting too
+    if (on == wait().growthRegistered) return;
+    dev_->growth(*this, on);  // a growth waits on its chain's room: form S's waiting too
     if (!on) waitForGraph = false, waitPlaces.clear(), roomChanged();  // its growth granted or refused
     // A growth that stops waiting (granted, refused or released) is a marked change: an admission waits behind a
     // waiting growth on its chain (growths first), and is called when the growth leaves the list.
     if (!on) budget_->marked();
     dev_->m_.changed();
-    if (on) dev_->waiting_.emplace(seq_, this);
-    else dev_->waiting_.erase(seq_);
 }
 
 uint64_t FrameImpl::reserved() const {
@@ -2998,11 +3488,14 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                              AllocFail* fail, Refusal* answer) {
     const uint64_t size = alignUp(bytes);
     align = std::max<uint64_t>(align, kAlign);
-    auto failed = [&](AllocFail f, Refusal a) -> Block* {
+    // The retry's own refusal: the call's answer unless what makeChunk met outranks it (Composer::own).
+    auto failed = [&](AllocFail f, const Refusal& a) -> Block* {
         if (fail) *fail = f;
-        if (answer) *answer = dev_->placementAnswer(a, *this);
+        assert(DeviceImpl::tlCall && "a placement outside its frame's call");
+        if (answer) *answer = Composer::own(*dev_, *DeviceImpl::tlCall, a, this);
         return nullptr;
     };
+    reqChunk_ = {};  // none, until the request reaches a new chunk
     if (used_ + size > reserved_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
@@ -3033,6 +3526,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             // marks: a sibling's reservation blocks it, not the frame) and its owner grows the frame.
             const uint64_t chunk = newChunk(size, physical_, reserved_);
             const uint64_t extra = physical_ + chunk > reserved_ ? physical_ + chunk - reserved_ : 0;
+            // The chunk this request makes, and the key takeChunk's gated entry records for it (DeviceImpl::frameHeld).
+            reqChunk_ = {kind, chunk, DeviceImpl::lineageKey(reqKey_, uint64_t(kind), chunk)};
             // The frame's reservation once the chunk is placed: what its request needs its chain to hold.
             const uint64_t needs = satAdd(reserved_, extra);
             if (!budget_->everFits(needs)) {
@@ -3064,8 +3559,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                 return true;
             };
             if (extra) {
-                bool waits = false;
-                dev_->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(budget_); });
+                const bool waits = dev_->heldBehindGrowths(budget_, nullptr, true);
                 Block* anew = nullptr;
                 if (!waits && !budget_->fits(extra) && loanRule(anew)) return anew;
                 if (waits || !budget_->fits(extra)) {
@@ -3079,17 +3573,21 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             }
             Arena ar;
             DeviceImpl::Took took;
-            took.frame = this;
+            took.frame = this, took.needs = needs;
             if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc, need, took)) {
                 if (need && *need) return nullptr;  // made outside the lock, then the caller retries
                 Block* anew = nullptr;
-                if (took.fail == AllocFail::Bound && loanRule(anew)) return anew;
+                // The frame's own loan as the obstacle only at a plain wait at the bound: a batch scheduled for this
+                // request is its room, which it waits for (the model's), not a reason to give back or end the frame.
+                if (took.fail == AllocFail::Bound && !took.batched && loanRule(anew)) return anew;
                 Refusal a;
                 switch (took.fail) {
                     case AllocFail::Bound:
-                        why = "the frame pool is at its bound (" + std::to_string(root->limit()) +
-                              " bytes) with no chunk of " + memKindName(kind) + " that holds " + std::to_string(chunk) +
-                              " bytes: physical memory, which no growth answers";
+                        why = "the frame pool is at its bound (" + std::to_string(root->limit()) + " bytes) with no chunk of " +
+                              memKindName(kind) + " that holds " + std::to_string(chunk) + " bytes" +
+                              (took.batched ? ": " + std::to_string(took.shortfall) +
+                                                  " idle bytes sent to their free for this request"
+                                            : std::string(": physical memory, which no growth answers"));
                         a = dev_->roomWait(needplan::Obstacle::Bound, budget_, needs);
                         break;
                     case AllocFail::Gate:
@@ -3098,8 +3596,12 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                               " wait for the gate (physical memory, which no growth answers)";
                         a = dev_->gateWait(budget_, needs);
                         break;
-                    case AllocFail::Standing:  // a retry with nothing the gate reads moved since its refusal
-                        a = dev_->standingRefusal(budget_, needs, this);
+                    case AllocFail::Standing: {  // a retry with nothing the gate reads moved since its refusal
+                        bool redecide = false;
+                        a = dev_->standingRefusal(budget_, needs, this, &redecide);
+                        // Its own unblocked loan given back: the whole request decided again, from its arenas on (the
+                        // model's), so a request the room given back serves is served now.
+                        if (redecide) return allocBlock(kind, bytes, why, align, need, fail, answer);
                         if (a.action() == Refusal::Action::LoansEnd) {
                             took.fail = AllocFail::Loans;
                             why = loansEndText();
@@ -3112,6 +3614,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                               std::to_string(chunk) + " bytes of " + memKindName(kind) +
                                               " (physical memory, which no growth answers)";
                         break;
+                    }
                     default: {  // the device, here or at this call's makeChunk; or a lowered limit there
                         DeviceImpl::Call* call = DeviceImpl::tlCall;
                         const bool cut = call && call->met == DeviceImpl::Call::Met::Cut;
@@ -3120,11 +3623,9 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                         memKindName(kind) + " chunk of " + std::to_string(chunk) + " bytes was made"
                                   : "the device refused " + std::to_string(chunk) + " bytes of " + memKindName(kind) +
                                         ": physical memory, which no growth answers";
-                        if (took.ownMaker) {
-                            a = dev_->deviceWait(took.entry, took.at, budget_, needs, this);  // never Never itself
-                        } else if (call) {  // its exit hold answers, once the call has left
-                            call->budget = budget_, call->bytes = needs, call->frame = this;
-                        }
+                        // Its own maker's refusal is answered here (never Never itself); the call's (at makeChunk, or
+                        // within its maker's span) by its exit, once the call has left (Composer::exit).
+                        if (took.ownMaker) a = dev_->deviceWait(took.entry, took.at, budget_, needs, this);
                         break;
                     }
                 }
@@ -3221,7 +3722,7 @@ void FrameImpl::maybeFinish(Deferred& d) {
     // reserves none): decide() answers whoever waits for it, on any root. It is no memory: a Device ticket (its
     // credits) is not answered by it.
     if (surfaceBack) dev_->surfacesFreed();
-    if (waiting) {
+    if (wait().growthRegistered) {
         setWaiting(false);
         // Moved, never copied: a copy of what it captured would be destroyed here, under the lock.
         if (waitDone) d.push_back([done = std::move(waitDone)] { done(false, "the frame was released"); });
@@ -3244,10 +3745,10 @@ Frame::StreamAnswer FrameImpl::stream(uint32_t key, uint64_t bytes) {
         // Refused (the device, or a lowered limit): the retry reports it (DeviceImpl::Call), making nothing again.
         if (!dev_->makeChunk(need)) attempt = DeviceImpl::kGrowthRetries - 1;
     }
-    // The call's exit (one hold): what it made and did not use goes idle, it leaves as a maker, and what makeChunk met
-    // is answered now that it has left.
-    const Refusal met = call.finish(!out.bytes.empty());
-    if (met) out.refused = met;
+    // The call's exit (one hold): what it made and did not use goes idle, it leaves as a maker, and its one answer is
+    // composed now that it has left (Composer::exit). Every refusal of a stream region is for memory.
+    const CallAnswer a = call.finish(!out.bytes.empty(), out.refused, true);
+    if (a.composed()) out.refused = a.refused();
     return out;
 }
 
@@ -3258,7 +3759,13 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         out.refused = TA::never();
         return out;
     }
-    dev_->setRoomWaiting(*this, false);  // its next call ends its waiting; a refusal in this hold restarts it
+    // A call: it ends the refusal the frame waits on (a refusal in this hold restarts it); a registered growth waits on
+    // until it is served or refused, whatever the frame asks meanwhile.
+    const FrameCall fc(*dev_, this);
+    if (DeviceImpl::tlCall) DeviceImpl::tlCall->facts.attempt(fc.sample());
+    // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's exit
+    // answers the cut (Composer::exit).
+    if (DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) return out;
     reqKey_ = DeviceImpl::lineageKey(2, key, bytes);  // a stream region: its key and exact bytes
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
@@ -3301,8 +3808,10 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
     Grow result = Grow::Refused;
     {
         DeviceLock l(dev_->m_);
-        if (!released_ && !waiting) dev_->setRoomWaiting(*this, false);  // its next call ends its waiting
-        if (!released_ && !waiting) result = growLocked(key, charges::growth(bytes), {}, done, d);
+        if (!released_) {
+            const FrameCall fc(*dev_, this);  // a second growth is refused while one waits
+            if (!wait().growthRegistered) result = growLocked(key, charges::growth(bytes), {}, done, d);
+        }
     }
     runAll(d);
     return result;
@@ -3322,14 +3831,14 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
     {
         DeviceLock l(dev_->m_);
         if (!released_) {
-            if (!waiting) dev_->setRoomWaiting(*this, false);  // its next call ends its waiting
+            const FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph);
             const uint64_t size = shortfallOf(places);
             // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
             // taken from it) and the frame's own waiting growth left as it is. Else refused while the frame's growth
             // waits, as the byte form is.
             if (!size) result = Grow::Granted;
-            else if (!waiting) result = growLocked(kWholeFrame, size, std::move(places), done, d);
+            else if (!wait().growthRegistered) result = growLocked(kWholeFrame, size, std::move(places), done, d);
         }
     }
     runAll(d);
@@ -3345,21 +3854,21 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
         roomChanged();  // refused: its Frame ticket's retry answers
         return Grow::Refused;
     }
-    bool olderWaits = false;
-    dev_->forWaiting([&](FrameImpl* w) { olderWaits |= w->budget_->sharesChain(budget_); });
+    // A new grow registers behind any registered growth on a chain meeting its own (growths first).
+    const bool olderWaits = dev_->heldBehindGrowths(budget_, nullptr, true);
     if (!olderWaits && budget_->fits(size)) {
         budget_->charge(size);
         reserve(size);
         roomChanged();  // granted
         return Grow::Granted;
     }
-    setWaiting(true), waitBytes = size, waitKey = key;
-    waitForGraph = !places.empty(), waitPlaces = std::move(places);
     // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held weakly: a frame
     // whose handles all go is released, which refuses the growth (and a frame gone has no recordings left to refuse
-    // streams of).
+    // streams of). The callback is built first, its caller's moved in (no copy), and only then is the growth
+    // registered: a throw leaves no growth registered, no callback lost, nothing counted (WaitBook::growth commits its
+    // list entry before the record and the count).
     std::weak_ptr<FrameImpl> weak = shared_from_this();
-    waitDone = [weak, key, done](bool granted, const std::string& why) {
+    auto body = [weak, key, done = std::move(done)](bool granted, const std::string& why) {
         if (auto self = granted ? nullptr : weak.lock()) {
             Deferred dd;
             {
@@ -3370,6 +3879,11 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
         }
         if (done) done(granted, why);
     };
+    std::function<void(bool, const std::string&)> callback(std::move(body));  // may allocate: before registering
+    setWaiting(true);
+    waitBytes = size, waitKey = key;
+    waitForGraph = !places.empty(), waitPlaces = std::move(places);
+    waitDone.swap(callback);  // cannot throw
     // decide() serves it, or refuses it by the circle rule, as this hold ends (I17).
     return Grow::Waiting;
 }
@@ -3453,12 +3967,12 @@ void FrameImpl::release() {
         DeviceLock l(dev_->m_);
         if (released_) return;
         released_ = true;
-        dev_->setRoomWaiting(*this, false);  // its end ends its waiting
+        dev_->ended(*this);  // its end ends its waiting
         roomChanged();  // released: a Frame ticket's retry answers never
         dev_->m_.changed();  // a released frame no longer closes a circle
         // Its growth for a graph is refused now, not served while its recordings finish: record() refuses a released
         // frame, so no grant could be used. Moved, never copied: a copy of what it captured would be destroyed here.
-        if (waiting && waitForGraph) {
+        if (wait().growthRegistered && waitForGraph) {
             setWaiting(false);
             if (waitDone) d.push_back([done = std::move(waitDone)] { done(false, "the frame was released"); });
             waitDone = nullptr;
@@ -3469,12 +3983,12 @@ void FrameImpl::release() {
 }
 
 void DeviceImpl::serveGrowths(Deferred& d) {
-    // Oldest frame first: a waiting growth that fits is granted; one that does not blocks the younger ones on its
-    // chain, which may not overtake it.
-    if (waiting_.empty()) return;
+    // Oldest frame first: a waiting growth that fits is granted; one that does not blocks the younger ones on a chain
+    // meeting its own, which may not overtake it (growth order: served and refused growths have left WaitBook::growths, so an
+    // older growth still registered there is one this pass did not serve).
+    if (book_.growths().empty()) return;
     std::vector<FrameImpl*> waiters;  // in admission order; a grant takes one off the list below
     forWaiting([&](FrameImpl* w) { waiters.push_back(w); });
-    std::vector<BudgetImpl*> blocked;
     for (FrameImpl* f : waiters) {
         // A growth for a graph is served at the figure its dry run gives under this hold: the frame's own placements
         // may have moved since it began to wait (a recording done returns its slots). None short: granted, nothing
@@ -3498,12 +4012,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
             f->waitDone = nullptr;
             continue;
         }
-        bool behind = false;
-        for (BudgetImpl* b : blocked) behind |= b->sharesChain(f->budget_);
-        if (behind || !f->budget_->fits(f->waitBytes)) {
-            blocked.push_back(f->budget_);
-            continue;
-        }
+        if (heldBehindGrowths(nullptr, f, false) || !f->budget_->fits(f->waitBytes)) continue;
         f->budget_->charge(f->waitBytes);
         f->reserve(f->waitBytes);
         f->setWaiting(false);
@@ -3694,7 +4203,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     MakerEntry entry;
     DeviceImpl::AtCommit at;
     DeviceImpl::LineageScope lineage(retryOf, DeviceImpl::shapeMix(DeviceImpl::shapeMix(
-                                                  DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), alignUp(bytes)));
+                                                  DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), bytes));
     lineage.at(budget_);
     {
         DeviceLock l(dev_->m_);
@@ -3852,18 +4361,35 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
     Deferred d;
     {
         DeviceLock l(dev->m_);
+        // Whether this refusal's own answer recorded its frame's wait, in this hold: a waiting answer, or a stall's
+        // AHolderEnds, which records the wait told (placementAnswer). Only this call's composer sets it, to the
+        // serial that record was issued, never an earlier refusal of the recording (`refused_` keeps that one), so the
+        // rollback below takes back this record alone.
+        uint64_t recorded = 0;  // its serial (WaitRecord); 0: none
         if (state() != RecordingState::Refused && refusalKind_ == RefusalKind::None) {
             refusalKind_ = kind;
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
             if (kind == RefusalKind::Physical && frame && live()) {
-                refused_ = dev->placementAnswer(
-                    dev->deviceRefusalWithoutMaker(frame->budget_, frame->reserved_, frame.get()), *frame);
-                if (refused_.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
-                if (refused_.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
+                const uint64_t before = dev->refusalSerial_;
+                CallAnswer a = Composer::passOpen(*dev, *this, std::move(why));
+                refused_ = a.refused(), refusalShortfall_ = a.shortfall();
+                // The serial its answer's record was issued, if it recorded one (a wait, or AHolderEnds told).
+                if ((refused_.waits() || refused_.action() == Refusal::Action::AHolderEnds) &&
+                    dev->refusalSerial_ != before)
+                    recorded = dev->refusalSerial_;
+                why = a.takeWhy();
             }
         }
-        if (counted) refuse(std::move(why), d, rule);
-        else refuseMemory(std::move(why), d);
+        // The recording's stop allocates (its settlement, its completion's snapshot). Should it throw once the pass's
+        // answer has recorded the frame's wait, that wait goes with the answer that is not given, as placementAnswer's
+        // own judgement does: a call of the frame ends the refusal it waits on, its told flag with it (FrameCall).
+        try {
+            if (counted) refuse(std::move(why), d, rule);
+            else refuseMemory(std::move(why), d);
+        } catch (...) {
+            if (recorded) dev->withdraw(*frame, recorded);  // that record alone, if the frame still waits on it
+            throw;
+        }
     }
     runAll(d);
 }
@@ -4067,7 +4593,10 @@ void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
         l.unlock();
         return;
     }
-    const Completion c = doneCompletion;
+    // Its `what` is the recording's refusal() as it stands now: record's exit composes a refused recording's report
+    // after the refusal fired its completion (Composer::exit), so the snapshot taken then may be the retry's.
+    Completion c = doneCompletion;
+    c.what = refusal_;
     l.unlock();
     callOut(fn, c);
 }
@@ -4100,6 +4629,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
     out.refused = TA::never();  // not a readback slot readable here, a slot its frame keeps, or its frame finished
     if (!dev) return out;
     DeviceLock l(dev->m_);
+    FrameCall fc(*dev, frame.get());  // its frame's call, whatever it answers
     const std::span<const std::byte> b = readbackLocked(slot);
     if (b.empty()) return out;
     // A slot its frame keeps: a later graph of the frame may write it (gpu.h, Recording::holdReadback).
@@ -4111,22 +4641,21 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
     // bound) is charged the rest now, or not held when the budget has no room for it, or a growth waits on its chain.
     if (a.charge < a.alloc.bytes) {
         const uint64_t rest = a.alloc.bytes - a.charge;
-        bool waits = false;
-        dev->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(frame->budget_); });
+        const bool waits = dev->heldBehindGrowths(frame->budget_, nullptr, true);
         // Not waited for: the bytes are readable only inside this hook (readbackLocked), so the caller copies or
         // consumes them there, or ends the frame (gpu.h, Refusal::Action::ReadsInHook). No ticket.
         if (waits || !frame->budget_->fits(rest)) {
-            dev->setRoomWaiting(*frame, false);  // its call ends its waiting
+            frame->reqChunk_ = {};  // its credit alone: no fresh chunk
             // In a scope stalled with the frame counted: a holder must end (AHolderEnds); else not waitable.
             const Refusal r = dev->placementAnswer(
                 dev->roomWait(waits ? needplan::Obstacle::Growth : needplan::Obstacle::Budget, frame->budget_,
                               satAdd(frame->reserved_, rest)),
-                *frame);
+                fc.sample());
             if (r.state() == Refusal::State::OwnEvent) {
                 out.refused = r;
                 return out;
             }
-            dev->setRoomWaiting(*frame, false);  // the request is consumed: the caller reads in its hook
+            fc.noWait(TA::serial(r.ticket()));  // consumed: the caller reads in its hook (not a wait)
             out.refused = TA::ownEvent(Refusal::Action::ReadsInHook);
             return out;
         }
@@ -4568,6 +5097,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         nat->open(po);
         bool memory = false;
         if (std::string why = takeRefusal(&memory); !why.empty()) {  // the pass is not begun: nothing more is recorded
+            if (memory) r.dev->parkAt(DeviceImpl::ParkPoint::PassRefused);  // testing: refused, outside the lock
             // A driver out of memory (an attachment view) is physical, as at the texture's placement: no growth
             // answers it, and it carries no shortfall.
             if (memory) why += ": physical memory, which no growth answers";
@@ -4906,6 +5436,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         out = c.alloc;
         return true;
     }
+    Call* call = tlCall;
     // The one decision, for the one part (gpu.h, "Release", "Room"): a Batch it schedules is performed by the
     // placement's retry (its owner waits for the completed frees, a marked change).
     uint64_t parts[4] = {};
@@ -4918,7 +5449,6 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         if (!c.fresh) ++p.reused;
         return true;
     };
-    Call* call = tlCall;
     switch (step) {
         case needplan::Step::Exact:
             if (p.idle.takeExact(kind, size, c)) return take();
@@ -4943,15 +5473,32 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 took.fail = AllocFail::Standing;
                 return false;
             }
+            if (need && call) {
+                // Room for the make's claim, taken before anything is recorded or reserved (claim): once the chunk is
+                // made, its two records are pushed into capacity already there, so no throw can leave it owned by no
+                // one. Each reservation counted in `growing` pushes at most one claim, so the pool's list needs room
+                // for its claims plus every make in flight, this one included; this thread's list needs one more.
+                // First, so a throw here leaves nothing behind: no lineage entered, no maker, no reservation.
+                p.claimed.reserve(p.claimed.size() + p.growing + 1);
+                if (tlClaims) tlClaims->reserve(tlClaims->size() + 1);
+            }
             // A gated entry records the frame's lineage; it holds only once the device refuses it (exitCall; the
-            // fallback below), so a served one leaves the frame's next request an arrival.
+            // fallback below), so a served one leaves the frame's next request an arrival. Nothing from here to the
+            // reservation's `return false` can throw, so the record is always the call's to undo (`lineageFrame`).
             const bool enters = !inSpan && took.frame && pressureState_.gated;
             if (enters) frameEntered(*took.frame, key);
+            // The attempt ends the request's lineage unless the device refuses it: a gated entry's own, or an earlier
+            // gated entry's that a Normal attempt of the same request meets (a served, unclaimed or undone make ends it).
+            const bool ends = enters || (!inSpan && took.frame && took.frame->linEntered_ && took.frame->linKey_ == key);
             if (need && call) {
                 if (!inSpan)
                     call->entered = true, call->entry = enterMaker(took.frame ? took.frame->budget_ : root, true),
-                    call->at = atCommit(root);
-                if (enters) call->lineageFrame = took.frame;
+                    call->facts.committed(atCommit(root));
+                if (ends)
+                    call->lineageFrame = took.frame, call->linKey = key, call->linE2 = took.frame->linE2_,
+                    call->linE3 = took.frame->linE3_;
+                // The request this reservation is for: what makeChunk's refusal or a cut is reported for.
+                if (took.frame) call->facts.making(took.frame->budget_, took.needs, took.frame, kind, size);
                 p.held += size;  // counted from now: no other call takes the room while this one is made
                 ++p.growing;
                 *need = {root, kind, size, root->marksLocked()};
@@ -4967,14 +5514,18 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
             const bool ok = alloc(kind, size, out);  // refused: pressure is marked
             if (ok) p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
             if (took.ownMaker) leaveMaker(took.entry, ok ? needplan::Exit::Published : needplan::Exit::Refused, 0);
-            if (ok && enters) took.frame->linEntered_ = false;  // served: its entry records nothing
+            if (ok && ends) took.frame->linEntered_ = false;  // served: the request's lineage ends
             if (ok) return true;
-            if (!took.ownMaker && call) call->met = Call::Met::Device;
+            if (!took.ownMaker && call) {  // within the call's maker span: its exit answers it, for this request
+                call->met = Call::Met::Device;
+                if (took.frame) call->facts.making(took.frame->budget_, took.needs, took.frame, kind, size);
+            }
             took.fail = AllocFail::Physical;
             return false;
         }
         case needplan::Step::None:
             took.fail = AllocFail::Bound;
+            took.batched = pl.outcome == needplan::Outcome::Batch, took.shortfall = pl.shortfall;
             return false;
     }
     assert(false && "a step needplan::decide chose found nothing to take");
@@ -4984,6 +5535,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
 bool DeviceImpl::makeChunk(Growth& g) {
     Call* call = tlCall;
     assert(call && "a chunk made for a retry outside a placement call");
+    parkAt(ParkPoint::Reserved);  // testing: its room reserved, its make not begun (a limit cut may land here)
     {
         // A limit lowered below the pool since the room was reserved: no new chunk until the pool is within it
         // (Budget::setLimit). The reservation goes back, a marked change, and the call's retry reports the cut.
@@ -4993,7 +5545,8 @@ bool DeviceImpl::makeChunk(Growth& g) {
             --p.growing, p.held -= g.size;
             call->pending = {};
             g.root->rollBack(0);  // its pool room back: a marked change
-            call->met = Call::Met::Cut, call->cutMarks = g.marks;
+            call->met = Call::Met::Cut;
+            call->facts.cut(g.marks);
             return false;
         }
     }
@@ -5486,13 +6039,13 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
     Admission out;
     // The maker's exit (gpu.h, "Room"), in one hold: the rollback (what it made retired as speculative), needplan::
     // leave, the answer; the decision and the callbacks follow as the hold ends.
-    //  - A limit lowered before a make (`device` false): answered against the new limit: never when the request no
-    //    longer fits it; otherwise a ticket on the marks at the commit, which the cut moved, so it is called at once
-    //    and its retry decides afresh (a ticket on the marks after the cut and the rollback would wait for a change
-    //    that may never come).
-    //  - The device refused a make: never only for a gated call that met no non-speculative return and no credit since
-    //    its commit, with nothing but its own rollback able to come back (needplan::deviceNever); else a Device ticket
-    //    on its commit's samples (a call that reserved in Normal also waits for its cohort's recovery).
+    //  - A limit lowered before a make (`device` false): answered against the new limit: never when the request (its
+    //    bytes as asked, which nothing in the call changes) no longer fits it; otherwise a ticket on the marks at the
+    //    commit, which the cut moved, so it is called at once and its retry decides afresh (a ticket on the marks after
+    //    the cut and the rollback would wait for a change that may never come).
+    //  - The device refused a make: a Device ticket on its commit's samples, never Never (deviceAnswer: Never is the
+    //    standing refusal's, on a retry that made no entry); a call that reserved in Normal also waits for its
+    //    cohort's recovery.
     auto undo = [&](bool device) {
         uint64_t spec = 0;
         size_t entries = 0;
@@ -5508,15 +6061,18 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
             }
             out.what = "the frame pool's limit (" + std::to_string(root->limit()) +
                        " bytes) was lowered below what it holds before the admission's chunks were made";
-            out.refused = roomWait(needplan::Obstacle::Bound, b, c.total, c.marks);
+            // An attempt the cut undid: its entry is cleared as it leaves, so no lineage is handed back (the presented
+            // one included): the retry is an arrival.
+            out.refused = TA::wait(TA::ticket(needplan::roomToken(needplan::Obstacle::Bound, c.marks), id_, b, 0, c.total));
             return;
         }
         out.refused = deviceAnswer(c.entry, c.at, b, c.total, entries, nullptr);
         if (out.refused.never()) out.what = deviceFinal("the admission's memory was") + " (" + out.what + ")";
     };
-    // An exceptional exit (an allocation that throws, a string that cannot be built) undoes the commit as a refusal
-    // would, under the lock, before the exception leaves: nothing taken, reserved or charged stays behind, and the
-    // maker leaves.
+    // An exceptional exit before the frame is published (a backend's allocate that throws, a refusal's text that cannot
+    // be built, the finish's free lists) undoes the commit as a refusal would, under the lock, before the exception
+    // leaves: nothing taken, reserved or charged stays behind, and the maker leaves. Nothing that follows the finish's
+    // move of the frame out of the commit throws; memory a backend made before throwing is the backend's to give back.
     struct Guard {
         DeviceImpl* d;
         BudgetImpl* b;
@@ -5579,17 +6135,20 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
 }
 
 std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
-    std::shared_ptr<FrameImpl> f = std::move(c.frame);
+    // What can throw (each arena's free list) is built before anything moves: a throw leaves the commit whole, the
+    // frame still the commit's, for its caller to undo. The moves below cannot throw (the arenas were reserved).
+    std::array<Arena, 4> built;
     for (int k = 0; k < 4; ++k) {
         if (!c.parts[k]) continue;
-        Arena a;
+        Arena& a = built[k];
         a.alloc = c.chunk[k];
         a.alloc.speculative = false;  // taken by a commit: a refused placement's chunk is used now
         a.free[0] = a.alloc.bytes;  // a larger idle chunk lent at the bound: the frame may use all of it
         a.charge = c.parts[k];
-        f->arenas.push_back(std::move(a));
     }
-    return f;
+    for (int k = 0; k < 4; ++k)
+        if (c.parts[k]) c.frame->arenas.push_back(std::move(built[k]));
+    return std::move(c.frame);
 }
 
 void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t& entries) {
@@ -5662,8 +6221,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     for (const auto& sf : r.surfaces)
         if (std::static_pointer_cast<SurfaceImpl>(sf)->state_ != SurfaceState::Free)
             return wait(needplan::Obstacle::Surface, false);
-    bool growthWaits = false;
-    forWaiting([&](FrameImpl* w) { growthWaits |= w->budget_->sharesChain(b); });
+    const bool growthWaits = heldBehindGrowths(b, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
     const needplan::Plan pl = decideRoom(root, c.parts, !r.noLoan);
@@ -5691,7 +6249,8 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     }
     // The commit, atomic under this hold: exact chunks and loans taken, fresh bytes reserved in the pool's held bytes,
     // the charge on every ancestor, the surfaces held. Only the makes are left. What can throw (the frame and its
-    // vectors) is made first, before anything is taken, so a throw leaves the pool and the budgets as they were.
+    // vectors) is made first, before anything is taken, so a throw leaves the pool and the budgets as they were; a throw
+    // from its finish (the arenas' free lists) is undone as a refusal is.
     auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
     f->surfaces.reserve(r.surfaces.size());
     f->arenas.reserve(4);
@@ -5732,7 +6291,14 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     c.frame = f;
     c.marks = b->marksLocked();
     if (!c.unmade) {
-        out.frame = finishCommit(c);  // nothing to make: served under this hold
+        try {
+            out.frame = finishCommit(c);  // nothing to make: served under this hold
+        } catch (...) {  // undone in this hold, as makeCommitted's guard undoes a commit with makes
+            uint64_t spec = 0;
+            size_t entries = 0;
+            rollBackCommit(b, c, spec, entries);
+            throw;  // the frame, finished, goes with the commit (outside the lock)
+        }
         return out;
     }
     c.maker = true, c.entry = enterMaker(b, true), c.at = atCommit(b);  // a maker from this hold to its exit
@@ -5797,17 +6363,15 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     // The call's exit (one hold): what it made and did not use goes idle, it leaves as a maker, and what makeChunk met
     // is answered now that it has left (gpu.h, "Room").
     auto ri = std::static_pointer_cast<RecordingImpl>(r);
-    const Refusal met = call.finish(ri->state() != RecordingState::Refused);
-    if (met) {
+    // A refused recording is this thread's until returned: its own answer is read without the lock. A refusal for
+    // memory carries its kind (Placement or Physical); any other is final.
+    const bool published = ri->state() != RecordingState::Refused;
+    CallAnswer a = published ? call.finish(true, {}, false, ri.get())
+                             : call.finish(false, ri->refused_, ri->refusalKind_ != RefusalKind::None, ri.get());
+    if (a.composed()) {  // nothing here allocates: the report is moved in
         DeviceLock l(m_);
-        ri->refused_ = met;
-        if (met.never()) {
-            const Call& c = call.state();
-            ri->refusal_ += "; " + (c.met == Call::Met::Device
-                                        ? deviceFinal("its memory was")
-                                        : tooLarge("its frame's reservation of " + std::to_string(c.bytes) + " bytes",
-                                                   c.budget, c.bytes));
-        }
+        ri->refused_ = a.refused(), ri->refusalKind_ = a.kind(), ri->refusal_ = a.takeWhy();
+        ri->refusalShortfall_ = a.shortfall();
     }
     return r;
 }
@@ -5842,6 +6406,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         ++recordingsAlive_;
         r->id_ = ++recordingIds_;
         r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
+        // A call of its frame (another device's frame, or a released one, is not touched), whatever it answers.
+        const FrameCall fc(*this, r->frame.get());
+        if (tlCall) tlCall->facts.attempt(fc.sample());
         r->graph = std::make_shared<const PassGraph>(graph);
         r->labels = labels;
         r->derived = Memo::process().get(graph, api_);
@@ -5861,9 +6428,14 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse(validate(g, labels));
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
+        } else if (tlCall && tlCall->met == Call::Met::Cut) {
+            // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again. A memory
+            // refusal, physical (no growth answers it) and uncounted, as a slot's refused chunk is (the caller broke no
+            // rule), whose answer and report the call's exit composes (Composer::exit).
+            r->refusalKind_ = RefusalKind::Physical;
+            refuse(std::string(), false);
         } else {
-            setRoomWaiting(*r->frame, false);  // its next call ends its waiting; a refusal in this hold restarts it
-            r->frame->reqKey_ = requestKey(g);   // its lineage's request: a different one replaces the lineage
+            r->frame->reqKey_ = r->reqKey_ = requestKey(g);  // its lineage's request: a different one replaces it
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
             r->ledger->recording = r->id_;
@@ -6040,6 +6612,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         const Place pl = placeOf(sd);
                         std::string w;
                         AllocFail fail = AllocFail::None;
+                        if (tlCall) tlCall->facts.placing(s);  // the slot a make's refusal or a cut is reported for
                         sb.block = fr.allocBlock(pl.kind, pl.bytes, w, pl.align, need, &fail, &answer);
                         if (!sb.block && need && *need) break;  // made outside the lock: the recording is retried
                         if (!sb.block) {
@@ -6064,7 +6637,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                 why = "slot " + r->slotName(s) + ": the device refused its texture (budget '" +
                                       fr.budget_->name() + "'): physical memory, which no growth answers";
                                 memoryRefused = RefusalKind::Physical;
-                                answer = placementAnswer(deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr), fr);
+                                answer = Composer::own(
+                                    *this, *tlCall,
+                                    deviceRefusalWithoutMaker(fr.budget_, fr.reserved_, &fr, r->reqKey_), &fr);
                                 if (answer.never()) why += "; " + deviceFinal("its texture was");
                                 if (answer.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
                                 break;
@@ -6108,6 +6683,11 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     r->refusal_ = why;
                     r->maybeDone(d);
                 } else {
+                    // Its pass opens refuse for memory outside the lock (the driver's answer before refuseOnRecorder
+                    // takes it): the device's state and the frame's room as this hold finds them, the baseline its
+                    // Device ticket is built from then (the same-hold rule: earlier, so a return in between calls it).
+                    const AtCommit at = atCommit(fr.budget_);
+                    r->openBase_ = {at.returnGen, at.credits, pressureState_.cohort, freesSettled_, fc.sample()};
                     // Committed: products, surfaces, seeds, the frame's kept slots.
                     auto conservative = Obligations{kStageCompute | kStageVertex | kStageFragment | kStageColorTarget |
                                                         kStageDepthTarget | kStageCopy | kStageTile,
@@ -6950,7 +7530,7 @@ struct DeviceImpl::CreationGuard {
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf) {
     const uint64_t size = alignUp(bytes);
-    LineageScope lineage(retryOf, shapeMix(4, size));
+    LineageScope lineage(retryOf, shapeMix(4, bytes));  // the request's exact bytes (gpu.h, Lineage), not its charge
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     CreationGuard guard{this, nullptr, size, {}};
@@ -7021,6 +7601,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     std::vector<Allocation> made;
+    made.reserve(1);  // owned from its make on: nothing that can throw comes between the make and `made`
     CreationGuard guard{this, nullptr, size, {}, &made};
     AtCommit at;
     {
@@ -7094,7 +7675,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
 std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range, Lineage retryOf) {
     RoleScope role_(Role::Committing);
     auto r = std::static_pointer_cast<RangeImpl>(range);
-    LineageScope lineage(retryOf, shapeMix(6, r ? charges::staging(r->bytes_) : 0));
+    LineageScope lineage(retryOf, shapeMix(6, r ? r->bytes_ : 0));  // the range's exact bytes, not the staging charge
     lineage.at(resident_.get());
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0, charge = 0;
@@ -7228,7 +7809,10 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
+    // What it makes is owned from its make on: by `made` (room reserved before the first make), then by its wrappers,
+    // made before the memory, so nothing that can throw comes between a make and its owner (the guard undoes `made`).
     std::vector<Allocation> made;
+    made.reserve(comps.size());
     CreationGuard guard{this, nullptr, 0, {}, &made};
     AtCommit at;
     {
@@ -7240,6 +7824,8 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         guard.b = b, guard.charge = total, guard.entry = enterMaker(b, false), guard.active = true;
         at = atCommit(b);
     }
+    p->mem.reserve(p->comps_.size());
+    for (size_t i = 0; i < p->comps_.size(); ++i) p->mem.push_back(std::make_shared<OwnedAlloc>(this, Allocation{}));
     for (const ComponentDesc& c : p->comps_) {
         Allocation a;
         if (!create(MemKind::Product, c.kind, c.bytes, c.texture, a)) break;
@@ -7253,6 +7839,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         notePressure();
         b->rollBack(total);  // as allocate
         leaveMaker(guard.entry, needplan::Exit::Refused, spec);
+        p->mem.clear();  // its wrappers, empty: nothing to free
         p->state_ = ProductState::Refused;
         p->refused_ = deviceAnswer(guard.entry, at, b, total, made.size(), nullptr);
         p->refusal_ = p->refused_.never() ? deviceFinal("product '" + p->label_ + "' was") : "refused by the device";
@@ -7260,7 +7847,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     }
     for (size_t i = 0; i < made.size(); ++i) {
         const ComponentDesc& c = p->comps_[i];
-        p->mem.push_back(std::make_shared<OwnedAlloc>(this, made[i]));
+        p->mem[i]->a = made[i];
         p->memIds[i] = nextMemId();
         p->mem[i]->budget = b, p->mem[i]->charged = alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
     }
@@ -7329,7 +7916,9 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     lineage.at(surface_.get());
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
+    // Owned from its make on, as product's: `made` reserved, the surface and its vectors made before the memory.
     std::vector<Allocation> made;
+    made.reserve(planes.size());
     CreationGuard guard{this, surface_.get(), total, {}, &made};
     AtCommit at;
     {
@@ -7356,14 +7945,16 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
         guard.entry = enterMaker(surface_.get(), false), guard.active = true;
         at = atCommit(sb);
     }
-    for (const PlaneDesc& p : planes) {
+    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
+    sf->allocs.reserve(sf->planes_.size()), sf->memIds.reserve(sf->planes_.size());
+    for (const PlaneDesc& p : sf->planes_) {
         Allocation a;
         if (!create(MemKind::Surface, p.kind, p.bytes, p.texture, a)) break;
         made.push_back(a);
     }
     DeviceLock l(m_);
     guard.active = false;
-    if (made.size() != planes.size()) {
+    if (made.size() != sf->planes_.size()) {
         uint64_t spec = 0;
         for (const Allocation& a : made) spec += rollBackMade(a);  // what it made: to its free, speculative
         notePressure();
@@ -7372,7 +7963,6 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
         out.refused = deviceAnswer(guard.entry, at, surface_.get(), total, made.size(), nullptr);
         return out;
     }
-    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
     for (const Allocation& a : made) sf->allocs.push_back(a), sf->memIds.push_back(nextMemId());
     sf->charged = total;
     leaveMaker(guard.entry, needplan::Exit::Published, 0);
@@ -7605,6 +8195,23 @@ PressureView pressureView(Device& d) {
     DeviceLock l(di.m_);
     const needplan::Pressure& p = di.pressureState_;
     return {p.gated, needplan::gateAvailable(p), di.nothingBack(0, nullptr), p.cohort, p.returnGen};
+}
+
+uint64_t waitingFrames(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    DeviceLock l(di.m_);
+    return di.book_.count();
+}
+
+FrameWaitView frameWaitView(Frame& f) {
+    auto& fi = static_cast<FrameImpl&>(f);
+    DeviceLock l(fi.dev_->m_);
+    FrameWaitView v;
+    const DeviceImpl::StallFact s = fi.dev_->stallFact(fi);
+    v.waiting = s.waits, v.told = s.told, v.lineageHeld = s.lineageHeld;
+    using K = DeviceImpl::StallFact::Kind;
+    if ((s.kind == K::Placement || s.kind == K::Deficit) && s.obstacle == needplan::Obstacle::Device) v.cohort = s.cohort;
+    return v;
 }
 
 RoomTicket rootTicket(Device& d, Budget& b) {

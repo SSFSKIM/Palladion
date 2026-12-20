@@ -539,6 +539,7 @@ class Mobject(Placement, StyleMixin):
     def set_default(cls, **kwargs) -> None:
         import functools
 
+        _stepping.guard_score(f"{cls.__name__}.set_default")
         if kwargs:
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:
@@ -579,17 +580,20 @@ class Mobject(Placement, StyleMixin):
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
         It sits where the original is drawn: a copy that leaves an owner carries the
         owners' mapping in its own state."""
-        from .copying import copy_placed
+        from .plain_reads import deepcopy_at_line
 
-        return copy_placed(self)
+        return deepcopy_at_line(self, {})
 
     def deepcopy(self) -> Mobject:
         return self.copy()
 
-    def __deepcopy__(self, memo):
-        from .copying import copy_placed
+    def __copy__(self):
+        # A second Python wrapper sharing a drawable is not an independent handle.
+        return self.copy()
 
-        return copy_placed(self, memo)
+    def __deepcopy__(self, memo):
+        from . import plain_reads
+        return plain_reads.deepcopy_at_line(self, memo)
 
 
 def _refuse_updater_after_play(handle, method: str, item: str) -> None:

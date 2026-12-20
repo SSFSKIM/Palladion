@@ -15,6 +15,7 @@ pld_library(pld_eval
           src/step_bake.cpp
           src/external_step.cpp
           src/trail.cpp
+          src/path_place.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -37,7 +38,7 @@ pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp t
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
           tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp tests/glyph_choice_test.cpp
           tests/glyph_choice_eval_test.cpp tests/view_group_digest_test.cpp tests/view_group_test.cpp
-          tests/scene_map_test.cpp
+          tests/scene_map_test.cpp tests/redraw_slot_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 # C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
 target_compile_definitions(pld_eval_paths_test PRIVATE

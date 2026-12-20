@@ -2,6 +2,7 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -567,18 +568,23 @@ void Engine::read(const std::function<void(const Core&)>& f) const {
   f(core_);
 }
 
+// Reclaimed.flag asks the core to try reclaim again rather than fall back or judge a Device wait.
+// Count only non-speculative memory this call finished releasing on the scheduler thread. A rollback
+// never published its bytes (counting it could keep a refuse/make/free cycle alive); pressure and
+// deferredBytes only start a free. Earlier evictions and other threads' returns wake their own tickets.
+bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
+  if (!r.allowed) {
+    // The layer counts the incident. A scheduler on a frame path cannot give the core a valid answer.
+    std::fputs("loop: scheduler reclaim refused on a frame-path thread\n", stderr);
+    std::abort();
+  }
+  return r.freed() > 0;
+}
+
 // The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth; N2's
 // Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
 // today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
-// The reclaim seam: runs the reclaim step and answers whether it freed anything: the non-speculative device memory
-// this step released on this thread (gpu.h, Reclaimed::freed()). A release completed on another thread is in no call's
-// figure; it wakes the waiters it serves through their own tickets, and S4's pool fallback reads only this step's.
-bool Engine::reclaimFreed() {
-  const gpu::Reclaimed r = dev_.reclaim();
-  return r.allowed && r.freed() != 0;
-}
-
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
 std::size_t Engine::learnedShapes() {
@@ -1249,7 +1255,7 @@ void Engine::execSched(const Effect& e) {
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
       if (e.flag) evictProducts();
-      r.flag = reclaimFreed();
+      r.flag = reclaimFreed(dev_.reclaim());
       if (e.flag) {
         // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge
         // is read after pressure has evicted the store entries no live instance still holds.
@@ -1981,6 +1987,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
+  if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   post(c);
   if (c.commit != CommitResult::Done) return;

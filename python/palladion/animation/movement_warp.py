@@ -75,7 +75,7 @@ class Homotopy(ManimAnimation):
 
     def __init__(self, homotopy, mobject, run_time=3, apply_function_kwargs: dict | None = None, *,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
-                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
                  introducer: bool = False, key: str | None = None):
         what = type(self).__name__
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,

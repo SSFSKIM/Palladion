@@ -185,6 +185,10 @@ class Engine {
   void callLastStageWaiter();
   // Product tickets registered and not yet called.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called; }
+  // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
+  // and the check's result (a schedule that puts a core event between the check and the answer). Set before the first
+  // job is added.
+  std::function<void(std::uint32_t, AttemptId, CommitResult)> onCommitChecked_;
   class Resolver;
   class Capacities;
   struct UnitTrack;
@@ -216,7 +220,7 @@ class Engine {
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   void registerPlacement(Req req, const gpu::RoomTicket& ticket);  // a kept placement's ticket, after Recorded
-  bool reclaimFreed();  // whether this step returned non-speculative memory
+  static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);

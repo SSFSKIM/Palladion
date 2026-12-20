@@ -405,11 +405,15 @@ enum class RoomObstacle : uint8_t {
 // the return generation; or the frame's generation) with the request's bytes. A placement's ticket (record,
 // Frame::stream) also carries its frame's number and usable-local-change generation (moved by a slot coming back or the
 // last readback hold dropped; not by the recording's own unwind), so its own frame's room coming back calls it too,
-// judged at registration as well. Budget::whenRoom resolves them under the
-// device's lock, which it takes anyway: another device's ticket, or a frame's whose frame is gone, is refused there
-// (false), keeping nothing. A frame is found by number in a table only a refusal that names the frame adds it to,
-// and that only such a frame's destruction takes it out of (a flag it reads), so no lock and no lookup is added to a
-// path that does not wait.
+// judged at registration as well. A refusal for the device's own memory outside the frame's arenas (a pass's attachment
+// view at open) is a Device ticket that carries no frame generation: the frame's local room cannot answer it. A device
+// refusal no fresh make caused (a placed texture in an arena the frame holds, a pass's memory) is marked so: its
+// request adds no charge, so a lowered limit, which revokes nothing held, never makes it impossible; every other
+// ticket's request is its whole bytes.
+// Budget::whenRoom resolves them under the device's lock, which it takes anyway: another device's ticket, or a frame's
+// whose frame is gone, is refused there (false), keeping nothing. A frame is found by number in a table only a refusal
+// that names the frame adds it to, and that only such a frame's destruction takes it out of (a flag it reads), so no
+// lock and no lookup is added to a path that does not wait.
 class RoomTicket {
 public:
     RoomTicket() = default;
@@ -422,7 +426,8 @@ public:
     //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
     //  - a placement (record, Frame::stream, a readback hold): the reservation its frame needs with the placement made
     //    (the frame's reservation, plus what the new chunk, or the readback chunk's rest, adds beyond it); a device
-    //    refusal at record time no fresh make caused (a placed texture, a pass's memory), the frame's reservation;
+    //    refusal at record time no fresh make caused (a placed texture, a pass's memory), the frame's reservation,
+    //    which a registration judges as no new charge;
     //  - a Frame ticket: 0 (the frame's own room, which its caller grows).
     uint64_t bytes() const { return bytes_; }
 
@@ -435,6 +440,8 @@ private:
     uint64_t sample_[3] = {};      // marks; or return generation, credits, cohort; or return generation; or frame's
     uint64_t bytes_ = 0;           // the request, for a lowered limit that makes it impossible
     uint64_t frameGen_ = 0;        // a placement's (not a Frame ticket's): its frame's usable-local-change generation
+    bool noMake_ = false;          // a device refusal no fresh make caused: judged on no new charge
+    uint64_t serial_ = 0;          // the refusal that recorded its frame's wait: only it wakes that record (0: none)
 };
 
 // A request's lineage at the gate (Release, "Room"): what a refusal of an admission or a creation hands back
@@ -443,9 +450,11 @@ private:
 // independent equal one, and keeps no record of either. It carries the marks the gate's decision read at the request's
 // last gated entry (the device's non-speculative return generation, and its root's credits: a credit anywhere on the
 // chain it is charged along), the device and the root, and a digest of the request's shape (the operation, its parts'
-// kinds and exact bytes or descriptions, the loan policy). Empty unless a gated entry was made. A call presenting none,
-// or one whose device, root or shape does not match the call, is an arrival, not an error. A frame keeps its own lineage
-// (its placements: record, Frame::stream) in the layer, with no argument.
+// kinds and exact requested bytes or descriptions, the loan policy). The bytes are as asked, not as charged: two
+// requests whose aligned charges are equal are different shapes, and a staged copy's are its range's. Empty unless a
+// gated entry was made. A call presenting none, or one whose device, root or shape does not match the call, is an
+// arrival, not an error. A frame keeps its own lineage (its placements: record, Frame::stream) in the layer, with no
+// argument.
 class Lineage {
 public:
     Lineage() = default;
@@ -474,9 +483,10 @@ private:
 //  - a placement (Recording::refused(), Frame::StreamAnswer::refused) answers Wait, OwnEvent(AHolderEnds),
 //    OwnEvent(LoansEnd) or Never; a Frame ticket (a frame-local shortage) is the only ticket that can outlive its
 //    scope, and whenRoom then answers false.
-// Every Never's text (the entry's text accessor) says why the answer is final: the device's final refusal
-// ("refused by the device, and nothing the device holds can come back") is told apart from a request larger than a
-// budget can ever hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)").
+// Every Never's text (the entry's text accessor) says why the answer is final: the device's final refusal ("refused by
+// the device, and nothing the device holds can come back") is told apart from a request larger than a budget can ever
+// hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)"). Never is answered only from a check
+// against the state at the moment of the answer, never from a sample taken earlier in the call.
 class Refusal {
 public:
     enum class State : uint8_t {
@@ -485,6 +495,8 @@ public:
         OwnEvent,  // refused, and no room event answers it: the event action() names, which the caller observes itself
         Never,     // refused for good: the same request is refused again whatever else happens
     };
+    // An own event the retry meets stands over a wait met earlier in the same call: the caller's act comes first, and
+    // the request it then makes meets the device afresh.
     enum class Action : uint8_t {
         None,
         LastUnbind,       // Product::resize: the last recording that binds the product's old memory is done with it
@@ -775,12 +787,14 @@ struct SurfaceAnswer {
 // are left, outside the lock, no room returned between them. Only the device refusing a make, or a limit lowered
 // below the pool before a make begins, undoes it: what it took goes back idle, what it made goes to its free once
 // (speculative: made and never published, its release returns nothing to a device wait), its charge and surfaces go
-// back, and the change is marked for others. Undone by a lowered limit, it answers against the new limit: never when
-// its request no longer fits, else a ticket on its root's marks from before the cut, which is called at once (a
-// placement's undo the same). Nothing is protected, assigned or earmarked, and no waiter holds or frees anything. Chunks go to
-// their free for four reasons only: a batch's shortfall; a lowered limit's excess (Budget::setLimit); the device's
-// refusals (pressure on every pool, spent by the next step, which frees every pool's idle chunks and the idle
-// staging and kept ranges); and the idle point's trim past the floor.
+// back, and the change is marked for others. Undone by a lowered limit, an admission answers against the new limit:
+// never when its request (its bytes as asked) no longer fits, else a ticket on its root's marks from before the cut,
+// which is called at once. A placement's undo always answers that ticket: its request is its frame's room as its make
+// found it, which may have come back since, so its retry decides against the new limit. Nothing is protected, assigned
+// or earmarked, and no waiter holds or frees anything. Chunks go to their free for four reasons only: a batch's
+// shortfall; a lowered limit's excess (Budget::setLimit); the device's refusals (pressure on every pool, spent by the
+// next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the idle point's trim past
+// the floor.
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
@@ -792,11 +806,19 @@ struct SurfaceAnswer {
 //    (a commit, a placement's reservation, a growth granted, a free started): it returns none.
 //  - the device (Device: the device refused a make after the call's reservation): on a non-speculative return (memory
 //    that was published, released and acknowledged), a credit under its root (since the call's commit), a lowered limit
-//    that makes it impossible, nothing left on the device that can come back (nothing held, idle, being made or on its
-//    way to its free), or once, for a call that reserved while the device was not under pressure, when the device's
-//    recovery completes (below). Never on the release of memory a refused or undone call made and never published
-//    (speculative): two calls that a device giving nothing more refuses end in never (each on the retry that presents
-//    its lineage, the gate form below) rather than calling each other.
+//    that makes it impossible (never one whose call made no chunk: it adds no charge), nothing left on the device that
+//    can come back (nothing held, idle, being made or on its way to its free), or once, for a call that reserved while
+//    the device was not under pressure, when the device's recovery completes (below). Never on the release of memory a
+//    refused or undone call made and never published (speculative): two calls that a device giving nothing more refuses
+//    end in never (each on the retry that presents its lineage, the gate form below) rather than calling each other. A
+//    refusal for the device's own memory that its call made no chunk for (a pass's memory, a placed texture) that
+//    observed the device while a make was in flight or speculative bytes were outstanding is woken by the recovery that
+//    refusal opens, which completes once no make is in flight and no speculative free is pending. A pass refused after
+//    its open observed the device at its recording's commit, so any of these since that commit calls it as it
+//    registers: a non-speculative return, a credit under its root, a completed recovery, or a free settled, speculative
+//    or not. A pass's refusal for the device's own memory at its open (no chunk made for it) is called at registration
+//    when the device completed a recovery since its recording's commit, even if a new maker has since put the device
+//    under pressure again: that recovery is an event it did not see.
 //  - the gate (Gate: the device is under pressure and the gate is not available): when it is, on a non-speculative
 //    return, or a lowered limit that makes the request impossible.
 //  - its frame (Frame: the frame's own reservation cannot hold a placement; a grow answers it): when the frame's room
@@ -835,9 +857,10 @@ struct SurfaceAnswer {
 // or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's next request is one too.
 // An admission or a creation has no object until it succeeds, so its caller carries it: a device refusal after a gated
 // entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing
-// `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). One whose device, root or shape
-// does not match the call, or none, is an arrival; the layer keeps no record of either, so independent equal requests
-// stay independent.
+// `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). A refusal before the call
+// attempts anything (held back at the gate, a room wait) hands back the lineage it presented; an attempt a lowered
+// limit undid hands back none, so its retry is an arrival. One whose device, root or shape does not match the call, or
+// none, is an arrival; the layer keeps no record of either, so independent equal requests stay independent.
 // Memory the device gets back from outside the layer (another process's, the driver's own) is none of these: such a
 // wait retries on them or at its owner's pace, never on that lift alone (a signal for it is L2's follow-up). This
 // owner-paced external recovery is kept as it was: a retry held back at the gate is answered by its last entry's
@@ -850,19 +873,33 @@ struct SurfaceAnswer {
 // waiting where only it holds are no stall), and nothing else there can give room: no maker in flight, no pending
 // free, no idle memory the pool or the pressure step would use, no readback hold. An obstacle is the device, a budget
 // node whose limit refuses the request (each node has its own), or a root's pool at its bound; its scope is what is
-// charged through it. After any pass of the layer's decision (the end of every hold that changed what a waiter could
-// wait on), a stalled scope is reported:
+// charged through it. A waiting frame's obstacles are the ones its request meets now, as the layer knows them: the
+// device refuses it while its refusal's ticket is unwoken, or while the device's refusal of its fresh chunk at a gated
+// entry stands (nothing the gate reads has moved since); a refusal owed its cohort's recovery wake is no device
+// obstacle until that wake has come, and the recovery's own pass judges what remains. A frame stays in a stall while
+// one of its obstacles is closed with a partner holding there. After any pass of the layer's decision (the end of
+// every hold that changed what a waiter could wait on), a stalled scope is reported:
 //  - where every waiting frame waits to grow, the youngest registered growth is refused (Frame::grow's done(false),
 //    "end this frame"); otherwise each waiting placement's ticket is called once and its next call answers
 //    OwnEvent(AHolderEnds), its growths staying registered.
-// The events that can form a stall no refusal's own answer reports, so that a pass must: a maker's exit, a holder's
-// drop (a frame's end, a readback hold's drop), and a growth's registration (a grow that registers behind an older
-// growth, or a deficit's grow that no longer fits, forms it at its registration). The events that cannot (each stall
-// they could form is reported by a refusal's own answer or a later pass):
+// The events that can form a stall no refusal's own answer reports, so that a pass must:
+//  - a maker's exit;
+//  - a holder's drop (a frame's end, a readback hold's drop);
+//  - a growth's registration (a grow that registers behind an older growth, or a deficit's grow that no longer fits,
+//    forms it at its registration);
+//  - a pending free's completion: a speculative one is no E2 and wakes no device waiter, so where it was the last
+//    thing keeping a scope open (a readback hold dropped, or a frame holding only credit ended, while it was pending)
+//    its completion closes the scope; the reclaim step's second hold is that pass;
+//  - a limit cut, for a growth registered by a direct grow (no refusal before it, so no ticket the cut wakes): a cut
+//    that refuses such growths under a node only they hold closes a circle at the cut, and the cut's pass judges it.
+// The events that cannot (each stall they could form is reported by a refusal's own answer or a later pass):
 //  - a ticket's registration: waiting starts at the refusal;
-//  - a pending free's completion: it marks every root and wakes device and gate waiters;
-//  - a limit change: a cut moves the room of every frame under the cut budget, whose tickets sample it (their
-//    retries' own answers judge), and a raise is a credit under its root, which only removes obstacles.
+//  - a limit cut for every other waiter: it moves the room of every frame under the cut budget that a ticket names or
+//    whose call's retry has decided an answer its exit will give, which a placement's ticket samples (a placed
+//    texture's included), so the cut calls it and its retry's own answer judges; a pass's refusal at its open carries
+//    no frame generation (fix 5), so the cut alone does not satisfy its wake (a stall the cut closes can still report
+//    to it), and it is answered at its own retry;
+//  - a limit raise: a credit under its root, which only removes obstacles.
 // The caller's contract for AHolderEnds is the action's (Refusal::Action::AHolderEnds), and it rests on fairness: a
 // frame or a readback hold that holds memory and is not waiting is eventually ended or dropped by its holder without
 // needing a waiting frame to progress.
@@ -884,8 +921,11 @@ struct SurfaceAnswer {
 // place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
-// growth that waits is served before any new admission on its budget, the oldest frame's first: a younger growth that
-// would fit registers and waits behind an older one on a chain they share. When every frame that
+// growth that waits is served before any new admission, placement credit or readback's rest on a chain it shares
+// (Growth), the oldest frame's first: a younger growth that would fit registers and waits behind an older one on a
+// chain they share. A request held behind growths is stuck while any growth it waits behind is, directly or through
+// older ones: their refusing nodes are its stall obstacles beside its own (one rule, needplan::behindGrowths, which
+// the layer and its model both run). When every frame that
 // holds memory in a stalled scope waits to grow (Stalls, above), none can release, so the youngest registered growth is
 // refused: done(false) here means "end this frame", the caller's obligation (end it or otherwise release it; a caller
 // that calls again instead waits on its deficit and meets the rule again), unlike a refusal for size (a lowered limit,
@@ -1586,9 +1626,12 @@ struct Reclaimed {
     // submission's end releasing a parked removal, or the reclaim thread's own step) counts in no figure of this call.
     // Every free this step completes, speculative or not, is acknowledged under the device lock as a marked change for
     // the roots' room tickets. The ticket calls it triggers run on the calling thread before `reclaim()` returns. A
-    // ticket for a refusal by the device itself is called only by a non-speculative return, a credit, a limit change,
-    // nothing-can-come-back, or once by its cohort's recovery. A free that counts only in `speculativeBytes` therefore
-    // does not call it.
+    // ticket for a refusal by the device itself is called only by a non-speculative return, a credit, a lowered limit
+    // that makes its request impossible, nothing-can-come-back, or once by its cohort's recovery. A free that counts
+    // only in `speculativeBytes` therefore does not call it, but for a refusal its call made no chunk for: one that
+    // observed a make in flight or those bytes outstanding, through the recovery it opened, and a pass refused after
+    // its open, which any free settled since its recording's commit calls as it registers ("Room", the device's
+    // obstacle).
     uint64_t freed() const {
         uint64_t n = stagingBytes + keptBytes + retiredBytes;
         for (uint64_t b : frameBytes) n += b;

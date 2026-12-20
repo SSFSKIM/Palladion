@@ -248,6 +248,8 @@ enum H {
     /// the source it sets and its word.
     Glyph { font: Sized, code: u8, source: (u32, u32), raise: f64, word: u32 },
     Kern(f64),
+    /// A kern of the font's ligature and kern program, between two of its characters.
+    FontKern(f64),
     /// A formula, by index.
     Math(usize),
     /// A box (`\mbox`, `\parbox`, `minipage`), by index.
@@ -375,7 +377,7 @@ impl Coll {
                         self.open_piece();
                     }
                 }
-                Shaped::Kern(k) => self.pieces.last_mut().unwrap().push(H::Kern(pt(k))),
+                Shaped::Kern(k) => self.pieces.last_mut().unwrap().push(H::FontKern(pt(k))),
             }
         }
     }
@@ -455,6 +457,20 @@ impl Coll {
     }
 }
 
+/// A length in pt, its em the font's quad and its ex the font's x-height (`textmode::dimen_pt`
+/// reads them as cmr10's, 10pt and 4.30554pt).
+fn font_length(s: &str, f: Sized) -> Option<f64> {
+    let v = crate::textmode::dimen_pt(s)?;
+    let unit = s.trim();
+    Some(if unit.ends_with("em") {
+        v / 10.0 * pt(f.param(6))
+    } else if unit.ends_with("ex") {
+        v / 4.30554 * pt(f.param(5))
+    } else {
+        v
+    })
+}
+
 /// TeX's `xn_over_d` (§107): x·n/d, truncated toward zero.
 fn xn_over_d(x: i64, n: i64, d: i64) -> i64 {
     let (neg, x) = (x < 0, x.abs());
@@ -470,6 +486,8 @@ fn xn_over_d(x: i64, n: i64, d: i64) -> i64 {
 enum Ot1 {
     Code(u8),
     Accented(u8, u8),
+    /// Å: `ot1enc.def`'s `\AA`, a ring over the A that is no `\accent`
+    RingA,
 }
 
 /// The accents of OT1 (`ot1enc.def`): `\` ' ^ " ~ = . u v H r` and the cedilla.
@@ -520,6 +538,7 @@ fn ot1(c: char, tt: bool) -> Option<Ot1> {
         'Æ' => Code(0o35),
         'Œ' => Code(0o36),
         'Ø' => Code(0o37),
+        'Å' => RingA,
         c => {
             let (base, acc) = accented(c)?;
             // LaTeX accents i's dotless form (`ot1enc.def`'s composites)
@@ -615,6 +634,10 @@ struct Ctx<'a> {
     /// read ranges of the commands and environments met in text, for the tree
     cmds: Vec<(u32, u32, &'static str)>,
     pending_param: Option<(&'static str, bool)>,
+    /// a `\kern` whose length is the text that follows
+    pending_kern: bool,
+    /// a run of text in mathematics (`text_box`), which refuses a formula before setting it
+    in_math: bool,
     skip_next_space: bool,
 }
 
@@ -657,6 +680,7 @@ impl Ctx<'_> {
         match code {
             Ot1::Code(code) => self.code(c, font, code, src),
             Ot1::Accented(acc, base) => self.accent(c, font, acc, Some((base, src)), src),
+            Ot1::RingA => self.ring_a(c, font, src),
         }?;
         c.sf = crate::textmode::space_factor(c.sf, crate::textmode::sfcode(ch));
         Ok(())
@@ -686,6 +710,20 @@ impl Ctx<'_> {
             self.code(c, font, b'.', src)?;
             c.push(H::Kern(k));
         }
+        c.sf = 1000;
+        Ok(())
+    }
+
+    /// `ot1enc.def`'s `\AA`: `\rlap{\raise.67\dimen@\hbox{\char23}}A`, `\dimen@` the height of
+    /// an h less the x-height.
+    fn ring_a(&mut self, c: &mut Coll, font: Sized, src: (u32, u32)) -> Result<(), TsError> {
+        c.flush();
+        // TeX reads .67 as a fraction of 2^16, rounded, and scales the dimension by it
+        let raise = xn_over_d(font.height(b'h') - font.param(5), 43909, 65536);
+        let word = c.cur_word;
+        c.push(H::Glyph { font, code: 0o27, source: src, raise: pt(raise), word });
+        c.push(H::Kern(-pt(font.width(0o27))));
+        self.code(c, font, b'A', src)?;
         c.sf = 1000;
         Ok(())
     }
@@ -727,6 +765,27 @@ impl Ctx<'_> {
             let kind = elem.kind();
             if !matches!(kind, K::TokenWhiteSpace | K::TokenLineBreak) {
                 c.newlines = 0;
+            }
+            if self.pending_kern && !matches!(kind, K::ItemText | K::ClauseArgument) {
+                match kind {
+                    K::TokenWhiteSpace | K::TokenLineBreak => continue,
+                    K::TokenWord => {
+                        // TeX's \kern: its em the font's quad, its ex the font's x-height
+                        let text = text_of(&elem);
+                        let (_, used) = crate::textmode::parameter_value(&text, true).ok_or_else(|| refuse("\\kern needs a length"))?;
+                        let k = font_length(&text[..used], c.style.font()?).ok_or_else(|| refuse("\\kern needs a length"))?;
+                        self.pending_kern = false;
+                        c.push(H::Kern(k));
+                        self.skip_next_space = true;
+                        if used < text.len() {
+                            self.skip_next_space = false;
+                            let (s, _) = self.range(&elem);
+                            self.word(c, &text[used..], s + used as u32)?;
+                        }
+                        continue;
+                    }
+                    _ => return Err(refuse("\\kern needs a length")),
+                }
             }
             if let (Some((name, dimen)), false) = (self.pending_param, matches!(kind, K::ItemText | K::ClauseArgument)) {
                 match kind {
@@ -837,7 +896,13 @@ impl Ctx<'_> {
                         c.newlines = 1;
                     }
                 }
-                K::TokenLBrace | K::TokenRBrace => c.flush(),
+                // a brace ends a control word's skipping of spaces (`\ss{} ist`)
+                // and the spaces on either side of a group are each a space (`a {} b`)
+                K::TokenLBrace | K::TokenRBrace => {
+                    self.skip_next_space = false;
+                    c.flush();
+                    c.spaced = false;
+                }
                 K::ItemBlockComment => {}
                 K::TokenWord
                 | K::TokenComma
@@ -967,6 +1032,9 @@ impl Ctx<'_> {
 
     /// A math formula, `$…$`: its own math list in text style.
     fn formula(&mut self, c: &mut Coll, elem: &Elem) -> Result<(), TsError> {
+        if self.in_math {
+            return Err(refuse("a formula in a run of text is set by the math layout"));
+        }
         let node = elem.as_node().unwrap();
         let toks: Vec<_> = node.children_with_tokens().filter(|t| matches!(t.kind(), K::TokenDollar | K::TokenBeginMath | K::TokenEndMath)).collect();
         let (Some(open), Some(close)) = (toks.first(), toks.last()) else { return Err(refuse("a formula without its delimiters")) };
@@ -991,6 +1059,9 @@ impl Ctx<'_> {
     /// A text command LaTeX takes from a mathematics font, set as that symbol in text style
     /// at the size in force.
     fn symbol_formula(&mut self, c: &mut Coll, tex: &str, range: (u32, u32)) -> Result<(), TsError> {
+        if self.in_math {
+            return Err(refuse("a symbol from a math font in a run of text is set by the math layout"));
+        }
         let ts = crate::math::typeset_in(tex, true)?;
         let scale = c.style.size_pt() / 10.0;
         self.formulas.push(Formula { ts, range, body: None, scale });
@@ -1059,12 +1130,8 @@ impl Ctx<'_> {
             "hspace" => {
                 let [arg] = &args[..] else { return Err(refuse("\\hspace needs a length")) };
                 let text = arg.text().to_string();
-                let quad = pt(c.style.font()?.param(6));
-                let w = match crate::textmode::dimen(unbrace(&text)) {
-                    Some(crate::textmode::Dimen::Pt(v)) => v,
-                    Some(crate::textmode::Dimen::Em(v)) => v * quad,
-                    None => return Err(refuse(format!("\\hspace: {text} is not a length the library reads"))),
-                };
+                let w = font_length(unbrace(&text), c.style.font()?)
+                    .ok_or_else(|| refuse(format!("\\hspace: {text} is not a length the library reads")))?;
                 c.glue(w, Flex::default());
                 skip_space = false;
             }
@@ -1160,7 +1227,9 @@ impl Ctx<'_> {
                 }
                 self.cmds.push((range.0, range.1, "ItemCmd"));
                 self.accent(c, font, acc, base, range)?;
-                skip_space = false;
+                // an argument that is a control word unbraced (`\"\i ve`) ends with it, and
+                // TeX's reading skips the spaces after it
+                skip_space = arg.text().to_string().trim_start().starts_with("\\") && matches!(inner.as_str(), "\\i" | "\\j");
             }
             n if math_symbol(n).is_some() && args.is_empty() => {
                 self.cmds.push((range.0, range.1, "ItemCmd"));
@@ -1210,6 +1279,7 @@ impl Ctx<'_> {
                             match ot1(ch, c.style.tt) {
                                 Some(Ot1::Code(code)) => self.code(c, font, code, range)?,
                                 Some(Ot1::Accented(a, b)) => self.accent(c, font, a, Some((b, range)), range)?,
+                                Some(Ot1::RingA) => self.ring_a(c, font, range)?,
                                 None => return Err(TsError::new(ErrorKind::Glyph, format!("\\{n} is not set in LaTeX's OT1 text fonts"))),
                             }
                             c.sf = crate::textmode::space_factor(c.sf, crate::textmode::sfcode(ch));
@@ -1232,6 +1302,10 @@ impl Ctx<'_> {
                     TextSym::Nothing => c.flush(),
                 }
             }
+            "kern" if args.is_empty() => {
+                c.flush();
+                self.pending_kern = true;
+            }
             "i" | "j" if args.is_empty() => {
                 let font = c.style.font()?;
                 self.code(c, font, if name == "i" { 0o20 } else { 0o21 }, range)?;
@@ -1247,11 +1321,14 @@ impl Ctx<'_> {
 
     /// Whether a full stop or comma follows the element (LaTeX's `\nocorrlist`).
     fn next_is_stop(&self, elem: &Elem) -> bool {
-        match elem.next_sibling_or_token() {
-            Some(e) if matches!(e.kind(), K::TokenWord | K::TokenComma) => {
-                let t = text_of(&e);
-                t.starts_with('.') || t.starts_with(',')
-            }
+        // the next token, the first of a run of text the parser groups (`, otherwise`)
+        let next = match elem.next_sibling_or_token() {
+            Some(Elem::Node(n)) => n.first_token(),
+            Some(Elem::Token(t)) => Some(t),
+            None => None,
+        };
+        match next {
+            Some(t) if matches!(t.kind(), K::TokenWord | K::TokenComma) => t.text().starts_with('.') || t.text().starts_with(','),
             _ => false,
         }
     }
@@ -1357,7 +1434,7 @@ impl Ctx<'_> {
                 for h in p {
                     let (w, ht, dp) = self.dims(h);
                     m.w += w;
-                    if !matches!(h, H::Kern(_)) {
+                    if !matches!(h, H::Kern(_) | H::FontKern(_)) {
                         m.h = m.h.max(ht);
                         m.d = m.d.max(dp);
                     }
@@ -1371,7 +1448,7 @@ impl Ctx<'_> {
     fn dims(&self, h: &H) -> (f64, f64, f64) {
         match *h {
             H::Glyph { font, code, raise, .. } => (pt(font.width(code)), pt(font.height(code)) + raise, pt(font.depth(code)) - raise),
-            H::Kern(k) => (k, 0.0, 0.0),
+            H::Kern(k) | H::FontKern(k) => (k, 0.0, 0.0),
             H::Math(i) => {
                 let m = self.formulas[i].metrics();
                 (m.w, m.h, m.d)
@@ -1401,7 +1478,7 @@ impl Ctx<'_> {
                         out.push((l, x + lx, y + ly));
                     }
                 }
-                H::Kern(_) => {}
+                H::Kern(_) | H::FontKern(_) => {}
             }
             x += self.dims(h).0;
         }
@@ -1532,6 +1609,8 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
         boxes: vec![],
         cmds: vec![],
         pending_param: None,
+        pending_kern: false,
+        in_math: false,
         skip_next_space: true,
     };
     let mut c = Coll::new(Style::normal(), env.params);
@@ -1540,6 +1619,9 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     c.finish();
     if let Some((name, _)) = ctx.pending_param.take() {
         return Err(refuse(format!("\\{name} needs a value")));
+    }
+    if ctx.pending_kern {
+        return Err(refuse("\\kern needs a length"));
     }
     let (hsize, pos) = env.sized.unwrap_or((LINE_WIDTH, Pos::Top));
     let (mut set, m) = ctx.set(&c, hsize, pos);
@@ -1718,7 +1800,7 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
                 let k = pt(font.size) / EM;
                 let s = (orig(source.0), orig(source.1));
                 let node = holder(s.0, s.1);
-                ts.push_text(font.font.name, &font.font.ps_name, code, path, [k, 0.0, 0.0, k, ex, ey], node, s, pt(font.width(code)) / EM, line as u32);
+                ts.push_text(font.font.name, &font.font.ps_name, code, path, [k, 0.0, 0.0, k, ex, ey], 0x0000_00ff, node, s, pt(font.width(code)) / EM, line as u32);
             }
             Leaf::Math(i) => {
                 let f = &ctx.formulas[i];
@@ -1746,4 +1828,130 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     }
     ts.content.syntax = nodes;
     Ok(ts)
+}
+
+/// A run of text in mathematics (`\text{…}`, `\mbox{…}`, `\textbf{…}`), set as LaTeX sets
+/// it: amstext's `\hbox` in the text font at the math style's size, its characters,
+/// ligatures, kerns and spaces from the font's TFM file (`tfm`), as a Tex paragraph sets
+/// its text. Lengths in pt; each glyph's source is a range of the argument.
+pub(crate) struct TextBox {
+    pub w: f64,
+    pub h: f64,
+    pub d: f64,
+    pub glyphs: Vec<TextGlyph>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TextGlyph {
+    pub font: Sized,
+    pub code: u8,
+    pub source: (u32, u32),
+    /// from the box's origin (its left end on its baseline), y up, in pt
+    pub x: f64,
+    pub y: f64,
+    /// its width and the kern after it in its run (the distance to the next character's
+    /// origin, as a shaped glyph's advance is), in pt
+    pub advance: f64,
+}
+
+/// LaTeX's text sizes a math style sets `\text` at (amstext's `\textdef@`: the text size,
+/// `\sf@size` and `\ssf@size` of the 10pt class), as indices of `SIZES`.
+pub(crate) const TEXT_SIZE: usize = NORMAL;
+pub(crate) const SCRIPT_SIZE: usize = 1;
+pub(crate) const SCRIPTSCRIPT_SIZE: usize = 0;
+
+/// `src` (a text command's argument, its braces included) set as a box by `command` (`text`,
+/// `textbf`, `mbox`, …) at the text size `size` (an index of `SIZES`). Refused, for the
+/// caller to set the run otherwise, when the run holds what this box does not set: a formula,
+/// a symbol LaTeX takes from a math font, a paragraph box or an environment, a line break,
+/// or a character outside the OT1 fonts.
+pub(crate) fn text_box(command: &str, src: &str, size: usize) -> Result<TextBox, TsError> {
+    // a paragraph box (`\parbox`, `minipage`) or an environment is the emitter's to set
+    // (a conditional skips what the parser reads as text)
+    if src.contains("\\parbox") || src.contains("\\begin") || src.contains("\\if") {
+        return Err(refuse("a paragraph box in a run of text is set by the math layout"));
+    }
+    let mut style = Style { size, ..Style::normal() };
+    match command {
+        "text" | "mbox" | "hbox" => {}
+        c => text_style(c).ok_or_else(|| refuse(format!("\\{c} is not a text command")))?(&mut style),
+    }
+    let read = Prepared::new(src, &[]);
+    let spec = crate::spec::spec();
+    let (root, origins) = mitex_parser::parse_limited(&read.text, spec.clone())
+        .map_err(|l| crate::math::convert_error(crate::emitter::ConvertFailure::Limit(l)))?;
+    let om = OffsetMap::new(&read.text, &root, &origins);
+    let mut ctx = Ctx {
+        read: &read,
+        om: &om,
+        markers: vec![],
+        formulas: vec![],
+        boxes: vec![],
+        cmds: vec![],
+        pending_param: None,
+        pending_kern: false,
+        in_math: true,
+        skip_next_space: false,
+    };
+    // TeX's \hbox: its list from the start, a space at either end kept
+    let mut c = Coll::new(style, Params::default());
+    c.started = true;
+    ctx.collect(&mut c, root.children_with_tokens().collect())?;
+    c.close();
+    if let Some((name, _)) = ctx.pending_param.take() {
+        return Err(refuse(format!("\\{name} needs a value")));
+    }
+    if ctx.pending_kern {
+        return Err(refuse("\\kern needs a length"));
+    }
+    if !ctx.formulas.is_empty() {
+        return Err(refuse("a formula in a run of text is set by the math layout"));
+    }
+    let metrics = ctx.metrics(&c.pieces);
+    let (mut x, mut h, mut d) = (0.0, 0.0f64, 0.0f64);
+    let mut glyphs: Vec<TextGlyph> = Vec::new();
+    for it in &c.items {
+        match it {
+            PItem::Piece(k) => {
+                // each character at its place; a kern right after it is part of its advance
+                let mut cx = x;
+                let mut last: Option<usize> = None;
+                for el in &c.pieces[*k] {
+                    match *el {
+                        H::Glyph { font, code, source, raise, .. } => {
+                            let w = pt(font.width(code));
+                            let source = (read.orig(source.0), read.orig(source.1));
+                            glyphs.push(TextGlyph { font, code, source, x: cx, y: raise, advance: w });
+                            last = Some(glyphs.len() - 1);
+                        }
+                        H::FontKern(k) => {
+                            if let Some(g) = last.take() {
+                                glyphs[g].advance += k;
+                            }
+                        }
+                        H::Kern(_) => last = None,
+                        H::Boxed(i) => {
+                            last = None;
+                            for &(l, lx, ly) in &ctx.boxes[i].leaves {
+                                let Leaf::Glyph { font, code, source, .. } = l else {
+                                    return Err(refuse("a formula in a run of text is set by the math layout"));
+                                };
+                                let source = (read.orig(source.0), read.orig(source.1));
+                                glyphs.push(TextGlyph { font, code, source, x: cx + lx, y: ly, advance: pt(font.width(code)) });
+                            }
+                        }
+                        H::Math(_) => return Err(refuse("a formula in a run of text is set by the math layout")),
+                    }
+                    cx += ctx.dims(el).0;
+                }
+                x += metrics[*k].w;
+                h = h.max(metrics[*k].h);
+                d = d.max(metrics[*k].d);
+            }
+            PItem::Glue { w, .. } => x += w,
+            PItem::ExHyphen => {}
+            PItem::Break { .. } => return Err(refuse("a line break in a run of text is set by the math layout")),
+        }
+    }
+    Ok(TextBox { w: x, h, d, glyphs })
 }

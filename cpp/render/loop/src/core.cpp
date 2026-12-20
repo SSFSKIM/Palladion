@@ -87,6 +87,11 @@ const char* name(Mutation m) {
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
     case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
     case Mutation::ProductNeverIgnored: return "product-never-ignored";
+    case Mutation::StopKillsCommitting: return "stop-kills-committing";
+    case Mutation::CancelKillsCommitting: return "cancel-kills-committing";
+    case Mutation::StopLeavesRefusedOpen: return "stop-leaves-refused-open";
+    case Mutation::StopRefusalUnstamped: return "stop-refusal-unstamped";
+    case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
   }
   return "?";
 }
@@ -774,23 +779,37 @@ void Core::stopJob(Job& j, Failure f, const std::string& text) {
   stop.kind = Effect::Kind::Stop;
   stop.job = j.spec.id;
   emit(stop);
+  // A commit in flight cannot be recalled: the stop's guard write above refuses its check if the check has not run, and
+  // its answer decides the attempt and its position (onCommitted: Done delivers it; any other answer ends both as the
+  // stop ends them, stopEnds).
   std::vector<AttemptId> ids;
+  std::set<std::pair<std::uint32_t, std::uint32_t>> inFlight;  // (stream, position)
   for (const auto& [id, a] : attempts_)
-    if (a.job == j.spec.id) ids.push_back(id);
+    if (a.job == j.spec.id) {
+      if (a.commitReq && config_.mutation != Mutation::StopKillsCommitting) inFlight.insert({a.stream, a.pos});
+      else ids.push_back(id);
+    }
   for (AttemptId id : ids)
-    if (Attempt* a = attempt(id); a && a->phase != Phase::Committed) {
-      cause(*a, f == Failure::Cancelled ? Cause::Cancelled : Cause::Stopped);
-      kill(*a, f == Failure::Cancelled ? Death::Cancelled : Death::Stopped);
-    }
+    if (Attempt* a = attempt(id); a && a->phase != Phase::Committed) stopEnds(j, *a);
   for (std::uint32_t s : j.streams)
-    for (std::uint32_t p = 0; p < streams_[s].positions.size(); ++p) {
-      Position& pos = streams_[s].positions[p];
-      if (!pos.committed) {
-        pos.stopped = true;
-        posRecords_[positionKey(j.spec.id, streams_[s].index, p)].end = End::Abandoned;
-      }
-    }
+    for (std::uint32_t p = 0; p < streams_[s].positions.size(); ++p)
+      if (!inFlight.count({s, p})) stopEnds(j, s, p);
   outsideLock_ = false;
+}
+
+// How a stop ends an attempt of its job (its cause and death by the job's failure), and a position not committed. An
+// attempt whose cancel is pending ends Cancelled: the cancel came first (the first cause), whatever then stops its job
+// (a Gate answer's own count read failing it closed included: onCommitted has cleared its commit by then).
+void Core::stopEnds(const Job& j, Attempt& a) {
+  const bool cancelled = a.cancelAsked || j.failure == Failure::Cancelled;
+  cause(a, cancelled ? Cause::Cancelled : Cause::Stopped);
+  kill(a, cancelled ? Death::Cancelled : Death::Stopped);
+}
+void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
+  Position& pos = streams_[stream].positions[p];
+  if (pos.committed) return;
+  pos.stopped = true;
+  posRecords_[positionKey(j.spec.id, streams_[stream].index, p)].end = End::Abandoned;
 }
 
 // A position whose attempts keep being refused before they record makes no progress: past the retry bound its job
@@ -2960,7 +2979,12 @@ void Core::onCommitted(const Event& e) {
   if (e.commit == CommitResult::Done && e.value == attributed_ && e.tag > attributedTag_)
     attributedTag_ = e.tag;  // the check read the count unchanged: the interval to attribute starts there
   if (e.commit == CommitResult::Done) {
-    // The commit won: irrevocable. The position is committed; any newer attempt of it is superseded.
+    // The commit won: irrevocable. The position is committed; any newer attempt of it is superseded. A cancel that came
+    // while it was in flight lost (its check is the commit's linearisation point): the record counts it.
+    if (a && a->cancelAsked) {
+      tally_.add(&CoreCounters::cancelsLostToCommit);
+      tally_.job(a->job, &JobCounts::cancelsLostToCommit);
+    }
     p.committed = true;
     bindPending_.erase({pd.stream, pos});
     PositionRecord& pr = posRecords_[positionKey(st.job, st.index, pos)];
@@ -2997,7 +3021,19 @@ void Core::onCommitted(const Event& e) {
   } else {
     tally_.add(&CoreCounters::staleCommits);
   }
+  // It lost. A stop or a cancel that left it to this answer ends it now (no re-arm: commitHeads serves no stopped job,
+  // and a cancelled attempt does not commit), and a stopped job's position as the stop ends it.
+  auto jit = jobs_.find(st.job);
+  if (jit != jobs_.end() && jit->second.stopped && config_.mutation != Mutation::StopLeavesRefusedOpen)
+    stopEnds(jit->second, pd.stream, pos);
   if (!a) return;
+  if (a->death == Death::None && a->cancelAsked) {
+    cause(*a, Cause::Cancelled);
+    kill(*a, Death::Cancelled);
+  } else if (a->death == Death::None && jit != jobs_.end() && jit->second.stopped &&
+             config_.mutation != Mutation::StopRefusalUnstamped) {
+    stopEnds(jit->second, *a);
+  }
   if (a->death != Death::None || e.commit != CommitResult::Gate) {
     // It lost: what it held for the commit goes now.
     if (a->death == Death::None) kill(*a, Death::Superseded);
@@ -3028,6 +3064,8 @@ void Core::onCommitted(const Event& e) {
 void Core::onDelivered(const Event& e) {
   for (auto& [k, pr] : posRecords_)
     if (pr.by == e.att && pr.end == End::Committed) {
+      if (config_.mutation == Mutation::LostDeliveredOnStop)
+        if (auto jit = jobs_.find(std::get<0>(k)); jit != jobs_.end() && jit->second.stopped) continue;
       pr.end = End::Delivered;
       pr.sinkDoneNs = e.ns;
     }
@@ -3082,6 +3120,16 @@ void Core::onRevoke(const Event& e) {
 
 void Core::onCancelAttempt(const Event& e) {
   if (Attempt* a = attempt(e.att); a && a->death == Death::None && a->phase != Phase::Committed) {
+    // Its job has stopped (only an attempt whose commit is in flight outlives the stop): the stop came first and its
+    // commit's answer ends it as the stop does. A cancel taken before the stop stays pending (stopEnds honours it).
+    if (auto jit = jobs_.find(a->job); jit != jobs_.end() && jit->second.stopped) return;
+    // Its commit is in flight and cannot be recalled: the cancel's guard goes out now, so a check not yet run refuses,
+    // and the answer decides (onCommitted: Done delivers it and counts the cancel as lost; any other ends it Cancelled).
+    if (a->commitReq && config_.mutation != Mutation::CancelKillsCommitting) {
+      if (!a->cancelAsked) guard(*a, true);
+      a->cancelAsked = true;
+      return;
+    }
     cause(*a, Cause::Cancelled);
     kill(*a, Death::Cancelled);
   }
@@ -4493,7 +4541,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(id);
     h(std::uint64_t(a.phase) | std::uint64_t(a.death) << 8 | std::uint64_t(a.leases) << 16 | std::uint64_t(a.cold) << 32 |
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 |
-      std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(a.productWait) << 38);
+      std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(a.productWait) << 38 |
+      std::uint64_t(a.cancelAsked) << 39);
     // The counters and the bookkeeping that feeds them are the Tally's, which no decision reads (core.h): out of the
     // digest. coverLatch decides only under its mutant, and is digested only there.
     if (config_.mutation == Mutation::CoverWaitLatched) h(a.coverLatch);

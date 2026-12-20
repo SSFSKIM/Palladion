@@ -73,8 +73,8 @@ READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "g
 PROPERTIES = ("width", "height", "depth")
 # The play form's script state (`timeline/script_state.py`) answers these too, after a play, as
 # it answers the geometry reads above: a colour read, a point the shape gives (the control
-# points themselves among them), and a copy (a copy is of the object as it stands at the line). Not recorded for the warning, which names
-# geometry reads alone.
+# points themselves among them). Copies take their own path to keep the caller's memo.
+# Not recorded for the warning, which names geometry reads alone.
 SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity",
                 "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
                 "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_sheen_direction",
@@ -83,7 +83,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
                 "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
                 "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
-                "input_to_graph_point", "get_origin", "copy", "get_nth_curve_points", "get_subpaths",
+                "input_to_graph_point", "get_origin", "get_nth_curve_points", "get_subpaths",
                 "get_anchors_and_handles", "get_points_defining_boundary", "get_last_point", "get_num_curves",
                 "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
@@ -200,6 +200,17 @@ def _there(handle, name: str, depth: int):
     if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
         return None
     return state.answer(handle, name, inside_edit=_internal(sys._getframe(depth).f_code.co_filename))
+
+
+def deepcopy_at_line(handle, memo):
+    """All handle copies read the whole pose and share one alias map per operation."""
+    from .copying import copy_placed
+
+    state = HOOK[0]
+    if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
+        return copy_placed(handle, memo)
+    there = state.answer(handle, "copy", copy_memo=memo)
+    return copy_placed(handle, memo) if there is None else there
 
 
 def _recorded(name: str, fn, *, record: bool = True):

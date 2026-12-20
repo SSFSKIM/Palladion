@@ -1502,7 +1502,7 @@ def test_an_animation_groups_members_clean_up_in_their_order() -> None:
     assert all(c.end == (1.0,) for c in model.clips(model.node("x"), P.Visible))  # Manim: removed, then back
 
 
-def test_an_animation_groups_explicit_group_is_suspended() -> None:
+def test_an_animation_groups_explicit_group_does_not_imply_a_hold() -> None:
     t = M.ValueTracker(0.3, key="t")
     a, b = square(), square(at=(2.0, 0.0))
     a.node.key = "a"
@@ -1512,7 +1512,7 @@ def test_an_animation_groups_explicit_group_is_suspended() -> None:
     s.timeline = TL.AnimationGroup(b.animate.shift(C.RIGHT), t.animate.set_value(0.2), group=M.VGroup(a, b))
     model = Model(s.to_wire())
     clips = model.clips(model.node("a"), P.FillOpacity)
-    assert clips and all(c.release for c in clips)  # held over the group (Manim suspends the group given)
+    assert not clips  # group= alone does not hold any of its members
 
 
 def test_an_animation_groups_group_holds_what_each_member_names_for_it() -> None:
@@ -1635,7 +1635,8 @@ def test_repeated_compiles_of_an_explicit_group_write_the_same_clips() -> None:
     a.node.fill_opacity = t.value
     s = TL.Scene(fps=30)
     s.add(a, b, t)
-    s.timeline = TL.AnimationGroup(b.animate.shift(C.RIGHT), t.animate.set_value(0.2), group=M.VGroup(a, b))
+    s.timeline = TL.AnimationGroup(b.animate.shift(C.RIGHT), t.animate.set_value(0.2), group=M.VGroup(a, b),
+                                   suspend_mobject_updating=True)
     first, second = (Model(s.to_wire()) for _ in range(2))
     assert len(first.clips(first.node("a"), P.FillOpacity)) == len(second.clips(second.node("a"), P.FillOpacity)) == 1
 
