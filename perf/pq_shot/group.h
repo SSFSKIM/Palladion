@@ -43,6 +43,7 @@ struct Counts {
     size_t attempts=0, fallback=0, posts=0, max_posts=0, column_updates=0;
     size_t binds=0, uses=0, decode_lanes=0, visits=0;
     size_t mask_pairs=0, mask_uses=0, holes=0;
+    size_t slot_reads=0, slot_uses=0, row_checks=0;
   } packet;
 };
 
@@ -162,6 +163,7 @@ constexpr size_t zero_arrays=sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::s
 } // namespace scalar
 using scalar::DirectLanes;
 using scalar::Temporal;
+using Ordinal=Temporal; // falsifier: substitute the existing pointer packet
 
 // Precondition: one successful Gather::build, consumed once, in order.
 // On bypass the caller revokes history; on error discard the submission.
