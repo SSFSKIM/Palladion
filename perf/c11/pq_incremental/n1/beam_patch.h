@@ -172,7 +172,11 @@ struct Bill {
     }
 };
 
-inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior,bool log){
+// Directory is already strictly ordered. Fetch may return a reference
+// into a dense donor, or decompress one indexed body by value.
+template<class Directory,class Address,class Fetch>
+inline Delta mergeIndexed(std::span<const uint8_t> bytes,const Directory& prior,
+                          Address address,Fetch fetch,bool log){
     tape::Reader r{bytes,{}};
     demand(r.get(4)==magic);
     U remaining[2]={U(r.get(2)),U(r.get(2))};
@@ -181,12 +185,6 @@ inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior
     Delta result;
     result.changed.reserve(bound);result.bits.reserve(bound);result.index.reserve(bound);
     U next=0;
-    for(const auto& s:prior){
-        const U id=key(s);
-        demand(id>=next);
-        next=id+1;
-    }
-    next=0;
     size_t cursor=0,addresses=0,lookups=0;
     Bill bill;
     while(remaining[0]||remaining[1]){
@@ -195,13 +193,14 @@ inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior
         const U id=next+gap;
         next=id+1;
         ++addresses;
-        const auto donor=std::lower_bound(prior.begin()+cursor,prior.end(),id,
-            [&](const Site& site,U at){++lookups;return key(site)<at;});
-        demand(donor!=prior.end()&&key(*donor)==id);
-        const size_t pos=size_t(donor-prior.begin());
+        const auto found=std::lower_bound(prior.begin()+cursor,prior.end(),id,
+            [&](const auto& entry,U at){++lookups;return address(entry)<at;});
+        demand(found!=prior.end()&&address(*found)==id);
+        const size_t pos=size_t(found-prior.begin());
+        const auto& donor=fetch(pos);
         cursor=pos+1;
         Site update{};
-        update.x=donor->x;update.y=donor->y;
+        update.x=donor.x;update.y=donor.y;
         U bits=0;
         for(U f=0;f<2;++f)if(mask&(1u<<f)){
             demand(remaining[f]>0);--remaining[f];
@@ -210,7 +209,7 @@ inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior
             U changes=0;
             for(U j=0;j<8;++j){
                 bill.decodedPeak=std::max(bill.decodedPeak,block[j].edges.capacity());
-                if(bill.changed(donor->steps[8*f+j],block[j],r.cost))changes|=1u<<j;
+                if(bill.changed(donor.steps[8*f+j],block[j],r.cost))changes|=1u<<j;
             }
             bill.blocks+=changes!=0;
             bits|=changes<<(8*f);
@@ -219,9 +218,9 @@ inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior
         bill.poses+=std::popcount(bits);
         for(U k=0;k<16;++k){
             if(!(mask&(1u<<(k/8)))){
-                update.steps[k]=donor->steps[k];
+                update.steps[k]=donor.steps[k];
                 ++bill.borrowed;
-                bill.copiedFans+=donor->steps[k].edges.size();
+                bill.copiedFans+=donor.steps[k].edges.size();
             }
             bill.edgeStorage+=update.steps[k].edges.capacity()*sizeof(Edge);
         }
@@ -249,6 +248,16 @@ inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior
             16*bill.decodedPeak*sizeof(Edge)+sizeof(tape::Words)<<std::endl;
     return result;
 }
+
+inline Delta merge(std::span<const uint8_t> bytes,const std::vector<Site>& prior,bool log){
+    U next=0;
+    for(const auto& s:prior){
+        const U id=key(s);
+        demand(id>=next);
+        next=id+1;
+    }
+    return mergeIndexed(bytes,prior,key,[&](size_t i)->const Site&{return prior[i];},log);
+}
 } // namespace repair
 
 inline void patch(const char* path,const std::array<std::vector<Site>,2>& rows){
@@ -259,7 +268,7 @@ inline void patch(const char* path,const std::array<std::vector<Site>,2>& rows){
     out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
     out.close();demand(bool(out));
 }
-inline Delta apply(const char* path,const std::vector<Site>& prior){
+inline repair::Bytes repairPacket(const char* path){
     demand(path&&*path);
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     const std::streamoff n=in.tellg();
@@ -268,7 +277,10 @@ inline Delta apply(const char* path,const std::vector<Site>& prior){
     in.seekg(0);
     in.read(reinterpret_cast<char*>(bytes.data()),n);
     demand(in&&in.peek()==EOF&&!in.bad());
-    return repair::merge(bytes,prior,true);
+    return bytes;
+}
+inline Delta apply(const char* path,const std::vector<Site>& prior){
+    return repair::merge(repairPacket(path),prior,true);
 }
 // Scratch-only handoff controls. Use the actual byte codec, but no
 // files, render oracle, chosen label distribution or persistent state.
