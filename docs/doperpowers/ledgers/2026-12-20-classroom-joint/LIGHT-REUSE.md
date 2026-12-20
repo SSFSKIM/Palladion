@@ -1,6 +1,11 @@
 # What a Screen edit can leave immutable
 
-**Measure exact run-backdrop reuse before retaining every pose.**
+**Retain endpoints first.** On the first measured edit all 40
+eligible backdrop runs were already complete endpoints, and 2,412
+of 3,286 visible steps were reveals. Details below.
+
+## Initial cold estimates
+
 For the private Illustration 200/201 over Classroom 59/60 pair the
 extra run table would be 605,788 bytes vs 4,457,636 bytes for the
 visible-pose table. The latter avoids more recomputation if a moving
@@ -100,3 +105,57 @@ reads, actual visibility misses, shading, views and ordered resolve.
 Freeze all revised colours and picks before fresh comparison. The
 cheaper alternative, if intermediate reuse is negligible, is to
 retain only final untouched endpoints and replay changed ones.
+
+## First edit: what those tables would actually buy
+
+Source `a5f977790`, receipt `fb5f9e368:docs/doperpowers/ledgers/2026-12-20-classroom-joint/revision.counts`.
+This is the **All** path, Illustration lift 35→105. Full replay at
+755 changed sites matched the independent fresh reconstruction on
+all 32,400 endpoints. Both exposures were replayed even at the 97
+sites with just one changed exposure. There were 53 pick changes
+with neither rounded picture changed; ownership is separate.
+
+Of 12,080 replayed steps, 8,794 were opaque after the edit. Net
+visible growth was 467, so 2,412 reveals imply 1,945 newly hidden.
+The visible work splits exactly:
+
+* **686** retained the same light input. Of those, only **320**
+  also retained the complete run extent and all its other inputs:
+  40 runs × 8 steps, out of 587 visible runs. Every one of these
+  was therefore an entire exposure. The receipt does not tell us
+  how many of the 40 needed anything beyond the old endpoint.
+* **188** changed light input (104 Boundary→Constant, 79 in reverse,
+  5 changed Boundary). Even the 163 strict proofs here are not
+  licence to reuse an old **All** response across a changed edge.
+* **2,412** had no visible donor.
+
+Thus per-pose instead of per-run retention buys 366 more covered
+steps (2,600 vs 2,966 misses), for 6,621,688 extra bytes in the
+paired-colour layout. Unchanged exposures cancel in this difference.
+These are opportunities, not measured savings. One step need not
+cost one shade, and neither counter measures time.
+
+## Compact chain: exact output persistence
+
+`1aa17157d:docs/doperpowers/ledgers/2026-12-20-classroom-joint/compact-light.h`
+is a separate probe to overlay after `revision-check.h` on
+`fb5f9e368`. It does not keep either intermediate table.
+`Runs::finish` returns precisely `codes(closedBase)` and
+`codes(closedEdit)` after closing its last run. Keep both binary64
+linear triples, not their rounded bytes. Reapply that very function
+on full reads under identical arithmetic and colour settings; check
+both continuous triples bitwise on every write **before** throwing
+them away. Reading the tagged pick alone skips both encodes.
+
+Each 32-site block has 128 byte indices (two frames × two colours
+per site), 64 uint32 IDs and one namespace mask. Local palettes share
+only bit-identical RGB, even for signed zero. Remove unreferenced
+colours by relinking a moved last entry within that block; capacity
+can retain the block's high-water mark, never a chain of revisions.
+The worst case of all distinct colours can cost more than dense
+linear storage. Compare actual capacity, not just active triples,
+with the previous 3,369,624-byte image (including codes and picks).
+Charge the B audit copy separately using its own capacity. Work
+counters are cumulative; subtract adjacent active snapshots, never
+add a deep copy's inherited counters as new work. No result for
+the second edit follows from the first.
