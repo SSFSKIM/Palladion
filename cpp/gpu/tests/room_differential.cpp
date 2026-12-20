@@ -26,7 +26,6 @@ namespace palladion::gpu::roomcalls {
 namespace {
 using Park = detail::Core::ParkPoint;
 
-
 Reply placement(const Refusal& r) {
     if (!r) return Ok;
     if (r.never()) return Never;
@@ -80,6 +79,7 @@ struct Driver {
     Park point = Park::Made;
     Reply finished = Invalid;
     Refusal pending;
+    bool freshPassChunk = false;
 
     explicit Driver(const Program& program) : p(program) {
         DeviceOptions o;
@@ -145,14 +145,21 @@ struct Driver {
             case Hold: case Pass: {
                 testing::Builder b;
                 b.compute({{b.scratch(p.unit * n), testing::W, kStageCompute}});
+                const uint64_t made = trace->framePool().made;
                 auto r = trace->device().record(f, b.build(), {}, {}, mode);
                 if (!r || r->state() != RecordingState::Recording) return Invalid;
                 if (op == Hold) {
                     kept = std::move(r);
                     return Ok;
                 }
+                // P1: the first retry alone must actually have made a fresh chunk. A different
+                // arena layout that silently lost this premise would otherwise test another lineage.
+                const bool fresh = kept && !freshPassChunk;
+                if (trace->framePool().made != made + unsigned(fresh)) return Invalid;
+                freshPassChunk |= fresh;
                 trace->refusePassOpensAfter(0);
-                if (r->list(0)->compute(0)) return Invalid;
+                auto* list = r->list(0);
+                if (!list || list->compute(0)) return Invalid;
                 trace->refusePassOpensAfter(~uint64_t(0));
                 refusals[id] = r->refused();
                 return placement(refusals[id]);
@@ -196,8 +203,8 @@ void replay(const Program& p, const History& h) {
             ASSERT_EQ(int(expected.callbacks[j]), d.callbacks[j].load())
                 << p.name << " step " << k << " callback for " << name(p.steps[j].op) << char('A' + p.steps[j].owner)
                 << ": expected " << int(expected.callbacks[j]) << ", got " << d.callbacks[j].load();
-        ASSERT_EQ(p.unit * expected.used, d.trace->device().frameBudget().used()) << p.name << " step " << k << " budget after "
-                                                        << name(p.steps[id].op);
+        ASSERT_EQ(p.unit * expected.used, d.trace->device().frameBudget().used())
+            << p.name << " step " << k << " budget after " << name(p.steps[id].op);
     }
 }
 
