@@ -780,3 +780,59 @@ offset row after verifying equal supports, and nominated directly
 from the changed-colour roles. Its modeled lookup plus scheduling
 operands are 691,159 B vs 2,921,520 B on this frame. Reprice if
 command or pose bindings are hoisted. No elapsed-time claim.
+
+## Joint control: a different opening need not invalidate the shutter
+
+**Use the first compatible pose as the reference for the remaining
+poses, not as a substitute for the actual opening.** A whole-program
+match still takes the original route. If only k0 is different, retain
+the k1 program, supply k0 through a separate temporary view, and
+compare k0→k1 across the union of both supports. On one-sided pages
+the other side is transparent. Include every raw half in equality,
+even when an RGB comparison alone would permit a longer run. Send
+a full colour scatter and revoke history at this boundary. The
+temporary's k0 is not a source of reusable k1 owners or vice versa.
+This is a colour-only output control. Other mixed schedules still
+require ordinary production.
+
+[Private Linux results](2026-12-20-group-stream.counts) from the same
+synthetic 2,337-path package. Compare the two actual sequential runs:
+
+| Work over 600 | Before (`460d05cd3`) | After (`a2ff3a8f8`) |
+|---|---:|---:|
+| Exposures grouped | 590 | 600 (10 with distinct opening) |
+| Pixel-poses resolved | 64,020,993 | 54,725,728 |
+| Opening or ordinary packed reads in fold | 20,623,900 | 10,588,060 |
+| Mask and palette staging B | 160,673,520 | 74,165,888 |
+| Ordinary fallback grids B | 189,276,672 | 0 |
+| Reference comparisons × 16 B | 828,742,672 | 872,558,592 |
+| Encoder handoff B | 46,479,264 | 46,479,264 |
+
+Comparison work **increases**. It includes 1,990,048 mixed opening
+transitions, not just 1,981,888 k0 samples. The first measurement
+omitted that term. Review also caught a missing concurrent peak;
+`a2ff3a8f8` measures 6,010,544 B for temporary program plus adapter
+and replay together, not the sum of isolated maxima. The previous
+mixed grids alone peaked at 19,407,872 B. Exclude the common retained
+program, anchor, history, output vectors, stock miss generation and
+codec; this is not RSS. Away from the extra program the maximum
+observed adapter plus replay was 92,796 B.
+
+Where exact colour roles and guards agree, stage a single shared
+nomination mask. Paint and colour equivalence are separate; neither
+can be inferred from cardinality. A page now scans commands once,
+applies the shared coverage to ordered pose states, and keeps a
+common edit ordinal, not seven pointers. Fall back to ordinary
+scalar evaluation on posting overflow, before any output. On frame 1
+the command operands were 252,128 B vs 12,070,128 B, coverage
+305,888 B vs 2,141,216 B. Still 280,658 applications, 3,461,276 B of
+modeled local staging and 13,913,760 B of local reset work. These
+are source-level counts, not device traffic or elapsed time.
+
+`363611a9d` passed all 14 `pq-group-test` cases, the independently
+decoded edited reel including seeks and a repeat, and the 600 frame
+window. The review correction at `a2ff3a8f8` passed the window again:
+same 600 clocks, exact original digest over 4,976,640,000 decoded
+bytes plus 24 dense checks. Reproduce with the earlier pinned
+package and window recipe. None of these private targets changes
+automatic rendering or establishes a GPU gain.
