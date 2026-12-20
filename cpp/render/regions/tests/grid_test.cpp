@@ -894,10 +894,12 @@ TEST_F(MathPackage, StreamOnly) {
   std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(open_writer(path.c_str()), n1_abandon);
   ThreadPool cpu(1);
   pq::opening::Gather producer(cpu, paths(opened));
+  pq::retained::Producer temporary(cpu,paths(opened),0);
   pq::group::History history;
   const auto s = settings(width, height);
   Counts total;
   size_t fallback_records=0, fallback_capacity=0;
+  size_t mixed=0, prefix_sites=0, prefix_output_peak=0, prefix_capacity=0;
   size_t handoff=0, grouped=0, staged=0, replay_peak=0, setup_peak=0, calls=0;
   U partial=0;
   std::optional<ir::Hash> submitted;
@@ -917,20 +919,32 @@ TEST_F(MathPackage, StreamOnly) {
     bool patch=repeat;
     if (repeat) {
       image.mask.assign(pq::group::headers,0);
-    } else if (producer.build(*description)) {
+    } else if (producer.build(*description) || producer.build_tail(*description)) {
+      // A different opening has a separately owned, zero-retention
+      // program. It stays live beside the tail through the full scatter.
+      std::optional<pq::retained::View> first;
+      if (producer.tail_only()) {
+        first.emplace(temporary.build(*description,0));
+        ASSERT_TRUE(first->temporary);
+        ASSERT_NO_FATAL_FAILURE(image.account(temporary.last()));
+        prefix_output_peak=std::max(prefix_output_peak,temporary.last().output_bytes);
+        prefix_capacity=std::max(prefix_capacity,temporary.last().temporary_bytes);
+        ++mixed;
+      }
       image.mask.assign(pq::group::headers,0);
       patch=history.valid && !producer.seed();
       LaneSink sink{image,lanes,patch};
-      const auto r=pq::group::replay(producer,cpu,history,sink);
+      const auto r=pq::group::replay(producer,cpu,history,sink,first ? &*first : nullptr);
+      prefix_sites+=r.prefix_sites;
       ASSERT_EQ(patch,r.partial);
       ASSERT_EQ(image.pages.size(),r.pixels);
       ASSERT_EQ(lanes.size(),patch ? r.sent : 0u);
       const auto& w=producer.cost();
       auto& c=image.counts;
-      c.sites=w.opening_sites+r.nominations;
+      c.sites=r.prefix_sites+w.opening_sites+r.nominations;
       c.loads=r.loads;
-      c.prepared=U(w.builds);
-      c.fetches=w.fetches;
+      c.prepared+=U(w.builds);
+      c.fetches+=w.fetches;
       c.anchor=w.anchor_bytes;
       c.retained=w.program_bytes;
       // Later comparisons use the in-page opening copy, not a new
@@ -1003,7 +1017,10 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_LT(handoff,page_wire) << "still sending every lane of a changed page";
   // Reordering traversal must retire the grouped override patches,
   // not trade them for extra raster work or a coarser update stream.
-  EXPECT_EQ(grouped,window ? 590u : edited ? 10u : 14u);
+  std::cout << "mixed=" << mixed << " prefix_sites=" << prefix_sites
+            << " prefix_output_peak_B=" << prefix_output_peak << " prefix_capacity_B=" << prefix_capacity << '\n';
+  EXPECT_EQ(grouped-mixed,window ? 590u : edited ? 10u : 14u);
+  EXPECT_EQ(mixed,window ? 10u : edited ? 4u : 1u);
   std::cout << "fallback_raw_B=" << fallback_records << " fallback_raw_peak_B=" << fallback_capacity << '\n';
   std::cout << "grouped=" << grouped << " page_steps=" << calls << " staged_B=" << staged
             << " setup_peak_B=" << setup_peak << " replay_peak_B=" << replay_peak << '\n';

@@ -125,6 +125,7 @@ View Producer::build(const scene::FrameDescription& f, size_t k) {
   // Length is replacement policy only. Reuse is always the complete
   // ordered comparison above. Budget refusals don't displace a donor.
   if (candidate>limit || (resident && sig.order.size()<resident->signature.order.size())) {
+    cost.temporary_bytes=candidate;
     auto result=next->view(w.paints);
     result.temporary=std::shared_ptr<const Entry>(std::move(next));
     cost.output_bytes=output_bytes;

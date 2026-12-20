@@ -57,7 +57,7 @@ enum class Result { Installed, Hit, Shorter, Oversize, Failed };
 struct Cost {
   // A failed attempt still reports its actual fetches and the intact donor.
   Result result=Result::Failed;
-  size_t fetches=0, retained_bytes=0, output_bytes=0;
+  size_t fetches=0, retained_bytes=0, output_bytes=0, temporary_bytes=0;
 };
 
 class Producer {

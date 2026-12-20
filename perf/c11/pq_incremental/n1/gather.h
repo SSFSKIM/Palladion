@@ -24,6 +24,10 @@ class Gather {
   // A false return requires ordinary production for the entire exposure.
   // Consume synchronously before another build, even one that fails.
   bool build(const scene::FrameDescription&,bool external=false);
+  // Colour-only fallback for a different k0. Use a separate ordinary
+  // k0 view at replay; the anchor and owner tags now describe k1.
+  bool build_tail(const scene::FrameDescription& f) { return bind(f,false,1); }
+  bool tail_only() const { return tail; }
   // Only after a refused build. Share the same one-program cache
   // with the ordinary eight-step producer; do not retain two donors.
   Probe& fallback() {
@@ -40,7 +44,9 @@ class Gather {
   std::span<const uint8_t> changed() const;
 
  private:
-  bool advance(const scene::FrameDescription&);
+  bool bind(const scene::FrameDescription&,bool external,unsigned first);
+  bool advance(const scene::FrameDescription&,unsigned first);
+  bool tail=false;
   void stage(const scene::FrameDescription&,retained::View);
   Probe probe;
   std::optional<retained::View> last_pose;

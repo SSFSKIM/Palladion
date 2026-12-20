@@ -33,6 +33,7 @@ struct History {
 
 struct Counts {
   bool partial=false;
+  size_t prefix_sites=0;
   size_t calls=0, nominations=0, nominated_union=0, changes=0, changed_union=0;
   size_t sent=0, pixels=0, history_bytes=0, loads=0, resolver_bytes=0, scratch_bytes=0;
   size_t overlay_calls=0, clear_bytes=0, store_bytes=0, read_bytes=0;
@@ -159,7 +160,10 @@ using scalar::DirectLanes;
 // On bypass the caller revokes history; on error discard the submission.
 // The observer only verifies or consumes ordered output, never provides data.
 template<class Raster=DirectLanes,class Observer>
-Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observer& observer) {
+Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observer& observer,
+              const retained::View* prefix=nullptr) {
+  require(g.tail_only()==bool(prefix),"missing or unexpected k0");
+  require(!prefix || (g.seed() && prefix->columns.size()==headers),"invalid k0 epoch");
   Counts r;
   r.partial=std::exchange(history.valid,false) && !g.seed();
   const auto& opening=g.opening();
@@ -173,24 +177,47 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   r.history_bytes=sizeof(History)+history.later.capacity()*sizeof(U);
   Scratch scratch;
   Raster raster;
+  DirectLanes first;
   no_view_fold::Traffic traffic;
   size_t j=0;
   for (U t=0;t<headers;++t) {
     const U address=opening.address[t], support=address&255u;
     require((address>>8)==j,"page order");
-    for (U pages=support;pages;pages&=pages-1,++j) {
+    const U initial=prefix ? prefix->columns[t] : 0;
+    for (U pages=support|initial;pages;pages&=pages-1) {
       const U b=std::countr_zero(pages), id=8*t+b;
-      const auto& opening_page=opening.raw.at(j);
-      const auto& steps=masks[j];
+      const bool in_first=initial&(1u<<b);
+      const bool in_base=support&(1u<<b);
+      if (in_first) {
+        first.begin(*prefix,pool,id,UINT32_MAX,r);
+        r.prefix_sites+=32;
+      }
+      // Prefix-only pages consume no compact base ordinal. The rest
+      // of their shutter sees transparent black, not a held opening.
+      static constexpr opening::Page empty{};
+      const auto& opening_page=in_base ? opening.raw.at(j) : empty;
+      const auto steps=in_base ? masks[j] : opening::Gather::Masks{};
       U any=0;
       for (auto lanes:steps) any|=lanes;
       r.nominated_union+=std::popcount(any);
-      // One read per nominated lane across all seven comparisons.
+      // A mixed exposure always scatters the union in full. k1 is
+      // its own reference, so initialize that transition exactly once.
+      if (prefix) {
+        require(!steps[0],"k1 differs from its own anchor");
+        any=UINT32_MAX;
+      }
       for (U m=any;m;m&=m-1) {
         const U i=std::countr_zero(m);
         scratch.base[i]=opening_page[i];
-        ++r.loads;
-        scratch.runs[i]={scratch.base[i],{},0};
+        r.loads+=in_base;
+        auto& run=scratch.runs[i];
+        run={prefix ? (in_first ? first.packed(*prefix,i,r) : Raw{}) : scratch.base[i],{},0};
+        if (run.raw!=scratch.base[i]) {
+          run.close(1);
+          run.raw=scratch.base[i];
+          run.splits=2;
+          ++r.run_writes;
+        }
       }
       U previous=0, later=0;
       for (U k=1;k<8;++k) {
@@ -230,7 +257,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
       // Restore previous-only lanes from the current opening. History
       // tracks this exposure, not accumulated or already delivered dirt.
       const U send=r.partial ? history.later[j]|g.edits()[j]|later : UINT32_MAX;
-      history.later[j]=later;
+      if (in_base) history.later[j]=later;
       if (send) {
         ++r.sent;
         r.pixels+=std::popcount(send);
@@ -246,14 +273,15 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
         }
       }
       observer.page(j,id,later,send,scratch.out);
+      j+=in_base;
     }
   }
   require(j==opening.raw.size() && traffic.pictures==r.pixels,"output coverage");
   // Working data, not process RSS: include the mirror's per-worker
   // overflow counters. Exclude allocator, thread/stack and oracle.
-  r.scratch_bytes=sizeof(Scratch)+sizeof(Raster)+r.resolver_bytes+
+  r.scratch_bytes=sizeof(Scratch)+sizeof(Raster)+(prefix ? sizeof(first) : 0)+r.resolver_bytes+
                   (r.overlay_calls ? sizeof(uint64_t)*size_t(pool.size()) : 0);
-  history.valid=true;
+  history.valid=!prefix;
   return r;
 }
 
