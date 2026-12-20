@@ -12,38 +12,14 @@ from palladion.rate import linear
 from palladion.tex.matrix import KeyedGroup
 from palladion.text import Text
 
-from .ranks import route
-
-
-def _ticks(values, count):
-    low, high = min(0., min(values)), max(0., max(values))
-    if low == high:
-        high = 1.
-    step = (high - low) / count
-    if not math.isfinite(step) or step < 1e-300 or step > 1e300:
-        raise ValueError("rescale the bar values into a finite plotting range")
-    scale = 10. ** math.floor(math.log10(step))
-    spacing = next(m * scale for m in (1, 2, 5, 10) if m * scale >= step)
-    return tuple(i * spacing for i in range(math.floor(low / spacing), math.ceil(high / spacing) + 1))
+from .ranks import placement, route
+from .scale import axis
 
 
 def _sample(knots, t):
     if len(knots) == 1:
         return knots[0]
     return X.sampled(X.SampledTable(0, len(knots) - 1, knots), t)
-
-
-def _placement(key, routes, phase):
-    result = None
-    for i, paths in enumerate(routes):
-        table = paths.get(key)
-        if table is None:
-            pose = (0., 0., 0.)
-        else:
-            layout = X.SampledTable(i, i + 1, table)
-            pose = tuple(X.sampled(layout, phase, j) for j in range(3))
-        result = pose if result is None else tuple(X.where(phase >= i, a, b) for a, b in zip(pose, result))
-    return result
 
 
 class RankedBars(KeyedGroup):
@@ -82,7 +58,7 @@ class RankedBars(KeyedGroup):
             raise ValueError("bar values must be finite")
         self.phase = ValueTracker(0., key=self.child_key("phase"))
         t = self.phase.value
-        self.ticks, self.tick_labels = self._axis(values, width)
+        self.ticks, self.tick_labels = axis(values, width, lambda i: self.child_key(f"tick.{i}"), zero=True)
         unit = width / (self.ticks[-1] - self.ticks[0])
         zero = -width / 2 - self.ticks[0] * unit
         for i, (value, tick) in enumerate(zip(self.ticks, self.tick_labels)):
@@ -100,7 +76,7 @@ class RankedBars(KeyedGroup):
         passing = {k for paths in routes for k, knots in paths.items() if any(lane for _, lane, _ in knots)}
         self.bars = {}
         for rank, k in enumerate(keys):
-            row, lane, alpha = _placement(k, routes, t) if routes else (rank, 0., 1.)
+            row, lane, alpha = placement(k, routes, t) if routes else (rank, 0., 1.)
             level = _sample([stage.get(k, 0.) for stage in stages], t)
             y = height / 2 - pitch * (row + .5)
             # The outer lane is fully open before the rows start moving.
@@ -134,27 +110,6 @@ class RankedBars(KeyedGroup):
                     mark.z_index = lane
                     mark.node.visible = X.where(lane > 0., 1., 0.)
                     self.add(mark)
-
-    def _axis(self, values, width):
-        # Test the actual ink, not the formatted character count. The
-        # scale belongs to all revisions, so labels never move to make
-        # room for a wider number during a transition.
-        for count in range(max(2, min(10, int(width / 1.1))), 0, -1):
-            ticks = _ticks(values, count)
-            gap = width / (len(ticks) - 1)
-            labels = []
-            for i, value in enumerate(ticks):
-                for unit, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "k"), (1., "")):
-                    if abs(value) >= unit or not suffix:
-                        break
-                text = f"{value / unit:g}{suffix}"
-                label = Text(text, font_size=26, color="#efefef", key=self.child_key(f"tick.{i}"))
-                if labels and .5 * (labels[-1].width + label.width) + .08 > gap:
-                    break
-                labels.append(label)
-            else:
-                return ticks, tuple(labels)
-        raise ValueError("tick labels do not fit; increase width or rescale the values")
 
     def advance(self, *, run_time=1., rate_func=linear):
         """Play the next revision. Reverse by animating phase back to a previous index."""
