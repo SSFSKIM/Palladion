@@ -40,7 +40,14 @@ struct Packet {
 struct Cost : Work {
   size_t payload=0, equal=0, detaches=0, adds=0;
   size_t adjacent=0, returned=0, saves=0, reads=0, map_bytes=0;
-  size_t input_bytes() const { return source_bytes()+map_bytes+sizeof(Stream)*streams; }
+  size_t indexed=0, directories=0, flags=0, incidences=0, fallback=0;
+  size_t input_bytes() const {
+    // Work charges one header per stream. An indexed stream borrows
+    // the cached header; a long unresolved cell rereads its own.
+    return source_bytes()+map_bytes+sizeof(Stream)*streams+sizeof(Word)*flags
+           +16*directories-16*indexed;
+  }
+  size_t index_bytes() const { return 8*(16*directories+2*incidences+indexed); }
   void report(int frame,const char* name,size_t labels) const {
     std::cout<<"flight frame="<<frame<<" arm="<<name<<" sites="<<sites
              <<" applications="<<applications<<" folds="<<folds<<" adds="<<adds
@@ -52,11 +59,56 @@ struct Cost : Work {
              <<" hits="<<hits<<" coverage="<<coverage<<" proof_words="<<proof_words
              <<" proof_tests="<<proof_tests<<" proof_builds="<<proof_builds
              <<" source_B="<<input_bytes()<<" reset_B="<<resets
+             <<" index_headers="<<directories<<" flags_B="<<sizeof(Word)*flags
+             <<" incidence_B="<<index_bytes()<<" long_fallback="<<fallback
              <<" scratch_B="<<scratch_bytes<<" packet_max_B="<<sizeof(Packet)
              <<" receiver_B="<<pixels*sizeof(Received)<<" labels_B="<<labels
              <<" payload_B="<<payload+labels<<" post_equal_B="
              <<labels+cells/8+(pixels-15*equal)*sizeof(Received)
              <<" executed_overflows="<<overflows<<std::endl;
+  }
+};
+
+// Walk a wide header backwards once. The chronological incidence
+// bits keep all commands through the last opaque reset of each cell.
+// The class was selected before occlusion and must not change.
+struct Directory {
+  Word tile=UINT32_MAX, base, data, complex, varied, missing;
+  uint64_t commands[16];
+  void build(const StripBuffer& b,Word t,Cost& w) {
+    if (tile==t) return;
+    tile=t;
+    ++w.directories;
+    const auto* h=b.tiles.data()+4*t;
+    data=h[2];
+    complex=h[3];
+    const Word end=h[0]+h[1];
+    base=end-std::min(64u,h[1]);
+    varied=0;
+    Word live=65535;
+    std::fill_n(commands,16,0);
+    for (Word ci=end;ci>base && live;) {
+      const Word word=b.commands.at(2*--ci);
+      ++w.proof_words;
+      const Word lo=(word>>4)&63, hi=(word>>10)&63;
+      const Word active=live&(65535u<<(lo/4))&(65535u>>(15-hi/4));
+      if (!active) continue;
+      for (Word mask=active;mask;mask&=mask-1) {
+        commands[std::countr_zero(mask)]|=uint64_t{1}<<(ci-base);
+        ++w.incidences;
+      }
+      if ((word&15)!=kOpFill) {
+        varied|=active;
+        continue;
+      }
+      const Word edges=(lo%4 ? 1u<<(lo/4) : 0) | (hi%4!=3 ? 1u<<(hi/4) : 0);
+      varied|=active&edges;
+      ++w.flags;
+      if (b.paints.at(word>>16).flags&kPaintOpaque) live&=~(active&~edges);
+    }
+    // An unexamined prefix is safe only behind a proved full reset.
+    // Unresolved cells in long headers use ordinary spatial replay.
+    missing=base==h[0] ? 0 : live;
   }
 };
 
@@ -86,21 +138,27 @@ struct History {
   }
 };
 
-template<bool Spatial,bool Temporal,bool Adjacent=false>
+enum class Replay { Spatial, Temporal, Joint, Adjacent, IndexedSpatial, IndexedAdjacent };
+
+template<Replay arm>
 void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w) {
+  constexpr bool Spatial=arm!=Replay::Temporal;
+  constexpr bool Indexed=arm==Replay::IndexedSpatial || arm==Replay::IndexedAdjacent;
+  constexpr bool Adjacent=arm==Replay::Adjacent || arm==Replay::IndexedAdjacent;
+  constexpr bool returning=arm==Replay::Temporal || arm==Replay::Joint;
   // No cached pointer crosses even one roll callback.
   Batch<1,Spatial> batch;
   Run runs[16];
   Word owners[16];
-  static_assert(!Adjacent || Temporal);
-  constexpr bool returning=Temporal && !Adjacent;
   [[maybe_unused]] std::conditional_t<returning,History,NoProof> history;
+  [[maybe_unused]] std::conditional_t<Indexed,std::array<Directory,steps>,NoProof> directories;
   Packet packet;
   std::vector<Received> unused;
   Observer oracle{truth,unused,false};
   w.scratch_bytes=sizeof(batch)+sizeof(runs)+sizeof(owners)+sizeof(Stream)+sizeof(Raw)
                   +sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
   if constexpr (returning) w.scratch_bytes+=sizeof(history);
+  if constexpr (Indexed) w.scratch_bytes+=sizeof(directories);
   for (Word x=0;x<cols;++x) {
     const Word id=band.y*cols+x, left=4*(x%16);
     bool uniform=Spatial;
@@ -141,15 +199,36 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
         }
       }
       const auto stream=band.streams[k];
-      batch.count=0;
-      batch.add(stream,1,x,w);
       auto& cursor=batch.cursors[0];
-      const auto flags=stream.source->tiles.at(4*(x/16)+3);
-      const bool simple=!(flags&(1u<<(x%16)));
+      const Word bit=1u<<(x%16);
+      bool single=false, indexed=false, simple=false;
+      uint64_t visible=0;
+      Word base=0;
+      if constexpr (Indexed) {
+        static_assert(Spatial);
+        auto& d=directories[k];
+        d.build(*stream.source,x/16,w);
+        if (!(d.missing&bit)) {
+          indexed=true;
+          ++w.indexed;
+          ++w.streams;
+          simple=!(d.complex&bit);
+          single=!(d.varied&bit);
+          cursor.stream=stream;
+          cursor.roles=1;
+          cursor.base=d.data;
+          visible=d.commands[x%16];
+          base=d.base;
+        } else ++w.fallback;
+      }
+      if (!indexed) {
+        batch.count=0;
+        batch.add(stream,1,x,w);
+        simple=!(stream.source->tiles.at(4*(x/16)+3)&bit);
+        if constexpr (Spatial) single=batch.proof.constant(cursor,x,w);
+      }
       oracle.classification(id,k,!simple,false,255);
       batch.simple[0]=simple;
-      bool single=false;
-      if constexpr (Spatial) single=batch.proof.constant(cursor,x,w);
       if (!single && uniform) {
         // All earlier poses were uniform. Copy their complete ordered
         // run state only when the first detailed pose is encountered.
@@ -169,9 +248,19 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
         state.reset(simple ? 1 : kFragments);
         state.overflows=0;
       }
-      while (cursor.ordinal!=UINT32_MAX) {
-        batch.apply(cursor,left,single ? 1 : 0,w);
-        cursor.advance(left,w);
+      if (indexed) {
+        for (;visible;visible&=visible-1) {
+          cursor.pos=base+std::countr_zero(visible);
+          cursor.end=cursor.pos+1;
+          cursor.advance(left,w);
+          check(cursor.ordinal!=UINT32_MAX,"incorrect visible incidence");
+          batch.apply(cursor,left,single ? 1 : 0,w);
+        }
+      } else {
+        while (cursor.ordinal!=UINT32_MAX) {
+          batch.apply(cursor,left,single ? 1 : 0,w);
+          cursor.advance(left,w);
+        }
       }
       const Raw first=single ? batch.pack(0,0,w) : Raw{};
       for (Word i=0;i<(uniform ? 1u : 16u);++i) {
@@ -217,9 +306,9 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected band");
     for (const auto& s:band.streams)
       check(s.source && s.source->tiles.size()==4*(width/64),"not a local header");
-    consume<true,false>(band,f,truth,bg,spatial);
-    consume<false,true>(band,f,truth,bg,temporal);
-    consume<true,true>(band,f,truth,bg,joint);
+    consume<Replay::Spatial>(band,f,truth,bg,spatial);
+    consume<Replay::Temporal>(band,f,truth,bg,temporal);
+    consume<Replay::Joint>(band,f,truth,bg,joint);
     ++next;
   },BandProof::ExactWords);
   ASSERT_TRUE(producer.accepted);
@@ -256,9 +345,9 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   next=0;
   const auto local=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
-    consume<true,true,true>(band,f,truth,bg,adjacent);
-    consume<true,false>(band,f,truth,bg,indexed_spatial);
-    consume<true,true,true>(band,f,truth,bg,indexed_adjacent);
+    consume<Replay::Adjacent>(band,f,truth,bg,adjacent);
+    consume<Replay::IndexedSpatial>(band,f,truth,bg,indexed_spatial);
+    consume<Replay::IndexedAdjacent>(band,f,truth,bg,indexed_adjacent);
     ++next;
   },BandProof::Adjacent);
   ASSERT_TRUE(local.accepted);
@@ -278,7 +367,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   next=0;
   const auto cheap=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected terminal band");
-    consume<true,true>(band,f,truth,bg,terminal);
+    consume<Replay::Joint>(band,f,truth,bg,terminal);
     ++next;
   },BandProof::Terminal);
   ASSERT_TRUE(cheap.accepted);
@@ -302,6 +391,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
              <<" extra_sites="<<int64_t(c.sites)-int64_t(joint.sites)
              <<" extra_applications="<<int64_t(c.applications)-int64_t(joint.applications)
              <<" proof_plus_source_B="<<p.proof_bytes()+c.input_bytes()
+             <<" with_index_IO_B="<<p.proof_bytes()+c.input_bytes()+c.index_bytes()
              <<" local_copy_B="<<copies
              <<" named_roll_B="<<p.peak_bytes+c.scratch_bytes+sizeof(Packet)
              <<" "<<p<<std::endl;
