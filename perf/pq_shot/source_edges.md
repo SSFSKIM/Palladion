@@ -106,3 +106,66 @@ it never reads film files. `Film.*` writes the independent reference
 pair; `Direct.*` checks the source against that reference, including
 cell interiors and area and first moments. Use the same packet codec at
 both ends. These private CPU checks do not change the rendering contract.
+
+## First actual motion edit: borrow the selected legs
+
+The [lift revision](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/revision.counts)
+changes APPROACH_LIFT from 35 to 105 on illustration 200–201.
+[History](beam_history.h) consumes the selected current draws, their
+already flattened LocalRows items and the 64×4 packed stock resolve
+synchronously. It never sees the donor, reference, or edited final
+picture. Stock's compact offsets index the colour, point and entity
+planes; transmission still uses **original** coordinates. Each dirty
+tile probes four horizontal strata; each point can instead be in the
+other half of its 128-wide stratum. Sort surviving queries by x,y
+without losing their packed offsets. A vacated tile still needs all
+eight current records, including clears.
+
+The proof selecting whole draws needs the rounded flattened geometry
+within its bounds. The revision uses a pixel guard in y as well as x:
+control-clamped stock strip buckets alone are not the continuous field.
+Re-bin actual segment extents on requested rows, including off-site
+crossings. Restrict borrowed slots to the live active palette in paint
+order; capacity beyond that can belong to another pose.
+
+The 1,096 dirty tiles across two exposures required 4,384 probes,
+2,184 site-exposures and 17,472 records, not just the 10,452 eventually
+found different. Read 59,567 selected segments with no second flatten,
+make 183,647 row entries, visit 61,530 row segments and emit 677 fans.
+Fresh full history independently reflattened 35,472 draws and visited
+1,279,787 row segments. Both paths still pay for their own stock work.
+Among 721 changed records with unchanged packed words, 709 changed only
+owner and 12 changed transmission. Comparing colour first is unsafe.
+
+The sparse sender staged 1,721,864 B (2,184 × 776 B for sites plus
+677 × 40 B for fans). Half the embedded record slots were unused,
+838,656 B. This is transient sender storage, **not** the 48,730 B
+patch or the resident receiver. The reported pixel, index and row-bin
+capacities are separate observations, not a process peak. The complete
+joined pair matched fresh across 259,200 records and 32,400 frame-site
+results, including opening picks. This tests an edit within the same
+sample grid and fixed view, not advancing the shutter to a new frame.
+
+## Two edits: resolve only queried packed offsets
+
+[The compact chain](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/compact.counts)
+adds 105 → 70. [Lanes](beam_lanes.h) takes the same compact strip
+program but runs the pinned CPU pixel body only at requested offsets.
+Every request reads the original 4×4 class, visits that tile's commands
+in paint order, and emits eight binary16 words and the sample-zero
+entity. This skips an intermediate float plane, **not** strip generation,
+transmission, packing or receiver work.
+
+| Patch | Available pixel-poses | Resolved | Command tests | Mask / alpha / fill hits | Packet B |
+|---|---:|---:|---:|---:|---:|
+| 35 → 105 | 2,244,608 | 17,472 | 79,772 | 3,204 / 3,048 / 12,705 | 48,730 |
+| 105 → 70 | 2,109,440 | 16,416 | 80,190 | 3,236 / 2,918 / 12,915 | 51,431 |
+
+The first packet hash matches the dense-local predecessor. Both edits
+matched independent fresh histories, pictures and picks. Neither real
+patch overflowed; the shuffled control exercised eight fragment
+overflows and matched dense across 768 pixels. `full_planes_B` counts
+36 bytes per available pixel summed over poses, not peak residency or
+physical traffic. The approximately 128:1 reduction in resolved pixels
+follows from this query grid. It is **not** a whole-preview speedup;
+a dense crop exercises a different locality regime.

@@ -1,8 +1,8 @@
 # What a Screen edit can leave immutable
 
 **Retain endpoints first.** On the first measured edit all 40
-eligible backdrop runs were already complete endpoints, and 2,412
-of 3,286 visible steps were reveals. Details below.
+eligible backdrop runs belonged to unchanged endpoints. Storing
+extra run backdrops would have saved no additional shade work.
 
 ## Initial cold estimates
 
@@ -159,3 +159,43 @@ Charge the B audit copy separately using its own capacity. Work
 counters are cumulative; subtract adjacent active snapshots, never
 add a deep copy's inherited counters as new work. No result for
 the second edit follows from the first.
+
+### Measured 35→105→70 chain, distributed sample
+
+Source `4c23cfa60`, receipt `43fa21563:docs/doperpowers/ledgers/2026-12-20-classroom-joint/compact.counts`.
+Both B and C matched all 32,400 independently rebuilt endpoints:
+tagged pick, both linear and both continuous encoded triples bitwise.
+The controls covered a full palette, snapshot isolation, a changed
+ID namespace, signed zero and rejection of wrong continuous codes
+even when rounded bytes agree.
+
+The first revision removes exactly **97 runs** relative to the
+one-shot replay, one per skipped unchanged endpoint (2,522→2,425).
+Of these, 57 were opaque and 40 clear. The 40 clear endpoints
+account for the entire 320-step visible difference (3,286→2,966)
+and all qualify by unchanged input and extent. That exhausts all
+40 eligible backdrop runs, resolving the ambiguity above. Replaying
+only changed endpoints also cut 3,707 light calls to 3,275. This
+still leaves 366 potential pose hits in 2,966 visible steps.
+
+By seal, for output and pick storage only:
+
+* A: 20,119 live RGB, 21,976 capacity, **738,440 bytes**.
+* B: 20,226 live RGB, 22,168 capacity, **743,048 bytes**.
+* C: 20,109 live RGB, 22,184 capacity, **743,432 bytes**.
+
+Each includes 211,016 fixed bytes, 507 blocks. Only two endpoints
+at each seal needed a coral value different from base. Palette
+growth temporarily held up to 1,344 extra bytes of old allocation.
+The B verification snapshot of **both source and picture** was
+1,330,060 bytes, excluded from the live store. No allocator or
+execution-time claim.
+
+Work per link, excluding fresh verification: B changed linear bits
+on 1,360/1,413 writes; C on 1,097/1,145. B/C required respectively
+38,632/28,716 palette comparisons, 245,435/226,597 index tests,
+1,306/1,256 relinks and 1,643/717 RGB moves. Across A+B+C the
+write checks re-encoded 69,916 RGB triples. All 2,558 old pick
+lookups skipped encoding. B/C full verification then re-encoded
+129,600 triples after the seals. This was sparse revision over
+distributed sites, not a measurement of a dense moving-edge crop.

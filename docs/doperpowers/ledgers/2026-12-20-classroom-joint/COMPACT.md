@@ -102,3 +102,45 @@ Same strict C++20 build and converted room stream as for one-shot;
 `compact COLD PATCH1 PATCH2 FRESH1 FRESH2` in a private invocation.
 Keep the full transcript of prices and controls through PASS or
 failure.
+
+## Sparse-grid result
+
+Integrated source `4c23cfa60`, receipt
+`43fa21563:docs/doperpowers/ledgers/2026-12-20-classroom-joint/compact.counts`.
+Both fresh comparisons passed, each with 259,200 source records,
+32,400 paired picture/pick checks and zero mismatches. Of the
+755 and 636 changed sites, 615 changed twice and 136 returned
+exactly to A; 3,202 record slots changed twice and returned.
+A comparison of A and C alone would have missed that work.
+
+| Stage | Resident source / picture / total B | Endpoints replayed | Visible poses | Base shades | Base views | Opening rays |
+|---|---|---:|---:|---:|---:|---:|
+| A | 637,321 / 738,440 / 1,375,769 | 32,400 | 135,251 | 173,468 | 19,238 | 16,728 |
+| B | 633,612 / 743,048 / 1,376,668 | 1,413 | 2,966 | 3,275 | 547 | 293 |
+| C | 636,528 / 743,432 / 1,379,968 | 1,145 | 1,536 | 1,958 | 433 | 119 |
+
+Totals include eight bytes outside the two component stores. The
+one-shot cold payload was 18,551,216 B. **Retention**, not peak
+memory, fell about 13.5× at A. Its transient decoded batch still
+cost 13,107,968 B. Sparse decoded batches were 1,723,632 and
+1,628,320 B plus their index/masks. Separate B verification snapshot:
+1,330,060 B. No full colour readbacks or source scans at B or C
+publication. In particular, the verifier's full re-encodes are not
+in those counters. The three opening refill logs matched every ID
+and depth against fresh and are not resident payloads.
+
+B avoided 97 untouched exposure halves relative to whole-site
+replay: 320 visible steps, 432 shades and 40 views. The removed
+97 runs were exactly 40 clear and 57 opaque. Since each untouched
+endpoint had one run, the 40 already account for **all** eligible
+run-backdrop reuses in the one-shot bill; an extra run cache would
+have added none. A per-pose cache could still cover 366 of 2,966
+visible steps, before its own storage and access costs. B and C used
+179,168 and 102,753 discovery gates versus 58,472,444 and
+58,501,109 fresh. Changes in owner or fan geometry at equal packed
+state still matter. The patch wire is separate from resident state:
+48,730 and 51,431 B transmitted. The 52,090 B coalescer result
+is an **alternative** for skipping publication of B, not what this
+two-publication run paid. The sparse grid samples a small part of
+a global image; none of these ratios estimates repair density or
+latency in a preview around the moving subject.
