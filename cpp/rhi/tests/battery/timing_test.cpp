@@ -27,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -518,10 +519,16 @@ TEST_F(AllocatorRule, AnAllocatorWaitsWhileACommandBufferBegunFromItLives) {
     ASSERT_NO_FATAL_FAILURE(submitThree(false));
     const metal_hooks::AllocatorRule before = metal_hooks::allocatorRule(dev());
     ASSERT_TRUE(metal_hooks::holdCommandBuffers(dev(), true));
+    // The battery's device is shared: a case that stops early must not leave it holding every command buffer.
+    struct Release {
+        Device& d;
+        ~Release() { metal_hooks::holdCommandBuffers(d, false); }
+    };
+    std::optional<Release> release{std::in_place, dev()};
     constexpr uint64_t kHeld = 80;
     for (uint64_t i = 0; i < kHeld; ++i) ASSERT_NO_FATAL_FAILURE(submitThree(i % 4 == 0)) << i;
     const metal_hooks::AllocatorRule holding = metal_hooks::allocatorRule(dev());
-    ASSERT_TRUE(metal_hooks::holdCommandBuffers(dev(), false));
+    release.reset();
     EXPECT_GE(holding.waiting, kHeld) << "allocators whose command buffers live did not wait";
     EXPECT_GE(holding.waited - before.waited, kHeld);
     EXPECT_EQ(holding.pooledWithLive, before.pooledWithLive) << "an allocator went back for reuse while one lived";
