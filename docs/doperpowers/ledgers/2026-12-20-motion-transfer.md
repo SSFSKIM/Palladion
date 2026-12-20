@@ -202,3 +202,45 @@ candidate took 104 centroid rays and 324 shades, versus 288 rays
 and 910 shades. Geometry, exclusion, clipping and sorting are real
 additional work. This does not establish a speedup, a general
 transparency algorithm or a correction for all 255 refusals.
+
+## Test the wave correction beyond the selected patch
+
+**Keep the partial-wave split; reject a single background sample as
+a general rule.** [Four disjoint CPU slices](2026-12-20-rim-transfer.counts)
+at `dfdb6b564` cover the 360 locations selected by the rim census
+across frames 31 and 32, including both endpoints (391 rim sites,
+329 adjacent). Each binary passed. The third shell exited 1 at the
+post-run load guard after PASS, scratch removed; the last slice ran
+on another host. No speed inference. Pool component SSE before
+dividing by 3n and taking the square root. Errors below are continuous
+film levels against the 192-midpoint ordered reference; for pairs,
+difference the signed errors at the two frames before scoring.
+
+| Set | n | Four rays RMS | Previously eligible only | Uniform wave only | Split partial wave | Four rays → split peak |
+|---|---:|---:|---:|---:|---:|---:|
+| R15 cuts | 377 | 4.962 | 2.891 | .556 | .431 | 66.623 → 5.786 |
+| Newly attempted cuts | 151 | 4.557 | 4.557 | .814 | .594 | 66.623 → 5.786 |
+| Partial wave | 15 | 1.789 | 1.789 | 1.790 | .304 | 6.310 → 1.567 |
+| All pairs | 360 | 4.236 | 2.760 | .592 | .492 | 66.623 → 6.754 |
+| Varying exposed paths | 23 pairs | 1.175 | 1.175 | 1.454 | 1.390 | 4.821 → 6.754 |
+| Dominant path changed | 4 pairs | .720 | .720 | 2.575 | 2.575 | 2.007 → 6.754 |
+
+The last two rows overlap; neither defines the candidate mask.
+The peak jump ends at (198,126). On f32 the sphere covers just
+.00133 at the candidate clock. The exposed paths split .68429
+floor / .31438 torus then floor. Giving that mass to one path per
+instant changes red error from −3.10 to +5.66. At (182,120) f31,
+all eight paid background rays omit the .48337 secondary path.
+Integrating the clipped paths even at the same eight poses cuts
+the latter red residual from −5.79 to +.32. Raising shutter rate
+alone is the wrong first response.
+
+All 15 spatially partial cuts improved vs uniform-only; 13 of 14
+corresponding pair errors improved and one worsened by .168.
+Of 3,016 candidate poses, 111 needed wave splits, with 10,004 fan
+tests and 578 clips. Active rays 12,064 → 4,899 and shades 20,117
+→ 8,076; another 10,976 fixed rays outside the mask in both arms.
+These counts exclude discovery, gathering and reference work.
+No failed candidate poses; the 14 cuts missed by R15 stay fixed.
+The next comparison should preserve several background paths even
+when the sphere is too small to hit any of the four fixed lanes.

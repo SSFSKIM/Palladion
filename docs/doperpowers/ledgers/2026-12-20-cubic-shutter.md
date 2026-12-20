@@ -725,3 +725,24 @@ closed movie: packet and decode checks passed, the digest over all
 4,976,640,000 decoded RGBA bytes matches both earlier streams, and
 24 distinct positions matched independent dense pictures. No
 reduction in codec input or inference about elapsed time.
+
+## Change traversal order before compressing shutter patches
+
+The [spatial control](2026-12-20-group.counts) at `690ac32b2`
+staged six later palettes (673,056 B) and seven masks per supported
+page (174,104 B). Replay finished one 8×4 page across all poses
+before advancing, with 3,424 B of resolver and fold scratch. Compare
+858,684 B including adapter storage against the exposure-major
+control's ≥3,941,360 B on frame 1; neither figure includes the
+common retained program/opening, ordinary miss generation or oracle.
+The earlier setup at `c2c63706d` exceeded 128 KiB on every tested
+opening. Batching brought observed estimates down to 45,452 B on
+the first seed and 70,324 B on frame 2. All five independent
+controls passed, including mixed/external refusal, owner rebinding,
+restoration after an absent pose and seeks.
+
+Do not infer a speed win. Frame 1 still cleared 12,354,048 B via
+10,724 calls into the page resolver and this control still emits
+whole changed pages. The [first 15 sequential pictures](2026-12-20-lane-delivery.counts)
+from the separate lane sender took only 2,381,468 B of handoff;
+combining the two must preserve its output and charge the extra masks.

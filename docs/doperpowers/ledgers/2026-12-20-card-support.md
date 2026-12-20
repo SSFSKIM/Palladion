@@ -84,3 +84,19 @@ private temporary directory with `sed -n '283,307p'` on the pinned
 source into `stock.inc`, then compile the probe with that include
 directory, C++20, -O2, -fno-fast-math and -ffp-contract=off.
 No native comparison of this second proposal.
+
+## Separate Vulkan control: generated ink over a view
+
+The local Tier 0 composition candidate also passed on L4, independently
+of the test-only card expansion. Operator receipt
+`20261220-044628-c12-s3-ink-b8ecd74-20528`, `b8ecd74f2` (tree
+`ce7ef9108`, `4b3e49ad7` merged with `69178c77a`): both
+`n4-view3d-pixels` and `n4-motion` green. At that pin
+`cpp/render/view3d/tests/pixels.cpp:1512–1531,1589–1593` checks
+whole vs inferred local composition with captured overlays on the
+orbit, held scene and four movers (linear values, packed output and
+IDs). `RegionsGpu.LocalInkOverStaticAndMovingViews` separately
+exercises generated ink, including a brief interior shutter change.
+This is opt-in support inference for the eligible Tier 0 shapes,
+not arbitrary overlay provenance, projective cards or a speed test.
+Metal is still outstanding for both pins.

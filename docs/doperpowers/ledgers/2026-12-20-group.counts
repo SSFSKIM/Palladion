@@ -1,0 +1,19 @@
+# c2c63706d GatherBoundedOpening, frame 1,2,599,1 (intentional red)
+Expected: (cost.setup_bytes) < (128u<<10), actual: 7325540 vs 131072
+Expected: (cost.setup_bytes) < (128u<<10), actual: 1820264 vs 131072
+Expected: (cost.setup_bytes) < (128u<<10), actual: 4400556 vs 131072
+Expected: (cost.setup_bytes) < (128u<<10), actual: 4400556 vs 131072
+# 690ac32b2 pq-group-test, same W-math, adapter scratch excludes stock miss generation
+[       OK ] MathPackage.GatherRefusesMixedAndExternal
+[       OK ] MathPackage.GatherBoundedOpening
+group frame=0 unavailable
+group frame=1 probe_patch_B=1242152 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 partial=0 calls=10724 nominations=86961 nominated_union=12423 changed=72881 changed_union=11007 opening_read_B=3183616 pages=6218 wire_B=804004 palette_B=673056 masks_B=174104 staged_B=847160 clear_B=12354048 raster_write_B=3130596 pack_read_B=2782752 program_B=6032092 anchor_B=4387512 history_B=8101 retained_B=10427705 resolver_B=1152 scratch_B=3424 adapter_B=855260 replay_B=858684 setup_est_B=45452 temp_est_B=858684 total_est_B=11286389
+group frame=2 probe_patch_B=1239904 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 partial=1 calls=10724 nominations=86961 nominated_union=12423 changed=72776 changed_union=10964 opening_read_B=736688 pages=1435 wire_B=191780 palette_B=673056 masks_B=174104 staged_B=847160 clear_B=12354048 raster_write_B=3130596 pack_read_B=2782752 program_B=6032092 anchor_B=4387512 history_B=8101 retained_B=10427705 resolver_B=1152 scratch_B=3424 adapter_B=855260 replay_B=858684 setup_est_B=70324 temp_est_B=858684 total_est_B=11286389
+group frame=14 probe_patch_B=1242528 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 partial=1 calls=10724 nominations=86961 nominated_union=12423 changed=72966 changed_union=11100 opening_read_B=754384 pages=1471 wire_B=196388 palette_B=673056 masks_B=174104 staged_B=847160 clear_B=12354048 raster_write_B=3130596 pack_read_B=2782752 program_B=6032092 anchor_B=4387512 history_B=8101 retained_B=10427705 resolver_B=1152 scratch_B=3424 adapter_B=855260 replay_B=858684 setup_est_B=70324 temp_est_B=858684 total_est_B=11286389
+group frame=60 unavailable
+group frame=599 probe_patch_B=1035848 probe_capacity_B=1818624 probe_dirs_B=226800 probe_pose_B=1683072 probe_live_min_B=3728496 partial=0 calls=10227 nominations=75768 nominated_union=10824 changed=60234 changed_union=9054 opening_read_B=3183616 pages=6218 wire_B=804004 palette_B=673056 masks_B=174104 staged_B=847160 clear_B=11781504 raster_write_B=2727648 pack_read_B=2424576 program_B=6032092 anchor_B=4387512 history_B=8101 retained_B=10427705 resolver_B=1152 scratch_B=3424 adapter_B=855260 replay_B=858684 setup_est_B=70324 temp_est_B=858684 total_est_B=11286389
+group frame=1 probe_patch_B=1242152 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 partial=1 calls=10724 nominations=86961 nominated_union=12423 changed=72881 changed_union=11007 opening_read_B=825984 pages=1611 wire_B=214308 palette_B=673056 masks_B=174104 staged_B=847160 clear_B=12354048 raster_write_B=3130596 pack_read_B=2782752 program_B=6032092 anchor_B=4387512 history_B=8101 retained_B=10427705 resolver_B=1152 scratch_B=3424 adapter_B=855260 replay_B=858684 setup_est_B=70324 temp_est_B=858684 total_est_B=11286389
+[       OK ] MathPackage.GroupExposure
+[       OK ] GroupExposure.HolesRestorationAndPicks
+[       OK ] GatherControl.RebindAllOwnersAndGuardEachPose
+[  PASSED  ] 5 tests.
