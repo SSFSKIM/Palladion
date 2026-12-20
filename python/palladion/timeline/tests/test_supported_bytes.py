@@ -73,7 +73,7 @@ TRUNK = {
         "tangent_zoom": "cb96c5ba19d8b8c7afebb2bbbff0c22436b8ea1b97623e36ec3a6e39f950281a",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
         "midpoint": "6177386b7cfe21b9de82b8a1fc7ab383c754879e39d259c57173f7cb0463a19b",
-        "odd_sum": "5e1115c898487aadf5296920f251902dc3a16ae84e7c3a58eed4ff3d2a20a5bf",
+        "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
     },
 }
 
@@ -103,7 +103,7 @@ MODEL = {
         "tangent_zoom": "cb96c5ba19d8b8c7afebb2bbbff0c22436b8ea1b97623e36ec3a6e39f950281a",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
         "midpoint": "ebdbb218e4c07ba4dbb26537f3e8858458cec7cdc04c8ee1264e3abfca645d42",
-        "odd_sum": "5e1115c898487aadf5296920f251902dc3a16ae84e7c3a58eed4ff3d2a20a5bf",
+        "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
     },
 }
 
