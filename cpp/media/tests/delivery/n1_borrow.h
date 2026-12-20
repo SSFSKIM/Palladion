@@ -39,6 +39,13 @@ void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
 void n1_patch(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
               const void *rgba, size_t bytes);
 
+// Same hold and support contract as n1_patch. One nonzero 32-bit mask per
+// set directory bit (site order, low bits first). Within each group send
+// one literal RGBA8 pixel per set lane, ascending bit 8*y+x. An empty
+// directory still occupies 8100 bytes; both empty spans may then be null.
+void n1_lanes(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
+              const uint32_t *lanes, size_t groups, const void *rgba, size_t bytes);
+
 // Require exactly the chosen 15 or 600 in order, drain, close and destroy w.
 void n1_close(N1Writer *w);
 
