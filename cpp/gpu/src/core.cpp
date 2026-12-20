@@ -2250,7 +2250,8 @@ public:
         }
         return false;
     }
-    // A chunk this thread's call took or made, kept for its retry: outside the idle set until the call returns.
+    // A chunk this thread's call took or made, kept for its retry: outside the idle set until the call returns. Its
+    // pushes do not allocate: takeChunk reserved room for them before the reservation the make was for.
     bool claim(BudgetImpl* root, const Allocation& a) {
         if (!tlClaims || !a.id) return false;
         root->pool.claimed.push_back({a, true, 0});
@@ -5405,6 +5406,12 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
             // gated entry's that a Normal attempt of the same request meets (a served, unclaimed or undone make ends it).
             const bool ends = enters || (!inSpan && took.frame && took.frame->linEntered_ && took.frame->linKey_ == key);
             if (need && call) {
+                // Room for the make's claim, taken before anything is reserved (claim): once the chunk is made, its
+                // two records are pushed into capacity already there, so no throw can leave it owned by no one. Each
+                // reservation counted in `growing` pushes at most one claim, so the pool's list needs room for its
+                // claims plus every make in flight, this one included; this thread's list needs one more.
+                p.claimed.reserve(p.claimed.size() + p.growing + 1);
+                if (tlClaims) tlClaims->reserve(tlClaims->size() + 1);
                 if (!inSpan)
                     call->entered = true, call->entry = enterMaker(took.frame ? took.frame->budget_ : root, true),
                     call->facts.committed(atCommit(root));
