@@ -4,6 +4,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
@@ -42,7 +43,8 @@ class Writer {
   AVCodecContext* codec = nullptr;
   AVFrame *frame = nullptr, *pin = nullptr;
   AVPacket* packet = nullptr;
-  std::unique_ptr<tangent_sparse::Painter> painter = std::make_unique<tangent_sparse::Painter>();
+  std::unique_ptr<tangent_sparse::Painter> painter = std::make_unique<tangent_sparse::Painter>(
+      std::getenv("PLD_TANGENT_UNDO") ? 131072 : 0);
   bool control = false;
   int limit = 0, count = 0, copies = 0, resets = 0, padded = 0;
   size_t peak = 0, live = 0, packet_peak = 0;
@@ -109,7 +111,11 @@ class Writer {
     check(!control || frame->linesize[0] > pitch, "need padded stride control");
   }
 
-  void submit(int index, const palladion::render::tier0::StripBuffer& strips,
+  bool reusable(std::string_view key, const no_view_fold::RGB& bg) const {
+    return count && !(control && count==9) && painter->reusable(key,bg);
+  }
+
+  void submit(int index, std::string_view key, const palladion::render::tier0::StripBuffer* strips,
               const no_view_fold::RGB& bg) {
     check(index == count && count < limit, "nonconsecutive submission");
     const bool reset = !count || bg != last || (control && count == 9);
@@ -130,7 +136,11 @@ class Writer {
         std::memset(data + y*stride + pitch, 0xc7, stride-pitch);
       }
     }
-    painter->paint(strips, bg, data, stride, reset);
+    if (strips) painter->paint(*strips, bg, data, stride, reset, key);
+    else {
+      check(!reset, "reuse without canvas");
+      painter->revisit(key,bg,data,stride);
+    }
     last = bg;
     resets += reset;
     if (control) {

@@ -103,6 +103,14 @@ int main(int argc, char** argv) {
         std::cerr << "frame=" << frame << " background_srgb=" << b.x() << ',' << b.y() << ',' << b.z()
                   << " linear_half=" << bg[0] << ',' << bg[1] << ',' << bg[2] << '\n';
       previous = bg;
+#ifdef PQ_TANGENT_BORROW
+      std::string expected;
+      need(bool(std::getline(std::cin, expected)) && expected == ir::frame_key(snap).hex(), "wrong key");
+      if (writer.reusable(expected,bg)) {
+        writer.submit(frame-lo, expected, nullptr, bg);
+        continue;
+      }
+#endif
       t::OverlayLists lists;
       t::overlay_lists(snap, W, H, paths, t::kFlattenTolerance, lists);
       need(lists.steps.size() == 1 && !lists.steps[0].draws.empty(), "no one-step overlay");
@@ -116,9 +124,7 @@ int main(int argc, char** argv) {
       builder.build(lists.steps.front(), {}, strips);
       need(strips.stats.gap_violations == 0, "strip gap");
 #ifdef PQ_TANGENT_BORROW
-      std::string expected;
-      need(bool(std::getline(std::cin, expected)) && expected == ir::frame_key(snap).hex(), "wrong key");
-      writer.submit(frame-lo, strips, bg);
+      writer.submit(frame-lo, expected, &strips, bg);
 #else
       t::resolve(strips, pool, image);
       overflows += image.overflows;

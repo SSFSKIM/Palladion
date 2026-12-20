@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -36,14 +37,55 @@ class Painter {
   RGB background{};
   std::vector<uint64_t> prior;
 
+  // Journal only changed words, in logical coordinates. The writer
+  // can receive a new backing and stride on every submission.
+  struct Delta { uint32_t pixel, old; };
+  struct Edge { std::string from; size_t start; };
+  std::vector<Delta> history;
+  std::vector<Edge> edges;
+  std::string current;
+  size_t limit, high=0, logged=0, applied=0, reads=0, stores=0;
+  size_t renders=0, holds=0, reversals=0, evictions=0;
+
+  void forget() {
+    history.clear();
+    edges.clear();
+  }
+
  public:
-  explicit Painter(size_t = 0) {}
-  bool reusable(std::string_view,const RGB&) const { return false; }
-  void revisit(std::string_view,const RGB&,uint8_t*,int) {
-    throw std::logic_error("no reversal available");
+  explicit Painter(size_t records=0):limit(records) {
+    history.reserve(limit);
+  }
+
+  bool reusable(std::string_view key,const RGB& bg) const {
+    if (!limit || key.empty() || bg!=background) return false;
+    return current==key || (!edges.empty() && edges.back().from==key);
+  }
+
+  void revisit(std::string_view key,const RGB& bg,uint8_t* data,int stride) {
+    if (!reusable(key,bg) || !data || stride<4*width)
+      throw std::logic_error("no reversal available");
+    if (key==current) {
+      ++holds;
+      return;
+    }
+    ++reversals;
+    while (history.size()>edges.back().start) {
+      const auto [p,color]=history.back();
+      history.pop_back();
+      const size_t x=p%width,y=p/width;
+      std::memcpy(data+y*stride+4*x,&color,4);
+      // A future miss must also erase restored ink. Overestimating
+      // support is safe; the next forward step replaces this mask.
+      prior[(y/4)*(width/64)+x/64]|=uint64_t{1}<<(x%64);
+      ++applied;
+      ++stores;
+    }
+    current=std::move(edges.back().from);
+    edges.pop_back();
   }
   void paint(const StripBuffer& fb, const RGB& bg, uint8_t* data, int stride, bool reset,
-             std::string_view = {}) {
+             std::string_view key = {}) {
     static_assert(std::endian::native==std::endian::little);
     if (!data || fb.wide_w!=64 || fb.width<=0 || fb.height<=0 ||
         fb.width!=64*fb.tiles_x || fb.height!=4*fb.tiles_y || stride<4*fb.width ||
@@ -51,6 +93,14 @@ class Painter {
       throw std::logic_error("expected whole 64x4 tiles in a writable BGRA canvas");
     const uint32_t clear=bgra(detail::picture(bg,0,traffic,0).rgba);
     const bool init=reset || fb.width!=width || fb.height!=height || bg!=background;
+    ++renders;
+    bool save=limit && !init && !key.empty() && !current.empty();
+    if (save && edges.size()<64) edges.push_back({current,history.size()});
+    else {
+      if (save) ++evictions;
+      forget();
+      save=false;
+    }
     if (init) {
       width=fb.width; height=fb.height; background=bg;
       prior.assign(fb.tiles.size()/kTileWords,0);
@@ -96,17 +146,42 @@ class Painter {
             }
           } else if (init) ++r.clears;
           else ++r.restores;
-          std::memcpy(data+size_t(y+ly)*stride+4*(x+lx),&out,sizeof out);
+          auto* dst=data+size_t(y+ly)*stride+4*(x+lx);
+          if (save) {
+            uint32_t old;
+            std::memcpy(&old,dst,4);
+            ++reads;
+            if (old==out) continue;
+            if (history.size()==limit) {
+              // Never expose a partial edge. The rest of this frame
+              // still paints normally and can seed the next edge.
+              forget();
+              ++evictions;
+              save=false;
+            } else {
+              history.push_back({uint32_t((y+ly)*width+x+lx),old});
+              high=std::max(high,history.size());
+              ++logged;
+            }
+          }
+          std::memcpy(dst,&out,4);
+          ++stores;
         }
       }
     }
+    current=key;
   }
 
   void report(std::ostream& o) const {
+    if (limit) o<<"journal renders="<<renders<<" holds="<<holds<<" reversals="<<reversals
+                <<" evictions="<<evictions<<" canvas_read_B="<<4*reads
+                <<" delta_write_B="<<sizeof(Delta)*logged<<" delta_read_B="<<sizeof(Delta)*applied
+                <<" peak_delta_B="<<sizeof(Delta)*high<<" reserved_delta_B="<<sizeof(Delta)*history.capacity()
+                <<" edge_capacity="<<edges.capacity()<<'\n';
     o<<"sparse headers="<<r.headers<<" spans="<<r.spans<<" sites="<<r.sites
      <<" visits="<<r.visits<<" paint_hits="<<r.hits<<" covered="<<r.covered
      <<" overflows="<<r.overflows<<" restarts="<<r.full<<" clear_sites="<<r.clears
-     <<" restore_sites="<<r.restores<<" written_B="<<4*(r.sites+r.clears+r.restores)
+     <<" restore_sites="<<r.restores<<" written_B="<<4*stores
      <<" history_B="<<8*prior.capacity()<<" pixel_B="<<sizeof(Pixel)<<'\n';
   }
 };
