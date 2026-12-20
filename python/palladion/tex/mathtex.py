@@ -124,8 +124,9 @@ from palladion.core import Equation, TextStyle
 from palladion.expr import Expr, call_site
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import _guard_edit, settling
-from palladion.mobject.style import apply_style
+from palladion.mobject.style import _paint_color, apply_style
 from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
@@ -241,26 +242,75 @@ class SingleStringMathTex(GlyphTypeset):
     def _initial_size(self, height, width):
         # Manim's move_into_position, then its font size: a given height is kept; a given
         # width is scaled by font_size / 960 after it (as the pinned release executes it).
+        if width is not None and height is None:
+            width = width * self._font_size / 960
+        if self.__dict__.get("_external_tex"):
+            if height is not None or width is not None:
+                self._size_external(height, width)
+            return
         if height is not None:
             self.height = height
         if width is not None:
-            self.width = width if height is not None else width * self._font_size / 960
+            self.width = width
+
+    def _size_external(self, height, width):
+        # Constructor sizing precedes any authored transform and the layout that
+        # will place this node. Its input is the page alone, not a scene extent.
+        x0, y0, x1, y1 = self._ink_box()
+        factor = 1.0
+        for target, extent in ((height, y1 - y0), (width, x1 - x0)):
+            if target is not None and extent:
+                factor *= float(target / (abs(factor) * extent))
+                if not factor:
+                    raise ValueError(f"{type(self).__name__}: a scale by 0 leaves nothing to draw")
+        # Centring will be composed beneath this scale at first need. When
+        # waived, retain the natural ink centre as the size setters do.
+        if self.__dict__.get("_centring_waived"):
+            frame = frame_of(self)
+            centre = frame.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
+            frame.edit(np.identity(3), None, (1 - factor) * centre)
+        # Do not decompose the authored transform: that would wrap a multi-turn angle.
+        self.node.scale = tuple(mul(k, factor) for k in authored(self.node, "scale"))
 
     def _sort_left_to_right(self):
         self._resolve_for_view()
-        self.sort(lambda p: p[0])
+        if not self.__dict__.get("_external_tex"):
+            self.sort(lambda p: p[0])
+            return
+
+        def centre(member):
+            # Use the union of each part's ink, before any placement or turn.
+            glyphs = member._submobjects if self._PARTS else (member,)
+            boxes = [g.item.ink for g in glyphs if g.item.ink is not None]
+            if not boxes:  # empty parts are at the origin of the unplaced equation
+                x0, _, x1, _ = self._structure.ink
+                return 0.0 if self.__dict__.get("_centring_waived") else (x0 + x1) / 2
+            return (min(b[0] for b in boxes) + max(b[2] for b in boxes)) / 2
+
+        own = self._parts if self._PARTS else self._glyphs
+        self._set_members(sorted(own, key=centre) + [m for m in self._submobjects if not self._is_own(m)])
+
+    def _check_external(self):
+        if "_tex_failure" in self.__dict__:
+            raise DiagnosticError("TYPESET_INVALID", f"external TeX: {self._tex_failure}", *self.node.site)
 
     def _finish_external(self):
-        # A size or selection reads the page again. Consume before re-entry, and
-        # settle even if a timeline item has already taken this handle.
+        # Consume before re-entry: selection and ink reads ask for the page.
+        # If a later option fails, the bound page is not a usable construction.
+        self._check_external()
         options = self.__dict__.pop("_tex_options", None)
         if options is not None:
-            with settling():
-                self._initial_size(options["height"], options["width"])
-                if options["colors"]:
-                    self._paint_tex_map(options["colors"], options["overridden"])
-                if options["organize"]:
-                    self._sort_left_to_right()
+            try:
+                with settling():  # even if a timeline item has already taken this handle
+                    self._initial_size(options["height"], options["width"])
+                    if options["colors"]:
+                        self._paint_tex_map(options["colors"], options["overridden"])
+                    if options["organize"]:
+                        self._sort_left_to_right()
+            except Exception as error:
+                self._tex_failure = str(error)
+                self._tex_options = options
+                raise
 
     def _need_options(self):
         if "_tex_options" in self.__dict__:
@@ -268,8 +318,8 @@ class SingleStringMathTex(GlyphTypeset):
 
             page(self)  # lock lookup only; binding finishes construction
 
-    # Finish before the lazy base tests whether it has centred or declared:
-    # the options themselves can do either, including on a first selection read.
+    # Settle before the lazy base centres ink or declares glyphs: sizing changes
+    # the frame, and a map or sort can itself declare the glyphs.
     def _center_on_ink(self):
         self._need_options()
         super()._center_on_ink()
@@ -283,6 +333,7 @@ class SingleStringMathTex(GlyphTypeset):
         return super()._found(find, memo)
 
     def split(self):
+        self._check_external()
         options = self.__dict__.get("_tex_options")
         if options and options["organize"]:
             self._need_options()  # indices refer to sorted parts
@@ -492,6 +543,10 @@ class MathTex(SingleStringMathTex):
         for tex, color in list(texs_to_color_map.items()):
             groups = self._manim_groups(tex)
             if groups:
+                # Validate before declaring: even a part held before a failed
+                # construction must not expose partially painted glyphs.
+                if color is not None and not {"fill_color", "stroke_color"}.issubset(overridden):
+                    color = _paint_color(color)
                 plan.append((TexSelection(self, _group_finder(groups), tex_string=tex, what=f"tex {tex!r}"), color))
         for sel, _ in plan:
             sel._submobjects  # every selection resolved before any is painted
