@@ -22,6 +22,7 @@ using namespace render::tier0;
 namespace fold=no_view_fold::detail;
 using Raw=no_view_fold::Raw;
 using Sample=no_view_fold::Sample;
+using Background=no_view_fold::RGB;
 using Word=uint32_t;
 constexpr Word cells=cols*rows, pixels=width*height;
 static_assert(steps==8 && width==4*cols && height==4*rows && width%64==0);
@@ -52,6 +53,7 @@ struct Result : Work {
   Work serial;
   bool fallback=false;
   size_t class_delta=0, fresh_segments=0, fresh_words=0, fresh_bytes=0, fresh_peak=0;
+  size_t oracle_bytes=0;
   size_t wire_bytes=0, receiver_bytes=0, label_bytes=0, label_reads=0;
   struct UndoCost {
     size_t saved=0, restored=0, debt=0, active=0, map_reads=0, map_writes=0, growth=0;
@@ -78,6 +80,7 @@ struct Result : Work {
        <<" serial_streams="<<c.serial.streams<<" serial_merge_tests="<<c.serial.comparisons
        <<" serial_scans="<<c.serial.scans<<" serial_coverage="<<c.serial.coverage
        <<" serial_source_B="<<c.serial.source_bytes()
+#ifndef PLD_MOTION_1080
        <<" undo_saved="<<c.undo.saved<<" undo_local="<<c.undo.restored<<" undo_debt="<<c.undo.debt
        <<" undo_live="<<c.undo.active<<" undo_sites="<<c.undo.sites<<" undo_source_B="<<c.undo.source
        <<" undo_payload_B="<<c.undo.wire<<" undo_sender_extra_B="<<c.undo.sender
@@ -85,7 +88,9 @@ struct Result : Work {
        <<" debt_updates="<<c.undo.debt_updates<<" undo_merge_tests="<<c.undo.merges
        <<" undo_reset_B="<<c.undo.resets
        <<" undo_receiver_extra_B="<<c.undo.receiver<<" undo_map_IO_B="<<c.undo.map_io
-       <<" undo_copy_IO_B="<<c.undo.copies<<" undo_growth_IO_B="<<c.undo.growth;
+       <<" undo_copy_IO_B="<<c.undo.copies<<" undo_growth_IO_B="<<c.undo.growth
+#endif
+       ;
   }
 };
 
@@ -94,20 +99,24 @@ struct Run {
   Raw raw;
   no_view_fold::RGB closed;
   Word splits;
-  void close(Word end) {
+  void close(Word end,const Background& bg) {
     const auto begin=std::bit_width(splits|1u)-1;
+    // Negative: retain the fixed black assumption of the synthetic cut.
+    (void)bg;
     fold::emit(closed,raw,float(end-begin),{});
   }
-  void add(Word k,const Raw& next) {
+  void add(Word k,const Raw& next,const Background& bg) {
     if (!k) *this={next,{},0};
     else if (raw!=next) {
-      close(k);
+      close(k,bg);
       raw=next;
       splits|=1u<<k;
     }
   }
-  Sample finish(Word p) {
-    close(8);
+  Sample finish(Word p,const Background& bg,bool single=false) {
+    if (single) {
+      for (Word c=0;c<3;++c) closed[c]=fold::light(raw,c,bg[c],1.f);
+    } else close(8,bg);
     no_view_fold::Traffic ignored;
     return fold::picture(closed,splits,ignored,p);
   }
@@ -115,17 +124,28 @@ struct Run {
 static_assert(sizeof(Run)==32);
 
 // Independently scan maximal runs of packed stock values. No shared
-// state or inference from the candidate masks. Background is black.
+// state or inference from the candidate masks. Keep the exact ordered
+// float additions of the uploaded backdrop for each maximal run.
 using Samples=std::array<Raw,8>;
-inline Sample reference(const Samples& data,Word p) {
+inline Sample reference(const Samples& data,Word p,const Background& bg,Word count=8) {
   no_view_fold::RGB linear{};
   Word splits=0;
-  for (Word k=0;k<8;) {
+  for (Word k=0;k<count;) {
     Word end=k+1;
-    while (end<8 && data[k]==data[end]) ++end;
-    if (end<8) splits|=1u<<end;
-    for (Word c=0;c<3;++c)
-      linear[c]+=(float(end-k)/8)*fold::light(data[k],c,0,float(end-k));
+    auto sum=bg;
+    while (end<count && data[k]==data[end]) {
+      for (Word c=0;c<3;++c) sum[c]+=bg[c];
+      ++end;
+    }
+    if (end<count) splits|=1u<<end;
+    const auto half=[&](Word c) { return float(std::bit_cast<_Float16>(data[k][c])); };
+    const float n=float(end-k), a=half(3);
+    for (Word c=0;c<3;++c) {
+      const float b=sum[c]/n;
+      const float light=a==1 ? fold::decode(half(c)) : a==0 ? b :
+                         fold::decode(half(c)+(1-a)*fold::encode(b));
+      linear[c]+=(n/float(count))*light;
+    }
     k=end;
   }
   no_view_fold::Traffic ignored;
@@ -136,15 +156,15 @@ inline size_t capacity(const auto& v) { return v.capacity()*sizeof(v.front()); }
 struct Truth {
   std::vector<Samples> raw=std::vector<Samples>(pixels);
   std::vector<Word> owner, pick;
-  std::array<std::array<uint8_t,cells>,8> class_bits{};
+  std::vector<std::array<uint8_t,cells>> class_bits=std::vector<std::array<uint8_t,cells>>(8);
   std::vector<Sample> result=std::vector<Sample>(pixels);
 
-  void build(const Frame& f,ThreadPool& pool,Result& c) {
+  void build(const Frame& f,ThreadPool& pool,Result& c,const Background& bg,Word count) {
     StripBuilder builder(pool);
     StripBuffer b;
     Overlay image;
     std::vector<Run> dense(c.fallback ? pixels : 0);
-    for (Word k=0;k<8;++k) {
+    for (Word k=0;k<count;++k) {
       check(f[k].width==int(width) && f[k].height==int(height),"unexpected viewport");
       builder.build(f[k],{},b);
       resolve(b,pool,image);
@@ -168,7 +188,7 @@ struct Truth {
           record[i]=std::bit_cast<uint16_t>(_Float16(image.rgba[4*p+i]));
           record[i+4]=std::bit_cast<uint16_t>(_Float16(image.alpha_at[4*p+i]));
         }
-        if (c.fallback) dense[p].add(k,record);
+        if (c.fallback) dense[p].add(k,record,bg);
         raw[p][k]=record;
       }
       if (!k) {
@@ -177,21 +197,22 @@ struct Truth {
         // transparent draws still occupy their original ordinals.
         auto tagged=f[0];
         for (Word i=0;i<tagged.draws.size();++i) tagged.draws[i].entity=i+1;
-        StripBuffer tags;
-        StripBuilder{pool}.build(tagged,{},tags);
-        Overlay ids;
-        resolve(tags,pool,ids);
-        owner=std::move(ids.entity);
+        // Reuse the original storage after consuming every stock
+        // output, to avoid a second simultaneous 1080p float plane.
+        builder.build(tagged,{},b);
+        resolve(b,pool,image);
+        owner=image.entity;
       }
     }
     for (Word p=0;p<pixels;++p) {
-      result[p]=reference(raw[p],p);
+      result[p]=reference(raw[p],p,bg,count);
       if (!c.fallback) continue;
-      const Sample s=dense[p].finish(p);
+      const Sample s=dense[p].finish(p,bg,count==1);
       const auto& ref=result[p];
       if (s.rgba!=ref.rgba || s.linear!=ref.linear || s.splits!=ref.splits) mismatch("ordinary",p,7);
     }
     if (c.fallback) c.scratch_bytes=c.fresh_peak+capacity(dense);
+    c.oracle_bytes=capacity(raw)+capacity(owner)+capacity(pick)+capacity(class_bits)+capacity(result);
   }
 };
 
@@ -229,43 +250,53 @@ struct Observer {
 };
 
 #include "motion_merge.inc"
+#ifndef PLD_MOTION_1080
 #include "motion_undo.inc"
+#endif
 } // namespace shutter
 
 class Witness {
+#ifndef PLD_MOTION_1080
   shutter::UndoTrial undo;
+#endif
+  shutter::Background previous_bg{};
   std::vector<shutter::Received> canvas;
   std::vector<shutter::Raw> last;
-  std::array<uint8_t,shutter::cells> prior{};
+  std::vector<uint8_t> prior=std::vector<uint8_t>(shutter::cells);
   bool valid=false;
  public:
-  shutter::Result compare(const Frame& frame,const Exposure* e,render::tier0::ThreadPool& pool) {
+  shutter::Result compare(const Frame& frame,const Exposure* e,render::tier0::ThreadPool& pool,
+                          const shutter::Background& bg={},bool collapsed=false) {
     using namespace shutter;
     Result result;
     result.fallback=!e;
     Truth truth;
-    truth.build(frame,pool,result);
+    check(!collapsed || !e,"collapsed input was not routed to single-step resolve");
+    truth.build(frame,pool,result,bg,collapsed ? 1 : 8);
     if (!e) {
       valid=false;
+#ifndef PLD_MOTION_1080
       undo.invalidate();
+#endif
       result.emitted=cells;
-      result.sites=8*pixels;
+      result.sites=(collapsed ? 1 : 8)*pixels;
       result.wire_bytes=sizeof(Received)*pixels;
       result.receiver_bytes=capacity(canvas);
+      result.oracle_bytes+=capacity(last)+capacity(prior);
       for (Word p=0;p<pixels;++p) {
         const Word tag=truth.owner[p];
         if ((tag ? frame[0].draws.at(tag-1).entity : 0)!=truth.pick[p]) mismatch("ordinary pick",p,0);
       }
       return result;
     }
-    check(e->cold || valid,"patch without receiver");
+    check(e->cold || (valid && bg==previous_bg),"patch without matching receiver");
     check(e->current.size()==cells && e->previous.size()==cells,"bad role directory");
     check(e->labels.size()==frame[0].draws.size(),"opening label domain");
     canvas.resize(pixels);
     last.resize(pixels);
     Observer serial{truth,canvas,false}, shared{truth,canvas,true};
-    result.serial=merge<1>(*e,serial);
-    static_cast<Work&>(result)=merge<8>(*e,shared);
+    result.serial=merge<1>(*e,serial,bg);
+    static_cast<Work&>(result)=merge<8>(*e,shared,bg);
     check(result.sites==result.serial.sites && result.applications==result.serial.applications &&
           result.overflows==result.serial.overflows && result.emitted==result.serial.emitted &&
           result.reclassified==result.serial.reclassified,"serial/packet work mismatch");
@@ -277,7 +308,11 @@ class Witness {
     result.label_bytes=e->labels.size_bytes();
     result.wire_bytes=(sizeof(Word)+16*sizeof(Received))*result.emitted+result.label_bytes;
     result.receiver_bytes=capacity(canvas);
+    result.oracle_bytes+=capacity(last)+capacity(prior);
+#ifndef PLD_MOTION_1080
+    check(bg==Background{},"reversible fixture requires black");
     undo.visit(*e,truth,canvas,result);
+#endif
     for (Word id=0;id<cells;++id) {
       if (!e->cold) check(e->previous[id]==prior[id],"incorrect old motion support");
       const bool skip=!e->cold && !e->current[id] && !e->previous[id];
@@ -293,6 +328,7 @@ class Witness {
       }
       prior[id]=e->current[id]!=0;
     }
+    previous_bg=bg;
     valid=true;
     return result;
   }

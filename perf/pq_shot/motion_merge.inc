@@ -141,7 +141,7 @@ struct Batch {
 };
 
 template<Word K>
-Work merge(const Exposure& e,auto& sink) {
+Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
   static_assert(K==1 || K==8);
   Batch<K> batch;
   Raw still[16];
@@ -179,13 +179,13 @@ Work merge(const Exposure& e,auto& sink) {
           ++w.held_reads;
           ++w.inherited;
         }
-        runs[i].add(k,raw);
+        runs[i].add(k,raw,bg);
         sink.step(index(id,i),k,raw);
       }
     }
     for (Word i=0;i<16;++i) {
       const Word p=index(id,i);
-      sink.pixel(p,owners[i],runs[i].finish(p));
+      sink.pixel(p,owners[i],runs[i].finish(p,bg));
     }
   }
   check(w.emitted+w.skipped==cells && w.sites+w.inherited==128*w.emitted,"motion schedule");
