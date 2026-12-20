@@ -746,3 +746,37 @@ Do not infer a speed win. Frame 1 still cleared 12,354,048 B via
 whole changed pages. The [first 15 sequential pictures](2026-12-20-lane-delivery.counts)
 from the separate lane sender took only 2,381,468 B of handoff;
 combining the two must preserve its output and charge the extra masks.
+
+## Through decode without packed shutter patches
+
+[Grouped lane stream](2026-12-20-group.counts): `f46b28cd5` still
+materialized 17,284,920 B of overrides in the first 15 pictures.
+`4723ba27c` folded the ordered runs within a single group; `f73ceabd4`
+combined the rank remap, scalar pixel route and shared hold. The
+15 sequential pictures match the previous digest. The edited reel
+matched all dense bytes and CLI packets, including the repeated frame.
+An initial check matched the payload then failed to create the final
+hard link in an occupied working directory. The rerun in private
+scratch passed, and the stale link was verified and removed.
+
+With separate fallback accounting at `460d05cd3`, the 600-picture
+decode and packet checks passed. Same 46,479,264 B handoff and
+64,020,993 evaluated sites. Opening and fallback reads in the fold
+were 20,623,900 vs 55,841,302 packed reads previously. On 590
+grouped exposures the 621,446,856 B of override patches disappeared,
+replaced by 160,673,520 B of mask and paint staging. Grouped replay
+peaked at an estimated 213,436 B beyond the retained program,
+opening, history and outbound buffers. **Ten mixed exposures still
+allocated 189,276,672 B of ordinary raw grids, up to 19,407,872 B
+at once**. Neither estimate is a process peak. Forced shared-frame
+controls detached only for three real writes; the 600 run already
+had zero detachments.
+
+On frame 1 the direct pixel path removed 10,724 later Overlay calls,
+but still made 280,658 paint references. Block indirection alone
+can read 2,245,264 B of logical operands at that count. The separate
+`db8b7cbde` control (10 tests passed) bound one common 16-bit
+offset row after verifying equal supports, and nominated directly
+from the changed-colour roles. Its modeled lookup plus scheduling
+operands are 691,159 B vs 2,921,520 B on this frame. Reprice if
+command or pose bindings are hoisted. No elapsed-time claim.

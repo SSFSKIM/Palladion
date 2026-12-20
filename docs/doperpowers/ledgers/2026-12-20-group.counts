@@ -17,3 +17,68 @@ group frame=1 probe_patch_B=1242152 probe_capacity_B=1949696 probe_dirs_B=226800
 [       OK ] GroupExposure.HolesRestorationAndPicks
 [       OK ] GatherControl.RebindAllOwnersAndGuardEachPose
 [  PASSED  ] 5 tests.
+# f46b28cd5 expected red: still materializing packed overrides
+lane_groups=18625 lane_mask_bytes=74500 lane_rgba_bytes=593276
+pages=31064 restored=3 wire=2381468 reads=0 map_copy=16200 swizzle=2185468 restore=384 init=8294400 cow=0 cow_bytes=0 canvas_writes=10480252 pipe=0 codec_in=124416000
+delivery_count=15 partial=13 handoff=2381468
+anchor_B=4387512 program_B=6032092 compared_B=22063248 patches_B=17284920 peak_patch_capacity_B=1949696
+stream sites=2794953 loads=2579296 inherited=1044472 builds=2 fetches=4624 closed=981834
+# 4723ba27c first 15, grouped + lanes
+lane_groups=18625 lane_mask_bytes=74500 lane_rgba_bytes=593276
+pages=31064 restored=3 wire=2381468 reads=0 map_copy=16200 swizzle=2185468 restore=384 init=8294400 cow=0 cow_bytes=0 canvas_writes=10480252 pipe=0 codec_in=124416000
+grouped=14 page_steps=150136 staged_B=11860240 setup_peak_B=95196 replay_peak_B=883556
+delivery_count=15 partial=13 handoff=2381468
+anchor_B=4387512 program_B=6032092 compared_B=22063248 patches_B=0 peak_patch_capacity_B=0
+stream sites=2794953 loads=1577499 inherited=0 builds=2 fetches=4624 closed=981834
+48472380c58b13b5f5b047abc99e45f78d940a7a75ce08abbc997e539af79404  -
+# 7ee91404d shared hold expected red
+line 13: ref->data[0]==w->f->data[0] && w->cow==copies
+# adea6a92e shared hold
+lane_groups=2 lane_mask_bytes=8 lane_rgba_bytes=8
+pages=6 restored=2 wire=122028 reads=0 map_copy=24300 swizzle=520 restore=256 init=8294400 cow=3 cow_bytes=24883200 canvas_writes=33178376 pipe=0 codec_in=124416000
+PASS retained AVFrame: no hold copies, three isolated mutations, full clear, 15 exact pictures including held key #12; seven malformed holds refused
+# f73ceabd4 compact staging + direct + shared hold, 8 controls and first 15
+palette frame=1 edits=1960 dense_B=673056 logical_B=98224 extra_B=4144 directory_B=4144 recycled_B=94080 spill_B=0
+[       OK ] MathPackage.GatherCompactPaints
+[       OK ] MathPackage.GatherRefusesMixedAndExternal
+[       OK ] MathPackage.GatherBoundedOpening
+group frame=1 probe_patch_B=1242152 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 old_overlay_calls=10724 old_clear_B=12354048 old_store_B=3130596 old_pack_read_B=2782752 old_scratch_B=3424 partial=0 calls=10724 nominations=86961 nominated_union=12423 changed=72881 changed_union=11007 opening_read_B=3183616 pages=6218 wire_B=804004 palette_B=4144 masks_B=174104 staged_B=272328 overlay_calls=0 clear_B=0 raster_write_B=0 pack_read_B=0 scalar_calls=86961 simple_calls=21196 header_B=24512 commands_B=12070128 coverage_B=2141216 paint_refs=280658 paint_color_flags_B=6645072 local_zero_arrays_B=13913760 local_raw_B=1391376 overflows=0 raw_transition_write_B=1078912 program_B=6032092 anchor_B=4387512 history_B=24904 retained_B=10444508 resolver_B=0 scratch_B=2216 adapter_B=186348 replay_B=188564 setup_est_B=45452 temp_est_B=188564 total_est_B=10633072
+group frame=2 probe_patch_B=1239904 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 old_overlay_calls=10724 old_clear_B=12354048 old_store_B=3130596 old_pack_read_B=2782752 old_scratch_B=3424 partial=1 calls=10724 nominations=86961 nominated_union=12423 changed=72776 changed_union=10964 opening_read_B=198768 pages=1435 wire_B=59364 palette_B=4144 masks_B=174104 staged_B=272328 overlay_calls=0 clear_B=0 raster_write_B=0 pack_read_B=0 scalar_calls=86961 simple_calls=21196 header_B=24512 commands_B=12070128 coverage_B=2141216 paint_refs=280658 paint_color_flags_B=6645072 local_zero_arrays_B=13913760 local_raw_B=1391376 overflows=0 raw_transition_write_B=1081344 program_B=6032092 anchor_B=4387512 history_B=24904 retained_B=10444508 resolver_B=0 scratch_B=2216 adapter_B=211220 replay_B=213436 setup_est_B=95196 temp_est_B=213436 total_est_B=10657944
+group frame=1 probe_patch_B=1242152 probe_capacity_B=1949696 probe_dirs_B=226800 probe_pose_B=1764864 probe_live_min_B=3941360 old_overlay_calls=10724 old_clear_B=12354048 old_store_B=3130596 old_pack_read_B=2782752 old_scratch_B=3424 partial=1 calls=10724 nominations=86961 nominated_union=12423 changed=72881 changed_union=11007 opening_read_B=219728 pages=1611 wire_B=67056 palette_B=4144 masks_B=174104 staged_B=272328 overlay_calls=0 clear_B=0 raster_write_B=0 pack_read_B=0 scalar_calls=86961 simple_calls=21196 header_B=24512 commands_B=12070128 coverage_B=2141216 paint_refs=280658 paint_color_flags_B=6645072 local_zero_arrays_B=13913760 local_raw_B=1391376 overflows=0 raw_transition_write_B=1078912 program_B=6032092 anchor_B=4387512 history_B=24904 retained_B=10444508 resolver_B=0 scratch_B=2216 adapter_B=211220 replay_B=213436 setup_est_B=95196 temp_est_B=213436 total_est_B=10657944
+[       OK ] MathPackage.GroupExposure
+[       OK ] GroupExposure.DirectLaneArithmetic
+[       OK ] GroupExposure.HolesRestorationAndPicks
+[       OK ] GatherControl.SparseSpillDenseAndBack
+[       OK ] GatherControl.RebindAllOwnersAndGuardEachPose
+pages=31064 restored=3 wire=2381468 reads=0 map_copy=16200 swizzle=2185468 restore=384 init=8294400 cow=0 cow_bytes=0 canvas_writes=10480252 pipe=0 codec_in=124416000
+grouped=14 page_steps=150136 staged_B=3812592 setup_peak_B=95196 replay_peak_B=213436
+delivery_count=15 partial=13 handoff=2381468
+anchor_B=4387512 program_B=6032092 compared_B=22063248 patches_B=0 peak_patch_capacity_B=0
+stream sites=2794953 loads=1577499 inherited=0 builds=2 fetches=4624 closed=981834
+[       OK ] MathPackage.StreamOnly
+48472380c58b13b5f5b047abc99e45f78d940a7a75ce08abbc997e539af79404  -
+# f73ceabd4 edits and closed comparison
+lane_groups=7402 lane_mask_bytes=29608 lane_rgba_bytes=230088
+pages=63369 restored=5 wire=7544972 reads=0 map_copy=72900 swizzle=7393864 restore=640 init=8294400 cow=0 cow_bytes=0 canvas_writes=15688904 pipe=0 codec_in=124416000
+grouped=10 page_steps=104937 staged_B=2723280 setup_peak_B=95196 replay_peak_B=213436
+delivery_count=15 partial=6 handoff=7544972
+anchor_B=4387512 program_B=6032092 compared_B=24950496 patches_B=0 peak_patch_capacity_B=0
+stream sites=6570958 loads=5869352 inherited=0 builds=5 fetches=11485 closed=985452
+fresh=124416000 decoded=248832000 exact; diff_masks flags=0 clock=0 payload=0 peak_all_KiB=41856
+PASS borrowed.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets
+# 460d05cd3 sequential window incl fallback accounting
+lane_groups=789766 lane_mask_bytes=3159064 lane_rgba_bytes=22540968
+pages=914135 restored=9 wire=46479264 reads=0 map_copy=162000 swizzle=38460200 restore=1152 init=8294400 cow=0 cow_bytes=0 canvas_writes=46755752 pipe=0 codec_in=4976640000
+fallback_raw_B=189276672 fallback_raw_peak_B=19407872
+grouped=590 page_steps=5991406 staged_B=160673520 setup_peak_B=95196 replay_peak_B=213436
+delivery_count=600 partial=580 handoff=46479264
+anchor_B=4387512 program_B=6032092 compared_B=828742672 patches_B=0 peak_patch_capacity_B=0
+stream sites=64020993 loads=20623900 inherited=0 builds=11 fetches=25207 closed=39244948
+decoded_rgba=4976640000 sha256=effb781a37399c2873427dead5c3fd82292da203aecd9be3486d0f0ece6ea7a7
+PASS 600 packets and decoded pictures; 24 distinct pictures matched independent dense references
+# db8b7cbde separate lookup controls
+rank_map frame=1 binds=10724 rows=1 blocks_schedule_B=21896 direct_schedule_B=21890 blocks_nominate_B=654360 direct_nominate_B=65057 blocks_local_B=1511 direct_local_B=4729 blocks_stage_peak_B=187859 direct_stage_peak_B=191635 blocks_fixed_B=676256 direct_fixed_B=129843 blocks_per_lookup=8 direct_per_lookup=2 first_win_refs=0
+rank_map frame=2 binds=10724 rows=1 blocks_schedule_B=21896 direct_schedule_B=21890 blocks_nominate_B=654360 direct_nominate_B=65057 blocks_local_B=1511 direct_local_B=4729 blocks_stage_peak_B=212731 direct_stage_peak_B=216507 blocks_fixed_B=676256 direct_fixed_B=129843 blocks_per_lookup=8 direct_per_lookup=2 first_win_refs=0
+rank_map frame=14 binds=10724 rows=1 blocks_schedule_B=21896 direct_schedule_B=21890 blocks_nominate_B=654360 direct_nominate_B=65057 blocks_local_B=1511 direct_local_B=4729 blocks_stage_peak_B=212731 direct_stage_peak_B=216507 blocks_fixed_B=676256 direct_fixed_B=129843 blocks_per_lookup=8 direct_per_lookup=2 first_win_refs=0
+rank_map frame=599 binds=10227 rows=1 blocks_schedule_B=21896 direct_schedule_B=21890 blocks_nominate_B=654360 direct_nominate_B=65057 blocks_local_B=1511 direct_local_B=4729 blocks_stage_peak_B=212731 direct_stage_peak_B=216507 blocks_fixed_B=676256 direct_fixed_B=127855 blocks_per_lookup=8 direct_per_lookup=2 first_win_refs=0
+[  PASSED  ] 10 tests.

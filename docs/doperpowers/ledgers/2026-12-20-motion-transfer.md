@@ -244,3 +244,36 @@ These counts exclude discovery, gathering and reference work.
 No failed candidate poses; the 14 cuts missed by R15 stay fixed.
 The next comparison should preserve several background paths even
 when the sphere is too small to hit any of the four fixed lanes.
+
+## Preserve background diversity with positive weights
+
+[Same population, four complete slices](2026-12-20-rim-residual.counts),
+`c63568470`. Weight the four fixed background paths by transmitted
+area in their respective quadrants, including virtual views behind
+the ball. The foreground wave and sphere still use their joint
+moments. Check each mass against independent projected partitions;
+7,810 checked, maximum discrepancy below 6e−14. Adaptive uses this
+only on geometric boundary or possible ordering changes, without
+consulting dense samples. No temporal history.
+
+| Pair RMS / peak | Fixed | Single background | Four quadrants | Adaptive |
+|---|---:|---:|---:|---:|
+| 360 pairs | 4.236 / 66.623 | .492 / 6.754 | .356 / 3.218 | .356 / 3.218 |
+| 23 varying paths | 1.175 / 4.821 | 1.390 / 6.754 | .374 / 1.617 | .374 / 1.617 |
+| 4 dominant changes | .720 / 2.007 | 2.575 / 6.754 | .205 / .352 | .205 / .352 |
+
+At (198,126) f32 red error goes from +5.66 to −.74; at (182,120)
+f31 from −5.79 to +.50. The changing-background regression reverses
+in aggregate, not everywhere: versus single background, 53 pair
+peaks improved and 31 worsened, at worst +.470 at (197,126).
+The largest remaining jump ends at (173,130), not a prior peak.
+
+The geometric selector found all 106 diverse **active poses**,
+plus 392 false positives. At pair level it missed 2 of 23, since
+an unchanged neighbour can have a varying background. Active rays
+are 12,064 / 4,899 / 10,997 / 6,348 in table order. Adaptive ran
+54,120 quadrant fan tests rather than 290,608, but the flag alone
+used 647,660 sort comparisons, plus a separate face collection.
+Keep the four-weight estimator as the quality control; the flag
+is not yet justified on speed. A cheaper conservative selector or
+a shared face classification needs a separate comparison.
