@@ -1,0 +1,60 @@
+# NovaZeeke's Japanese Classroom (CC BY 3.0, Mitsuba version by Benedikt Bitterli). See README.md and 01fd2283d:perf/c11/library/classroom/LICENSE.txt.
+# 2bf7d0a766429bdf0ac4ece039d3a5aa85d91ce2
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+bound f=36 rect=961,493,1010,515 area=1078 footprint=807 hidden=805 possible=2 eps=2.71286370744954e-06 targetRows=668 boxes=1051 leafTests=694 eligible=399 used=399 meshes=16 boundaryEdges=597 projections=3540 boundaryRows=182 windingEvents=1208 cellsScanned=17248 scratchPayload=62662
+refine f=36 input=2 excluded=2 noSubdivision=2 upper=0 boxes=867 leafTests=334 eligible=220 blockers=220 target=192 edges=815 cameraSlots=2 formStateBytes=84760 nodes=1 forms=82 intervals=41 terms=17 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=36 HIDDEN
+bound f=43 rect=956,494,1006,516 area=1100 footprint=828 hidden=823 possible=5 eps=1.10086685828273e-05 targetRows=691 boxes=1009 leafTests=626 eligible=327 used=327 meshes=15 boundaryEdges=496 projections=3136 boundaryRows=170 windingEvents=811 cellsScanned=16500 scratchPayload=60800
+refine f=43 input=5 excluded=5 noSubdivision=5 upper=0 boxes=857 leafTests=309 eligible=200 blockers=200 target=192 edges=769 cameraSlots=2 formStateBytes=79976 nodes=1 forms=84 intervals=42 terms=16 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=43 HIDDEN
+bound f=44 rect=955,494,1005,517 area=1150 footprint=820 hidden=799 possible=21 eps=1.25879940664869e-05 targetRows=705 boxes=1001 leafTests=626 eligible=327 used=327 meshes=15 boundaryEdges=496 projections=3136 boundaryRows=189 windingEvents=837 cellsScanned=17250 scratchPayload=61514
+refine f=44 input=21 excluded=21 noSubdivision=21 upper=0 boxes=881 leafTests=361 eligible=206 blockers=206 target=192 edges=777 cameraSlots=2 formStateBytes=80808 nodes=1 forms=92 intervals=46 terms=18 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=44 HIDDEN
+bound f=45 rect=954,494,1004,517 area=1150 footprint=838 hidden=820 possible=18 eps=1.42567592876e-05 targetRows=700 boxes=1009 leafTests=641 eligible=342 used=342 meshes=15 boundaryEdges=520 projections=3232 boundaryRows=171 windingEvents=832 cellsScanned=17250 scratchPayload=62362
+refine f=45 input=18 excluded=18 noSubdivision=18 upper=0 boxes=877 leafTests=366 eligible=206 blockers=206 target=192 edges=777 cameraSlots=2 formStateBytes=80808 nodes=1 forms=92 intervals=46 terms=18 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=45 HIDDEN
+bound f=46 rect=953,495,1003,517 area=1100 footprint=834 hidden=817 possible=17 eps=1.60119972594042e-05 targetRows=712 boxes=999 leafTests=611 eligible=312 used=312 meshes=15 boundaryEdges=487 projections=3100 boundaryRows=163 windingEvents=768 cellsScanned=16500 scratchPayload=61504
+refine f=46 input=17 excluded=17 noSubdivision=17 upper=0 boxes=875 leafTests=366 eligible=209 blockers=209 target=192 edges=783 cameraSlots=2 formStateBytes=81432 nodes=1 forms=104 intervals=52 terms=21 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=46 HIDDEN
+bound f=47 rect=952,495,1002,517 area=1100 footprint=836 hidden=819 possible=17 eps=1.78507692521544e-05 targetRows=689 boxes=989 leafTests=610 eligible=311 used=311 meshes=15 boundaryEdges=477 projections=3060 boundaryRows=162 windingEvents=720 cellsScanned=16500 scratchPayload=61184
+refine f=47 input=17 excluded=17 noSubdivision=17 upper=0 boxes=899 leafTests=358 eligible=194 blockers=194 target=192 edges=759 cameraSlots=2 formStateBytes=78936 nodes=1 forms=92 intervals=46 terms=18 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=47 HIDDEN
+bound f=48 rect=951,495,1001,518 area=1150 footprint=841 hidden=817 possible=24 eps=1.97701647931218e-05 targetRows=725 boxes=997 leafTests=624 eligible=325 used=325 meshes=15 boundaryEdges=478 projections=3064 boundaryRows=171 windingEvents=722 cellsScanned=17250 scratchPayload=62498
+refine f=48 input=24 excluded=24 noSubdivision=24 upper=0 boxes=881 leafTests=348 eligible=207 blockers=207 target=192 edges=782 cameraSlots=2 formStateBytes=81328 nodes=1 forms=104 intervals=52 terms=21 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=48 HIDDEN
+bound f=49 rect=950,495,1000,518 area=1150 footprint=841 hidden=801 possible=40 eps=2.17673016665946e-05 targetRows=709 boxes=995 leafTests=612 eligible=313 used=313 meshes=15 boundaryEdges=496 projections=3136 boundaryRows=166 windingEvents=883 cellsScanned=17250 scratchPayload=62330
+refine f=49 input=40 excluded=40 noSubdivision=40 upper=0 boxes=879 leafTests=332 eligible=200 blockers=200 target=192 edges=773 cameraSlots=2 formStateBytes=80392 nodes=1 forms=88 intervals=44 terms=18 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=49 HIDDEN
+bound f=50 rect=949,496,999,518 area=1100 footprint=835 hidden=783 possible=52 eps=2.38393259138779e-05 targetRows=699 boxes=959 leafTests=579 eligible=280 used=280 meshes=15 boundaryEdges=435 projections=2892 boundaryRows=154 windingEvents=816 cellsScanned=16500 scratchPayload=60200
+refine f=50 input=52 excluded=52 noSubdivision=52 upper=0 boxes=871 leafTests=348 eligible=180 blockers=180 target=192 edges=724 cameraSlots=2 formStateBytes=75296 nodes=1 forms=76 intervals=38 terms=15 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=50 HIDDEN
+bound f=51 rect=948,496,998,518 area=1100 footprint=839 hidden=734 possible=105 eps=2.59834118332934e-05 targetRows=721 boxes=959 leafTests=564 eligible=256 used=256 meshes=15 boundaryEdges=428 projections=2864 boundaryRows=150 windingEvents=794 cellsScanned=16500 scratchPayload=58752
+refine f=51 input=105 excluded=105 noSubdivision=105 upper=0 boxes=903 leafTests=396 eligible=212 blockers=212 target=192 edges=800 cameraSlots=2 formStateBytes=83200 nodes=1 forms=88 intervals=44 terms=18 forced=0 directNodes=1 impliedNodes=0 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=51 HIDDEN
+bound f=52 rect=946,496,997,519 area=1173 footprint=856 hidden=728 possible=128 eps=2.81967619801799e-05 targetRows=720 boxes=931 leafTests=557 eligible=249 used=249 meshes=15 boundaryEdges=438 projections=2904 boundaryRows=157 windingEvents=836 cellsScanned=17595 scratchPayload=60509
+refine f=52 input=128 excluded=128 noSubdivision=128 upper=0 boxes=855 leafTests=369 eligible=185 blockers=185 target=192 edges=736 cameraSlots=2 formStateBytes=76544 nodes=1 forms=896 intervals=448 terms=187 forced=1 directNodes=0 impliedNodes=1 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=52 HIDDEN
+bound f=53 rect=945,496,996,519 area=1173 footprint=857 hidden=749 possible=108 eps=3.04766071668921e-05 targetRows=690 boxes=927 leafTests=544 eligible=224 used=224 meshes=14 boundaryEdges=424 projections=2848 boundaryRows=164 windingEvents=786 cellsScanned=16422 scratchPayload=59549
+refine f=53 input=108 excluded=108 noSubdivision=108 upper=0 boxes=849 leafTests=359 eligible=171 blockers=171 target=192 edges=709 cameraSlots=2 formStateBytes=73736 nodes=1 forms=842 intervals=421 terms=173 forced=1 directNodes=0 impliedNodes=1 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=53 HIDDEN
+bound f=54 rect=944,497,995,519 area=1122 footprint=848 hidden=732 possible=116 eps=3.28202064628024e-05 targetRows=701 boxes=905 leafTests=557 eligible=236 used=236 meshes=14 boundaryEdges=401 projections=2756 boundaryRows=176 windingEvents=729 cellsScanned=15708 scratchPayload=59934
+refine f=54 input=116 excluded=116 noSubdivision=116 upper=0 boxes=849 leafTests=355 eligible=182 blockers=182 target=192 edges=737 cameraSlots=2 formStateBytes=76648 nodes=1 forms=898 intervals=449 terms=184 forced=1 directNodes=0 impliedNodes=1 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=54 HIDDEN
+bound f=55 rect=942,497,993,520 area=1173 footprint=878 hidden=737 possible=141 eps=3.52248471943002e-05 targetRows=749 boxes=907 leafTests=560 eligible=239 used=239 meshes=14 boundaryEdges=406 projections=2776 boundaryRows=170 windingEvents=782 cellsScanned=16422 scratchPayload=61317
+refine f=55 input=141 excluded=141 noSubdivision=141 upper=0 boxes=869 leafTests=448 eligible=221 blockers=221 target=192 edges=798 cameraSlots=2 formStateBytes=82992 nodes=1 forms=1020 intervals=510 terms=224 forced=2 directNodes=0 impliedNodes=1 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=55 HIDDEN
+bound f=56 rect=941,497,992,520 area=1173 footprint=860 hidden=752 possible=108 eps=3.76878449447903e-05 targetRows=696 boxes=911 leafTests=550 eligible=229 used=229 meshes=14 boundaryEdges=404 projections=2768 boundaryRows=147 windingEvents=773 cellsScanned=16422 scratchPayload=60349
+refine f=56 input=108 excluded=108 noSubdivision=108 upper=0 boxes=845 leafTests=393 eligible=204 blockers=204 target=192 edges=770 cameraSlots=2 formStateBytes=80080 nodes=1 forms=964 intervals=482 terms=211 forced=2 directNodes=0 impliedNodes=1 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=56 HIDDEN
+bound f=57 rect=939,497,991,520 area=1196 footprint=866 hidden=811 possible=55 eps=4.0206543554696e-05 targetRows=703 boxes=907 leafTests=543 eligible=222 used=222 meshes=14 boundaryEdges=399 projections=2748 boundaryRows=102 windingEvents=728 cellsScanned=16744 scratchPayload=59544
+refine f=57 input=55 excluded=55 noSubdivision=55 upper=0 boxes=811 leafTests=339 eligible=184 blockers=184 target=192 edges=723 cameraSlots=2 formStateBytes=75192 nodes=1 forms=870 intervals=435 terms=187 forced=2 directNodes=0 impliedNodes=1 noTargetNodes=0 splitsXYT=0,0,0 depth=0 budgetOrGranularity=0
+verdict f=57 HIDDEN
+bound f=58 rect=938,498,989,521 area=1173 footprint=889 hidden=889 possible=0 eps=4.27783151214556e-05 targetRows=752 boxes=901 leafTests=528 eligible=207 used=101 meshes=6 boundaryEdges=120 projections=1632 boundaryRows=70 windingEvents=380 cellsScanned=7038 scratchPayload=56541
+bound f=59 rect=936,498,988,521 area=1196 footprint=869 hidden=836 possible=33 eps=4.54005599995263e-05 targetRows=708 boxes=891 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=363 projections=2604 boundaryRows=91 windingEvents=471 cellsScanned=16744 scratchPayload=56872
+refine f=59 input=33 excluded=3 noSubdivision=0 upper=30 boxes=761 leafTests=303 eligible=150 blockers=150 target=192 edges=648 cameraSlots=14 formStateBytes=316224 nodes=269 forms=1931 intervals=12272 terms=10624 forced=1055 directNodes=48 impliedNodes=27 noTargetNodes=7 splitsXYT=0,26,99 depth=7 budgetOrGranularity=30 firstRemaining=958,498
+positive f=59 checked=33 U8=17 M192=28 kept=30 scans=20766400 tests=432963 skipped=9.58293670655083e-12
+bound f=60 rect=935,498,986,521 area=1173 footprint=872 hidden=582 possible=290 eps=4.807070680038e-05 targetRows=670 boxes=893 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=357 projections=2580 boundaryRows=93 windingEvents=381 cellsScanned=16422 scratchPayload=58549
+refine f=60 input=290 excluded=3 noSubdivision=1 upper=287 boxes=859 leafTests=456 eligible=194 blockers=194 target=192 edges=734 cameraSlots=25 formStateBytes=616560 nodes=1835 forms=3458 intervals=79254 terms=69802 forced=5679 directNodes=315 impliedNodes=40 noTargetNodes=14 splitsXYT=0,127,763 depth=8 budgetOrGranularity=262 firstRemaining=942,505
+positive f=60 checked=290 U8=215 M192=276 kept=287 scans=20766400 tests=2157024 skipped=5.27524023434014e-11
+absenceSweep originallyUnknown=957 remaining=0 hiddenFrames=16 unresolvedFrames=0
+PASS absence controls; do not infer absence from a sample miss
