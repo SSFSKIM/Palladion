@@ -9,11 +9,12 @@ import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
-from palladion.chart import LineChart, RankedBars, ScatterPlot
+from palladion.chart import LineChart, PieChart, RankedBars, ScatterPlot
 
 
 @pytest.mark.parametrize("cls,field,first,last", [
     (LineChart, "lines", [(0, 1), (2, 3)], [(0, 4), (2, 0)]),
+    (PieChart, "slices", 2, 3),
     (RankedBars, "bars", 1, 4),
     (ScatterPlot, "markers", (1, 3), (4, 0)),
 ])

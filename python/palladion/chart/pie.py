@@ -7,12 +7,10 @@ import math
 
 from palladion import expr as X
 from palladion.geometry import Dot, Line, Sector
-from palladion.mobject import STROKE_WIDTH_UNIT, ValueTracker
-from palladion.rate import linear
-from palladion.tex.matrix import KeyedGroup
+from palladion.mobject import STROKE_WIDTH_UNIT
 from palladion.text import Text
 
-from .cartesian import _COLORS, _track
+from .phase import COLORS, PhasedChart, track
 
 
 def _normalize(row):
@@ -31,7 +29,7 @@ def _visible(value):
     return X.where(value > 0., 1., 0.) if isinstance(value, X.Expr) else float(value > 0.)
 
 
-class PieChart(KeyedGroup):
+class PieChart(PhasedChart):
     """Up to four named parts, clockwise from twelve in first-appearance order.
 
     Pass one mapping per observation. Call advance() for each revision or
@@ -56,12 +54,11 @@ class PieChart(KeyedGroup):
         keys = tuple(dict.fromkeys(k for row in raw for k in row))
         if any(not isinstance(k, str) or not k.strip() for k in keys):
             raise ValueError("pie categories need nonempty names")
-        if len(keys) > len(_COLORS):
+        if len(keys) > len(COLORS):
             raise ValueError("show at most four distinct parts; group small parts or use RankedBars")
         rows = tuple(_normalize(row) for row in raw)
-        self.phase = ValueTracker(0., key=self.child_key("phase"))
         t = self.phase.value
-        self.shares = {k: _track([row.get(k, 0.) for row in rows], t) for k in keys}
+        self.shares = {k: track([row.get(k, 0.) for row in rows], t) for k in keys}
         self.labels = {k: Text(k, font_size=30, color="#efefef", key=self.child_key(f"label.{k}")) for k in keys}
         pitch = max(.78, max(label.height for label in self.labels.values()) + .4)
         left = radius + .55
@@ -70,7 +67,7 @@ class PieChart(KeyedGroup):
         self.slices, self.badges = {}, {}
         angle = math.pi / 2
         for i, k in enumerate(keys):
-            share, color = self.shares[k], _COLORS[i]
+            share, color = self.shares[k], COLORS[i]
             sweep = math.tau * share
             angle = angle - sweep
             part = self.slices[k] = Sector(radius=radius, start_angle=angle, angle=sweep, color=color,
@@ -91,19 +88,15 @@ class PieChart(KeyedGroup):
                                          key=self.child_key(f"badge.{k}"))
             base = y - pitch / 2 + .16
             start = (left, base, 0.)
-            track = Line(start, (left + width, base, 0.), stroke_width=5, color="#414141",
+            rail = Line(start, (left + width, base, 0.), stroke_width=5, color="#414141",
                          key=self.child_key(f"track.{k}"))
             fill = Line(start, (left + width * share, base, 0.), stroke_width=5, color=color,
                         key=self.child_key(f"fill.{k}"))
             fill.node.visible = _visible(share)
             if not all(k in row for row in rows):
-                alpha = _track([float(k in row) for row in rows], t)
-                for item in (label, badge, track):
+                alpha = track([float(k in row) for row in rows], t)
+                for item in (label, badge, rail):
                     item.node.opacity = alpha
                     item.node.visible = _visible(alpha)
                 fill.node.opacity = alpha
-            self.add(label, badge, track, fill)
-
-    def advance(self, *, run_time=1., rate_func=linear):
-        """Animate to the next observation."""
-        return self.phase.animate(run_time=run_time, rate_func=rate_func).increment_value(1.)
+            self.add(label, badge, rail, fill)

@@ -8,6 +8,23 @@ from palladion.rate import linear
 from palladion.tex.matrix import KeyedGroup
 
 
+COLORS = ("#338ced", "#e76624", "#b6388a", "#12b176")
+
+
+def track(values, phase):
+    """Piecewise linear between observations; hit integer knots exactly.
+
+    The evaluator normalizes by the domain then multiplies by the interval
+    count. A binary span makes both exact; extend the final hold, not the
+    time of any observation. In particular a zero share stays exactly zero.
+    """
+    if all(x == values[0] for x in values):
+        return values[0]
+    span = 1 << (len(values) - 2).bit_length()
+    knots = [*values] + [values[-1]] * (span + 1 - len(values))
+    return X.sampled(X.SampledTable(0, span, knots), phase)
+
+
 class PhasedChart(KeyedGroup):
     def __init__(self, *, key):
         super().__init__(key=key)

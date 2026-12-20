@@ -21,12 +21,9 @@ from palladion.geometry import Dot, Line
 from palladion.mobject import VMobject
 from palladion.text import Text
 
-from .phase import PhasedChart
+from .phase import COLORS, PhasedChart, track
 from .ranks import placement, route
 from .scale import axis
-
-
-_COLORS = ("#338ced", "#e76624", "#b6388a", "#12b176")
 
 
 def _rail(ideals, names, labels, height):
@@ -79,12 +76,6 @@ def _label_paths(targets, labels, height, phase):
         routes.append(knots)
     passing = any(order != orders[0] for order in orders)
     return {k: placement(k, routes, phase) for k in targets}, passing
-
-
-def _track(values, phase):
-    if all(x == values[0] for x in values):
-        return values[0]
-    return X.sampled(X.SampledTable(0, len(values) - 1, values), phase)
 
 
 def _point(pair):
@@ -144,7 +135,7 @@ class _Cartesian(PhasedChart):
         keys = tuple(dict.fromkeys(k for stage in raw for k in stage))
         if not keys or any(not isinstance(k, str) or not k.strip() for k in keys):
             raise ValueError("a chart needs nonempty names")
-        if len(keys) > len(_COLORS):
+        if len(keys) > len(COLORS):
             raise ValueError("show at most four distinct series per panel; split the data into panels")
         stages = [{k: self._parse(v) for k, v in state.items()} for state in raw]
         samples = [pt for state in stages for row in state.values() for pt in row]
@@ -179,11 +170,11 @@ class _Cartesian(PhasedChart):
         edge = t + X.minimum(X.maximum(X.floor(t), 0), max(0, len(stages) - 2))
         self.markers, self.lines = {}, {}
         for i, k in enumerate(keys):
-            color = _COLORS[i]
+            color = COLORS[i]
             vertices = []
             for column in zip(*series[k], strict=True):
                 xs, ys = zip(*(position(*pt) for pt in column))
-                vertices.append((_track(xs, edge), _track(ys, edge), 0.))
+                vertices.append((track(xs, edge), track(ys, edge), 0.))
             x, y, _ = vertices[-1]
             label = self.labels[k]
             level, lane = paths[k]
@@ -201,15 +192,12 @@ class _Cartesian(PhasedChart):
                 marks.insert(0, line)
             alpha = 1.
             if not all(k in row for row in stages):
-                alpha = _track([float(k in row) for row in stages], t)
-                # Sampled can land a fraction of an ulp to either side
-                # of a knot. At an observation membership is binary.
-                alpha = X.where(X.eq(t, X.floor(t)), X.floor(alpha + .5), alpha)
+                alpha = track([float(k in row) for row in stages], t)
                 for m in marks:
                     m.node.opacity = alpha
                     m.node.visible = X.where(alpha > 0., 1., 0.)
             # A passing lead would run straight through the inner name.
-            # Retract it before the vertical exchange; the two matching
+            # Fade it out before the vertical exchange; the two matching
             # dots remain, and the other lead still identifies its pair.
             leader.node.opacity = alpha * .58 * (1 - lane)
             self.add(*marks)

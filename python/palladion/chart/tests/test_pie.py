@@ -132,3 +132,16 @@ def test_neighbouring_stroke_cannot_paint_over_a_sliver(release, pld_ir, tmp_pat
             if draw.index(key) >= draw.index(pie.slices[tiny].node.key):
                 stroke, = ev.prop(key, "stroke_width", f)
                 assert stroke < middle
+
+
+def test_no_sliver_or_legend_after_removal_in_a_long_sequence(release, pld_ir, tmp_path):
+    from palladion.chart import PieChart
+
+    chart = PieChart(*([{"A": 1, "B": 2}] * 15 + [{"A": 1}] * 8), key="long")
+    scene = P.Scene(fps=30)
+    scene.add(chart)
+    scene.timeline = P.Sequential(chart.phase.animate(run_time=1, rate_func=linear).set_value(15), P.Wait(.2))
+    ev = _run(scene, tmp_path, pld_ir)
+    for name in ("slice", "fill", "label", "badge"):
+        assert ev.visible(f"long.{name}.B", 29)
+        assert not ev.visible(f"long.{name}.B", 30)
