@@ -39,6 +39,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::FreeDone: return "free-done";
     case Action::Kind::Spin: return "spin";
     case Action::Kind::DeviceLost: return "device-lost";
+    case Action::Kind::ExpireReserve: return "expire-reserve";
   }
   return "?";
 }
@@ -481,6 +482,9 @@ std::vector<Action> World::actions(const Core& core) const {
           if (usedRevokes < cfg.revokes) v.push_back({Action::Kind::Revoke, att});
           if (usedCancels < cfg.cancels) v.push_back({Action::Kind::CancelAttempt, att});
         }
+  if (v.empty() && cfg.core.reserveLingerNs && masterLim() < cfg.core.frameLimit &&
+      std::ranges::all_of(cfg.jobs, [&](const JobPlan& j) { return j.spec.cls != Class::Edit || core.jobDone(j.spec.id); }))
+    v.push_back({Action::Kind::ExpireReserve, 0});
   return v;
 }
 
@@ -922,8 +926,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
             for (auto it = products.begin(); it != products.end();) {
               const auto [key, gen] = it->first;
               const Claim& c = core.claims().at(key);
-              const bool passed = cfg.derivedLimit && (c.gen != gen || c.state == ClaimState::Abandoned ||
-                                                       c.state == ClaimState::Failed);
+              const bool passed = c.gen != gen || c.state == ClaimState::Abandoned || c.state == ClaimState::Failed;
               if (!passed && !core.evictProduct(key, gen)) {
                 if (!productWaiters.empty()) ++witness_.pinnedDuringPressure;
                 ++it;
@@ -940,7 +943,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
               if (p.state == Product::State::Complete && !p.tainted && p.by && subs[p.by - 1].final)
                 evictedTrusted.insert(it->first);
               it = products.erase(it);
-              ++witness_.productEvictions;
+              if (!passed) ++witness_.productEvictions;
               evicted = true;
             }
             room.pinnedProducts = products.size() * cfg.productBytes;
@@ -1655,6 +1658,10 @@ void World::execPool(Core& core, const Effect& e) {
         placementRefusal(Refusal::BindNever);
         break;
       }
+      if (cfg.refusePlacedTexture && e.unit + 1 == inst.plans.size()) {
+        placementRefusal(Refusal::Bind, Obstacle::Device, fr.bytes);
+        break;
+      }
       if (e.unit < inst.plans.size() && inst.plans[e.unit].bindCharge && !carried) {
         const std::uint64_t extra = inst.plans[e.unit].bindCharge;
         // allocBlock: refused when the pool has no room for the new chunk, when its frame's child cannot pay for it,
@@ -1683,7 +1690,8 @@ void World::execPool(Core& core, const Effect& e) {
           if (atBound && physical > fr.bytes)
             for (const Part& c : fr.phys)
               ownLoan |= c.second > fr.placed[c.first] && held3() - c.second + extra <= cfg.core.frameLimit;
-          placementRefusal(never ? Refusal::BindNever : ownLoan ? Refusal::LoansEnd : Refusal::Bind);
+          placementRefusal(never ? Refusal::BindNever : ownLoan ? Refusal::LoansEnd : Refusal::Bind,
+                           growthWaits ? Obstacle::Other : Obstacle::Root, fr.bytes + extra);
           break;
         }
         it->second.bytes += extra;
@@ -2544,6 +2552,13 @@ void World::apply(Core& core, const Action& a) {
       else freeing.clear();
       memoryReturned();
       break;
+    case Action::Kind::ExpireReserve: {
+      Event e;
+      e.kind = Event::Kind::Tick;
+      e.ns = steps + cfg.core.reserveLingerNs;
+      events.push_back(e);
+      break;
+    }
     case Action::Kind::Spin:
       spun = !spun;
       break;

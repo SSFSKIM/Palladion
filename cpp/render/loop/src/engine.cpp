@@ -27,8 +27,8 @@ struct PlacementCalls {
   }
 };
 
-// #455: keep layer tickets out of the core. Bound, Budget, Surface and Growth all wait on
-// the root's own Room, not the device-wide finality test or the frame's local grow path.
+// Keep layer tickets out of the core. Only a Bound or Budget placement carries a whole
+// frame request for the joint root check. Device (including no new charge) has its own test.
 Obstacle obstacle(gpu::RoomObstacle kind) {
   switch (kind) {
     case gpu::RoomObstacle::None: return Obstacle::None;
@@ -36,9 +36,9 @@ Obstacle obstacle(gpu::RoomObstacle kind) {
     case gpu::RoomObstacle::Device: return Obstacle::Device;
     case gpu::RoomObstacle::Gate: return Obstacle::Gate;
     case gpu::RoomObstacle::Bound:
-    case gpu::RoomObstacle::Budget:
+    case gpu::RoomObstacle::Budget: return Obstacle::Root;
     case gpu::RoomObstacle::Surface:
-    case gpu::RoomObstacle::Growth: return Obstacle::Root;
+    case gpu::RoomObstacle::Growth: return Obstacle::Other;
   }
   std::abort();
 }

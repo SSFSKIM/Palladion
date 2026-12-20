@@ -126,6 +126,10 @@ enum class Mutation : std::uint8_t {
   BothWait,                  // overlap the winner's growth and placement                        -> two waits
   DisplacedPlacementWaits,   // a kept placement outlives its winner                             -> wait-hold (i)
   ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
+  DoubleCountPlacement,     // add the refusing frame to its own whole request twice           -> progress
+  PassingLimitFinal,        // treat the lowered, temporary child as a hard limit              -> progress
+  PerFrameOnly,             // every unit fits alone, so ignore the round's hard limit          -> progress
+  ReturnOwnHoldings,          // count own frames or pins as a Device return                 -> progress
   BareDeviceWait,            // wait on the ticket with no owner-side judgement                    -> progress
   ResidentsCanReturn,        // use E6 even for the owner's permanent ranges                      -> progress
   RecordedBeforeRegister,    // eviction before a Device ticket is registered                    -> device retry
@@ -380,9 +384,9 @@ struct IncidentNote {
   bool pendingNext = false;
 };
 
-// What the owner needs from a refused placement and from its own subsequent reclaim. Only a Device
-// wait needs caller-side finality: the layer cannot distinguish permanent residents from a possible return.
-enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate };
+// A Device refusal needs owner evidence about permanent holdings (including sibling frames).
+// Only Bound/Budget placements (Root) carry a request for the joint frame-limit comparison.
+enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate, Other };
 struct DeviceRoom {
   std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
   std::uint64_t pinnedProducts = 0;
@@ -1042,6 +1046,8 @@ class Core {
   void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
   static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
   void selfUnwind(Attempt& w);
+  bool coldWithoutLoans(const Attempt&) const;
+  bool jointLimit(Attempt&, const Unit&);
   void placementFinal(Attempt& a, const std::string& text);
   const Unit* deviceWait() const;
   AttemptId deviceTurn_ = 0;  // from the Device wake until the answer to that retry, not until success

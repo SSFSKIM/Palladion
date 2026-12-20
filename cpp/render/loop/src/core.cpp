@@ -45,6 +45,10 @@ const char* name(Mutation m) {
     case Mutation::BothWait: return "both-wait";
     case Mutation::DisplacedPlacementWaits: return "displaced-placement-waits";
     case Mutation::ReAgeReplays: return "re-age-replays";
+    case Mutation::DoubleCountPlacement: return "double-count-placement";
+    case Mutation::PassingLimitFinal: return "passing-limit-final";
+    case Mutation::PerFrameOnly: return "per-frame-only";
+    case Mutation::ReturnOwnHoldings: return "return-own-holdings";
     case Mutation::BareDeviceWait: return "bare-device-wait";
     case Mutation::ResidentsCanReturn: return "residents-can-return";
     case Mutation::RecordedBeforeRegister: return "recorded-before-register";
@@ -1512,8 +1516,14 @@ bool Core::revokeDeviceHolders(Attempt& w) {
 
 void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const Unit* u = deviceWait();
-  if (!u || u->req != probe || inFlight() || frames_.size() != 1 || !frames_.contains(u->frame)) return;
+  if (!u || u->req != probe || inFlight() || !frames_.contains(u->frame)) return;
   Attempt& w = *attempt(winnerAttempt());
+  // S3 records the entire round before submitting any unit. Its sibling frames cannot
+  // return independently. A frame outside this set (even one draining) still can.
+  for (const auto& [id, f] : frames_)
+    if (f.att != w.id || f.releasing) return;
+  const bool joint = frames_.size() > 1;
+  if (config_.mutation == Mutation::ReturnOwnHoldings && (joint || room.pinnedProducts)) return;
   if (config_.mutation == Mutation::BareDeviceWait) return;
   if (revokeDeviceHolders(w)) {
     reclaimDue_ = true;
@@ -1539,13 +1549,19 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
                    " (" + std::to_string(r.need.bytes) + " bytes)";
   }
   if (residents && config_.mutation == Mutation::ResidentsCanReturn) return;
-  // Without caller-permanent holdings, finality belongs to the layer and the frame's own lineage.
-  if (!residents && !room.pinnedProducts) return;
+  // Only a lone frame without permanent holdings can get the layer's own nothing-back verdict.
+  if (!joint && !residents && !room.pinnedProducts) return;
+  if (joint && !coldWithoutLoans(w)) {
+    selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
+    return;
+  }
+  const std::uint64_t siblings = heldBy(w) - frameCharged(u->frame);
   const std::string reported = config_.reportedBudget
       ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
   std::string why = "device finality: a placement of " + std::to_string(u->placementBytes) +
-      " bytes is larger than the device could hold with its permanent holdings (the device's reported budget: " +
+      " bytes with " + std::to_string(siblings) + " sibling frame bytes for position " + std::to_string(w.pos) +
+      " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
       reported + ", residents " + std::to_string(residents) + " bytes, pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
   if (!published.empty()) why += "; published ranges have no eviction until the store's:" + published;
@@ -1841,6 +1857,50 @@ bool Core::winnerRoomWait() const {
   return false;
 }
 
+// A cold replay re-admits the whole set with noLoan. A carried round or a newly added
+// sibling can still change the requirement: give it a fresh admission before declaring failure.
+bool Core::coldWithoutLoans(const Attempt& w) const {
+  if (!config_.noLoanAdmission || !w.cold || w.rounds.size() != 1) return false;
+  const auto& exact = streams_[w.stream].positions[w.pos].noLoanUnits;
+  for (const Unit& u : w.rounds.back().units)
+    if (u.admitted && !exact.contains(unitRole(u))) return false;
+  return true;
+}
+
+// Refusal::bytes() already includes this frame's reservation. Add only the sibling
+// charges that must coexist on the same root (or on the same standing master child).
+// A passing reserve can be raised. Products are charged to the independent derived root.
+bool Core::jointLimit(Attempt& w, const Unit& u) {
+  if (config_.mutation == Mutation::PerFrameOnly || u.obstacle != Obstacle::Root ||
+      !u.placementBytes || u.remake) return false;
+  const auto own = frames_.find(u.frame);
+  if (own == frames_.end()) return false;
+  std::uint64_t siblings = 0, child = 0;
+  for (const auto& [id, f] : frames_) {
+    if (f.att != w.id || (id == u.frame && config_.mutation != Mutation::DoubleCountPlacement)) continue;
+    siblings += f.bytes;
+    if (f.child) child += f.bytes;
+  }
+  const auto exceeds = [&](std::uint64_t other, std::uint64_t limit) {
+    return other > limit || u.placementBytes > limit - other;
+  };
+  const bool root = exceeds(siblings, config_.frameLimit);
+  if (!root) {
+    if (!own->second.child || !exceeds(child, masterLimit())) return false;
+    // WhileLive includes the linger. Its ceiling is the root; a raise is a marked return,
+    // so keep this ticket and let that event wake it rather than rebuilding the same round.
+    if (config_.reserveForm == ReserveForm::WhileLive && config_.mutation != Mutation::PassingLimitFinal)
+      return true;
+  }
+  if (!coldWithoutLoans(w)) return false;
+  placementFinal(w, "device finality: position " + std::to_string(w.pos) + " of job " + std::to_string(w.job) +
+      " needs a placement of " + std::to_string(u.placementBytes) + " bytes beside " +
+      std::to_string(root ? siblings : child) + " sibling frame bytes, above the " +
+      (root ? "frame root" : "standing master child") + " limit of " +
+      std::to_string(root ? config_.frameLimit : masterLimit()) + " bytes");
+  return true;
+}
+
 // The pool fallback (the coordinator's ruling on point 2: a liveness rule, not arithmetic). The layer said "wait" to the
 // winner's admission, nothing is in flight that could wake it (no submission, no release under way) and a reclaim freed
 // nothing: whatever the core's byte view says (it is a forecast; the pool may hold more than the budget was charged,
@@ -1861,9 +1921,11 @@ void Core::poolFallback() {
     bool own = heldBy(*w) > 0;
     for (const auto& [id, f] : frames_) own &= f.att == w->id;
     if (!own || w->rounds.empty()) return;
-    // A lone placement keeps its frame: its ticket, not a fresh admission, carries the gate lineage.
+    // The layer decides the lone case. Device waits need the matching post-reclaim
+    // sample in judgeDevice, not an unconditional unwind of their siblings.
     for (const Unit& u : w->rounds.back().units)
-      if (u.wait == Unit::Wait::Placement && frames_.size() == 1) return;
+      if (u.wait == Unit::Wait::Placement &&
+          (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u))) return;
     selfUnwind(*w);
     return;
   }

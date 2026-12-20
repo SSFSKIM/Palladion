@@ -135,6 +135,7 @@ struct WorldConfig {
   // the device. Worlds size the initial admissions to fit; only an additional placement can hit the device.
   std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
   std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
+  bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
   bool checkReplayOrder = false, checkDeviceTurn = false;
@@ -188,6 +189,7 @@ struct Action {
     FreeDone,  // the third form: the reclaim thread completes the started frees
     Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
     DeviceLost,  // the layer's watchdog (WorldConfig::watchdog): a submission withheld past its deadline ends lost
+    ExpireReserve,  // the linger timer fires once nothing else can end the wait
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;

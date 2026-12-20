@@ -3012,6 +3012,123 @@ WorldConfig deviceWorld(bool free) {
   w.jobs = {j};
   return w;
 }
+// S3 records the whole instance before submitting anything. Each frame fits alone under
+// three bytes, but the reader's three must coexist with its producer's one.
+WorldConfig siblingPlacement(bool device, bool returns = false) {
+  WorldConfig w = world(std::string("joint/") + (device ? "device" : "root") + (returns ? "/return" : "/impossible"),
+                        device ? 8 : returns ? 4 : 3);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.deviceLimit = device ? (returns ? 4 : 3) : 0;
+  if (returns) {
+    if (device) w.initialPending = 1;
+    else w.initialIdle = {{1, 1}};
+  }
+  JobPlan j = job(1, 1);
+  j.positions[0].reads = {kK};
+  j.positions[0].frame.bindCharge = 2;
+  w.products[kK] = UnitPlan{};
+  w.jobs = {j};
+  w.impossibleAllowed = !returns;
+  return w;
+}
+WorldConfig jointPinnedProduct() {
+  WorldConfig w = siblingPlacement(true);
+  w.name = "joint/pinned-product";
+  w.deviceLimit = 4;  // both frames would fit exactly, but not alongside their live product
+  w.productBytes = 1;
+  return w;
+}
+TEST(DeviceRoom, JointPinnedProduct) {
+  const Result r = run(jointPinnedProduct());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_EQ(r.witness.colds, 1u);
+  EXPECT_EQ(r.witness.productEvictions, 0u);
+}
+TEST(DeviceRoom, JointRoot) {
+  const Result r = run(siblingPlacement(false));
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_EQ(r.witness.colds, 1u);
+  EXPECT_EQ(r.witness.recordTooLarge, 1u);
+}
+TEST(DeviceRoom, JointStandingReserve) {
+  WorldConfig w = siblingPlacement(false);
+  w.name = "joint/standing-reserve";
+  w.core.frameLimit = 8;
+  w.core.reserveForm = ReserveForm::Standing;
+  w.core.reserveBytes = 5;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_EQ(r.witness.colds, 1u);
+}
+// An edit's linger lowers only the master child to three. Its clock is the last
+// possible event. Raising back to four admits the exact fit: one plus three, not one plus one plus three.
+WorldConfig jointLinger() {
+  WorldConfig w = siblingPlacement(false, true);
+  w.name = "joint/linger-exact";
+  w.initialIdle.clear();
+  w.core.reserveForm = ReserveForm::WhileLive;
+  w.core.reserveBytes = 1;
+  w.core.reserveLingerNs = 1000;
+  w.jobs.push_back(editJob(2, 0, 1, false));
+  return w;
+}
+TEST(DeviceRoom, JointLingerExact) {
+  const Result r = run(jointLinger());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_EQ(r.witness.limitChanges, 2u);
+  EXPECT_GT(r.witness.keptPlacements, 0u);
+  EXPECT_EQ(r.witness.colds, 0u);
+}
+TEST(DeviceRoom, JointDoubleCount) {
+  expectRed(jointLinger(), Mutation::DoubleCountPlacement, "progress: a job failed as impossible");
+}
+TEST(DeviceRoom, JointPassingLimit) {
+  expectRed(jointLinger(), Mutation::PassingLimitFinal, "progress: a job failed as impossible");
+}
+// A placed texture needs no new arena: the ticket reports the current reservation.
+// Even with room to spare on the root, the Device refusal can stand.
+TEST(DeviceRoom, JointPlacedTexture) {
+  WorldConfig w = siblingPlacement(true);
+  w.name = "joint/placed-texture";
+  w.jobs[0].positions[0].frame.bindCharge = 0;
+  w.refusePlacedTexture = true;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_GT(r.witness.deviceStanding, 0u);
+  EXPECT_EQ(r.witness.layerNever, 0u);
+  EXPECT_EQ(r.witness.colds, 1u);
+}
+TEST(DeviceRoom, JointDevice) {
+  const Result r = run(siblingPlacement(true));
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_EQ(r.witness.colds, 1u);
+  EXPECT_EQ(r.witness.recordTooLarge, 1u);
+}
+TEST(DeviceRoom, JointReturn) {
+  for (bool device : {false, true}) {
+    const Result r = run(siblingPlacement(device, true));
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.keptPlacements, 0u);
+    EXPECT_EQ(r.witness.colds, 0u);
+  }
+}
+TEST(DeviceRoom, PerFrameOnly) { expectRed(siblingPlacement(false), Mutation::PerFrameOnly, "progress:"); }
+TEST(DeviceRoom, ReturnOwnFrames) { expectRed(siblingPlacement(true), Mutation::ReturnOwnHoldings, "progress:"); }
+
 TEST(DeviceRoom, Permanent) {
   const Result r = run(deviceWorld(false));
   ASSERT_TRUE(r.ok) << r.violation;
@@ -3285,6 +3402,7 @@ TEST(DeviceRoom, LiveReaderPinsProduct) {
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
 }
+TEST(DeviceRoom, ReturnOwnPins) { expectRed(pinnedProduct(), Mutation::ReturnOwnHoldings, "progress:"); }
 TEST(DeviceRoom, EvictsLiveRead) { expectRed(pinnedProduct(), Mutation::EvictPinned, "product: pressure evicted"); }
 
 WorldConfig passOpen(WorldConfig::PassOpen mode, bool residents = false) {

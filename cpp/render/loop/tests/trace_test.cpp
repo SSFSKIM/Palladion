@@ -800,6 +800,27 @@ TEST(TraceLoop, PlacementWakeOrder) {
   }
 }
 
+// A physical refusal on a multi-unit instance. A sibling frame cannot be returned before the
+// refusing unit records; no serial can release it. The cold no-loan round must end by name.
+TEST(TraceLoop, JointDevicePlacementEndsByName) {
+  Rig r;
+  r.w.td->refuseTexturePlacementsAfter(0);
+  r.start(1, 1);
+  const bool ended = r.engine->wait(kJob, 1s);
+  r.engine->read([&](const Core& c) {
+    std::printf("[trace] joint ended %d attempts %zu refusals %llu reclaims %llu failure %s: %s\n%s",
+                int(c.jobDone(kJob)), c.attemptRecords().size(), (unsigned long long)counters(c).bindRefusals,
+                (unsigned long long)counters(c).reclaims, name(c.failure(kJob)), c.failureText(kJob).c_str(),
+                c.describe().c_str());
+  });
+  if (!ended) r.engine->cancel(kJob);
+  ASSERT_TRUE(ended);
+  EXPECT_EQ(r.end(), Failure::Impossible);
+  EXPECT_NE(r.failureText().find("device finality"), std::string::npos) << r.failureText();
+  EXPECT_NE(r.failureText().find("sibling"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.w.td->submitted().empty());
+}
+
 // The lineage carried (gpu.h, the gate form): the device refuses every make, with nothing else held on the device. The
 // first call is refused and puts the device under pressure (Wait), the second makes a gated entry and is refused again
 // (Wait, handing back a lineage), and the third, presenting that lineage with nothing moved, gets the standing refusal:
