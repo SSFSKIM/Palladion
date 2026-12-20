@@ -62,7 +62,7 @@ struct Result : Work {
 #endif
   bool fallback=false;
   size_t class_delta=0, fresh_segments=0, fresh_words=0, fresh_bytes=0, fresh_peak=0;
-  size_t oracle_bytes=0;
+  size_t oracle_bytes=0, fresh_overflows=0;
   size_t wire_bytes=0, receiver_bytes=0, label_bytes=0, label_reads=0;
   struct UndoCost {
     size_t saved=0, restored=0, debt=0, active=0, map_reads=0, map_writes=0, growth=0;
@@ -186,6 +186,7 @@ struct Truth {
       check(f[k].width==int(width) && f[k].height==int(height),"unexpected viewport");
       builder.build(f[k],{},b);
       resolve(b,pool,image);
+      c.fresh_overflows+=image.overflows;
       if (c.fallback) c.overflows+=image.overflows;
       const size_t words=b.tiles.size()+b.commands.size()+b.data.size();
       c.fresh_segments+=b.stats.segments;
