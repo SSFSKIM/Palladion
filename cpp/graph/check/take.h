@@ -11,10 +11,13 @@
 // No sentinel (a -1, a 0) stands for a failure: a Taken holds a value exactly when it holds no error, and a caller
 // appends to a vector, commits a hand-over or prints a figure only from an accepted value.
 #pragma once
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace palladion::graph::check {
@@ -62,16 +65,62 @@ Taken<M> take(const std::string& what, const std::function<Measured<M>(std::uint
   return out;
 }
 
-// The interval between two timestamps of one recording, judged: both answered, neither still being checked, and the
-// second later than the first; else a named error.
+// A wall time that cannot be re-taken (a cold first run: a retake would be warm), judged where it ran: a figure only
+// from a run that neither failed nor waited for room, else why there is none. No later run stands in for it.
+struct ColdSample {
+  std::optional<double> ms;
+  std::string unavailable;  // set exactly when `ms` is not: "waited for room", or "failed: " and the run's error
+  std::string text() const {
+    if (!ms) return "unavailable (" + unavailable + ")";
+    char b[32];
+    std::snprintf(b, sizeof b, "%.1f ms", *ms);
+    return b;
+  }
+};
+// The run `what`'s error first (named), then its rounds waited for room.
+inline ColdSample coldSample(const std::string& what, const std::string& error, std::uint64_t waits, double ms) {
+  if (!error.empty()) return {std::nullopt, "failed: " + what + ": " + error};
+  if (waits) return {std::nullopt, "waited for room"};
+  return {ms, {}};
+}
+
+// The one bracket validator: the interval between two timestamps of one recording, judged. Every bracket the harness
+// times (a graph's, a run's, the hand-over and the empty pair, the submission pair's) is read through it inside its
+// take, and each way a bracket can be no measurement is a named error, never a zero, a sentinel or an "unanswered"
+// flag: a stamp missing (not answered), pending (still being checked), the pair reversed, or the bracket zero-length.
 inline Measured<std::uint64_t> stampInterval(const std::string& what, std::optional<std::uint64_t> a,
                                              std::optional<std::uint64_t> b, std::uint64_t notYet) {
   if (!a || !b) return Measured<std::uint64_t>::failed(what + ": a timestamp was not answered");
   if (*a == notYet || *b == notYet) return Measured<std::uint64_t>::failed(what + ": a timestamp is still being checked");
-  if (*b <= *a)
-    return Measured<std::uint64_t>::failed(what + ": the timestamps do not increase (" + std::to_string(*a) + ", " +
+  if (*b < *a)
+    return Measured<std::uint64_t>::failed(what + ": the timestamps are reversed (" + std::to_string(*a) + ", " +
                                            std::to_string(*b) + ")");
+  if (*b == *a)
+    return Measured<std::uint64_t>::failed(what + ": the bracket is zero-length (both " + std::to_string(*a) + ")");
   return Measured<std::uint64_t>::ok(*b - *a);
+}
+
+// A stamp of `rec` (a gpu::Recording), asked again briefly (200 times, 10 ms apart) while it answers `notYet`; still
+// pending after that, it is returned as it is, so stampInterval names it pending rather than missing.
+template <class Recording>
+std::optional<std::uint64_t> readStamp(const Recording& rec, std::uint32_t pass, std::uint64_t notYet) {
+  std::optional<std::uint64_t> v;
+  for (int tries = 0; tries < 200; ++tries) {
+    v = rec.timestamp(pass);
+    if (!v || *v != notYet) return v;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return v;
+}
+
+// The bracket of `rec` between its Timestamp passes `a` and `z`, read and judged by stampInterval. A first stamp
+// missing or pending is named without reading the second.
+template <class Recording>
+Measured<std::uint64_t> readBracket(const std::string& what, const Recording& rec, std::uint32_t a, std::uint32_t z,
+                                    std::uint64_t notYet) {
+  const std::optional<std::uint64_t> begin = readStamp(rec, a, notYet);
+  if (!begin || *begin == notYet) return stampInterval(what, begin, begin, notYet);
+  return stampInterval(what, begin, readStamp(rec, z, notYet), notYet);
 }
 
 }  // namespace palladion::graph::check

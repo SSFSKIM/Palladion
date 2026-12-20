@@ -146,14 +146,14 @@ TEST(RoomWait, AFailedSampleThatWaitedReturnsItsOwnErrorAtOnce) {
   EXPECT_EQ(t.voided, 0u);
 }
 
-// A graph timing's timestamps are judged inside its take: missing, still being checked or not increasing is a named
+// A graph timing's timestamps are judged inside its take: missing, pending, reversed or zero-length is a named
 // error, never a -1 or a 0 standing in for a figure; and a take failing so enters no vector.
 TEST(RoomWait, AGraphTimingWithBadTimestampsFailsByNameAndEntersNoVector) {
   constexpr std::uint64_t kNotYet = ~std::uint64_t(0);
   EXPECT_EQ(stampInterval("g", std::nullopt, 5, kNotYet).error, "g: a timestamp was not answered");
   EXPECT_EQ(stampInterval("g", 5, kNotYet, kNotYet).error, "g: a timestamp is still being checked");
-  EXPECT_EQ(stampInterval("g", 9, 9, kNotYet).error, "g: the timestamps do not increase (9, 9)");
-  EXPECT_EQ(stampInterval("g", 9, 4, kNotYet).error, "g: the timestamps do not increase (9, 4)");
+  EXPECT_EQ(stampInterval("g", 9, 9, kNotYet).error, "g: the bracket is zero-length (both 9)");
+  EXPECT_EQ(stampInterval("g", 9, 4, kNotYet).error, "g: the timestamps are reversed (9, 4)");
   const Measured<std::uint64_t> good = stampInterval("g", 4, 9, kNotYet);
   ASSERT_TRUE(good.value) << good.error;
   EXPECT_EQ(*good.value, 5u);
@@ -164,7 +164,7 @@ TEST(RoomWait, AGraphTimingWithBadTimestampsFailsByNameAndEntersNoVector) {
       return m.value ? Measured<double>::ok(double(*m.value)) : Measured<double>::failed(m.error);
     });
     if (t.value) figures.push_back(*t.value);
-    else EXPECT_EQ(t.error, "g: the timestamps do not increase (9, 4)");
+    else EXPECT_EQ(t.error, "g: the timestamps are reversed (9, 4)");
   }
   EXPECT_EQ(figures, std::vector<double>{5.0}) << "a failed timing entered the vector";
 }
@@ -514,6 +514,35 @@ TEST(RoomWait, AReleaseThatCrossesTheDeadlineStopsBeforeReadmission) {
   let_go(r, frame);
 }
 
+// A growth granted after the cap (at once by a slow call, or by a done fired after it) is the timeout: a standalone
+// growth has no next call to pass the gate, so its grant is judged against the deadline itself.
+TEST(RoomWait, AGrowthGrantedAfterTheCapTimesOut) {
+  auto td = device(32 * MiB);
+  gpu::Device& d = td->device();
+  Admitted a = admitWaiting(d, d.frameBudget(), of(1 * MiB, 0, 0, 0), "the frame");
+  ASSERT_TRUE(a.frame) << a.error;
+  {
+    RoomWait w(d, "the growth", std::chrono::milliseconds(5));
+    const std::string e = w.onGrow(a.frame, 4096, [](auto) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      return gpu::Grow::Granted;
+    });
+    EXPECT_NE(e.find("the growth was not served within 5 ms: a growth of 4096 bytes"), std::string::npos)
+        << "a grant at once past the cap was taken: " << e;
+  }
+  {
+    RoomWait w(d, "the growth", std::chrono::milliseconds(5));
+    const std::string e = w.onGrow(a.frame, 4096, [](auto fire) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      fire(true, {});  // the done, called past the cap, before the wait begins
+      return gpu::Grow::Waiting;
+    });
+    EXPECT_NE(e.find("the growth was not served within 5 ms: a growth of 4096 bytes"), std::string::npos)
+        << "a grant by a done past the cap was taken: " << e;
+  }
+  a.frame->release();
+}
+
 // A budget whose every wait is answered at once, as a synchronous whenRoom callback is: the loop of wait and retry
 // never blocks, and only the deadline ends it.
 class AtOnce final : public gpu::Budget {
@@ -631,6 +660,73 @@ TEST(RoomWait, TheFillersWaitsReachItsTimingCaller) {
   awake.filler_wall_ns(error, &waits);
   EXPECT_EQ(error, "");
   EXPECT_GE(waits, 1u) << "the filler's wait was not counted to its caller";
+}
+
+// The shared bracket validator names each way a bracket is no measurement: missing, pending, reversed and
+// zero-length are four distinct errors, and none of them is a value (a zero, a wrapped difference) standing in.
+TEST(Bracket, TheValidatorNamesEachInvalidBracket) {
+  constexpr std::uint64_t kNotYet = ~std::uint64_t(0);
+  const auto named = [&](std::optional<std::uint64_t> a, std::optional<std::uint64_t> b, const std::string& why) {
+    const Measured<std::uint64_t> m = stampInterval("the bracket", a, b, kNotYet);
+    EXPECT_FALSE(m.value) << why << ": a value stood in (" << (m.value ? std::to_string(*m.value) : "") << ")";
+    EXPECT_EQ(m.error, "the bracket: " + why);
+  };
+  named(std::nullopt, 5, "a timestamp was not answered");
+  named(5, std::nullopt, "a timestamp was not answered");
+  named(kNotYet, 5, "a timestamp is still being checked");
+  named(5, kNotYet, "a timestamp is still being checked");
+  named(9, 4, "the timestamps are reversed (9, 4)");
+  named(9, 9, "the bracket is zero-length (both 9)");
+  const Measured<std::uint64_t> one = stampInterval("the bracket", 9, 10, kNotYet);
+  ASSERT_TRUE(one.value) << one.error;
+  EXPECT_EQ(*one.value, 1u);
+}
+
+// The keep-awake submission pair reads its six brackets through the validator: a stamp the device did not answer, or
+// one still pending, is the arm's error by name (its segment and bracket), never answered=false or a zero sum.
+TEST(Bracket, TheSubmissionPairNamesAnInvalidBracket) {
+  auto td = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile, gpu::DeviceOptions{});
+  gpu::trace::TraceDevice* t = td.get();
+  KeepAwake awake(td->device(), [t] { t->completeAll(); });
+  ASSERT_GT(awake.rounds(), 0u);
+  {
+    std::string e;
+    const SubmissionArm a = awake.submission_arm(true, e);
+    ASSERT_EQ(e, "") << "the answering device";
+    EXPECT_GT(a.sums.handover_ns, 0u);
+    EXPECT_GT(a.sums.work_ns, 0u);
+  }
+  for (const auto& [held, why] : {std::pair<bool, const char*>{false, "a timestamp was not answered"},
+                                  {true, "a timestamp is still being checked"}}) {
+    t->timestampChecks(held, !held);
+    std::string e;
+    const SubmissionArm a = awake.submission_arm(true, e);
+    EXPECT_EQ(e, std::string("keep-awake submission pair (separate): segment 0's hand-over bracket: ") + why);
+    EXPECT_EQ(a.sums.handover_ns + a.sums.empty_ns + a.sums.work_ns, 0u) << "a sum kept from an invalid arm";
+  }
+  t->timestampChecks(false, false);
+}
+
+// A memory sample whose bracket the validator refused fails its take by the validator's name, not as "no timestamps".
+TEST(Bracket, AMemorySampleWithARefusedBracketFailsByTheValidatorsName) {
+  memory::Ran r;
+  r.interval_error = "its bracket: the bracket is zero-length (both 5)";
+  EXPECT_EQ(memory::judged(r, "the form", std::nullopt).error, "the form: its bracket: the bracket is zero-length (both 5)");
+}
+
+// salt's first run (dispatch_every) is a cold sample: failed, it names its error; waited for room, it is unavailable
+// by name; neither, its wall time. No later run's figure stands in.
+TEST(Bracket, AColdSampleThatWaitedOrFailedHasNoFigure) {
+  const ColdSample ok = coldSample("run", "", 0, 12.34);
+  ASSERT_TRUE(ok.ms);
+  EXPECT_EQ(ok.text(), "12.3 ms");
+  const ColdSample waited = coldSample("run", "", 2, 12.34);
+  EXPECT_FALSE(waited.ms);
+  EXPECT_EQ(waited.text(), "unavailable (waited for room)");
+  const ColdSample failed = coldSample("run", "boom", 0, 12.34);
+  EXPECT_FALSE(failed.ms);
+  EXPECT_EQ(failed.text(), "unavailable (failed: run: boom)");
+  EXPECT_EQ(coldSample("run", "boom", 3, 12.34).text(), "unavailable (failed: run: boom)") << "the error is named first";
 }
 
 }  // namespace

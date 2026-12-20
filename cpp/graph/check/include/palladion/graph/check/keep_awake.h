@@ -35,8 +35,9 @@ Preflight judge_preflight(std::span<const AwakeSample> samples);
 struct SubmissionArm {
   std::uint32_t submissions = 0;
   std::uint64_t wall_ns = 0;  // first submit (filler included) to measured completion, no recording or reading
-  bool answered = false;    // all six intervals were readable after clean completion
-  AwakeSample sums;           // sums over the same tiny segments, by bracket
+  /// Sums over the same tiny segments, by bracket: set only when every one of the six brackets passed the shared
+  /// validator (take.h, stampInterval); an invalid one is the arm's named error instead.
+  AwakeSample sums;
   std::uint64_t waits = 0;    // the rounds its frames' admissions and records waited for room: nonzero voids it
 };
 
@@ -59,7 +60,9 @@ class KeepAwake {
   std::uint32_t rounds() const { return rounds_; }
 
   /// Report only: two segments with six stamps each (the most that fit in a single submission), queued
-  /// separately or together behind the same filler. No idle, recording or wait between segments.
+  /// separately or together behind the same filler. No idle, recording or wait between segments. A bracket the shared
+  /// validator refuses (take.h, stampInterval: a stamp missing or pending, the pair reversed or zero-length) is
+  /// `error`, named by its segment and bracket.
   SubmissionArm submission_arm(bool separate, std::string& error) const;
 
  private:
