@@ -10,7 +10,51 @@ struct Decoded { ink::State screen; md::Line line; double opacity; bool cut; };
 class Link {
     using Word=std::array<uint16_t,8>;
     std::vector<Word> screen;
+    // Two rank directories: the outer level addresses nonempty 64-record
+    // blocks, the inner one addresses only cuts. Keep bases separate so
+    // the wire payload does not depend on ABI padding.
+    struct Rank {
+        std::vector<uint64_t> bits;
+        std::vector<uint32_t> base;
+        void begin(size_t n){
+            check(n<=UINT32_MAX,"rank capacity");
+            bits.push_back(0);base.push_back(uint32_t(n));
+        }
+        void set(size_t r){bits.back()|=uint64_t{1}<<(r%64);}
+        size_t lookup(size_t block,size_t r)const{
+            auto m=bits[block],bit=uint64_t{1}<<(r%64);
+            return m&bit ? base[block]+std::popcount(m&(bit-1)) : SIZE_MAX;
+        }
+        size_t bytes()const{return bits.size()*8+base.size()*4;}
+        size_t capacity()const{return bits.capacity()*8+base.capacity()*4;}
+    } groups,blocks;
+    using Plane=std::array<float,3>;
+    std::vector<Plane> dict;
+    std::vector<uint16_t> codes;
+    size_t comparisons=0;
     float opacity=0;
+
+    void geometry(size_t r,md::Line l){
+        if(r%4096==0)groups.begin(blocks.bits.size());
+        double lo=l.b+std::min(0.,l.x)+std::min(0.,l.y);
+        double hi=l.b+std::max(0.,l.x)+std::max(0.,l.y);
+        if(!(lo<0&&hi>0))return;
+        size_t block=r/64;
+        if(groups.lookup(r/4096,block)==SIZE_MAX){
+            groups.set(block);
+            blocks.begin(codes.size());
+        }
+        blocks.set(r);
+        Plane p{float(l.x),float(l.y),float(l.b)};
+        check(p[0]==l.x&&p[1]==l.y&&p[2]==l.b,"inexact plane");
+        // A tiny linear dictionary for this dyadic probe. Never intern
+        // on screen equality: the same record can have different cuts.
+        size_t k=0;
+        for(;k<dict.size();++k){++comparisons;if(p==dict[k])break;}
+        check(k<=UINT16_MAX,"plane capacity");
+        if(k==dict.size())dict.push_back(p);
+        codes.push_back(uint16_t(k));
+    }
     static uint16_t half(float v){return std::bit_cast<uint16_t>(_Float16(v));}
     static double value(uint16_t w){return double(std::bit_cast<_Float16>(w));}
     void emit(md::Line edge,ink::Ink paint,V rgb){
@@ -23,6 +67,7 @@ class Link {
             w[k]=half(rgba[k]);
             w[k+4]=half((mask>>k)&1?p:0);
         }
+        geometry(screen.size(),paint.reverse?md::Line{}-edge:edge);
         screen.push_back(w);
     }
     friend void controls();
@@ -42,9 +87,29 @@ public:
         const auto& w=screen[r];
         ink::State s{{value(w[0]),value(w[1]),value(w[2])},value(w[3]),{}};
         for(int k=0;k<4;++k)s.b[k]=value(w[k+4]);
+        size_t block=groups.lookup(r/4096,r/64);
+        if(block!=SIZE_MAX){
+            auto address=blocks.lookup(block,r);
+            if(address!=SIZE_MAX){
+                auto p=dict[codes[address]];
+                return {s,{p[0],p[1],p[2]},opacity,true};
+            }
+        }
+        check(s.a==0||s.a==opacity,"missing geometric cut");
         return {s,{0,0,s.a>0?1.:-1.},opacity,false};
     }
-    void print()const{std::cout<<"link records="<<screen.size()<<'\n';}
+    void print()const{
+        static_assert(sizeof(Word)==16&&sizeof(Plane)==12);
+        size_t index=groups.bytes()+blocks.bytes();
+        size_t bytes=sizeof(opacity)+index+codes.size()*2+dict.size()*12;
+        size_t held=groups.capacity()+blocks.capacity()+codes.capacity()*2+
+                    dict.capacity()*12+screen.capacity()*16+sizeof(*this);
+        std::cout<<"link records="<<screen.size()<<" packedB="<<screen.size()*16
+                 <<" cuts="<<codes.size()<<" probes="<<comparisons<<" planes="<<dict.size()
+                 <<" indexB="<<index<<" codesB="<<codes.size()*2<<" planesB="<<dict.size()*12
+                 <<" extraB="<<bytes<<" literalWithAddressB="<<4+codes.size()*16
+                 <<" retainedB="<<held<<'\n';
+    }
 };
 
 inline void controls(){
