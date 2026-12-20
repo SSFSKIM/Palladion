@@ -4,12 +4,14 @@
 namespace {
 namespace edge {
 using namespace shutter;
-constexpr Background bright{3.5f,.0625f,.015625f}; // exactly representable binary16
+// Same illumination phase in every exposure, two exactly half-storable
+// radiances. A single constant S/W would hide per-pose tone mapping.
+constexpr Background lamps[2]={{3.5f,.0625f,.015625f},{.125f,.5f,1.5f}};
 constexpr Word hit_id=0x40000001u;
 constexpr Word one=0x3c00;
 
 struct Stats {
-  size_t intervals=0, area=0, affected=0, extra_cells=0, extra_sites=0;
+  size_t intervals=0, area=0, extra_cells=0, extra_sites=0;
   size_t overlay_cells=0, tiles=0, compact=0, writes=0, pick_only=0, tests=0, guarded=0;
   size_t shades=0, closures=0, tone=0, mixed=0, fallback=0, samples=0, packed=0;
   size_t stale=0, stale_pick=0, bad_flat=0, bad_flat_pick=0, bad_average=0, bad_linear=0;
@@ -36,7 +38,7 @@ Sample dense(const Samples& src,Word p,const Background& sky,int edge8,Word& ope
       float weight[4],total=0;
       for (Word j=0;j<4;++j) {
         const float x=float(p%width)+taps[j].x,y=float(p/width)+taps[j].y;
-        inside[j]=8*x+y<float(edge8+5*int(k));
+        inside[j]=8*x+y < float(edge8+5*int(k));
         weight[j]=1.f-unpack(ov[4+j]);
         total+=weight[j];
       }
@@ -47,7 +49,7 @@ Sample dense(const Samples& src,Word p,const Background& sky,int edge8,Word& ope
         const float q=!split ? 1.f : unweighted || total==0 ? .25f : weight[j]/total;
         if (inside[j]) {
           instant[3]+=q;
-          for (Word c=0;c<3;++c) instant[4+c]+=q*bright[c];
+          for (Word c=0;c<3;++c) instant[4+c]+=q*lamps[k>=4][c];
         } else {
           for (Word c=0;c<3;++c) instant[c]+=q*sky[c];
         }
@@ -86,7 +88,7 @@ struct Accum {
   Background o{},s{},closed{};
   float w=0;
   Word begin=0,splits=0;
-  void add(const Raw& a,Word bits,const Background& sky,Stats& cost) {
+  void add(const Raw& a,Word bits,const Background& sky,const Background& bright,Stats& cost) {
     if (a[3]==one) return;
     if (!bits) {
       for (Word c=0;c<3;++c) o[c]+=sky[c];
@@ -155,7 +157,7 @@ struct Tile {
     for (Word k=0;k<steps;++k) {
       const auto& raw=get(k,i);
       if (k && raw!=get(k-1,i)) state.close(get(k-1,i),k,cost);
-      state.add(raw,mask(p,e,k),sky,cost);
+      state.add(raw,mask(p,e,k),sky,lamps[k/4],cost);
     }
     state.close(get(7,i),steps,cost);
     no_view_fold::Traffic ignored;
@@ -187,6 +189,18 @@ TEST(Correlation, PointWeightsAndRuns) {
   actual=tile.shade(0,0,sky,-6,cost);
   EXPECT_EQ(actual.linear,dense(raw,0,sky,-6,view).linear);
   EXPECT_GT(cost.fallback,0u);
+  // A fully lit pixel: changing ONLY point state forces two tone
+  // evaluations even though every one of the four taps is a hit.
+  raw={};
+  const auto whole=dense(raw,0,sky,100,view);
+  for (Word k=0;k<steps;++k) {
+    if (k>=4) raw[k][6]=one;
+    tile.data[k][0]=raw[k];
+  }
+  const auto separate=dense(raw,0,sky,100,view);
+  EXPECT_NE(whole.rgba,separate.rgba);
+  EXPECT_EQ(separate.splits,16u);
+  EXPECT_EQ(tile.shade(0,0,sky,100,cost).linear,separate.linear);
 }
 
 // Make the false cached-picture alternatives observable without giving
@@ -414,8 +428,9 @@ void Backdrop::compare(const Frame& frame,render::tier0::ThreadPool& pool,
   EXPECT_GT(a.mixed,0u);
   EXPECT_GT(a.compact,0u);
   EXPECT_GT(a.bad_flat,0u);
-  if (cold) EXPECT_EQ(a.writes,pixels);
-  else {
+  if (cold) {
+    EXPECT_EQ(a.writes,pixels);
+  } else {
     EXPECT_GT(a.stale,0u);
     EXPECT_GT(a.stale_pick,0u);
     EXPECT_LT(a.writes,pixels);
