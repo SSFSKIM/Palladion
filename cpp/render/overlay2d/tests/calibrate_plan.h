@@ -101,16 +101,49 @@ inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string&
   return spec;
 }
 
-/// Every fit of one row's artifact, by name, for the run and the class: "row" (the row's terms) and "no-depth" (its
-/// comparison). The sitting writes them into the row's artifact and the refit (pld-overlay2d-refit) rebuilds them
-/// through this one function, so a refit refuses a spec the sitting did not use. `form` and `row` go together: the
-/// boundary cut's sitting writes a Simple and a Complex artifact; an earlier sitting's (Fused or Separate) the Fused one.
+/// A row's fallback ("fallback"): the complex row's terms without its deepest thread's bound cuts, the seven-term form
+/// published where the full row does not pass (the coordinator's ruling of 2026-12-19: the eight-term form where it
+/// passes with every term priced, else the seven-term form where it passes; publishable_fit). None for the other rows.
+inline constexpr char kFallbackFit[] = "fallback";
+inline std::vector<std::string> fallback_terms(Row r) {
+  if (r != Row::Complex) return {};
+  std::vector<std::string> t = calibration_terms(r);
+  std::erase(t, std::string(kComplexDepthThreadBoundCuts));
+  return t;
+}
+/// Every fit of one row's artifact, by name, for the run and the class: "row" (the row's terms), "fallback" where the
+/// row has one (fallback_terms) and "no-depth" (its comparison). The sitting writes them into the row's artifact and the
+/// refit (pld-overlay2d-refit) rebuilds them through this one function, so a refit refuses a spec the sitting did not
+/// use. `form` and `row` go together: the boundary cut's sitting writes a Simple and a Complex artifact; an earlier
+/// sitting's (Fused or Separate) the Fused one.
 inline std::vector<graph::check::NamedSpec> overlay_calibration_specs(const std::string& run_id,
                                                                       gpu::DeviceClass device_class,
                                                                       ResolveForm form = ResolveForm::Fused,
                                                                       Row row = Row::Fused) {
-  return {{"row", overlay_calibration_spec(run_id, device_class, calibration_terms(row), form)},
-          {"no-depth", overlay_calibration_spec(run_id, device_class, no_depth_terms(row), form)}};
+  std::vector<graph::check::NamedSpec> out{
+      {"row", overlay_calibration_spec(run_id, device_class, calibration_terms(row), form)}};
+  if (const std::vector<std::string> f = fallback_terms(row); !f.empty())
+    out.push_back({kFallbackFit, overlay_calibration_spec(run_id, device_class, f, form)});
+  out.push_back({"no-depth", overlay_calibration_spec(run_id, device_class, no_depth_terms(row), form)});
+  return out;
+}
+/// The publishable fit of a row's specs, by the ruling's preference: "row" where `passes("row")`, else "fallback" where
+/// the specs hold one and it passes, else "row" (which then does not pass). `passes` is the sitting's sweep verdict at
+/// the sitting and the numerical outcome at the refit, so both choose by one rule.
+/// The fits a row's sitting may publish, declared to its artifact's writer before it measures (the candidates of
+/// CalibrationArtifactWriter::open): "row" and, where the specs hold one, "fallback". The verdict names the chosen one.
+inline std::vector<std::string> publishable_candidates(const std::vector<graph::check::NamedSpec>& specs) {
+  std::vector<std::string> out{"row"};
+  for (const graph::check::NamedSpec& n : specs)
+    if (n.name == kFallbackFit) out.push_back(n.name);
+  return out;
+}
+template <class Passes>
+std::string publishable_fit(const std::vector<graph::check::NamedSpec>& specs, Passes passes) {
+  if (passes(std::string("row"))) return "row";
+  for (const graph::check::NamedSpec& n : specs)
+    if (n.name == kFallbackFit && passes(n.name)) return n.name;
+  return "row";
 }
 /// The row a set of specs fits, by its "row" spec's terms (an artifact names no row of its own): none where they are
 /// no row's.

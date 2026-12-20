@@ -193,20 +193,37 @@ int main(int argc, char** argv) {
   std::map<Row, check::CostCalibration> with_commands_fits;
   std::string rejected;  // the pair's rejection, naming each failing row ("" where both rows' fits stand)
   for (const auto& [row, art] : rows) {
-    for (const check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class, form, row)) {
+    // Every spec's refit, then the publishable one by the sitting's own preference (publishable_fit: "row" where it is
+    // fitted, else the complex row's "fallback" where it is); the others are held as comparisons.
+    const std::vector<check::NamedSpec> specs = overlay_calibration_specs(a.run_id, *a.device_class, form, row);
+    std::map<std::string, check::CostCalibration> refits;
+    std::map<std::string, RowFitOutcome> outcomes;
+    for (const check::NamedSpec& n : specs) {
       check::CalibrationSpec spec = n.spec;
       spec.sitting = v;
       check::CostCalibration c = check::refit_calibration(art, n.name, spec);
       if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
-      if (n.name == "row") {
-        row_fits[row] = c;
-        const RowFitOutcome o = row_fit_outcome(c, check::calibrate_cost(art.points, spec));
-        std::printf("{\"refit\": \"row_outcome\", \"row\": \"%s\", \"outcome\": \"%s\"}\n", row_name(row),
-                    row_fit_outcome_name(o));
-        if (boundary && o != RowFitOutcome::Fitted)
-          rejected += (rejected.empty() ? "" : "; ") + std::string("row ") + row_name(row) + " " +
-                      row_fit_outcome_name(o) + (c.refusal.empty() ? "" : " (" + c.refusal + ")");
-      }
+      if (n.name == "row" || n.name == kFallbackFit) outcomes[n.name] = row_fit_outcome(c, check::calibrate_cost(art.points, spec));
+      refits[n.name] = std::move(c);
+    }
+    // A candidate passes where it is fitted and is the artifact's checked fit (its verdict names it, art.row_name): a
+    // fit the sitting did not check never stands in for one it did (a "row" whose digest differs rejects the pair).
+    const std::string chosen = publishable_fit(specs, [&](const std::string& n) {
+      return outcomes.at(n) == RowFitOutcome::Fitted && (art.row_name.empty() || art.row_name == n);
+    });
+    const RowFitOutcome o = outcomes.at(chosen);
+    const check::CostCalibration& pc = refits.at(chosen);
+    row_fits[row] = pc;
+    std::printf("{\"refit\": \"row_outcome\", \"row\": \"%s\", \"fit\": \"%s\", \"outcome\": \"%s\"}\n",
+                row_name(row), chosen.c_str(), row_fit_outcome_name(o));
+    if (boundary && o != RowFitOutcome::Fitted)
+      rejected += (rejected.empty() ? "" : "; ") + std::string("row ") + row_name(row) + " " + row_fit_outcome_name(o) +
+                  (pc.refusal.empty() ? "" : " (" + pc.refusal + ")");
+    for (const check::NamedSpec& n : specs) {
+      check::CostCalibration c = std::move(refits.at(n.name));
+      if (n.name != chosen && (n.name == "row" || n.name == kFallbackFit))
+        hold_to_status(c, {check::CalibrationState::Refused,
+                           "not the publishable fit (" + chosen + " is, by the ruling's preference)"});
       fits.push_back({row, n.name, std::move(c)});
     }
     if (row == Row::Fused) continue;
