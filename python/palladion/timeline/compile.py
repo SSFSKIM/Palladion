@@ -1857,11 +1857,24 @@ class Compiler(PresenceMixin):
                 _, bounds = g.clock(f, frames=n)
                 return list(zip(g._played(), bounds[:-1], bounds[1:], strict=True))
 
-            def at(t):
-                x = Fraction(t) * n / g.max_end_time if g.max_end_time else 0
-                return (2 * x + 1) // 2
+            total = T.to_flicks(g.max_end_time)
 
-            return [(a, at(s), at(e)) for a, s, e in branches]
+            def at(t):
+                return (2 * T.to_flicks(t) * n + total) // (2 * total) if total else 0
+
+            spans = []
+            for a, s, e in branches:
+                if isinstance(a, Succession):
+                    # An independent sequence owns its rounded duration. Only
+                    # branches reaching the enclosing end follow its pin;
+                    # rounding a longer sibling must not retime shorter ones.
+                    start = min(n, self.core.frame_offset(T.to_flicks(s)) // f)
+                    length = self.core.frame_offset(T.to_flicks(a.run_time)) // f
+                    end = n if T.to_flicks(e) == total else min(n, start + length)
+                    spans.append((a, start, end))
+                else:
+                    spans.append((a, at(s), at(e)))  # a clip on the shared clock
+            return spans
 
         short = windows(lo)
         long = short if lo == hi else windows(hi)

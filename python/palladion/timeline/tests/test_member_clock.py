@@ -1,5 +1,7 @@
 """Native groups: the member start is a real cut, including the reads through a live box."""
 
+from fractions import Fraction
+
 import pytest
 
 import palladion as P
@@ -247,3 +249,34 @@ def test_a_subframe_group_can_fold_or_release_at_the_same_named_cut(pld_ir, tmp_
     assert ev.spans["second"] == (end, end)
     assert ev.spans["read"] == (end, end + 10)
     assert _centre(ev, "b", end + 10) == pytest.approx([1, 1])
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_an_instant_sibling_preserves_the_shorter_branch_clock(pld_ir, tmp_path, nested):
+    def make(add):
+        a = P.Square(key="a")
+        scene = P.Scene(fps=10)
+        scene.add(a)
+        rise = a.animate(run_time=.5, key="rise").shift(P.UP)
+        branch = P.Succession(P.Succession(rise) if nested else rise, P.Wait(.24), key="short")
+        others = [P.Add(P.Circle())] if add else []
+        scene.timeline = P.AnimationGroup(*others, branch, P.Wait(.76))
+        return Evaluated(pld_ir.exe, scene, tmp_path, name=f"add_{add}")
+
+    original, edited = make(False), make(True)
+    for ev in (original, edited):
+        assert ev.spans["short"] == (0, 7)
+        assert ev.spans["rise"] == (0, 5)
+    for f in range(9):
+        assert _centre(edited, "a", f) == pytest.approx(_centre(original, "a", f))
+
+
+@pytest.mark.parametrize("seconds, frames", [(.15, 2), (.35, 4), (Fraction(7, 20), 4)])
+def test_an_independent_branch_rounds_half_frames_toward_the_later_frame(pld_ir, tmp_path, seconds, frames):
+    a = P.Square()
+    scene = P.Scene(fps=10)
+    scene.add(a)
+    rise = a.animate(run_time=seconds, key="rise").shift(P.UP)
+    scene.timeline = P.AnimationGroup(P.Add(P.Circle()), P.Succession(rise), P.Wait(1))
+    ev = Evaluated(pld_ir.exe, scene, tmp_path)
+    assert ev.spans["rise"] == (0, frames)
