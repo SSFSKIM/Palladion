@@ -22,16 +22,17 @@ inline const Paint& lookup(const StripBuffer& fb,U rank,U op,bool,Cost& r) {
   return fb.paints[rank];
 }
 
-// A packed offset already accounts for the dirty tile's position in
-// the local strip. No original x/y coordinate is used for stock reads.
+// Offsets are always tile-major, then row-major inside a 64x4 tile.
+// LocalRows packs one tile across. Full-screen callers supply the
+// original tile-column count and convert raster coordinates first.
 struct Program {
   const StripBuffer& fb;
   Cost& r;
   int width,height,sb[4];
-  Program(const StripBuffer& buffer,Cost& cost)
+  Program(const StripBuffer& buffer,Cost& cost,int columns=1)
       :fb(buffer),r(cost),width(fb.width),height(fb.height) {
-    demand(width==64 && fb.wide_w==64 && fb.tiles_x==1 && fb.tiles_y>0 &&
-           height==fb.tiles_y*4 && fb.tiles.size()==size_t(fb.tiles_y)*kTileWords &&
+    demand(columns>0 && width==64*columns && fb.wide_w==64 && fb.tiles_x==columns && fb.tiles_y>0 &&
+           height==fb.tiles_y*4 && fb.tiles.size()==size_t(fb.tiles_y)*columns*kTileWords &&
            fb.mode==Mode::Hybrid64 && !fb.stats.gap_violations);
     for (int k=0;k<4;++k) {
       sb[k]=int((fb.sample_bits>>(8*k))&255);
