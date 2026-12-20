@@ -198,7 +198,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   Truth truth;
   Result stock;
   truth.build(f,pool,stock,bg,steps);
-  Cost spatial,temporal,joint;
+  Cost spatial,temporal,joint,indexed_spatial,indexed_joint;
   Word next=0;
   const auto producer=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected band");
@@ -207,6 +207,8 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     consume<true,false>(band,f,truth,bg,spatial);
     consume<false,true>(band,f,truth,bg,temporal);
     consume<true,true>(band,f,truth,bg,joint);
+    consume<true,false>(band,f,truth,bg,indexed_spatial);
+    consume<true,true>(band,f,truth,bg,indexed_joint);
     ++next;
   });
   ASSERT_TRUE(producer.accepted);
@@ -221,10 +223,12 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   spatial.report(position,"spatial",labels);
   temporal.report(position,"temporal",labels);
   joint.report(position,"joint",labels);
+  indexed_spatial.report(position,"indexed_spatial",labels);
+  indexed_joint.report(position,"indexed_joint",labels);
   // Only the all-pose control reproduces diagnostics of occluded
   // prefixes; temporal equivalence protects results, not those counters.
   EXPECT_EQ(spatial.overflows,stock.fresh_overflows);
-  for (const auto* w:{&spatial,&temporal,&joint}) {
+  for (const auto* w:{&spatial,&temporal,&joint,&indexed_spatial,&indexed_joint}) {
     EXPECT_EQ(w->equal,spatial.equal);
     EXPECT_LE(w->one_cell,w->equal);
     EXPECT_EQ(w->folds+15*w->one_cell,pixels);
@@ -236,5 +240,14 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_GT(joint.adjacent+joint.returned,0u);
   EXPECT_EQ(joint.streams,producer.representatives);
   EXPECT_EQ(temporal.streams,producer.representatives);
+  auto compare_index=[](const Cost& original,const Cost& indexed) {
+    EXPECT_EQ(indexed.streams,original.streams);
+    EXPECT_LE(indexed.sites,original.sites);
+    EXPECT_LE(indexed.payload,original.payload);
+    EXPECT_LE(indexed.applications,original.applications);
+    EXPECT_LT(indexed.scans,original.scans);
+  };
+  compare_index(spatial,indexed_spatial);
+  compare_index(joint,indexed_joint);
 }
 } // namespace palladion::pq::motion
