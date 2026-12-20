@@ -3046,6 +3046,29 @@ TEST(DeviceRoom, JointPinnedProduct) {
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_EQ(r.witness.productEvictions, 0u);
 }
+// Three nominal one-byte admissions pass the whole-round preflight. If the first producer
+// takes an extra byte at record before the last admission runs, that admission (not the
+// producer's placement) is the waiting request. Otherwise the placement waits.
+WorldConfig grownBeforeAdmit() {
+  WorldConfig w = siblingPlacement(false);
+  w.name = "joint/charged-before-admission";
+  w.jobs[0].positions[0].reads = {kK, kK + 1};
+  w.jobs[0].positions[0].frame.bindCharge = 0;
+  w.products[kK].bindCharge = 1;
+  w.products[kK + 1] = UnitPlan{};
+  return w;
+}
+TEST(DeviceRoom, JointAdmission) {
+  const Result r = run(grownBeforeAdmit());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1100);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_GT(r.witness.admitAfterCharge, 0u);
+  EXPECT_EQ(r.witness.colds, 1u);
+}
+TEST(DeviceRoom, SkipJointAdmission) {
+  expectRed(grownBeforeAdmit(), Mutation::SkipJointAdmission, "progress:");
+}
 TEST(DeviceRoom, JointRoot) {
   const Result r = run(siblingPlacement(false));
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);

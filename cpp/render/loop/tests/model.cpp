@@ -779,6 +779,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           needs.erase(owner);  // served: the handle's need is consumed
         } else {
           a.answer = Answer::Wait;
+          if (!growWaiting) a.value = e.value;  // Bound or Budget: the whole charge
+          if (witness_.silentCharges) ++witness_.admitAfterCharge;
           if (e.noLoan) ++witness_.noLoanRefusals;
           openNeed(owner, job, parts, e.value, master);
           if (earlyRoom) {

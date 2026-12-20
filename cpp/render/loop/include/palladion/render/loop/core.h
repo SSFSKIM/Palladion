@@ -128,6 +128,7 @@ enum class Mutation : std::uint8_t {
   ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
   DoubleCountPlacement,     // add the refusing frame to its own whole request twice           -> progress
   PassingLimitFinal,        // treat the lowered, temporary child as a hard limit              -> progress
+  SkipJointAdmission,       // rely on preflight after a sibling increased its charge          -> progress
   PerFrameOnly,             // every unit fits alone, so ignore the round's hard limit          -> progress
   ReturnOwnHoldings,          // count own frames or pins as a Device return                 -> progress
   BareDeviceWait,            // wait on the ticket with no owner-side judgement                    -> progress
@@ -385,7 +386,7 @@ struct IncidentNote {
 };
 
 // A Device refusal needs owner evidence about permanent holdings (including sibling frames).
-// Only Bound/Budget placements (Root) carry a request for the joint frame-limit comparison.
+// Only Bound/Budget admissions and placements carry a request for the joint frame-limit comparison.
 enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate, Other };
 struct DeviceRoom {
   std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
@@ -399,7 +400,7 @@ struct Event {
     Cancel,          // job
     Described,       // stream, pos; ranges the position needs
     Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
-    Admitted,        // att, req; answer; frame; value = reserved bytes
+    Admitted,        // att, req; answer; frame; value = reserved bytes, or a Bound/Budget Wait's whole charge
     Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
     GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)
     GrowDone,        // att, req; flag = granted
@@ -594,7 +595,7 @@ const char* name(End);
 const char* name(Cause);
 
 struct StageNote {
-  enum class Stage : std::uint8_t { Describe, Instantiate, Prepare, Record } stage = Stage::Describe;
+  enum class Stage : std::uint8_t { Describe, Instantiate, Prepare, Record, Admit } stage = Stage::Describe;
   AttemptId att = 0;
   std::uint32_t unit = 0;
   bool done = true;
@@ -804,7 +805,7 @@ class Core {
     Req req;                               // admission, growth or kept placement request outstanding
     bool kept = false;  // keep this frame and retry with Wait until the placement succeeds or the attempt ends
     Obstacle obstacle = Obstacle::None;  // only a registered Wait retry can give caller-side evidence
-    std::uint64_t placementBytes = 0;
+    std::uint64_t requestBytes = 0;  // placement or Bound/Budget admission, never an incremental shortfall
     bool remake = false;
     Req postponed;  // first Device ticket on which a pending free was given one more retry
     enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone, Placement } wait = Wait::None;
@@ -1047,7 +1048,8 @@ class Core {
   static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
   void selfUnwind(Attempt& w);
   bool coldWithoutLoans(const Attempt&) const;
-  bool jointLimit(Attempt&, const Unit&);
+  bool jointLimit(Attempt&, const Unit&, bool reclaimed);
+  void instanceFinal(Attempt&, const Unit&, const std::string&);
   void placementFinal(Attempt& a, const std::string& text);
   const Unit* deviceWait() const;
   AttemptId deviceTurn_ = 0;  // from the Device wake until the answer to that retry, not until success

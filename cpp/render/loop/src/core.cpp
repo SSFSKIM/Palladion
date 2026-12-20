@@ -47,6 +47,7 @@ const char* name(Mutation m) {
     case Mutation::ReAgeReplays: return "re-age-replays";
     case Mutation::DoubleCountPlacement: return "double-count-placement";
     case Mutation::PassingLimitFinal: return "passing-limit-final";
+    case Mutation::SkipJointAdmission: return "skip-joint-admission";
     case Mutation::PerFrameOnly: return "per-frame-only";
     case Mutation::ReturnOwnHoldings: return "return-own-holdings";
     case Mutation::BareDeviceWait: return "bare-device-wait";
@@ -990,7 +991,7 @@ void Core::coverWinner() {
   for (std::uint32_t i = 0; i < units.size(); ++i) {
     const Unit& u = units[i];
     if (u.wait == Unit::Wait::Room) {
-      if (!winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) {
+      if (!jointLimit(*w, u, false) && !winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) {
         markNoLoan(*w);
         unwindCold(*w);
       }
@@ -1379,11 +1380,12 @@ void Core::onAdmitted(const Event& e) {
     return;
   }
   u.wait = Unit::Wait::Room;
+  u.requestBytes = e.value;
   pending_[e.req] = pd;  // the room waiter's answer
   pending_[e.req].kind = Effect::Kind::Admit;
   pending_[e.req].roomWait = true;
   if (isWinner(*a)) {
-    if (!winnerCover(*a, u.spec.bytes)) {
+    if (!jointLimit(*a, u, false) && !winnerCover(*a, u.spec.bytes)) {
       // Nothing independent can cover it: unwind its own partial set and go cold, unless it holds nothing (then the
       // layer's own return covers it, or the layer answers never).
       if (heldBy(*a) > 0) {
@@ -1514,6 +1516,16 @@ bool Core::revokeDeviceHolders(Attempt& w) {
   return revoked;
 }
 
+// M2, "An instance's finality" in the frame-loop plan: the owner judges the whole
+// requirement. This is a verdict about a still-waiting ticket, never a layer Never.
+void Core::instanceFinal(Attempt& w, const Unit& u, const std::string& detail) {
+  const std::string why = "the loop judged the instance final: " + detail;
+  if (w.cold)
+    note(w, u.wait == Unit::Wait::Room ? StageNote::Stage::Admit : StageNote::Stage::Record,
+         pending_.at(u.req).unit, false, why);
+  placementFinal(w, why);
+}
+
 void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const Unit* u = deviceWait();
   if (!u || u->req != probe || inFlight() || !frames_.contains(u->frame)) return;
@@ -1559,13 +1571,13 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   const std::string reported = config_.reportedBudget
       ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
-  std::string why = "device finality: a placement of " + std::to_string(u->placementBytes) +
+  std::string why = "a placement of " + std::to_string(u->requestBytes) +
       " bytes with " + std::to_string(siblings) + " sibling frame bytes for position " + std::to_string(w.pos) +
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
       reported + ", residents " + std::to_string(residents) + " bytes, pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
   if (!published.empty()) why += "; published ranges have no eviction until the store's:" + published;
-  placementFinal(w, why);
+  instanceFinal(w, *u, why);
 }
 
 // S5's edit reserve: held always (Standing), or while an edit job is live and for the linger after the last one ends
@@ -1867,14 +1879,16 @@ bool Core::coldWithoutLoans(const Attempt& w) const {
   return true;
 }
 
-// Refusal::bytes() already includes this frame's reservation. Add only the sibling
-// charges that must coexist on the same root (or on the same standing master child).
+// Refusal::bytes() is the admission's whole charge or includes the placement's existing
+// reservation. Add only the simultaneous sibling charges on the root or standing child.
 // A passing reserve can be raised. Products are charged to the independent derived root.
-bool Core::jointLimit(Attempt& w, const Unit& u) {
-  if (config_.mutation == Mutation::PerFrameOnly || u.obstacle != Obstacle::Root ||
-      !u.placementBytes || u.remake) return false;
+bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
+  const bool admission = u.wait == Unit::Wait::Room;
+  if (!u.requestBytes || config_.mutation == Mutation::PerFrameOnly) return false;
+  if (admission && config_.mutation == Mutation::SkipJointAdmission) return false;
+  if (!admission && (u.obstacle != Obstacle::Root || u.remake)) return false;
   const auto own = frames_.find(u.frame);
-  if (own == frames_.end()) return false;
+  if (!admission && own == frames_.end()) return false;
   std::uint64_t siblings = 0, child = 0;
   for (const auto& [id, f] : frames_) {
     if (f.att != w.id || (id == u.frame && config_.mutation != Mutation::DoubleCountPlacement)) continue;
@@ -1882,19 +1896,26 @@ bool Core::jointLimit(Attempt& w, const Unit& u) {
     if (f.child) child += f.bytes;
   }
   const auto exceeds = [&](std::uint64_t other, std::uint64_t limit) {
-    return other > limit || u.placementBytes > limit - other;
+    return other > limit || u.requestBytes > limit - other;
   };
   const bool root = exceeds(siblings, config_.frameLimit);
   if (!root) {
-    if (!own->second.child || !exceeds(child, masterLimit())) return false;
+    if (!(admission ? u.onChild : own->second.child) || !exceeds(child, masterLimit())) return false;
     // WhileLive includes the linger. Its ceiling is the root; a raise is a marked return,
     // so keep this ticket and let that event wake it rather than rebuilding the same round.
     if (config_.reserveForm == ReserveForm::WhileLive && config_.mutation != Mutation::PassingLimitFinal)
       return true;
   }
-  if (!coldWithoutLoans(w)) return false;
-  placementFinal(w, "device finality: position " + std::to_string(w.pos) + " of job " + std::to_string(w.job) +
-      " needs a placement of " + std::to_string(u.placementBytes) + " bytes beside " +
+  // Test at the admission's Wait and again in coverWinner after a sibling's charge changes.
+  // Keep the request for a reclaim instead of immediately unwinding on failed cover.
+  if (!reclaimed) return true;
+  if (!coldWithoutLoans(w)) {
+    // Either request can lose on replay: a producer's record may race a later admission.
+    if (admission) streams_[w.stream].positions[w.pos].noLoanUnits.insert(unitRole(u));
+    return false;
+  }
+  instanceFinal(w, u, "position " + std::to_string(w.pos) + " of job " + std::to_string(w.job) +
+      (admission ? " needs an admission of " : " needs a placement of ") + std::to_string(u.requestBytes) + " bytes beside " +
       std::to_string(root ? siblings : child) + " sibling frame bytes, above the " +
       (root ? "frame root" : "standing master child") + " limit of " +
       std::to_string(root ? config_.frameLimit : masterLimit()) + " bytes");
@@ -1923,9 +1944,11 @@ void Core::poolFallback() {
     if (!own || w->rounds.empty()) return;
     // The layer decides the lone case. Device waits need the matching post-reclaim
     // sample in judgeDevice, not an unconditional unwind of their siblings.
-    for (const Unit& u : w->rounds.back().units)
+    for (const Unit& u : w->rounds.back().units) {
+      if (u.wait == Unit::Wait::Room && jointLimit(*w, u, true)) return;
       if (u.wait == Unit::Wait::Placement &&
-          (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u))) return;
+          (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
+    }
     selfUnwind(*w);
     return;
   }
@@ -2125,7 +2148,7 @@ void Core::onRoom(const Event& e) {
         if (u.obstacle == Obstacle::Device && isWinner(*a) && config_.mutation != Mutation::DeviceTurnEndsAtRoom)
           deviceTurn_ = a->id;
         u.obstacle = Obstacle::None;
-        u.placementBytes = 0;
+        u.requestBytes = 0;
         // Still revocable if displaced between the wake and the actual retry.
         tally_.add(&CoreCounters::bindWakes);
       }
@@ -2159,6 +2182,7 @@ void Core::onRoom(const Event& e) {
   Unit& u = a->rounds[pd.round].units[pd.unit];
   if (u.wait == Unit::Wait::Room) {
     u.wait = Unit::Wait::None;
+    u.requestBytes = 0;
     pending_.erase(pit);
   } else if (u.wait == Unit::Wait::Admit) {
     u.roomSeen = true;  // the waiter ran inside whenRoom, before admit's answer was processed
@@ -2328,7 +2352,7 @@ void Core::onRecorded(const Event& e) {
     u.kept = false;
     u.postponed = {};
     u.obstacle = Obstacle::None;
-    u.placementBytes = 0;
+    u.requestBytes = 0;
     u.remake = false;
     u.recorded = true;
     tally_.staleOutcome(a->id, 1);
@@ -2479,7 +2503,7 @@ void Core::onRecorded(const Event& e) {
         // Yield carries no evidence forward. The frame, not the loop, remembers the gate lineage.
         if (u.kept && e.flag) {
           u.obstacle = e.obstacle;
-          u.placementBytes = e.placementBytes;
+          u.requestBytes = e.placementBytes;
         }
         u.kept = true;
         u.remake = e.passOpen;
@@ -4655,9 +4679,10 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(0xabcd);
       for (const Unit& u : r.units) {
         h(u.frame);
+        if (u.wait == Unit::Wait::Room) h(u.requestBytes);
         if (u.kept) {
           h(0x4b45505400000000ull | std::uint64_t(u.obstacle));
-          h(u.placementBytes);
+          h(u.requestBytes);
           h(u.remake);
           h(u.postponed);
         }

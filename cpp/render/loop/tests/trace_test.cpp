@@ -6,6 +6,7 @@
 // concurrency tests the thread-sanitize job runs (ci/jobs.d/n4-loop.toml).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <chrono>
@@ -816,7 +817,12 @@ TEST(TraceLoop, JointDevicePlacementEndsByName) {
   if (!ended) r.engine->cancel(kJob);
   ASSERT_TRUE(ended);
   EXPECT_EQ(r.end(), Failure::Impossible);
-  EXPECT_NE(r.failureText().find("device finality"), std::string::npos) << r.failureText();
+  const std::string reason = r.failureText();
+  EXPECT_TRUE(reason.starts_with("the loop judged the instance final:")) << reason;
+  r.engine->read([&](const Core& c) {
+    const auto& stages = c.positionRecords().at(Core::positionKey(kJob, 0, 0)).stages;
+    EXPECT_TRUE(std::ranges::any_of(stages, [&](const StageNote& n) { return !n.done && n.reason == reason; }));
+  });
   EXPECT_NE(r.failureText().find("sibling"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.w.td->submitted().empty());
 }

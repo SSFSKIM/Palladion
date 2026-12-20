@@ -998,6 +998,7 @@ void Engine::execSched(const Effect& e) {
         // Registered before the answer is posted: a ticket already due posts its Room first, which the core keeps for
         // the answer (the waiter ran before the answer was processed).
         a.answer = Answer::Wait;
+        if (obstacle(adm.refused.obstacle()) == Obstacle::Root) a.value = adm.refused.bytes();
         post(a);
       } else {
         // Never: the layer's text says why it is final. Anything else breaks the admission's contract (gpu.h).
