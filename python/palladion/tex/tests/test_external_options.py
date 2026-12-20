@@ -77,7 +77,7 @@ def test_cold_handover_finishes_options_before_write_takes_the_glyphs(scene, pro
     with invocation.building(scene, project[0], project[1].root):
         scene.timeline = P.Write(eq)
         assert not scene.lock_dir.exists()
-        assert scene.to_wire().startswith(b"PLDN")
+        assert scene.to_wire(for_build=True).startswith(b"PLDN")
     assert eq.height == pytest.approx(2)
     assert eq[0][0].get_color() == P.RED
 
