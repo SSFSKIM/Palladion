@@ -487,14 +487,16 @@ TEST(SceneHashes, AnEncodersHashIsItsBytesWhateverTheirCut) {
   for (std::size_t i = 0; i < data.size(); ++i) data[i] = std::uint8_t(i * 131 + 7);
   std::vector<Hash> leaves(kLeafGroup + 3);
   for (std::size_t i = 0; i < leaves.size(); ++i) leaves[i] = ir::blake3(std::span(data).subspan(i % 64, 8));
+  const std::string domain = "palladion.test.cut";
   const std::size_t K = Encoder::kBuffer;
+  const std::size_t F = K - (8 + domain.size());  // the first part's length that fills the buffer exactly
   const std::vector<std::vector<std::size_t>> cuts = {
-      {1}, {K - 16}, {K - 17, 1}, {K - 16, 1}, {K - 16, K}, {K - 16, K + 1}, {3, 2 * K, 5},
-      {K - 16, 3 * K - 1, 2}, {7, 7, 7, 4 * K}, {5 * K + 77 - 16}};
+      {1}, {F - 1}, {F}, {F + 1}, {F - 1, 1}, {F, 1}, {F, K}, {F, K + 1}, {F + 1, K - 1}, {3, 2 * K, 5},
+      {F, 3 * K - 1, 2}, {7, 7, 7, 4 * K}, {5 * K + 77 - 16}};
   for (const auto& cut : cuts)
     for (const bool spans : {false, true}) {
       std::vector<std::uint8_t> tap;
-      Encoder e("palladion.test.cut", &tap);
+      Encoder e(domain, &tap);
       std::size_t at = 0;
       for (std::size_t n : cut) {
         n = std::min(n, data.size() - at);
@@ -504,7 +506,6 @@ TEST(SceneHashes, AnEncodersHashIsItsBytesWhateverTheirCut) {
       if (spans) e.hashes(leaves).hashes(std::span<const Hash>(leaves).first(3)).hash(leaves[0]);
       const Hash got = e.done();
       std::vector<std::uint8_t> want;
-      const std::string domain = "palladion.test.cut";
       const std::uint64_t len = domain.size();
       want.insert(want.end(), reinterpret_cast<const std::uint8_t*>(&len), reinterpret_cast<const std::uint8_t*>(&len) + 8);
       want.insert(want.end(), domain.begin(), domain.end());
