@@ -19,6 +19,7 @@ string(REPLACE "const uint32_t* tw = &fb.tiles[size_t(kTileWords) * tile];"
 string(REPLACE "for (int lx = 0; lx < ww; ++lx) {
           int px = tx * ww + lx,"
                "for (int dx = 0; dx < ww; ++dx) {
+          if (!fb.lanes.empty() && !(fb.lanes[tile] & (1u << (ly*8+dx)))) continue;
           const int lx = dx + int(page%8)*8;
           int px = tx * ww + dx,"
                pixels "${pixels}")

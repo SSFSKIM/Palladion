@@ -63,6 +63,7 @@ struct Cell {
 
 struct Proof {
   uint8_t live=0, suffix=0, white=0;
+  std::array<U,8> lanes{};
 };
 
 // Interpret only the addressing and zero/full/point predicates of the
@@ -99,8 +100,8 @@ void visit(const retained::View& s,const U* h,size_t ci,F consume) {
   }
 }
 
-// One wide tile of scratch, plus transient per-command proof bytes. Only
-// the final byte is needed in a hot index. The others price weaker tests.
+// Transient proofs use eight masks per command. The retained index
+// needs masks only for groups intersected by the command span.
 inline std::vector<Proof> compile(const retained::View& s) {
   std::vector<Proof> result(s.commands.size()/2);
   for (size_t t=0;t<s.columns.size();++t) {
@@ -121,7 +122,12 @@ inline std::vector<Proof> compile(const retained::View& s) {
         const bool exact=cell.partition.n<=kFragments;
         proof.live|=bit;
         if (cell.later.needs(e,exact)) proof.suffix|=bit;
-        if (cell.anywhere.needs(e,exact)) proof.white|=bit;
+        if (cell.anywhere.needs(e,exact)) {
+          proof.white|=bit;
+          // Scratch is column-major across 64 columns; packed pages are row-major.
+          const U x=lane/4, y=lane%4;
+          proof.lanes[x/8]|=1u<<(8*y+x%8);
+        }
         if (opaque) cell.later.add(e);
       });
     }

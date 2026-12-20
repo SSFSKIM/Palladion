@@ -13,6 +13,7 @@ using Page=std::array<Record,32>;
 struct Work {
   bool seed=false;
   size_t bytes=0, pages=0, ranks=0, postings=0, candidates=0, changed=0;
+  size_t resolved=0, compared=0; // individual records, not allocated page slots
 };
 
 // Same ordering as the tight grid. Only the opening owns labels; a

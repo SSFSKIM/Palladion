@@ -15,9 +15,11 @@ constexpr size_t headers=30*270;
 constexpr U absent=UINT32_MAX;
 static_assert(sizeof(Record)==16 && sizeof(Page)==512);
 
-void resolve_pages(retained::View v,std::span<const U> pages,ThreadPool& pool,Overlay& image) {
+void resolve_pages(retained::View v,std::span<const U> pages,ThreadPool& pool,Overlay& image,
+                   std::span<const U> lanes={}) {
   if (pages.empty()) return; // an empty span means unrestricted in the mirror
   v.pages=pages;
+  v.lanes=lanes;
   v.width=v.wide_w=8;
   v.tiles_x=1;
   v.tiles_y=int(pages.size());
@@ -33,16 +35,13 @@ U index(U start,U mask,U b) {
   return (mask&b) ? start+std::popcount(mask&(b-1)) : absent;
 }
 
-Page pack_page(const Overlay& image,size_t j) {
-  Page page;
-  for (size_t p=0;p<32;++p) {
-    const size_t off=(32*j+p)*4;
-    for (size_t c=0;c<4;++c) {
-      page[p][c]=std::bit_cast<uint16_t>(_Float16(image.rgba[off+c]));
-      page[p][4+c]=std::bit_cast<uint16_t>(_Float16(image.alpha_at[off+c]));
-    }
+Record pack_record(const Overlay& image,size_t pixel) {
+  Record r;
+  for (size_t c=0;c<4;++c) {
+    r[c]=std::bit_cast<uint16_t>(_Float16(image.rgba[4*pixel+c]));
+    r[4+c]=std::bit_cast<uint16_t>(_Float16(image.alpha_at[4*pixel+c]));
   }
-  return page;
+  return r;
 }
 
 // Page addresses are (original 64x4 header number * 8 + local group).
@@ -69,14 +68,19 @@ void spans(const retained::View& s,F visit) {
 
 struct Probe::Anchor : Surface {
   static_assert(headers<=65536);
-  std::vector<U> starts, posts; // guarded mask : header (16 bits) : ordinary mask
+  // Each rank owns a range of words. One header per command (tile:span)
+  // followed by a mask per spanned page, even if the mask becomes zero.
+  std::vector<U> starts, posts;
   bool compiled=false;
 
   void compile(const retained::View& s) {
     auto proof=prior::compile(s);
     auto cursor=starts;
     spans(s,[&](U rank,U post,size_t ci) {
-      posts.at(cursor[rank]++)=post|(U(proof.at(ci).white)<<24);
+      auto& pos=cursor[rank];
+      posts.at(pos++)=post;
+      for (U m=post&255;m;m&=m-1)
+        posts.at(pos++)=proof.at(ci).lanes[std::countr_zero(m)];
     });
     compiled=true;
   }
@@ -90,22 +94,27 @@ struct Probe::Anchor : Surface {
   bool init(const retained::View& s,ThreadPool& pool,size_t limit) {
     size_t pages=0;
     for (auto m:s.columns) pages+=std::popcount(m);
-    const size_t n=s.paints.size(), commands=s.commands.size()/2;
-    if (commands>UINT32_MAX ||
-        sizeof(Anchor)+4*(n+1+commands+headers+32*pages)+sizeof(Paint)*n+sizeof(Page)*pages>limit)
+    const size_t n=s.paints.size();
+    size_t words=0;
+    spans(s,[&](U,U post,size_t){ words+=1+std::popcount(post&255); });
+    if (words>UINT32_MAX ||
+        sizeof(Anchor)+4*(n+1+words+headers+32*pages)+sizeof(Paint)*n+sizeof(Page)*pages>limit)
       return false;
     starts.resize(n+1);
-    posts.resize(commands);
+    posts.resize(words);
     address.resize(headers);
     paints.assign(s.paints.begin(),s.paints.end());
     raw.resize(pages);
     owners.resize(32*pages);
     if (bytes()>limit) return false;
 
-    spans(s,[&](U rank,U,size_t){ ++starts.at(rank+1); });
+    spans(s,[&](U rank,U post,size_t){ starts.at(rank+1)+=1+std::popcount(post&255); });
     for (size_t i=1;i<starts.size();++i) starts[i]+=starts[i-1];
     auto cursor=starts;
-    spans(s,[&](U rank,U post,size_t){ posts.at(cursor[rank]++)=post; });
+    spans(s,[&](U rank,U post,size_t){
+      posts.at(cursor[rank])=post;
+      cursor[rank]+=1+std::popcount(post&255);
+    });
     U base=0;
     for (U t=0;t<headers;++t) {
       address[t]=(base<<8)|s.columns[t];
@@ -121,7 +130,8 @@ struct Probe::Anchor : Surface {
     const auto selected=select_pages(s.columns);
     Overlay image;
     resolve_pages(tagged,selected,pool,image);
-    for (size_t j=0;j<pages;++j) raw[j]=pack_page(image,j);
+    for (size_t j=0;j<pages;++j)
+      for (U i=0;i<32;++i) raw[j][i]=pack_record(image,32*j+i);
     std::copy(image.entity.begin(),image.entity.end(),owners.begin());
     return true;
   }
@@ -161,6 +171,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     work.seed=paired=true;
     work.bytes=anchor->bytes();
     work.pages=work.candidates=anchor->raw.size();
+    work.resolved=32*work.pages;
     return true;
   }
 
@@ -170,48 +181,61 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     patch->address.resize(headers);
   }
   work.pages=a.raw.size();
-  // High posting bytes are valid only for this opening's opacity
-  // classes and a wholly white stack at both ends. Keep the low byte
-  // so a single incompatible pose needs no recompile or guess.
+  // Lane masks are valid only for this opening's opacity classes and
+  // a wholly white stack at both ends. Otherwise use the full span.
   const bool guarded=std::equal(a.paints.begin(),a.paints.end(),v.paints.begin(),v.paints.end(),
                                 prior::compatible);
   if (guarded && !a.compiled) a.compile(v);
   std::vector<uint8_t> mask(headers);
+  std::vector<U> touched(work.pages);
   for (size_t i=0;i<v.paints.size();++i) {
     // At this producer, normalized premultiplied floats uniquely determine
     // fixed colour and the opaque flag. Labels never affect a Y5 record.
     if (!std::memcmp(a.paints[i].color,v.paints[i].color,sizeof(Paint::color))) continue;
     ++work.ranks;
-    work.postings+=a.starts[i+1]-a.starts[i];
-    for (U j=a.starts[i];j<a.starts[i+1];++j) {
-      U post=a.posts[j];
-      mask[(post>>8)&65535]|=guarded ? uint8_t(post>>24) : uint8_t(post);
+    for (U j=a.starts[i];j<a.starts[i+1];) {
+      ++work.postings;
+      const U post=a.posts[j++], t=post>>8;
+      for (U m=post&255;m;m&=m-1,++j) {
+        const U lanes=guarded ? a.posts[j] : UINT32_MAX;
+        if (!lanes) continue;
+        const U b=m&-m;
+        mask[t]|=uint8_t(b);
+        touched.at(a.page(t,b))|=lanes;
+      }
     }
   }
   selected=select_pages(mask);
   work.candidates=selected.size();
   if (!selected.empty()) {
+    std::vector<U> lanes;
+    lanes.reserve(selected.size());
+    for (U page:selected) {
+      lanes.push_back(touched.at(a.page(page/8,1u<<(page%8))));
+      work.resolved+=std::popcount(lanes.back());
+    }
     Overlay image;
-    resolve_pages(v,selected,pool,image);
+    resolve_pages(v,selected,pool,image,lanes);
     for (size_t j=0;j<selected.size();++j) {
       const U t=selected[j]/8,b=1u<<(selected[j]%8);
       auto& base=a.raw.at(a.page(t,b));
-      auto page=pack_page(image,j);
+      const U first=k ? U(patch->changes.size()) : 0;
+      U changed=0;
+      for (U m=lanes[j];m;m&=m-1) {
+        const U i=std::countr_zero(m);
+        const auto record=pack_record(image,32*j+i);
+        ++work.compared;
+        if (record==base[i]) continue;
+        changed|=1u<<i;
+        if (k) patch->changes.push_back(record);
+        else base[i]=record;
+      }
+      if (!changed) continue;
       if (k) {
-        const U first=U(patch->changes.size());
-        U lanes=0;
-        for (U i=0;i<32;++i) if (page[i]!=base[i]) {
-          lanes|=1u<<i;
-          patch->changes.push_back(page[i]);
-        }
-        if (!lanes) continue;
         auto& entry=patch->address[t];
         if (!entry) entry=U(patch->blocks.size())<<8;
         entry|=b;
-        patch->blocks.push_back({first,lanes});
-      } else {
-        if (page==base) continue;
-        base=page; // only opening advances the retained records
+        patch->blocks.push_back({first,changed});
       }
       ++work.changed;
       different[t]|=uint8_t(b);

@@ -234,8 +234,8 @@ struct Pair {
       g.width = plan.width();
       g.tight = true;
       g.surface = probe.pin();
-      counts.sites += 32*work.candidates;
-      if (!work.seed) counts.compared += work.candidates*sizeof(pq::opening::Page);
+      counts.sites += work.resolved;
+      counts.compared += work.compared*sizeof(Record);
       if (k) {
         ASSERT_TRUE(grid[0].surface);
         using Block = pq::opening::Surface::Block;

@@ -28,6 +28,8 @@ struct View {
   // Optional tight 8x4 atlas, one source per output row of tiles:
   // eight times the original 64-wide tile ID plus its column group.
   std::span<const uint32_t> pages{};
+  // Optional row-major pixel masks, one per selected 8x4 page.
+  std::span<const uint32_t> lanes{};
 };
 
 // Same CPU resolve body as Tier0. For a compact view, substitute a subset
