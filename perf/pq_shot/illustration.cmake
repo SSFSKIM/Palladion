@@ -1,11 +1,14 @@
 # Private target on the motion producer tree; no C11 source edits.
 include_guard(GLOBAL)
 set(art "${CMAKE_SOURCE_DIR}/perf/c11/library/illustration/scene.py")
+set(zoom "${CMAKE_SOURCE_DIR}/perf/c11/library/linearity/scene.py")
 set(compose "${CMAKE_SOURCE_DIR}/cpp/render/regions/src/composite.cpp")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${art}" "${compose}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${art}" "${compose}" "${zoom}")
+file(SHA256 "${zoom}" zoom_sha)
 file(SHA256 "${art}" art_sha)
 file(SHA256 "${compose}" compose_sha)
 if(NOT art_sha STREQUAL "629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff"
+   OR NOT zoom_sha STREQUAL "9f20ed2b2a493c13228e671931429ce49db21e827e320af9e15add3acfe192ad"
    OR NOT compose_sha STREQUAL "a5d496cc0546f1ac391e61670f51c9f7e64ef3a476ede2c4a04ea83f9d7d0874")
   message(FATAL_ERROR "Review authored timing, geometry and uploaded background")
 endif()
