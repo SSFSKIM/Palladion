@@ -1,0 +1,40 @@
+# Standalone private CPU target; include after perf/pq_shot/group.cmake.
+include_guard(GLOBAL)
+function(pq_motion_target)
+  set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+  set(tier "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tier}/strips.cpp")
+  file(SHA256 "${tier}/strips.cpp" sha)
+  if(NOT sha STREQUAL "96f91d62aaef09d822225f6aaa4cc7501b826b44427d6023db89ad5df8cdf878")
+    message(FATAL_ERROR "Review the pre-cull edge counts and row address seam")
+  endif()
+  file(READ "${tier}/strips.cpp" source)
+  string(FIND "${source}" "namespace {" a)
+  string(FIND "${source}" "  void build(const DisplayList&" b)
+  math(EXPR size "${b}-${a}")
+  string(SUBSTRING "${source}" ${a} ${size} sweep)
+  string(REPLACE "double now_ms()" "[[maybe_unused]] double now_ms()" sweep "${sweep}")
+  string(REPLACE "struct StripBuilder::Impl {" "struct MotionEngine {
+    std::span<uint8_t> contact;
+    std::span<const uint8_t> base;" sweep "${sweep}")
+  string(REPLACE "explicit Impl(" "explicit MotionEngine(" sweep "${sweep}")
+  # Save local participation before any winding culls. Condition the
+  # dynamic sweep on the static draws, never on their emitted commands.
+  string(REPLACE "// pass 2: sweep and emit, in paint order"
+    "if (!contact.empty()) {
+      for (size_t x=0; x<s.counts.size(); ++x) {
+        const size_t id=size_t(R)*s.counts.size()+x;
+        contact[id]=std::min<uint8_t>(2,s.counts[x]);
+        if (!base.empty()) s.counts[x]=uint8_t(std::min(2,int(contact[id])+base[id]));
+      }
+    }" sweep "${sweep}")
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/motion-sweep.inc" CONTENT "@sweep@\n};\n" @ONLY)
+  add_executable(pq-motion-test EXCLUDE_FROM_ALL "${src}/motion.cpp" "${src}/motion_test.cpp")
+  target_include_directories(pq-motion-test PRIVATE "${src}" "${tier}" "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_SOURCE_DIR}/perf/pq_shot")
+  target_compile_options(pq-motion-test PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(pq-motion-test PRIVATE pld_render_tier0 GTest::gtest_main)
+  set_target_properties(pq-motion-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  include("${CMAKE_SOURCE_DIR}/perf/pq_shot/motion_fold.cmake")
+endfunction()
+pq_motion_target()
