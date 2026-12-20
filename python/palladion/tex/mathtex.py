@@ -54,7 +54,8 @@ makes a glyph node for every item (all or none, AD9), each with the paint the
 equation has then, and its members become its parts. An operation on the members
 (`submobjects`, `split`, `arrange`, `sort`, `shuffle`, `invert`, `remove` of a part)
 declares them first, so it acts on the parts as Manim's does; a style or placement
-of the whole equation never asks for structure. A handle does not follow an edit of
+of the whole equation needs no structure unless it depends on deferred external
+options. A handle does not follow an edit of
 its node's source: resolving a selection refuses an equation whose source changed.
 
 **A mobject added to an equation** (Title's underline) is drawn in the equation's
@@ -155,8 +156,9 @@ class SingleStringMathTex(GlyphTypeset):
     in a project: the builder binds a monochrome LaTeX page in the scene
     lock. Only a cold build needs latex and dvisvgm. Pass an extra preamble
     string as tex_template, and call scene.materialize_tex(eq) before
-    measuring a cold equation. Size, colour-map and left-to-right options
-    take effect when the page is bound. Use separate arguments or substrings_to_isolate
+    measuring a cold equation or reading mapped glyph colours (fade_to,
+    match_style's source). Size, colour-map and left-to-right options take
+    effect when the page is bound. Use separate arguments or substrings_to_isolate
     for addressable groups; external pages have no native syntax tree.
 
     A mobject added to it: the supported surface is stated in the module docstring."""
@@ -262,11 +264,32 @@ class SingleStringMathTex(GlyphTypeset):
                 if options["organize"]:
                     self._sort_left_to_right()
 
-    def _need_options(self):
-        if "_tex_options" in self.__dict__:
+    def _check_page(self):
+        # A cached measurement, including structure, can drive an unrelated
+        # shape without this equation ever reaching the scene's hand-over.
+        if self.__dict__.get("_external_tex"):
             from .external import page
 
             page(self)  # lock lookup only; binding finishes construction
+
+    def _check_structure(self):
+        if self._glyphs is not None:
+            self._check_page()
+
+    def _check_source(self):
+        # A count (Write's defaults) can walk cached glyphs without declaring.
+        self._check_structure()
+        super()._check_source()
+
+    def _prepare_family_paint(self):
+        self._check_structure()
+        options = self.__dict__.get("_tex_options")
+        if options and options["colors"] and not {"fill_color", "stroke_color"} <= options["overridden"]:
+            self._check_page()
+
+    def _need_options(self):
+        if "_tex_options" in self.__dict__ or self._glyphs is not None:
+            self._check_page()
 
     # Finish before the lazy base tests whether it has centred or declared:
     # the options themselves can do either, including on a first selection read.
@@ -282,7 +305,16 @@ class SingleStringMathTex(GlyphTypeset):
         self._need_options()
         return super()._found(find, memo)
 
+    def get_family(self, recurse=True):
+        self._check_structure()
+        return super().get_family(recurse)
+
+    def get_num_points(self):
+        self._check_structure()
+        return super().get_num_points()
+
     def split(self):
+        self._check_structure()
         options = self.__dict__.get("_tex_options")
         if options and options["organize"]:
             self._need_options()  # indices refer to sorted parts
@@ -291,8 +323,9 @@ class SingleStringMathTex(GlyphTypeset):
     @GlyphTypeset.font_size.getter
     def font_size(self):
         options = self.__dict__.get("_tex_options")
-        if options and (options["height"] is not None or options["width"] is not None):
-            self._need_options()  # the base can otherwise read an unscaled transform without ink
+        sized = options and (options["height"] is not None or options["width"] is not None)
+        if sized or (self.__dict__.get("_external_tex") and "_tex_page" in vars(self.node)):
+            self._check_page()  # the base can read a scale derived from ink without reading the ink again
         return super().font_size
 
     @property
@@ -317,10 +350,7 @@ class SingleStringMathTex(GlyphTypeset):
     def _member_groups(self, member, groups):
         # Declared glyphs carry their own ink. Once centered, neither they
         # nor a whole-equation width need _ink_box again.
-        if self.__dict__.get("_external_tex") and self._glyphs is not None:
-            from .external import page
-
-            page(self)
+        self._check_structure()
         return super()._member_groups(member, groups)
 
     def _ask_structure(self):

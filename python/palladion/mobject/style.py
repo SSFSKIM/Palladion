@@ -274,7 +274,12 @@ class StyleMixin:
     def get_background_image(self):
         return self.background_image
 
+    def _prepare_family_paint(self) -> None:
+        """Settle deferred member colours before a read, not a whole-family replacement."""
+
     def match_style(self, vmobject, family: bool = True):
+        if family and self._submobjects and isinstance(vmobject, StyleMixin):
+            vmobject._prepare_family_paint()
         self.set_style(**vmobject.get_style(), family=False)
         if family:
             submobs1, submobs2 = self._submobjects, vmobject._submobjects
