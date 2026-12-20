@@ -1,4 +1,4 @@
-// Test-only, ad9c1ae47. Serial, 1920x1080, eight ordered instants,
+// Test-only, 690ac32b2. Serial, 1920x1080, eight ordered instants,
 // no scene port, fixed black background. No reuse across mixed poses.
 #pragma once
 #include "gather.h"
@@ -8,6 +8,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <ostream>
 #include <stdexcept>
 #include <utility>
@@ -34,6 +35,9 @@ struct Counts {
   bool partial=false;
   size_t calls=0, nominations=0, nominated_union=0, changes=0, changed_union=0;
   size_t sent=0, loads=0, resolver_bytes=0, scratch_bytes=0;
+  size_t overlay_calls=0, clear_bytes=0, store_bytes=0, read_bytes=0;
+  size_t scalar_calls=0, simple_calls=0, tile_reads=0, commands=0, coverage_pairs=0, paints=0;
+  size_t paint_color_flags=0, run_writes=0, overflows=0;
 };
 
 // A split at k starts a new run there. No adjacent change => start 0.
@@ -51,10 +55,15 @@ static_assert(sizeof(Run)==32 && sizeof(Raw)==16);
 using Picture=std::array<no_view_fold::Sample,32>;
 
 struct Scratch {
-  Overlay image;
   opening::Page base;
   std::array<Run,32> runs;
   Picture out; // include linear words and split diagnostics in peak
+};
+
+// Original 690ac32b2 control. Counters below charge logical activity
+// of the three intermediate planes, not the stock pixel's local state.
+struct OverlayPages {
+  Overlay image;
 
   size_t capacity() const {
     return sizeof(float)*(image.rgba.capacity()+image.alpha_at.capacity())+
@@ -64,16 +73,22 @@ struct Scratch {
   // The same SHA-guarded mirror and addressing as Probe. Its zero
   // fill is real work even for a single nominated lane. Do not call
   // it at all when the step has no nominations.
-  void resolve(retained::View v,ThreadPool& pool,U id,U lanes) {
+  void begin(retained::View v,ThreadPool& pool,U id,U lanes,Counts& r) {
     v.pages={&id,1};
     v.lanes={&lanes,1};
     v.width=v.wide_w=8;
     v.height=4;
     v.tiles_x=v.tiles_y=1;
     retained::resolve(v,pool,image);
+    ++r.overlay_calls;
+    r.clear_bytes+=32*pixel_bytes;
+    r.store_bytes+=std::popcount(lanes)*pixel_bytes;
+    r.resolver_bytes=std::max(r.resolver_bytes,capacity());
+    r.overflows+=image.overflows;
   }
 
-  Raw packed(U lane) const {
+  Raw packed(const retained::View&,U lane,Counts& r) const {
+    r.read_bytes+=8*sizeof(float);
     Raw raw;
     for (U c=0;c<4;++c) {
       raw[c]=std::bit_cast<uint16_t>(_Float16(image.rgba[4*lane+c]));
@@ -83,10 +98,67 @@ struct Scratch {
   }
 };
 
+namespace scalar {
+using namespace render::tier0;
+#include "pq-group-state.inc"
+
+// Charge the source words used by a command that hits the pixel:
+// color + flags for simple, fixed + alpha + flags for complex.
+// No assumed cache lines, repeated operands, entity or remap bytes.
+template<class View>
+const Paint& lookup(const View& fb,U rank,U op,bool simple,Counts& r) {
+  ++r.paints;
+  r.paint_color_flags+=simple ? 20 : 24;
+  r.coverage_pairs+=(op==kOpAlpha || op==kOpMask);
+  if constexpr (requires { fb.paint(rank); }) return fb.paint(rank);
+  else return fb.paints[rank];
+}
+
+// No float plane, zero-fill pass, worker job or result buffer. All
+// seven poses share the same immutable program and header. The paint
+// view, in contrast, is borrowed only within this single page-step.
+struct DirectLanes {
+  U page=UINT32_MAX, first=0, count=0, dbase=0, complex4=0, label=0;
+  int sb[4];
+
+  void begin(const retained::View& v,ThreadPool&,U id,U,Counts& r) {
+    if (id==page) return;
+    ++r.tile_reads;
+    page=id;
+    const auto* tw=v.tiles.data()+kTileWords*(id/8);
+    first=tw[0]; count=tw[1]; dbase=tw[2]; complex4=tw[3];
+    for (U i=0;i<4;++i) sb[i]=int((v.sample_bits>>(8*i))&255);
+  }
+
+  Raw packed(const retained::View& fb,U lane,Counts& r) {
+    ++r.scalar_calls;
+    r.commands+=count;
+    const int lx=int((page%8)*8+lane%8), ly=int(lane/8);
+    Pixel s;
+#include "pq-group-pixel.inc"
+    r.simple_calls+=simple;
+    label=s.entity;
+    r.overflows+=s.overflows;
+    Raw raw;
+    for (U c=0;c<4;++c) {
+      raw[c]=std::bit_cast<uint16_t>(_Float16(acc[c]));
+      raw[c+4]=std::bit_cast<uint16_t>(_Float16(1.f-s.t[c]));
+    }
+    return raw;
+  }
+  U entity() const { return label; } // diagnostic only; picks still come from opening
+};
+
+// Stock reset() explicitly zeros these three arrays even for simple
+// pixels. Local work, not bytes crossing the raster/pack boundary.
+constexpr size_t zero_arrays=sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc);
+} // namespace scalar
+using scalar::DirectLanes;
+
 // Precondition: one successful Gather::build, consumed once, in order.
 // On bypass the caller revokes history; on error discard the submission.
 // The observer only verifies or consumes ordered output, never provides data.
-template<class Observer>
+template<class Raster=DirectLanes,class Observer>
 Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observer& observer) {
   Counts r;
   r.partial=std::exchange(history.valid,false) && !g.seed();
@@ -95,6 +167,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   require(opening.address.size()==headers && masks.size()==opening.raw.size(),"support");
   require(!r.partial || g.changed().size()==headers,"missing opening edits");
   Scratch scratch;
+  Raster raster;
   no_view_fold::Traffic traffic;
   size_t j=0;
   for (U t=0;t<headers;++t) {
@@ -120,25 +193,31 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
       U previous=0, later=0;
       for (U k=1;k<8;++k) {
         const U lanes=steps[k-1];
-        if (lanes) {
-          scratch.resolve(g.view(k),pool,id,lanes);
-          ++r.calls;
-          r.nominations+=std::popcount(lanes);
-          r.resolver_bytes=std::max(r.resolver_bytes,scratch.capacity());
-        }
         U changed=0;
-        // A hole following a deviation closes it at THIS step. All
-        // other inherited lanes can wait until the next real split.
-        for (U m=lanes|previous;m;m&=m-1) {
-          const U i=std::countr_zero(m), bit=1u<<i;
-          const auto& base=scratch.base[i];
-          const Raw next=(lanes&bit) ? scratch.packed(i) : base;
-          if (next!=base) changed|=bit;
+        auto append=[&](U i,const Raw& next) {
+          if (next!=scratch.base[i]) changed|=1u<<i;
           auto& run=scratch.runs[i];
-          if (run.raw==next) continue;
+          if (run.raw==next) return;
           run.close(k);
           run.raw=next;
+          ++r.run_writes;
           run.splits|=1u<<k;
+        };
+        if (lanes) {
+          const auto v=g.view(k);
+          raster.begin(v,pool,id,lanes,r);
+          ++r.calls;
+          r.nominations+=std::popcount(lanes);
+          for (U m=lanes;m;m&=m-1) {
+            const U i=std::countr_zero(m);
+            append(i,raster.packed(v,i,r));
+          }
+        }
+        // A hole following a deviation closes it at THIS step. All
+        // other inherited lanes can wait until the next real split.
+        for (U m=previous&~lanes;m;m&=m-1) {
+          const U i=std::countr_zero(m);
+          append(i,scratch.base[i]);
         }
         r.changes+=std::popcount(changed);
         later|=changed;
@@ -166,8 +245,8 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   require(j==opening.raw.size() && traffic.pictures==32*r.sent,"output coverage");
   // Working data, not process RSS: include the mirror's per-worker
   // overflow counters. Exclude allocator, thread/stack and oracle.
-  r.scratch_bytes=sizeof(Scratch)+r.resolver_bytes+
-                  (r.calls ? sizeof(uint64_t)*size_t(pool.size()) : 0);
+  r.scratch_bytes=sizeof(Scratch)+sizeof(Raster)+r.resolver_bytes+
+                  (r.overlay_calls ? sizeof(uint64_t)*size_t(pool.size()) : 0);
   history.valid=true;
   return r;
 }
@@ -181,8 +260,15 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
      <<" changed_union="<<r.changed_union<<" opening_read_B="<<r.loads*sizeof(Raw)
      <<" pages="<<r.sent<<" wire_B="<<headers+128*r.sent
      <<" palette_B="<<c.palette_bytes<<" masks_B="<<c.mask_bytes<<" staged_B="<<c.staged_bytes
-     <<" clear_B="<<32*r.calls*pixel_bytes<<" raster_write_B="<<r.nominations*pixel_bytes
-     <<" pack_read_B="<<r.nominations*8*sizeof(float)
+     <<" overlay_calls="<<r.overlay_calls<<" clear_B="<<r.clear_bytes
+     <<" raster_write_B="<<r.store_bytes<<" pack_read_B="<<r.read_bytes
+     <<" scalar_calls="<<r.scalar_calls<<" simple_calls="<<r.simple_calls
+     <<" header_B="<<16*r.tile_reads
+     <<" commands_B="<<8*r.commands<<" coverage_B="<<8*r.coverage_pairs
+     <<" paint_refs="<<r.paints<<" paint_color_flags_B="<<r.paint_color_flags
+     <<" local_zero_arrays_B="<<scalar::zero_arrays*r.scalar_calls
+     <<" local_raw_B="<<sizeof(Raw)*r.scalar_calls<<" overflows="<<r.overflows
+     <<" raw_transition_write_B="<<sizeof(Raw)*r.run_writes
      <<" program_B="<<c.program_bytes<<" anchor_B="<<c.anchor_bytes<<" history_B="<<sizeof(History)
      <<" retained_B="<<c.retained_bytes+sizeof(History)
      <<" resolver_B="<<r.resolver_bytes<<" scratch_B="<<r.scratch_bytes
