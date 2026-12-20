@@ -54,6 +54,28 @@ a corner tie that must decline. Taking the fractional part of a
 floating-point integral instead of finding the wrap can flip a
 near-empty pixel to full or vice versa.
 
+## Reuse the same split for linear shading
+
+The [axis witness](axis-moments.md) needs the spatial centroid
+of a **visible normal region**, not just its mass. For any monomial
+xⁱyʲ replace x dy above with xⁱ⁺¹yʲ dy/(i+1) by Green's theorem.
+Use right-wall endpoint values yʲ⁺¹/((i+1)(j+1)) and add
+1/((i+1)(j+1)) on wrap. The minimum and start flag are unchanged.
+For directed a→b, h=b.y−a.y, the two first-moment piece terms are
+
+    Mx = h (a.x² + a.x b.x + b.x²)/6
+    My = h (2a.x a.y + a.x b.y + b.x a.y + 2b.x b.y)/6.
+
+The x>.02 control then has unnormalized moments .4998 and .49.
+At each pose accumulate just **three** sums per region, not an
+extra edge split: mass, Mx, My. Multiply the mass by pose time
+for the temporal moment and combine all four with the same
+shutter weights before division. A common internal boundary has
+opposite directed contributions to the two regions, but each
+needs its own wall closure. These are analytic extensions; the
+standalone comparator below checks mass only. Neither the extra
+sums nor the sparse boundary finder supplies an unseen material.
+
 ## Finding this mesh's edges without a full scan
 
 Use the unchanged 96×48 generator, same weld and winding as
