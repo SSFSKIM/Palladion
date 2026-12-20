@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <bitset>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -158,8 +157,11 @@ struct Pair {
   std::array<Image,8> oracle;
   std::array<Grid,8> grid;
   Counts counts;
-  std::bitset<450> histories;
-  std::vector<U> full_rgba, grid_rgba;
+  std::vector<U> full_rgba; // oracle only
+  // One address byte per 64x4 tile, then 8x4 RGBA8 pages in set-bit
+  // order. Background, dimensions and timeline are fixed by this trial.
+  std::vector<std::uint8_t> mask;
+  std::vector<U> pages;
   RGB bg{0x1p-10f, .125f, .25f};
 
   void build(const FrameContext& plan, const OverlayLists& lists, U unprepared = missing,
@@ -170,23 +172,15 @@ struct Pair {
       StripBuffer ref, candidate;
       if (file) builder.build(perf::pdl::frame(*file, first+k, 1.f), {}, ref);
       else builder.build(lists.steps.at(k), {}, ref);
-      // All source headers, not merely the varying set. Count 64x72
-      // delivery regions, including any held ink over the background.
-      if (file) {
-        ASSERT_EQ(ref.tiles_x, 30);
-        ASSERT_EQ(ref.tiles_y, 270);
-        for (U t = 0; t < 8100; ++t)
-          if (ref.tiles[4*t+1]) histories.set(t/30/18*30 + t%30);
-      }
       oracle[k] = raster(ref, pool, !k);
       // A hit supplies the actual product, not an empty or newly built
       // section. Don't call the strip builder on that side in this case.
-      if (k == unprepared) grid[k] = {plan.width(), 0, {}, oracle[k]};
+      if (k == unprepared) grid[k] = {plan.width(), (plan.width()+63)/64, {}, oracle[k]};
       else {
         builder.build(lists.steps.at(k), {}, candidate);
         grid[k] = produce(std::move(candidate), pool, plan, k);
+        counts.sites += grid[k].image.raw.size();
       }
-      counts.sites += grid[k].image.raw.size();
       counts.directory += grid[k].address.size()*sizeof(U);
       counts.full += oracle[k].raw.size();
     }
@@ -215,27 +209,70 @@ struct Pair {
   }
 
   void compare(const FrameContext& plan) {
-    full_rgba.resize(plan.width()*plan.height());
-    grid_rgba.resize(full_rgba.size());
+    const U width = plan.width(), height = plan.height();
+    const U cols = (width+63)/64, rows = (height+3)/4;
     const Output empty = finish({}, 0, bg);
-    ASSERT_NE(empty.rgba, 0xff000000u);
-    for (U y = 0; y < plan.height(); ++y) {
-      for (U x = 0; x < plan.width(); ++x) {
-        const U p = y*plan.width()+x;
-        U pick;
-        const auto before = counts.loads;
-        const auto got = gather(plan, x, y, pick);
-        const bool skip = counts.loads == before;
-        counts.blank += skip;
-        const auto result = skip ? empty : finish(got, pick, bg);
-        grid_rgba[p] = result.rgba;
-        const auto all = fresh(p);
-        if (got != all) FAIL() << "packed record at " << x << "," << y;
-        const auto expected = finish(all, oracle[0].ids[p], bg);
-        full_rgba[p] = expected.rgba;
-        if (expected != result) FAIL() << "linear/RGBA/pick at " << x << "," << y;
+    ASSERT_EQ(empty.rgba, 0xff896303u);
+    full_rgba.resize(width*height);
+    mask.resize(rows*cols);
+    // No classification from the reference, no "unchanged means blank".
+    // A dense-only hit has no support information. Demand it everywhere
+    // the fold reads that step, not on held sites after opening.
+    size_t pixels = 0;
+    for (U t = 0; t < mask.size(); ++t) {
+      for (U k = 0; k < 8; ++k) {
+        if (!grid[k].address.empty()) {
+          mask[t] |= std::uint8_t(grid[k].address[t] & 255);
+          continue;
+        }
+        for (U bit = 0; bit < 8; ++bit) {
+          const U bx = (t%cols)*8 + bit;
+          if (bx*8 < width && (!k || !plan.local() || plan.tiles()[t/cols/2*((width+7)/8)+bx]))
+            mask[t] |= std::uint8_t(1u << bit);
+        }
+      }
+      pixels += std::popcount(mask[t])*32;
+    }
+    pages.reserve(pixels);
+    for (U t = 0; t < mask.size(); ++t) {
+      for (U bit = 0; bit < 8; ++bit) {
+        const bool present = (mask[t] & (1u << bit)) != 0;
+        const U x0 = t%cols*64 + bit*8, y0 = t/cols*4;
+        if (x0 >= width) {
+          ASSERT_FALSE(present);
+          continue;
+        }
+        // Candidate visits only marked pages. The independent oracle
+        // below still checks every missing site, including opening IDs.
+        std::array<Output,32> out;
+        std::array<Exposure,32> values;
+        if (present) {
+          for (U i = 0; i < 32; ++i) {
+            const U x = x0 + i%8, y = y0 + i/8;
+            if (x >= width || y >= height) {
+              pages.push_back(empty.rgba);
+              continue;
+            }
+            U pick;
+            values[i] = gather(plan, x, y, pick);
+            out[i] = finish(values[i], pick, bg);
+            pages.push_back(out[i].rgba);
+          }
+        }
+        for (U i = 0; i < 32; ++i) {
+          const U x = x0 + i%8, y = y0 + i/8;
+          if (x >= width || y >= height) continue;
+          const U p = y*width+x;
+          const auto all = fresh(p);
+          const auto expected = finish(all, oracle[0].ids[p], bg);
+          full_rgba[p] = expected.rgba;
+          counts.blank += !present;
+          if (all != (present ? values[i] : Exposure{})) FAIL() << "packed record at " << x << "," << y;
+          if (expected != (present ? out[i] : empty)) FAIL() << "linear/RGBA/pick at " << x << "," << y;
+        }
       }
     }
+    ASSERT_EQ(pages.size(), pixels);
   }
 };
 
@@ -321,6 +358,10 @@ TEST(CompactGrid, ZeroHeldTransientPointAlphaAndMissingProof) {
   Pair hit;
   ASSERT_NO_FATAL_FAILURE(setup(hit, plan, 3));
   EXPECT_TRUE(hit.grid[3].address.empty());
+  EXPECT_EQ(hit.counts.sites + pair.grid[3].image.raw.size(), pair.counts.sites);
+  EXPECT_TRUE(hit.mask.back() & 1u); // the hot corner exists only on the hit
+  EXPECT_TRUE(pair.mask[1] & (1u << 1)); // held ink must be transmitted
+  EXPECT_TRUE(pair.mask[2] & (1u << 2)); // tiny pick survives rounded colour
   EXPECT_EQ(hit.gather(plan, 192, 24, pick), flash);
   hit.grid[3].address.assign(pair.grid[3].address.size(), 0);  // wrongly infer blank from no preparation
   EXPECT_NE(hit.gather(plan, 192, 24, pick), flash);
@@ -343,15 +384,16 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
   if (!input) GTEST_SKIP() << "set PLD_CUBIC_PDL for archived playback";
   auto file = perf::pdl::read(input);
   Counts total;
+  size_t sent = 0;
   std::ofstream fresh_out, grid_out;
   const bool deliver = std::getenv("PLD_GRID_EXPORT") != nullptr;
   if (deliver) {
     static_assert(std::endian::native == std::endian::little);
     const auto root = std::filesystem::temp_directory_path();
     ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
-    for (auto name : {"fresh.rgba", "grid.rgba"}) ASSERT_FALSE(std::filesystem::exists(root / name));
+    for (auto name : {"fresh.rgba", "grid.pages"}) ASSERT_FALSE(std::filesystem::exists(root / name));
     fresh_out.open(root / "fresh.rgba", std::ios::binary | std::ios::noreplace);
-    grid_out.open(root / "grid.rgba", std::ios::binary | std::ios::noreplace);
+    grid_out.open(root / "grid.pages", std::ios::binary | std::ios::noreplace);
     ASSERT_TRUE(fresh_out && grid_out);
   }
   for (U first = 0; first < 120; first += 8) {
@@ -365,14 +407,16 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
     ASSERT_LT(c.sites, c.full);
     EXPECT_LT(c.loads, c.sites);
     EXPECT_GT(c.blank, 0u);
+    ASSERT_EQ(pair.mask.size(), 8100u);
+    ASSERT_EQ(pair.pages.size() + c.blank, 1920u*1080);
+    sent += pair.mask.size() + pair.pages.size()*sizeof(U);
     if (deliver) {
       const auto bytes = std::streamsize(1920*1080*4);
       ASSERT_EQ(pair.full_rgba.size(), 1920u*1080);
-      ASSERT_EQ(pair.grid_rgba.size(), pair.full_rgba.size());
       fresh_out.write(reinterpret_cast<const char*>(pair.full_rgba.data()), bytes);
-      grid_out.write(reinterpret_cast<const char*>(pair.grid_rgba.data()), bytes);
+      grid_out.write(reinterpret_cast<const char*>(pair.mask.data()), std::streamsize(pair.mask.size()));
+      grid_out.write(reinterpret_cast<const char*>(pair.pages.data()), std::streamsize(pair.pages.size()*sizeof(U)));
       ASSERT_TRUE(fresh_out && grid_out);
-      std::cout << "history=" << first/8 << " hot=" << pair.histories << '\n';
     }
     total.sites += c.sites;
     total.loads += c.loads;
@@ -385,6 +429,8 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
     grid_out.close();
     ASSERT_TRUE(fresh_out && grid_out);
   }
+  EXPECT_EQ(sent, 3898908u);
+  std::cout << "handoff=" << sent << " bytes, including 121500 directory bytes\n";
   std::cout << "archive: full=" << total.full << " resolved=" << total.sites << " loads=" << total.loads
             << " directory=" << total.directory << " blank=" << total.blank << '\n';
 }
