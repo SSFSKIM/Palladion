@@ -11672,16 +11672,12 @@ TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
 // #504's held-chunk cases (FramePool.AnAdmissionsHeldChunksAreTrimmedOnceItEnds and
 // FramePool.TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks at main) in the whole-request commit, where an admission
 // holds no idle chunk for a retry (its first case is FramePool.TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes,
-// above): what an admission undone between its makes leaves is freed without being asked. A 96 MiB frame root, the
-// reclaim thread on, no idle delay and no reclaim called; a frame asks 32 MiB scratch and 64 MiB textures, and the
-// root's limit is lowered to 32 MiB while its scratch chunk is made, so its textures make never starts and the call is
-// undone. Its made chunk goes to its free (speculative, a rollback's), and the reclaim thread, woken by the retire,
-// frees it: nothing is left idle or held.
-TEST(FramePool, TheReclaimThreadFreesWhatAnAdmissionUndoneBetweenItsMakesLeaves) {
-    DeviceOptions o;
-    o.budgets.frame = 96 * MiB;
-    o.reclaimIdleMs = 0;
-    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+// above): what an admission undone between its makes leaves is freed without being asked. The two cases below: a
+// 96 MiB frame root, the reclaim thread on, no idle delay and no reclaim called; a frame asks 32 MiB scratch and 64 MiB
+// textures, and the root's limit is lowered to 32 MiB while its scratch chunk is made, so its textures make never
+// starts and the call is undone. Its made chunk goes to its free (speculative, a rollback's), and the reclaim thread,
+// woken by the retire, frees it: nothing is left idle or held. Whether the admission made its chunk outside the lock.
+bool undoAnAdmissionBetweenItsMakes(Fixture& f) {
     auto& core = detail::coreOf(f.d());
     core.armPark(detail::Core::ParkPoint::Made);
     Admission got;
@@ -11694,21 +11690,71 @@ TEST(FramePool, TheReclaimThreadFreesWhatAnAdmissionUndoneBetweenItsMakesLeaves)
     if (parked) f.d().frameBudget().setLimit(32 * MiB);  // below the pool before the textures make starts
     core.releasePark(detail::Core::ParkPoint::Made);
     admitter.join();
-    ASSERT_TRUE(parked) << "the admission made no chunk outside the lock";
-    ASSERT_FALSE(got.frame) << "the lowered limit was to undo the admission before its second make";
-    ASSERT_EQ(f.t->framePool().made, 1u) << "the textures chunk was made after the cut";
-    // Both counts are waited for, bounded generously (no idle delay): a reclaim step takes a chunk off idle under its
-    // first lock and counts it freed only under its second (DeviceImpl::reclaimStep), so neither count alone says the
-    // step is done.
-    const auto freedAndNoneIdle = [&] {
-        const auto p = f.t->framePool();
-        return p.freed >= 1 && p.idleChunks == 0;
-    };
+    EXPECT_FALSE(got.frame) << "the lowered limit was to undo the admission before its second make";
+    return parked;
+}
+
+// The reclaim step that frees the undone admission's chunk, seen whole. A step takes a chunk off idle or the retire
+// list under its first lock, frees it outside the lock, and counts it freed only under its second
+// (DeviceImpl::reclaimStep), so the idle count, which reads 0 here throughout, says nothing of the step being done:
+// both counts are waited for.
+bool freedWithNoneIdle(const TraceDevice::FramePool& p) { return p.idleChunks == 0 && p.freed >= 1; }
+
+// `pred` polled until it holds, bounded generously (the step follows the retire at once: no idle delay); whether it
+// held.
+template <class Pred>
+bool pollFor(Pred pred) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!freedAndNoneIdle() && std::chrono::steady_clock::now() < until)
+    while (!pred() && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    EXPECT_EQ(f.t->framePool().freed, 1u) << "the reclaim thread did not free what the undone admission made";
+    return pred();
+}
+
+// What the undone admission made is freed without being asked, waited for on both counts (as #536's
+// TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks at main now is).
+TEST(FramePool, TheReclaimThreadFreesWhatAnAdmissionUndoneBetweenItsMakesLeaves) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    ASSERT_TRUE(undoAnAdmissionBetweenItsMakes(f)) << "the admission made no chunk outside the lock";
+    ASSERT_EQ(f.t->framePool().made, 1u) << "the textures chunk was made after the cut";
+    EXPECT_TRUE(pollFor([&] { return freedWithNoneIdle(f.t->framePool()); }))
+        << "the reclaim thread did not free what the undone admission made";
+    EXPECT_EQ(f.t->framePool().freed, 1u);
     EXPECT_EQ(f.t->framePool().idleChunks, 0u);
+}
+
+// #536's FramePool.TheReclaimThreadsTrimShowsNoIdleChunkBeforeItCountsItsFrees at main, in the undone admission: the
+// gap the wait above covers, held open. The step that frees the chunk is parked after its free (ParkPoint::Freed),
+// before its second lock: the device has the chunk's memory back, the idle count reads 0 and `freed` still 0, so a
+// wait on the idle count alone would be done there; the wait on both is still waiting, and holds once the park ends.
+// The fixture's first idle step is let finish before the park is armed, so the one step that parks is the free.
+TEST(FramePool, TheReclaimThreadShowsNoIdleChunkBeforeItCountsAnUndoneAdmissionsFree) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    auto& core = detail::coreOf(f.d());
+    // The step at the device's first idle point, which finds nothing: after it the thread sleeps until there is work.
+    ASSERT_TRUE(pollFor([&] { return core.reclaimStats().runs >= 1; })) << "the reclaim thread ran no first idle step";
+    const uint64_t live = f.t->liveBytes();  // before the admission's make
+    core.armPark(detail::Core::ParkPoint::Freed);
+    const bool parked = undoAnAdmissionBetweenItsMakes(f);
+    const bool held = parked && core.waitParked(detail::Core::ParkPoint::Freed, 5000);
+    TraceDevice::FramePool inGap{};
+    uint64_t liveInGap = 0;
+    if (held) inGap = f.t->framePool(), liveInGap = f.t->liveBytes();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    ASSERT_TRUE(parked) << "the admission made no chunk outside the lock";
+    ASSERT_TRUE(held) << "the reclaim thread's step did not reach its free";
+    EXPECT_EQ(inGap.made, 1u);
+    EXPECT_EQ(liveInGap, live) << "the step held is not the one that frees the chunk: its memory is still live";
+    EXPECT_EQ(inGap.idleChunks, 0u);
+    EXPECT_EQ(inGap.freed, 0u) << "the step counted its free before its second lock";
+    EXPECT_FALSE(freedWithNoneIdle(inGap)) << "the wait on both counts was done in the gap";
+    EXPECT_TRUE(pollFor([&] { return freedWithNoneIdle(f.t->framePool()); })) << "the step did not count its free";
+    EXPECT_EQ(f.t->framePool().freed, 1u);
 }
 
 // ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------

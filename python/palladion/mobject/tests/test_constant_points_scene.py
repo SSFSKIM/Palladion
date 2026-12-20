@@ -327,16 +327,22 @@ def test_a_read_made_while_presence_runs_is_proved_where_the_wire_is_written() -
     _at_line(str(raised.value), "get_end", _intro_read)
 
 
-def test_a_copy_sharing_the_node_that_edits_it_is_refused() -> None:
-    import copy
+def _alias(line):
+    # copy.copy now creates an independent drawing. An author can still
+    # explicitly give a second handle the same raw node.
+    other = P.Line(P.LEFT, P.RIGHT)
+    other.node = line.node
+    return other
 
+
+def test_a_second_handle_sharing_the_node_that_edits_it_is_refused() -> None:
     a = P.Line(P.LEFT, P.RIGHT)
 
     def read():
         return a.live.get_end()
 
     d = P.Dot().move_to(read())
-    b = copy.copy(a)
+    b = _alias(a)
     b.put_start_and_end_on(P.LEFT, P.UP)
     scene = Scene(fps=10)
     scene.add(b, d)
@@ -589,12 +595,10 @@ def _group_swap():
     return scene, UNTRUSTED + r"\(_Swap at .* declares its own `replaces`\)", a
 
 
-def _shared_copy():
-    import copy
-
+def _shared_node():
     a = P.Line(P.LEFT, P.RIGHT)
     d = P.Dot().move_to(a.live.get_end())
-    b = copy.copy(a)
+    b = _alias(a)
     b.put_start_and_end_on(P.LEFT, P.UP)
     scene = Scene(fps=10)
     scene.add(b, d)
@@ -627,7 +631,7 @@ def _still():
     return s, DRAWS_OTHER, a
 
 
-@pytest.mark.parametrize("make", [_owner_morph, _group_swap, _shared_copy, _node_edit, _core_and_handles, _still],
+@pytest.mark.parametrize("make", [_owner_morph, _group_swap, _shared_node, _node_edit, _core_and_handles, _still],
                          ids=lambda f: f.__name__.strip("_"))
 def test_the_wires_proof_alone_refuses_what_the_compile_would(make, monkeypatch) -> None:
     raised = _wire_only(monkeypatch)

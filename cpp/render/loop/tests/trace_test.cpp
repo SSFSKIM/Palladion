@@ -12,13 +12,22 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <thread>
 
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/tally_view.h"
 #include "support.h"
 
 namespace palladion::render::loop {
+
+// The engine's test seam (Engine's friend): a hook between a commit's check and the posting of its answer.
+struct EngineTestPeer {
+  static void onCommitChecked(Engine& e, std::function<void(std::uint32_t, AttemptId, CommitResult)> f) {
+    e.onCommitChecked_ = std::move(f);
+  }
+};
 namespace {
 
 using namespace std::chrono_literals;
@@ -135,6 +144,7 @@ struct Decision {
   bool raise = false;  // a validation message on no recording thread: counted against every outstanding submission
   std::string what;
   bool overflow = false;  // its judged readbacks report a pool that overflowed
+  std::uint32_t scale = 1;  // an overflow's words scaled by this (a later retry that needs more again)
 };
 
 class Gpu {
@@ -184,7 +194,7 @@ class Gpu {
           std::span<std::byte> b = td_.bytes(*s.recording, slot);
           std::memset(b.data(), 0, b.size());
           if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
-            const gpu::BumpCounterWords w{1024, 256, 64, 0};  // used past its capacity, 64 more refused
+            const gpu::BumpCounterWords w{1024 * d.scale, 256, 64 * d.scale, 0};  // used past its capacity, more refused
             std::memcpy(b.data(), &w, sizeof w);
           }
         }
@@ -223,12 +233,14 @@ struct Rig {
 
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
   // step when unset).
+  // `device`: the device's options (its budgets and reclaim thread) when they are not the default.
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
-               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false) {
-    if (derived || transferQueue) {
-      gpu::DeviceOptions o;
-      o.budgets.derived = derived;
-      o.transferQueue = transferQueue;
+               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false,
+               std::optional<gpu::DeviceOptions> device = {}) {
+    if (derived || transferQueue || device) {
+      gpu::DeviceOptions o = device.value_or(gpu::DeviceOptions{});
+      o.budgets.derived = derived ? derived : o.budgets.derived;
+      o.transferQueue = transferQueue || o.transferQueue;
       gpu::DeviceFacts f = gpu::trace::factsFor(w.cls);
       f.transferQueue = transferQueue;
       w.td = gpu::trace::TraceDevice::create(w.cls, f, o);  // before anything is made on the default one
@@ -245,6 +257,15 @@ struct Rig {
     o.poolThreads = threads;
     o.shuffleSeed = shuffle;
     o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
+    engine = std::make_unique<Engine>(w.td->device(), std::move(o));
+  }
+  // The engine made again with options tuned by `f` (before any job is added).
+  void reopen(const std::function<void(EngineOptions&)>& f) {
+    engine.reset();
+    EngineOptions o;
+    o.poolThreads = 4;
+    o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
+    f(o);
     engine = std::make_unique<Engine>(w.td->device(), std::move(o));
   }
   ~Rig() {
@@ -323,7 +344,7 @@ void checkCommitted(Rig& r, std::uint32_t expected) {
 // One line per run: what the schedule made happen (the report's evidence that each schedule was reached).
 void summary(Rig& r, const char* name) {
   r.engine->read([&](const Core& c) {
-    const Core::Counters& k = c.counters();
+    const Core::Counters& k = counters(c);
     std::uint32_t most = 0;
     for (const ReaderCount& rc : c.readers()) most = std::max(most, rc.consumers);
     std::printf("[trace] %-34s attempts %llu retries %llu cold %llu commits %llu drains %llu failClosed %llu "
@@ -396,7 +417,7 @@ TEST(TraceLoop, ForcedRetry) {
   EXPECT_TRUE(forced.load());
   checkCommitted(r, 4);
   checkLetGo(r);
-  r.engine->read([&](const Core& c) { EXPECT_GE(c.counters().retries + c.counters().cold, 1u); });
+  r.engine->read([&](const Core& c) { EXPECT_GE(counters(c).retries + counters(c).cold, 1u); });
 }
 
 // The two-holds control: position 0's commit I/O is held while position 1 completes and holds its own output; position
@@ -514,9 +535,90 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
   checkCommitted(r, n);
   // Interim: a timeout is terminal, never retried: no attempt of k starts after the one that timed out.
   r.engine->read([&](const Core& c) {
-    EXPECT_EQ(c.counters().retries, 0u);
+    EXPECT_EQ(counters(c).retries, 0u);
     for (const auto& [id, ar] : c.attemptRecords())
       if (ar.job == kJob && ar.pos == k) EXPECT_LE(id, timedOut.load()) << "position " << k << " was produced again";
+  });
+}
+
+// A stop that lands while a commit is in flight: position 0's check passes and its answer is held while position 1,
+// described only once that check has run, times out and stops the job. The hold is between the check and the answer,
+// not on the sink's I/O as TwoHoldsControl holds it: doCommit posts the Done answer before the sink's I/O runs, so a
+// held I/O finds position 0 already committed in the core. The core takes the stop before the answer. The commit
+// cannot be recalled, so the stop leaves its attempt alone: position 0 is delivered by an attempt with no cause, and the
+// job ends by the incident.
+TEST(TraceLoop, TimeoutWhileCommitInFlight) {
+  const char* const kName = "TimeoutWhileCommitInFlight";
+  constexpr std::uint32_t k = 1;
+  // Shared with the hook and the source (which outlive the test's frame on a failure's exit); opened on every exit.
+  struct Hold {
+    std::mutex m;
+    std::condition_variable cv;
+    bool checked = false, open = false;
+    void release() {
+      {
+        std::lock_guard l(m);
+        open = true;
+      }
+      cv.notify_all();
+    }
+  };
+  auto h = std::make_shared<Hold>();
+  // Position k is described only once position 0's check has run.
+  class Gated final : public JobSource {
+   public:
+    Gated(std::shared_ptr<JobSource> inner, std::shared_ptr<Hold> h) : inner_(std::move(inner)), h_(std::move(h)) {}
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      if (pos == k) {
+        std::unique_lock l(h_->m);
+        h_->cv.wait_for(l, 20s, [&] { return h_->checked || h_->open; });
+      }
+      return inner_->describe(stream, pos);
+    }
+
+   private:
+    std::shared_ptr<JobSource> inner_;
+    std::shared_ptr<Hold> h_;
+  };
+  std::atomic<bool> stopSeen{false}, held{false};  // before the rig: its engine's hook reads them until it goes
+  Rig r;
+  struct Opener {
+    std::shared_ptr<Hold> h;
+    ~Opener() { h->release(); }
+  } opener{h};
+  // Set before the job is added (no commit runs before it).
+  EngineTestPeer::onCommitChecked(*r.engine, [&r, h, &stopSeen, &held](std::uint32_t pos, AttemptId, CommitResult res) {
+    if (pos != 0 || res != CommitResult::Done || held.exchange(true)) return;
+    {
+      std::lock_guard l(h->m);
+      h->checked = true;
+    }
+    h->cv.notify_all();
+    // The answer waits until the core has taken position k's timeout and stopped the job.
+    for (int i = 0; i < 4000 && !stopSeen; ++i) {
+      r.engine->read([&](const Core& c) { stopSeen = c.failure(kJob) != Failure::None; });
+      if (!stopSeen) std::this_thread::sleep_for(5ms);
+    }
+  });
+  r.source = std::make_shared<Gated>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), h);
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    if (carries(segs, k)) {
+      d.fail = true;
+      d.what = "the command queue timed out (the test's)";
+    }
+    return d;
+  };
+  r.start(3, 2);
+  EXPECT_EQ(r.end(), Failure::Incident) << r.failureText();
+  summary(r, kName);
+  EXPECT_TRUE(held.load()) << "position 0's check never passed";
+  EXPECT_TRUE(stopSeen.load()) << "the core never stopped the job while position 0's answer was held";
+  checkCommitted(r, 1);  // position 0 delivered, by an attempt with no cause
+  r.engine->read([&](const Core& c) {
+    auto it = c.positionRecords().find(Core::positionKey(kJob, 0, k));
+    ASSERT_NE(it, c.positionRecords().end());
+    EXPECT_EQ(it->second.end, End::Abandoned) << "position " << k;
   });
 }
 
@@ -614,6 +716,587 @@ TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
   EXPECT_NE(r.failureText().find("transfer queue"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
   EXPECT_TRUE(r.w.td->submitted().empty());
+}
+
+}  // namespace
+}  // namespace palladion::render::loop
+
+namespace palladion::render::loop {
+namespace {
+
+// ---- M2: several jobs on one device -------------------------------------------------------------------------------
+
+// One job of today's frame at a square extent, on the rig's registry and device.
+EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t positions, std::uint32_t window,
+                std::shared_ptr<TestSink> sink) {
+  r.w.width = r.w.height = side;
+  auto preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset());
+  graph::test::Planned p = graph::test::plan_of(*r.g, *preset, r.w.r);
+  EXPECT_TRUE(p.plan) << p.error;
+  EngineJob j;
+  j.spec.id = id;
+  j.spec.cls = cls;
+  j.spec.window = window;
+  j.spec.streams.push_back(StreamSpec{positions, 0});
+  j.source = std::make_shared<TodaySource>(r.g, std::make_shared<const graph::Canonical>(std::move(p.canonical)), p.plan);
+  j.registry = r.w.snapshot();
+  j.preset = preset;
+  j.pipelines = r.w.pipelines();
+  j.sinks.push_back(std::move(sink));
+  return j;
+}
+
+// What one frame of today's graph at `side` charges the frame pool (its chunks, exact below 1 MiB): one position on a
+// device of its own, read from the pool once the job is done.
+std::uint64_t frameBytesAt(std::uint32_t side) {
+  Rig probe;
+  probe.gpu->start();
+  probe.engine->add(jobAt(probe, kJob, Class::Master, side, 1, 1, std::make_shared<TestSink>(0, Consumer::Eager)));
+  EXPECT_TRUE(probe.engine->wait(kJob, 30s));
+  EXPECT_TRUE(probe.engine->settle(10s));
+  const gpu::trace::TraceDevice::FramePool fp = probe.w.td->framePool();
+  return fp.idleBytes ? fp.idleBytes : fp.bytes;
+}
+
+// pool-wait-idle-other-size on the trace device (the plan's entry item "a Wait at the frame pool's bound is reclaimed
+// and readmitted, never asserted on"): a device opened with no reclaim thread and a frame budget that holds the largest
+// frame and a little more; three jobs whose frames are of sizes spread over three doublings (today's frame at 32, 64
+// and 128 pixels square), at once. At the bound with only idle chunks of other sizes the layer answers "wait"; the core
+// asks for the reclaim step when no frame is in flight and admits again, so every job keeps admitting to its end.
+TEST(TraceLoop, PoolWaitIdleOtherSizeKeepsAdmitting) {
+  const char* const kName = "PoolWaitIdleOtherSize";
+  const std::uint32_t sides[3] = {32, 64, 128};
+  std::uint64_t bytes[3];
+  for (int i = 0; i < 3; ++i) bytes[i] = frameBytesAt(sides[i]);
+  std::printf("[trace] %-34s frame bytes %llu %llu %llu\n", kName, (unsigned long long)bytes[0],
+              (unsigned long long)bytes[1], (unsigned long long)bytes[2]);
+  ASSERT_LT(bytes[0], bytes[1]);
+  ASSERT_LT(bytes[1], bytes[2]);
+  gpu::DeviceOptions o;
+  o.reclaimThread = false;
+  o.budgets.frame = bytes[2] + bytes[0];  // the largest frame and the smallest beside it: idle chunks fill the rest
+  Rig r(0, 0, 3, 0, {}, false, o);
+  std::vector<std::shared_ptr<TestSink>> sinks;
+  r.gpu->start();
+  for (int i = 0; i < 3; ++i) {
+    sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+    r.engine->add(jobAt(r, JobId(10 + i), Class::Master, sides[i], 12, 2, sinks.back()));
+  }
+  for (int i = 0; i < 3; ++i) {
+    if (!r.engine->wait(JobId(10 + i), 60s)) {
+      r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
+      const gpu::trace::TraceDevice::FramePool fp = r.w.td->framePool();
+      std::printf("pool bytes %llu idle %llu limit %llu\n", (unsigned long long)fp.bytes,
+                  (unsigned long long)fp.idleBytes, (unsigned long long)fp.limit);
+      FAIL() << "job at " << sides[i] << " never ended";
+    }
+    EXPECT_EQ(r.engine->failure(JobId(10 + i)), Failure::None) << r.engine->failureText(JobId(10 + i));
+    const std::vector<std::uint32_t> got = sinks[i]->committed();
+    ASSERT_EQ(got.size(), 12u);
+    for (std::uint32_t k = 0; k < got.size(); ++k) EXPECT_EQ(got[k], k);
+  }
+  std::uint64_t reclaims = 0;
+  r.engine->read([&](const Core& c) { reclaims = counters(c).reclaims; });
+  const gpu::trace::TraceDevice::FramePool fp = r.w.td->framePool();
+  std::printf("[trace] %-34s reclaims %llu pool made %llu freed %llu reused %llu limit %llu\n", kName,
+              (unsigned long long)reclaims, (unsigned long long)fp.made, (unsigned long long)fp.freed,
+              (unsigned long long)fp.reused, (unsigned long long)fp.limit);
+  EXPECT_GT(reclaims, 0u) << "the bound was never met with only idle chunks of other sizes";
+  EXPECT_GT(fp.freed, 0u);
+  EXPECT_EQ(r.w.td->device().errorCount(), 0u);
+}
+
+// Two classes on the trace device (S5, B17): a master of 64 positions runs on a GPU that takes its time; an edit job of
+// 3 positions arrives once the master has committed two. Every position of both commits in order, the edit's last
+// before the master's last (when the edit arrived with more of the master left than its window holds in flight); no
+// master unit was granted while an edit attempt was not yet submitted, and no master admission was asked while an edit
+// item was admissible (both counted by the core).
+TEST(TraceLoop, EditUnderMaster) {
+  const char* const kName = "EditUnderMaster";
+  constexpr std::uint32_t kMaster = 64, kWindow = 4;
+  Rig r(/*jitterUs=*/1000, /*shuffle=*/5, /*threads=*/4);
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 20, Class::Master, 64, kMaster, kWindow, master));
+  for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
+  const std::size_t before = master->committed().size();
+  r.engine->add(jobAt(r, 21, Class::Edit, 64, 3, 3, edit));
+  for (JobId j : {JobId(20), JobId(21)}) {
+    ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  EXPECT_LT(before, kMaster) << "the master ended before the edit arrived";
+  EXPECT_EQ(master->committed().size(), kMaster);
+  EXPECT_EQ(edit->committed().size(), 3u);
+  r.engine->read([&](const Core& c) {
+    const std::uint64_t editLast = c.positionRecords().at(Core::positionKey(21, 0, 2)).commitNs;
+    const std::uint64_t masterLast = c.positionRecords().at(Core::positionKey(20, 0, kMaster - 1)).commitNs;
+    // The master's window may be in flight when the edit arrives (submitted work drains): only beyond it must the edit
+    // come first. A host so loaded that the master ran to its window's end before the edit was added judges nothing.
+    if (before + kWindow + 1 < kMaster) EXPECT_LT(editLast, masterLast) << "the edit did not overtake the master";
+    else std::printf("[trace] %-34s the edit arrived after %zu of %u commits: overtaking not judged\n", kName, before, kMaster);
+    const Core::Counters& k = counters(c);
+    std::printf("[trace] %-34s edit added after %zu commits; master admits %llu submits %llu, edit admits %llu submits "
+                "%llu, edit takeovers %llu\n",
+                kName, before, (unsigned long long)k.masterAdmits, (unsigned long long)k.masterSubmits,
+                (unsigned long long)k.editAdmits, (unsigned long long)k.editSubmits,
+                (unsigned long long)k.editTakeovers);
+    EXPECT_EQ(k.masterAdmitsUnderEdit, 0u);
+    EXPECT_EQ(k.masterSubmitsUnderEdit, 0u);
+    EXPECT_GT(k.editSubmits, 0u);
+  });
+}
+
+// The loop's view of a frame's charge is the layer's: frameCharge (the mirror of the frame pool's chunk sizes, exact up
+// to 1 MiB and one of eight sizes per doubling above it, per part) is what the trace device's admission reserves.
+TEST(TraceLoop, FrameChargeIsWhatAdmissionReserves) {
+  Rig r;
+  gpu::Device& d = r.w.td->device();
+  const std::uint64_t MiB = std::uint64_t(1) << 20;
+  const std::vector<gpu::Reservation> cases = {
+      {1000, 0, 0, 0, {}},        {MiB, 0, 0, 0, {}},
+      {MiB + 1, 0, 0, 0, {}},     {1080 * 1024, 0, 0, 0, {}},
+      {0, 1080 * 1024, 4096, 3 * MiB + 5, {}}, {300, 2 * MiB + 1, 70'000, 5 * MiB - 3, {}},
+  };
+  for (const gpu::Reservation& res : cases) {
+    gpu::Admission a = d.admit(d.frameBudget(), res);
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(a.frame->reserved(), frameCharge(res))
+        << "parts " << res.scratch << " " << res.stream << " " << res.readback << " " << res.textures;
+    a.frame->release();
+  }
+}
+
+// Rounded charges under the edit gate: a master's frames and an edit's, each above 1 MiB, under a frame budget one byte
+// short of two frames' charge, so that what the reservations ask for may fit twice where what the layer charges fits
+// once. When the gate holds a master frame admitted and unsubmitted, the edit's wait needs it back, and the core sees
+// that only in the layer's charges (in the reservations' totals it judged the wait covered by free bytes, and waited).
+// The trace device does not force that interleaving (a run may revoke nothing): the model's edit-parks-behind-master
+// explores it, and FrameChargeIsWhatAdmissionReserves pins the charges the core is given; this run guards the path.
+TEST(TraceLoop, RoundedChargesUnderEdit) {
+  const char* const kName = "RoundedChargesUnderEdit";
+  const std::uint32_t side = 128;
+  const std::uint64_t charge = frameBytesAt(side);
+  std::printf("[trace] %-34s frame charge %llu at %u px\n", kName, (unsigned long long)charge, side);
+  ASSERT_GT(charge, std::uint64_t(1) << 20) << "the frame is not above 1 MiB: nothing is rounded";
+  gpu::DeviceOptions o;
+  o.budgets.frame = 2 * charge - 1;
+  Rig r(/*jitterUs=*/300, /*shuffle=*/7, /*threads=*/4, 0, {}, false, o);
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 30, Class::Master, side, 16, 2, master));
+  std::vector<std::shared_ptr<TestSink>> edits;
+  for (JobId e : {JobId(31), JobId(32), JobId(33)}) {
+    for (int i = 0; i < 2000 && master->committed().size() < 2 * (e - 30); ++i) std::this_thread::sleep_for(100us);
+    edits.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+    r.engine->add(jobAt(r, e, Class::Edit, side, 2, 2, edits.back()));
+  }
+  for (JobId j : {JobId(30), JobId(31), JobId(32), JobId(33)}) {
+    if (!r.engine->wait(j, 60s)) {
+      r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
+      FAIL() << "job " << j << " never ended";
+    }
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  EXPECT_EQ(master->committed().size(), 16u);
+  for (const auto& e : edits) EXPECT_EQ(e->committed().size(), 2u);
+  EXPECT_TRUE(r.engine->settle(10s));
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = counters(c);
+    std::printf("[trace] %-34s revocations %llu colds %llu edit submits %llu master submits %llu\n", kName,
+                (unsigned long long)k.revocations, (unsigned long long)k.cold, (unsigned long long)k.editSubmits,
+                (unsigned long long)k.masterSubmits);
+    EXPECT_EQ(k.masterAdmitsUnderEdit, 0u);
+    EXPECT_EQ(k.masterSubmitsUnderEdit, 0u);
+  });
+  EXPECT_EQ(r.w.td->device().errorCount(), 0u);
+}
+
+// S5's load guard on the trace device (an injected sample, as the plan's M2 asks): above the ceiling master admission
+// and submission pause while an edit goes on to its end; below 0.9 of it the master resumes and ends. The master's work
+// already submitted when the guard paused completes; nothing more of it is submitted while paused.
+TEST(TraceLoop, LoadGuardPausesMaster) {
+  const char* const kName = "LoadGuardPausesMaster";
+  constexpr std::uint32_t kWindow = 2;
+  Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
+  r.reopen([](EngineOptions& o) {
+    o.core.loadCeiling = 3000;
+    o.loadSampleMs = 0;  // samples are the test's
+  });
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 40, Class::Master, 64, 24, kWindow, master));
+  for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
+  r.engine->sampleLoad(45.0);
+  std::uint64_t submitsAtPause = 0;
+  for (int i = 0; i < 200; ++i) {  // the pause reached the scheduler
+    std::uint64_t pauses = 0;
+    r.engine->read([&](const Core& c) {
+      pauses = counters(c).loadPauses;
+      submitsAtPause = counters(c).masterSubmits;
+    });
+    if (pauses) break;
+    std::this_thread::sleep_for(1ms);
+  }
+  r.engine->add(jobAt(r, 41, Class::Edit, 64, 3, 3, edit));
+  ASSERT_TRUE(r.engine->wait(41, 60s));
+  EXPECT_EQ(r.engine->failure(41), Failure::None) << r.engine->failureText(41);
+  std::this_thread::sleep_for(20ms);
+  std::uint64_t submitsPaused = 0;
+  r.engine->read([&](const Core& c) { submitsPaused = counters(c).masterSubmits; });
+  EXPECT_EQ(submitsPaused, submitsAtPause) << "a master submission was made while the load guard paused it";
+  EXPECT_LT(master->committed().size(), 24u) << "the master ended under the pause";
+  r.engine->sampleLoad(28.0);  // below the ceiling, above 0.9 of it: still paused
+  std::this_thread::sleep_for(20ms);
+  r.engine->read([&](const Core& c) { EXPECT_EQ(counters(c).masterSubmits, submitsAtPause); });
+  r.engine->sampleLoad(10.0);
+  ASSERT_TRUE(r.engine->wait(40, 60s));
+  EXPECT_EQ(r.engine->failure(40), Failure::None) << r.engine->failureText(40);
+  EXPECT_EQ(master->committed().size(), 24u);
+  EXPECT_EQ(edit->committed().size(), 3u);
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = counters(c);
+    std::printf("[trace] %-34s pauses %llu, master submits at pause %llu of %llu\n", kName,
+                (unsigned long long)k.loadPauses, (unsigned long long)submitsAtPause,
+                (unsigned long long)k.masterSubmits);
+    EXPECT_EQ(k.loadPauses, 1u);
+    EXPECT_EQ(k.masterAdmitsPaused, 0u);
+    EXPECT_EQ(k.masterSubmitsPaused, 0u);
+  });
+}
+
+// S5's edit reserve on the trace device: master work admitted on the master class's child of the frame budget, its
+// limit lowered by half the budget while an edit job is live and raised after (WhileLive); both jobs finish. Under a
+// standing reserve of the whole budget a master frame can never be admitted and fails by name; the edit still runs.
+TEST(TraceLoop, EditReserveLowersMasterLimit) {
+  for (ReserveForm form : {ReserveForm::WhileLive, ReserveForm::Standing}) {
+    Rig r(/*jitterUs=*/300, /*shuffle=*/5, /*threads=*/4);
+    std::uint64_t frameLimit = 0;
+    r.engine->read([&](const Core& c) { frameLimit = c.config().frameLimit; });
+    r.reopen([&](EngineOptions& o) {
+      o.core.reserveForm = form;
+      o.core.reserveBytes = form == ReserveForm::Standing ? frameLimit : frameLimit / 2;
+    });
+    auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+    auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+    r.gpu->start();
+    r.engine->add(jobAt(r, 60, Class::Master, 64, 12, 3, master));
+    for (int i = 0; i < 5000 && master->committed().empty() && form == ReserveForm::WhileLive; ++i)
+      std::this_thread::sleep_for(100us);
+    r.engine->add(jobAt(r, 61, Class::Edit, 64, 3, 3, edit));
+    for (JobId j : {JobId(60), JobId(61)}) ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(61), Failure::None) << r.engine->failureText(61);
+    EXPECT_EQ(edit->committed().size(), 3u);
+    ASSERT_TRUE(r.engine->settle(60s));
+    r.engine->read([&](const Core& c) {
+      const Core::Counters& k = counters(c);
+      std::printf("[trace] EditReserveLowersMasterLimit/%-10s lowers %llu raises %llu\n", name(form),
+                  (unsigned long long)k.reserveLowers, (unsigned long long)k.reserveRaises);
+      EXPECT_EQ(k.reserveLowers, 1u);
+      EXPECT_EQ(k.reserveRaises, form == ReserveForm::WhileLive ? 1u : 0u);
+    });
+    if (form == ReserveForm::WhileLive) {
+      EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
+      EXPECT_EQ(master->committed().size(), 12u);
+    } else {
+      EXPECT_EQ(r.engine->failure(60), Failure::Impossible);
+      EXPECT_NE(r.engine->failureText(60).find("standing edit reserve"), std::string::npos) << r.engine->failureText(60);
+    }
+  }
+}
+
+// How often each park occurs in steady state (the coordinator's measure for the park rule): a saturating master of
+// many units, alone and with an edit live under the passing edit reserve. Printed per thousand master units: the
+// refused position's own waits, attempts parked behind a refused bind at admission and at growth (and those unwound
+// for the frames they held), credit waits, and master rounds the reserve unwound.
+TEST(TraceLoop, ParkCountsUnderSaturatedMaster) {
+  for (bool withEdit : {false, true}) {
+    Rig r(/*jitterUs=*/200, /*shuffle=*/7, /*threads=*/4);
+    std::uint64_t frameLimit = 0;
+    r.engine->read([&](const Core& c) { frameLimit = c.config().frameLimit; });
+    r.reopen([&](EngineOptions& o) {
+      o.core.reserveForm = ReserveForm::WhileLive;
+      o.core.reserveBytes = frameLimit / 2;
+    });
+    auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+    auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+    r.gpu->start();
+    constexpr std::uint32_t kUnits = 400;
+    r.engine->add(jobAt(r, 60, Class::Master, 64, kUnits, 3, master));
+    std::size_t masterAtEdit = 0;
+    if (withEdit) {
+      for (int i = 0; i < 5000 && master->committed().size() < 20; ++i) std::this_thread::sleep_for(100us);
+      masterAtEdit = master->committed().size();
+      r.engine->add(jobAt(r, 61, Class::Edit, 64, 40, 3, edit));
+      ASSERT_TRUE(r.engine->wait(61, 60s));
+      EXPECT_EQ(r.engine->failure(61), Failure::None) << r.engine->failureText(61);
+    }
+    ASSERT_TRUE(r.engine->wait(60, 120s));
+    EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
+    EXPECT_EQ(master->committed().size(), kUnits);
+    ASSERT_TRUE(r.engine->settle(60s));
+    r.engine->read([&](const Core& c) {
+      const Core::Counters& k = counters(c);
+      const auto per = [&](std::uint64_t n) { return 1000.0 * double(n) / double(kUnits); };
+      std::printf("[trace] ParkCounts/%-9s per 1000 master units: refused-bind waits %.1f, bind parks at admission %.1f, "
+                  "at growth %.1f, park unwinds %.1f, credit waits %.1f, reserve unwinds %.1f (cold %.1f, revocations "
+                  "%.1f, cover deferrals %.1f; the edit arrived after %zu master commits, edit admissions %llu, reserve "
+                  "lowers %llu)\n",
+                  withEdit ? "edit-live" : "no-edit", per(k.bindWaits), per(k.bindParksAdmit), per(k.bindParksGrow),
+                  per(k.parkUnwinds), per(k.creditWaits), per(k.reserveUnwinds), per(k.cold), per(k.revocations),
+                  per(k.coverDeferrals), masterAtEdit, (unsigned long long)k.editAdmits, (unsigned long long)k.reserveLowers);
+      if (withEdit) EXPECT_LT(masterAtEdit, std::size_t(kUnits)) << "the edit arrived after the master finished";
+    });
+  }
+}
+
+// The placement token (a named cap): no two placement calls on one frame at once (the core's order keeps it), and
+// where a unit's record step goes on the trace device, the placement call against the encoding (printed, not judged:
+// whether costly work runs inside the placement call, which N2's span forms would take out of the token).
+TEST(TraceLoop, PlacementTokenUncontended) {
+  Rig r(/*jitterUs=*/300, /*shuffle=*/11, /*threads=*/4);
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 70, Class::Master, 64, 16, 4, master));
+  r.engine->add(jobAt(r, 71, Class::Edit, 64, 4, 4, edit));
+  for (JobId j : {JobId(70), JobId(71)}) {
+    ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  const Engine::RecordTimes t = r.engine->recordTimes();
+  std::printf("[trace] %-34s units %llu, placement %.1f us, encoding %.1f us per unit (placement %.1f%%)\n",
+              "PlacementTokenUncontended", (unsigned long long)t.units, t.units ? t.placeNs / 1e3 / t.units : 0.0,
+              t.units ? t.encodeNs / 1e3 / t.units : 0.0,
+              t.placeNs + t.encodeNs ? 100.0 * t.placeNs / double(t.placeNs + t.encodeNs) : 0.0);
+  EXPECT_GE(t.units, 20u);
+  EXPECT_EQ(t.contended, 0u);
+}
+
+// The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
+// committed in order.
+TEST(TraceLoop, ConservativeScheduler) {
+  Rig r(/*jitterUs=*/200, /*shuffle=*/9, /*threads=*/4);
+  r.reopen([](EngineOptions& o) { o.core.conservative = true; });
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 50, Class::Master, 64, 8, 4, master));
+  r.engine->add(jobAt(r, 51, Class::Edit, 64, 3, 3, edit));
+  for (JobId j : {JobId(50), JobId(51)}) {
+    ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  for (const auto& [s, n] : {std::make_pair(master, 8u), std::make_pair(edit, 3u)}) {
+    const std::vector<std::uint32_t> got = s->committed();
+    ASSERT_EQ(got.size(), n);
+    for (std::uint32_t k = 0; k < n; ++k) EXPECT_EQ(got[k], k);
+  }
+}
+
+// S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any
+// other moves it a quarter of the way (a fall decays it); a pack's busy interval is shared by its units' estimates, and
+// the queue is busy from the later of the previous completion and the submission.
+TEST(Estimates, LearnedPerShapeReplacedOnOvershoot) {
+  Estimates est(4'000'000);
+  const Estimates::Key a{1, 0, 1024}, b{1, 1, 1024}, c{2, 0, 1024}, d{1, 0, 4096};
+  EXPECT_EQ(est.get(a), 4'000'000u);
+  est.complete({a}, 1'000, 101'000);  // idle queue: from the submission
+  EXPECT_EQ(est.get(a), 100'000u);
+  est.complete({a}, 50'000, 221'000);  // busy: from the previous completion (101'000), 120 us
+  EXPECT_EQ(est.get(a), 105'000u);
+  est.complete({a}, 300'000, 800'000);  // 500 us: beyond twice the estimate, replaced
+  EXPECT_EQ(est.get(a), 500'000u);
+  est.complete({a}, 900'000, 1'000'000);  // 100 us: a fall, decayed a quarter of the way
+  EXPECT_EQ(est.get(a), 400'000u);
+  est.learn(b, 100'000);
+  est.learn(c, 300'000);
+  est.complete({b, c}, 2'000'000, 2'400'000);  // 400 us shared 1:3
+  EXPECT_EQ(est.get(b), 100'000u);
+  EXPECT_EQ(est.get(c), 300'000u);
+  EXPECT_EQ(est.get(d), 4'000'000u);  // another extent of the same plan and unit is another shape
+  EXPECT_FALSE(est.seen(d));
+}
+
+// The engine learns them: a job with no fixed estimate submits its first unit on the T_q a shape never seen takes, and
+// later units on what the completions taught (nonzero, below T_q on the trace device's fast completions).
+TEST(TraceLoop, EstimatesLearnedFromCompletions) {
+  Rig r(/*jitterUs=*/200, /*shuffle=*/0, /*threads=*/3);
+  auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  EngineJob j = jobAt(r, 60, Class::Master, 64, 12, 1, sink);
+  j.estimateNs = 0;
+  r.engine->add(std::move(j));
+  ASSERT_TRUE(r.engine->wait(60, 60s));
+  EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
+  EXPECT_EQ(sink->committed().size(), 12u);
+  EXPECT_GT(r.engine->learnedShapes(), 0u) << "no completion taught an estimate";
+  r.engine->read([&](const Core& c) {
+    // With learned estimates under T_q the backlog lets more than one master submission be queued at once.
+    std::printf("[trace] %-34s grants %llu credit waits %llu\n", "EstimatesLearnedFromCompletions",
+                (unsigned long long)counters(c).grants, (unsigned long long)counters(c).creditWaits);
+  });
+}
+
+
+// ---- A lone bind refusal whose room sits in a free the backend still holds ------------------------------------------
+
+// The shape (Core::onRecorded's Refusal::Bind with no other holder, its terminal branch): a position alone on the device
+// whose record asks a chunk past its frame's admission, refused uncounted at the frame pool's bound, while the room it
+// needs is idle memory the reclaim step freed and the backend still holds (holdFrees: Retired::after undelivered).
+// On this layer the record-time chunk is a retry round's: Frame::grow(kWholeFrame) charges the budget and takes no
+// chunk, so the grown block's chunk is asked at record (FrameImpl::allocBlock, newChunk); a round 0 record fits the
+// chunks its admission took (admitOnce: one per part of Device::need).
+//
+// The setup: a device with no reclaim thread (only the core asks the reclaim step) and a frame budget of a warm frame's
+// chunks, a lone frame's and 4096 bytes (the lone frame's first learned delta). Pressure steps free the warm job's idle
+// chunks while frees are held until serial `last + past`, and a chunk of 4096 while they are held until the lone job's
+// first submission; frees are real after. Each of the lone job's first four attempts' producer overflows (each asking
+// twice the last), so each retry's grown block is asked at record, past the pool's bound while the warm chunks count.
+struct HeldFreeRun {
+  Failure failure = Failure::None;
+  std::string text;
+  bool ended = false;
+  std::uint64_t bindRefusals = 0;
+};
+
+HeldFreeRun loneBindWithHeldFree(std::uint32_t past, const char* name, std::chrono::milliseconds bound = 20s,
+                                 Mutation mutation = Mutation::None) {
+  HeldFreeRun out;
+  constexpr std::uint32_t kSide = 64, kWarm = 128;
+  constexpr std::uint64_t kGrowth = 4096;  // the lone frame's learned delta after one overflow (measured)
+  constexpr std::uint32_t kOverflows = 4;
+  const std::uint64_t warmBytes = frameBytesAt(kWarm), loneBytes = frameBytesAt(kSide);
+  gpu::DeviceOptions o;
+  o.reclaimThread = false;
+  o.budgets.frame = warmBytes + loneBytes + kGrowth;
+  Rig r(0, 0, 3, 0, {}, false, o);
+  if (mutation != Mutation::None) r.reopen([&](EngineOptions& eo) { eo.core.mutation = mutation; });
+  gpu::trace::TraceDevice& td = *r.w.td;
+  gpu::Device& dev = td.device();
+  r.gpu->start();
+  auto warm = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, 80, Class::Master, kWarm, 1, 1, warm));
+  EXPECT_TRUE(r.engine->wait(80, 30s));
+  EXPECT_EQ(r.engine->failure(80), Failure::None) << r.engine->failureText(80);
+  EXPECT_TRUE(r.engine->settle(10s));
+  const std::vector<gpu::Serial> before = td.submitted();
+  const gpu::Serial last = before.empty() ? 0 : before.back();
+  // An admission past the pool's bound, with only idle chunks that do not hold it: pressure, then the step frees every
+  // idle chunk (each answered as the hold says).
+  const auto pressureStep = [&] {
+    gpu::Reservation big{};
+    big.scratch = warmBytes / 2 + loneBytes;
+    gpu::Admission a = dev.admit(dev.frameBudget(), big);
+    EXPECT_FALSE(a.frame) << "the pressure admission was granted";
+    if (a.frame) a.frame->release();
+    dev.reclaim();
+  };
+  // The warm frame's chunks: held until serial `last + past`.
+  td.holdFrees(last + past);
+  pressureStep();
+  const std::uint64_t held = td.heldFrees();
+  // One chunk of the growth's room (kGrowth): held until the lone job's first submission, so that the reclaim after the
+  // first refusal frees it and the readmission's admission fits.
+  {
+    gpu::Reservation one{};
+    one.scratch = kGrowth;
+    gpu::Admission a = dev.admit(dev.frameBudget(), one);
+    EXPECT_TRUE(a.frame) << a.what;
+    if (a.frame) a.frame->release();
+  }
+  td.holdFrees(last + 1);
+  pressureStep();
+  td.holdFrees(0);
+  const gpu::trace::TraceDevice::FramePool fp0 = td.framePool();
+  std::printf("[trace] %-34s warm %llu lone %llu: held frees %llu until %llu (and %llu until %llu), pool chunks %llu "
+              "bytes %llu idle %llu limit %llu\n",
+              name, (unsigned long long)warmBytes, (unsigned long long)loneBytes, (unsigned long long)held,
+              (unsigned long long)(last + past), (unsigned long long)(td.heldFrees() - held),
+              (unsigned long long)(last + 1), (unsigned long long)fp0.chunks, (unsigned long long)fp0.bytes,
+              (unsigned long long)fp0.idleChunks, (unsigned long long)fp0.limit);
+  EXPECT_GT(held, 0u) << "no free was held";
+  EXPECT_EQ(fp0.idleChunks, 0u);
+  std::atomic<std::uint32_t> overflows{0};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    for (const SubmittedSegment& s : segs)
+      if (s.job == 81 && s.producer && !s.readbacks.empty() && s.round == 0 && overflows < kOverflows) {
+        d.overflow = true;
+        d.scale = 1u << overflows.fetch_add(1);
+      }
+    return d;
+  };
+  auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, 81, Class::Master, kSide, 1, 1, sink));
+  out.ended = r.engine->wait(81, bound);
+  if (!out.ended) r.engine->read([&](const Core& c) { std::printf("%s", c.describe().substr(0, 3000).c_str()); });
+  out.failure = r.engine->failure(81);
+  out.text = r.engine->failureText(81);
+  const gpu::trace::TraceDevice::FramePool fp = td.framePool();
+  std::uint64_t reclaims = 0, bindWaits = 0, bindWakes = 0, cold = 0, retries = 0;
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = counters(c);
+    reclaims = k.reclaims, out.bindRefusals = k.bindRefusals, bindWaits = k.bindWaits, bindWakes = k.bindWakes;
+    cold = k.cold, retries = k.retries;
+  });
+  std::printf("[trace] %-34s ended %d failure %s overflows %u reclaims %llu bindRefusals %llu bindWaits %llu bindWakes "
+              "%llu cold %llu retries %llu submitted %zu (after the warm job's %zu) pool chunks %llu bytes %llu idle "
+              "%llu freed %llu\n",
+              name, int(out.ended), loop::name(out.failure), overflows.load(), (unsigned long long)reclaims,
+              (unsigned long long)out.bindRefusals, (unsigned long long)bindWaits, (unsigned long long)bindWakes,
+              (unsigned long long)cold, (unsigned long long)retries, td.submitted().size(), before.size(),
+              (unsigned long long)fp.chunks, (unsigned long long)fp.bytes, (unsigned long long)fp.idleChunks,
+              (unsigned long long)fp.freed);
+  if (!out.text.empty()) std::printf("[trace] %-34s text: %s\n", name, out.text.c_str());
+  r.engine->read([&](const Core& c) {
+    for (const auto& [id, ar] : c.attemptRecords())
+      if (ar.job == 81)
+        std::printf("[trace] %-34s attempt %llu cause %s cold %d\n", name, (unsigned long long)id, loop::name(ar.cause),
+                    int(ar.cold));
+  });
+  summary(r, name);
+  if (!out.ended) {
+    // The layer keeps a held free until its serial is delivered, which for a holder past the loop never comes (lifting
+    // the device's hold does not answer it), so the Rig's settle would wait its full bound: the engine goes here, its
+    // inbox closed to the waiter's late answer (Engine::~Engine).
+    r.engine->cancel(81);
+    r.engine.reset();
+  }
+  return out;
+}
+
+// The loop's own serial (`past` 8: the readmission's first submission, after the warm job's one and the seven before
+// it): the warm chunks are still held when the first lone refusal's reclaim runs, and due once that submission is
+// delivered. The job completes. Each refusal comes after its own attempt's submission is delivered, so the core's
+// in-flight gate (Core::maybeReclaim) is already open; and a readmission's round 0 records whole (its admission took
+// every chunk it needs), which ends the position's bind marker (onRecorded), so its retry's refusal is judged as a first
+// lone refusal again and the terminal branch is not reached on this layer.
+TEST(TraceLoop, LoneBindWithHeldFreeCompletes) {
+  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/own");
+  EXPECT_TRUE(run.ended);
+  EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
+  EXPECT_EQ(run.failure, Failure::None) << run.text;
+}
+
+// Its red arm: the core never asks the reclaim step (Mutation::NoReclaim). With no reclaim thread nothing else frees
+// the held chunks, so the job must not complete within the bound. Dropping only the lone refusal's own reclaim
+// (BindAloneNoReclaim) stays green: the readmission's admission waits, and that wait asks the step.
+TEST(TraceLoop, LoneBindWithHeldFreeNeedsTheReclaim) {
+  const HeldFreeRun run = loneBindWithHeldFree(8, "LoneBindHeldFree/no-reclaim", 3s, Mutation::NoReclaim);
+  EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
+  EXPECT_FALSE(run.ended && run.failure == Failure::None) << "completed without the reclaim: the test shows nothing";
+}
+
+// A holder the loop does not see (a serial no submission reaches): the free stays held through every refusal. The room
+// is the warm job's memory, so the request is not impossible: the job must not fail by that name. It waits at admission
+// (its learned reservation moved the shortfall there) and cannot complete here: nothing delivers the serial.
+TEST(TraceLoop, LoneBindWithFreeHeldPastTheLoopIsNotImpossible) {
+  const HeldFreeRun run = loneBindWithHeldFree(1000, "LoneBindHeldFree/past", 2s);
+  EXPECT_GE(run.bindRefusals, 1u) << "the lone record was never refused: the shape was not reached";
+  EXPECT_NE(run.failure, Failure::Impossible) << run.text;
 }
 
 }  // namespace

@@ -63,11 +63,11 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
 };
 
 // g.run.filter's declared estimate of one whole dispatch of `pixels` at `radius` (kinds.cpp, the row): on apple_tile
-// the Calibrated row, fixed 4,489,641 ps, 21 ps a tap, 166 ps a texel and 190,508 ps a dispatch for each tap of its
-// depth; elsewhere the placeholder's 10 us and 500 ps a tap.
+// the 18245 row rounds once to ps after summing fs; elsewhere the placeholder's 10 us and 500 ps a tap.
 std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::uint64_t pixels) {
   const std::uint64_t taps = filter_taps(radius);
-  if (c == gpu::DeviceClass::AppleTile) return 4'489'641 + 21 * taps * pixels + 166 * pixels + 190'508 * taps;
+  if (c == gpu::DeviceClass::AppleTile)
+    return (4'972'639'227 + 20'977 * taps * pixels + 161'607 * pixels + 132'995'634 * taps + 999) / 1000;
   return 10'000'000 + 500 * taps * pixels;
 }
 
@@ -274,6 +274,65 @@ TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
     EXPECT_EQ(provenance["g.run.mad.h16"], Cost::Provenance::Provisional) << r.name;
   }
 }
+
+// Count emitted chunks once per lowering, not once per timing repeat. The raised and reference arms
+// never use this row. A below-minimum column is clamped by design; an above-maximum one falls back.
+TEST_P(Trace, FilterSweptRangeDiagnostic) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "no calibrated filter row on this class";
+  std::string error;
+  const Exec rx = runs_exec(ex_, &error);
+  ASSERT_TRUE(rx.pipelines) << error;
+  struct Totals {
+    std::size_t plans = 0, chunks = 0, outside = 0;
+  } graph, probe;
+  const auto inspect = [&](Totals& totals, check::Run run) {
+    run.inspect_only = [&](const Instance& instance) {
+      ++totals.plans;
+      for (const auto& unit : instance.units)
+        for (const auto& site : unit.passes) {
+          if (site.kind != PassSite::Kind::Work || instance.works[site.work].implementation != "g.run.filter") continue;
+          ASSERT_TRUE(site.estimated);
+          ++totals.chunks;
+          if (site.provenance != Cost::Provenance::Calibrated) {
+            ++totals.outside;
+            if (graph.outside + probe.outside == 1)
+              std::printf("g.run.filter apple_tile first outside: %s %ux%u work=%u band=%u y=%u rows=%u: %s\n",
+                          run.name.c_str(), run.width, run.height, site.work, site.band, site.region.y, site.region.height,
+                          site.cost_note.c_str());
+          }
+        }
+    };
+    const auto outcome = execute(rx, run);
+    EXPECT_EQ(outcome.error, "") << run.name;
+  };
+  for (const auto w : {2560u, 3840u}) {
+    const auto h = w == 2560 ? 1440u : 2160u;
+    for (const auto& ch : run_chains()) {
+      for (const auto& cfg : run_configs(ch, w, h, w == 2560 || &ch == &run_chains().front()))
+        inspect(graph, run_of(ch, ch.name + "." + cfg.name, w, h, cfg.tuning));
+      auto each = run_of(ch, ch.name + ".each", w, h, {{"band_bytes", 0}});
+      each.time_each_dispatch = true;
+      inspect(graph, std::move(each));
+      auto timed = run_of(ch, ch.name + ".timed", w, h, {{"band_bytes", 0}, {"timed", 1}});
+      timed.empty_bracket = true;
+      timed.bracket_only = [](const Work& work) { return work.implementation.starts_with("g.run."); };
+      inspect(graph, std::move(timed));
+      inspect(probe, run_of(ch, ch.name, w, h, {{"band_bytes", 0}}));
+    }
+    for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r)
+      inspect(probe, run_of({"solo", {{"g.run.filter", r}}}, "solo" + std::to_string(r), w, h, {{"band_bytes", 0}}));
+  }
+  for (const auto& ch : run_chains())
+    if (ch.stages.size() >= 4)
+      for (auto budget : {std::uint64_t{0}, 19 * run_row_bytes(ch, 128)})
+        inspect(graph, run_of(ch, ch.name + ".capture", 128, 128, {{"band_bytes", budget}}));
+  EXPECT_GT(graph.chunks, 0u);
+  EXPECT_GT(probe.chunks, 0u);
+  std::printf("g.run.filter apple_tile swept: graph-check %zu plans %zu/%zu outside; probes %zu plans %zu/%zu outside; "
+              "total %zu/%zu outside\n", graph.plans, graph.outside, graph.chunks, probe.plans, probe.outside,
+              probe.chunks, graph.outside + probe.outside, graph.chunks + probe.chunks);
+}
+
 // The raised arms keep the placeholder form on every class: an explicit texel_ps (the time-cut arms' 20 ns a tap, the
 // chunk runs' derived figure, or 500 itself) prices g.run.filter at that figure a tap and its fixed 10 us, Provisional,
 // on apple_tile as on vulkan_core; only the declared table (no texel_ps) takes the Calibrated row.
@@ -298,12 +357,12 @@ TEST_P(Trace, TheRaisedArmsKeepThePlaceholder) {
         << r.name;
   }
 }
-// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 3,083 ns and its
+// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 2,833 ns and its
 // filter runs calibrated, so judged (the trace device's 2 ns intervals pass); on vulkan_core no B and the filter runs
 // provisional, printed.
 TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
   const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
-  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(3'083) : std::nullopt);
+  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(2'833) : std::nullopt);
   ::testing::internal::CaptureStdout();
   timestamps_arm(ex_, {{200, 150}});
   const std::string out = ::testing::internal::GetCapturedStdout();
@@ -314,7 +373,7 @@ TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
     const std::string line = out.substr(at, end - at);
     if (line.rfind("runs.", 0) != 0 || line.find(" g.run.filter#") == std::string::npos) continue;
     ++filters;
-    EXPECT_NE(line.find(apple ? "B 3083 ns" : "B none"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? "B 2833 ns" : "B none"), std::string::npos) << line;
     EXPECT_NE(line.find(apple ? "(calibrated)" : "(provisional)"), std::string::npos) << line;
     EXPECT_NE(line.find(apple ? ": pass" : ": provisional (printed)"), std::string::npos) << line;
   }
@@ -1293,6 +1352,124 @@ RecycleHook recycle_hook(gpu::trace::TraceDevice& td) {
     }
   };
 }
+
+// The eight steps share a learned id, not a judgment. Only step 7 overflows; the fold must
+// still see the original stores of the seven accepted steps, and the grown store of the eighth.
+TEST_P(Trace, OnlyTheFailedViewGrowsAndTheFoldReadsTheWrittenSizes) {
+  std::string error;
+  const auto ex = recycle_exec(ex_, false, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto simulate = recycle_hook(*td_);
+  for (const auto& g : recycle::gpu_subset()) {
+    if (g.cell.cls != GetParam() || g.overflow != 7) continue;
+    std::map<std::uint32_t, std::uint32_t> steps;
+    std::set<std::uint32_t> reads;
+    const auto observe = [&](const Instance& in, std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec,
+                             std::uint32_t attempt) {
+      simulate(in, ui, seg, rec, attempt);
+      if (seg || attempt > 1) return;
+      const auto& u = in.units[ui];
+      if (!attempt) {
+        ASSERT_EQ(u.judged.size(), 8u);
+        for (const auto& j : u.judged) {
+          const auto& w = in.works[j.work];
+          steps.emplace(w.node, w.nodes.front()->params[0].u);
+        }
+        ASSERT_EQ(in.capacities.size(), 1u);
+        return;
+      }
+      ASSERT_EQ(in.demands.size(), 1u);
+      EXPECT_EQ(in.demands.begin()->first.role, "store");
+      EXPECT_EQ(in.demands.begin()->second, 356u);
+      ASSERT_EQ(u.judged.size(), 1u);
+      EXPECT_EQ(steps.at(in.works[u.judged.front().work].node), 7u);
+      for (std::size_t p = 0; p < u.passes.size(); ++p) {
+        const auto& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || in.works[site.work].implementation != "g.rfold") continue;
+        ASSERT_GE(site.uses.size(), 5u);
+        for (std::size_t i = 0; i < 5; ++i) {
+          ASSERT_EQ(site.uses[i].size(), 1u);
+          const auto& use = u.graph.uses[u.graph.passes[p].firstUse + site.uses[i][0]];
+          EXPECT_EQ(use.access, gpu::Access::Read);
+          const auto step = steps.at(u.slots[use.slot].node);
+          EXPECT_EQ(step, site.tmpl);
+          const auto& d = u.graph.slots[use.slot];
+          EXPECT_EQ(d.carried, step < 7) << step << ":" << i;
+          if (i == 4) {
+            EXPECT_EQ(d.bytes, (step < 7 ? 256u : 356u) * 64) << step;
+            reads.insert(step);
+          }
+        }
+      }
+    };
+    const auto result = recycle_run(ex, g.cell, g.overflow, observe, {});
+    ASSERT_EQ(result.error, "") << g.cell.name();
+    ASSERT_EQ(result.cutoffs.size(), 2u);
+    EXPECT_EQ(reads.size(), 8u);
+    return;
+  }
+  FAIL() << "no streamed step-7 overflow cell";
+}
+
+// Only the recycle arm asks for retries. Each view here is a single work and its five product
+// pieces are consumed by the fold. Count the previously reusable prefix in bytes of product data,
+// not backend allocation sizes. The plan probe only inspects first instances.
+TEST_P(Trace, JudgedCarryDiagnostic) {
+  std::size_t attempts = 0, losses = 0, replay_works = 0;
+  std::uint64_t replay_bytes = 0;
+  for (bool recycled : {false, true}) {
+    std::string error;
+    const auto ex = recycle_exec(ex_, recycled, &error);
+    ASSERT_TRUE(ex.pipelines) << error;
+    for (const auto& g : recycle::gpu_subset()) {
+      if (g.cell.cls != GetParam() || g.overflow < 0) continue;
+      const auto simulate = recycle_hook(*td_);
+      const Unit* first = nullptr;
+      std::map<std::uint32_t, std::uint64_t> prefix;
+      std::uint64_t bytes = 0, carried_bytes = 0;
+      std::size_t works = 0;
+      const auto observe = [&](const Instance& in, std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec,
+                               std::uint32_t attempt) {
+        simulate(in, ui, seg, rec, attempt);
+        const auto& u = in.units[ui];
+        if (!attempt) first = &u;
+        if (attempt != 1 || seg) return;
+        for (auto w : u.works)
+          if (const auto it = prefix.find(in.works[w].node); it != prefix.end()) {
+            ++works;
+            bytes += it->second;
+          }
+        for (std::size_t s = 0; s < u.slots.size(); ++s)
+          if (const auto& d = u.graph.slots[s]; d.carried)
+            carried_bytes += d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+      };
+      const auto before = [&](const std::vector<UnitOutcome>& outcomes) {
+        const auto c = cutoff(outcomes.back());
+        if (!first || !c) return;
+        for (std::size_t s = 0; s < first->slots.size(); ++s) {
+          const auto& site = first->slots[s];
+          const auto& d = first->graph.slots[s];
+          if (site.role != SlotSite::Role::Product || site.shadow || !d.kept || d.own != gpu::Ownership::FrameLocal ||
+              site.last_segment < 0 || site.last_segment >= std::int32_t(*c)) continue;
+          prefix[site.node] += d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+        }
+      };
+      const auto result = recycle_run(ex, g.cell, g.overflow, observe, before);
+      ASSERT_EQ(result.error, "") << g.cell.name();
+      ASSERT_EQ(result.cutoffs.size(), 2u);
+      ++attempts;
+      if (works) ++losses;
+      replay_works += works;
+      replay_bytes += bytes;
+      std::printf("carry diagnostic: %s %s overflow=%d earlier_works=%zu retained_bytes=%llu replay_works=%zu replay_bytes=%llu\n",
+                  g.cell.name().c_str(), recycled ? "recycled" : "staged", g.overflow, prefix.size(),
+                  (unsigned long long)carried_bytes, works, (unsigned long long)bytes);
+    }
+  }
+  std::printf("carry diagnostic: %s lost=%zu retries=%zu replay_works=%zu replay_bytes=%llu plan_probe_retries=0\n",
+              gpu::className(GetParam()), losses, attempts, replay_works, (unsigned long long)replay_bytes);
+}
+
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
 
 // The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows

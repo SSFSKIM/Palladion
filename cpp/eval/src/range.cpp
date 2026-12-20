@@ -932,8 +932,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
                          "a StepTrail's polyline is the trail stage's output, which runs after layout");
         case S::PathSource::PathChoice:  // C3's redraw floor (package.fbs PathChoice)
           return refused(ir::code("LAYOUT_UNSUPPORTED"),
-                         "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, "
-                         "which layout does not enclose yet");
+                         "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, a "
+                         "StepClip's sample, which the bake stage makes after layout; its points are not enclosed");
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
@@ -975,7 +975,12 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   pkg = container->package();
   comp = pkg ? pkg->composition() : nullptr;
   if (comp == nullptr) return invalid(d, -1, "the package has no composition");
-  if (!refuse_redraw_members(*pkg, d)) return false;  // C3's redraw floor, until it is evaluated (validate.h)
+  {  // C3's redraw floor: what a slot may not be (validate.h); layout encloses none (geometry)
+    const std::optional<PathPointsMemo> points = hashed_points_memo(*container);
+    const PackageResources resources{[&](std::uint32_t r) { return container->resource(r); },
+                                     std::uint32_t(container->resources.size()), points ? &*points : nullptr};
+    if (!check_redraw_slots(*pkg, d, &resources)) return false;
+  }
   const S::Rational* fps = pkg->frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0 || fps->num() > (std::int64_t(1) << 20) ||
       fps->den() > (std::int64_t(1) << 20))

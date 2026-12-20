@@ -52,10 +52,70 @@ from fractions import Fraction
 from palladion.compat import idioms
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
+from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 
+_IN_CALL = False
+_stepping.register(globals())
 
-class TimePoint:
+
+def _refuse_played_edit() -> None:
+    raise DiagnosticError("PLAY_SCRIPT_EDIT",
+                          "Scene.play has already used this item to answer pose reads.", *call_site())
+
+
+def _list_edit(method):
+    def guarded(self, *args, **kwargs):
+        _guard_score(f"timeline list ({method.__name__})")
+        if self._played:
+            _refuse_played_edit()
+        return method(self, *args, **kwargs)
+
+    return guarded
+
+
+class _ScoreList(list):
+    """Public score lists, including aliases saved before play or before a bake."""
+
+    # A copy is a plain list, not another alias to the score. In particular
+    # the updater tracer can probe copyability without replaying guarded writes.
+    __copy__ = list.copy
+
+    def __deepcopy__(self, memo):
+        detached = memo[id(self)] = []
+        detached.extend(_copy.deepcopy(item, memo) for item in self)
+        return detached
+
+    _played = False
+    __setitem__ = _list_edit(list.__setitem__)
+    __delitem__ = _list_edit(list.__delitem__)
+    __iadd__ = _list_edit(list.__iadd__)
+    __imul__ = _list_edit(list.__imul__)
+    append = _list_edit(list.append)
+    extend = _list_edit(list.extend)
+    insert = _list_edit(list.insert)
+    remove = _list_edit(list.remove)
+    pop = _list_edit(list.pop)
+    clear = _list_edit(list.clear)
+    reverse = _list_edit(list.reverse)
+    sort = _list_edit(list.sort)
+
+
+class _Anchor:
+    """Reading a new anchor is harmless; editing one retained by .at/.until is not."""
+
+    def __setattr__(self, name, value):
+        if name in self.__dict__:
+            _guard_score(f"{type(self).__name__}.{name}")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        _guard_score(f"{type(self).__name__}.{name}")
+        super().__delattr__(name)
+
+
+class TimePoint(_Anchor):
     """The start or end of a timeline item, to anchor another item to."""
 
     def __init__(self, item, which: str):
@@ -104,6 +164,10 @@ def _stamping(init):
 
     @functools.wraps(init)
     def __init__(self, /, *args, **kwargs):  # `self` positional-only: a keyword may be named "self" (`**extra`)
+        if _IN_CALL and (call := _stepping.CALL.get()) is not None:
+            call.refuse_item(self)  # before even the subclass's own constructor runs
+        if _stepping.TRACING.traces:
+            _guard_score(f"the timeline by making a {type(self).__name__}")
         d = self.__dict__
         outer = not d.get("_making")
         if outer:
@@ -124,10 +188,45 @@ def _stamping(init):
     return __init__
 
 
+_SCORE_LISTS = ("items", "animations", "timings")
+
+
 class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
     place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
+
+    def _guard_recording(self, name: str) -> None:
+        _guard_score(f"{type(self).__name__}.{name}")
+        if "_play_site" in self.__dict__:
+            _refuse_played_edit()
+
+    def _mark_played(self, site) -> None:
+        # Freeze in place: a saved list or bound list method is still this score's.
+        self._play_site = site
+        for name in _SCORE_LISTS:
+            values = self.__dict__.get(name)
+            if isinstance(values, _ScoreList):
+                values._played = True
+
+    def _guard_write(self, name):
+        if _IN_CALL or _stepping.TRACING.traces:
+            _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
+        # Every public parameter can affect the pose already replayed by
+        # ScriptState. The anchors are the private storage of at()/until().
+        # Compile-local results and projected operands go directly in vars(item).
+        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until")):
+            _refuse_played_edit()
+
+    def __setattr__(self, name, value):
+        self._guard_write(name)
+        if name in _SCORE_LISTS and isinstance(value, list) and not isinstance(value, _ScoreList):
+            value = _ScoreList(value)
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        self._guard_write(name)
+        super().__delattr__(name)
 
     def __init__(self):
         self._at = None
@@ -202,6 +301,7 @@ class Item:
         if id(self) in made:  # reached twice (a wrapper's own copy of what it holds): one copy
             return made[id(self)]
         new = _copy.copy(self)
+        new.__dict__.pop("_play_site", None)  # the copy has not played
         new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
         made[id(self)] = new
         held = self._stands_for()
@@ -316,11 +416,18 @@ class Animation(Item):
     # changes are composed into its group's one clip (its progress is the group's, mapped).
     during = None
 
-    # Manim's: while it plays, the properties of its subjects' families that follow an
-    # expression stop following it (an AnimationGroup: for the whole group). False where
-    # Manim's class sets it so (UpdateFromFunc, ChangingDecimal, MoveAlongPath, ...): such
-    # an animation releases nothing (AD7; the lowering is V1's `Clip.release`).
+    # The class default is for stepped updaters, the historical clock and whether a
+    # writer may temporarily override a binding. Holding *other* bindings requires
+    # an explicit request on the instance (see _expression_hold_roots).
     suspend_mobject_updating = True
+
+    # A placement effect (e.g. the compensating translation of a scale about the
+    # centre) can travel with a follower instead of replacing its trajectory.
+    _translation_offset = False
+
+    def _local_translation(self, node) -> bool:
+        """Whether this writer supplies a displacement from the subject's own pose."""
+        return self._translation_offset
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
@@ -361,6 +468,7 @@ class Animation(Item):
 
     @classmethod
     def set_default(cls, **kwargs) -> None:
+        _guard_score(f"{cls.__name__}.set_default")
         if kwargs:
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:
@@ -510,6 +618,10 @@ class Animation(Item):
     def _handles(self) -> list:
         return list(self.mobjects)
 
+    def _expression_hold_roots(self) -> list:
+        """Subjects whose otherwise unwritten expressions are explicitly held."""
+        return self._suspends_nodes() if self.__dict__.get("suspend_mobject_updating") else []
+
     def _suspends_nodes(self) -> list:
         """The nodes whose followed properties this animation suspends while it plays
         (Manim's `suspend_mobject_updating`, AD7): its subjects' families' when it suspends
@@ -588,6 +700,7 @@ def _stand_in(item, held):
     """A copy of `held` in `item`'s place: its length, anchors, key and line, and the rate
     function it gives (`Item._stand_in_rate`)."""
     stand = _copy.copy(held)
+    stand.__dict__.pop("_play_site", None)  # a compile-local copy receives the wrapper's timing
     stand._copy_of = held  # its provenance (`Compiler._owned_by`)
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
@@ -669,6 +782,7 @@ class _Group(Item):
 
     def add(self, *items):
         """Appends `items`; returns the group."""
+        _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
