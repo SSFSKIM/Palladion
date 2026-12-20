@@ -219,6 +219,25 @@ and both closed-file checks passed again. The page stream still
 has the digest in [the pre-tight receipt](2026-12-20-resource-fold.counts).
 No claim that the extra indirection improves native occupancy.
 
+### Independent compact-only delivery
+
+At `bf969988f` the candidate still tried to index a missing reference
+(`vector::_M_range_check`). With `4fc9153d3` in `bcb086f23`,
+`MathPackage.StreamOnly` passed on the same first 15 frames, with
+`PLD_STREAM_ONLY=1`, `PLD_W_MATH` set and `PLD_GRID_EXPORT` unset.
+No second scene open, full snapshot, dense reference traversal,
+raw pipe or page file. Two program builds, 4,624 path fetches and
+18,299,712 resolved sites. The producer process reported 302,848 KiB
+peak; that includes the linked encoder and is not GPU memory.
+
+The only new output was a closed 981,834-byte Matroska file. Outside
+that process, ffprobe reported progressive FFV1 BGRA at 1920×1080,
+60/1, BT.709 primaries, sRGB transfer and packet times 0,17,33,…,233
+ms. A strict FFmpeg decode to RGBA with passthrough timestamps gave
+SHA-256 `48472380c58b13b5f5b047abc99e45f78d940a7a75ce08abbc997e539af79404`,
+the preceding independent fresh result. This tests isolation, not
+container byte identity, picking, a full shot or throughput.
+
 ### Resource association
 
 The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)
