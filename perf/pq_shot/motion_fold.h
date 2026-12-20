@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <bitset>
 #include <cstdint>
 #include <cstring>
 #include <ostream>
@@ -52,6 +53,11 @@ struct Result : Work {
   bool fallback=false;
   size_t class_delta=0, fresh_segments=0, fresh_words=0, fresh_bytes=0, fresh_peak=0;
   size_t wire_bytes=0, receiver_bytes=0, label_bytes=0, label_reads=0;
+  struct UndoCost {
+    size_t saved=0, restored=0, debt=0, active=0, map_reads=0, map_writes=0, growth=0;
+    size_t wire=0, receiver=0, sender=0, source=0, sites=0, map_io=0, copies=0;
+    size_t debt_queries=0, debt_updates=0, pending=0, merges=0, resets=0;
+  } undo;
   friend std::ostream& operator<<(std::ostream& o,const Result& c) {
     o<<"ordinary="<<c.fallback<<" fresh_segments="<<c.fresh_segments<<" fresh_words="<<c.fresh_words
      <<" fresh_B="<<c.fresh_bytes<<" fresh_peak_B="<<c.fresh_peak
@@ -71,7 +77,15 @@ struct Result : Work {
        <<" reset_B="<<c.resets<<" serial_scratch_B="<<c.serial.scratch_bytes
        <<" serial_streams="<<c.serial.streams<<" serial_merge_tests="<<c.serial.comparisons
        <<" serial_scans="<<c.serial.scans<<" serial_coverage="<<c.serial.coverage
-       <<" serial_source_B="<<c.serial.source_bytes();
+       <<" serial_source_B="<<c.serial.source_bytes()
+       <<" undo_saved="<<c.undo.saved<<" undo_local="<<c.undo.restored<<" undo_debt="<<c.undo.debt
+       <<" undo_live="<<c.undo.active<<" undo_sites="<<c.undo.sites<<" undo_source_B="<<c.undo.source
+       <<" undo_payload_B="<<c.undo.wire<<" undo_sender_extra_B="<<c.undo.sender
+       <<" undo_pending="<<c.undo.pending<<" debt_queries="<<c.undo.debt_queries
+       <<" debt_updates="<<c.undo.debt_updates<<" undo_merge_tests="<<c.undo.merges
+       <<" undo_reset_B="<<c.undo.resets
+       <<" undo_receiver_extra_B="<<c.undo.receiver<<" undo_map_IO_B="<<c.undo.map_io
+       <<" undo_copy_IO_B="<<c.undo.copies<<" undo_growth_IO_B="<<c.undo.growth;
   }
 };
 
@@ -189,6 +203,7 @@ struct Observer {
   std::vector<Received>& canvas;
   bool receive;
   size_t class_delta=0, checked=0, written=0;
+  bool want_restore(Word) const { return true; }
 
   void classification(Word id,Word k,bool complex,bool promoted,Word roles) {
     const auto expected=truth.class_bits[k][id];
@@ -214,9 +229,11 @@ struct Observer {
 };
 
 #include "motion_merge.inc"
+#include "motion_undo.inc"
 } // namespace shutter
 
 class Witness {
+  shutter::UndoTrial undo;
   std::vector<shutter::Received> canvas;
   std::vector<shutter::Raw> last;
   std::array<uint8_t,shutter::cells> prior{};
@@ -230,6 +247,7 @@ class Witness {
     truth.build(frame,pool,result);
     if (!e) {
       valid=false;
+      undo.invalidate();
       result.emitted=cells;
       result.sites=8*pixels;
       result.wire_bytes=sizeof(Received)*pixels;
@@ -259,6 +277,7 @@ class Witness {
     result.label_bytes=e->labels.size_bytes();
     result.wire_bytes=(sizeof(Word)+16*sizeof(Received))*result.emitted+result.label_bytes;
     result.receiver_bytes=capacity(canvas);
+    undo.visit(*e,truth,canvas,result);
     for (Word id=0;id<cells;++id) {
       if (!e->cold) check(e->previous[id]==prior[id],"incorrect old motion support");
       const bool skip=!e->cold && !e->current[id] && !e->previous[id];

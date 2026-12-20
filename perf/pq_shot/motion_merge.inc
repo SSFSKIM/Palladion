@@ -141,7 +141,7 @@ struct Batch {
 };
 
 template<Word K>
-Work merge(const Exposure& e,Observer& sink) {
+Work merge(const Exposure& e,auto& sink) {
   static_assert(K==1 || K==8);
   Batch<K> batch;
   Raw still[16];
@@ -154,7 +154,7 @@ Work merge(const Exposure& e,Observer& sink) {
                   sizeof(Cell)+sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
   for (Word id=0;id<cells;++id) {
     const Word roles=e.current[id];
-    if (!e.cold && !roles && !e.previous[id]) {
+    if (!e.cold && !roles && (!e.previous[id] || !sink.want_restore(id))) {
       ++w.skipped;
       continue;
     }
