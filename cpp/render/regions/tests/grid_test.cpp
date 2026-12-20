@@ -532,15 +532,29 @@ struct RedFold { U code, fetches; };
 RedFold edge_red(const Exposure& records, const std::array<const EdgeRed*,8>& edges) {
   float closed=0;
   U reads=0;
+  const EdgeRed* held=nullptr;
+  EdgeRed samples{};
   for (U i=0;i<8;) {
     U end=i;
     float sum=0;
+    std::array<float,4> q;
+    float total=0;
+    for (U j=0;j<4;++j) {
+      q[j]=1-float(std::bit_cast<_Float16>(records[i][4+j]));
+      total+=q[j];
+    }
+    for (auto& v:q) v=total>0 ? v/total : .25f;
     do {
-      const auto& edge=*edges[end];
-      ++reads;
-      float mean=0;
-      for (float r:edge) mean+=r;
-      sum+=float(_Float16(mean*.25f));
+      // Immutable payloads stay live for the complete fold. Reuse the
+      // samples, not the weighted colour, across an overlay change.
+      if (held!=edges[end]) {
+        held=edges[end];
+        samples=*held;
+        ++reads;
+      }
+      float contribution=0;
+      for (U j=0;j<4;++j) contribution+=q[j]*float(samples[j]);
+      sum+=contribution;
     } while (++end<8 && records[end]==records[i]);
     const float n=float(end-i);
     const float a=float(std::bit_cast<_Float16>(records[i][3]));
