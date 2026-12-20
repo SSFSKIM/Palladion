@@ -71,6 +71,7 @@ TRUNK = {
         "one_stroke": "cbfff4c5ed3fd714bf24832bd888d2ca984da98348ee03679e97733994d6335b",
         "orbit": "5f1787ba81b763e23cb3422570cd3362e8203058ecc1f9586dd20daa4fdf3c80",
         "tangent_zoom": "22936a89304d7c5e24f5e854813b03a23624d280f616c86ace46a89f4521fee0",
+        "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
     },
 }
 
@@ -98,6 +99,7 @@ MODEL = {
         "one_stroke": "184af2b4786341d96878d26191ccbce9ccb93d65775a80c6141eeb60f19be280",
         "orbit": "7ebad043d08d6dae3a018f8db5da2dc077bf0e2df1c490de125d67aa84361f2c",
         "tangent_zoom": "22936a89304d7c5e24f5e854813b03a23624d280f616c86ace46a89f4521fee0",
+        "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
     },
 }
 
