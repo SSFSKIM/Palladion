@@ -19,7 +19,9 @@ inline World::World(std::istream& in){
         std::vector<V> xyz(n);
         for(V& v:xyz){
             in>>v.x>>v.y>>v.z;
-            check(in&&peak(v)<100,"world envelope");
+            // The dolly eye has norm <10 m. Bound camera distance
+            // by 200 m without imposing an unrelated per-axis limit.
+            check(in&&dot2(v)<190.*190.,"world envelope");
         }
         vertices+=xyz.size();
         for(int j=0;j<faces;++j){
