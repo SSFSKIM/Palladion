@@ -1,0 +1,38 @@
+package 9a73cd32b0ba594c26691881873fdf4adb9b61176ae10122b8c9104e9764be20 key_rows 4a995b8ab902ba373750b4b02f95f158d1f7338fede058ec063c5cafe5d7a827
+frame=1878 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1878,1879) inline=2 resource=40 strokes=17 covered=34779 fragment_merges=0
+unit0.mkv source before submitted 1 pipe_B 8294400
+frame=1879 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1879,1880) inline=2 resource=40 strokes=17 covered=34780 fragment_merges=0
+unit1.mkv source before submitted 1 pipe_B 8294400
+frame=1880 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1880,1881) inline=2 resource=40 strokes=17 covered=34780 fragment_merges=0
+unit2.mkv source before submitted 1 pipe_B 8294400
+frame=1881 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1881,1893) inline=24 resource=480 strokes=204 covered=418121 fragment_merges=0
+unit3.mkv source before submitted 12 pipe_B 99532800
+frame=1893 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1893,1896) inline=6 resource=120 strokes=51 covered=104879 fragment_merges=0
+unit4.mkv source before submitted 3 pipe_B 24883200
+copy mode=absolute units=5 positions=18 payload_B=1159852
+copy mode=absolute units=6 positions=19 payload_B=1228846
+copy mode=absolute units=4 positions=17 payload_B=1090858
+copy mode=local units=6 positions=19 payload_B=1228846
+copy mode=short units=4 positions=17 payload_B=1090858
+CLOSED all five joins before verification
+unit0.mkv decoded 1 rgba_sha256 6c42d62ab0b49d2094740cfed7e56832de57fea34ba08718f969ff61efedd817
+unit1.mkv decoded 1 rgba_sha256 672659e47d4ec835b8333ebff30ee55556862e6b290dfac33aba34a2963e95ae
+unit2.mkv decoded 1 rgba_sha256 0d39f67a4d1d674c92b65236c41d592dd8bb786a982e4dec7a4fab2f7beceb27
+unit3.mkv decoded 12 rgba_sha256 80c111bb2a38db2a9f367929c39833fbf12d7129e32589dbf592d1ef71260824
+unit4.mkv decoded 3 rgba_sha256 885aff179594c978bb75651709be0cfb0bc28cc8ace4188644763c91af8eb6fa
+join+0-absolute.mkv decoded 18 rgba_sha256 45a32e4d45d6ac99167d31dd189e930d321fdfc8eb6f7d6a9b58a39d39c40502
+join+0-absolute.mkv PASS times_ms [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367, 400, 433, 467, 500, 533, 567, 600] mismatch(index,observed,expected) [] payload_B 1159852
+join+1-absolute.mkv decoded 19 rgba_sha256 f9f78e08f9b9b2b583936bc12b7d69d3c817fc23e1af3e7c504bda83b06d2f0e
+join+1-absolute.mkv PASS times_ms [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367, 400, 433, 467, 500, 533, 567, 600, 633] mismatch(index,observed,expected) [] payload_B 1228846
+join-1-absolute.mkv decoded 17 rgba_sha256 7b4789132cebb4c79cd6bade79ea2e5d1410282135beaf7660c410cd25178216
+join-1-absolute.mkv PASS times_ms [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367, 400, 433, 467, 500, 533, 567] mismatch(index,observed,expected) [] payload_B 1090858
+join+1-local.mkv decoded 19 rgba_sha256 f9f78e08f9b9b2b583936bc12b7d69d3c817fc23e1af3e7c504bda83b06d2f0e
+join+1-local.mkv REFUSED times_ms [0, 33, 67, 100, 133, 166, 200, 233, 266, 300, 333, 366, 400, 433, 466, 500, 533, 566, 600, 633] mismatch(index,observed,expected) [(5, 166, 167), (8, 266, 267), (11, 366, 367), (14, 466, 467), (17, 566, 567)] payload_B 1228846
+join-1-short.mkv decoded 17 rgba_sha256 7b4789132cebb4c79cd6bade79ea2e5d1410282135beaf7660c410cd25178216
+join-1-short.mkv REFUSED times_ms [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367, 400, 433, 467, 500, 533, 566] mismatch(index,observed,expected) [(17, 566, 567)] payload_B 1090858
+PASS +/-1 FFV1: cold submissions 18 revision submissions 0; copy cold/+/- 18 19 17 negative copies 36 verified packets and pictures 108 decode_RGBA_B 895795200

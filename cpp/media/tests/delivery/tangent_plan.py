@@ -63,7 +63,7 @@ def file_hash(path):
     return h.hexdigest()
 
 
-def capture(build_dir, with_packages=None):
+def capture(build_dir, with_packages=None, *, original_only=False):
     # Only capture imports the warm tree. suite._build would evaluate all
     # 2,400 positions; suite.private_build chooses its own scratch parent.
     repo = Path(os.environ["PALLADION_ROOT"]).resolve(strict=True)
@@ -102,7 +102,7 @@ def capture(build_dir, with_packages=None):
         script = suite.stage(shot, root)
         old = script.read_bytes()
         try:
-            for phase in PHASES:
+            for phase in PHASES[:1] if original_only else PHASES:
                 if phase == "after":
                     suite.edit(shot, script)
                     need(script.read_bytes() == old.replace(CHANGE[0].encode(), CHANGE[1].encode()),

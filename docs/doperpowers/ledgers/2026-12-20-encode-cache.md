@@ -203,3 +203,24 @@ exercise HEVC or audio, or measure elapsed savings. The exact cut
 times (2400 and 4400 ms after the window starts) make this a weak
 test of shifted endpoints. A revised duration needs timestamps from
 global output order, not the sum of separately rounded durations.
+
+## Insert or drop a frame before an unchanged suffix
+
+[Shift control](2026-12-20-tangent-shift.counts), 5f7e61c78,
+same setup with [tangent_shift.py](../../../cpp/media/tests/delivery/tangent_shift.py).
+Encode [1878,1896) once as 1+1+1+12+3 independent FFV1 units.
+Duplicate or remove the third unit. A packet-only libavformat join
+read and wrote all 19 or 17 packets, **zero revision encodes**.
+Seal before decoding. All 108 decoded verification pictures across
+five units and five joins matched the intended source order.
+
+This catches a failure that checking ordered pixels and compressed
+payloads alone cannot see: preserving local times plus rounded
+offset produced 166 instead of 167 ms at position 5, and four
+further 1 ms errors. Shortening just the last duration produced
+566 instead of 567 ms even with every start correct. Both negatives
+had the same decoded hashes as the corresponding good joins.
+Compute boundaries from absolute **output** ordinal including
+the end, never by adding rounded local durations. This moves whole
+independent units, not an interior splice, a free cut at any frame
+or a production chunking policy.
