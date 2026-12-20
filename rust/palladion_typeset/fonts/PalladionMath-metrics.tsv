@@ -1,4 +1,4 @@
-# Palladion Math: the advances and italic corrections changes 6, 7 and 11 set from the TFM files
+# Palladion Math: the advances and italic corrections changes 6, 7, 11 and 12 set from the TFM files
 # (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,
 # octal position, size (pt), old advance, new advance, 'new' for a variant made from
 # the 10 pt outline, old italic correction, new italic correction; 1/1000 em.
@@ -894,3 +894,21 @@ u1D518.st	eufm	125	7	758	758		23	0
 u1D51A.st	eufm	127	7	1175	1175		11	0
 u1D52F.st	eufm	162	7	489	489		7	0
 u1D531.st	eufm	164	7	430	430		18	0
+uni21CC	msam	012	10	1018	1000		0	0
+uni21CC.st	msam	012	7	1000	1139	new	0	0
+uni21CC.sts	msam	012	5	1000	1361	new	0	0
+therefore	msam	051	10	516	667		0	0
+therefore.st	msam	051	7	667	770	new	0	0
+therefore.sts	msam	051	5	667	944	new	0	0
+because	msam	052	10	516	667		0	0
+because.st	msam	052	7	667	770	new	0	0
+because.sts	msam	052	5	667	944	new	0	0
+uni2220	msam	134	10	778	722		0	0
+uni2220.st	msam	134	7	722	831	new	0	0
+uni2220.sts	msam	134	5	722	1014	new	0	0
+uni2224	msbm	055	10	388	278		0	0
+uni2224.st	msbm	055	7	278	339	new	0	0
+uni2224.sts	msbm	055	5	278	458	new	0	0
+uni210F	msbm	176	10	576	540		0	0
+uni210F.st	msbm	176	7	540	633	new	0	0
+uni210F.sts	msbm	176	5	540	792	new	0	0

@@ -25,7 +25,6 @@ follow pure DVI order, which the uniform rule mirrors.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from .source import Source, Span
@@ -71,34 +70,22 @@ class Resolution:
         return tuple(sorted(got))
 
 
-def _first_match(substrings, rest: str):
-    """`MathTex._locate_first_match`: the earliest match of any of `substrings`, at one
-    place the longest."""
-    best = None
-    for sub in substrings:
-        m = re.match(f"(.*?)({re.escape(sub)})(.*)", rest, flags=re.DOTALL)
-        if m and (best is None or len(m.group(1)) < len(best.group(1))
-                  or (len(m.group(1)) == len(best.group(1)) and len(m.group(2)) > len(best.group(2)))):
-            best = m
-    return best
-
-
 def resolve(source: Source, isolate) -> Resolution:
     """Manim's resolution of `source`'s parts against the substrings `isolate` (the
     `substrings_to_isolate`, then the `tex_to_color_map` keys): each part's string is cut
     at the first match, then again in the rest (`_handle_match`)."""
     isolated = []
-    for p, (a0, _) in zip(source.parts, source.author_spans, strict=True):
-        found, rest, consumed = [], p, 0
-        while rest and isolate:
-            best = _first_match(isolate, rest)
-            if best is None:
+    needles = [(t, t.encode()) for t in isolate]
+    for start, end in source.author_spans:
+        found = []
+        while start < end and needles:
+            # Earliest first; longest wins a tie. Keep all offsets in bytes.
+            candidates = [(at, -len(b), t) for t, b in needles if (at := source.find(b, start, end)) >= 0]
+            if not candidates:
                 break
-            at = consumed + len(best.group(1))
-            b0 = a0 + len(p[:at].encode())
-            found.append((best.group(2), source.to_source(b0, b0 + len(best.group(2).encode()))))
-            consumed = at + len(best.group(2))
-            rest = best.group(3)
+            at, neg_size, text = min(candidates)
+            start = at - neg_size
+            found.append((text, source.to_source(at, start)))
         isolated.append(tuple(found))
     return Resolution(tuple(source.parts), tuple(source.part_spans), tuple(isolated))
 

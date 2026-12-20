@@ -422,6 +422,20 @@ def test_the_compile_launcher_keeps_environment_names_that_are_not_shell_identif
         assert f"{name}=/some/where" in r.stdout.splitlines()
 
 
+def test_the_compile_cache_server_gets_a_fixed_temporary_directory_of_its_own(tmp_path):
+    """The server keeps the TMPDIR of the compile that starts it. A caller's TMPDIR that its
+    run later removes would strand the server, so the launcher sets one beside the cache
+    directory of the server the compile goes to, and creates it."""
+    cache = tmp_path / "sccache"
+    for nice, want in (({}, f"{cache}-tmp"), ({"PALLADION_SCCACHE_NICE": "10"}, f"{cache}-nice10-tmp")):
+        env = {"PATH": os.environ["PATH"], "SCCACHE_DIR": str(cache), "SCCACHE_SERVER_PORT": "4271",
+               "PALLADION_SCCACHE_BIN": "/usr/bin/env", "TMPDIR": str(tmp_path / "gone"), **nice}
+        r = subprocess.run([str(REPO / "cmake/sccache-launch")], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert f"TMPDIR={want}" in r.stdout.splitlines()
+        assert os.path.isdir(want)
+
+
 def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed_job(repo, tmp_path):
     """Jobs run at the gate's own priority. Started niced by hand, the gate passes its
     niceness to the compiler cache (cmake/sccache-launch) and refuses to time anything."""

@@ -346,7 +346,7 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
     projected[2] = std::max(projected[2].value_or(0), std::min(pixels, nodes / 9));
   }
   projected[1] = std::max(projected[1].value_or(0), edges);
-  const PoolLimits limits{pixels, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple};
+  const auto limits = PoolLimits::for_view(c, apple);
   PoolLimits::Records effective;
   for (U i = 0; i < projected.size(); ++i) effective[i] = projected[i].value_or(0);
   if (!limits.fit(effective)) return calculate(c);

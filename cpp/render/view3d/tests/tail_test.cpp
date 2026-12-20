@@ -191,7 +191,7 @@ TEST(ViewTail, ReservePagesByTheLargestPermittedWorkAndTheDeviceLimit) {
   const tail::Rates rate{100, {10, 30, 100, 200}};
   // 1,000 ps less 100 fixed: at most 90,30,9,4 groups respectively;
   // the device additionally limits a dispatch to 32. All last pages ragged.
-  const auto plan = tail::reserve(rate, 1000, 32, {65, 31, 11, 9});
+  const auto plan = tail::reserve(rate, 1000, 32, {65, 31, 11, 9}, 1000);
   EXPECT_EQ(plan.quantum, (tail::Counts{32, 30, 9, 4}));
   EXPECT_EQ(plan.bands(), 10u);
   EXPECT_EQ(plan.max_ps, 1000u);
@@ -217,17 +217,32 @@ TEST(ViewTail, ReservePagesByTheLargestPermittedWorkAndTheDeviceLimit) {
 TEST(ViewTail, EmptyAndTooExpensiveClassesNeverGenerateUnboundedPages) {
   namespace tail = palladion::render::view3d::tail;
   const tail::Rates rate{100, {10, 30, 100, 200}};
-  const auto tight = tail::reserve(rate, 200, 32, {1, 0, 2, 4096});
+  const auto tight = tail::reserve(rate, 200, 32, {1, 0, 2, 4096}, 200);
   EXPECT_EQ(tight.tickets, (tail::Counts{1, 0, 2, 0}));
   EXPECT_EQ(tight.bands(), 3u);
   EXPECT_EQ(tight.max_ps, 200u);
-  const auto empty = tail::reserve(rate, 100, 32, {1, 1, 1, 1});
+  const auto empty = tail::reserve(rate, 100, 32, {1, 1, 1, 1}, 100);
   EXPECT_EQ(empty.bands(), 1u);  // N3 emits at least one repetition
   EXPECT_EQ(empty.page(0).count, 0u);
   EXPECT_EQ(empty.max_ps, 100u);
-  const auto unbounded = tail::reserve(rate, 0, 32, {2, 0, 0, 65});
+  const auto unbounded = tail::reserve(rate, 0, 32, {2, 0, 0, 65}, 0);
   EXPECT_EQ(unbounded.bands(), 4u);
   EXPECT_EQ(unbounded.max_ps, 6500u);
+}
+
+TEST(ViewTail, ARequestedPageMayExceedTheTargetButNotTheHardCeiling) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates rate{100, {10, 30, 100, 200}};
+  const tail::Counts demand{0, 0, 0, 3};
+  // Each group requires 300 ps including the dispatch's fixed cost.
+  const auto exact = tail::reserve(rate, 200, 32, demand, 300);
+  EXPECT_EQ(exact.tickets[3], 3u);
+  EXPECT_EQ(exact.quantum[3], 1u);
+  EXPECT_EQ(exact.bands(), 3u);
+  EXPECT_EQ(exact.max_ps, 300u);
+  const auto above = tail::reserve(rate, 200, 32, demand, 299);
+  EXPECT_EQ(above.tickets[3], 0u);
+  EXPECT_EQ(above.quantum[3], 0u);
 }
 
 TEST(ViewTail, LargestGroupsCannotReachTicketsEvenOnATinyRaster) {
@@ -235,7 +250,7 @@ TEST(ViewTail, LargestGroupsCannotReachTicketsEvenOnATinyRaster) {
   const tail::Rates cost{100, {10, 30, 100, 200}};
   for (uint pixels : {1, 100, 10239, 10240, 10241, 320 * 180, 3840 * 2160}) {
     const auto start = tail::scratch_words(pixels);
-    const auto plan = tail::reserve(cost, 0, 65535, {0, 0, 0, 1000}, false, uint(start / tail::key_words));
+    const auto plan = tail::reserve(cost, 0, 65535, {0, 0, 0, 1000}, 0, uint(start / tail::key_words));
     ASSERT_GE(start, 2ull * pixels);
     ASSERT_GT(plan.quantum[3], 0u);
     ASSERT_LE(5ull * 4096 * plan.quantum[3], start);
