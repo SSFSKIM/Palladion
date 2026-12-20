@@ -4351,8 +4351,19 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
                 why = a.takeWhy();
             }
         }
-        if (counted) refuse(std::move(why), d, rule);
-        else refuseMemory(std::move(why), d);
+        // The recording's stop allocates (its settlement, its completion's snapshot). Should it throw once the pass's
+        // answer has recorded the frame's wait, that wait goes with the answer that is not given, as placementAnswer's
+        // own judgement does: a call of the frame ends the refusal it waits on (FrameCall).
+        try {
+            if (counted) refuse(std::move(why), d, rule);
+            else refuseMemory(std::move(why), d);
+        } catch (...) {
+            if (refused_.waits()) {
+                const FrameCall end(*dev, frame.get());
+                (void)end;
+            }
+            throw;
+        }
     }
     runAll(d);
 }
