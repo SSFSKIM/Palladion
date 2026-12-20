@@ -7,6 +7,7 @@
 #include "motion_project.h"
 #include "illustration_view.h"
 #include "motion_cut.h"
+#include "motion_cut_wire.h"
 #include "palladion/eval/time.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/scene/bridge.h"

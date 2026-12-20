@@ -133,3 +133,55 @@ reaches a strip must independently clear a horizontal margin of 0.02 px.
 Keep the ordinary broad route unless joint wins after charging discovery,
 source walks, saved values, construction, packet and receiver costs. No
 production chooser or device implementation is changed by this witness.
+
+## Isolated geometric cuts: what the extra record can and cannot do
+
+`Cut.*` uses both original packages: `PLD_MOTION_ILLUSTRATION` (200 and
+274) and `PLD_MOTION_LINEARITY` (535, 575, 605, 978, 1010). The existing
+hash variables pin those packages. Each position contributes all of its
+distinctly submitted poses; counts are visits, not unique geometry.
+`CutWire.*` exercises transport separately. All are CPU-only tests in
+`pq-illustration-test`.
+
+Read [the scan](../c11/pq_incremental/n1/motion_cut_detail.h) as a side
+channel. Its oriented line and opacity describe continuous ink after
+flattening. They **do not** replace stock packed area, the four point
+fields, opening pick or the stock run key. At equal packed values, two
+different cuts can leave different portions of a contrast edge visible.
+An alternative resolve using that information must distinguish those
+cuts even across a return. Conversely, a geometric sample can miss by
+less than a rounding unit and stock can still classify it as covered.
+
+[The census](illustration_cut.inc) checks every strip operand and every
+claimed crossing against independently clipped geometry and signed ray
+tests, including other draws covering the pixel without local edges.
+The geometry oracle is deliberately expensive. Its copies, sorted
+exact-key dictionaries and cold verification tape are not production
+work. The per-row packets, in contrast, are actually encoded, including
+empty rows. Their bytes are **in addition to** stock; `stock_B` covers
+tile headers, commands and data, not a complete output image.
+
+[The point audit](illustration_points.inc) resolves three separate
+questions on the same emitted stream, without filtering it:
+
+* Which side contains a standard sample according to the line? Exact
+  ties are reported separately. To inspect the stock decision, order
+  endpoints by height, start from the nearer endpoint used by
+  `make_pieces`, apply the near/far evaluation and strict column test,
+  then interpret the result with the original ink orientation. Compare
+  with the actual command bit (or implicit FILL/absence) and packed
+  alpha. `rounded_ties` counts non-ties landing exactly on the stock
+  threshold. `direct_vs_stock` asks whether always evaluating in double
+  **before** narrowing to float would give the same point bit.
+* How expensive would stronger admission be? `disputes` counts pixels,
+  not taps. `if_proximity_drop` counts cuts with a tap within 1/1024 px
+  of the line; this is a measured heuristic, not a certified error bound.
+  A one-pixel diagram rule can lose both edges along its entire length.
+  `if_q8_or_point_drop` additionally withholds cases where ideal area
+  rounded to a byte and multiplied by the paint fails to reproduce the
+  packed colour. This includes MASK results, not just integration error.
+* Is a geometric cut useful even when its stock appearance is clear or
+  full? Keep those in `eligible/candidates` (contact yield). To measure
+  reach among strictly partial stock alpha values instead, use
+  `eligible_partial/stock_partial`. Translucent interiors can contribute
+  to that denominator without any geometric cut.

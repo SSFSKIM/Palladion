@@ -115,6 +115,7 @@ function(pq_motion_target)
         }" decode "${decode}")
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-decode.inc" CONTENT "@decode@" @ONLY)
     target_sources(pq-illustration-test PRIVATE
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_cut_wire_test.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_damage_test.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_gate.cpp"
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_project_test.cpp"
