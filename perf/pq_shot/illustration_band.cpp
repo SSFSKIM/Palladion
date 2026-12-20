@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 #include <iostream>
+#include <limits>
 
 namespace palladion::pq::motion {
 namespace {
