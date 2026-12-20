@@ -1664,7 +1664,8 @@ public:
     WaitBook& operator=(const WaitBook&) = delete;
     WaitBook& operator=(WaitBook&&) = delete;
     bool beginCall(FrameImpl& f);
-    bool refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield);
+    bool refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield,
+                 const FrameImpl::WaitChunk& chunk);
     void told(FrameImpl& f);
     bool woke(FrameImpl& f);
     bool growth(FrameImpl& f, bool on);
@@ -1696,11 +1697,12 @@ inline bool WaitBook::beginCall(FrameImpl& f) {
     return counted(f, was);
 }
 
-inline bool WaitBook::refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield) {
+inline bool WaitBook::refused(FrameImpl& f, const RoomSample& rec, uint64_t need, bool deficit, bool yield,
+                              const FrameImpl::WaitChunk& chunk) {
     (void)yield;  // the second form's: none yet
     FrameImpl::Wait& w = f.wait_.w_;
     const bool was = w.waits();
-    w.rec = rec, w.need = need, w.chunk = f.reqChunk_, w.told = false;
+    w.rec = rec, w.need = need, w.chunk = chunk, w.told = false;
     w.kind = deficit ? FrameImpl::Wait::Kind::Deficit : FrameImpl::Wait::Kind::Placement;
     return counted(f, was);
 }
@@ -1852,7 +1854,8 @@ private:
     void beginCall(FrameImpl& f);
 
 public:
-    void refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield);
+    // `chunk`: the request's fresh chunk (a kept make's, taken at the make); null, the frame's current request's.
+    void refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk = nullptr);
     void told(FrameImpl& f);
     void woke(const Waiter& w);
     void growth(FrameImpl& f, bool on);
@@ -1934,7 +1937,10 @@ public:
     // the frame and carries its room as the deciding hold found it (`s`, a FrameCall's sample; never read here).
     // `local` false: a refusal for the device's own memory outside the frame's arenas (a pass's attachment view at its
     // open), which the frame's local room cannot answer: its ticket carries no frame generation (gpu.h, RoomTicket).
-    Refusal placementAnswer(Refusal r, const FrameSample& s, bool local = true);
+    // `chunk`: the fresh chunk the refused request would make, when it is not the frame's current request's (a kept
+    // make's, answered at the call's exit: another call of the frame may have asked since).
+    Refusal placementAnswer(Refusal r, const FrameSample& s, bool local = true,
+                            const FrameImpl::WaitChunk* chunk = nullptr);
     // Budget::whenRoom, under the lock: false (keeping nothing) for another device's ticket or a Frame ticket whose
     // frame is gone; else judged now (a late registration sees what it missed) and called at once, or kept.
     bool registerTicket(const RoomTicket& t, std::function<void()> fn);
@@ -2271,9 +2277,11 @@ public:
         void committed(const AtCommit& at) { at_ = at; }
         // A make's request: a fresh reservation's (takeChunk, for makeChunk), or the in-lock fallback's within the
         // call's maker span. Its frame's budget, the reservation the frame needs (whether it can ever fit), the frame,
-        // the chunk, and the slot being placed: what the device's refusal of the make, or a cut, is reported for.
+        // the chunk, and the slot being placed: what the device's refusal of the make, or a cut, is reported for. And
+        // the chunk as the frame's wait records it (its kind, bytes and lineage key), taken now: a later request of
+        // the frame, another call's, replaces the frame's own (FrameImpl::reqChunk_).
         void making(BudgetImpl* b, uint64_t needs, FrameImpl* f, MemKind kind, uint64_t chunk) {
-            made_ = {b, needs, f, kind, chunk, placing_};
+            made_ = {b, needs, f, kind, chunk, placing_, f->reqChunk_};
         }
         // A lowered limit undid the reservation before its make (makeChunk): its root's marks from before the cut.
         void cut(uint64_t marks) { cutMarks_ = marks; }
@@ -2294,6 +2302,7 @@ public:
             MemKind kind = MemKind::Scratch;
             uint64_t chunk = 0;
             uint32_t slot = UINT32_MAX;
+            FrameImpl::WaitChunk wait;
         } made_;
         uint64_t cutMarks_ = 0;
         Refusal own_;
@@ -2815,7 +2824,8 @@ CallAnswer Composer::device(DeviceImpl& d, const DeviceImpl::Call& c) {
     // On the maker's commit, never Never itself (Never is the standing refusal's, on a retry that made no entry),
     // answered as a placement's: its frame's room as the retry found it, its frame's wait, and a stall that tells its
     // waiters (stalledWith: a growth circle's one end is judgeStall's).
-    const Refusal r = d.placementAnswer(d.deviceWait(c.entry, x.at_, m.budget, m.bytes, m.frame), x.sample_);
+    const Refusal r =
+        d.placementAnswer(d.deviceWait(c.entry, x.at_, m.budget, m.bytes, m.frame), x.sample_, true, &m.wait);
     return CallAnswer(r, RefusalKind::Physical, std::move(why));
 }
 
@@ -3010,18 +3020,18 @@ void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
     f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
 }
 
-Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local) {
+Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local, const FrameImpl::WaitChunk* chunk) {
     if (!r.waits() || !s.frame()) return r;
     FrameImpl& f = *s.frame();
     const needplan::Obstacle o = TA::token(r.ticket()).obstacle;
     if (o == needplan::Obstacle::Frame) {  // a frame-local deficit: its caller grows the frame (never AHolderEnds)
-        refused(f, r, true, false);
+        refused(f, r, true, false, chunk);
         return r;
     }
     nameFrame(f);
     if (local) TA::placement(r, s);
     if (o == needplan::Obstacle::Gate) return r;  // the gate is a maker in flight: no waiting
-    refused(f, r, false, false);
+    refused(f, r, false, false, chunk);
     // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told. The
     // judgement allocates: should it throw, the wait just recorded goes with the answer that is not given.
     bool stalled = false;
@@ -3058,13 +3068,13 @@ void FrameCall::noWait() {
 
 FrameSample FrameCall::sample() const { return f_ ? FrameSample(f_, f_->seq_, f_->gen_) : FrameSample(); }
 
-void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield) {
+void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk) {
     const RoomTicket& t = r.ticket();
     const RoomSample rec{TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
                          TA::frameGen(t)};
     const uint64_t need = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
     nameFrame(f);  // may allocate: before the record changes
-    waitFlipped(f, book_.refused(f, rec, need, deficit, yield));
+    waitFlipped(f, book_.refused(f, rec, need, deficit, yield, chunk ? *chunk : f.reqChunk_));
 }
 
 void DeviceImpl::told(FrameImpl& f) { book_.told(f); }
