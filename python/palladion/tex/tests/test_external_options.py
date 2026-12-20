@@ -5,6 +5,7 @@ import pytest
 import palladion as P
 from palladion.core import invocation
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.layout import Flex
 from palladion.tex import SingleStringMathTex, tex_lock
 from palladion.tex.tests.test_external import project, require_tex  # noqa: F401
 
@@ -96,3 +97,54 @@ def test_empty_paint_does_not_lose_an_earlier_family_override(scene):
     eq.set_color(P.BLUE).set_color_by_tex_to_color_map({"missing": P.GREEN})
     scene.materialize_tex(eq)
     assert eq[0][0].get_color() == P.BLUE
+
+
+@pytest.mark.parametrize("options", [{"height": 2}, {"width": 40}, {"organize_left_to_right": True}])
+def test_cold_flex_build_settles_options_without_layout(scene, project, fake, options):
+    require_tex()
+    eq = P.MathTex("x", r"\kern-2em y", engine="tex", **options)
+    with invocation.building(scene, project[0], project[1].root):
+        scene.add(Flex(eq, P.Dot()))
+        scene.timeline = P.Wait(.2)
+        assert scene.to_wire(for_build=True).startswith(b"PLDN")
+    # No layout provider: inspect the size handed to layout, not the resulting slot.
+    if "organize_left_to_right" in options:
+        assert [p.tex_string for p in eq] == [r"\kern-2em y", "x"]
+    else:
+        x0, y0, x1, y1 = eq.ink_box()
+        extent = y1 - y0 if "height" in options else x1 - x0
+        assert extent * eq.node.current("scale")[0] == pytest.approx(2)
+
+
+def test_constructor_size_and_order_precede_an_authored_transform(scene):
+    require_tex()
+    eq = P.MathTex("x", r"\kern-2em y", engine="tex", height=2, organize_left_to_right=True)
+    eq.node.translation = (4, 5, 0)
+    eq.node.scale = (3, 3, 3)
+    eq.node.angle = 3 * P.PI
+    scene.materialize_tex(eq)
+    assert eq.node.current("angle") == pytest.approx(3 * P.PI)  # starting turn of any subsequent animation
+    assert eq.height == pytest.approx(6)
+    assert eq.get_center() == pytest.approx([4, 5, 0])
+    assert [p.tex_string for p in eq] == [r"\kern-2em y", "x"]
+
+
+@pytest.mark.parametrize("options", [{"height": 0}, {"height": 2, "tex_to_color_map": {"x": P.RED, "y": "invalid"}}])
+def test_failed_options_refuse_partial_ink_on_reads_and_retried_handover(scene, options):
+    require_tex()
+    eq = P.MathTex("x", "y", engine="tex", **options)
+    part = eq[0]
+    scene.add(eq)
+    scene.timeline = P.Wait(.2)
+    with pytest.raises(DiagnosticError, match="TYPESET_INVALID"):
+        scene.to_wire(for_build=True)
+    for read in (eq.ink_box, lambda: eq.height, lambda: eq[0], lambda: part[0], scene.to_wire):
+        with pytest.raises(DiagnosticError, match="TYPESET_INVALID"):
+            read()
+
+
+def test_empty_part_sorts_at_the_unplaced_equations_origin(scene):
+    require_tex()
+    eq = P.MathTex("x", r"\phantom{z}", "y", engine="tex", organize_left_to_right=True)
+    scene.materialize_tex(eq)
+    assert [p.tex_string for p in eq] == ["x", r"\phantom{z}", "y"]

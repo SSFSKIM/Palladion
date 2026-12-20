@@ -156,6 +156,7 @@ def _changed(site):
 
 
 def page(eq):
+    eq._check_external()
     found = vars(eq.node).get("_tex_page")
     scope = invocation.build_scope.get()
     if scope is not None:
