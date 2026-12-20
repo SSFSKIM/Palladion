@@ -16,7 +16,9 @@ made for that read, over fresh copies of the shadows it holds, so nothing of the
 changes. Refused by name (`PLAY_READ_UNKNOWN`), with the form that reads the engine's state:
 a read of an object whose end state the play that touched it is not ported for here, and a
 read of an object an updater moves (it moves every frame, so no line of the script knows
-where it stands), once a play has run with it on the scene.
+where it stands), once a play has run with it on the scene; and a read of where an object
+placed by avoidance stands (`avoid`), through anything that holds it or that it holds, once a
+play has run: the build chooses its candidate from the obstacles' sweep (`_placed`).
 
 The end states are known only where proved (`ScriptState._decide`, the proved list), for a
 play of one animation or of several that stand apart (below): a leaf, by its class and the shape of its arguments (the
@@ -73,6 +75,13 @@ _BOX_READS = frozenset({
     "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir", "length_over_dim", "get_width", "get_height",
     "get_depth", "get_coord", "get_x", "get_y", "get_z", "width", "height", "depth"})
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
+_PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
+# The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
+# or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
+_TRANSLATION_FREE = frozenset({
+    "get_width", "get_height", "get_depth", "length_over_dim", "width", "height", "depth", "get_length",
+    "get_arc_length", "get_angle", "get_slope", "get_vector", "get_unit_vector", "get_num_points", "get_num_curves",
+    "get_nth_curve_length", "get_nth_curve_length_pieces"})
 # The `.animate` methods that write paint alone (the target's points are the subject's own).
 _PAINT_METHODS = frozenset({
     "set_color", "set_fill", "set_stroke", "set_opacity", "set_fill_color", "set_stroke_color", "set_fill_opacity",
@@ -604,6 +613,7 @@ class ScriptState:
         from palladion.animation.rotation import Rotate, Rotating
         from palladion.animation.specialized import Broadcast
         from palladion.animation.transform import FadeToColor, ScaleInPlace
+        from palladion.layout.avoidance import Rechoose
         from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
@@ -616,6 +626,10 @@ class ScriptState:
         # (an edit of a handle's base inside it is refused: test_play_form's base-edit test).
         # Cases "wait", "add".
         if kind in (Wait, Hold, _add.Add, _do.Do):
+            return _NOOP_DECISION
+        # A re-choice writes no translation (Manim has none): where its label stands is the
+        # build's, and a read of that is refused as any read of a placed object is (`_placed`).
+        if kind is Rechoose:
             return _NOOP_DECISION
         # Its own shapes, or copies of its subject; the subject is never written, at any rate.
         # Cases "flash", "circumscribe", "broadcast", "passing_flash_thinning", "focus_on".
@@ -787,14 +801,19 @@ class ScriptState:
             earlier = self._left(d.subject)
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
             remedy = _EARLIER if earlier else ""
+        reads = None
         for op in d.operands if why is None else ():
             if self._operand_unknown(op):
                 earlier = self._left(op)
                 why = f"reads {op!r}, which {earlier or 'an updater moves, so its state at this line is not known here'}"
                 remedy = _EARLIER if earlier else ""
                 break
+            placed = _placed(op)
+            if placed is not None:  # it reads where the build places op: where it leaves its subject is not known
+                why, reads = f"reads {op!r}, and {_placed_why(op, placed)}", _PLACING
+                break
         if why is not None:
-            self.mark_unknown(d.subject, leaf.item, why, remedy=remedy)
+            self.mark_unknown(d.subject, leaf.item, why, reads=reads, remedy=remedy)
             return False
         return True
 
@@ -921,6 +940,7 @@ class ScriptState:
             raise
         partly = False  # a mark that leaves this read answered: the answer is not kept for another read
         placed = False
+        whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x in _contributors(family):
             placed = placed or self.shadowed(x)
             mark = self.unknown.get(id(x))
@@ -934,6 +954,15 @@ class ScriptState:
             event = _carries_updater(x)
             if event is not None:
                 _refuse_updated(h, name, x, event)
+            # A copy states the same avoidance, so the build places it too. A shadow is read inside
+            # an answer or a replay: the read of the object it stands for is the one checked.
+            if name != "copy" and _avoids(x) and not self._is_shadow(h):
+                partly = True  # what a read answers depends on its name: not kept for another read
+                if _category(name) == "paint":
+                    continue
+                if name not in _TRANSLATION_FREE or not _moves_whole(h, x):
+                    _refuse_placed(h, name, x)
+                whole = True
         if copy_memo is not None:
             return self._made_for_read(h, family, copy_memo)
         got = self.memo.get(id(h))
@@ -941,11 +970,16 @@ class ScriptState:
             if not partly:
                 self._keep(h, version, "shadow")
             return got
+        if whole:  # from a shadow, whose own reads (a length read through its ends) are not checked again
+            return self.touch(h)
         if not placed:
             if not partly:
                 self._keep(h, version, "self")
             return None
         return self._made_for_read(h, _handles(h), {})
+
+    def _is_shadow(self, h) -> bool:
+        return any(v is h for v in self.memo.values()) or any(v is h for f in self._frozen for v in f.values())
 
     def _keep(self, h, version, decision: str) -> None:
         try:
@@ -1025,6 +1059,35 @@ def _owners_above(h) -> list:
     return out
 
 
+def _avoids(h) -> bool:
+    node = h.__dict__.get("node")
+    return node is not None and getattr(node, "avoid", None) is not None
+
+
+def _placed(h):
+    """The object placed by avoidance that moves what a read of `h` answers (`h`, one of its
+    family, or an owner above one), else None."""
+    from palladion.mobject.membership import reachable
+
+    try:
+        family = reachable([h])
+    except ValueError:
+        return None
+    return next((x for x in _contributors(family) if _avoids(x)), None)
+
+
+def _moves_whole(h, x) -> bool:
+    """Whether `x`'s placement moves `h` as a whole: `x` is `h` or an owner above it."""
+    return x is h or any(o is x for o in _owners_above(h))
+
+
+def _placed_why(h, x) -> str:
+    how = "at the first candidate the build proves clear of its obstacles over their sweep, when the scene is built"
+    if x is h:
+        return f"avoid(...) places {h!r} {how}"
+    return f"{h!r} moves with {x!r} (of its family or an owner above it), which avoid(...) places {how}"
+
+
 def _carries_updater(h):
     """The updater in force on `h` attached on the handle, once a play has run with `h` on
     the scene (its base taken by a play), else None."""
@@ -1098,6 +1161,13 @@ def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)} is read after the {what} at {site}{whose}, which {mark.why}, so this line cannot "
               f"read where Manim's script would. {mark.remedy}{_remedy(h, name)}.", file, line)
+
+
+def _refuse_placed(h, name: str, x) -> None:
+    file, line = _read_site(name)
+    raise DiagnosticError(
+        CODE, f"{h!r}.{_read(name)} is read after a play, and {_placed_why(h, x)}, so no line of the script knows "
+              f"where it stands. {_remedy(h, name)}.", file, line)
 
 
 def _refuse_updated(h, name: str, x, event) -> None:

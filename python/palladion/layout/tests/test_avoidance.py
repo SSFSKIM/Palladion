@@ -86,3 +86,118 @@ def test_missing_candidates_cannot_clear_a_declared_placement():
     with pytest.raises(ValueError, match="candidate"):
         P.avoid(label, obstacle, candidates=None, clearance=.1)
     P.Rechoose(label)
+
+
+# -- the play form's reads: the build places a label, so the script's line cannot ----------------
+def placed_scene():
+    """A label whose one candidate is far from its base, an obstacle, and a bystander."""
+    scene = P.Scene(fps=30)
+    obstacle = square("train")
+    label = P.avoid(square("sign"), obstacle, candidates=[(4., 2.)], clearance=.1)
+    other = square("other")
+    scene.add(obstacle, label, other)
+    return scene, obstacle, label, other
+
+
+def unknown(read):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match=r"PLAY_READ_UNKNOWN.*avoid.*\.live") as e:
+        read()
+    return str(e.value)
+
+
+@pytest.mark.parametrize("step", ["wait", "obstacle", "label"])
+def test_a_read_of_where_a_placed_label_stands_after_a_play_is_unknown(step):
+    scene, obstacle, label, _ = placed_scene()
+    if step == "wait":
+        scene.wait()
+    elif step == "obstacle":
+        scene.play(obstacle.animate.shift(P.RIGHT))
+    else:  # an ordinary shift of the label itself still plays: it is added to the placement
+        scene.play(label.animate.shift(P.RIGHT))
+    message = unknown(label.get_center)
+    assert "sign" in message and "next_to" in message
+    for read in (label.get_top, lambda: label.get_corner(P.UR), label.get_x, lambda: label.points,
+                 label.get_bounding_box):
+        unknown(read)
+    # What placement leaves alone still answers: its size and paint, and the obstacle.
+    assert label.width == pytest.approx(.4) and label.get_height() == pytest.approx(.4)
+    assert label.get_fill_opacity() == pytest.approx(1)
+    shift = 1. if step == "obstacle" else 0.
+    np.testing.assert_allclose(obstacle.get_center(), [shift, 0., 0.], atol=1e-9)
+    # The engine's read is the remedy, and the score still builds.
+    assert label.live.get_center() is not None
+    scene.play(label.animate.shift(P.RIGHT))
+    scene.to_wire()
+
+
+def test_a_read_through_a_group_or_an_owner_that_holds_a_placed_label_is_unknown():
+    scene = P.Scene(fps=30)
+    obstacle = square("train")
+    axes = P.Axes(x_range=[-1, 1], y_range=[-1, 1], x_length=2, y_length=2)
+    P.avoid(axes, obstacle, candidates=[(3., 1.)], clearance=.1)
+    label, loose = P.avoid(square("sign"), obstacle, candidates=[(4., 2.)], clearance=.1), square("loose")
+    group = P.VGroup(label, loose)
+    scene.add(obstacle, axes, group)
+    scene.play(obstacle.animate.shift(P.RIGHT))
+    unknown(group.get_center)  # a group's box holds the label's
+    unknown(group.get_width)  # and its extent spans the label's place
+    unknown(axes.x_axis.get_center)  # a member moves with the owner placed above it
+    unknown(lambda: axes.c2p(0, 0))
+    assert axes.x_axis.get_length() == pytest.approx(2.)  # its own length does not move
+    np.testing.assert_allclose(loose.get_center(), [0., 0., 0.], atol=1e-9)
+
+
+def test_an_animation_that_reads_a_placed_label_leaves_its_subject_unknown():
+    """The capture form places `other` by the engine's state, which the script's line does
+    not hold: a later plain read of where `other` stands is unknown, and its paint is not."""
+    scene, _, label, other = placed_scene()
+    scene.play(other.animate(run_time=0).next_to(label, P.UP))
+    message = unknown(other.get_center)
+    assert "sign" in message
+    assert other.get_fill_opacity() == pytest.approx(1)
+    scene.play(label.animate.shift(P.RIGHT))  # a shadow of the label read later is no better
+    scene.play(other.animate(run_time=0).next_to(label, P.DOWN))
+    unknown(other.get_center)
+    scene.to_wire()
+
+
+def test_a_base_edit_that_reads_a_placed_label_after_a_play_is_refused():
+    scene, _, label, _ = placed_scene()
+    scene.wait()
+    unknown(lambda: P.Dot().next_to(label, P.UP))
+
+
+def test_a_read_before_any_play_is_unchanged():
+    _, _, label, _ = placed_scene()
+    label.shift(P.RIGHT)
+    np.testing.assert_allclose(label.get_center(), [1., 0., 0.], atol=1e-9)
+
+
+@pytest.mark.parametrize("form", ["play", "timeline"])
+def test_a_late_avoid_names_its_candidates_before_the_timeline_and_rechoose(form):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    scene, obstacle, label, _ = placed_scene()
+    if form == "play":
+        scene.play(obstacle.animate.shift(P.RIGHT))
+    else:
+        scene.timeline = label.animate.shift(P.RIGHT)
+        scene.to_wire()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        P.avoid(label, obstacle, candidates=[(1., 1.)], clearance=.1)
+    message = str(e.value)
+    assert "Rechoose(" in message and "candidate" in message
+    assert "animate(run_time=0).avoid" not in message and "animate.avoid" not in message
+    assert ("before the first play" if form == "play" else "before the timeline") in message
+
+
+def test_a_scale_and_a_rechoice_leave_a_placed_labels_size_and_paint_known():
+    scene, _, label, _ = placed_scene()
+    scene.play(label.animate.scale(2))  # about a centre the script's line does not hold: its size still answers
+    assert label.width == pytest.approx(.8)
+    scene.play(P.Rechoose(label))
+    assert label.get_width() == pytest.approx(.8) and label.get_fill_opacity() == pytest.approx(1)
+    unknown(label.get_center)
+    scene.to_wire()
