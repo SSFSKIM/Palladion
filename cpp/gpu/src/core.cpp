@@ -4342,23 +4342,28 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
     Deferred d;
     {
         DeviceLock l(dev->m_);
+        // Whether this refusal's own answer recorded its frame's wait, in this hold: a waiting answer, or a stall's
+        // AHolderEnds, which records the wait told (placementAnswer). Only this call's composer sets it, never an earlier
+        // refusal of the recording (`refused_` keeps that one), so the rollback below takes back this record alone.
+        bool recorded = false;
         if (state() != RecordingState::Refused && refusalKind_ == RefusalKind::None) {
             refusalKind_ = kind;
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
             if (kind == RefusalKind::Physical && frame && live()) {
                 CallAnswer a = Composer::passOpen(*dev, *this, std::move(why));
                 refused_ = a.refused(), refusalShortfall_ = a.shortfall();
+                recorded = refused_.waits() || refused_.action() == Refusal::Action::AHolderEnds;
                 why = a.takeWhy();
             }
         }
         // The recording's stop allocates (its settlement, its completion's snapshot). Should it throw once the pass's
         // answer has recorded the frame's wait, that wait goes with the answer that is not given, as placementAnswer's
-        // own judgement does: a call of the frame ends the refusal it waits on (FrameCall).
+        // own judgement does: a call of the frame ends the refusal it waits on, its told flag with it (FrameCall).
         try {
             if (counted) refuse(std::move(why), d, rule);
             else refuseMemory(std::move(why), d);
         } catch (...) {
-            if (refused_.waits()) {
+            if (recorded) {
                 const FrameCall end(*dev, frame.get());
                 (void)end;
             }
