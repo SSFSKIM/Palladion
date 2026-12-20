@@ -79,6 +79,8 @@ class Transform(Morphing):
     item should instead address the target's original family.
     """
 
+    _positional_alignment = True
+
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
         if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
             return ReplacementTransform(*args, **kwargs)
@@ -133,7 +135,7 @@ class Transform(Morphing):
             final = self._progress(1., i, len(self._nodes)) if source or target else 1.
             records.append(ResultRecord(self, i, pair.node, Result(self, i, pair.node),
                                         faded_source=source, faded_target=target, final_progress=final))
-        compiler.lens.give(self, self._aligned, records)
+        compiler.lens.give(self, self._aligned, records, positional=self._positional_alignment)
 
     def _families(self):
         what = type(self).__name__
@@ -142,8 +144,11 @@ class Transform(Morphing):
         self._refuse_inner(source)
         self._refuse_followers(source)
         self._aligned = source
+        return self._pair_ends(source, target)
+
+    def _pair_ends(self, source, target):
         return [(s, End(_FadedCopy(t.handle, self)) if t.faded and not isinstance(t.handle.node, Glyph) else t)
-                for s, t in align(source, target, what)]
+                for s, t in align(source, target, type(self).__name__)]
 
     def _end_node(self, end: End):
         from palladion.core import Group as CoreGroup

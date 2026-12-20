@@ -2406,6 +2406,7 @@ def _exported_fixtures(a, b, line, arrow):
         "FadeTransformPieces": P.FadeTransformPieces(a, b), "TransformFromCopy": P.TransformFromCopy(b, a),
         "ClockwiseTransform": P.ClockwiseTransform(a, b), "CounterclockwiseTransform": P.CounterclockwiseTransform(a, b),
         "TransformMatchingShapes": P.TransformMatchingShapes(a, b),
+        "TransformMatchingTex": P.TransformMatchingTex(P.MathTex("x"), P.MathTex("y")),
         "Transform": P.Transform(a, b), "ReplacementTransform": P.ReplacementTransform(a, b),
         "Wait": TL.Wait(1.0), "Hold": TL.Hold(),
         "SmoothedVectorizedHomotopy": P.SmoothedVectorizedHomotopy(lambda x, y, z, t: (x, y, z), a),
@@ -2455,6 +2456,7 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    "TransformMatchingTex": ("own",),  # its fixture has a separate equation subject
     "Transform": ("a",),  # reads b; its private result paths do not exist at the footprint pass
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
@@ -2487,7 +2489,11 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
     footprints (`_footprint`), read as the pass reads them, touch exactly the
     declared objects' families (and nodes of its own only where `own` is declared for writes). A
     new class fails until it is declared, whatever objects it takes, directly or in a group."""
+    from contextlib import ExitStack
+
     from palladion.animation.updaters import UpdaterRefused
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
     from palladion.timeline.compile import Compiler
 
     def leaves(x):
@@ -2510,7 +2516,9 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
         a, b, line, arrow = objects()
         x = _exported_fixtures(a, b, line, arrow)[name]
         W: dict = {}
-        with pytest.MonkeyPatch.context() as mp:
+        with pytest.MonkeyPatch.context() as mp, ExitStack() as stack:
+            if name == "TransformMatchingTex":
+                stack.enter_context(using_measure_provider(FakeStructures()))
             mp.setattr(Compiler, "_footprint", staticmethod(lambda leaf: W.update(fp(leaf)) or fp(leaf)))
             s = TL.Scene(fps=10, frame_clock="manim")
             s.add(a, b, line, arrow)

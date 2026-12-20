@@ -2209,7 +2209,7 @@ brace = {manim = "AssertionError"}
 
 dashed = {manim = "AssertionError"}
 
-equation = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+equation = "builds"
 
 "flex layout" = {manim = "AssertionError"}
 

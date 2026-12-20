@@ -100,6 +100,7 @@ SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
     "MathTex": lambda cls: cls("x"),
+    "TransformMatchingTex": lambda cls: cls(palladion.MathTex("x"), palladion.MathTex("2x")),
     "SingleStringMathTex": lambda cls: cls("x"),
     "Tex": lambda cls: cls("x"),
     "Title": _structured(lambda cls: cls("x")),
