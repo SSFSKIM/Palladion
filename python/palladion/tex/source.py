@@ -130,19 +130,22 @@ class Source:
                 w.seam = not paragraph  # in a paragraph the marker itself ends a control word
         self.source = w.out.decode()
         assert not paragraph or self.source == self.author
-        # Actual TeX receives specials at selection boundaries. Splitting a
-        # control sequence would turn \frac into \fr ... c when isolating a.
-        self._author_bytes = self.author.encode()
-        self._interior = set()
-        if external:
-            for match in re.finditer(r"\\(?:[a-zA-Z]+|.)", self.source):
-                start = len(self.source[:match.start()].encode())
-                self._interior.update(range(start + 1, start + len(match[0].encode())))
         self._pos = w.pos
         starts = [a for a, _ in self.author_spans]
         ends = starts[1:] + [len(self._pos)] if starts else []
         self.part_spans = [self.to_source(s, e) if e > s else Span(self._at(s), self._at(s))
                            for s, e in zip(starts, ends, strict=True)]
+
+        # Real TeX receives specials around parts and selections. A marker
+        # ends a control word even with no separator. Within each part,
+        # don't split a command (e.g. the a in \frac is not an atom).
+        self._author_bytes = self.author.encode()
+        self._interior = set()
+        if external:
+            control = re.compile(rb"\\(?:[a-zA-Z]+|.)")
+            for part in self.part_spans:
+                for token in control.finditer(w.out, part.start, part.end):
+                    self._interior.update(range(token.start() + 1, token.end()))
 
     def _at(self, a: int) -> int:
         return self._pos[a] if a < len(self._pos) else len(self.source.encode())

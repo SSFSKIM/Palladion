@@ -307,3 +307,15 @@ def test_two_spellings_of_one_marked_page_retain_their_own_source_ranges(project
     for eq in eqs:
         assert len(eq[0]) == 2
         assert len(eq.select_tex("2")) == 1
+
+
+def test_external_paragraph_parts_terminate_a_control_word(project):
+    require_tex()
+    s = P.Scene(fps=30)
+    s.lock_dir, s.blob_store = project[0].with_suffix(".lock"), project[1]
+    text = P.Tex(r"\LaTeX", "xyz", engine="tex", tex_to_color_map={"x": P.RED})
+    s.materialize_tex(text)
+    assert len(text.select_tex(r"\LaTeX")) == len(text[0]) > 0
+    assert len(text.select_tex("xyz")) == 3
+    assert len(text.select_tex("x")) == 1
+    assert text[1][0].get_color() == P.RED
