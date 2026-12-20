@@ -43,7 +43,7 @@ struct Pose {
   std::vector<uint64_t> active;
   std::vector<int> queue;
   // Last command covering this cell, plus one. A zero head is empty.
-  std::array<U,cols> head;
+  std::unique_ptr<U[]> head;
   size_t live=0;
 
   explicit Pose(ThreadPool& pool):e(pool) {}
@@ -134,14 +134,17 @@ struct Pose {
     w.command_words+=b.commands.size();
     w.coverage_words+=b.data.size();
     std::ranges::fill(b.tiles,0);
-    head.fill(0);
-    w.head_clears+=cols;
+    if (head) {
+      std::fill_n(head.get(),cols,0);
+      w.head_clears+=cols;
+    }
     for (const auto& entry:row.entries) {
       ++w.entries;
       auto* h=b.tiles.data()+4*entry.wt;
       h[0]=entry.start;
       h[1]=entry.count;
       h[3]=entry.complex;
+      if (!head) continue;
       for (U ci=entry.start;ci<entry.start+entry.count;++ci) {
         const auto cmd=b.commands[2*ci];
         ++w.command_reads;
@@ -172,8 +175,8 @@ struct Pose {
     }
   }
   size_t descriptor_bytes() const {
-    return sizeof(*this)+cap(e.items)+cap(e.row_items)+cap(ordinal)+cap(next)+cap(active)+
-           cap(queue)+cap(b.paints)+cap(b.positions);
+    return sizeof(*this)+(head ? cols*sizeof(U) : 0)+cap(e.items)+cap(e.row_items)+
+           cap(ordinal)+cap(next)+cap(active)+cap(queue)+cap(b.paints)+cap(b.positions);
   }
   size_t row_bytes() const { return cap(b.tiles)+cap(b.commands)+cap(b.data); }
 };
@@ -260,6 +263,101 @@ bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w,bool early=false) {
   }
 }
 
+// Each stock draw contributes disjoint, increasing, cell-aligned spans
+// within a wide header. Visit them in reverse (draw, column) order.
+// Unmatched portions can be rejected without inspecting earlier
+// commands; an opaque reset also retires its columns permanently.
+struct Reverse {
+  const StripBuffer& src;
+  U begin,pos,word=0,rank=0,bits=0;
+  Reverse(const StripBuffer& b,U t):src(b),begin(b.tiles[4*t]),pos(begin+b.tiles[4*t+1]) {}
+  const Paint& paint() const { return src.paints[word>>16]; }
+  U lo() const { return (word>>6)&15; }
+  void seek(U live,BandCost& w) {
+    bits&=live;
+    while (!bits && pos>begin) {
+      word=src.commands[2*--pos];
+      ++w.command_reads;
+      const U hi=(word>>12)&15;
+      bits=live&(0xffffu<<lo())&(0xffffu>>(15-hi));
+      if (!bits) continue;
+      // Paint indices can shift if an earlier draw is inactive. In
+      // that case compare original one-based ordinals, then all paint.
+      if (w.common_paints) rank=(word>>16)+1;
+      else {
+        w.paint_bytes+=sizeof(U);
+        rank=paint().entity;
+      }
+    }
+    if (!bits) rank=0;
+  }
+  const U* payload() const { return src.data.data()+src.commands[2*pos+1]; }
+};
+
+U wide_difference(const StripBuffer& lhs,const StripBuffer& rhs,U t,BandCost& w) {
+  U replay=(lhs.tiles[4*t+3]^rhs.tiles[4*t+3])&0xffffu;
+  U live=0xffffu^replay, touched=0;
+  w.class_reads+=2;
+  w.probes+=16;
+  if (!live) return replay;
+  Reverse a(lhs,t),b(rhs,t);
+  w.previous_headers+=4;
+  while (live) {
+    a.seek(live,w);
+    b.seek(live,w);
+    if (a.rank!=b.rank) {
+      const U absent=a.rank>b.rank ? a.bits : b.bits;
+      replay|=absent;
+      live&=~absent;
+      continue;
+    }
+    if (!a.rank) break;
+    // Compare only the common right-hand interval. A longer left
+    // remainder might match another span of this same draw.
+    const U right=0xffffu<<std::max(a.lo(),b.lo());
+    U mismatch=(a.bits^b.bits)&right;
+    const U match=a.bits&b.bits;
+    a.bits&=~right;
+    b.bits&=~right;
+    if (match) {
+      const U op=a.word&15;
+      bool same=op==(b.word&15);
+      if (same && !w.common_paints) {
+        w.paint_bytes+=2*sizeof(Paint);
+        same=a.paint()==b.paint();
+      }
+      if (!same) mismatch|=match;
+      else if (op==kOpFill) {
+        w.paint_bytes+=sizeof(U);
+        if (a.paint().flags&kPaintOpaque) {
+          live&=~match;
+          w.solid+=std::popcount(match);
+        }
+      } else {
+        const U stride=op==kOpMask ? 32 : 8;
+        const auto *pa=a.payload(), *pb=b.payload();
+        w.data_offsets+=2;
+        w.requested_coverage+=2*sizeof(U)*stride*std::popcount(match);
+        for (U m=match;m;m&=m-1) {
+          const U x=std::countr_zero(m);
+          const auto *p=pa+(x-a.lo())*stride, *q=pb+(x-b.lo())*stride;
+          for (U i=0;i<stride;++i) {
+            w.coverage_bytes+=2*sizeof(U);
+            if (p[i]!=q[i]) { mismatch|=1u<<x; break; }
+          }
+        }
+      }
+    }
+    replay|=mismatch;
+    live&=~mismatch;
+    touched|=match;
+    w.suffix+=std::popcount(match&live);
+  }
+  w.empty+=std::popcount(live&~touched);
+  w.equal+=std::popcount(live&touched);
+  return replay;
+}
+
 struct Window {
   std::array<std::unique_ptr<Pose>,steps> poses;
   using Leaders=std::array<Roles,cols>;
@@ -274,6 +372,7 @@ struct Window {
       masks=std::make_unique_for_overwrite<Masks>();
       for (U k=0;k<steps;++k) band.needed[k]=(*masks)[k];
     } else {
+      for (auto& p:poses) p->head=std::make_unique_for_overwrite<U[]>(cols);
       roles=std::make_unique_for_overwrite<Leaders>();
       band.first=*roles;
     }
@@ -302,9 +401,7 @@ struct Window {
         (*masks)[0][t]=0xffff;
         w.representatives+=16;
         for (U k=1;k<steps;++k) {
-          U replay=0;
-          for (U i=0;i<16;++i)
-            if (!equivalent(*poses[k],*poses[k-1],16*t+i,w,true)) replay|=1u<<i;
+          const U replay=wide_difference(poses[k]->b,poses[k-1]->b,t,w);
           (*masks)[k][t]=uint16_t(replay);
           changed|=replay;
           w.rejected+=std::popcount(replay);
@@ -405,6 +502,7 @@ BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const
     consume(window.band);
   }
   if (proof==BandProof::Terminal) w.peak_bytes+=sizeof(std::array<U,steps>);
+  if (proof==BandProof::Wide) w.peak_bytes+=2*sizeof(Reverse);
   w.accepted=true;
   return w;
 }
