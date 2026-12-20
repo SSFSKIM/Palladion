@@ -193,7 +193,7 @@ public:
     int index(int f,int64_t flick)const{
         auto start=times.begin()+detail::slot(f,0),end=start+detail::steps;
         auto found=std::lower_bound(start,end,flick);
-        demand(found!=end); // negative: snap to next sample
+        demand(found!=end&&*found==flick);
         return int(found-start);
     }
     const Record& at(size_t i,int f,int j)const{
