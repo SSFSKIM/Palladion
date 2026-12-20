@@ -112,6 +112,7 @@ bool Gate::open(const schema::FrameSnapshot& snap,const PathResource& lookup) {
 
 std::ostream& operator<<(std::ostream& o,const GateCost& c) {
   return o<<"strokes="<<c.strokes<<" eligible="<<c.eligible<<" culled="<<c.culled
+    <<" side_culled="<<c.side_culled
     <<" expanded="<<c.expanded<<" points="<<c.points<<" controls="<<c.controls
     <<" retained_B="<<c.retained_bytes<<" temporary_B="<<c.temporary_bytes
     <<" rescheduled="<<c.rescheduled<<" fetches="<<c.fetches
