@@ -12,6 +12,8 @@ using Page=std::array<Record,32>;
 struct Work {
   bool seed=false;
   size_t bytes=0, pages=0, ranks=0, postings=0, candidates=0, changed=0;
+  bool guarded=false, compiled=false;
+  size_t original=0, live=0, suffix=0;
 };
 
 class Probe {

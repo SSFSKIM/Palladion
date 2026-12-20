@@ -1,4 +1,5 @@
 #include "opening.h"
+#include "prior.h"
 
 #include <algorithm>
 #include <bit>
@@ -52,21 +53,26 @@ void spans(const retained::View& s,F visit) {
     for (U j=0;j<h[1];++j) {
       const U word=s.commands.at(2*(size_t(h[0])+j));
       const U first=(word>>7)&7, last=(word>>13)&7;
-      visit(word>>16,(t<<8)|((255u<<first)&(255u>>(7-last))));
+      visit(word>>16,(t<<8)|((255u<<first)&(255u>>(7-last))),size_t(h[0])+j);
     }
   }
 }
 }  // namespace
 
 struct Probe::Anchor {
-  std::vector<U> starts, posts; // rank -> (header number << 8) | columns
+  // posting: guarded mask | original header number | unfiltered mask
+  static_assert(headers<=65536);
+  std::vector<U> starts, posts;
+  std::vector<uint16_t> stages; // diagnostic live and suffix masks only
+  bool compiled=false;
   std::vector<U> address;       // (first compact page << 8) | columns
   std::vector<Paint> paints;
   std::vector<Page> raw;
   std::vector<U> owners;        // 0 = none, otherwise rank + 1
 
   size_t bytes() const {
-    return sizeof(Anchor)+sizeof(U)*(starts.capacity()+posts.capacity()+address.capacity()+owners.capacity())
+    return sizeof(Anchor)+sizeof(uint16_t)*stages.capacity()
+        +sizeof(U)*(starts.capacity()+posts.capacity()+address.capacity()+owners.capacity())
         +sizeof(Paint)*paints.capacity()+sizeof(Page)*raw.capacity();
   }
   U page(U t,U b) const { return index(address[t]>>8,address[t]&255,b); }
@@ -76,20 +82,21 @@ struct Probe::Anchor {
     for (auto m:s.columns) pages+=std::popcount(m);
     const size_t n=s.paints.size(), commands=s.commands.size()/2;
     if (commands>UINT32_MAX ||
-        sizeof(Anchor)+4*(n+1+commands+headers+32*pages)+sizeof(Paint)*n+sizeof(Page)*pages>limit)
+        sizeof(Anchor)+4*(n+1+headers+32*pages)+6*commands+sizeof(Paint)*n+sizeof(Page)*pages>limit)
       return false;
     starts.resize(n+1);
     posts.resize(commands);
+    stages.resize(commands);
     address.resize(headers);
     paints.assign(s.paints.begin(),s.paints.end());
     raw.resize(pages);
     owners.resize(32*pages);
     if (bytes()>limit) return false;
 
-    spans(s,[&](U rank,U){ ++starts.at(rank+1); });
+    spans(s,[&](U rank,U,size_t){ ++starts.at(rank+1); });
     for (size_t i=1;i<starts.size();++i) starts[i]+=starts[i-1];
     auto cursor=starts;
-    spans(s,[&](U rank,U post){ posts.at(cursor[rank]++)=post; });
+    spans(s,[&](U rank,U post,size_t){ posts.at(cursor[rank]++)=post; });
     U base=0;
     for (U t=0;t<headers;++t) {
       address[t]=(base<<8)|s.columns[t];
@@ -108,6 +115,18 @@ struct Probe::Anchor {
     for (size_t j=0;j<pages;++j) raw[j]=pack_page(image,j);
     std::copy(image.entity.begin(),image.entity.end(),owners.begin());
     return true;
+  }
+
+  void compile(const retained::View& s) {
+    const auto proof=prior::compile(s);
+    auto cursor=starts;
+    spans(s,[&](U rank,U post,size_t ci) {
+      const auto& p=proof[ci];
+      const size_t j=cursor[rank]++;
+      posts[j]=post|(U(p.white)<<24);
+      stages[j]=uint16_t(p.live|(U(p.suffix)<<8));
+    });
+    compiled=true;
   }
 };
 
@@ -143,7 +162,15 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
 
   auto& a=*anchor;
   work.pages=a.raw.size();
-  std::vector<uint8_t> mask(headers);
+  // Reject the entire certificate if any white/opaque witness changed.
+  // A later mismatch must not invalidate an unchanged opening's class.
+  work.guarded=std::equal(a.paints.begin(),a.paints.end(),v.paints.begin(),v.paints.end(),
+                          prior::compatible);
+  if (work.guarded && !a.compiled) {
+    a.compile(v);
+    work.compiled=true;
+  }
+  std::vector<uint8_t> mask(headers),original(headers),live(headers),suffix(headers);
   for (size_t i=0;i<v.paints.size();++i) {
     // At this producer, normalized premultiplied floats uniquely determine
     // fixed colour and the opaque flag. Labels never affect a Y5 record.
@@ -151,9 +178,18 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     ++work.ranks;
     work.postings+=a.starts[i+1]-a.starts[i];
     for (U j=a.starts[i];j<a.starts[i+1];++j) {
-      U post=a.posts[j];
-      mask[post>>8]|=uint8_t(post);
+      const U post=a.posts[j],t=(post>>8)&65535;
+      const uint8_t raw=uint8_t(post);
+      original[t]|=raw;
+      live[t]|=work.guarded ? uint8_t(a.stages[j]) : raw;
+      suffix[t]|=work.guarded ? uint8_t(a.stages[j]>>8) : raw;
+      mask[t]|=work.guarded ? uint8_t(post>>24) : raw;
     }
+  }
+  for (size_t t=0;t<headers;++t) {
+    work.original+=std::popcount(original[t]);
+    work.live+=std::popcount(live[t]);
+    work.suffix+=std::popcount(suffix[t]);
   }
   selected=select_pages(mask);
   work.candidates=selected.size();
@@ -173,6 +209,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     }
   }
   if (!k) {
+    if (!work.guarded) a.compiled=false;
     std::copy(v.paints.begin(),v.paints.end(),a.paints.begin());
     paired=true;
   }
