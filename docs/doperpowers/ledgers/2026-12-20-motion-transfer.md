@@ -124,3 +124,23 @@ This tests where to apply the previous correction, **not** a new
 shutter preset. Costs also include the tile masks and event lists.
 The bound cannot be transferred to newly appearing contours or
 unknown camera paths. This is not full-frame or device evidence.
+
+### Which work to retain
+
+- Keep **both** gaps and the tail. No added pixel had both events.
+  Subtracting the [tail-only sum of squared errors](2026-12-20-axis-events.counts#L183)
+  (proportional to count × RMS²) leaves 27 gap crossings with 41.6%
+  of the original error on the 755 additions. Their RMS fell .51642
+  → .00758; the 728 tail crossings account for the other 58.4%.
+- Keep the inherited visibility proof. It avoided 18,831 of 21,702
+  marginal scalar box visits, including both frame-51 positives. For
+  the remaining 119 queries in 80 tiles, compare scalar and grouped
+  traversal on device before selecting either: grouping cut visits
+  2,871 → 2,068 but raised plane pairs 8,107 → 10,989 and transformed
+  planes 9,584 → 50,112. Fewer boxes alone is misleading.
+- Charge all 1,097 lighting evaluations on the additions, not just
+  480 for newly exposed regions. Every lit region seen by the
+  midpoint reference on admitted sites was represented. The
+  [remaining peak jump](2026-12-20-axis-events.counts#L201) joins
+  two previously corrected pixels with their lighting accounted for.
+  Enlarging the search area would not correct that error.
