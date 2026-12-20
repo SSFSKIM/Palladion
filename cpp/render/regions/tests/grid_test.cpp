@@ -388,11 +388,15 @@ struct Export {
   std::ofstream fresh_out, grid_out;
   const bool deliver = std::getenv("PLD_GRID_EXPORT") != nullptr;
 
-  void open() {
+  void open(bool package = false) {
     if (!deliver) return;
     static_assert(std::endian::native == std::endian::little);
-    const auto root = std::filesystem::temp_directory_path();
+    auto root = std::filesystem::temp_directory_path();
     ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
+    if (package) {
+      root /= "w_math";
+      ASSERT_TRUE(std::filesystem::create_directory(root));
+    }
     for (auto name : {"fresh.rgba", "grid.pages"}) ASSERT_FALSE(std::filesystem::exists(root / name));
     fresh_out.open(root / "fresh.rgba", std::ios::binary | std::ios::noreplace);
     grid_out.open(root / "grid.pages", std::ios::binary | std::ios::noreplace);
@@ -458,7 +462,7 @@ using pq::MathPackage;
 // from eight authored instants; no count or colour comes from the PDL.
 TEST_F(MathPackage, FirstFifteenPages) {
   Export output;
-  ASSERT_NO_FATAL_FAILURE(output.open());
+  ASSERT_NO_FATAL_FAILURE(output.open(true));
   const auto s = settings(width, height);
   for (U frame = 0; frame < 15; ++frame) {
     SCOPED_TRACE(frame);

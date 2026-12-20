@@ -126,6 +126,64 @@ TEST_F(MathPackage, FirstExposure) {
   ASSERT_LT(plan.run_bytes() + plan.tiles().size_bytes(), CompositeFrame(*description, s).run_bytes());
 }
 
+// The M4 verdict block (batch.sh) samples the first ten seconds of
+// this 47-second package. This is incidence, not a seeded timing row.
+// Full pre-half checks cover [0,15), frame zero in FirstExposure.
+TEST_F(MathPackage, SequentialWindow) {
+  const auto s = preset(width, height, steps);
+  std::uint64_t dense_bytes = 0, rows_bytes = 0, xy_bytes = 0, active = 0, draws = 0;
+  U different_lengths = 0, peak = 0, reads = 0;
+  const ResourceFn lookup = [&](const ir::Hash& h) {
+    ++reads;
+    return opened->evaluator().resource(h).value();
+  };
+  for (U frame = 0; frame < 600; ++frame) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    bool length_changed = false;
+    for (const auto& step : description->overlay) {
+      draws += step->draws.size();
+      length_changed |= step->draws.size() != description->overlay.front()->draws.size();
+    }
+    different_lengths += length_changed;
+    const CompositeFrame dense(*description, s);
+    const FrameContext unknown(description, s, lookup, {}, {}, true);
+    ASSERT_FALSE(unknown.local());
+    const FrameContext rows(description, s, lookup, {}, {}, true, OverlaySource::Tier0);
+    const FrameContext xy(description, s, lookup, {}, {}, true, standard);
+    ASSERT_EQ(reads, 0u) << "planning must not fetch path bytes on a potential product hit";
+    ASSERT_TRUE(rows.local() && xy.local());
+    // Six glyph baselines cover at most 19 bands, starting beyond the
+    // first six 64-wide columns (2026-12-20-cubic-shutter.md).
+    ASSERT_LE(rows.active(), 19u * 240);
+    ASSERT_LE(xy.active(), 19u * 192);
+    ASSERT_LE(xy.active(), rows.active());
+    constexpr U count = (width / 8) * (height / 8);
+    ASSERT_EQ(xy.tiles().size(), count + xy.active());
+    ASSERT_EQ(rows.tiles().size(), count + rows.active());
+    for (U t = 0; t < count; ++t)
+      if (xy.tiles()[t] && !rows.tiles()[t]) FAIL() << "XY outside Y at tile " << t;
+    dense_bytes += dense.run_bytes() + sizeof(U);
+    rows_bytes += rows.run_bytes() + rows.tiles().size_bytes();
+    xy_bytes += xy.run_bytes() + xy.tiles().size_bytes();
+    active += xy.active();
+    peak = std::max(peak, xy.active());
+    if (frame > 0 && frame < 15) {
+      tier0::OverlayLists fresh;
+      ASSERT_NO_FATAL_FAILURE(oracle(frame, fresh));
+      U dirty = 0;
+      ASSERT_NO_FATAL_FAILURE(check_pixels(xy, fresh, dirty));
+      std::cout << "frame=" << frame << " active=" << xy.active() << " changed=" << dirty << '\n';
+    }
+  }
+  EXPECT_GT(different_lengths, 0u);
+  EXPECT_LT(xy_bytes, rows_bytes);
+  EXPECT_LT(rows_bytes, dense_bytes);
+  std::cout << "w_math 0:600 s8 draws=" << draws << " frames_with_length_change=" << different_lengths
+            << " active=" << active << " peak=" << peak << " state_plus_maps_sum dense=" << dense_bytes
+            << " rows=" << rows_bytes << " xy=" << xy_bytes << '\n';
+}
+
 TEST(Hull, CapturedCubicsBlinkAcrossAWideBoundary) {
   auto s = preset(1920, 1080, 3);
   // Expanded fills, nodes 2296 and 1090 of 5197ba019 W-math. The
