@@ -9,8 +9,9 @@ Packet rejection keeps the original path for that entire packet; the
 scalar control is independent, not a free retry. Do not promote either
 on rejection count without its construction and traversal cost.
 
-**CPU controls passed** ([counts and decision](RESULT.md)); no device
-or throughput result. Private [study](study.cpp), [gate](sweep.h), [independent
+**CPU controls passed.** See [exclusion counts](RESULT.md),
+[why two packets refused](ADJACENT.md) and the [refinement comparison](REFINED-RESULT.md).
+No device or throughput result. Private [study](study.cpp), [gate](sweep.h), [independent
 audit](audit.h). No change to shared geometry, shading, reference or
 preset. Scope is the same 13 W-3d meshes as the joint RGB comparison,
 f50–52 at 320 and 1920, no cards or screen. Discovery and all audits

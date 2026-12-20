@@ -1,5 +1,8 @@
 # Test rejected packets without changing light or time
 
+**CPU controls passed.** [Matched and broadened results](REFINED-RESULT.md)
+include guard work, remaining losses and unscored transitions.
+
 [refine.cpp](refine.cpp) and [refine.h](refine.h) challenge only
 the binary decision behind the [two measured switches](ADJACENT.md).
 One source tree: the ten reference files at `058e4a484`, the gate,
