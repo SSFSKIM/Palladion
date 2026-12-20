@@ -5,6 +5,8 @@
 
 ## Purpose
 
+[Writing and revising a native shot](../../authoring.md) shows the two timeline forms on one moving example.
+
 An agent writes a new narrated sequence, then changes the explanation without rebuilding its choreography by hand. Keep the mathematics, visual language and familiar names. Judge the delivered motion and the cost of revising it, not whether a prior Python program could be translated. A relation such as “the dot stays on the part being drawn” should be expressed once.
 
 Terms. **Handle:** a Python reference to an authored object, not necessarily a single drawing. **Base value:** what a property holds before the timeline acts on it; Python knows it. **Live value:** what the engine evaluates at a frame, tracks applied; Python holds it only as an expression. **Structure:** what the typesetting library reports about a typeset string without its outlines (items with boxes and provenance, the syntax tree). **Golden:** reference values with their source and inputs recorded.
@@ -25,13 +27,13 @@ These are the active cuts across the V modules below. Their baseline is the nati
 
 | Goal | Contracts and dependencies | Evidence | Status |
 |---|---|---|---|
-| N-time: the same score in either syntax (`V3`, direct) | `Z2`, `Z4`; existing solver | Item 1, including the narration counterexample; retire implicit fallback. Migrate explicit legacy fixtures with their owners before deleting the last clock-specific path. | SDK in the gate, #549 (2026-12-20) |
-| N-live: presentation independent of motion (`V3`, `V5`, direct) | `Z2`, `Z4`; independent of N-time on the solved clock | Items 1–2 with live, held and released controls, including grouped actions. | SDK in the gate, #549 (2026-12-20) |
-| N-plot: authored relationships under revision (`V7`, `V10`, direct) | `Z2`–`Z5`; integrates N-time and N-live | Item 2 in a moving shot; vary a single formula, the camera and a cue without rewriting followers. | SDK in the gate, #549; revision with an independent cue and camera, #553 (2026-12-20) |
-| N-role: persistent display and pose (`V2`, `V3`, `V5`, `V6`) | `Z2`–`Z4`; builds on the common joins and live reads | Item 3 through the matrix and equation; no stale original, aliased pose or pre-play copy substitution. | Score isolation and pose copies in the gate, #556; live display under way (2026-12-20) |
-| N-data: data identity and layout (`V8`, `V9`) | `Z4`, `Z6`; uses N-role for changing membership | Item 3 through chart changes; items 4–5 across the vocabulary. | Pending |
-| N-history: explicit local steps (`V1`, `V5`) | `Z2`, `Z4`, `I2`; uses N-time | Item 6, including build isolation and refusal of an implicit bake. | In the gate, #556 (2026-12-20) |
-| N-cut: moving review and migration (`V10`) | All above; coordinate benchmark changes with `C11` | Integrated six-property check and evidence on both backends, including cold seeks and workload deltas. | Pending |
+| N-time: the same score in either syntax (`V3`, direct) | `Z2`, `Z4`; existing solver | Item 1, including the narration counterexample; retire implicit fallback. Migrate explicit legacy fixtures with their owners before deleting the last clock-specific path. | #549 landed in 69178c77a; real speech edit in #575. Legacy fixtures still to migrate. |
+| N-live: presentation independent of motion (`V3`, `V5`, direct) | `Z2`, `Z4`; independent of N-time on the solved clock | Items 1–2 with live, held and released controls, including grouped actions. | #549 landed in 69178c77a; integrated moving check #553 landed in 347e50be3. Grouped handoffs still under test. |
+| N-plot: authored relationships under revision (`V7`, `V10`, direct) | `Z2`–`Z5`; integrates N-time and N-live | Item 2 in a moving shot; vary a single formula, the camera and a cue without rewriting followers. | #549 landed in 69178c77a; revision with an independent cue and camera #553 landed in 347e50be3. Vector field, close zoom and midpoint proof in #585. |
+| N-role: persistent display and pose (`V2`, `V3`, `V5`, `V6`) | `Z2`–`Z4`; builds on the common joins and live reads | Item 3 through the matrix and equation; no stale original, aliased pose or pre-play copy substitution. | #556 landed in 69178c77a. Live display, structural matching, presence and glyph reveal (#558, #559, #561, #562) landed in 347e50be3. External typesetting #576, locked proof #587. |
+| N-data: data identity and layout (`V8`, `V9`) | `Z4`, `Z6`; uses N-role for changing membership | Item 3 through chart changes; items 4–5 across the vocabulary. | Ranked observations #560, Cartesian and pie charts #566 landed in 347e50be3. Graphs #568, stable paint order #574, swept bounds and placement #584–585. |
+| N-history: explicit local steps (`V1`, `V5`) | `Z2`, `Z4`, `I2`; uses N-time | Item 6, including build isolation and refusal of an implicit bake. | Isolation in #556 landed in 69178c77a. Recurrence and unaffected live motion in #563. |
+| N-cut: moving review and migration (`V10`) | All above; coordinate benchmark changes with `C11` | Integrated six-property check and evidence on both backends, including cold seeks and workload deltas. | #553 passed the paired sweep; #587 combines the next cuts through #585 with #576. [Revision, seek and build evidence](../ledgers/2026-12-20-p1-c3-native-cuts.md); C11 controls #573. Combined paired checks and integration remain open. |
 
 During migration, explicit historical fixtures may keep their clock until replaced. Do not extend it to new scenes. Migrate each dependency and its tests before retiring the code it uses; the endpoint is one semantics, not two maintained modes.
 
