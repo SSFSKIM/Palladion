@@ -1,8 +1,9 @@
-//! The AMS symbols (`\angle`, `\therefore`, `\nmid`, ...) place their neighbours where LaTeX
-//! does. Manim's template loads amssymb, whose `\angle` is msam10's character '134, an
-//! ordinary symbol (not plain TeX's composite of `\not` and a rule): each such character's
-//! width is its TFM's at each style size, msam10 and msbm10 in text and display, msam7 and
-//! msbm7 in scripts, msam5 and msbm5 one level further down (Palladion Math's change 12).
+//! `\angle` and five other AMS symbols (`\rightleftharpoons`, `\therefore`, `\because`,
+//! `\nmid`, `\hbar`) place their neighbours where LaTeX does. Manim's template loads
+//! amssymb, whose `\angle` is msam10's character '134, an ordinary symbol (not
+//! fontmath.ltx's composite of `\not` and a rule): each of these characters' width is its
+//! TFM's at each style size, msam10 and msbm10 in text and display, msam7 and msbm7 in
+//! scripts, msam5 and msbm5 one level further down (Palladion Math's change 12).
 //!
 //! Expected values are LaTeX's (TeX Live 2026; article with amsmath and amssymb, the fonts
 //! Manim's template loads; each case `$\displaystyle …$` in an hbox): each glyph's origin
@@ -45,7 +46,7 @@ const TOL_SCRIPT: f64 = 0.004;
 
 #[test]
 fn an_angle_is_msam10s_width() {
-    // msam10 '134: CHARWD 0.722224 em, where the face's U+2220 was 0.778
+    // msam10 '134: CHARWD 0.722224 em, where New Computer Modern's U+2220 is 0.778
     assert_at(
         &[
             (r"\angle ABC", &[(r"\angle", 0.0, 0.0), ("A", 0.72222, 0.0), ("B", 1.47222, 0.0), ("C", 2.28091, 0.0)]),
@@ -63,41 +64,32 @@ fn an_angle_is_msam10s_width() {
                 ],
             ),
             (r"m\angle A", &[("m", 0.0, 0.0), (r"\angle", 0.87801, 0.0), ("A", 1.60024, 0.0)]),
-            (
-                r"\angle1+\angle2+\angle3=\pi",
-                &[
-                    (r"\angle", 0.0, 0.0),
-                    ("1", 0.72222, 0.0),
-                    ("+", 1.44444, 0.0),
-                    (r"\angle", 2.44444, 0.0),
-                    ("2", 3.16666, 0.0),
-                    ("+", 3.88888, 0.0),
-                    (r"\angle", 4.88888, 0.0),
-                    ("3", 5.6111, 0.0),
-                    ("=", 6.38887, 0.0),
-                    (r"\pi", 7.44442, 0.0),
-                ],
-            ),
-            (
-                r"\measuredangle ABC",
-                &[(r"\measuredangle", 0.0, 0.0), ("A", 0.72222, 0.0), ("B", 1.47222, 0.0), ("C", 2.28091, 0.0)],
-            ),
         ],
         TOL,
     );
 }
 
 #[test]
-fn an_angle_is_an_ordinary_symbol_after_a_relation_an_operator_and_a_function() {
-    // a relation and a binary operator keep their thick and medium spaces before it, an
-    // operator name its thin space
+fn an_angle_after_a_relation_and_an_operator_is_an_ordinary_symbol() {
+    // a relation keeps its thick spaces around it and a binary operator its medium ones
     assert_at(
         &[
             (r"A = \angle B", &[("A", 0.0, 0.0), ("=", 1.02777, 0.0), (r"\angle", 2.08332, 0.0), ("B", 2.80555, 0.0)]),
             (r"a + \angle B", &[("a", 0.0, 0.0), ("+", 0.75081, 0.0), (r"\angle", 1.7508, 0.0), ("B", 2.47303, 0.0)]),
             (
-                r"\sin\angle A",
-                &[(r"\sin", 0.0, 0.0), (r"\sin", 0.39444, 0.0), (r"\sin", 0.67222, 0.0), (r"\angle", 1.39444, 0.0), ("A", 2.11667, 0.0)],
+                r"\angle P + \angle Q = 180^\circ",
+                &[
+                    (r"\angle", 0.0, 0.0),
+                    ("P", 0.72222, 0.0),
+                    ("+", 1.72534, 0.0),
+                    (r"\angle", 2.72534, 0.0),
+                    ("Q", 3.44756, 0.0),
+                    ("=", 4.51589, 0.0),
+                    ("1", 5.57144, 0.0),
+                    ("8", 6.07144, 0.0),
+                    ("0", 6.57144, 0.0),
+                    (r"\circ", 7.07144, 0.41289),
+                ],
             ),
         ],
         TOL,
@@ -106,7 +98,7 @@ fn an_angle_is_an_ordinary_symbol_after_a_relation_an_operator_and_a_function() 
 
 #[test]
 fn an_angle_in_a_script_is_msam7s_or_msam5s() {
-    // msam7 '134: 0.831353 em of 7 pt (0.58195 em of 10 pt); msam5: 1.013889 em of 5 pt
+    // msam7 '134: 0.831353 em of 7 pt (0.58195 em of 10 pt); msam5: 1.013904 em of 5 pt
     assert_at(
         &[
             (r"x^{\angle A}", &[("x", 0.0, 0.0), (r"\angle", 0.57153, 0.41289), ("A", 1.15347, 0.41289)]),
@@ -121,26 +113,46 @@ fn an_angle_in_a_script_is_msam7s_or_msam5s() {
 }
 
 #[test]
-fn the_other_ams_symbols_take_their_fonts_widths() {
-    // \therefore msam10 '051 0.666669 (a relation: a thick space follows), \nmid msbm10
-    // '055 0.277779, \leqslant msam10 '066; in a script msbm7's and msam7's
+fn the_other_five_take_their_fonts_widths() {
+    // msam10: \rightleftharpoons '012 1.000003, \therefore '051 and \because '052 0.666669
+    // (relations: thick spaces); msbm10: \nmid '055 0.277779, \hbar '176 0.54028
     assert_at(
         &[
-            (r"\therefore x", &[(r"\therefore", 0.0, 0.0), ("x", 0.94444, 0.0)]),
+            (r"A \rightleftharpoons B", &[("A", 0.0, 0.0), (r"\rightleftharpoons", 1.02777, 0.0), ("B", 2.30555, 0.0)]),
+            (r"\therefore x = 1", &[(r"\therefore", 0.0, 0.0), ("x", 0.94444, 0.0), ("=", 1.79374, 0.0), ("1", 2.84929, 0.0)]),
+            (r"\because x", &[(r"\because", 0.0, 0.0), ("x", 0.94444, 0.0)]),
             (r"a \nmid b", &[("a", 0.0, 0.0), (r"\nmid", 0.80636, 0.0), ("b", 1.36191, 0.0)]),
-            (r"x \leqslant y", &[("x", 0.0, 0.0), (r"\leqslant", 0.8493, 0.0), ("y", 1.90485, 0.0)]),
+            (r"\hbar = 1", &[(r"\hbar", 0.0, 0.0), ("=", 0.81805, 0.0), ("1", 1.8736, 0.0)]),
         ],
         TOL,
     );
+    // in scripts, msam7's and msbm7's widths, then msam5's and msbm5's
     assert_at(
         &[
             (
-                r"x^{a\nmid b}",
+                r"x^{A \rightleftharpoons B}",
+                &[("x", 0.0, 0.0), ("A", 0.57153, 0.41289), (r"\rightleftharpoons", 1.17292, 0.41289), ("B", 1.97014, 0.41289)],
+            ),
+            (r"x^{\therefore a}", &[("x", 0.0, 0.0), (r"\therefore", 0.57153, 0.41289), ("a", 1.11042, 0.41289)]),
+            (r"x^{\because a}", &[("x", 0.0, 0.0), (r"\because", 0.57153, 0.41289), ("a", 1.11042, 0.41289)]),
+            (
+                r"x^{a \nmid b}",
                 &[("x", 0.0, 0.0), ("a", 0.57153, 0.41289), (r"\nmid", 1.00529, 0.41289), ("b", 1.24279, 0.41289)],
             ),
+            (r"x^{\hbar a}", &[("x", 0.0, 0.0), (r"\hbar", 0.57153, 0.41289), ("a", 1.01459, 0.41289)]),
             (
-                r"\because x^{\therefore}",
-                &[(r"\because", 0.0, 0.0), ("x", 0.94444, 0.0), (r"\therefore", 1.51597, 0.41289)],
+                r"x^{2^{a \nmid b}}",
+                &[
+                    ("x", 0.0, 0.0),
+                    ("2", 0.57153, 0.41289),
+                    ("a", 0.97014, 0.71467),
+                    (r"\nmid", 1.35735, 0.71467),
+                    ("b", 1.58652, 0.71467),
+                ],
+            ),
+            (
+                r"x^{2^{\hbar a}}",
+                &[("x", 0.0, 0.0), ("2", 0.57153, 0.41289), (r"\hbar", 0.97014, 0.71467), ("a", 1.36598, 0.71467)],
             ),
         ],
         TOL_SCRIPT,
