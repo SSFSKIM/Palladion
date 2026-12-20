@@ -43,6 +43,11 @@ constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::Prope
                                               S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
                                               S::PropertyId::StrokeWidth};
 
+/// A redraw slot (C3's redraw floor; package.fbs PathChoice): its Choice selects its points.
+bool is_slot(const S::Node& n) {
+  const S::Path2D* path = n.kind_as_Path2D();
+  return path && path->source_type() == S::PathSource::PathChoice;
+}
 bool is_morph(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
   return path && path->source_type() == S::PathSource::Morph;
@@ -423,7 +428,7 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
         for (S::PropertyId p : kGeometryProps) of_property(m, p);
         // A Glyph's outline is its chosen item's, in any frame (of_world takes its Choice
         // only with its placement, which a read in its own frame leaves out).
-        if (is_glyph(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
+        if (is_glyph(*nodes->Get(m)) || is_slot(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
         geometry(m);
         of_world(m, e.frame);
         curve = curve || is_curve(*nodes->Get(m));
@@ -692,7 +697,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (!unplaced(i)) deps[geometry(i)].push_back(std::uint32_t(transform(i)));
     for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
     // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
-    if (is_glyph(*comp->nodes()->Get(i))) deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
+    // So is a redraw slot's: its Choice selects the alternate drawn.
+    if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
+      deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         deps[prop(i, p)].push_back(std::uint32_t(prop(i, S::PropertyId::MorphProgress)));
