@@ -61,8 +61,8 @@ class KeepAwake {
 
   /// Report only: two segments with six stamps each (the most that fit in a single submission), queued
   /// separately or together behind the same filler. No idle, recording or wait between segments. A bracket the shared
-  /// validator refuses (take.h, stampInterval: a stamp missing or pending, the pair reversed or zero-length) is
-  /// `error`, named by its segment and bracket.
+  /// validator refuses (take.h, stampInterval: a stamp missing or pending, the pair reversed, or the work bracket
+  /// zero-length; the hand-over and empty brackets may read zero) is `error`, named by its segment and bracket.
   SubmissionArm submission_arm(bool separate, std::string& error) const;
 
  private:

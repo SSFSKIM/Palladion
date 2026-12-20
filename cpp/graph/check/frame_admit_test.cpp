@@ -150,17 +150,17 @@ TEST(RoomWait, AFailedSampleThatWaitedReturnsItsOwnErrorAtOnce) {
 // error, never a -1 or a 0 standing in for a figure; and a take failing so enters no vector.
 TEST(RoomWait, AGraphTimingWithBadTimestampsFailsByNameAndEntersNoVector) {
   constexpr std::uint64_t kNotYet = ~std::uint64_t(0);
-  EXPECT_EQ(stampInterval("g", std::nullopt, 5, kNotYet).error, "g: a timestamp was not answered");
-  EXPECT_EQ(stampInterval("g", 5, kNotYet, kNotYet).error, "g: a timestamp is still being checked");
-  EXPECT_EQ(stampInterval("g", 9, 9, kNotYet).error, "g: the bracket is zero-length (both 9)");
-  EXPECT_EQ(stampInterval("g", 9, 4, kNotYet).error, "g: the timestamps are reversed (9, 4)");
-  const Measured<std::uint64_t> good = stampInterval("g", 4, 9, kNotYet);
+  EXPECT_EQ(stampInterval("g", BracketKind::Work, std::nullopt, 5, kNotYet).error, "g: a timestamp was not answered");
+  EXPECT_EQ(stampInterval("g", BracketKind::Work, 5, kNotYet, kNotYet).error, "g: a timestamp is still being checked");
+  EXPECT_EQ(stampInterval("g", BracketKind::Work, 9, 9, kNotYet).error, "g: the bracket is zero-length (both 9)");
+  EXPECT_EQ(stampInterval("g", BracketKind::Work, 9, 4, kNotYet).error, "g: the timestamps are reversed (9, 4)");
+  const Measured<std::uint64_t> good = stampInterval("g", BracketKind::Work, 4, 9, kNotYet);
   ASSERT_TRUE(good.value) << good.error;
   EXPECT_EQ(*good.value, 5u);
   std::vector<double> figures;
   for (const auto& [a, b] : {std::pair<std::uint64_t, std::uint64_t>{4, 9}, {9, 4}}) {
     const Taken<double> t = take<double>("g", [&](std::uint64_t&) {
-      const Measured<std::uint64_t> m = stampInterval("g", a, b, kNotYet);
+      const Measured<std::uint64_t> m = stampInterval("g", BracketKind::Work, a, b, kNotYet);
       return m.value ? Measured<double>::ok(double(*m.value)) : Measured<double>::failed(m.error);
     });
     if (t.value) figures.push_back(*t.value);
@@ -666,8 +666,9 @@ TEST(RoomWait, TheFillersWaitsReachItsTimingCaller) {
 // zero-length are four distinct errors, and none of them is a value (a zero, a wrapped difference) standing in.
 TEST(Bracket, TheValidatorNamesEachInvalidBracket) {
   constexpr std::uint64_t kNotYet = ~std::uint64_t(0);
-  const auto named = [&](std::optional<std::uint64_t> a, std::optional<std::uint64_t> b, const std::string& why) {
-    const Measured<std::uint64_t> m = stampInterval("the bracket", a, b, kNotYet);
+  const auto named = [&](std::optional<std::uint64_t> a, std::optional<std::uint64_t> b, const std::string& why,
+                         BracketKind kind = BracketKind::Work) {
+    const Measured<std::uint64_t> m = stampInterval("the bracket", kind, a, b, kNotYet);
     EXPECT_FALSE(m.value) << why << ": a value stood in (" << (m.value ? std::to_string(*m.value) : "") << ")";
     EXPECT_EQ(m.error, "the bracket: " + why);
   };
@@ -677,9 +678,26 @@ TEST(Bracket, TheValidatorNamesEachInvalidBracket) {
   named(5, kNotYet, "a timestamp is still being checked");
   named(9, 4, "the timestamps are reversed (9, 4)");
   named(9, 9, "the bracket is zero-length (both 9)");
-  const Measured<std::uint64_t> one = stampInterval("the bracket", 9, 10, kNotYet);
+  // Missing, pending and reversed are named for an empty bracket too.
+  named(std::nullopt, 5, "a timestamp was not answered", BracketKind::Empty);
+  named(kNotYet, 5, "a timestamp is still being checked", BracketKind::Empty);
+  named(9, 4, "the timestamps are reversed (9, 4)", BracketKind::Empty);
+  const Measured<std::uint64_t> one = stampInterval("the bracket", BracketKind::Work, 9, 10, kNotYet);
   ASSERT_TRUE(one.value) << one.error;
   EXPECT_EQ(*one.value, 1u);
+}
+
+// A zero-length reading is the measurement of a bracket empty by construction (the hand-over, the empty pair) and a
+// named error on a bracket of work: the caller states which it holds.
+TEST(Bracket, AnEmptyBracketsZeroIsAcceptedAndAWorkBracketsIsNamed) {
+  constexpr std::uint64_t kNotYet = ~std::uint64_t(0);
+  const Measured<std::uint64_t> empty = stampInterval("the empty pair", BracketKind::Empty, 9, 9, kNotYet);
+  ASSERT_TRUE(empty.value) << empty.error;
+  EXPECT_EQ(*empty.value, 0u);
+  EXPECT_EQ(empty.error, "");
+  const Measured<std::uint64_t> work = stampInterval("the work", BracketKind::Work, 9, 9, kNotYet);
+  EXPECT_FALSE(work.value);
+  EXPECT_EQ(work.error, "the work: the bracket is zero-length (both 9)");
 }
 
 // The keep-awake submission pair reads its six brackets through the validator: a stamp the device did not answer, or

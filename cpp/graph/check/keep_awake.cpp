@@ -189,18 +189,18 @@ SubmissionArm KeepAwake::submission_arm(bool separate, std::string& error) const
   // kept (a reported sum never holds a zero standing for an invalid bracket).
   AwakeSample sums;
   for (std::uint32_t i = 0; i < kSegments; ++i) {
-    const auto add = [&](std::uint32_t a, std::uint32_t b, const char* what, std::uint64_t& sum) {
+    const auto add = [&](std::uint32_t a, std::uint32_t b, const char* what, BracketKind kind, std::uint64_t& sum) {
       if (!error.empty()) return;
       const Measured<std::uint64_t> m =
           readBracket(std::string("keep-awake submission pair (") + (separate ? "separate" : "together") +
                           "): segment " + std::to_string(i) + "'s " + what + " bracket",
-                      *tiny.rec, i * kPasses + a, i * kPasses + b, gpu::kTimestampNotYet);
+                      kind, *tiny.rec, i * kPasses + a, i * kPasses + b, gpu::kTimestampNotYet);
       if (!m.value) error = m.error;
       else sum += *m.value;
     };
-    add(0, 1, "hand-over", sums.handover_ns);
-    add(2, 3, "empty", sums.empty_ns);
-    add(4, 6, "work", sums.work_ns);
+    add(0, 1, "hand-over", BracketKind::Empty, sums.handover_ns);  // nothing between its stamps
+    add(2, 3, "empty", BracketKind::Empty, sums.empty_ns);         // nothing between its stamps
+    add(4, 6, "work", BracketKind::Work, sums.work_ns);            // the tiny dispatch
   }
   if (error.empty()) out.sums = sums;
   return out;

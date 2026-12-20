@@ -247,7 +247,8 @@ struct RunTimes {
   std::vector<std::string> lines;       // one per bracket
   std::string error;  // refused (nothing read): over kCalibrationMaxCommits, a bracket against the granularity, an
                       // unbracketed dispatch, or a bracket the shared validator refuses (take.h, stampInterval: a stamp
-                      // missing or pending, the pair reversed or zero-length), named
+                      // missing or pending, the pair reversed, or a bracket of work zero-length; the hand-over and
+                      // the empty bracket, empty by construction, may read zero), named
 };
 
 /// Per segment of a unit, the commits its submission makes, counted as kCalibrationMaxCommits says.
