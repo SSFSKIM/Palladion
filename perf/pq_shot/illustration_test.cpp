@@ -17,7 +17,7 @@
 
 namespace palladion::pq::motion {
 void verify_band(const Frame&,render::tier0::ThreadPool&,const shutter::Background&,int);
-void verify_gate(Gate&,const Frame&,render::tier0::ThreadPool&,const shutter::Background&,int);
+void verify_gate(Gate&,const Frame&,render::tier0::ThreadPool&,const shutter::Background&,int,bool=false);
 namespace {
 using namespace render::tier0;
 using shutter::check;
@@ -65,7 +65,9 @@ struct InputCost {
   }
 };
 
-class Illustration {
+enum class Subject { Illustration, Linearity };
+class AuthoredInput {
+  const bool zoom;
   std::shared_ptr<const scene::OpenedScene> opened;
   std::unique_ptr<scene::Worker> worker;
   std::unique_ptr<OverlayLists> lists;
@@ -77,17 +79,20 @@ class Illustration {
   bool admitted=false;
   size_t projected_resources=0;
 
-  explicit Illustration(const char* path) {
+  explicit AuthoredInput(const char* path,Subject subject=Subject::Illustration)
+      :zoom(subject==Subject::Linearity) {
     ir::Diagnostics diag;
     opened=scene::OpenedScene::open_file(path,diag);
     for (const auto& item:diag.items()) std::cerr<<item.message<<'\n';
     check(opened && !opened->package_hash().is_zero(),"expected verified original scene package");
     const auto hash=opened->package_hash().hex();
-    if (const auto* expected=std::getenv("PLD_MOTION_HASH"))
-      check(hash==expected,"PLD_MOTION_HASH disagrees with package");
+    if (const auto* expected=std::getenv(zoom ? "PLD_LINEARITY_HASH" : "PLD_MOTION_HASH"))
+      check(hash==expected,"expected hash disagrees with package");
     const auto& clock=opened->evaluator().grid();
-    check(opened->duration()==360 && clock.num()==60*clock.den(),"not the 60Hz illustration");
-    std::cout<<"illustration package="<<hash<<" resident_B="<<opened->counts().resident_scene_bytes<<'\n';
+    check(opened->duration()==(zoom ? 2394 : 360) && clock.num()==(zoom ? 30 : 60)*clock.den(),
+          "unexpected authored duration or frame grid");
+    std::cout<<(zoom ? "linearity" : "illustration")<<" package="<<hash
+             <<" resident_B="<<opened->counts().resident_scene_bytes<<'\n';
     worker=std::make_unique<scene::Worker>(opened);
   }
 
@@ -113,15 +118,15 @@ class Illustration {
     const auto times=eval.step_times(position,steps);
     check(times.size()==steps,"wrong shutter");
     for (int64_t k=0;k<8;++k)
-      check(times[k]==(8*position+k)*(palladion::eval::kFlicksPerSecond/480),"not a within-frame pose");
+      check(times[k]==(8*position+k)*(palladion::eval::kFlicksPerSecond/(zoom ? 240 : 480)),
+            "not a within-frame pose");
     ir::Diagnostics diag;
     const auto before=worker->counts();
     const auto d=worker->describe(position,steps,diag);
     for (const auto& item:diag.items()) std::cerr<<item.message<<'\n';
-    check(d && d->view && d->view->steps.size()==1 && d->view->background==sky &&
+    check(d && d->view && (zoom || (d->view->steps.size()==1 && d->view->background==sky)) &&
           d->scene3 && d->scene3->draws.empty() && d->scene3->cards.empty() &&
-          d->scene3->lights.empty() && d->scene3->environment==scene::Vec3{},"not plain illustration");
-    bg=uploaded(d->view->background);
+          d->scene3->lights.empty() && d->scene3->environment==scene::Vec3{},"not a plain 2D package");
     held=d->overlay.size()==1;
     check(held || d->overlay.size()==steps,"unexpected authored step count");
     const auto after=worker->counts();
@@ -136,21 +141,46 @@ class Illustration {
     projected_resources=0;
     admitted=direct && direct->build(*d);
     lists=std::make_unique<OverlayLists>();
-    const auto bytes=scene::to_snapshot(*d);
+    const auto worker_wire=scene::to_snapshot(*d);
+    const auto fresh=eval.snapshot(position,steps,diag);
+    check(bool(fresh),"fresh evaluation refused");
+    const bool same=*fresh==worker_wire;
+    // A composed InView transform can differ at float narrowing
+    // (compose.h). Compare Gate and stock on one exact wire, not
+    // different associations of the camera transform.
+    check(zoom || same,"fresh snapshot differs from Worker");
+    const auto& bytes=zoom ? *fresh : worker_wire;
+    const auto& snap=*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
+    check(snap.view() && snap.view()->background() && snap.overlay(),"incomplete evaluator sections");
+    const auto* color=snap.view()->background();
+    bg=uploaded({color->x(),color->y(),color->z()});
+    const auto* poses=snap.overlay()->steps();
+    check(poses && (poses->size()==steps || poses->size()==1),"unexpected composed steps");
+    if (zoom) {
+      size_t different=std::max(bytes.size(),worker_wire.size())-std::min(bytes.size(),worker_wire.size());
+      for (size_t i=0;i<std::min(bytes.size(),worker_wire.size());++i)
+        different+=bytes[i]!=worker_wire[i];
+      size_t headers=0,changed=0;
+      for (const auto& s:d->overlay) if (s && s->header) {
+        ++headers;
+        changed+=d->overlay.front() && s->header!=d->overlay.front()->header;
+      }
+      std::cout<<"linearity frame="<<position<<" source=fresh byte_equal="<<same
+               <<" different_B="<<different<<" worker_wire_B="<<worker_wire.size()
+               <<" headers="<<headers<<" header_changes="<<changed
+               <<" worker_steps="<<d->overlay.size()<<" composed_steps="<<poses->size()
+               <<" background="<<bg[0]<<','<<bg[1]<<','<<bg[2]<<std::endl;
+      held=poses->size()==1;
+    }
     cost.snapshot_bytes=bytes.size();
     if (gate) {
       // Gate sees neither stock expansion nor any donor. The snapshot
       // and resolver callback expire before rolling can start.
-      check(gate->open(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()),resources()),
-            "refused authored gate");
+      admitted=gate->open(snap,resources());
+      check(zoom || admitted,"refused authored gate");
+      check(!held || !admitted,"admitted collapsed pose");
     }
-    {
-      // Oracle only: full fresh evaluation includes labels. No donor or
-      // candidate membership is discovered from the reference.
-      const auto fresh=eval.snapshot(position,steps,diag);
-      check(fresh && *fresh==bytes,"fresh snapshot differs from Worker");
-    }
-    overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()),width,height,
+    overlay_lists(snap,width,height,
       [&](const schema::Hash256& h) {
         ir::Hash key;
         std::memcpy(key.bytes.data(),h.bytes()->data(),key.bytes.size());
@@ -159,25 +189,37 @@ class Illustration {
         cost.resource_bytes+=data.size_bytes();
         return data;
       },kFlattenTolerance,*lists);
-    check(lists->steps.size()==d->overlay.size(),"bridge changed steps");
+    check(lists->steps.size()==poses->size() && (zoom || poses->size()==d->overlay.size()),
+          "bridge changed steps");
     cost.expanded_bytes=sizeof(Frame)+sizeof(OverlayLists)+shutter::capacity(lists->steps);
     for (const auto& path:lists->paths) {
       cost.points+=path.points().size();
       cost.expanded_bytes+=sizeof(path)+shutter::capacity(path.points())+shutter::capacity(path.verbs());
     }
+    size_t scene_maps=0,round_strokes=0;
     for (size_t k=0;k<lists->steps.size();++k) {
       frame[k]=std::move(lists->steps[k]);
-      const auto* step=d->overlay[k].get();
+      const auto* source=poses->Get(k)->draws();
       const auto& draws=frame[k].draws;
-      check(step && draws.size()==2217 && step->draws.size()==draws.size(),"unexpected authored ranks");
+      check(draws.size()==(source ? source->size() : 0) &&
+            (zoom || (draws.size()==2217 && d->overlay[k]->draws.size()==draws.size())),
+            "unexpected authored ranks");
       cost.draws+=draws.size();
       cost.expanded_bytes+=shutter::capacity(draws);
-      for (size_t i=0;i<draws.size();++i) if (step->draws[i]->stroke) {
+      for (size_t i=0;i<draws.size();++i) {
+        const auto* draw=source->Get(i);
+        scene_maps+=draw->scene_map()!=nullptr;
+        const auto* pen=draw->stroke();
+        if (!pen) continue;
+        round_strokes+=pen->cap()==schema::LineCap::Round && pen->join()==schema::LineJoin::Round;
         ++cost.strokes;
         cost.stroke_points+=draws[i].path->points().size();
       }
     }
-    check(cost.strokes && cost.stroke_points,"missing expanded stroke inputs");
+    if (zoom) std::cout<<"linearity frame="<<position<<" maps="<<scene_maps
+                       <<" round_strokes="<<round_strokes<<" admitted="<<admitted
+                       <<" candidate_resource_B="<<projected_resources<<cost<<std::endl;
+    else check(cost.strokes && cost.stroke_points,"missing expanded stroke inputs");
     return frame;
   }
 };
@@ -187,7 +229,7 @@ class Illustration {
 void transfer(Producer::Repair policy,bool direct=false) {
   const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
   ASSERT_TRUE(path && *path)<<"supply original C11 illustration scene.pldn";
-  Illustration input(path);
+  AuthoredInput input(path);
   ThreadPool pool(1);
   std::optional<Projector> projection;
   std::optional<Producer> full;
@@ -288,7 +330,7 @@ TEST(Authored, Projected) { transfer(Producer::Repair::OnDemand,true); }
 TEST(Authored, Flight) {
   const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
   ASSERT_TRUE(path && *path);
-  Illustration input(path);
+  AuthoredInput input(path);
   ThreadPool pool(1);
   for (const int position:{200,274}) {
     SCOPED_TRACE(position);
@@ -302,7 +344,7 @@ TEST(Authored, Flight) {
 TEST(Authored, GatedFlight) {
   const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
   ASSERT_TRUE(path && *path);
-  Illustration input(path);
+  AuthoredInput input(path);
   ThreadPool pool(1);
   for (const int position:{200,274}) {
     SCOPED_TRACE(position);
@@ -317,6 +359,29 @@ TEST(Authored, GatedFlight) {
     EXPECT_EQ(c.expanded+c.culled,c.strokes);
     EXPECT_LT(c.expanded,input.cost.strokes);
     EXPECT_LT(c.points,input.cost.stroke_points);
+  }
+}
+
+// Frozen before measurement. Do not substitute frames just because a
+// camera exposure collapses or none of its strokes are eligible.
+TEST(Authored, Linearity) {
+  const auto* path=std::getenv("PLD_MOTION_LINEARITY");
+  ASSERT_TRUE(path && *path)<<"supply the original C11 linearity scene.pldn";
+  AuthoredInput input(path,Subject::Linearity);
+  ThreadPool pool(1);
+  for (const int position:{535,575,605,978,1010}) {
+    SCOPED_TRACE(position);
+    Gate gate;
+    const auto& f=input.expand(position,nullptr,&gate);
+    if (!input.admitted) {
+      Witness ordinary;
+      const auto c=ordinary.compare(f,nullptr,pool,input.background(),input.collapsed());
+      std::cout<<"linearity frame="<<position<<" fallback="
+               <<(input.collapsed() ? "collapsed" : "unsupported")<<' '<<c<<std::endl;
+      continue;
+    }
+    verify_gate(gate,f,pool,input.background(),position,true);
+    EXPECT_EQ(gate.cost().strokes,input.cost.strokes);
   }
 }
 

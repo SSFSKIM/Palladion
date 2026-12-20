@@ -92,7 +92,7 @@ struct Writer {
 TEST(Authored, Transport) {
   const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
   ASSERT_TRUE(path && *path);
-  Illustration input(path);
+  AuthoredInput input(path);
   ThreadPool pool(1);
   Projector q(input.resources(),pool,Producer::Repair::OnDemand);
   Canvas canvas;
