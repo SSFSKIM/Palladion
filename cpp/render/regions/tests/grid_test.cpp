@@ -524,6 +524,86 @@ TEST(CompactGrid, ZeroHeldTransientPointAlphaAndMissingProof) {
   EXPECT_LT(pair.counts.sites, pair.counts.full);
 }
 
+// Private display-only Y10 control: red O at four sample positions,
+// W=S=0. The overlay is actual Tier 0 output. A constant conditional
+// backdrop over the eight poses lets finish() check the expected close.
+using EdgeRed = std::array<_Float16,4>;
+struct RedFold { U code, fetches; };
+RedFold edge_red(const Exposure& records, const std::array<const EdgeRed*,8>& edges) {
+  float closed=0;
+  U reads=0;
+  for (U i=0;i<8;) {
+    U end=i;
+    float sum=0;
+    do {
+      const auto& edge=*edges[end];
+      ++reads;
+      float mean=0;
+      for (float r:edge) mean+=r;
+      sum+=float(_Float16(mean*.25f));
+    } while (++end<8 && records[end]==records[i]);
+    const float n=float(end-i);
+    const float a=float(std::bit_cast<_Float16>(records[i][3]));
+    const float o=float(std::bit_cast<_Float16>(records[i][0]));
+    const float b=sum/n;
+    closed+=(n/8)*(a==1 ? decode(o) : a==0 ? b : decode(o+(1-a)*encode(b)));
+    i=end;
+  }
+  return {U(std::floor(255*encode(closed)+.5f)),reads};
+}
+
+TEST(CompactGrid, MovingHalfPanelOverMovingDisplayEdge) {
+  scene::DescriptionBuilder builder;
+  scene::View view;
+  view.frame_size={float(w),float(h)};
+  view.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+  builder.view(view);
+  const EdgeRed right{0,1,0,1}, left{1,0,1,0};
+  std::array<const EdgeRed*,8> exposed{}, shaded{}, held{};
+  for (U k=0;k<8;++k) {
+    auto panel=box(k<4 ? 0 : 8.5f,0,k<4 ? 8.5f : 21,12,0,51);
+    panel.opacity=.5f;
+    builder.overlay_step({panel});
+    exposed[k]=k<4 ? &right : &left;
+    shaded[k]=k<4 ? &left : &right;
+    held[k]=&right;
+  }
+  FrameContext plan(builder.finish(),settings(w,h),{}, {}, {},true,source);
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(setup(pair,plan));
+  U id;
+  const auto r=pair.gather(plan,8,5,id);
+  ASSERT_EQ(id,51u);
+  for (U k=0;k<8;++k) for (U j=0;j<4;++j) {
+    const float point=float(std::bit_cast<_Float16>(r[k][4+j]));
+    ASSERT_EQ(point,((j%2==0)==(k<4)) ? .5f : 0.f);
+  }
+  // Uncovered transmission sums to 3. White samples contribute 2
+  // or 1, despite the same 1/2 summary for both orientations.
+  const auto bright=edge_red(r,exposed), dim=edge_red(r,shaded);
+  EXPECT_EQ(bright.code,finish(r,id,{2.f/3,0,0}).rgba&255u);
+  EXPECT_EQ(dim.code,finish(r,id,{1.f/3,0,0}).rgba&255u);
+  const auto mid=edge_red(r,held);
+  EXPECT_LT(dim.code,mid.code);
+  EXPECT_LT(mid.code,bright.code);
+  EXPECT_EQ(bright.fetches,2u);
+  EXPECT_EQ(mid.fetches,1u);
+  std::cout<<"edge_red dim="<<dim.code<<" held="<<mid.code<<" bright="<<bright.code<<'\n';
+}
+
+TEST(CompactGrid, UniformTransmissionStillNeedsUnroundedSamples) {
+  // Half transmission, linear branch. The exact mean after compositing
+  // is 1432.25 * 2^-20, just above code 4.5. A half summary rounds down.
+  const EdgeRed a{1432*0x1p-19f,1432*0x1p-19f,1432*0x1p-19f,1433*0x1p-19f};
+  std::array<const EdgeRed*,8> views;
+  views.fill(&a);
+  Exposure r;
+  r.fill({0,0,0,0x3800,0x3800,0x3800,0x3800,0x3800});
+  const auto result=edge_red(r,views);
+  EXPECT_EQ(result.code,5u);
+  EXPECT_EQ(result.fetches,1u);
+}
+
 // The consumer infers the length of each payload from that frame's
 // directory. No population table or previous frame crosses this boundary.
 struct Export {
