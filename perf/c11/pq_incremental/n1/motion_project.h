@@ -29,6 +29,7 @@ class Projector {
   };
   render::tier0::PathResource paths;
   std::unique_ptr<Bank> bank;
+  std::unique_ptr<Producer> strips;
 
   static size_t cap(const auto& v) { return v.capacity()*sizeof(v.front()); }
   static size_t payload(const Expanded& list) {
@@ -130,12 +131,33 @@ class Projector {
 
  public:
   explicit Projector(render::tier0::PathResource resolver):paths(std::move(resolver)) {}
+  Projector(render::tier0::PathResource resolver,render::tier0::ThreadPool& pool,Producer::Repair policy)
+      :paths(std::move(resolver)),strips(std::make_unique<Producer>(pool,policy)) {}
+  const Producer& producer() const {
+    if (!strips) throw std::logic_error("frame-only projection");
+    return *strips;
+  }
   bool cold=false;
   size_t wire=0,submitted=0,strokes=0,fetches=0,movers=0,encoded=0,compared=0,aliases=0;
   size_t signatures=0,stationary_bytes=0,active_bytes=0,frame_bytes=0;
   size_t peak_subset=0,subset_draw_bytes=0,visible_bytes=0,draw_copies=0,label_writes=0;
 
   bool build(const scene::FrameDescription& f) {
+    if (strips) strips->retire_current();
+    try {
+      if (prepare(f)) return true;
+    } catch (...) {
+      if (strips) strips->reset();
+      throw;
+    }
+    // An early refusal never presents the previous output as current.
+    // A late refusal already dropped its state; keep that work charged.
+    if (strips && strips->cost().route==Route::Unsupported) strips->reset();
+    return false;
+  }
+
+ private:
+  bool prepare(const scene::FrameDescription& f) {
     auto b=std::move(bank); // no stale borrow after rejection or throw
     cold=!b;
     wire=submitted=strokes=fetches=movers=encoded=compared=aliases=0;
@@ -159,6 +181,34 @@ class Projector {
     if (!classify(f,visible,*b)) return false;
     if (cold && !expand(f,visible,*b,false)) return false;
     if (!expand(f,visible,*b,true)) return false;
+
+    if (strips) {
+      // The selected lists are private copies, so tag them in place.
+      // Preserve every opening entity, including unpainted slots.
+      std::vector<U> labels;
+      labels.reserve(b->moving.size());
+      size_t fixed=0,active=0;
+      for (U i=0;i<b->moving.size();++i) {
+        labels.push_back(visible[0][i]->entity);
+        if (b->moving[i]) {
+          for (auto& list:b->active.steps) list.draws[active].entity=i+1;
+          ++active;
+        } else if (cold) b->stationary.steps[0].draws[fixed++].entity=i+1;
+      }
+      label_writes=submitted+labels.size();
+      for (auto& list:visible) List().swap(list);
+      // These paths and subset lists are temporary, never donor state.
+      // Only OnDemand's key owns any geometry needed for future repairs.
+      stationary_bytes=payload(b->stationary);
+      active_bytes=payload(b->active);
+      signatures=cap(b->start)+cap(b->key)+cap(b->moving);
+      if (!strips->selected(cold ? &b->stationary.steps[0] : nullptr,b->active.steps,
+                            b->moving,std::move(labels))) return false;
+      b->stationary={};
+      b->active={};
+      bank=std::move(b);
+      return true;
+    }
 
     for (U k=0;k<steps;++k) {
       auto& out=b->output[k];
@@ -197,8 +247,9 @@ class Projector {
     bank=std::move(b);
     return true;
   }
+ public:
   const Frame& frame() const {
-    if (!bank) throw std::logic_error("no projected frame");
+    if (!bank || strips) throw std::logic_error("no projected frame");
     return bank->output;
   }
   const render::tier0::DisplayList& operator[](size_t k) const { return frame().at(k); }

@@ -153,16 +153,15 @@ TEST(IllustrationProjection, IntoStrips) {
   scene::Worker worker(opened);
   ThreadPool pool(1);
   Full oracle(paths(opened));
-  Projector projected(paths(opened));
   constexpr auto policy=Producer::Repair::OnDemand;
-  Producer candidate(pool,policy),reference(pool,policy);
+  Projector projected(paths(opened),pool,policy);
+  const auto& candidate=projected.producer();
+  Producer reference(pool,policy);
   for (unsigned position:{274u,275u,295u,310u,274u,200u,290u,330u}) {
     SCOPED_TRACE(position);
     const auto d=worker.describe(position,steps,diag);
     ASSERT_TRUE(d);
-    const bool built=projected.build(*d);
-    if (!built) candidate.reset();
-    const bool admitted=built && candidate.build(projected.frame());
+    const bool admitted=projected.build(*d);
     const bool distinct=oracle.build(*d);
     Frame f;
     if (distinct) std::move(oracle.all.steps.begin(),oracle.all.steps.end(),f.begin());
@@ -177,11 +176,14 @@ TEST(IllustrationProjection, IntoStrips) {
     const auto& w=candidate.cost();
     EXPECT_EQ(w.discovery_pairs,0u);
     EXPECT_EQ(projected.frame_bytes,0u);
-    EXPECT_EQ(w.sublist_bytes,0u);
+    EXPECT_EQ(w.sublist_bytes,w.selected*sizeof(Draw)); // recovery only
     EXPECT_EQ(w.segments,reference.cost().segments);
     std::cout<<"direct frame="<<position<<" selected="<<projected.submitted
              <<" full="<<oracle.submitted<<" signatures_B="<<projected.signatures
-             <<" intermediate_B="<<projected.frame_bytes<<" full_key_B="<<reference.cost().key_bytes
+             <<" intermediate_B="<<projected.frame_bytes<<" tags_B="<<4*projected.label_writes
+             <<" temp_selected_B="<<projected.stationary_bytes+projected.active_bytes
+             <<" encoded_B="<<projected.encoded<<" compared_B="<<projected.compared
+             <<" full_key_B="<<reference.cost().key_bytes
              <<" full_path_B="<<reference.cost().path_bytes<<" "<<w<<'\n';
   }
 }

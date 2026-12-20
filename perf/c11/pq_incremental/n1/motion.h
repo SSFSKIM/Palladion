@@ -72,6 +72,14 @@ class Producer {
   Exposure exposure() const;
   const Price& cost() const { return work; }
  private:
+  // Only the owner of the pre-expansion proof can supply tagged
+  // subsets; never mix a donor from another projection generation.
+  friend class Projector;
+  void retire_current();
+  bool selected(const render::tier0::DisplayList* fixed,std::span<const render::tier0::DisplayList>,
+                std::span<const uint8_t> moving,std::vector<uint32_t> labels);
+  template<class Build>
+  bool assemble(std::unique_ptr<State>,std::vector<uint32_t> labels,Build);
   bool produce(const Frame&,std::span<const uint8_t>,bool discover);
   render::tier0::ThreadPool& pool;
   Repair policy;
