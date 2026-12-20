@@ -1,0 +1,356 @@
+# NovaZeeke's Japanese Classroom, Mitsuba adaptation by Benedikt Bitterli, CC BY 3.0; see README.md and 01fd2283d:perf/c11/library/classroom/LICENSE.txt.
+# c3b875fc5efe5bbab8a1251fe94fa29216724b73 overview; pair 58 0 1536; pair 59 0 1536. Do not add shared frame 59 twice.
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+bound f=0 rect=963,493,1011,515 area=1056 footprint=797 hidden=797 possible=0 eps=1e-09 targetRows=651 boxes=1053 leafTests=670 eligible=376 used=313 meshes=9 boundaryEdges=426 projections=2856 boundaryRows=136 windingEvents=1193 cellsScanned=9504 scratchPayload=61720
+sample f=0 center=714/0/0 U8x4=22824/0/0 offset8x4=22800/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=339690 boxes=10611402 rayTests=2038872
+snapshotComparison f=0 aloneDiff=0 visibleDiff=0
+bound f=30 rect=963,493,1011,515 area=1056 footprint=798 hidden=798 possible=0 eps=1.78601508330252e-08 targetRows=655 boxes=1053 leafTests=670 eligible=376 used=313 meshes=9 boundaryEdges=426 projections=2856 boundaryRows=137 windingEvents=1193 cellsScanned=9504 scratchPayload=61728
+sample f=30 center=714/0/0 U8x4=22826/0/0 offset8x4=22795/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=339730 boxes=10610715 rayTests=2038740
+bound f=31 rect=962,493,1011,515 area=1078 footprint=806 hidden=806 possible=0 eps=1.51616309606816e-07 targetRows=664 boxes=1053 leafTests=674 eligible=380 used=172 meshes=7 boundaryEdges=287 projections=2300 boundaryRows=72 windingEvents=967 cellsScanned=7546 scratchPayload=61518
+sample f=31 center=703/0/0 U8x4=22832/0/0 offset8x4=22803/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=337534 boxes=10611402 rayTests=2038872
+bound f=32 rect=962,493,1011,515 area=1078 footprint=805 hidden=805 possible=0 eps=4.15954422269175e-07 targetRows=660 boxes=1053 leafTests=674 eligible=380 used=317 meshes=9 boundaryEdges=424 projections=2848 boundaryRows=151 windingEvents=1142 cellsScanned=9702 scratchPayload=62070
+sample f=32 center=690/0/0 U8x4=22819/0/0 offset8x4=22824/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=339077 boxes=10610257 rayTests=2038652
+bound f=33 rect=962,493,1011,515 area=1078 footprint=805 hidden=805 possible=0 eps=8.07540160839776e-07 targetRows=663 boxes=1045 leafTests=674 eligible=380 used=317 meshes=9 boundaryEdges=424 projections=2848 boundaryRows=162 windingEvents=1147 cellsScanned=9702 scratchPayload=62070
+sample f=33 center=694/0/0 U8x4=22951/0/0 offset8x4=22957/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=338746 boxes=10671858 rayTests=2050488
+bound f=34 rect=962,493,1011,515 area=1078 footprint=807 hidden=807 possible=0 eps=1.32306745435508e-06 targetRows=678 boxes=1055 leafTests=686 eligible=392 used=329 meshes=9 boundaryEdges=428 projections=2864 boundaryRows=167 windingEvents=1174 cellsScanned=9702 scratchPayload=62646
+sample f=34 center=691/0/0 U8x4=22850/0/0 offset8x4=22850/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=334541 boxes=10623539 rayTests=2041204
+bound f=35 rect=961,493,1010,515 area=1078 footprint=814 hidden=814 possible=0 eps=1.95925848886833e-06 targetRows=689 boxes=1051 leafTests=690 eligible=395 used=333 meshes=9 boundaryEdges=426 projections=2856 boundaryRows=170 windingEvents=1135 cellsScanned=9702 scratchPayload=62926
+sample f=35 center=697/0/0 U8x4=22849/0/0 offset8x4=22868/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=344661 boxes=10628806 rayTests=2042216
+bound f=36 rect=961,493,1010,515 area=1078 footprint=807 hidden=805 possible=2 eps=2.71286370744954e-06 targetRows=668 boxes=1051 leafTests=694 eligible=399 used=399 meshes=16 boundaryEdges=597 projections=3540 boundaryRows=182 windingEvents=1208 cellsScanned=17248 scratchPayload=62662
+sample f=36 center=692/0/0 U8x4=22955/0/0 offset8x4=22920/0/0 extraOnly=0 lower=0 upper=2 upperOnly=2 rasterTests=337406 boxes=10663843 rayTests=2048948
+bound f=37 rect=960,493,1009,515 area=1078 footprint=814 hidden=814 possible=0 eps=3.58066181018551e-06 targetRows=674 boxes=1047 leafTests=678 eligible=383 used=316 meshes=9 boundaryEdges=417 projections=2820 boundaryRows=174 windingEvents=1157 cellsScanned=9702 scratchPayload=62346
+sample f=37 center=721/0/0 U8x4=22886/0/0 offset8x4=22887/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=330320 boxes=10647184 rayTests=2045736
+bound f=38 rect=960,493,1009,515 area=1078 footprint=771 hidden=771 possible=0 eps=4.55945975417986e-06 targetRows=667 boxes=1037 leafTests=676 eligible=381 used=321 meshes=10 boundaryEdges=412 projections=2800 boundaryRows=175 windingEvents=1087 cellsScanned=10780 scratchPayload=61778
+sample f=38 center=733/0/0 U8x4=22983/0/0 offset8x4=22979/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=325468 boxes=10694079 rayTests=2054580
+bound f=39 rect=959,493,1008,515 area=1078 footprint=780 hidden=780 possible=0 eps=5.64609275355292e-06 targetRows=681 boxes=1037 leafTests=676 eligible=381 used=321 meshes=10 boundaryEdges=412 projections=2800 boundaryRows=172 windingEvents=1078 cellsScanned=10780 scratchPayload=61850
+sample f=39 center=735/0/0 U8x4=22995/0/0 offset8x4=23010/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=327981 boxes=10705876 rayTests=2056560
+bound f=40 rect=959,493,1008,516 area=1127 footprint=821 hidden=821 possible=0 eps=6.83742427944188e-06 targetRows=695 boxes=1041 leafTests=680 eligible=385 used=45 meshes=4 boundaryEdges=75 projections=1452 boundaryRows=3 windingEvents=184 cellsScanned=4508 scratchPayload=52231
+sample f=40 center=729/0/0 U8x4=22956/0/0 offset8x4=22949/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=337711 boxes=10683270 rayTests=2051896
+bound f=41 rect=958,494,1007,516 area=1078 footprint=817 hidden=817 possible=0 eps=8.1303460600007e-06 targetRows=699 boxes=1035 leafTests=657 eligible=362 used=41 meshes=4 boundaryEdges=69 projections=1428 boundaryRows=0 windingEvents=132 cellsScanned=4312 scratchPayload=50866
+sample f=41 center=699/0/0 U8x4=23072/0/0 offset8x4=23052/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=339005 boxes=10733897 rayTests=2060212
+bound f=42 rect=957,494,1007,516 area=1100 footprint=827 hidden=827 possible=0 eps=9.52177808039996e-06 targetRows=688 boxes=1029 leafTests=648 eligible=350 used=38 meshes=4 boundaryEdges=66 projections=1416 boundaryRows=0 windingEvents=132 cellsScanned=4400 scratchPayload=51232
+sample f=42 center=701/0/0 U8x4=23113/0/0 offset8x4=23120/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=340621 boxes=10774560 rayTests=2065096
+bound f=43 rect=956,494,1006,516 area=1100 footprint=828 hidden=823 possible=5 eps=1.10086685828273e-05 targetRows=691 boxes=1009 leafTests=626 eligible=327 used=327 meshes=15 boundaryEdges=496 projections=3136 boundaryRows=170 windingEvents=811 cellsScanned=16500 scratchPayload=60800
+sample f=43 center=737/0/0 U8x4=23148/0/0 offset8x4=23138/0/0 extraOnly=0 lower=0 upper=5 upperOnly=5 rasterTests=329635 boxes=10813273 rayTests=2069012
+bound f=44 rect=955,494,1005,517 area=1150 footprint=820 hidden=799 possible=21 eps=1.25879940664869e-05 targetRows=705 boxes=1001 leafTests=626 eligible=327 used=327 meshes=15 boundaryEdges=496 projections=3136 boundaryRows=189 windingEvents=837 cellsScanned=17250 scratchPayload=61514
+sample f=44 center=737/0/0 U8x4=23159/0/0 offset8x4=23171/0/0 extraOnly=0 lower=0 upper=21 upperOnly=21 rasterTests=329407 boxes=10843941 rayTests=2070948
+bound f=45 rect=954,494,1004,517 area=1150 footprint=838 hidden=820 possible=18 eps=1.42567592876e-05 targetRows=700 boxes=1009 leafTests=641 eligible=342 used=342 meshes=15 boundaryEdges=520 projections=3232 boundaryRows=171 windingEvents=832 cellsScanned=17250 scratchPayload=62362
+sample f=45 center=735/0/0 U8x4=23218/0/0 offset8x4=23197/0/0 extraOnly=0 lower=0 upper=18 upperOnly=18 rasterTests=340760 boxes=10894658 rayTests=2074600
+bound f=46 rect=953,495,1003,517 area=1100 footprint=834 hidden=817 possible=17 eps=1.60119972594042e-05 targetRows=712 boxes=999 leafTests=611 eligible=312 used=312 meshes=15 boundaryEdges=487 projections=3100 boundaryRows=163 windingEvents=768 cellsScanned=16500 scratchPayload=61504
+sample f=46 center=700/0/0 U8x4=23273/0/0 offset8x4=23268/0/0 extraOnly=0 lower=0 upper=17 upperOnly=17 rasterTests=341152 boxes=10948683 rayTests=2079444
+bound f=47 rect=952,495,1002,517 area=1100 footprint=836 hidden=819 possible=17 eps=1.78507692521544e-05 targetRows=689 boxes=989 leafTests=610 eligible=311 used=311 meshes=15 boundaryEdges=477 projections=3060 boundaryRows=162 windingEvents=720 cellsScanned=16500 scratchPayload=61184
+sample f=47 center=720/0/0 U8x4=23326/0/0 offset8x4=23338/0/0 extraOnly=0 lower=0 upper=17 upperOnly=17 rasterTests=335774 boxes=11003864 rayTests=2090824
+bound f=48 rect=951,495,1001,518 area=1150 footprint=841 hidden=817 possible=24 eps=1.97701647931218e-05 targetRows=725 boxes=997 leafTests=624 eligible=325 used=325 meshes=15 boundaryEdges=478 projections=3064 boundaryRows=171 windingEvents=722 cellsScanned=17250 scratchPayload=62498
+sample f=48 center=739/0/0 U8x4=23369/0/0 offset8x4=23383/0/0 extraOnly=0 lower=0 upper=24 upperOnly=24 rasterTests=331762 boxes=11060957 rayTests=2109644
+bound f=49 rect=950,495,1000,518 area=1150 footprint=841 hidden=801 possible=40 eps=2.17673016665946e-05 targetRows=709 boxes=995 leafTests=612 eligible=313 used=313 meshes=15 boundaryEdges=496 projections=3136 boundaryRows=166 windingEvents=883 cellsScanned=17250 scratchPayload=62330
+sample f=49 center=741/0/0 U8x4=23434/0/0 offset8x4=23435/0/0 extraOnly=0 lower=0 upper=40 upperOnly=40 rasterTests=343882 boxes=11134900 rayTests=2153273
+bound f=50 rect=949,496,999,518 area=1100 footprint=835 hidden=783 possible=52 eps=2.38393259138779e-05 targetRows=699 boxes=959 leafTests=579 eligible=280 used=280 meshes=15 boundaryEdges=435 projections=2892 boundaryRows=154 windingEvents=816 cellsScanned=16500 scratchPayload=60200
+sample f=50 center=704/0/0 U8x4=23482/0/0 offset8x4=23491/0/0 extraOnly=0 lower=0 upper=52 upperOnly=52 rasterTests=340717 boxes=11307373 rayTests=2159413
+bound f=51 rect=948,496,998,518 area=1100 footprint=839 hidden=734 possible=105 eps=2.59834118332934e-05 targetRows=721 boxes=959 leafTests=564 eligible=256 used=256 meshes=15 boundaryEdges=428 projections=2864 boundaryRows=150 windingEvents=794 cellsScanned=16500 scratchPayload=58752
+sample f=51 center=755/0/0 U8x4=23546/0/0 offset8x4=23558/0/0 extraOnly=0 lower=0 upper=105 upperOnly=105 rasterTests=335690 boxes=11595999 rayTests=2122769
+bound f=52 rect=946,496,997,519 area=1173 footprint=856 hidden=728 possible=128 eps=2.81967619801799e-05 targetRows=720 boxes=931 leafTests=557 eligible=249 used=249 meshes=15 boundaryEdges=438 projections=2904 boundaryRows=157 windingEvents=836 cellsScanned=17595 scratchPayload=60509
+sample f=52 center=744/0/0 U8x4=23650/0/0 offset8x4=23656/0/0 extraOnly=0 lower=0 upper=128 upperOnly=128 rasterTests=339082 boxes=11946948 rayTests=2024339
+bound f=53 rect=945,496,996,519 area=1173 footprint=857 hidden=749 possible=108 eps=3.04766071668921e-05 targetRows=690 boxes=927 leafTests=544 eligible=224 used=224 meshes=14 boundaryEdges=424 projections=2848 boundaryRows=164 windingEvents=786 cellsScanned=16422 scratchPayload=59549
+sample f=53 center=744/0/0 U8x4=23704/0/0 offset8x4=23717/0/0 extraOnly=0 lower=0 upper=108 upperOnly=108 rasterTests=343420 boxes=12282999 rayTests=1950570
+bound f=54 rect=944,497,995,519 area=1122 footprint=848 hidden=732 possible=116 eps=3.28202064628024e-05 targetRows=701 boxes=905 leafTests=557 eligible=236 used=236 meshes=14 boundaryEdges=401 projections=2756 boundaryRows=176 windingEvents=729 cellsScanned=15708 scratchPayload=59934
+sample f=54 center=715/0/0 U8x4=23785/0/0 offset8x4=23786/0/0 extraOnly=0 lower=0 upper=116 upperOnly=116 rasterTests=342932 boxes=12532332 rayTests=1989864
+bound f=55 rect=942,497,993,520 area=1173 footprint=878 hidden=737 possible=141 eps=3.52248471943002e-05 targetRows=749 boxes=907 leafTests=560 eligible=239 used=239 meshes=14 boundaryEdges=406 projections=2776 boundaryRows=170 windingEvents=782 cellsScanned=16422 scratchPayload=61317
+sample f=55 center=760/0/0 U8x4=23848/0/0 offset8x4=23876/0/0 extraOnly=0 lower=0 upper=141 upperOnly=141 rasterTests=337600 boxes=12499412 rayTests=2152527
+bound f=56 rect=941,497,992,520 area=1173 footprint=860 hidden=752 possible=108 eps=3.76878449447903e-05 targetRows=696 boxes=911 leafTests=550 eligible=229 used=229 meshes=14 boundaryEdges=404 projections=2768 boundaryRows=147 windingEvents=773 cellsScanned=16422 scratchPayload=60349
+sample f=56 center=746/0/0 U8x4=23935/0/0 offset8x4=23955/0/0 extraOnly=0 lower=0 upper=108 upperOnly=108 rasterTests=344815 boxes=11747058 rayTests=2034538
+bound f=57 rect=939,497,991,520 area=1196 footprint=866 hidden=811 possible=55 eps=4.0206543554696e-05 targetRows=703 boxes=907 leafTests=543 eligible=222 used=222 meshes=14 boundaryEdges=399 projections=2748 boundaryRows=102 windingEvents=728 cellsScanned=16744 scratchPayload=59544
+sample f=57 center=721/0/0 U8x4=24048/0/0 offset8x4=24093/0/0 extraOnly=0 lower=0 upper=55 upperOnly=55 rasterTests=344670 boxes=10758794 rayTests=1725383
+bound f=58 rect=938,498,989,521 area=1173 footprint=889 hidden=889 possible=0 eps=4.27783151214556e-05 targetRows=752 boxes=901 leafTests=528 eligible=207 used=101 meshes=6 boundaryEdges=120 projections=1632 boundaryRows=70 windingEvents=380 cellsScanned=7038 scratchPayload=56541
+sample f=58 center=760/0/0 U8x4=24162/0/0 offset8x4=24151/0/0 extraOnly=0 lower=0 upper=0 upperOnly=0 rasterTests=342632 boxes=10247753 rayTests=1460229
+bound f=59 rect=936,498,988,521 area=1196 footprint=869 hidden=836 possible=33 eps=4.54005599995263e-05 targetRows=708 boxes=891 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=363 projections=2604 boundaryRows=91 windingEvents=471 cellsScanned=16744 scratchPayload=56872
+sample f=59 center=764/0/0 U8x4=24236/52/17 offset8x4=24233/81/22 extraOnly=5 lower=22 upper=33 upperOnly=11 rasterTests=347131 boxes=10343231 rayTests=1509818
+bound f=60 rect=935,498,986,521 area=1173 footprint=872 hidden=582 possible=290 eps=4.807070680038e-05 targetRows=670 boxes=893 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=357 projections=2580 boundaryRows=93 windingEvents=381 cellsScanned=16422 scratchPayload=58549
+sample f=60 center=754/13/13 U8x4=24309/2382/215 offset8x4=24318/2712/237 extraOnly=23 lower=238 upper=290 upperOnly=52 rasterTests=345475 boxes=13276347 rayTests=2563555
+snapshotComparison f=60 aloneDiff=0 visibleDiff=0
+bound f=61 rect=933,498,985,521 area=1196 footprint=872 hidden=177 possible=695 eps=5.07862123925059e-05 targetRows=724 boxes=893 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=357 projections=2580 boundaryRows=85 windingEvents=320 cellsScanned=16744 scratchPayload=62088
+sample f=61 center=764/186/186 U8x4=24405/11364/606 offset8x4=24419/12065/625 extraOnly=23 lower=629 upper=695 upperOnly=66 rasterTests=348767 boxes=22284904 rayTests=5386544
+bound f=62 rect=931,499,983,522 area=1196 footprint=919 hidden=0 possible=919 eps=5.35445619014118e-05 targetRows=773 boxes=865 leafTests=502 eligible=181 used=181 meshes=14 boundaryEdges=336 projections=2496 boundaryRows=44 windingEvents=230 cellsScanned=16744 scratchPayload=64008
+sample f=62 center=773/557/557 U8x4=24506/19036/669 offset8x4=24584/19185/675 extraOnly=7 lower=676 upper=919 upperOnly=243 rasterTests=348642 boxes=31761259 rayTests=7985724
+bound f=63 rect=930,499,982,522 area=1196 footprint=881 hidden=0 possible=881 eps=5.63432687096193e-05 targetRows=700 boxes=849 leafTests=485 eligible=164 used=164 meshes=14 boundaryEdges=332 projections=2480 boundaryRows=1 windingEvents=115 cellsScanned=16744 scratchPayload=63400
+sample f=63 center=770/625/625 U8x4=24673/19546/667 offset8x4=24654/19565/668 extraOnly=1 lower=668 upper=881 upperOnly=213 rasterTests=348699 boxes=32859495 rayTests=7916481
+bound f=64 rect=928,499,980,522 area=1196 footprint=883 hidden=0 possible=883 eps=5.91798744566705e-05 targetRows=668 boxes=805 leafTests=442 eligible=121 used=121 meshes=14 boundaryEdges=276 projections=2256 boundaryRows=0 windingEvents=22 cellsScanned=16744 scratchPayload=63128
+sample f=64 center=769/621/621 U8x4=24764/19663/723 offset8x4=24799/19744/719 extraOnly=1 lower=724 upper=883 upperOnly=159 rasterTests=348836 boxes=32677214 rayTests=7728652
+bound f=65 rect=926,499,979,522 area=1219 footprint=893 hidden=0 possible=893 eps=6.20519490391185e-05 targetRows=736 boxes=785 leafTests=418 eligible=97 used=97 meshes=12 boundaryEdges=228 projections=2064 boundaryRows=0 windingEvents=16 cellsScanned=14628 scratchPayload=63435
+sample f=65 center=780/587/587 U8x4=24906/19841/720 offset8x4=24911/19842/721 extraOnly=8 lower=728 upper=893 upperOnly=165 rasterTests=352169 boxes=32839813 rayTests=7770648
+bound f=66 rect=924,499,977,523 area=1272 footprint=940 hidden=0 possible=940 eps=6.4957090610541e-05 targetRows=758 boxes=785 leafTests=418 eligible=96 used=96 meshes=12 boundaryEdges=226 projections=2056 boundaryRows=0 windingEvents=12 cellsScanned=15264 scratchPayload=64844
+sample f=66 center=775/631/631 U8x4=25017/19941/687 offset8x4=25047/19926/672 extraOnly=0 lower=687 upper=940 upperOnly=253 rasterTests=358844 boxes=32995333 rayTests=7807628
+bound f=67 rect=923,500,975,523 area=1196 footprint=884 hidden=0 possible=884 eps=6.78929255815254e-05 targetRows=701 boxes=779 leafTests=418 eligible=95 used=95 meshes=12 boundaryEdges=225 projections=2052 boundaryRows=0 windingEvents=12 cellsScanned=14352 scratchPayload=62960
+sample f=67 center=778/632/632 U8x4=25159/20068/724 offset8x4=25169/20038/724 extraOnly=3 lower=727 upper=884 upperOnly=157 rasterTests=353363 boxes=33152942 rayTests=7848690
+bound f=68 rect=921,500,974,523 area=1219 footprint=896 hidden=0 possible=896 eps=7.08571086196795e-05 targetRows=662 boxes=779 leafTests=418 eligible=93 used=93 meshes=12 boundaryEdges=224 projections=2048 boundaryRows=0 windingEvents=14 cellsScanned=14628 scratchPayload=63451
+sample f=68 center=782/634/634 U8x4=25326/20190/734 offset8x4=25343/20222/735 extraOnly=2 lower=736 upper=896 upperOnly=160 rasterTests=351693 boxes=33353415 rayTests=7898645
+bound f=69 rect=919,500,972,523 area=1219 footprint=901 hidden=0 possible=901 eps=7.38473226496269e-05 targetRows=680 boxes=779 leafTests=418 eligible=93 used=93 meshes=12 boundaryEdges=224 projections=2048 boundaryRows=0 windingEvents=16 cellsScanned=14628 scratchPayload=63531
+sample f=69 center=836/640/640 U8x4=25524/20431/736 offset8x4=25538/20417/733 extraOnly=4 lower=740 upper=901 upperOnly=161 rasterTests=352280 boxes=33618638 rayTests=7965610
+bound f=70 rect=917,500,971,524 area=1296 footprint=956 hidden=0 possible=956 eps=7.68612788530096e-05 targetRows=736 boxes=779 leafTests=418 eligible=93 used=93 meshes=12 boundaryEdges=224 projections=2048 boundaryRows=0 windingEvents=12 cellsScanned=15552 scratchPayload=65412
+sample f=70 center=781/636/636 U8x4=25609/20481/728 offset8x4=25603/20469/734 extraOnly=7 lower=735 upper=956 upperOnly=221 rasterTests=363255 boxes=33658683 rayTests=7983303
+bound f=71 rect=915,500,969,524 area=1296 footprint=959 hidden=0 possible=959 eps=7.98967166684831e-05 targetRows=742 boxes=779 leafTests=418 eligible=93 used=93 meshes=12 boundaryEdges=224 projections=2048 boundaryRows=0 windingEvents=12 cellsScanned=15552 scratchPayload=65460
+sample f=71 center=784/637/637 U8x4=25921/20710/733 offset8x4=25898/20705/728 extraOnly=0 lower=733 upper=959 upperOnly=226 rasterTests=372861 boxes=34006585 rayTests=8076620
+bound f=72 rect=914,500,967,524 area=1272 footprint=956 hidden=0 possible=956 eps=8.29514037917241e-05 targetRows=702 boxes=779 leafTests=418 eligible=93 used=93 meshes=12 boundaryEdges=224 projections=2048 boundaryRows=0 windingEvents=14 cellsScanned=15264 scratchPayload=65100
+sample f=72 center=792/644/644 U8x4=25944/20692/731 offset8x4=25991/20724/745 extraOnly=19 lower=750 upper=956 upperOnly=206 rasterTests=371568 boxes=34038867 rayTests=8091586
+bound f=73 rect=912,500,966,524 area=1296 footprint=935 hidden=0 possible=935 eps=8.60231361754191e-05 targetRows=731 boxes=779 leafTests=418 eligible=93 used=93 meshes=12 boundaryEdges=224 projections=2048 boundaryRows=0 windingEvents=16 cellsScanned=15552 scratchPayload=65076
+sample f=73 center=796/645/645 U8x4=26217/21088/740 offset8x4=26216/21087/744 extraOnly=5 lower=745 upper=935 upperOnly=190 rasterTests=360420 boxes=34311477 rayTests=8175416
+bound f=74 rect=910,500,964,524 area=1296 footprint=918 hidden=0 possible=918 eps=8.91097380292818e-05 targetRows=680 boxes=779 leafTests=418 eligible=94 used=94 meshes=12 boundaryEdges=227 projections=2060 boundaryRows=0 windingEvents=18 cellsScanned=15552 scratchPayload=64972
+sample f=74 center=841/646/646 U8x4=26340/21001/744 offset8x4=26360/21010/745 extraOnly=1 lower=745 upper=918 upperOnly=173 rasterTests=360925 boxes=34460099 rayTests=8218976
+bound f=75 rect=908,500,962,524 area=1296 footprint=924 hidden=0 possible=924 eps=9.2209061820032e-05 targetRows=672 boxes=779 leafTests=418 eligible=94 used=94 meshes=12 boundaryEdges=227 projections=2060 boundaryRows=0 windingEvents=12 cellsScanned=15552 scratchPayload=65068
+sample f=75 center=852/652/652 U8x4=26461/21296/748 offset8x4=26456/21290/745 extraOnly=0 lower=748 upper=924 upperOnly=176 rasterTests=360281 boxes=34563079 rayTests=8259050
+bound f=76 rect=906,500,960,524 area=1296 footprint=927 hidden=0 possible=927 eps=9.53189882714117e-05 targetRows=678 boxes=775 leafTests=418 eligible=94 used=94 meshes=12 boundaryEdges=227 projections=2060 boundaryRows=0 windingEvents=12 cellsScanned=15552 scratchPayload=65116
+sample f=76 center=854/705/705 U8x4=26771/21347/756 offset8x4=26817/21367/753 extraOnly=0 lower=756 upper=927 upperOnly=171 rasterTests=360971 boxes=34959274 rayTests=8358866
+bound f=77 rect=904,500,959,525 area=1375 footprint=982 hidden=0 possible=982 eps=9.84374263641831e-05 targetRows=684 boxes=775 leafTests=418 eligible=94 used=94 meshes=12 boundaryEdges=227 projections=2060 boundaryRows=0 windingEvents=12 cellsScanned=16500 scratchPayload=67023
+sample f=77 center=854/706/706 U8x4=27029/21665/761 offset8x4=27001/21671/757 extraOnly=3 lower=764 upper=982 upperOnly=218 rasterTests=367529 boxes=35218298 rayTests=8435501
+bound f=78 rect=902,500,957,525 area=1375 footprint=986 hidden=0 possible=986 eps=0.000101562313336114 targetRows=684 boxes=775 leafTests=418 eligible=94 used=94 meshes=12 boundaryEdges=227 projections=2060 boundaryRows=0 windingEvents=14 cellsScanned=16500 scratchPayload=67087
+sample f=78 center=857/707/707 U8x4=27113/21919/753 offset8x4=27134/21926/763 extraOnly=10 lower=763 upper=986 upperOnly=223 rasterTests=376576 boxes=35333160 rayTests=8472652
+bound f=79 rect=900,500,955,525 area=1375 footprint=989 hidden=0 possible=989 eps=0.000104691614682004 targetRows=694 boxes=773 leafTests=418 eligible=94 used=94 meshes=12 boundaryEdges=227 projections=2060 boundaryRows=0 windingEvents=14 cellsScanned=16500 scratchPayload=67135
+sample f=79 center=857/707/707 U8x4=27248/22022/759 offset8x4=27276/22051/763 extraOnly=4 lower=763 upper=989 upperOnly=226 rasterTests=379411 boxes=35502669 rayTests=8513998
+bound f=80 rect=898,500,954,525 area=1400 footprint=1015 hidden=0 possible=1015 eps=0.000107823324153653 targetRows=723 boxes=771 leafTests=418 eligible=95 used=95 meshes=12 boundaryEdges=230 projections=2072 boundaryRows=0 windingEvents=14 cellsScanned=16800 scratchPayload=68044
+sample f=80 center=862/712/712 U8x4=27711/22465/762 offset8x4=27718/22474/759 extraOnly=0 lower=762 upper=1015 upperOnly=253 rasterTests=381975 boxes=36105451 rayTests=8662805
+bound f=81 rect=896,500,952,525 area=1400 footprint=1043 hidden=0 possible=1043 eps=0.000110955463759895 targetRows=746 boxes=771 leafTests=418 eligible=95 used=95 meshes=12 boundaryEdges=230 projections=2072 boundaryRows=0 windingEvents=14 cellsScanned=16800 scratchPayload=68492
+sample f=81 center=861/711/711 U8x4=27846/22584/773 offset8x4=27878/22610/772 extraOnly=1 lower=774 upper=1043 upperOnly=269 rasterTests=394400 boxes=36278339 rayTests=8706960
+bound f=82 rect=895,500,950,525 area=1375 footprint=1042 hidden=0 possible=1042 eps=0.000114086083766566 targetRows=740 boxes=771 leafTests=418 eligible=95 used=95 meshes=12 boundaryEdges=230 projections=2072 boundaryRows=0 windingEvents=14 cellsScanned=16500 scratchPayload=68151
+sample f=82 center=874/722/722 U8x4=28247/22695/817 offset8x4=28253/22681/817 extraOnly=1 lower=818 upper=1042 upperOnly=224 rasterTests=392942 boxes=36798116 rayTests=8830610
+bound f=83 rect=893,500,949,525 area=1400 footprint=998 hidden=0 possible=998 eps=0.000117213262696526 targetRows=747 boxes=773 leafTests=418 eligible=95 used=95 meshes=12 boundaryEdges=230 projections=2072 boundaryRows=0 windingEvents=14 cellsScanned=16800 scratchPayload=67772
+sample f=83 center=881/729/729 U8x4=28506/22877/820 offset8x4=28506/22899/822 extraOnly=3 lower=823 upper=998 upperOnly=175 rasterTests=385959 boxes=37079007 rayTests=8903782
+bound f=84 rect=891,499,947,524 area=1400 footprint=1004 hidden=0 possible=1004 eps=0.000120335107329651 targetRows=720 boxes=773 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=12 cellsScanned=18200 scratchPayload=67856
+sample f=84 center=883/678/678 U8x4=28622/23217/824 offset8x4=28682/23252/825 extraOnly=1 lower=825 upper=1004 upperOnly=179 rasterTests=388167 boxes=37020747 rayTests=8958208
+bound f=85 rect=889,499,945,524 area=1400 footprint=1012 hidden=0 possible=1012 eps=0.000123449752702837 targetRows=723 boxes=767 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=12 cellsScanned=18200 scratchPayload=67984
+sample f=85 center=933/728/728 U8x4=29060/23403/835 offset8x4=29043/23411/833 extraOnly=2 lower=837 upper=1012 upperOnly=175 rasterTests=390226 boxes=37069836 rayTests=9086729
+bound f=86 rect=887,499,943,524 area=1400 footprint=1056 hidden=0 possible=1056 eps=0.000126555362109986 targetRows=794 boxes=767 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=18 cellsScanned=18200 scratchPayload=68688
+sample f=86 center=936/731/731 U8x4=29282/23665/878 offset8x4=29337/23693/885 extraOnly=8 lower=886 upper=1056 upperOnly=170 rasterTests=405109 boxes=37368229 rayTests=9172085
+bound f=87 rect=885,498,942,524 area=1482 footprint=1073 hidden=0 possible=1073 eps=0.000129650127102029 targetRows=794 boxes=771 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=18 cellsScanned=19266 scratchPayload=70026
+sample f=87 center=903/746/746 U8x4=29588/23962/841 offset8x4=29586/23957/843 extraOnly=3 lower=844 upper=1073 upperOnly=229 rasterTests=410063 boxes=37698443 rayTests=9256280
+bound f=88 rect=883,498,940,524 area=1482 footprint=1080 hidden=0 possible=1080 eps=0.000132732267486907 targetRows=743 boxes=771 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=18 cellsScanned=19266 scratchPayload=70138
+sample f=88 center=902/746/746 U8x4=29880/24190/835 offset8x4=29879/24193/849 extraOnly=14 lower=849 upper=1080 upperOnly=231 rasterTests=407584 boxes=38067027 rayTests=9347972
+bound f=89 rect=881,498,939,524 area=1508 footprint=1092 hidden=0 possible=1092 eps=0.00013580003132958 targetRows=817 boxes=771 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=14 cellsScanned=19604 scratchPayload=70668
+sample f=89 center=941/766/766 U8x4=30197/24452/884 offset8x4=30230/24493/884 extraOnly=0 lower=884 upper=1092 upperOnly=208 rasterTests=405877 boxes=38515698 rayTests=9458593
+bound f=90 rect=879,497,937,523 area=1508 footprint=1091 hidden=0 possible=1091 eps=0.000138851694952023 targetRows=814 boxes=771 leafTests=418 eligible=95 used=95 meshes=13 boundaryEdges=232 projections=2080 boundaryRows=0 windingEvents=16 cellsScanned=19604 scratchPayload=70652
+sample f=90 center=950/744/744 U8x4=30514/24747/904 offset8x4=30525/24766/904 extraOnly=2 lower=906 upper=1091 upperOnly=185 rasterTests=418079 boxes=38907937 rayTests=9555979
+snapshotComparison f=90 aloneDiff=0 visibleDiff=0
+firstInRange begin=0 end=91 possible=36 center=60 U8x4=59 offset8x4=59
+PASS overview begin=0 end=91
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+bound f=58 rect=938,498,989,521 area=1173 footprint=889 hidden=889 possible=0 eps=4.27783151214556e-05 targetRows=752 boxes=901 leafTests=528 eligible=207 used=101 meshes=6 boundaryEdges=120 projections=1632 boundaryRows=70 windingEvents=380 cellsScanned=7038 scratchPayload=56541
+bound f=59 rect=936,498,988,521 area=1196 footprint=869 hidden=836 possible=33 eps=4.54005599995263e-05 targetRows=708 boxes=891 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=363 projections=2604 boundaryRows=91 windingEvents=471 cellsScanned=16744 scratchPayload=56872
+pair f=58 population=938 start=0 count=938 x0=936 x1=988
+motionPair left=58 right=59 n=938 denseEditJump=19.8539290815501@963,499
+motionSupport f=58 open=0/0/0 u8=0/0/0 area8=0/0/0 dense4=0/0/0 m192=0/0/0 missedBy8=0 missedMass=0 extra8=0 firstDenseAfter7of8=0 lateMass=0 lostEdit8=0 lostPeak=0@0,0 falseEdit8=0 falsePeak=0
+motionSupport f=59 open=0/0/0 u8=17/1.625/17 area8=20/1.55321150861884/19 dense4=25/2.55078125/24 m192=28/2.4551205559709/23 missedBy8=11 missedMass=0.231956512538359 extra8=0 firstDenseAfter7of8=8 lateMass=0.12662162556635 lostEdit8=6 lostPeak=4.55239391139656@960,500 falseEdit8=0 falsePeak=0
+motion emergence open n=28 base=7570.28709902206/23.5447490314588@964,498/23 coral=7372.49919354768/24.5457665699849@964,498/23 effect=3784.32580548395/19.8539290815501@963,499/22 coverage=0.360450571353648/0.267700317490751
+motion emergence u8 n=28 base=513.646445407514/5.59140320910222@964,501/21 coral=701.918445301447/6.36244552607525@964,501/23 effect=522.03952516626/6.04260814011116@963,499/19 coverage=0.0493228680563371/0.080200317490751
+motion emergence space8 n=28 base=14.6502567594743/1.13406144697893@964,501/0 coral=64.8316172959994/3.49799864840085@964,498/6 effect=46.4445436161777/2.57511070715512@964,498/7 coverage=0.00532340616327894/0.044021691681253
+motion emergence time8 n=28 base=458.454536107151/4.45734176212329@964,501/21 coral=573.176712494038/5.66986890832834@961,500/23 effect=475.758146841294/5.05256462407812@961,499/16 coverage=0.0450268569644007/0.0679154524816751
+motion emergence dense4 n=28 base=8.60084373452585/1.54437285889907@958,499/1 coral=51.0961409981795/2.24355211821867@958,499/7 effect=37.4761010554815/1.78875963098062@959,498/7 coverage=0.0035463848975012/0.0262471593142853
+motion jump open n=938 base=42118.1786749033/29.8467189241596@967,498/486 coral=41920.3907694289/29.8467189241596@967,498/486 effect=3784.32580548395/19.8539290815501@963,499/22 coverage=0.360450571353648/0.267700317490751
+motion jump u8 n=938 base=1628.73016196053/5.59140320910222@964,501/121 coral=1817.00216185446/6.36244552607525@964,501/123 effect=522.03952516626/6.04260814011116@963,499/19 coverage=0.0493228680563371/0.080200317490751
+motion jump space8 n=938 base=46.2158057795677/1.57533086737962@965,500/0 coral=96.3971663160929/3.49799864840085@964,498/6 effect=46.4445436161777/2.57511070715512@964,498/7 coverage=0.00532340616327894/0.044021691681253
+motion jump time8 n=938 base=1522.7171876329/4.45734176212329@964,501/123 coral=1637.43936401978/5.66986890832834@961,500/125 effect=475.758146841294/5.05256462407812@961,499/16 coverage=0.0450268569644007/0.0679154524816751
+motion jump dense4 n=938 base=9.11574948379611/1.54437285889907@958,499/1 coral=51.6110467474498/2.24355211821867@958,499/7 effect=37.4761010554815/1.78875963098062@959,498/7 coverage=0.0035463848975012/0.0262471593142853
+motion left open n=938 base=4769.49786362554/8.34734352033459@963,520/273 coral=4769.49786362554/8.34734352033459@963,520/273 effect=0/0@0,0/0 coverage=0/0
+motion left u8 n=938 base=58.2045279872898/0.894661161005558@962,520/0 coral=58.2045279872898/0.894661161005558@962,520/0 effect=0/0@0,0/0 coverage=0/0
+motion left space8 n=938 base=1.46910347658034/0.227327225121286@964,520/0 coral=1.46910347658034/0.227327225121286@964,520/0 effect=0/0@0,0/0 coverage=0/0
+motion left time8 n=938 base=55.6391302910352/0.840741407752347@938,520/0 coral=55.6391302910352/0.840741407752347@938,520/0 effect=0/0@0,0/0 coverage=0/0
+motion left dense4 n=938 base=0.0161597059738533/0.0200052899621994@946,520/0 coral=0.0161597059738533/0.0200052899621994@946,520/0 effect=0/0@0,0/0 coverage=0/0
+motion right open n=938 base=32738.2799508418/26.7248439220992@967,498/281 coral=32900.8243903984/26.7248439220992@967,498/282 effect=3784.32580548395/19.8539290815501@963,499/22 coverage=0.360450571353648/0.267700317490751
+motion right u8 n=938 base=1471.90805077029/5.34251964748552@964,501/116 coral=1682.33511886509/6.11356196445854@964,501/118 effect=522.03952516626/6.04260814011116@963,499/19 coverage=0.0493228680563371/0.080200317490751
+motion right space8 n=938 base=45.1513198558478/1.57090060000277@965,500/0 coral=95.090133051278/3.47986991382282@964,498/6 effect=46.4445436161777/2.57511070715512@964,498/7 coverage=0.00532340616327894/0.044021691681253
+motion right time8 n=938 base=1369.27936093779/4.27901580417259@986,504/116 coral=1508.07787457611/5.45553263137225@961,500/118 effect=475.758146841294/5.05256462407812@961,499/16 coverage=0.0450268569644007/0.0679154524816751
+motion right dense4 n=938 base=9.10928622405948/1.54387995502245@958,499/1 coral=51.608057054188/2.24305921434205@958,499/7 effect=37.4761010554815/1.78875963098062@959,498/7 coverage=0.0035463848975012/0.0262471593142853
+motion targetJump open n=28 base=7570.28709902206/23.5447490314588@964,498/23 coral=7372.49919354768/24.5457665699849@964,498/23 effect=3784.32580548395/19.8539290815501@963,499/22 coverage=0.360450571353648/0.267700317490751
+motion targetJump u8 n=28 base=513.646445407514/5.59140320910222@964,501/21 coral=701.918445301447/6.36244552607525@964,501/23 effect=522.03952516626/6.04260814011116@963,499/19 coverage=0.0493228680563371/0.080200317490751
+motion targetJump space8 n=28 base=14.6502567594743/1.13406144697893@964,501/0 coral=64.8316172959994/3.49799864840085@964,498/6 effect=46.4445436161777/2.57511070715512@964,498/7 coverage=0.00532340616327894/0.044021691681253
+motion targetJump time8 n=28 base=458.454536107151/4.45734176212329@964,501/21 coral=573.176712494038/5.66986890832834@961,500/23 effect=475.758146841294/5.05256462407812@961,499/16 coverage=0.0450268569644007/0.0679154524816751
+motion targetJump dense4 n=28 base=8.60084373452585/1.54437285889907@958,499/1 coral=51.0961409981795/2.24355211821867@958,499/7 effect=37.4761010554815/1.78875963098062@959,498/7 coverage=0.0035463848975012/0.0262471593142853
+motion visible open n=28 base=6389.7869947254/21.5440201398789@964,498/22 coral=6552.331434282/22.545037678405@964,498/23 effect=3784.32580548395/19.8539290815501@963,499/22 coverage=0.360450571353648/0.267700317490751
+motion visible u8 n=28 base=456.758122019399/5.34251964748552@964,501/21 coral=667.185190114198/6.11356196445854@964,501/23 effect=522.03952516626/6.04260814011116@963,499/19 coverage=0.0493228680563371/0.080200317490751
+motion visible space8 n=28 base=14.6341519065438/1.13406146393098@964,501/0 coral=64.572965101974/3.47986991382282@964,498/6 effect=46.4445436161777/2.57511070715512@964,498/7 coverage=0.00532340616327894/0.044021691681253
+motion visible time8 n=28 base=403.723017858312/4.20845818355454@964,501/21 coral=542.521531496636/5.45553263137225@961,500/23 effect=475.758146841294/5.05256462407812@961,499/16 coverage=0.0450268569644007/0.0679154524816751
+motion visible dense4 n=28 base=8.61525506865599/1.54387995502245@958,499/1 coral=51.1140258987845/2.24305921434205@958,499/7 effect=37.4761010554815/1.78875963098062@959,498/7 coverage=0.0035463848975012/0.0262471593142853
+motionSensitivity spatial n=1876 base=1.37595517225801e-22/2.8705926524708e-12@942,510/0 coral=1.38078577778835e-22/2.8705926524708e-12@942,510/0 effect=6.10691936611415e-25/2.8421709430404e-13@963,499/0 coverage=3.3361570723521e-32/1.38777878078145e-16
+motionSensitivity interleaved96 n=1876 base=10.1673862407999/0.39131172437834@987,504/0 coral=11.2990710617648/0.414607869009188@960,500/0 effect=3.54112680654561/0.39656270403222@963,499/0 coverage=0.000336099773855993/0.00521731462160283
+motionWitness f=58 p=960,500 denseFirstLast=-1,-1
+motionRGB open mass=0 base=141.241408280159,148.044354303685,154.010746079024 coral=141.241408280159,148.044354303685,154.010746079024 editBytes=0,0,0
+motionRGB u8 mass=0 base=140.914421554597,147.788718231309,153.820499818291 coral=140.914421554597,147.788718231309,153.820499818291 editBytes=0,0,0
+motionRGB area8 mass=0 base=140.89103195678,147.770445374683,153.806915306772 coral=140.89103195678,147.770445374683,153.806915306772 editBytes=0,0,0
+motionRGB dense4 mass=0 base=140.694782804535,147.617204074463,153.693028394485 coral=140.694782804535,147.617204074463,153.693028394485 editBytes=0,0,0
+motionRGB m192 mass=0 base=140.694834825529,147.617244680134,153.693058553434 coral=140.694834825529,147.617244680134,153.693058553434 editBytes=0,0,0
+motionWitness f=59 p=960,500 denseFirstLast=0.872395833333333,0.997395833333333
+motionRGB open mass=0 base=137.617548285226,145.231208538541,151.933581707078 coral=137.617548285226,145.231208538541,151.933581707078 editBytes=0,0,0
+motionRGB u8 mass=0 base=137.500060362661,145.140746327577,151.867390931094 coral=137.500060362661,145.140746327577,151.867390931094 editBytes=0,0,0
+motionRGB area8 mass=0.000592219258490394 base=137.527119003116,145.161842521664,151.883130255974 coral=137.545550428192,145.11683651818,151.839825243932 editBytes=0,0,0
+motionRGB dense4 mass=0.0625 base=140.758056459055,147.692852956931,153.779916849128 coral=142.66640253821,143.002192451705,149.203925051579 editBytes=2,-5,-5
+motionRGB m192 mass=0.0606351945782842 base=140.663391938652,147.618219367615,153.723594032666 coral=142.51583143386,143.065825456218,149.284339670689 editBytes=2,-5,-5
+motionWitness f=58 p=963,499 denseFirstLast=-1,-1
+motionRGB open mass=0 base=141.225799056078,148.032139739067,154.001649296596 coral=141.225799056078,148.032139739067,154.001649296596 editBytes=0,0,0
+motionRGB u8 mass=0 base=139.794394515523,146.915787043807,153.173093744015 coral=139.794394515523,146.915787043807,153.173093744015 editBytes=0,0,0
+motionRGB area8 mass=0 base=139.807997653286,146.92636531548,153.180918057001 coral=139.807997653286,146.92636531548,153.180918057001 editBytes=0,0,0
+motionRGB dense4 mass=0 base=139.569950455187,146.741360578639,153.044149763642 coral=139.569950455187,146.741360578639,153.044149763642 editBytes=0,0,0
+motionRGB m192 mass=0 base=139.572686656863,146.743485959064,153.045720037405 coral=139.572686656863,146.743485959064,153.045720037405 editBytes=0,0,0
+motionWitness f=59 p=963,499 denseFirstLast=0.6640625,0.997395833333333
+motionRGB open mass=0 base=137.859599036539,145.417735768911,152.070184451273 coral=137.859599036539,145.417735768911,152.070184451273 editBytes=0,0,0
+motionRGB u8 mass=0.1875 base=146.655119727507,152.398272092761,157.379264049417 coral=152.194300111709,138.631091077652,143.567943107978 editBytes=5,-13,-13
+motionRGB area8 mass=0.207894004348437 base=147.545702678092,153.118311859889,157.938261645853 coral=153.658120364632,137.901524570108,142.60232449267 editBytes=6,-15,-15
+motionRGB dense4 mass=0.265625 base=149.956584556851,155.079782662504,159.471998347689 coral=157.670092374307,135.790611052493,139.776024896714 editBytes=8,-19,-19
+motionRGB m192 mass=0.267700317490751 base=150.040806641357,155.148627352429,159.52611301018 coral=157.8112688499,135.71396858018,139.672183928629 editBytes=8,-19,-20
+motionWitness f=58 p=964,501 denseFirstLast=-1,-1
+motionRGB open mass=0 base=141.223321415343,148.030201008333,154.000205492513 coral=141.223321415343,148.030201008333,154.000205492513 editBytes=0,0,0
+motionRGB u8 mass=0 base=139.455616656241,146.652572830848,152.978565049932 coral=139.455616656241,146.652572830848,152.978565049932 editBytes=0,0,0
+motionRGB area8 mass=0 base=139.455616673193,146.65257284401,152.978565059651 coral=139.455616673193,146.65257284401,152.978565059651 editBytes=0,0,0
+motionRGB dense4 mass=0 base=139.206008686133,146.458883584521,152.83561924365 coral=139.206008686133,146.458883584521,152.83561924365 editBytes=0,0,0
+motionRGB m192 mass=0 base=139.206733094624,146.459445416405,152.836033653491 coral=139.206733094624,146.459445416405,152.836033653491 editBytes=0,0,0
+motionWitness f=59 p=964,501 denseFirstLast=0.8671875,0.997395833333333
+motionRGB open mass=0 base=137.614237367381,145.228658383334,151.931715200287 coral=137.614237367381,145.228658383334,151.931715200287 editBytes=0,0,0
+motionRGB u8 mass=0 base=137.501793484873,145.142080601947,151.868367022751 coral=137.501793484873,145.142080601947,151.868367022751 editBytes=0,0,0
+motionRGB area8 mass=0.00260245311690548 base=138.635854948804,146.084965863895,152.638912039587 coral=138.715127681555,145.891176758841,152.451895541963 editBytes=0,0,-1
+motionRGB dense4 mass=0.02734375 base=142.755299491069,149.500081800614,155.412505699167 coral=143.533501433419,147.589752865589,153.546104257453 editBytes=1,-2,-1
+motionRGB m192 mass=0.0273337403233189 base=142.844313132358,149.577115769127,155.478516133586 coral=143.615355449331,147.682255214431,153.625303688937 editBytes=1,-2,-1
+motionOracle poses=400 scans=41532800 frustumSurvivors=102485 sheets=102485 bins=4654117 peakBins=11826 tests=16689903 replacements=4330073 fragments=1387392 peakFragments=60 fans=2767385 areaLoss=2.94209101525666e-14 skippedArea=1.51504433809552e-10 laneChecks=60032 idDifferences=0 depthGap=2.28972396598692e-12
+laneTargetDifferences=0
+motionOpen rays=7504 boxes=1577948 tests=230441
+motionExtra7 rays=52528 boxes=11118068 tests=1635450
+light open calls=7504 sky=0 baseShades=7504 direct=6693 metal=7478 editControlShades=0 editDirect=0 reusableHits=7504 verifiedPixels=1876 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light u8 calls=52528 sky=0 baseShades=52528 direct=49673 metal=51756 editControlShades=52 editDirect=51 reusableHits=52476 verifiedPixels=1876 targetMass=1.625 updates=17 responseBytes=272 changedPixels8=17 mismatch8=0 maxHitError=2.35922392732846e-16 maxSceneError=5.55111512312578e-17 maxFilmError=1.70530256582424e-13
+light area8 calls=1327368 sky=0 baseShades=1327368 direct=1214580 metal=1308252 editControlShades=2088 editDirect=1992 reusableHits=1325280 verifiedPixels=1876 targetMass=1.55321150861884 updates=20 responseBytes=320 changedPixels8=19 mismatch8=0 maxHitError=2.22044604925031e-16 maxSceneError=1.11022302462516e-16 maxFilmError=1.13686837721616e-13
+light dense4 calls=1440768 sky=0 baseShades=1440768 direct=1359694 metal=1416069 editControlShades=1959 editDirect=1876 reusableHits=1438809 verifiedPixels=1876 targetMass=2.55078125 updates=25 responseBytes=400 changedPixels8=24 mismatch8=0 maxHitError=2.77555756156289e-16 maxSceneError=4.9960036108132e-16 maxFilmError=1.13686837721616e-13
+light m192 calls=31881252 sky=0 baseShades=31881252 direct=29335620 metal=31286052 editControlShades=71688 editDirect=68460 reusableHits=31809564 verifiedPixels=1876 targetMass=2.4551205559709 updates=28 responseBytes=448 changedPixels8=23 mismatch8=0 maxHitError=3.33066907387547e-16 maxSceneError=3.33066907387547e-16 maxFilmError=1.70530256582424e-13
+light low calls=7970313 sky=0 baseShades=7970313 direct=7333905 metal=7821513 editControlShades=17922 editDirect=17115 reusableHits=7952391 verifiedPixels=1876 targetMass=2.4551205559709 updates=28 responseBytes=448 changedPixels8=23 mismatch8=0 maxHitError=3.33066907387547e-16 maxSceneError=3.33066907387547e-16 maxFilmError=1.70530256582424e-13
+light even calls=0 sky=0 baseShades=0 direct=0 metal=0 editControlShades=0 editDirect=0 reusableHits=0 verifiedPixels=1876 targetMass=2.41487371065872 updates=28 responseBytes=448 changedPixels8=23 mismatch8=0 maxHitError=0 maxSceneError=2.22044604925031e-16 maxFilmError=8.5265128291212e-14
+light odd calls=0 sky=0 baseShades=0 direct=0 metal=0 editControlShades=0 editDirect=0 reusableHits=0 verifiedPixels=1876 targetMass=2.49536740128307 updates=28 responseBytes=448 changedPixels8=25 mismatch8=0 maxHitError=0 maxSceneError=2.22044604925031e-16 maxFilmError=2.27373675443232e-13
+PASS pair f=58 start=0 count=938 end=938 population=938
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+bound f=59 rect=936,498,988,521 area=1196 footprint=869 hidden=836 possible=33 eps=4.54005599995263e-05 targetRows=708 boxes=891 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=363 projections=2604 boundaryRows=91 windingEvents=471 cellsScanned=16744 scratchPayload=56872
+bound f=60 rect=935,498,986,521 area=1173 footprint=872 hidden=582 possible=290 eps=4.807070680038e-05 targetRows=670 boxes=893 leafTests=535 eligible=214 used=214 meshes=14 boundaryEdges=357 projections=2580 boundaryRows=93 windingEvents=381 cellsScanned=16422 scratchPayload=58549
+pair f=59 population=905 start=0 count=905 x0=935 x1=987
+motionPair left=59 right=60 n=905 denseEditJump=88.0263334301832@959,500
+motionSupport f=59 open=0/0/0 u8=17/1.625/17 area8=20/1.55321150861884/19 dense4=25/2.55078125/24 m192=28/2.4551205559709/23 missedBy8=11 missedMass=0.231956512538359 extra8=0 firstDenseAfter7of8=8 lateMass=0.12662162556635 lostEdit8=6 lostPeak=4.55239391139656@960,500 falseEdit8=0 falsePeak=0
+motionSupport f=60 open=23/15.75/23 u8=215/74.4375/215 area8=232/73.806851912774/221 dense4=260/84.9283854166667/255 m192=276/84.8408793600535/255 missedBy8=61 missedMass=1.31481265550123 extra8=0 firstDenseAfter7of8=45 lateMass=0.741778883448068 lostEdit8=40 lostPeak=6.44714170290264@983,511 falseEdit8=0 falsePeak=0
+motion emergence open n=248 base=281922.684685592/83.2160893641481@984,505/239 coral=424018.263090628/82.5432679024118@984,505/241 effect=383574.437393035/79.6865585024003@959,501/212 coverage=32.3799961886185/0.920839940671311
+motion emergence u8 n=248 base=3795.84400982869/12.7723182498611@984,511/210 coral=8038.61763792426/11.3080511817435@984,511/231 effect=8579.2171788897/10.1447508547089@958,501/185 coverage=0.647440080417733/0.0971999745535895
+motion emergence space8 n=248 base=188.876188090534/2.38502543390757@957,500/16 coral=454.032145687734/4.03468952336183@957,501/39 effect=405.566705165867/4.17436723248298@957,501/45 coverage=0.0341769960157886/0.0449438316175861
+motion emergence time8 n=248 base=3460.74894669714/11.021068360136@984,511/217 coral=7048.62905381898/9.70304407375086@984,511/235 effect=8286.9699139714/9.1398588972027@958,501/182 coverage=0.639934438378922/0.0704057189635171
+motion emergence dense4 n=248 base=17.8406784329782/1.54907572172826@957,499/1 coral=82.6986836144586/3.10382382077577@963,505/6 effect=53.5048353789225/2.61518203258618@963,505/4 coverage=0.00514952323919911/0.0344737960812087
+motion jump open n=905 base=469105.279322722/88.8430785394868@986,506/658 coral=667926.143913786/92.9053134651224@963,499/660 effect=456745.007554472/94.5498046328308@963,499/239 coverage=37.0045415047007/0.952344066329566
+motion jump u8 n=905 base=6833.16635972916/12.7723182498611@984,511/395 coral=12132.4858597436/12.3578666991395@986,511/419 effect=10085.8014295103/12.2837959241578@962,499/208 coverage=0.773042067120357/0.165325029385885
+motion jump space8 n=905 base=316.43207022216/4.2699341928095@958,499/21 coral=882.001063655209/11.3661200326966@958,500/54 effect=708.400265305821/10.9239430053275@958,500/57 coverage=0.0497910690564961/0.0763347597103614
+motion jump time8 n=905 base=6676.60168952686/12.1171059798496@985,511/405 coral=11158.3537870958/12.1171059798496@985,511/426 effect=9633.89445347521/10.8947244582181@962,499/203 coverage=0.738384933249859/0.12209551296043
+motion jump dense4 n=905 base=27.3220322976622/1.54907572172826@957,499/3 coral=175.17589665619/3.7519117952219@963,498/16 effect=117.623660899322/3.04493362704332@963,498/13 coverage=0.01608715218542/0.0648702085167349
+motion left open n=905 base=18130.9054886299/23.4753589047797@965,498/255 coral=18293.4499281865/23.4753589047797@965,498/256 effect=3784.32580548395/19.8539290815501@963,499/22 coverage=0.360450571353648/0.267700317490751
+motion left u8 n=905 base=1029.94926270368/5.34251964748552@964,501/80 coral=1240.37633079848/6.11356196445854@964,501/82 effect=522.03952516626/6.04260814011116@963,499/19 coverage=0.0493228680563371/0.080200317490751
+motion left space8 n=905 base=32.7440227849084/1.57090060000277@965,500/0 coral=82.6828359803386/3.47986991382282@964,498/6 effect=46.4445436161777/2.57511070715512@964,498/7 coverage=0.00532340616327894/0.044021691681253
+motion left time8 n=905 base=940.629960852232/4.20845818355454@964,501/79 coral=1079.42847449056/5.45553263137225@961,500/81 effect=475.758146841294/5.05256462407812@961,499/16 coverage=0.0450268569644007/0.0679154524816751
+motion left dense4 n=905 base=8.82448201005026/1.54387995502245@958,499/1 coral=51.3232528401788/2.24305921434205@958,499/7 effect=37.4761010554815/1.78875963098062@959,498/7 coverage=0.0035463848975012/0.0262471593142853
+motion right open n=905 base=390101.524133905/69.1500018893551@986,506/525 coral=602145.713945815/80.5073129424788@963,499/534 effect=441530.339232321/83.7619743185589@960,501/231 coverage=35.8197578550559/0.952943736207519
+motion right u8 n=905 base=4681.79777501975/10.8609961680524@984,511/353 coral=9910.59280526467/10.4828265749624@986,511/396 effect=9205.44000223222/10.1447508547089@958,501/199 coverage=0.687657109844644/0.0971999745535895
+motion right space8 n=905 base=283.719969505145/4.57153814947509@958,499/16 coral=800.47560335119/11.3583760361121@958,500/48 effect=666.322391035504/10.9239430053275@958,500/54 coverage=0.0433012525868933/0.0658227530742241
+motion right time8 n=905 base=4607.10715937022/9.91359871251028@985,511/361 coral=9201.327031561/9.91359871251028@985,511/390 effect=8849.65690032883/9.1398588972027@958,501/192 coverage=0.667402571497861/0.0704057189635171
+motion right dense4 n=905 base=32.5438082347943/2.5499716854743@958,499/2 coral=125.934690903911/3.11455170633658@958,498/9 effect=80.2442599557534/2.72815197835092@958,498/6 coverage=0.0111283119929821/0.0640490811141547
+motion targetJump open n=276 base=294581.67543085/83.2160893641481@984,505/267 coral=493402.540021914/92.9053134651224@963,499/269 effect=456745.007554472/94.5498046328308@963,499/239 coverage=37.0045415047007/0.952344066329566
+motion targetJump u8 n=276 base=4222.41846545974/12.7723182498611@984,511/233 coral=9521.73796547411/11.3878666709068@962,499/257 effect=10085.8014295103/12.2837959241578@962,499/208 coverage=0.773042067120357/0.165325029385885
+motion targetJump space8 n=276 base=245.332871860037/4.2699341928095@958,499/18 coral=810.901865293086/11.3661200326966@958,500/51 effect=708.400265305821/10.9239430053275@958,500/57 coverage=0.0497910690564961/0.0763347597103614
+motion targetJump time8 n=276 base=3853.4775619129/11.021068360136@984,511/241 coral=8335.22965948181/9.70304407375086@984,511/262 effect=9633.89445347521/10.8947244582181@962,499/203 coverage=0.738384933249859/0.12209551296043
+motion targetJump dense4 n=276 base=26.8416718078784/1.54907572172826@957,499/2 coral=174.695536166406/3.7519117952219@963,498/15 effect=117.623660899322/3.04493362704332@963,498/13 coverage=0.01608715218542/0.0648702085167349
+motion visible open n=304 base=258766.92800484/66.6152094142292@984,505/271 coral=470973.662256306/80.5073129424788@963,499/281 effect=445314.665037805/83.7619743185589@960,501/253 coverage=36.1802084264096/0.952943736207519
+motion visible u8 n=304 base=3261.85904965391/10.8609961680524@984,511/223 coral=8701.08114799363/9.39672909993477@984,511/268 effect=9727.47952739848/10.1447508547089@958,501/218 coverage=0.736979977900981/0.0971999745535895
+motion visible space8 n=304 base=241.65428155088/4.57153814947509@958,499/13 coral=808.348728592356/11.3583760361121@958,500/51 effect=712.766934651682/10.9239430053275@958,500/61 coverage=0.0486246587501722/0.0658227530742241
+motion visible time8 n=304 base=2939.93756265276/9.16565132957717@984,511/232 coral=7672.95594848188/7.84762704319199@984,511/263 effect=9325.41504717013/9.1398588972027@958,501/208 coverage=0.712429428462262/0.0704057189635171
+motion visible dense4 n=304 base=40.810940643953/2.5499716854743@958,499/3 coral=176.700594143198/3.11455170633658@958,498/16 effect=117.720361011235/2.72815197835092@958,498/13 coverage=0.0146746968904833/0.0640490811141547
+motionSensitivity spatial n=1810 base=1.13816094098819e-22/2.8705926524708e-12@942,510/0 coral=1.15686136206299e-22/2.8705926524708e-12@942,510/0 effect=4.60361553802706e-24/2.98427949019242e-13@962,503/0 coverage=1.52699785186675e-30/3.33066907387547e-16
+motionSensitivity interleaved96 n=1810 base=37.9779051013755/0.783458317205245@985,511/0 coral=72.0404094087582/0.783458317205245@985,511/0 effect=66.7277922667875/0.789090323993975@958,501/7 coverage=0.00505126467072225/0.00523007433468026
+motionWitness f=59 p=958,501 denseFirstLast=-1,-1
+motionRGB open mass=0 base=141.253262949026,148.053628223045,154.017655193346 coral=141.253262949026,148.053628223045,154.017655193346 editBytes=0,0,0
+motionRGB u8 mass=0 base=138.013783064806,145.536651495017,152.157356845787 coral=138.013783064806,145.536651495017,152.157356845787 editBytes=0,0,0
+motionRGB area8 mass=0 base=137.992667953852,145.520360968851,152.145412283386 coral=137.992667953852,145.520360968851,152.145412283386 editBytes=0,0,0
+motionRGB dense4 mass=0 base=137.710328020772,145.302685069776,151.985910006103 coral=137.710328020772,145.302685069776,151.985910006103 editBytes=0,0,0
+motionRGB m192 mass=0 base=137.710090130071,145.302501810122,151.985775780661 coral=137.710090130071,145.302501810122,151.985775780661 editBytes=0,0,0
+motionWitness f=60 p=958,501 denseFirstLast=0.0442708333333333,0.997395833333333
+motionRGB open mass=0 base=137.340952516322,145.018309727417,151.777862987882 coral=137.340952516322,145.018309727417,151.777862987882 editBytes=0,0,0
+motionRGB u8 mass=0.8125 base=147.022640271748,152.924948416049,158.055769705175 coral=165.17762596241,100.021553187004,95.6912540512838 editBytes=18,-53,-62
+motionRGB area8 mass=0.82426207298524 base=147.181897403221,153.071576180731,158.190580436803 coral=165.529775801035,99.4985846313458,94.8211728254055 editBytes=19,-54,-63
+motionRGB dense4 mass=0.888020833333335 base=148.72220448104,154.308638784266,159.142145301756 coral=169.231657121723,93.7759736244215,86.1795940673957 editBytes=20,-60,-73
+motionRGB m192 mass=0.886309854660676 base=149.313074622882,154.789107131014,159.518124720776 coral=169.800533496387,94.5923009955613,87.0088582121761 editBytes=21,-60,-73
+motionWitness f=59 p=959,500 denseFirstLast=0.903645833333333,0.997395833333333
+motionRGB open mass=0 base=137.618403740597,145.231867439026,151.934063973863 coral=137.618403740597,145.231867439026,151.934063973863 editBytes=0,0,0
+motionRGB u8 mass=0 base=137.482223997482,145.127015324727,151.857346479052 coral=137.482223997482,145.127015324727,151.857346479052 editBytes=0,0,0
+motionRGB area8 mass=0 base=137.475288533479,145.121676495427,151.853441282899 coral=137.475288533479,145.121676495427,151.853441282899 editBytes=0,0,0
+motionRGB dense4 mass=0.0286458333333333 base=138.155843063217,145.658888115564,152.261686194407 coral=138.762926935926,144.062530830486,150.637236536871 editBytes=1,-2,-1
+motionRGB m192 mass=0.0312414103349233 base=138.323105239398,145.789165223092,152.358622439863 coral=139.019865053855,143.976905482945,150.527268370221 editBytes=1,-2,-1
+motionWitness f=60 p=959,500 denseFirstLast=0.00260416666666667,0.997395833333333
+motionRGB open mass=0.75 base=148.74345760236,154.276024957349,159.058463847258 coral=165.684623917363,106.215475273702,103.392765569865 editBytes=17,-48,-56
+motionRGB u8 mass=0.96875 base=168.780007622361,170.999264273011,172.508616222637 coral=194.222513131908,102.32914424364,86.4807797405966 editBytes=25,-69,-87
+motionRGB area8 mass=0.969830812738642 base=168.770066034167,170.990970202665,172.502025974326 coral=194.236164734427,102.234091021397,86.3273627690113 editBytes=25,-69,-87
+motionRGB dense4 mass=0.997395833333336 base=170.047812020566,172.098672985754,173.434262763735 coral=196.292490950919,101.229451999545,83.4712165230525 editBytes=26,-71,-90
+motionRGB m192 mass=0.996476267509201 base=169.85229686412,171.929651768122,173.292674709909 coral=196.057370839599,101.105324246262,83.4349872100843 editBytes=26,-71,-90
+motionWitness f=59 p=960,500 denseFirstLast=0.872395833333333,0.997395833333333
+motionRGB open mass=0 base=137.617548285226,145.231208538541,151.933581707078 coral=137.617548285226,145.231208538541,151.933581707078 editBytes=0,0,0
+motionRGB u8 mass=0 base=137.500060362661,145.140746327577,151.867390931094 coral=137.500060362661,145.140746327577,151.867390931094 editBytes=0,0,0
+motionRGB area8 mass=0.000592219258490394 base=137.527119003116,145.161842521664,151.883130255974 coral=137.545550428192,145.11683651818,151.839825243932 editBytes=0,0,0
+motionRGB dense4 mass=0.0625 base=140.758056459055,147.692852956931,153.779916849128 coral=142.66640253821,143.002192451705,149.203925051579 editBytes=2,-5,-5
+motionRGB m192 mass=0.0606351945782842 base=140.663391938652,147.618219367615,153.723594032666 coral=142.51583143386,143.065825456218,149.284339670689 editBytes=2,-5,-5
+motionWitness f=60 p=960,500 denseFirstLast=0.00260416666666667,0.997395833333333
+motionRGB open mass=1 base=172.326140838736,174.074012615301,175.094859609043 coral=198.839056722156,103.355412881108,85.0750898026787 editBytes=27,-71,-90
+motionRGB u8 mass=1 base=172.326178157553,174.07404508849,175.094887010872 coral=198.83906165962,103.355565696523,85.0752791149377 editBytes=27,-71,-90
+motionRGB area8 mass=0.998418883908673 base=172.289718541181,174.041976256566,175.067404643864 coral=198.763077645045,103.442501511309,85.2638019646021 editBytes=27,-71,-90
+motionRGB dense4 mass=1 base=172.326183516382,174.074049751507,175.094890945663 coral=198.839062368408,103.355587640854,85.0753063003022 editBytes=27,-71,-90
+motionRGB m192 mass=0.999963576356186 base=172.325343967163,174.073311273207,175.094258048776 coral=198.837312398404,103.35759158868,85.0796562123852 editBytes=27,-71,-90
+motionWitness f=59 p=962,499 denseFirstLast=0.6953125,0.997395833333333
+motionRGB open mass=0 base=137.697513185481,145.292811665169,151.978679669683 coral=137.697513185481,145.292811665169,151.978679669683 editBytes=0,0,0
+motionRGB u8 mass=0.1875 base=146.648871225771,152.393280624426,157.375459665926 coral=152.188785263425,138.624194216331,143.562579843294 editBytes=5,-13,-13
+motionRGB area8 mass=0.169534756494054 base=145.847421452117,151.747415279184,156.875916393834 coral=150.878434305065,139.261571572389,144.400894316828 editBytes=5,-13,-13
+motionRGB dense4 mass=0.234375 base=148.664964181929,154.026773512624,158.646691168665 coral=155.51643971895,136.93442208452,141.317577964436 editBytes=7,-17,-18
+motionRGB m192 mass=0.234467881398141 base=148.668606479868,154.029737397607,158.649010739556 coral=155.522696422614,136.930734125918,141.312806394512 editBytes=7,-17,-18
+motionWitness f=60 p=962,499 denseFirstLast=0.00260416666666667,0.997395833333333
+motionRGB open mass=1 base=172.325598116256,174.07354036252,175.094461108689 coral=198.839020474276,103.353076681237,85.0721806088527 editBytes=27,-71,-90
+motionRGB u8 mass=0.96875 base=172.56286469625,174.34998464479,175.413782422898 coral=197.393046417227,109.153342064456,94.0819940620318 editBytes=24,-65,-81
+motionRGB area8 mass=0.957811988275153 base=172.645527827045,174.446227433454,175.524860885398 coral=196.91166151413,111.043210521761,96.9200017360973 editBytes=24,-63,-79
+motionRGB dense4 mass=0.936197916666668 base=172.808355793265,174.635627937236,175.743323847062 coral=195.995643014438,114.590659458037,102.132427544385 editBytes=23,-60,-74
+motionRGB m192 mass=0.93142308215089 base=172.844208944121,174.677339884978,175.791404243277 coral=195.79935158372,115.343212843103,103.220087284156 editBytes=23,-60,-73
+motionWitness f=59 p=983,511 denseFirstLast=-1,-1
+motionRGB open mass=0 base=137.920011758199,145.464318252909,152.104329791452 coral=137.920011758199,145.464318252909,152.104329791452 editBytes=0,0,0
+motionRGB u8 mass=0 base=136.210860362027,144.151165381173,151.145773692594 coral=136.210860362027,144.151165381173,151.145773692594 editBytes=0,0,0
+motionRGB area8 mass=0 base=136.193309522521,144.137731743437,151.13600980045 coral=136.193309522521,144.137731743437,151.13600980045 editBytes=0,0,0
+motionRGB dense4 mass=0 base=136.003881847102,143.781978950405,150.674559049992 coral=136.003881847102,143.781978950405,150.674559049992 editBytes=0,0,0
+motionRGB m192 mass=0 base=135.995794311704,143.799489931252,150.710147688539 coral=135.995794311704,143.799489931252,150.710147688539 editBytes=0,0,0
+motionWitness f=60 p=983,511 denseFirstLast=0.872395833333333,0.997395833333333
+motionRGB open mass=0 base=139.189520958784,135.326783980764,132.480810947835 coral=139.189520958784,135.326783980764,132.480810947835 editBytes=0,0,0
+motionRGB u8 mass=0 base=146.189090986621,129.8102141002,111.817714188069 coral=146.189090986621,129.8102141002,111.817714188069 editBytes=0,0,0
+motionRGB area8 mass=0.000531022918246732 base=146.210334566449,129.982881994381,112.227500144736 coral=146.225157356668,129.944314313977,112.164132194606 editBytes=0,0,0
+motionRGB dense4 mass=0.0546875 base=146.928330140127,130.941157767239,113.486872468941 coral=148.241735138305,127.418566035917,107.445724741434 editBytes=1,-4,-6
+motionRGB m192 mass=0.0559709316244045 base=147.115101733884,131.163330253715,113.736670701662 coral=148.547344919077,127.365109907502,107.289528998759 editBytes=2,-4,-7
+motionWitness f=59 p=984,511 denseFirstLast=-1,-1
+motionRGB open mass=0 base=137.918940544636,145.463492116221,152.103724119038 coral=137.918940544636,145.463492116221,152.103724119038 editBytes=0,0,0
+motionRGB u8 mass=0 base=135.793741600731,143.832202808843,150.914154302813 coral=135.793741600731,143.832202808843,150.914154302813 editBytes=0,0,0
+motionRGB area8 mass=0 base=135.692815313407,143.755114313311,150.858249251563 coral=135.692815313407,143.755114313311,150.858249251563 editBytes=0,0,0
+motionRGB dense4 mass=0 base=136.033956424159,142.81403121327,149.005431135286 coral=136.033956424159,142.81403121327,149.005431135286 editBytes=0,0,0
+motionRGB m192 mass=0 base=136.034514000939,142.812759839904,149.002832221004 coral=136.034514000939,142.812759839904,149.002832221004 editBytes=0,0,0
+motionWitness f=60 p=984,511 denseFirstLast=0.872395833333333,0.997395833333333
+motionRGB open mass=0 base=144.911774612872,127.112224998545,106.630922474992 coral=144.911774612872,127.112224998545,106.630922474992 editBytes=0,0,0
+motionRGB u8 mass=0 base=147.300885225486,129.075600411515,108.243823678083 coral=147.300885225486,129.075600411515,108.243823678083 editBytes=0,0,0
+motionRGB area8 mass=0.00117736356136748 base=147.465698830199,129.865488422709,109.939168516558 coral=147.498640397491,129.779930709906,109.792925734825 editBytes=0,0,0
+motionRGB dense4 mass=0.01171875 base=149.872090319031,135.169124632117,119.333218363724 coral=150.169032506992,134.403292967794,118.106670037817 editBytes=0,-1,-1
+motionRGB m192 mass=0.0142878597633755 base=149.753308055301,135.000934166698,119.104819846135 coral=150.102361815536,134.094246146778,117.640552778017 editBytes=0,-1,-1
+motionWitness f=59 p=986,511 denseFirstLast=-1,-1
+motionRGB open mass=0 base=135.219212701145,143.393851381131,150.596613593178 coral=135.219212701145,143.393851381131,150.596613593178 editBytes=0,0,0
+motionRGB u8 mass=0 base=136.033741292317,141.401476105509,146.568544823787 coral=136.033741292317,141.401476105509,146.568544823787 editBytes=0,0,0
+motionRGB area8 mass=0 base=136.051835120082,141.431688787633,146.606807654226 coral=136.051835120082,141.431688787633,146.606807654226 editBytes=0,0,0
+motionRGB dense4 mass=0 base=136.543682586296,140.56238993893,144.685871161271 coral=136.543682586296,140.56238993893,144.685871161271 editBytes=0,0,0
+motionRGB m192 mass=0 base=136.543171435229,140.56646756308,144.69350469961 coral=136.543171435229,140.56646756308,144.69350469961 editBytes=0,0,0
+motionWitness f=60 p=986,511 denseFirstLast=-1,-1
+motionRGB open mass=0 base=144.911403220632,127.111715707704,106.63024070852 coral=144.911403220632,127.111715707704,106.63024070852 editBytes=0,0,0
+motionRGB u8 mass=0 base=148.416938409086,132.0345072168,113.856128787328 coral=148.416938409086,132.0345072168,113.856128787328 editBytes=0,0,0
+motionRGB area8 mass=0 base=148.738695586766,132.570441285259,114.707009791048 coral=148.738695586766,132.570441285259,114.707009791048 editBytes=0,0,0
+motionRGB dense4 mass=0 base=151.567185680289,138.30474899271,124.339947630437 coral=151.567185680289,138.30474899271,124.339947630437 editBytes=0,0,0
+motionRGB m192 mass=0 base=151.557653848104,138.299458642763,124.33895536229 coral=151.557653848104,138.299458642763,124.33895536229 editBytes=0,0,0
+motionOracle poses=400 scans=41532800 frustumSurvivors=99726 sheets=99726 bins=4395002 peakBins=11478 tests=15759980 replacements=3893794 fragments=1379476 peakFragments=60 fans=2749518 areaLoss=3.29736238313671e-14 skippedArea=1.75759559559022e-10 laneChecks=57920 idDifferences=0 depthGap=2.72315503480058e-11
+laneTargetDifferences=0
+motionOpen rays=7240 boxes=1590854 tests=247161
+motionExtra7 rays=50680 boxes=12744336 tests=2289061
+light open calls=7240 sky=0 baseShades=7240 direct=7048 metal=6881 editControlShades=63 editDirect=57 reusableHits=7177 verifiedPixels=1810 targetMass=15.75 updates=23 responseBytes=368 changedPixels8=23 mismatch8=0 maxHitError=2.22044604925031e-16 maxSceneError=1.11022302462516e-16 maxFilmError=9.9475983006414e-14
+light u8 calls=50680 sky=0 baseShades=50680 direct=48723 metal=42969 editControlShades=2371 editDirect=2212 reusableHits=48309 verifiedPixels=1810 targetMass=76.0625 updates=232 responseBytes=3712 changedPixels8=232 mismatch8=0 maxHitError=2.35922392732846e-16 maxSceneError=2.22044604925031e-16 maxFilmError=1.70530256582424e-13
+light area8 calls=1318020 sky=0 baseShades=1318020 direct=1242732 metal=1116204 editControlShades=72132 editDirect=66492 reusableHits=1245888 verifiedPixels=1810 targetMass=75.3600634213929 updates=252 responseBytes=4032 changedPixels8=240 mismatch8=0 maxHitError=3.33066907387547e-16 maxSceneError=3.46944695195361e-16 maxFilmError=2.27373675443232e-13
+light dense4 calls=1390080 sky=0 baseShades=1390080 direct=1336015 metal=1175328 editControlShades=67184 editDirect=62899 reusableHits=1322896 verifiedPixels=1810 targetMass=87.4791666666667 updates=285 responseBytes=4560 changedPixels8=279 mismatch8=0 maxHitError=3.33066907387547e-16 maxSceneError=1.38777878078145e-15 maxFilmError=7.53175299905706e-13
+light m192 calls=31676196 sky=0 baseShades=31676196 direct=29794260 metal=26371884 editControlShades=1946976 editDirect=1792188 reusableHits=29729220 verifiedPixels=1810 targetMass=87.2959999160244 updates=304 responseBytes=4864 changedPixels8=278 mismatch8=0 maxHitError=3.33066907387547e-16 maxSceneError=1.33226762955019e-15 maxFilmError=7.53175299905706e-13
+light low calls=7919049 sky=0 baseShades=7919049 direct=7448565 metal=6592971 editControlShades=486744 editDirect=448047 reusableHits=7432305 verifiedPixels=1810 targetMass=87.2959999160245 updates=304 responseBytes=4864 changedPixels8=278 mismatch8=0 maxHitError=3.33066907387547e-16 maxSceneError=1.17961196366423e-15 maxFilmError=6.67910171614494e-13
+light even calls=0 sky=0 baseShades=0 direct=0 metal=0 editControlShades=0 editDirect=0 reusableHits=0 verifiedPixels=1810 targetMass=86.7826703244348 updates=301 responseBytes=4816 changedPixels8=278 mismatch8=0 maxHitError=0 maxSceneError=6.93889390390723e-16 maxFilmError=3.97903932025656e-13
+light odd calls=0 sky=0 baseShades=0 direct=0 metal=0 editControlShades=0 editDirect=0 reusableHits=0 verifiedPixels=1810 targetMass=87.8093295076139 updates=304 responseBytes=4864 changedPixels8=279 mismatch8=0 maxHitError=0 maxSceneError=6.73072708679001e-16 maxFilmError=4.12114786740858e-13
+PASS pair f=59 start=0 count=905 end=905 population=905
