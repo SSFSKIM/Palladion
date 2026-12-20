@@ -70,4 +70,48 @@ inline void historyControls() {
   rejects([&] { (void)h.complete(); });
   std::cout<<"historyControls sites=8 empty=1 stale=1 clear=1 points=4 radialMass=0.75\n";
 }
+
+// Cross the left and right walls and clip the bottom strip to two
+// rows. The middle 64 columns are absent. Dirty entries outside the
+// window still occupy slots in the packed stock image.
+inline void windowControls() {
+  namespace t=palladion::render::tier0;
+  t::ThreadPool pool{1};
+  t::lift::LocalRows rows(pool);
+  t::Overlay image;
+  palladion::curve::Path corner;
+  corner.move_to({1075.25f,433}).line_to({1077,433})
+        .line_to({1077,435}).line_to({1075.25f,435}).close();
+  t::DisplayList list{1920,1080,{}};
+  list.draws.push_back({&corner,{},{.5f,0,0,.5f},t::FillRule::NonZero,42});
+  History h(History::Grid::Window);
+  for (unsigned f=0;f<2;++f) {
+    const std::vector<unsigned> dirty=f ? std::vector<unsigned>{85*30+14,109*30+14}
+      : std::vector<unsigned>{86*30+13,86*30+14,86*30+16,86*30+17,108*30+16,109*30+16};
+    t::lift::Rows cost;
+    const auto strips=rows.assemble(list,dirty,cost);
+    t::resolve(strips,pool,image);
+    for (unsigned j=0;j<8;++j) h.local(f,j,list,dirty,image,rows);
+  }
+  const auto& patch=h.sparse();
+  demand(patch[1].empty() && patch[0].size()==568);
+  size_t i=0;
+  for (int x=896;x<1076;++x) for (int y=344;y<434;++y) {
+    if (!((x<960 && y<348) || (x>=1024 && (y<348 || y>=432)))) continue;
+    const auto& s=patch[0].at(i++);
+    demand(s.x==x && s.y==y);
+    for (unsigned j=0;j<8;++j) {
+      const auto& r=s.steps[j];
+      if (x==1075 && y==433) {
+        demand(r.type==Type::Boundary && r.owner==42 && r.raw[4]==0x3800 &&
+               r.raw[5]==0x3800 && r.raw[6]==0 && r.raw[7]==0x3800);
+        double area=0;
+        for (const auto& e:r.edges) area+=.5*(e.a.x*e.b.y-e.a.y*e.b.x)*e.weight;
+        demand(area==.625);
+      } else demand(r.type==Type::Constant && r.raw==Record{}.raw && !r.owner);
+    }
+  }
+  demand(i==patch[0].size());
+  std::cout<<"windowControls sites="<<i<<" missed=0 exterior=0 corner=42 second=0\n";
+}
 } // namespace pqbeam
