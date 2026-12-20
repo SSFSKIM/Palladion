@@ -1,4 +1,4 @@
-// Test-only, 690ac32b2. Serial, 1920x1080, eight ordered instants,
+// Test-only, f73ceabd4. Serial, 1920x1080, eight ordered instants,
 // no scene port, fixed black background. No reuse across mixed poses.
 #pragma once
 #include "gather.h"
@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ostream>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace palladion::pq::group {
@@ -37,7 +38,12 @@ struct Counts {
   size_t sent=0, pixels=0, history_bytes=0, loads=0, resolver_bytes=0, scratch_bytes=0;
   size_t overlay_calls=0, clear_bytes=0, store_bytes=0, read_bytes=0;
   size_t scalar_calls=0, simple_calls=0, tile_reads=0, commands=0, coverage_pairs=0, paints=0;
-  size_t paint_color_flags=0, run_writes=0, overflows=0;
+  size_t paint_color_flags=0, run_writes=0, overflows=0, view_binds=0;
+  struct Packet {
+    size_t attempts=0, fallback=0, posts=0, max_posts=0, column_updates=0;
+    size_t binds=0, uses=0, decode_lanes=0, visits=0;
+    size_t mask_pairs=0, mask_uses=0, holes=0;
+  } packet;
 };
 
 // A split at k starts a new run there. No adjacent change => start 0.
@@ -152,13 +158,15 @@ struct DirectLanes {
 // Stock reset() explicitly zeros these three arrays even for simple
 // pixels. Local work, not bytes crossing the raster/pack boundary.
 constexpr size_t zero_arrays=sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc);
+#include "group_packet.inc"
 } // namespace scalar
 using scalar::DirectLanes;
+using scalar::Temporal;
 
 // Precondition: one successful Gather::build, consumed once, in order.
 // On bypass the caller revokes history; on error discard the submission.
 // The observer only verifies or consumes ordered output, never provides data.
-template<class Raster=DirectLanes,class Observer>
+template<class Raster=Temporal,class Observer>
 Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observer& observer) {
   Counts r;
   r.partial=std::exchange(history.valid,false) && !g.seed();
@@ -172,7 +180,13 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   }
   r.history_bytes=sizeof(History)+history.later.capacity()*sizeof(U);
   Scratch scratch;
-  Raster raster;
+  Raster raster=[&]() -> Raster {
+    if constexpr (std::is_same_v<Raster,Temporal>) {
+      r.view_binds=7;
+      return Temporal(g);
+    }
+    else return {};
+  }();
   no_view_fold::Traffic traffic;
   size_t j=0;
   for (U t=0;t<headers;++t) {
@@ -181,7 +195,8 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
     for (U pages=support;pages;pages&=pages-1,++j) {
       const U b=std::countr_zero(pages), id=8*t+b;
       const auto& opening_page=opening.raw.at(j);
-      const auto& steps=masks[j];
+      // A compact adapter may expand shared roles on indexing.
+      const opening::Gather::Masks steps=masks[j];
       U any=0;
       for (auto lanes:steps) any|=lanes;
       r.nominated_union+=std::popcount(any);
@@ -193,7 +208,27 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
         scratch.runs[i]={scratch.base[i],{},0};
       }
       U previous=0, later=0;
-      for (U k=1;k<8;++k) {
+      bool handled=false;
+      if constexpr (std::is_same_v<Raster,Temporal>) {
+        // One ordered stream per nominated lane, not seven page buffers.
+        // Observer diagnostics follow this order; the colour sink only
+        // consumes page() and never sees a partial submission.
+        handled=raster.render(id,steps,any,r,[&](U i,U k,const Raw* value,U) {
+          const Raw& next=value ? *value : scratch.base[i];
+          if constexpr (requires { observer.lane(j,k,i,next); }) observer.lane(j,k,i,next);
+          if (next!=scratch.base[i]) {
+            later|=1u<<i;
+            ++r.changes;
+          }
+          auto& run=scratch.runs[i];
+          if (run.raw==next) return;
+          run.close(k);
+          run.raw=next;
+          ++r.run_writes;
+          run.splits|=1u<<k;
+        });
+      }
+      if (!handled) for (U k=1;k<8;++k) {
         const U lanes=steps[k-1];
         U changed=0;
         auto append=[&](U i,const Raw& next) {
@@ -207,6 +242,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
         };
         if (lanes) {
           const auto v=g.view(k);
+          ++r.view_binds;
           raster.begin(v,pool,id,lanes,r);
           ++r.calls;
           r.nominations+=std::popcount(lanes);
@@ -251,16 +287,42 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   require(j==opening.raw.size() && traffic.pictures==r.pixels,"output coverage");
   // Working data, not process RSS: include the mirror's per-worker
   // overflow counters. Exclude allocator, thread/stack and oracle.
-  r.scratch_bytes=sizeof(Scratch)+sizeof(Raster)+r.resolver_bytes+
+  r.scratch_bytes=sizeof(Scratch)+sizeof(Raster)+sizeof(opening::Gather::Masks)+r.resolver_bytes+
                   (r.overlay_calls ? sizeof(uint64_t)*size_t(pool.size()) : 0);
+  // Charge the entire bank even when a lane uses fewer than seven
+  // poses. Slots and borrowed views are already inside sizeof(Raster).
+  if constexpr (std::is_same_v<Raster,Temporal>)
+    r.scratch_bytes+=7*sizeof(scalar::Pixel)+8*sizeof(U)+4*sizeof(int)+2*sizeof(U);
   history.valid=true;
   return r;
+}
+
+inline size_t stage_peak(const auto& cost) {
+  if constexpr (requires { cost.stage_peak_bytes; }) return cost.stage_peak_bytes;
+  else return cost.temporary_bytes;
+}
+
+inline void lookup_cost(std::ostream& out,const auto& c,const Counts& r) {
+  if constexpr (requires { c.schedule_bytes; c.nomination_bytes; c.base_bytes; c.lookup_bytes; })
+    out<<" lookup_operands_B="<<c.schedule_bytes+c.nomination_bytes+
+        c.base_bytes*r.view_binds+c.lookup_bytes*r.paints;
 }
 
 inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
   const auto& c=g.cost();
   const size_t replay_bytes=c.temporary_bytes+r.scratch_bytes;
-  const size_t peak=std::max(c.setup_bytes,replay_bytes);
+  const size_t peak=std::max({c.setup_bytes,stage_peak(c),replay_bytes});
+  const auto& p=r.packet;
+  // Count logical local staging explicitly, not as new source reads.
+  // Columns: eight zero words per attempt, one RMW per span column,
+  // one read per nominated spatial lane. Include rejected prefixes.
+  const size_t list_io=sizeof(U)*(8*p.attempts+2*p.column_updates+p.decode_lanes);
+  const size_t post_io=8*(p.posts+p.visits);
+  const size_t ptr_io=sizeof(const render::tier0::Paint*)*(p.binds+p.uses);
+  // One local MASK pair write, one decode and one pair per complex
+  // application. Count distinct words per use, not repeated operands.
+  const size_t pair_io=8*(2*p.mask_pairs+p.mask_uses);
+  lookup_cost(out,c,r);
   out<<" partial="<<r.partial<<" calls="<<r.calls<<" nominations="<<r.nominations
      <<" nominated_union="<<r.nominated_union<<" changed="<<r.changes
      <<" changed_union="<<r.changed_union<<" opening_read_B="<<r.loads*sizeof(Raw)
@@ -272,6 +334,14 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
      <<" header_B="<<16*r.tile_reads
      <<" commands_B="<<8*r.commands<<" coverage_B="<<8*r.coverage_pairs
      <<" paint_refs="<<r.paints<<" paint_color_flags_B="<<r.paint_color_flags
+     <<" packets="<<p.attempts<<" fallback="<<p.fallback<<" posts="<<p.posts
+     <<" max_posts="<<p.max_posts<<" decode_lanes="<<p.decode_lanes<<" visits="<<p.visits
+     <<" view_binds="<<r.view_binds<<" bindings="<<p.binds<<" applications="<<p.uses
+     <<" packet_holes="<<p.holes<<" role_tests="<<7*(p.posts+p.decode_lanes)
+     <<" local_list_IO_B="<<list_io<<" local_post_IO_B="<<post_io<<" local_ptr_IO_B="<<ptr_io
+     <<" local_mask_IO_B="<<pair_io<<" packet_local_IO_B="<<list_io+post_io+ptr_io+pair_io
+     <<" packet_state_B="<<7*sizeof(scalar::Pixel)<<" packet_views_B="<<sizeof(Temporal::Views)
+     <<" packet_slots_B="<<Temporal::limit*sizeof(Temporal::Post)
      <<" local_zero_arrays_B="<<scalar::zero_arrays*r.scalar_calls
      <<" local_raw_B="<<sizeof(Raw)*r.scalar_calls<<" overflows="<<r.overflows
      <<" raw_transition_write_B="<<sizeof(Raw)*r.run_writes
@@ -279,6 +349,7 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
      <<" retained_B="<<c.retained_bytes+r.history_bytes
      <<" resolver_B="<<r.resolver_bytes<<" scratch_B="<<r.scratch_bytes
      <<" adapter_B="<<c.temporary_bytes<<" replay_B="<<replay_bytes<<" setup_est_B="<<c.setup_bytes
+     <<" stage_peak_B="<<stage_peak(c)
      <<" temp_est_B="<<peak<<" total_est_B="<<c.retained_bytes+r.history_bytes+peak<<'\n';
 }
 } // namespace palladion::pq::group
