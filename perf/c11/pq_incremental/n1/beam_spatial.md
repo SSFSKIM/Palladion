@@ -1,5 +1,18 @@
 # Does an adjacent pixel help more than another shutter step?
 
+**Keep ordinary zstd over the existing file.** The spatial predictor
+beat the temporal-only transform on all five files, but its zstd
+frames were **8.6–14.3% larger** than simply compressing the original.
+For PATCH1, prediction cut the transformed bytes from 598,670 to
+294,319. After zstd the same comparison was 196,416 to 165,014,
+still above the original's 149,859. All round trips were exact.
+
+This is a size decision for one fully covered 180 × 90 window, two
+edits and zstd 1.6.0 level 3. The two fresh files describe the same
+revised records as the corresponding patches, not independent scenes.
+No timing or partial-coverage result follows. Source `a65fd71c9`;
+receipt `199d5fc2a:docs/doperpowers/ledgers/2026-12-20-classroom-joint/sheet.counts`.
+
 [Spatial](beam_spatial.cpp) is a private transport experiment, not a
 change to the resident store or the sender. On the same-host C++20
 trial, link with `-lzstd` and run `spatial FILE` **after** the outer
