@@ -2,6 +2,7 @@
 // device's pressure, its family and named worlds, and the gate's guard on the family's stamp. Part of
 // pld_gpu_core_test; its sources are digested for the stamp (needstamp, below).
 #include "../src/core.h"
+#include "room_calls.h"
 
 #include <gtest/gtest.h>
 
@@ -44,12 +45,14 @@ namespace {
 //  - cpp/gpu/src/core.h, from "namespace needplan {" to "}  // namespace needplan";
 //  - cpp/gpu/src/core.cpp, from "namespace needplan {" to "}  // namespace needplan";
 //  - cpp/gpu/tests/room_model.cpp, from "// ---- need-model sources: begin" to "// ---- need-model sources: end".
+//  - cpp/gpu/tests/room_calls.h, from "// ---- call-model sources: begin" to "// ---- call-model sources: end".
 // After a change to any of them: run the family on an engineering host and commit the stamp its stamp step writes.
 namespace needstamp {
-constexpr const char* kSources[3][3] = {
+constexpr const char* kSources[][3] = {
     {"cpp/gpu/src/core.h", "namespace needplan {", "}  // namespace needplan"},
     {"cpp/gpu/src/core.cpp", "namespace needplan {", "}  // namespace needplan"},
     {"cpp/gpu/tests/room_model.cpp", "// ---- need-model sources: begin", "// ---- need-model sources: end"},
+    {"cpp/gpu/tests/room_calls.h", "// ---- call-model sources: begin", "// ---- call-model sources: end"},
 };
 // The digest's hex; empty with `err` set when a file or a marker is missing.
 std::string digest(std::string* err) {
@@ -115,6 +118,10 @@ std::string digest(std::string* err) {
 //  - quiescent feasibility and terminality: where only events that may never come are left (the persistent holder's
 //    release, a cut's restoration), no registered token sleeps whose retry alone would now be served (feasibility) or
 //    answered never (terminality); at quiescence every owner is served and released, or answered never;
+//  - every stalled group produces exactly one report (a whole placement broadcast or one growth refusal),
+//    a Never, or is an all-deficit group awaiting its first grow. Every pass is checked, including that grow
+//    and the remainder after an owner chooses to end at a deferral; a remainder can itself defer;
+//  - every issued ticket can be called or its frame ended (TicketPaths: reachability, including late registration);
 //  - the cycle check: with only arrivals, owner releases (the holder's included), successful publications, grows and
 //    limit changes frozen, the rest of the state graph (failed makes and their frees inside it) has no cycle.
 // Form S (ruled): a linked group of at least two holders, all waiting (even before registration), with no
@@ -200,6 +207,9 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // Budget.AnOlderGrowthIsServedBeforeYoungerOnesThatArriveAfterItAndWouldFit (core_test.cpp). 58 a frame's gated
 // entry kept after a make the device served (its chunk unclaimed): its retry held back while the room is there
 // (P1). 61 a Device refusal counted against a stall before its recovery runs (E17).
+// 62 a placement undone by a cut answers Never from its saved charge (D14); 63 a Frame ticket ignores its
+// frame generation (T63); 73 ignore the first growth at an all-deficit stall; 74 ignore such a growth after
+// an owner ends at a deferral, leaving the remaining group silent. The call family's mutations are beside its transitions in room_calls.h.
 // Redundancies and retired arms. 2 is redundant since its cohort's recovery left
 // the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
 // own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
@@ -342,6 +352,7 @@ struct State {
     uint8_t entries = 0;                 // gate entries in this stable interval
     uint8_t rb = 0;                      // the readback hold still held
     int8_t nw = 0;                       // frames waiting, as the layer's counter keeps it (the stall's fast path)
+    uint8_t deferredEnd = 0;             // mutation 74 only: a member ended in an all-deficit stall
     uint8_t viol = 0;                    // a violation the decision pass found (read and cleared by the step)
     uint8_t prod = 0, prodBusy = 0;      // the product's bytes; the resize in flight (owner + 1)
     uint8_t refused = 0;                 // a record-time device refusal since the device was last Normal
@@ -760,6 +771,7 @@ bool wakesNow(const State& s, const World& w, int i) {
     k.obstacle = x, k.cohort = t.cohort ? 0 : np::kNoCohort;
     np::Now n;
     n.marks = t.marks, n.credits = t.cred, n.returnGen = t.ret, n.cohort = t.cohort == 2 ? 1 : 0, n.frameGen = t.frame;
+    if (gMut == 63) n.frameGen = 0;
     n.available = available(s);
     if (gMut == 11 && x == np::Obstacle::Gate) n.available = false;
     n.nothingBack = nothingBack(s, w, i);
@@ -1127,17 +1139,39 @@ void judgeStall(State& s, const World& w) {
                 [&](size_t a, size_t b) { return olderThan(s, int(a), int(b)); });
             return y == np::kNotAGrowth ? -1 : int(y);
         };
+        // Capture recipients before the judgement. Never removes its holder before this pass; the only
+        // non-report allowed *in* the group is an all-deficit deferral. A first registration removes that
+        // exception, whether or not another frame ended first. A placement told earlier is still told.
+        unsigned placements = 0, registered = 0;
+        bool remainder = false;
+        for (int j = 0; j < kN; ++j) {
+            const Own& o = s.o[j];
+            remainder |= o.ph == Ended;
+            if (!(g >> j & 1)) continue;
+            if (o.growth) registered |= 1u << j;
+            else if (o.t.ob != ob(np::Obstacle::Frame)) placements |= 1u << j;
+        }
         if (np::growthCircle(c)) {
-            refuseGrowth(s, w, youngestGrowth());
-            continue;
+            if (gMut != 73 && !(gMut == 74 && s.deferredEnd)) refuseGrowth(s, w, youngestGrowth());
+        } else {
+            for (int j = 0; j < kN; ++j)
+                if ((g >> j & 1) && s.o[j].ph == Waiting && roomWait(s.o[j]) && !growthWaiter(s.o[j]))
+                    s.o[j].t.st = Called, s.o[j].t.stall = 1;
+            if (gMut == 23 && c.growths && youngestGrowth() >= 0) {  // both answers
+                refuseGrowth(s, w, youngestGrowth());
+                s.viol = 1;
+            }
         }
-        for (int j = 0; j < kN; ++j)
-            if ((g >> j & 1) && s.o[j].ph == Waiting && roomWait(s.o[j]) && !growthWaiter(s.o[j]))
-                s.o[j].t.st = Called, s.o[j].t.stall = 1;
-        if (gMut == 23 && c.growths && youngestGrowth() >= 0) {  // both answers: the growth refused too
-            refuseGrowth(s, w, youngestGrowth());
-            s.viol = 1;  // a growth refused by the circle rule while a holder in the group waits on other than a growth
+        unsigned told = 0, refusals = 0;
+        for (int j = 0; j < kN; ++j) {
+            if (!(g >> j & 1)) continue;
+            const Own& o = s.o[j];
+            if (o.ph == Unwinds || o.ph == Never) ++refusals;
+            if (o.ph == Told || (o.t.st == Called && o.t.stall)) told |= 1u << j;
         }
+        const bool deferred = !registered && !placements;
+        if (!s.viol && (told != placements || refusals + unsigned(told != 0) != unsigned(!deferred)))
+            s.viol = remainder ? 5 : 4;
     }
 }
 
@@ -1601,6 +1635,14 @@ std::vector<Next> successors(const State& s0, const World& w) {
         if (gMut == 42 && t == T::Retry && who >= 0 && holdsFrame(s0, w, who) && roomWait(s0.o[who]) &&
             holdsFrame(s, w, who) && roomWait(s.o[who]))
             --s.nw;
+        // A fixed three-frame group can renew its deferral at most once: every renewal consumes
+        // one frame, and a lone holder cannot stall. 74 stops judging just such a remainder.
+        if (gMut == 74 && t == T::EndOwn && who >= 0) {
+            for (const auto& [group, scope] : stallGroups(s0, w))
+                if ((group & (1u << who)) && np::growthCircle(scope) && scope.frames == 3 &&
+                    !s0.o[0].growth && !s0.o[1].growth && !s0.o[2].growth)
+                    s.deferredEnd = 1;
+        }
         decidePass(s, w, judged(t));
         if (gMut != 42 && s.nw != waitingNow(s, w) && bad.empty())
             bad = "the model's waiting counter drifted from the definition";
@@ -1617,7 +1659,9 @@ std::vector<Next> successors(const State& s0, const World& w) {
             }
         }
         if (s.viol && bad.empty())
-            bad = s.viol == 3 ? "a growth refused by the circle rule outside any closed set of waiting frames"
+            bad = s.viol == 5 ? "stall report: silent or multiple reports in a remainder after an end"
+                  : s.viol == 4 ? "stall report: expected exactly one report or an all-deficit deferral"
+                  : s.viol == 3 ? "a growth refused by the circle rule outside any closed set of waiting frames"
                   : s.viol == 2 ? "a second growth refused by the circle rule while a frame it refused still holds memory"
                               : "a growth refused by the circle rule while a holder in its stalled scope waits on other "
                                 "than a growth";
@@ -1655,6 +1699,13 @@ std::vector<Next> successors(const State& s0, const World& w) {
             }
             case Waiting:
                 if (sp.spin) {  // its every call an arrival, a few of them, whenever it likes; or it gives up
+                    // Even a spinner may choose to register this ticket instead. In that branch it waits for the call.
+                    if (o.t.st == Answered) {
+                        State s = s0;
+                        s.o[i].t.st = wakesNow(s, w, i) ? Called : Registered;
+                        emit(s, T::Register, i, false);
+                    }
+                    if (o.t.st == Registered) break;
                     if (s0.spun < w.spins) {
                         State y = s0;
                         ++y.spun, y.o[i].gl = 0, y.o[i].gm = 0;
@@ -1687,6 +1738,14 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         x.o[i].ph = Done;
                         emit(x, T::Abandon, i, false);
                     }
+                }
+                // A deferred frame can still end in place of its first grow after registering its
+                // local ticket. The end, like a grow, judges the remaining group through emit.
+                if (w.endOwn && sp.kind == KPlc && gForm == Form::Fourth && o.t.st == Registered &&
+                    o.t.ob == ob(np::Obstacle::Frame) && !o.growth && !o.grown && s0.nw >= 2 && inStall(s0, w, i)) {
+                    State x = s0;
+                    endFrame(x, w, i, false);
+                    emit(x, T::EndOwn, i, false);
                 }
                 if (o.t.st == Called) doAsk(s0, T::Retry);
                 // A caller may retry before its ticket is called, registered or not (gpu.h: it gets the same
@@ -1721,20 +1780,23 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     // A limit cut since the commit: no new chunk until the pool is within it; the call is undone.
                     if (sp.kind != KCre && s0.held > s0.L[kF]) {
                         State s = s0;
-                        const Own was = s.o[i];
                         const auto [own, n] = rollBack(s, w, i);
                         (void)n;
                         leaveCall(s, w, i, np::Exit::Undone, own);
                         if (gMut != 58) s.o[i].gl = 0;  // undone, not refused by the device: no lineage (ruled)
                         std::string bad;
-                        if (!everFits(s, w, i) && gForm != Form::Today && gMut != 5) {
+                        // Only an admission's saved need is still authoritative. A placement's own room
+                        // could have changed since its reservation: the cut wakes it and its retry decides.
+                        const bool final = sp.kind == KAdm || gMut == 62;
+                        if (final && !everFits(s, w, i) && gForm != Form::Today && gMut != 5) {
                             bad = answerNever(s, w, i);
                         } else {
                             answerWait(s.o[i], np::Obstacle::Bound);
                             // On the marks before the cut, which the cut moved: called at once.
                             s.o[i].t.marks = gForm == Form::Today || gMut == 5 ? 0 : 1;
                         }
-                        (void)was;
+                        if (sp.kind == KPlc && gForm == Form::Fourth && s.o[i].ph == Never)
+                            bad = "D14 placement cut answered Never from a saved charge";
                         emit(s, T::Cancel, i, false, bad);
                         break;
                     }
@@ -2116,9 +2178,9 @@ int deliveredDue(const State& s0, const World& w, int i) {
 }
 
 // ---- Exploring a world.
-enum Kind2 : uint8_t { KNever, KGate, KStrand, KTerminal, KCycle, KKinds };
+enum Kind2 : uint8_t { KNever, KGate, KStrand, KTerminal, KCycle, KTicket, KReport, KKinds };
 const char* kindName(int k) {
-    static const char* n[] = {"never", "gate", "strand", "terminal", "cycle"};
+    static const char* n[] = {"never", "gate", "strand", "terminal", "cycle", "unsatisfiable ticket", "stall report"};
     return n[k];
 }
 struct Counts {
@@ -2184,9 +2246,77 @@ std::string dump(const State& s) {
                   s.used[1], s.used[2]);
     return out + b;
 }
+// A witness per ticket, not just progress by some owner. Follow an answered ticket through registration,
+// and a registered one until its call (including a stall call) or its frame's end. A growth-circle refusal
+// has an unconditional end edge from Unwinds. Early retry, abandonment and a new arrival are not witnesses.
+// Propagate the witnesses backwards through the actual state graph, over all edges, including those the cycle
+// check freezes. One bit per owner: these worlds never have two outstanding tickets of the same owner.
+struct TicketPaths {
+    struct Edge {
+        uint32_t from, next;
+        uint8_t carry;
+    };
+    struct Row {
+        uint32_t first = UINT32_MAX;
+        uint8_t pending = 0, witnessed = 0;
+    };
+    std::vector<Row> rows;
+    std::vector<Edge> links;
+    void begin(uint32_t at, const State& s) {
+        if (rows.size() <= at) rows.resize(at + 1);
+        for (int i = 0; i < kN; ++i) {
+            const Own& o = s.o[i];
+            if (o.ph == Waiting && (o.t.st == Answered || o.t.st == Registered))
+                rows[at].pending |= uint8_t(1u << i);
+        }
+    }
+    void edge(uint32_t at, uint32_t to, const State& s, const Next& n) {
+        if (!rows[at].pending) return;
+        uint8_t carry = 0;
+        for (int i = 0; i < kN; ++i) {
+            const auto b = uint8_t(1u << i);
+            if (!(rows[at].pending & b)) continue;
+            // At issue or before late registration, prove the registration branch itself: no credit
+            // for dropping the frame immediately or choosing another operation instead of registering.
+            if (s.o[i].t.st == Answered && !(n.t == T::Register && n.who == i)) continue;
+            if (n.who == i && (n.t == T::Retry || n.t == T::Arrive || n.t == T::Abandon)) continue;
+            const Own& dst = n.s.o[i];
+            if (dst.ph == Ended || dst.ph == Unwinds || (dst.ph == Waiting && dst.t.st == Called))
+                rows[at].witnessed |= b;
+            else if (dst.ph == Waiting && dst.t.st == Registered) carry |= b;
+        }
+        if (!carry) return;
+        if (rows.size() <= to) rows.resize(to + 1);
+        links.push_back({at, rows[to].first, carry});
+        rows[to].first = uint32_t(links.size() - 1);
+    }
+    template <class Fail>
+    void check(Fail fail) {
+        std::vector<uint32_t> q;
+        for (uint32_t i = 0; i < rows.size(); ++i)
+            if (rows[i].witnessed) q.push_back(i);
+        for (size_t h = 0; h < q.size(); ++h) {
+            const Row& dst = rows[q[h]];
+            for (uint32_t e = dst.first; e != UINT32_MAX; e = links[e].next) {
+                const auto& link = links[e];
+                Row& src = rows[link.from];
+                const uint8_t via = dst.witnessed & link.carry;
+                if (!(via & ~src.witnessed)) continue;
+                src.witnessed |= via;
+                q.push_back(link.from);
+            }
+        }
+        for (uint32_t x = 0; x < rows.size(); ++x)
+            for (int i = 0; i < kN; ++i)
+                if (rows[x].pending & ~rows[x].witnessed & (1u << i))
+                    return fail(KTicket, who(i) + " has no path to a wake or its frame's end", x);
+    }
+};
+
 thread_local size_t gBound = 30000000;  // states per world (the probe's own, smaller: kProbeBound)
 Counts explore(const World& w) {
     Counts c;
+    TicketPaths tickets;
     std::unordered_map<std::string, uint32_t> seen;
     std::vector<State> states;
     std::vector<std::pair<uint32_t, uint8_t>> parent;  // (state, transition << 2 | who + 1)
@@ -2228,6 +2358,7 @@ Counts explore(const World& w) {
         const State s = states[at];
         const std::vector<Next> next = successors(s, w);
         c.transitions += next.size();
+        if (gForm == Form::Fourth) tickets.begin(at, s);
         edgeAt.push_back(uint32_t(edges.size()));
         if (next.empty()) {
             ++c.quiescent;
@@ -2292,8 +2423,10 @@ Counts explore(const World& w) {
             } else {
                 to = it->second;
             }
+            if (gForm == Form::Fourth) tickets.edge(at, to, s, n);
             if (!n.bad.empty()) {
-                const int k = n.bad.find("gate entries") != std::string::npos ? KGate : KNever;
+                const int k = n.bad.starts_with("stall report:") ? KReport
+                            : n.bad.find("gate entries") != std::string::npos ? KGate : KNever;
                 if (c.failure[k].empty())
                     c.failure[k] = n.bad + " [" + describe(w) + "]:" + trail(at) + " " + tName(n.t) +
                                    (n.who >= 0 ? "(" + who(n.who) + ")" : std::string()) + "; before it:" + dump(s);
@@ -2307,6 +2440,8 @@ Counts explore(const World& w) {
     }
     edgeAt.push_back(uint32_t(edges.size()));
     c.states = states.size();
+    tickets.check(fail);
+    tickets = {};  // release the reverse graph before the cycle check
     // The cycle check: Kahn's algorithm over the non-frozen edges; what is left lies on or behind a cycle.
     std::vector<uint32_t> indeg(states.size(), 0);
     for (uint32_t e : edges) ++indeg[e];
@@ -2512,6 +2647,22 @@ std::vector<Named> namedWorlds() {
         World w = world("M2 permanent cut", adm(2, 0), Spec{}, 4, 2);
         w.cut = 1;
         v.push_back({w, Form::Today, KTerminal});
+    }
+    {
+        World w = world("D14 a placement cut below its charge", plc(2, 1, 1), Spec{}, 4, 3);
+        w.cut = 1;
+        v.push_back({w, Form::Fourth, KNever, 62});
+    }
+    v.push_back({world("T63 grow wakes its Frame ticket", plc(1, 1, 0, 1), Spec{}, 4, 3), Form::Fourth, KTicket, 63});
+    {
+        const Spec local = plc(1, 2, 0, 1);
+        World w = world("T73 deferred grow must report", local, local, 6, 3);
+        v.push_back({w, Form::Fourth, KReport, 73});
+        // Three holders at the limit. Any one can end instead of growing. Even with that unit back,
+        // neither remaining need of two fits; their first registration must report the remaining circle.
+        w.name = "T74 end at deferral leaves two";
+        w.o[2] = local;
+        v.push_back({w, Form::Fourth, KReport, 74});
     }
     // M5: a persistent unit and another root's unit; parts 1 + 2; the second refused; the other root's unit released
     // between the refusal and its sample. Today's bound took the call's own bytes out of the commit's sample too.
@@ -3294,6 +3445,21 @@ ClassResult runNamed(int threads = 1) {
     r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return r;
 }
+// A call world counts prefixes, not distinct byte states: two paths to the same balances can carry different
+// histories of answers. Its terminal count is the number of complete schedules.
+ClassResult runCalls() {
+    ClassResult r;
+    r.name = "calls";
+    for (const auto& p : roomcalls::programs()) {
+        auto c = roomcalls::explore(p, [](const auto&, uint64_t) {}, gMutBase);
+        ++r.worlds;
+        r.states += c.states, r.transitions += c.transitions, r.quiescent += c.schedules;
+        r.maxStates = std::max(r.maxStates, c.states);
+        if (r.failure.empty()) r.failure = c.failure;
+    }
+    return r;
+}
+
 // The gate's classes: a sub-family of every kind pair, run whole.
 std::vector<Class> gateClasses() {
     return {{adm(1, 1), adm(1, 1)}, {adm(1, 1), cre(kR, 1)}, {cre(kD, 1), cre(kR, 1, 1)}, {plc(1, 1, 1), adm(1, 1)},
@@ -3316,6 +3482,7 @@ std::vector<Unit> familyUnits() {
         const uint64_t weight = uint64_t(devNeed(c.a) + devNeed(c.b)) * 4 + (c.a.kind == KPlc) + (c.b.kind == KPlc);
         us.push_back({"class-" + c.name() + ".done", "class " + c.name(), weight, [c] { return runClass(c); }});
     }
+    us.push_back({"calls.done", "calls", 1, runCalls});
     us.push_back({"named.done", "named", 0, [] { return runNamed(); }});
     for (int k = 0; k < kProbeUnits; ++k) {
         const uint64_t seed = kProbeSeed0 + uint64_t(k);
@@ -3389,13 +3556,20 @@ std::string runFamily(const std::string& dir, const std::string& digest, int thr
         if (d == mk.end() || d->second != digest || u == mk.end() || u->second != us[i].name) todo.push_back(i);
     }
     std::stable_sort(todo.begin(), todo.end(), [&](size_t x, size_t y) { return us[x].weight > us[y].weight; });
+    // Release the shared host between chunks. A chunk limits only dispatch, never the stamp's required units.
+    const size_t marked = us.size() - todo.size();
+    if (const char* limit = std::getenv("PALLADION_ROOM_MODEL_CHUNK")) {
+        const auto count = std::strtoul(limit, nullptr, 10);
+        if (!count) return "a family chunk needs a positive unit count";
+        if (todo.size() > count) todo.resize(count);
+    }
     std::printf("[room-model] family at %s: %zu units, %zu marked at this digest, running %zu\n", digest.c_str(),
-                us.size(), us.size() - todo.size(), todo.size());
+                us.size(), marked, todo.size());
     std::fflush(stdout);
     std::atomic<size_t> next{0};
     std::mutex m;
     std::string failure;
-    const int spawn = std::max(threads, int(std::thread::hardware_concurrency()));
+    const int spawn = std::min(threads, int(todo.size()));
     std::vector<std::thread> ts;
     for (int t = 0; t < spawn; ++t)
         ts.emplace_back([&, t] {
@@ -3456,7 +3630,7 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
     }
     const uint64_t pAll = pWorlds + pBound + pSlots;
     size_t nClasses = 0;
-    for (const auto& c : cls) nClasses += c.first.rfind("probe seed ", 0) != 0;
+    for (const auto& c : cls) nClasses += c.first.starts_with("class ");
     char probe[512];
     std::snprintf(probe, sizeof probe,
                   "probe: seeds %llu-%llu, %d worlds each: %llu run, %llu skipped (%llu past %zu states, %llu past the "
@@ -3496,17 +3670,24 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
                   (unsigned long long)transitions, (unsigned long long)perClass, (unsigned long long)named.worlds,
                   (unsigned long long)named.states, (unsigned long long)maxEntries, cpu, named.seconds,
                   (unsigned long long)maxStates);
-    const std::string text = head + std::string(probe) + lines;
+    const std::string text = head + std::string(probe) +
+        "calls: 2-3 concurrent frames sharing one root, 2-3 owners, up to 5 requests per frame; "
+        "record/pass, stream (Wait or Yield), grow, registration, cut, release during own call; "
+        "all orders of the generated programs, states count prefixes, quiescent counts schedules; "
+        "trace replay samples both families\n"
+        "tickets: reachability of a wake or frame end from issue and registration\n"
+        "stalls: one report, Never or an all-deficit deferral; rejudged on first grow and after end\n" + lines;
     if (!writeWhole(dir + "/need_model.stamp", text))
         return *refused = "cannot write " + dir + "/need_model.stamp", std::string();
     return text;
 }
 }  // namespace roommodel
 }  // namespace
-// PALLADION_ROOM_MODEL: "gate" (the default: the named worlds, green under the fourth form and red under their named
+// PALLADION_ROOM_MODEL: "calls" (the multi-request family), "gate" (default: calls, the named worlds with red
 // forms, and the gate's classes), "smoke" (B1 alone), "named" (the named worlds alone), "family" (every unit not yet
 // marked in PALLADION_ROOM_MODEL_DIR at these sources' digest), "stamp" (the stamp from that directory's markers),
-// "sample:<n>" (every n-th class, with its time and size: the family's cost), "probe" (the probe's seed window) or
+// PALLADION_ROOM_MODEL_CHUNK limits family dispatch to that many units. "sample:<n>" runs every n-th class;
+// "probe" (the probe's seed window) or
 // "probe:<seed>:<count>"; PALLADION_ROOM_MODEL_MUT: a mutation
 // of the fourth form, expected red on the chosen worlds; PALLADION_ROOM_MODEL_THREADS: the threads (8).
 TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
@@ -3571,6 +3752,8 @@ TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
     } else if (mode.rfind("class:", 0) == 0) {
         for (const Class& c : classes())
             if (c.name() == mode.substr(6)) results.push_back(runClass(c));
+    } else if (mode == "calls") {
+        results.push_back(runCalls());
     } else if (mode == "named") {
         results.push_back(runNamed(threads));
     } else if (mode.rfind("world:", 0) == 0) {  // one named world under the fourth form (and the mutation), whole
@@ -3601,6 +3784,7 @@ TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
             return r;
         });
     } else if (mode == "gate") {
+        results.push_back(runCalls());
         results.push_back(runNamed());
         const auto gc = gateClasses();
         parallel(gc.size(), [&](size_t j) { return runClass(gc[j]); });
@@ -3637,6 +3821,74 @@ TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
     EXPECT_TRUE(failure.empty()) << failure;
 }
 // ---- need-model sources: end
+
+// The byte model supplies the replies and wakes here, not the call-family oracle. Sample both orders of the two
+// placements, at a limit that admits both and at one that forces the second to wait. Replay an early and a late
+// registration against the same release. A fresh make's driver, publication and recheck are one public call.
+TEST(RoomDifferential, ByteFamily) {
+    using namespace roommodel;
+    namespace rc = roomcalls;
+    gForm = Form::Fourth;
+    gMut = 0;
+    for (int first : {0, 1})
+        for (int limit : {5, 6})
+            for (bool late : {false, true}) {
+                if (limit == 6 && late) continue;
+                const int other = 1 - first;
+                const World w = world("byte pair", plc(2, 1, 1), plc(2, 1, 1), 6, limit);
+                State s = initial(w);
+                rc::Program p(w.name);
+                p.child = false, p.limit = limit, p.initial = {2, 2, -1};
+                rc::History h;
+                int registration = -1;
+                auto emit = [&](rc::Op op, int i, int n, rc::Reply reply) {
+                    const int id = p.add(op, i, n);
+                    if (op == rc::Register) registration = id;
+                    rc::Observation a;
+                    a.used = s.used[kF], a.reply = reply;
+                    if (registration >= 0 && s.o[other].t.st == Called) a.callbacks[registration] = rc::Called;
+                    if (!h.observed.empty() && registration >= 0 && h.observed.back().callbacks[registration])
+                        a.callbacks[registration] = rc::Called;
+                    h.order.push_back(id);
+                    h.observed.push_back(a);
+                };
+                auto place = [&](int i, T entry) {
+                    ASSERT_TRUE(takeStep(s, w, entry, i));
+                    if (s.o[i].ph == InCall) {
+                        ASSERT_TRUE(takeStep(s, w, T::Drive, i));
+                        ASSERT_TRUE(takeStep(s, w, T::Lock, i));
+                        ASSERT_TRUE(takeStep(s, w, T::Recheck, i));
+                    }
+                    const Own& o = s.o[i];
+                    if (o.ph == Holding) emit(rc::Stream, i, 1, rc::Ok);
+                    else {
+                        ASSERT_EQ(o.ph, Waiting);
+                        ASSERT_EQ(o.t.ob, ob(np::Obstacle::Budget));
+                        emit(rc::Stream, i, 1, rc::WaitBudget);
+                    }
+                };
+                auto release = [&](int i) {
+                    ASSERT_TRUE(takeStep(s, w, T::Release, i));
+                    emit(rc::Release, i, 0, rc::Ok);
+                };
+                auto subscribe = [&] {
+                    ASSERT_TRUE(takeStep(s, w, T::Register, other));
+                    emit(rc::Register, other, 1, rc::Ok);
+                };
+                place(first, T::Arrive);
+                place(other, T::Arrive);
+                if (s.o[other].ph == Waiting && !late) subscribe();
+                release(first);
+                if (s.o[other].ph == Waiting) {
+                    if (late) subscribe();
+                    ASSERT_EQ(s.o[other].t.st, Called);
+                    place(other, T::Retry);
+                }
+                release(other);
+                ASSERT_FALSE(::testing::Test::HasFailure());
+                rc::replay(p, h);
+            }
+}
 
 // The gate's guard on the whole family (the stamp's comment above): the committed stamp's digest is the sources' now.
 TEST(FramePool, TheNeedModelsWholeWorldStampMatchesItsSources) {

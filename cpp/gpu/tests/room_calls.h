@@ -5,52 +5,55 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 // ---- call-model sources: begin
 namespace palladion::gpu::roomcalls {
 
-// One shared credit scope. Units of 256 KiB. A pair of already admitted frames (A older than B), occasionally a
-// successor C admitted after B ends. Each makes up to three calls. There is at most one maker, split at its reserve
+// A closed credit scope. Units of 256 KiB (8 KiB for the inherited-obstacle cases). Two admitted frames
+// (A older than B), sometimes C outside that child or as successor after B ends. Each makes up to five calls. There is at most one maker, split at its reserve
 // or the driver's refusal. No idle match, loan, readback or speculative free here: the other family covers those.
 // Keep concurrent calls on a frame separate from its outstanding growth, its current refusal and all old tickets.
 // Event numbers, not frame numbers or equal samples, identify calls, callbacks and refusal records.
 constexpr int kSteps = 16, kOwners = 3;
-enum Op { Stream, Record, GrowBytes, ParkReserved, ParkMade, Finish, Cut, Register, Release, Admit };
+enum Op { Stream, Record, GrowBytes, ParkReserved, ParkMade, Finish, Cut, Register, Release, Admit, Hold, Drop, Pass };
 enum Reply {
     Ok, WaitBudget, WaitGrowth, WaitDevice, WaitBound, WaitFrame, HolderEnds, Never, Granted, Waiting, Refused,
-    NotRegistered, Invalid
+    NotRegistered, EndThisFrame, Invalid
 };
 inline const char* name(Reply r) {
     constexpr const char* names[] = {"ok", "Wait(Budget)", "Wait(Growth)", "Wait(Device)", "Wait(Bound)",
                                     "Wait(Frame)", "AHolderEnds", "Never", "Granted", "Waiting", "Refused",
-                                    "registration declined", "invalid"};
+                                    "registration declined", "EndThisFrame", "invalid"};
     return names[r];
 }
 inline const char* name(Op op) {
     constexpr const char* names[] = {"stream", "record", "grow", "park Reserved", "park Made", "finish", "cut",
-                                    "register", "end", "admit"};
+                                    "register", "end", "admit", "hold", "drop", "pass"};
     return names[op];
 }
 struct Event {
     Op op;
     int owner, size;  // Register: index of the placement whose ticket it uses
     unsigned after;
+    bool yield;
 };
 struct Program {
     std::string name;
-    int limit = 8;
+    int limit = 8, rootOnly = -1;  // a waiter outside the child, inheriting its obstacle through growth order
+    uint64_t unit = 256 * 1024;
     bool child = true, record = false, capped = false, textures = false;
     std::array<int, kOwners> initial{4, 4, -1};  // -1 absent
     std::vector<Event> steps;
 
     explicit Program(std::string label) : name(std::move(label)) {}
-    int add(Op op, int i, int size = 0, unsigned after = 0) {
-        steps.push_back({op, i, size, after});
+    int add(Op op, int i, int size = 0, unsigned after = 0, bool yield = false) {
+        steps.push_back({op, i, size, after, yield});
         return int(steps.size()) - 1;
     }
     unsigned all() const { return (1u << steps.size()) - 1; }
-    void then(Op op, int i, int size = 0) { add(op, i, size, all()); }
+    void then(Op op, int i, int size = 0, bool yield = false) { add(op, i, size, all(), yield); }
 };
 inline unsigned bit(int id) { return 1u << id; }
 
@@ -136,6 +139,94 @@ inline std::vector<Program> programs() {
             }
             close(p);
         }
+    // Both orders of refusal and registration. In the mixed group the elder opts in; the younger
+    // ordinary waiter must not displace it. Try both API modes again on the chosen frame before release.
+    for (bool mixed : {false, true})
+        for (Op op : {Stream, Record}) {
+            Program p(std::string(mixed ? "mixed park " : "two parked ") + name(op));
+            p.textures = true;
+            const int a = p.add(op, 0, 1, 0, true);
+            const int b = p.add(op, 1, 1, 0, !mixed);
+            p.add(Register, 0, a, bit(a));
+            p.add(Register, 1, b, bit(b));
+            const int victim = mixed ? 0 : 1;
+            p.then(Stream, victim, 1, true);
+            p.then(Record, victim, 1);
+            p.then(GrowBytes, victim, 1);
+            p.then(Release, victim);
+            p.then(Register, victim, victim ? b : a);
+            p.then(Release, 1 - victim);
+            out.push_back(p);
+        }
+    {
+        Program p("park with growth");
+        p.then(GrowBytes, 1, 1);
+        p.then(Stream, 1, 1, true);
+        p.then(Register, 1, 1);
+        p.then(Stream, 0, 1, true);
+        p.then(Register, 0, 3);
+        p.then(Stream, 1, 1);
+        p.then(Release, 1);
+        p.then(Release, 0);
+        out.push_back(p);
+    }
+    {
+        // C waits behind A, but owns no byte under the closed child. Telling C would leave the
+        // original stall intact: the next pass tells B too, before either frame releases anything.
+        Program p("inherited obstacle");
+        p.unit = 8192;
+        p.initial[2] = 4, p.rootOnly = 2;
+        p.then(GrowBytes, 0, 1);
+        p.then(Stream, 2, 1, true);
+        p.then(Register, 2, 1);
+        p.then(Stream, 1, 1, true);
+        p.then(Register, 1, 3);
+        p.then(Stream, 1, 1);
+        p.then(Release, 1);
+        p.then(Release, 2);
+        p.then(Release, 0);
+        out.push_back(p);
+    }
+    {
+        // A growth circle with a parked non-holder as its only placement. C may be called for room
+        // (leaving growth order moves the root's marks), but is not told to end.
+        Program p("inherited circle");
+        p.unit = 8192;
+        p.initial[2] = 4, p.rootOnly = 2;
+        p.then(GrowBytes, 0, 1);
+        p.then(Stream, 2, 1, true);
+        p.then(Register, 2, 1);
+        p.then(GrowBytes, 1, 1);
+        p.then(Stream, 2, 1, true);  // C was woken for room, not told EndThisFrame
+        p.then(Release, 1);
+        p.then(Release, 2);
+        p.then(Release, 0);
+        out.push_back(p);
+    }
+    for (bool stale : {false, true}) {
+        Program p(stale ? "stale park" : "unparked holder");
+        p.then(Stream, 0, 1, stale);
+        p.then(Stream, 0, 1, true);  // the new call makes the preceding ticket stale
+        if (stale) p.then(Register, 0, 0);
+        p.then(Stream, 1, 1);
+        p.then(Register, 1, int(p.steps.size()) - 1);
+        p.then(Release, 0);
+        p.then(Release, 1);
+        out.push_back(p);
+    }
+    {
+        Program p("lone impossible pass");
+        p.initial[1] = 0;
+        p.then(Release, 1);
+        p.then(Pass, 0, 4, true);  // refused at open, no other memory can return
+        p.then(GrowBytes, 0, 4);
+        p.then(Hold, 0, 4);  // keep the original arena full
+        p.then(Pass, 0, 4, true);  // the same graph, served a fresh chunk before the refusal
+        p.then(Pass, 0, 4, true);  // the same graph, no fresh chunk
+        p.then(Drop, 0);
+        p.then(Release, 0);
+        out.push_back(p);
+    }
     return out;
 }
 
@@ -152,16 +243,23 @@ struct Ticket {
 };
 struct Holder {
     int credit = -1, growth = -1, refusal = -1;
-    bool told = false;
+    bool told = false, dormant = false, parked = false, end = false;
 };
 struct State {
     std::array<Holder, kOwners> frames{};
     std::array<Ticket, kSteps> tickets{};
     int limit = 0, maker = -1;
+    // Mutants: 64 count a dormant Yield; 65 remove activation at registration; 66 choose among
+    // all waiters; 67 leave the victim's growth registered; 68 lose the sticky answer; 69 activate
+    // a stale registration; 70 retain a pass lineage through a served fresh make; 71 count an
+    // inheriting non-holder as eligible; 72 require an ordinary holder for the parked-holder rule;
+    // 75 exclude the non-holder as a recipient but still count it against a growth circle.
+    int mutation = 0, rootOnly = -1;
+    bool occupied = false, fresh = false, lineage = false;
     Observation answer;
     std::string failure;
 
-    explicit State(const Program& p) : limit(p.limit) {
+    explicit State(const Program& p, int mut) : limit(p.limit), mutation(mut), rootOnly(p.rootOnly) {
         for (int i = 0; i < kOwners; ++i) frames[i].credit = p.initial[i];
     }
     int used() const {
@@ -169,6 +267,9 @@ struct State {
         for (const auto& f : frames)
             if (f.credit > 0) n += f.credit;
         return n;
+    }
+    int charged() const {
+        return used() - (rootOnly >= 0 && frames[rootOnly].credit > 0 ? frames[rootOnly].credit : 0);
     }
     bool growing() const {
         for (const auto& f : frames)
@@ -199,35 +300,66 @@ struct State {
             callback(t.subscription, Called);
             t.subscription = -1;
             Holder& f = frames[p.steps[j].owner];
-            if (f.refusal == j && !f.told) f.refusal = -1;
+            if (f.refusal == j && !f.told) f.refusal = -1, f.parked = f.dormant = false;
         }
     }
-    // One node: at its full limit every positive need is an obstacle. A growth has precedence over a placement
+    // At a full node every positive need is an obstacle. A growth has precedence over a placement
     // for the stall judgement, but serving the growth does not clear a told refusal beside it.
     bool stalled() const {
-        if (maker >= 0 || used() < limit) return false;
+        if (maker >= 0 || charged() < limit) return false;
         int holders = 0;
-        for (const Holder& f : frames) {
-            if (f.credit <= 0) continue;
+        for (int i = 0; i < kOwners; ++i) {
+            const Holder& f = frames[i];
+            if (i == rootOnly || f.credit <= 0) continue;
             ++holders;
-            if (f.growth < 0 && !f.told && (f.refusal < 0 || tickets[f.refusal].ready)) return false;
+            if (f.growth < 0 && !f.told && (f.refusal < 0 || f.dormant || tickets[f.refusal].ready)) return false;
         }
         return holders >= 2;
     }
     bool circle() const {
-        for (const Holder& f : frames)
+        for (int i = 0; i < kOwners; ++i) {
+            const auto& f = frames[i];
+            if (i == rootOnly && f.parked && mutation != 75) continue;
             if (f.credit > 0 && f.growth < 0) return false;
+        }
         return true;
     }
-    void pass(const Program& p) {
-        for (int i = 0; i < kOwners; ++i) {
-            const int g = frames[i].growth;
-            if (g < 0) continue;
-            if (used() + p.steps[g].size > limit) break;
-            complete(p, i, true);
+    int youngestParked() const {
+        for (int i = kOwners; i-- > 0;)
+            if (frames[i].parked && (i != rootOnly || mutation == 71)) return i;
+        return -1;
+    }
+    void notify(const Program& p, int i) {
+        for (int j = 0; j < int(p.steps.size()); ++j) {
+            Ticket& t = tickets[j];
+            if (p.steps[j].owner == i && t.subscription >= 0) {
+                callback(t.subscription, Called);
+                t.subscription = -1;
+            }
         }
-        wake(p);
-        if (!stalled()) return;
+    }
+    // One report is a whole ordinary broadcast, one growth refusal, or the instruction to one
+    // eligible parked holder. Count actual outcomes, not branches taken. Never answers leave before
+    // the pass. There are no groups of unregistered deficits in the call programs.
+    void report(const Program& p) {
+        int victim = youngestParked();
+        if (mutation == 72) {
+            bool ordinary = false;
+            for (const Holder& f : frames) ordinary |= f.credit > 0 && !f.parked;
+            if (!ordinary) return;
+        }
+        if (victim >= 0) {
+            if (mutation == 66)
+                for (int i = victim + 1; i < kOwners; ++i)
+                    if (frames[i].credit > 0) victim = i;
+            Holder& f = frames[victim];
+            if (!f.parked) failure = "youngest overall displaced a parked yielding frame";
+            if (f.growth >= 0 && mutation != 67) complete(p, victim, false);
+            f.end = true, f.refusal = -1, f.parked = false;
+            notify(p, victim);
+            wake(p);
+            return;
+        }
         if (circle()) {
             for (int i = kOwners; i-- > 0;)
                 if (frames[i].growth >= 0) {
@@ -238,28 +370,65 @@ struct State {
         }
         for (int i = 0; i < kOwners; ++i) {
             Holder& f = frames[i];
-            if (f.credit <= 0 || f.growth >= 0) continue;
+            if (f.credit <= 0 || f.growth >= 0 || f.parked) continue;
             f.told = true;
-            for (int j = 0; j < int(p.steps.size()); ++j) {
-                Ticket& t = tickets[j];
-                if (p.steps[j].owner == i && t.subscription >= 0) {
-                    callback(t.subscription, Called);
-                    t.subscription = -1;
-                }
-            }
+            notify(p, i);
+        }
+    }
+    void pass(const Program& p) {
+        for (int i = 0; i < kOwners; ++i) {
+            const int g = frames[i].growth;
+            if (g < 0) continue;
+            if (charged() + p.steps[g].size > limit) break;
+            complete(p, i, true);
+        }
+        wake(p);
+        if (!stalled()) return;
+        for (const Holder& f : frames) {
+            if (f.end && f.credit > 0) failure = "second victim before the reported frame ended";
+            if (f.refusal >= 0 && p.steps[f.refusal].yield && !f.parked && f.growth < 0 && !f.dormant)
+                failure = "stall report counts an unparked yielding holder";
+        }
+        const auto previous = frames;
+        report(p);
+        int victims = 0, refused = 0;
+        bool broadcast = false;
+        for (int i = 0; i < kOwners; ++i) {
+            const Holder& f = frames[i];
+            if (f.credit <= 0) continue;
+            victims += f.end;
+            broadcast |= f.told;
+            const int g = previous[i].growth;
+            // A growth refused at EndThisFrame is part of the same report, not a second victim.
+            refused += !f.end && g >= 0 && answer.callbacks[g] == RefusedLater;
+        }
+        if (!failure.empty()) return;
+        if (victims + refused + int(broadcast) != 1) failure = "stalled group without exactly one report";
+        if (victims && stalled()) {
+            // The next judgement can run before anyone releases. A report must open the obstacle.
+            report(p);
+            int n = 0;
+            for (const Holder& f : frames) n += f.end;
+            failure = n > 1 ? "second victim before the reported frame ended" : "reported holder still stalls";
         }
     }
     Reply step(const Program& p, int id) {
-        const auto [op, i, n, after] = p.steps[id];
+        const auto [op, i, n, after, yield] = p.steps[id];
         Holder& f = frames[i];
         if (op == Register) {
             Ticket& t = tickets[n];
             if (t.kind == Ok) return NotRegistered;  // no ticket on an own event
+            if (p.steps[n].yield && f.credit < 0) return NotRegistered;
+            if (p.steps[n].yield && !t.ready && f.dormant && (f.refusal == n || mutation == 69) && mutation != 65) {
+                if (f.refusal != n) failure = "stale ticket parked a new refusal";
+                f.dormant = false;
+                f.parked = true;
+            }
             t.subscription = id;
             return Ok;
         }
         if (op == Admit) {
-            if (used() + n > limit) failure = "inadmissible successor";
+            if (charged() + n > limit) failure = "inadmissible successor";
             f.credit = n;
             return Ok;
         }
@@ -268,7 +437,23 @@ struct State {
             for (int j = 0; j < kOwners; ++j) mark(p, j, true);
             return Ok;
         }
-        f.refusal = -1, f.told = false;
+        if (f.end && op != Release && mutation != 68) return op == GrowBytes ? Refused : EndThisFrame;
+        f.refusal = -1, f.told = f.dormant = f.parked = false;
+        if (op == Hold || op == Drop) {
+            occupied = op == Hold;
+            return Ok;
+        }
+        if (op == Pass) {
+            if (occupied && !fresh) {
+                fresh = true;
+                if (mutation != 70) lineage = false;
+            }
+            if (lineage) return Never;
+            lineage = true;
+            tickets[id] = {WaitDevice};
+            f.refusal = id, f.dormant = yield;
+            return WaitDevice;
+        }
         if (op == Release) {
             if (f.growth >= 0) complete(p, i, false);
             mark(p, i, true);
@@ -291,7 +476,7 @@ struct State {
         }
         if (op == GrowBytes) {
             if (f.growth >= 0 || f.credit + n > limit) return Refused;
-            if (growing() || used() + n > limit) {
+            if (growing() || charged() + n > limit) {
                 f.growth = id;
                 return Waiting;
             }
@@ -305,13 +490,14 @@ struct State {
             return WaitFrame;
         }
         if (f.credit + n > limit) return Never;
-        if (used() + n <= limit && !growing()) {
+        if (charged() + n <= limit && !growing()) {
             f.credit += n;
             return Ok;
         }
         f.refusal = id;
         tickets[id] = {growing() ? WaitGrowth : WaitBudget};
-        if (stalled() && !circle()) {
+        f.dormant = yield && mutation != 64;
+        if (!yield && stalled() && !circle() && youngestParked() < 0) {
             f.told = true;
             tickets[id] = {};
             return HolderEnds;
@@ -329,7 +515,7 @@ struct Result {
     std::string failure;
 };
 template <class Visit>
-Result explore(const Program& p, Visit visit) {
+Result explore(const Program& p, Visit visit, int mutation = 0) {
     Result r;
     History h;
     if (p.steps.size() > kSteps) return {0, 0, 0, "too many steps"};
@@ -337,8 +523,14 @@ Result explore(const Program& p, Visit visit) {
         ++r.states;
         if (!s.failure.empty() && r.failure.empty()) r.failure = p.name + ": " + s.failure;
         if (done == p.all()) {
-            for (const Ticket& t : s.tickets)
+            for (int j = 0; j < int(p.steps.size()); ++j) {
+                const Ticket& t = s.tickets[j];
                 if (t.subscription >= 0) r.failure = p.name + ": registered ticket left asleep";
+                // Every path is finite. Even an unregistered ticket must have a possible wake
+                // or see its frame end on this path, not merely be overwritten by a later call.
+                if (t.kind != Ok && !t.ready && s.frames[p.steps[j].owner].credit >= 0)
+                    r.failure = p.name + ": issued ticket without a wake or an end";
+            }
             if (s.used() || s.growing() || s.maker >= 0) r.failure = p.name + ": incomplete end";
             visit(h, r.schedules++);
             return;
@@ -349,7 +541,24 @@ Result explore(const Program& p, Visit visit) {
             enabled = true;
             State next = s;
             next.answer.reply = next.step(p, j);
+            const Event& e = p.steps[j];
+            const Holder& old = s.frames[e.owner];
+            if (old.end && (e.op == Record || e.op == Stream) && next.answer.reply != EndThisFrame)
+                next.failure = "reported holder lost EndThisFrame";
+            if (e.op == Pass && next.answer.reply != (s.fresh ? Never : WaitDevice))
+                next.failure = "a served fresh make failed to clear the pass lineage";
             next.pass(p);
+            // The parked owners cannot execute another step until a ticket fires. Do not let a future
+            // scripted release serve as a witness to progress on a path blocked here.
+            int sleepers = 0;
+            for (int i = 0; i < kOwners; ++i) {
+                const auto& f = next.frames[i];
+                if (f.credit <= 0 || f.refusal < 0) continue;
+                const auto& t = next.tickets[f.refusal];
+                if (t.subscription >= 0 && !t.ready) ++sleepers;
+            }
+            if (next.failure.empty() && sleepers >= 2 && next.charged() == next.limit && next.maker < 0)
+                next.failure = "two registered holders asleep without a stall report";
             next.answer.used = next.used();
             ++r.transitions;
             h.order.push_back(j);
@@ -360,8 +569,11 @@ Result explore(const Program& p, Visit visit) {
         }
         if (!enabled) r.failure = p.name + ": no extension";
     };
-    walk(walk, 0, State(p));
+    walk(walk, 0, State(p, mutation));
     return r;
 }
 }  // namespace palladion::gpu::roomcalls
 // ---- call-model sources: end
+namespace palladion::gpu::roomcalls {
+void replay(const Program&, const History&);
+}  // namespace palladion::gpu::roomcalls

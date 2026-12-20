@@ -26,3 +26,9 @@ SecondRequest. [ PASSED ] 7 tests.
 Replay excludes two makers sharing a global stop, holds without a named stop (including callback detachment and
 backend free/ack batches), and abstract loans, aggregate readbacks, readmissions and creations whose size classes,
 packing or retirement would change the history. These are limits of replay, not exclusions from the byte model.
+
+## Plan — after form 2 lands and the Yield gate closes
+
+Have needplan::stallGroups return each group's holders under its closed obstacles. Production can then retire the
+Rules::adjust observer. The model must keep deriving eligibility independently from its own state, never from
+that output, so the differential can detect a wrong holder set.

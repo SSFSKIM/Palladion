@@ -25,12 +25,13 @@
 namespace palladion::gpu::roomcalls {
 namespace {
 using Park = detail::Core::ParkPoint;
-constexpr uint64_t unit = 256 * 1024;
+
 
 Reply placement(const Refusal& r) {
     if (!r) return Ok;
     if (r.never()) return Never;
     if (r.action() == Refusal::Action::AHolderEnds) return HolderEnds;
+    if (r.action() == Refusal::Action::EndThisFrame) return EndThisFrame;
     if (!r.waits() || !r.ticket()) return Invalid;
     switch (r.obstacle()) {
         case RoomObstacle::Budget: return WaitBudget;
@@ -74,6 +75,7 @@ struct Driver {
     Budget* budget;
     std::array<std::shared_ptr<Frame>, kOwners> frames;
     std::array<Refusal, kSteps> refusals;
+    std::shared_ptr<Recording> kept;
     std::thread maker;
     Park point = Park::Made;
     Reply finished = Invalid;
@@ -81,11 +83,11 @@ struct Driver {
 
     explicit Driver(const Program& program) : p(program) {
         DeviceOptions o;
-        o.budgets.frame = unit * (p.child ? 64 : p.limit);
+        o.budgets.frame = p.unit * (p.child ? 64 : p.limit);
         o.reclaimThread = false;
         trace = trace::TraceDevice::create(DeviceClass::VulkanCore, o);
         Budget& root = trace->device().frameBudget();
-        budget = p.child ? root.child("calls", unit * p.limit) : &root;
+        budget = p.child ? root.child("calls", p.unit * p.limit) : &root;
     }
     detail::Core& core() { return detail::coreOf(trace->device()); }
     void join() {
@@ -100,48 +102,65 @@ struct Driver {
     }
     bool admit(int i, int n) {
         Reservation r;
-        if (p.record || p.textures) r.textures = unit * n;
-        else r.scratch = unit * n;
-        auto a = trace->device().admit(*budget, r);
+        if (p.record || p.textures) r.textures = p.unit * n;
+        else r.scratch = p.unit * n;
+        auto a = trace->device().admit(i == p.rootOnly ? trace->device().frameBudget() : *budget, r);
         frames[i] = a.frame;
         return bool(a.frame);
     }
-    Reply place(int i, int n, bool record, Refusal& refusal) {
+    Reply place(int i, int n, bool record, Refusal& refusal, OnRefusal mode) {
         if (record) {
             testing::Builder b;
-            b.compute({{b.scratch(unit * n), testing::W, kStageCompute}});
-            auto r = trace->device().record(frames[i], b.build());
+            b.compute({{b.scratch(p.unit * n), testing::W, kStageCompute}});
+            auto r = trace->device().record(frames[i], b.build(), {}, {}, mode);
             if (!r) return Invalid;
             refusal = r->refused();
             if (bool(refusal) != (r->state() == RecordingState::Refused)) return Invalid;
         } else {
-            const auto s = frames[i]->stream(1, unit * n);
+            const auto s = frames[i]->stream(1, p.unit * n, mode);
             refusal = s.refused;
             if (bool(refusal) != s.bytes.empty()) return Invalid;
         }
         return placement(refusal);
     }
     Reply drive(int id) {
-        const auto [op, i, n, after] = p.steps[id];
+        const auto [op, i, n, after, yield] = p.steps[id];
+        const auto mode = yield ? OnRefusal::Yield : OnRefusal::Wait;
         auto& f = frames[i];
         switch (op) {
             case Admit: return admit(i, n) ? Ok : Invalid;
             case Release: f->release(); return Ok;
-            case Cut: budget->setLimit(unit * n); return Ok;
+            case Cut: budget->setLimit(p.unit * n); return Ok;
             case Register:
                 return budget->whenRoom(refusals[n].ticket(), [this, id] { callbacks[id] += Called; })
                            ? Ok : NotRegistered;
             case GrowBytes: {
-                const auto g = f->grow(kWholeFrame, unit * n, [this, id](bool granted, const std::string&) {
+                const auto g = f->grow(kWholeFrame, p.unit * n, [this, id](bool granted, const std::string&) {
                     callbacks[id] += granted ? GrantedLater : RefusedLater;
                 });
                 return g == Grow::Granted ? Granted : g == Grow::Waiting ? Waiting : Refused;
             }
-            case Stream: case Record: return place(i, n, op == Record, refusals[id]);
+            case Stream: case Record: return place(i, n, op == Record, refusals[id], mode);
+            case Drop: kept.reset(); return Ok;
+            case Hold: case Pass: {
+                testing::Builder b;
+                b.compute({{b.scratch(p.unit * n), testing::W, kStageCompute}});
+                auto r = trace->device().record(f, b.build(), {}, {}, mode);
+                if (!r || r->state() != RecordingState::Recording) return Invalid;
+                if (op == Hold) {
+                    kept = std::move(r);
+                    return Ok;
+                }
+                trace->refusePassOpensAfter(0);
+                if (r->list(0)->compute(0)) return Invalid;
+                trace->refusePassOpensAfter(~uint64_t(0));
+                refusals[id] = r->refused();
+                return placement(refusals[id]);
+            }
             case ParkMade: case ParkReserved:
                 point = op == ParkMade ? Park::Made : Park::Reserved;
                 core().armPark(point);
-                maker = std::thread([this, i, n] { finished = place(i, n, p.record, pending); });
+                maker = std::thread([this, i, n, mode] { finished = place(i, n, p.record, pending, mode); });
                 if (core().waitParked(point, 5000)) return Ok;
                 ADD_FAILURE() << "room differential: timeout at " << name(op) << " in " << p.name;
                 join();
@@ -154,6 +173,8 @@ struct Driver {
         return Invalid;
     }
 };
+
+}  // namespace
 
 void replay(const Program& p, const History& h) {
     std::string path = p.name + ":";
@@ -175,11 +196,12 @@ void replay(const Program& p, const History& h) {
             ASSERT_EQ(int(expected.callbacks[j]), d.callbacks[j].load())
                 << p.name << " step " << k << " callback for " << name(p.steps[j].op) << char('A' + p.steps[j].owner)
                 << ": expected " << int(expected.callbacks[j]) << ", got " << d.callbacks[j].load();
-        ASSERT_EQ(unit * expected.used, d.budget->used()) << p.name << " step " << k << " budget after "
+        ASSERT_EQ(p.unit * expected.used, d.trace->device().frameBudget().used()) << p.name << " step " << k << " budget after "
                                                         << name(p.steps[id].op);
     }
 }
 
+namespace {
 void sample(const std::string& prefix) {
     int coverage = 0;
     for (const Program& p : programs()) {
@@ -193,6 +215,14 @@ void sample(const std::string& prefix) {
     }
     ASSERT_GT(coverage, 0);
 }
+TEST(RoomDifferential, InheritedCircle) { sample("inherited circle"); }
+TEST(RoomDifferential, InheritedObstacle) { sample("inherited obstacle"); }
+TEST(RoomDifferential, TwoParkedYieldingHolders) { sample("two parked"); }
+TEST(RoomDifferential, YoungerWaitDoesNotDisplaceYield) { sample("mixed park"); }
+TEST(RoomDifferential, ReportRefusesGrowth) { sample("park with growth"); }
+TEST(RoomDifferential, StaleYieldTicket) { sample("stale park"); }
+TEST(RoomDifferential, UnparkedYield) { sample("unparked holder"); }
+TEST(RoomDifferential, YieldLoneImpossible) { sample("lone impossible"); }
 TEST(RoomDifferential, D14) { sample("D14"); }
 TEST(RoomDifferential, Read5A) { sample("read 5 A"); }
 TEST(RoomDifferential, Read5B) { sample("read 5 B"); }
