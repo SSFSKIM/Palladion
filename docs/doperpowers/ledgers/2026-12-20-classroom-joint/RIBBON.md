@@ -141,3 +141,37 @@ more expensive four-ray verification. Contiguous A+B+C paid 6,515,066
 boxes and 1,420,736 triangle tests for 10,164 opening queries. No hit
 bytes were resident. Separate contiguous query audit logs held
 131,120 / 65,584 / 16,432 B. Do not charge them to replay.
+
+### Compile candidates for a localized opening, not hits
+
+**Keep [openplan](openplan.h) for a small crop with few candidates.**
+Source `7545a66ca` combines `-DPQ_OPEN_PLAN` with `-DPQ_RUN_PROOF`.
+Read `bcf29f06d:glint.counts` from `openControls` to `PASS openplan`.
+Despite the file name, this block uses the original moving camera
+(zero metal), **not** the fixed chair camera used by the later lighting
+trials. The run-proof counts match `199d5fc2a` at each stage.
+
+| Same requested rays | A | B | C |
+|---|---:|---:|---:|
+| Ordinary BVH boxes | 4,583,340 | 1,537,098 | 394,628 |
+| Planned leaf entries tested | 141,195 | 45,003 | 12,093 |
+| Ordinary triangle tests | 993,953 | 343,441 | 83,342 |
+| Planned triangle tests | 103,721 | 36,015 | 9,260 |
+
+The control matches the prior refill bill on all 10,164 rays. Add a
+single build: 1,536 box tests over two ray hulls, 470 primitive setups,
+2,394 sign dots. Retaining 35 + 38 candidates costs 11,312 B and no
+hit storage. Replay scans 371,079 records in original traversal order
+and tests each surviving leaf against the incumbent once. Including
+build, box tests fell from 6,515,066 to **199,827**; point triangle
+tests from 1,420,736 to **148,996**. These are unlike work units, not
+timings. A wide hull with many surviving triangles could lose to the
+BVH because every query scans its entire list.
+
+All requested and all 32,400 crop lane-zero IDs and depth bits matched,
+including hidden sites in the separate audit. B/C matched fresh. Ties,
+signed zero, edge hits and sky have synthetic controls; actual queried
+rays had no ties, edge hits or sky. The separate chair centroid study
+**failed strict B support** on four primary and five raw steps despite
+`postAddCodeBound=0`. Its bounded-output pass is not a strict pass or
+an opening-plan result.
