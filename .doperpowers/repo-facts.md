@@ -164,8 +164,10 @@ requirements and never relaxes a plan.
     lanes' cold builds do not meet on one machine. A session assigned one sends its Linux hand
     builds and test runs there instead of to `palladion-cpu`; gate runs stay on `palladion-cpu`.
     `tools/on palladion-eng1 '<cmd>'` reaches one. A stopped one (Spot, powered off after 30 idle
-    minutes) starts on the first ssh in about two minutes, and a preemption ends a running build:
-    rerun it. Each one's `machine.env` sets ninja's load limit and pytest's workers, and
+    minutes) starts on the first ssh in about two minutes, and a preemption ends a running build.
+    The files it was writing can then hold only zeros at their full size, which ninja keeps as up to
+    date: remove that `build/<preset>` before you build again (a gate node does this itself, below).
+    Each one's `machine.env` sets ninja's load limit and pytest's workers, and
     `palladion-cpu`'s rules above hold there too: one build or test run per checkout at a time, and
     your own landed or dropped checkouts removed by name. The managing session named in `OWNERS`
     assigns the machines, makes room on them, and stops one whose idle power-off fails: ask it.
@@ -266,6 +268,11 @@ requirements and never relaxes a plan.
     keeps the pick unless that machine was lost.
   - A machine that can be down (paused, powered off, a pod) is brought up by the run's first
     contact, within its `wake_s`, before its first node.
+  - A node that builds into `build/<preset>` marks that tree with the machine's boot until its
+    build's files are flushed to disk. After a new boot (a preemption), the next node in that
+    checkout, of a fresh run or a resumed one, removes every tree a build was cut off in and says
+    so (`removed build/<preset>: ...`), so it is built from nothing (`BuildTrees` in
+    `tools/lib/gate.py`). Never on the hosted runner.
   - A remote node runs detached on its machine, and the run follows its output over ssh,
     taking up where a dropped session left off: a machine that answers again within 15 minutes of
     its last contact (`RECONNECT_BUDGET_S` in `tools/lib/gate.py`) loses nothing, and the node's
