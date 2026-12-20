@@ -39,13 +39,16 @@ struct View {
   // Alternative direct path. Offsets are one-based within this pose's
   // rebased edit stream. Zero inherits the opening, even for rank zero.
   std::span<const uint16_t> offsets{};
+  // Nonzero slot, from this view's offsets row. Views of this exposure
+  // sharing that row share slot numbers but not payload addresses.
+  const render::tier0::Paint& paint_by_slot(uint16_t slot) const {
+    const size_t i=slot-1;
+    return i<recycled.size() ? recycled[i] : spill[i-recycled.size()];
+  }
   const render::tier0::Paint& paint(uint32_t rank) const {
     if (!offsets.empty()) {
       const auto slot=offsets[rank];
-      if (slot) {
-        const size_t i=slot-1;
-        return i<recycled.size() ? recycled[i] : spill[i-recycled.size()];
-      }
+      if (slot) return paint_by_slot(slot);
     } else if (!blocks.empty()) {
       const auto [first,bits]=blocks[rank/32];
       const auto bit=1u<<(rank%32);
