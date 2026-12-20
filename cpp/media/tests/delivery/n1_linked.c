@@ -85,10 +85,11 @@ static Reader reader(const char *path) {
     AVStream *s=r.m->streams[0];
     AVCodecParameters *v=s->codecpar;
     printf("%s closed=%"PRId64" private=%d pri/trc/matrix/range/chroma=%d/%d/%d/%d/%d "
-           "field=%d sar=%d/%d "
+           "field=%d sar=%d/%d codec_sar=%d/%d "
            "tb=%d/%d avg=%d/%d end_us=%"PRId64"\n",path,avio_size(r.m->pb),v->extradata_size,
            v->color_primaries,v->color_trc,v->color_space,v->color_range,v->chroma_location,
            v->field_order,s->sample_aspect_ratio.num,s->sample_aspect_ratio.den,
+           v->sample_aspect_ratio.num,v->sample_aspect_ratio.den,
            s->time_base.num,s->time_base.den,s->avg_frame_rate.num,s->avg_frame_rate.den,r.m->duration);
     NEED(v->codec_type==AVMEDIA_TYPE_VIDEO && v->codec_id==AV_CODEC_ID_FFV1 && v->extradata_size>0);
     NEED(v->width==W && v->height==H);
@@ -110,7 +111,7 @@ static void next(Reader *r, int i) {
     OK(avcodec_send_packet(r->d,p));
     OK(avcodec_receive_frame(r->d,r->f));
     NEED(r->f->format==AV_PIX_FMT_BGRA && r->f->width==W && r->f->height==H);
-    NEED(!r->f->decode_error_flags && !(r->f->flags&AV_FRAME_FLAG_CORRUPT));
+    NEED(!r->f->decode_error_flags && !(r->f->flags&(AV_FRAME_FLAG_CORRUPT|AV_FRAME_FLAG_INTERLACED)));
     NEED(r->f->pts==p->pts);
 }
 
@@ -139,10 +140,18 @@ static void compare(const char *cli, const char *linked, const char *fresh) {
              x->color_trc==AVCOL_TRC_IEC61966_2_1 && y->color_trc==AVCOL_TRC_IEC61966_2_1 &&
              x->color_range==y->color_range && x->color_space==y->color_space &&
              x->chroma_location==y->chroma_location;
+    // CLI 7c072353f declares progressive and leaves stream SAR unspecified.
+    // Identical FFV1 packets alone missed the unknown field order at 7bb837066.
+    int progressive=x->field_order==AV_FIELD_PROGRESSIVE && y->field_order==AV_FIELD_PROGRESSIVE;
+    int sar=sa->sample_aspect_ratio.num==0 && sa->sample_aspect_ratio.den==1 &&
+            sb->sample_aspect_ratio.num==0 && sb->sample_aspect_ratio.den==1 &&
+            x->sample_aspect_ratio.num==y->sample_aspect_ratio.num &&
+            x->sample_aspect_ratio.den==y->sample_aspect_ratio.den;
     int clock=!av_cmp_q(sa->time_base,ms) && !av_cmp_q(sb->time_base,ms) &&
               !av_cmp_q(sa->avg_frame_rate,hz) && !av_cmp_q(sb->avg_frame_rate,hz) &&
               a.m->duration==250000 && b.m->duration==250000;
-    printf("equal CodecPrivate=%d tags=%d clock_header=%d\n",config,tags,clock);
+    printf("equal CodecPrivate=%d tags=%d progressive=%d sar=%d clock_header=%d\n",
+           config,tags,progressive,sar,clock);
     FILE *raw=fopen(fresh,"rb");
     NEED(raw);
     unsigned payload_diff=0, flags_diff=0, clock_diff=0;
@@ -182,7 +191,7 @@ static void compare(const char *cli, const char *linked, const char *fresh) {
     finish(&b);
     printf("fresh=%d decoded=%d exact; diff_masks flags=%#x clock=%#x payload=%#x peak_all_KiB=%ld\n",
            N*Picture,2*N*Picture,flags_diff,clock_diff,payload_diff,peak_kib());
-    NEED(config && tags && clock && !flags_diff && !clock_diff && !payload_diff);
+    NEED(config && tags && progressive && sar && clock && !flags_diff && !clock_diff && !payload_diff);
 }
 
 typedef struct N1Writer N1Writer;
@@ -287,6 +296,8 @@ static N1Writer *begin(const char *tmp) {
     c->framerate=hz;
     c->thread_count=1;
     c->level=3;
+    c->field_order=AV_FIELD_PROGRESSIVE;
+    c->sample_aspect_ratio=f->sample_aspect_ratio=(AVRational){0,1};
     c->flags|=AV_CODEC_FLAG_GLOBAL_HEADER;
     c->color_primaries=f->color_primaries=AVCOL_PRI_BT709;
     c->color_trc=f->color_trc=AVCOL_TRC_IEC61966_2_1;
@@ -296,6 +307,8 @@ static N1Writer *begin(const char *tmp) {
     c->color_range=f->color_range=AVCOL_RANGE_JPEG;
     OK(avcodec_open2(c,codec,NULL)); // no GOP, slice, CRC or coder overrides
     OK(avcodec_parameters_from_context(s->codecpar,c));
+    NEED(s->codecpar->field_order==AV_FIELD_PROGRESSIVE);
+    s->sample_aspect_ratio=c->sample_aspect_ratio;
     s->time_base=tick;
     s->avg_frame_rate=hz;
     OK(avio_open(&m->pb,tmp,AVIO_FLAG_WRITE));

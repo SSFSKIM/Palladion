@@ -2,6 +2,13 @@
 // with -DN1_BORROW for this entry point (no main). Failures abort the job.
 // No new candidate file except the unchecked movie. With the normal build,
 // run n1_linked --check unchecked.mkv fresh.rgba cli.mkv in new scratch.
+//
+// p = locked FFmpeg prefix, not its bin directory. Compile beside this header:
+// cc -std=c11 -O2 -fPIC -DN1_BORROW -I"$p/include" -c n1_linked.c -o n1_borrow.o
+// Add n1_borrow.o to the C++ producer's final link, followed by
+// -L"$p/lib" -Wl,-rpath,"$p/lib" -lavformat -lavcodec -lavutil
+// Build the checker separately: same link flags after n1_linked.c,
+// without -DN1_BORROW or -c. Never compile this C source as C++.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
