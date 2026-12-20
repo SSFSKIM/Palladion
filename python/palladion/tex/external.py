@@ -2,8 +2,8 @@
 
 A concrete read only consults the lock. Compilation belongs to the build
 or an explicit materialize_tex, never a placement query. The page is read
-again at hand-over: an earlier measurement cannot silently become a
-different drawing, even when the author copied it between scenes.
+once per build and store: an earlier measurement cannot silently become
+a different drawing, even when the author copied it between scenes.
 """
 
 from __future__ import annotations
@@ -134,11 +134,25 @@ class Page:
         return path
 
 
+@dataclass(frozen=True)
+class _Measurement:
+    """What to check again when the equation itself was discarded in construct."""
+    request: dict
+    digest: bytes
+    tex_string: str
+    site: tuple[str, int]
+
+
 def _cold(eq, site, reason):
     return DiagnosticError("UNMATERIALIZED_EXTERNAL_TEX",
                            f'MathTex(engine="tex") {eq.tex_string!r}: {reason}. '
                            'Bind it with scene.materialize_tex(eq) before measuring, or use eq.live.get_width() '
                            'and build the project with latex and dvisvgm.', *site)
+
+
+def _changed(site):
+    return DiagnosticError("TYPESET_INVALID", "the locked external equation changed after measurement; "
+                           "rebuild the scene from its source", *site)
 
 
 def page(eq):
@@ -148,8 +162,17 @@ def page(eq):
         # The equation need never reach hand-over: its width alone may size a
         # different object. Check it in this build even if a copy brought ink.
         root = scope.blob_root or scope.scene.blob_store.root
-        if found is None or scope.tex_pages.get(eq.node) != root.absolute():
+        lock = scope.script.with_suffix(".lock") if scope.script is not None else Path(scope.scene.lock_dir).absolute()
+        checked = scope.tex_pages.get(eq.node)
+        if found is None or checked is None or checked[0] != (lock, root.absolute()):
             bind_scene(scope.scene, [eq], compile_missing=False, site=call_site())
+            checked = scope.tex_pages[eq.node]
+        if scope.constructing:
+            _, key, req = checked
+            measured = scope.scene._tex_measurements
+            if key not in measured:
+                measured[key] = _Measurement(req, hashlib.sha256(eq.node._tex_page.data).digest(),
+                                             eq.tex_string, call_site())
     elif found is None:
         script = invocation.scene_script()
         if script is None:
@@ -158,51 +181,77 @@ def page(eq):
     return eq.node._tex_page
 
 
-def bind(equations, script, store, *, compile_missing, site=None, scope=None):
-    if not equations:
+def bind(equations, script, store, *, compile_missing, site=None, scope=None, measurements=None):
+    if not equations and not measurements:
         return
-    eq = equations[0]
+    if measurements:
+        eq = next(iter(measurements.values()))
+        at = eq.site
+    else:
+        eq = equations[0]
+        at = site or eq.node.site
     lock_dir = Path(script).with_suffix(".lock")
+    binding = (lock_dir, store.root.absolute())
+    files = scope.tex_files.setdefault(binding, {}) if scope is not None else {}
+
+    def lookup(key, req, eq, at):
+        if key not in files:
+            data = tex_lock.lookup(lock_dir, store, req)
+            if data is None:
+                raise _cold(eq, at, "the scene lock has no such equation")
+            files[key] = data
+        return files[key]
+
     try:
         project = find_project(script)
-        records = [(e, *request(e)) for e in equations]
+        # A build may create new drawings, never silently regenerate the
+        # evidence for a literal that construct will not compute again.
+        if measurements:
+            for key, eq in measurements.items():
+                at = eq.site
+                data = lookup(key, eq.request, eq, at)
+                if hashlib.sha256(data).digest() != eq.digest:
+                    raise _changed(at)
+            if not equations:
+                return
+
+        records = []
+        for eq in equations:
+            at = site or eq.node.site
+            req, groups = request(eq)
+            records.append((eq, tex_key(req), req, tuple(groups.items())))
+
         # A single compiler request can serve different source ranges
         # (isolating the 2 in x^2 or x^{2}). Share ink, not provenance.
-        spans = {tex_key(req): tuple(groups.items()) for _, req, groups in records}
-
         @functools.cache
         def read(data, markers):
             return Page.read(data, dict(markers))
 
-        def validate(key, data):
-            return read(data, spans[key])
-
         if compile_missing:
-            files = tex_lock.materialize(lock_dir, store, project.id, Path(script).stem,
-                                         [req for _, req, _ in records], validate=validate)
-        else:
-            files = {tex_key(req): tex_lock.lookup(lock_dir, store, req) for _, req, _ in records}
-        for eq, req, groups in records:
-            key = tex_key(req)
-            data = files[key]
-            if data is None:
-                raise _cold(eq, site or eq.node.site, "the scene lock has no such equation")
+            needed = [req for _, key, req, _ in records if key not in files]
+            if needed:
+                spans = {key: markers for _, key, _, markers in records}
+                eq, at = equations[0], site or equations[0].node.site
+                files.update(tex_lock.materialize(lock_dir, store, project.id, Path(script).stem,
+                                                  needed, validate=lambda key, data: read(data, spans[key])))
+        for eq, key, req, markers in records:
+            at = site or eq.node.site
+            data = lookup(key, req, eq, at)
             used = vars(eq.node).get("_tex_page")
             if used is not None and used.data != data:
-                raise DiagnosticError("TYPESET_INVALID", "the locked external equation changed after measurement; "
-                                      "rebuild the scene from its source", *eq.node.site)
-            eq.node._tex_page = read(data, tuple(groups.items()))
+                raise _changed(at)
+            eq.node._tex_page = read(data, markers)
             if scope is not None:
-                scope.tex_pages[eq.node] = store.root.absolute()
+                scope.tex_pages[eq.node] = (binding, key, req)
             eq._finish_external()
     except MaterializerError as error:
         if error.code == PROJECT_NOT_FOUND:
-            raise _cold(eq, site or eq.node.site, str(error)) from error
-        raise DiagnosticError(error.code, str(error), *(site or eq.node.site)) from error
+            raise _cold(eq, at, str(error)) from error
+        raise DiagnosticError(error.code, str(error), *at) from error
     except tex_lock.TexUnavailable as error:
-        raise _cold(eq, site or eq.node.site, str(error)) from error
+        raise _cold(eq, at, str(error)) from error
     except (tex_lock.TexFailure, ValueError) as error:
-        raise DiagnosticError("TYPESET_INVALID", f"external TeX: {error}", *(site or eq.node.site)) from error
+        raise DiagnosticError("TYPESET_INVALID", f"external TeX: {error}", *at) from error
 
 
 def prepare(scene, handles, *, for_build):
@@ -229,21 +278,23 @@ def prepare(scene, handles, *, for_build):
             if vars(m).get("_lazy"):
                 continue
         stack.extend(m._placed_members()[::-1])
-    if equations:
-        bind_scene(scene, equations, compile_missing=for_build)
+    if equations or scene._tex_measurements:
+        bind_scene(scene, equations, compile_missing=for_build, measurements=scene._tex_measurements)
 
 
-def bind_scene(scene, equations, *, compile_missing, site=None):
-    scope = invocation.build_scope.get()
-    if scope is not None and scope.scene is not scene:
-        scope = None
-    lock, store = scene._lock_sources()
-    if scope is not None and scope.script is not None:
-        own = scope.script.with_suffix(".lock")
-        if (scene._explicit_lock or scene._lock_read) and own.resolve() != lock.resolve():
-            raise DiagnosticError("PROJECT_MISMATCH", f"scene.lock_dir is {lock}, not {own}", *call_site())
-        lock = own
-    if scope is not None and scope.blob_root is not None:
-        store = BlobStore(scope.blob_root)
-    bind(equations, lock.with_suffix(".py"), store, compile_missing=compile_missing, site=site, scope=scope)
-    scene._lock_sources_read(lock, store)
+def bind_scene(scene, equations, *, compile_missing, site=None, measurements=None):
+    # Binding can itself measure (e.g. initial height). Even an explicit
+    # materialization inside another scene's build needs this scene throughout.
+    with invocation.scene_scope(scene) as scope:
+        lock, store = scene._lock_sources()
+        if scope.script is not None:
+            own = scope.script.with_suffix(".lock")
+            if (scene._explicit_lock or scene._lock_read) and own.resolve() != lock.resolve():
+                raise DiagnosticError("PROJECT_MISMATCH", f"scene.lock_dir is {lock}, not {own}", *call_site())
+            lock = own
+        # --blob-root is the build's store, not the store against which
+        # narrations are declared. The runner checks that they agree.
+        effective = BlobStore(scope.blob_root) if scope.blob_root is not None else store
+        bind(equations, lock.with_suffix(".py"), effective, compile_missing=compile_missing,
+             site=site, scope=scope, measurements=measurements)
+        scene._lock_sources_read(lock, store)

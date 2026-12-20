@@ -1,5 +1,7 @@
 """A build must bind every external page it consumes, including measurements alone."""
 
+import gc
+import weakref
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from palladion.core.invocation import building
 from palladion.ir import container, schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex
+from palladion.runner.tests import test_speech as speech
 from palladion.tex import tex_lock
 from palladion.tex.tests.test_external import equation, lock_sample, project  # noqa: F401
 from palladion_materializer.blobstore import BlobStore
@@ -109,7 +112,9 @@ def test_write_wire_publishes_cold_ink_but_inspection_does_not(project, recorded
     assert path.read_bytes() == scene.to_wire()
 
 
-def test_direct_build_construct_uses_its_own_lock_even_for_a_measurement_alone(project):
+@pytest.mark.parametrize("start", [lambda s: s.to_wire(for_build=True), lambda s: s.to_wire(), lambda s: s.construct()],
+                         ids=["build", "inspect", "manual"])
+def test_construct_uses_its_own_lock_even_for_a_measurement_alone(project, start, monkeypatch):
     script, store = project
     lock_sample(project)
     eq = equation()
@@ -121,8 +126,129 @@ def test_direct_build_construct_uses_its_own_lock_even_for_a_measurement_alone(p
             self.add(P.Square(side_length=float(eq.width)))
             self.wait(.2)
 
+    monkeypatch.setattr(tex_lock, "find_tools", lambda *a: pytest.fail("compiled on a read"))
     with pytest.raises(DiagnosticError, match="UNMATERIALIZED_EXTERNAL_TEX"):
-        Example(fps=30).to_wire(for_build=True)
+        start(Example(fps=30))
+
+
+@pytest.mark.parametrize("first_build", [False, True], ids=["inspect", "build"])
+@pytest.mark.parametrize("problem,code", [
+    ("missing", "UNMATERIALIZED_EXTERNAL_TEX"),
+    ("changed", "TYPESET_INVALID"),
+    ("other-store", "LOCK_BLOB_MISSING"),
+])
+def test_next_build_checks_construct_measurements_without_keeping_the_equations(
+        project, first_build, problem, code, monkeypatch):
+    script, store = project
+    entry = lock_sample(project)
+    used = []
+
+    class Example(P.Scene):
+        def construct(self):
+            eq = equation()
+            used.append(weakref.ref(eq))
+            self.add(P.Square(side_length=float(eq.width)))
+            self.wait(.2)
+
+    scene = Example(fps=30)
+    scene.lock_dir = script.with_suffix(".lock")
+    scene.to_wire(for_build=first_build)
+    gc.collect()
+    assert len(used) == 1 and used[0]() is None
+
+    if problem == "missing":
+        next((scene.lock_dir / "tex").glob("*.json")).unlink()
+    elif problem == "changed":
+        changed = store.get(entry["blob"]).read_bytes() + b"\n"
+        write_tex(scene.lock_dir, "test", script.stem, entry["request"], store.put_bytes(changed),
+                  len(changed), {"latex": "test"}, "test", replace=True)
+    else:
+        scene.blob_store = BlobStore(script.parent / "other")
+    monkeypatch.setattr(tex_lock, "find_tools", lambda *a: pytest.fail("recompiled a measurement"))
+    with pytest.raises(DiagnosticError, match=code):
+        scene.to_wire(for_build=True)
+    assert len(used) == 1
+
+
+def test_failed_measurement_cannot_seed_a_different_lock_in_the_same_construct(project):
+    script, store = project
+    entry = lock_sample(project)
+    eq = equation()
+    expected = float(eq.width)
+    changed = store.get(entry["blob"]).read_bytes() + b"\n"
+    other = script.with_name("other.lock")
+    write_tex(other, "test", "other", entry["request"], store.put_bytes(changed),
+              len(changed), {"latex": "test"}, "test")
+
+    class Example(P.Scene):
+        def construct(self):
+            self.lock_dir = other
+            with pytest.raises(DiagnosticError, match="TYPESET_INVALID"):
+                float(eq.width)
+            self.lock_dir = script.with_suffix(".lock")
+            assert float(eq.width) == expected
+            self.wait(.2)
+
+    Example(fps=30).to_wire()
+
+
+def test_measurement_and_emission_share_one_lookup_per_build(project, monkeypatch):
+    script, store = project
+    lock_sample(project)
+    reads = []
+    lookup = tex_lock.lookup
+
+    def counted(lock, blobs, req):
+        reads.append(blobs.root)
+        return lookup(lock, blobs, req)
+
+    monkeypatch.setattr(tex_lock, "lookup", counted)
+
+    class Example(P.Scene):
+        def construct(self):
+            eq = equation()
+            self.add(P.Square(side_length=float(eq.width)), eq.copy())
+            self.wait(.2)
+
+    scene = Example(fps=30)
+    scene.lock_dir = script.with_suffix(".lock")
+    scene.to_wire()
+    assert reads == [store.root]
+    scene.to_wire(for_build=True)
+    assert reads == [store.root, store.root]
+
+
+def test_tex_blob_override_cannot_change_which_narrations_are_bound(project, monkeypatch):
+    script, store = project
+    selected = BlobStore(script.parent / "other")
+    speech.lock(script, pid="test", entry=speech.standin(selected))
+    lock_sample((script, selected))
+
+    class Example(P.Scene):
+        def construct(self):
+            self.add(P.Square(side_length=float(equation().width)))
+            self.timeline = self.narrate("narr/seams", speech.TEXT, **speech.SPEC)
+
+    scene = Example(fps=30)
+    out = script.parent / "out"
+    monkeypatch.setattr(P.runner.Runner, "build", lambda *args: True)
+    status = P.runner.run(scene, ["--out", str(out), "--blob-root", str(selected.root)], script=script)
+    assert status == P.runner.EXIT_USAGE
+    assert speech.report(out)["blob_root_error"]["ids"] == ["narr/seams"]
+    assert not scene.narrations[0].bound and scene.blob_store.root == store.root
+
+
+def test_nested_materialization_settles_geometry_in_its_own_scene_then_restores_outer(project):
+    script, store = project
+    lock_sample(project)
+    inner = scene_for(project)
+    outer = P.Scene(fps=30)
+    eq = P.MathTex(r"\sqrt{x^2 + 1}", r" = \frac{a}{b}", arg_separator="", engine="tex", height=2)
+    with building(outer, script.with_name("outer.py"), store.root):
+        inner.materialize_tex(eq)
+        with pytest.raises(DiagnosticError, match="UNMATERIALIZED_EXTERNAL_TEX"):
+            float(eq.width)
+    assert eq.height == pytest.approx(2)
 
 
 @pytest.mark.parametrize("traced", [True, False], ids=["trace", "bake"])

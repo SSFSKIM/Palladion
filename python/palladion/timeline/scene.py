@@ -29,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import build_scope, building, scene_script
+from palladion.core.invocation import scene_scope, scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
@@ -143,6 +143,7 @@ class Scene:
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+        self._tex_measurements: dict = {}  # construct runs once; its measured literals survive every hand-over
         _made.append(weakref.ref(self, _made.remove))
 
     @property
@@ -767,11 +768,8 @@ class Scene:
         Only the build materializes missing external TeX at hand-over.
         This ends the active play script. Serializing again is fine; append
         all plays and waits before the first hand-over."""
-        if for_build and ((scope := build_scope.get()) is None or scope.scene is not self):
-            # A direct wire build has no runner to select the scene during construct.
-            with building(self):
-                return self._to_wire(for_build=True)
-        return self._to_wire(for_build=for_build)
+        with scene_scope(self):
+            return self._to_wire(for_build=for_build)
 
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
@@ -838,7 +836,8 @@ class Scene:
             def construct(self, *args, **kw):
                 self.__dict__["_constructed"] = True  # first: a body that raises has still run
                 try:
-                    return fn(self, *args, **kw)
+                    with scene_scope(self, constructing=True):  # also covers a manual construct()
+                        return fn(self, *args, **kw)
                 except BaseException as e:
                     self._construct_failed(e)
                     raise
@@ -866,15 +865,16 @@ class Scene:
                 "it has not run, and beside a timeline it would play into it. Write the scene in one form: put "
                 "its plays in construct and set no timeline, or build the timeline and rename construct",
                 file, line)
-        for name in ("setup", "construct", "tear_down"):
-            hook = getattr(cls, name, None)
-            if name == "construct" or callable(hook) and name in _defined_below(cls, name):
-                try:
-                    getattr(self, name)()
-                except BaseException as e:
-                    self.__dict__["_constructed"] = True  # a setup that raises has run its part too
-                    self._construct_failed(e, name)
-                    raise
+        with scene_scope(self, constructing=True):
+            for name in ("setup", "construct", "tear_down"):
+                hook = getattr(cls, name, None)
+                if name == "construct" or callable(hook) and name in _defined_below(cls, name):
+                    try:
+                        getattr(self, name)()
+                    except BaseException as e:
+                        self.__dict__["_constructed"] = True  # a setup that raises has run its part too
+                        self._construct_failed(e, name)
+                        raise
 
     def _construct_failed(self, e: BaseException, name: str = "construct") -> None:
         """A body (or its setup or tear_down) that raised: the scene holds only what it did
