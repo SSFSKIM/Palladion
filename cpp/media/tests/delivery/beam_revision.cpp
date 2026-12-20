@@ -1,0 +1,480 @@
+// First revision of a moving Screen over independent moving 3D. The
+// geometry_rows.cpp ordinal witness is widened for the finite T sampler.
+// Private driver. No original package or 3D data needed by PATCH.
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <sys/resource.h>
+#include <type_traits>
+#include <vector>
+#include <zstd.h>
+
+#include "palladion/eval/scene.h"
+#include "palladion/ir/keys.h"
+#include "palladion/ir/snapshot.h"
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/render/tier0/resolve.h"
+#include "geometry_local.h"
+#include "perf/pq_shot/beam_history.h"
+#include "perf/c11/pq_incremental/n1/beam_patch.h"
+#include "perf/pq_shot/beam_history_test.h"
+
+namespace {
+using namespace palladion;
+namespace t = render::tier0;
+namespace l = t::lift;
+using U = uint32_t;
+using Pixels = std::vector<U>;
+constexpr U W=1920,H=1080,A=200,N=2,S=8;
+static_assert(std::is_same_v<U,unsigned> && std::endian::native==std::endian::little);
+void need(bool ok, const char* why) { if (!ok) throw std::runtime_error(why); }
+size_t z(size_t n) { need(!ZSTD_isError(n), ZSTD_getErrorName(n)); return n; }
+
+template<class V> size_t capacity(const V& v) { return v.capacity()*sizeof(v.front()); }
+
+size_t strip_capacity(const t::StripBuffer& s) {
+  return capacity(s.tiles)+capacity(s.commands)+capacity(s.data)+capacity(s.simple)+
+         capacity(s.complex)+capacity(s.paints)+capacity(s.positions);
+}
+
+
+constexpr U nx=W/64, ny=H/4, area=64*4;
+constexpr l::Box screen{0,0,int(nx),int(ny)};
+using Bands=std::array<U,ny>;
+
+struct Slot { ir::Hash hash; std::array<U,S> box; };
+struct Header { U pos, count; ir::Hash key, view, tier1; };
+struct Extent { U size; ir::Hash digest; };
+static_assert(sizeof(Slot)==64 && sizeof(Header)==104 && sizeof(Extent)==36);
+static_assert(std::is_trivially_copyable_v<Slot> && std::is_trivially_copyable_v<Header>
+              && std::is_trivially_copyable_v<Extent>);
+
+struct Bill {
+  size_t snapshots=0, hashes=0, hash_inputs=0, support_hash=0, box_reads=0, points=0, probes=0;
+  size_t changed=0, moved=0, overlaps=0, fetch=0, gathered=0, draws=0, strokes=0, expanded=0;
+  size_t prior=0, current=0, departure=0, arrival=0, tiles=0, rows=0, swept=0;
+  size_t segments=0, headers=0, clears=0, bucketed=0, visits=0, emitted=0, emitted_B=0;
+  size_t commands=0, strips=0, sites=0, transfers=0, sites_sent=0, merge=0;
+  size_t workspace=0, patch_peak=0, resolve_peak=0, proof_peak=0, scratch_peak=0;
+};
+
+// One sequential, independently compressed record per exposure. The
+// Python runner seals this private file and the matching COLD together.
+struct Witness {
+  std::fstream stream;
+  bool write;
+  explicit Witness(bool seed) : write(seed) {
+    if (write) need(!std::filesystem::exists("support.bin"),"existing support");
+    stream.open("support.bin",std::ios::binary | (write ? std::ios::out : std::ios::in));
+    need(bool(stream),"open support");
+  }
+  void transfer(Pixels& words,Bill& b) {
+    const size_t bytes=words.size()*4;
+    Extent extent{};
+    std::vector<uint8_t> buf;
+    auto hash=[&](){return ir::blake3({reinterpret_cast<const uint8_t*>(words.data()),bytes});};
+    if (write) {
+      buf.resize(ZSTD_compressBound(bytes));
+      extent.size=U(z(ZSTD_compress(buf.data(),buf.size(),words.data(),bytes,1)));
+      extent.digest=hash();
+      stream.write(reinterpret_cast<const char*>(&extent),sizeof(extent));
+      stream.write(reinterpret_cast<const char*>(buf.data()),extent.size);
+    } else {
+      stream.read(reinterpret_cast<char*>(&extent),sizeof(extent));
+      need(stream && extent.size && extent.size<=ZSTD_compressBound(bytes),"proof size");
+      buf.resize(extent.size);
+      stream.read(reinterpret_cast<char*>(buf.data()),buf.size());
+      need(stream && z(ZSTD_decompress(words.data(),bytes,buf.data(),buf.size()))==bytes &&
+           hash()==extent.digest,"proof checksum or draw count");
+    }
+    need(bool(stream),"support transfer");
+    b.scratch_peak=std::max(b.scratch_peak,capacity(buf));
+    b.support_hash+=bytes;
+    b.transfers+=sizeof(extent)+extent.size;
+  }
+  void close(const Bill& b) {
+    if (!write) need(stream.peek()==EOF && !stream.bad(),"support trailing data");
+    stream.clear();
+    stream.close();
+    need(bool(stream) && std::filesystem::file_size("support.bin")==b.transfers,"support length");
+  }
+};
+
+struct Input {
+  const schema::FrameSnapshot& snap;
+  Header header;
+  t::PathResource fetch;
+  Bill& b;
+
+  const schema::Draw2D& draw(U k,U i) const {
+    return *snap.overlay()->steps()->Get(k)->draws()->Get(i);
+  }
+  ir::Hash signature(U i) const {
+    std::array<uint8_t,36*S> buf;
+    for (U k=0;k<S;++k) {
+      const auto& d=draw(k,i);
+      const auto hash=ir::canonical_hash(d);
+      const U entity=d.entity();
+      std::memcpy(buf.data()+36*k,hash.bytes.data(),32);
+      std::memcpy(buf.data()+36*k+32,&entity,4);
+      ++b.hashes;
+    }
+    b.hash_inputs+=buf.size();
+    return ir::blake3(buf);
+  }
+  U bounds(const t::Draw& d) const {
+    b.points+=d.path->points().size();
+    // Stock y buckets stop at the control hull; T bins flattened
+    // segments. Rounding can cross an adjacent strip. Widen both axes
+    // by 1 pixel for this bounded 0.05px flatten, else use full screen.
+    if (!d.color[3] || d.path->empty()) return 0;
+    auto guarded=[&]() -> l::Box {
+      curve::Bounds c;
+      for (auto p:d.path->points()) {
+        auto v=d.transform.apply(p);
+        if (!(std::abs(v.x)<=16384 && std::abs(v.y)<=16384)) return screen;
+        c.add(v.x,v.y);
+      }
+      auto edge=[](float p,int stride,int end) {
+        return std::clamp(int(std::floor(p/stride)),0,end);
+      };
+      return {edge(c.x0-1,64,nx),edge(c.y0-1,4,ny),
+              edge(c.x1+1+64,64,nx),
+              edge(c.y1+1+4,4,ny)};
+    };
+    const auto q=guarded();
+    return U(q.l)|(U(q.r)<<6)|(U(q.t)<<12)|(U(q.b)<<22);
+  }
+  void charge(const t::OverlayLists& lists) const {
+    for (const auto& p:lists.paths)
+      b.expanded+=p.points().size()*sizeof(curve::Point)+p.verbs().size()*sizeof(curve::Verb);
+    for (const auto& step:lists.steps) {
+      b.draws+=step.draws.size();
+      b.expanded+=step.draws.size()*sizeof(t::Draw);
+    }
+  }
+  // Snapshot-native selection, following 49a29556d:.../support.h.
+  // Gather one pose under the unmodified view. The caller owns both
+  // expanded path deques until selected-list assembly completes.
+  void expand(U k,const Pixels& ids,t::OverlayLists& lists) const {
+    if (ids.empty()) return;
+    schema::FrameSnapshotT part;
+    part.view.reset(snap.view()->UnPack());
+    part.overlay=std::make_unique<schema::OverlaySectionT>();
+    auto& step=part.overlay->steps.emplace_back(std::make_unique<schema::OverlayStepT>());
+    for (U i:ids) {
+      const auto& d=draw(k,i);
+      b.strokes+=d.stroke()!=nullptr;
+      step->draws.emplace_back(d.UnPack());
+    }
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(schema::FrameSnapshot::Pack(fbb,&part));
+    b.gathered+=fbb.GetSize();
+    t::overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(fbb.GetBufferPointer()),
+                     W,H,fetch,t::kFlattenTolerance,lists);
+    need(lists.steps.size()==1 && lists.steps.front().draws.size()==ids.size(),"gather changed order");
+    charge(lists);
+  }
+};
+
+
+void resolve(const t::StripBuffer& s,t::ThreadPool& pool,t::Overlay& image,Bill& b) {
+  need(!s.stats.gap_violations && s.wide_w==64,"invalid stock strips");
+  b.segments+=s.stats.segments;
+  b.headers+=s.tiles.size()/4;
+  b.commands+=s.commands.size()/2;
+  b.strips+=4*(s.tiles.size()+s.commands.size()+s.data.size()+s.simple.size()+s.complex.size())+
+            s.paints.size()*sizeof(t::Paint);
+  b.patch_peak=std::max(b.patch_peak,strip_capacity(s));
+  t::resolve(s,pool,image);
+  b.sites+=image.entity.size();
+  b.resolve_peak=std::max(b.resolve_peak,capacity(image.rgba)+capacity(image.alpha_at)+capacity(image.entity));
+}
+
+void dense(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness* seed) {
+  t::OverlayLists lists;
+  t::overlay_lists(in.snap,W,H,in.fetch,t::kFlattenTolerance,lists);
+  need(lists.steps.size()==S,"dense poses");
+  in.charge(lists);
+  for (U k=0;k<S;++k)
+    for (U i=0;i<in.header.count;++i) in.b.strokes+=in.draw(k,i).stroke()!=nullptr;
+  if (seed) {
+    Pixels words((sizeof(Header)+in.header.count*sizeof(Slot))/4);
+    auto* dst=reinterpret_cast<uint8_t*>(words.data());
+    std::memcpy(dst,&in.header,sizeof(Header));
+    for (U i=0;i<in.header.count;++i) {
+      Slot slot{in.signature(i),{}};
+      for (U k=0;k<S;++k) slot.box[k]=in.bounds(lists.steps[k].draws.at(i));
+      std::memcpy(dst+sizeof(Header)+sizeof(slot)*i,&slot,sizeof(slot));
+    }
+    seed->transfer(words,in.b);
+    in.b.proof_peak=std::max(in.b.proof_peak,capacity(words));
+  }
+  t::StripBuilder builder(pool);
+  t::StripBuffer s;
+  t::Overlay image;
+  for (U k=0;k<S;++k) {
+    builder.build(lists.steps[k],{},s);
+    resolve(s,pool,image,in.b);
+    h.full(in.header.pos-A,k,lists.steps[k],image);
+  }
+}
+
+U mask(U packed) {
+  return (1u<<((packed>>6)&63))-(1u<<(packed&63));
+}
+void mark(Bands& rows,U packed,Bill& b) {
+  for (U y=(packed>>12)&1023;y<(packed>>22);++y) {
+    ++b.probes;
+    rows.at(y)|=mask(packed);
+  }
+}
+bool hits(const Bands& rows,U packed,Bill& b) {
+  const U columns=mask(packed);
+  for (U y=(packed>>12)&1023;y<(packed>>22);++y) {
+    ++b.probes;
+    if (rows.at(y)&columns) return true;
+  }
+  return false;
+}
+
+void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witness,
+           const char* expected,Bands& both) {
+  Bill& b=in.b;
+  Pixels proof((sizeof(Header)+in.header.count*sizeof(Slot))/4);
+  witness.transfer(proof,b);
+  const U f=in.header.pos-A;
+  Header before{};
+  std::memcpy(static_cast<void*>(&before),proof.data(),sizeof(before));
+  need(before.pos==in.header.pos && before.count==in.header.count && before.key.hex()==expected &&
+       before.key!=in.header.key && before.view==in.header.view && before.tier1==in.header.tier1,
+       "source, view or track shape mismatch");
+  const auto* bytes=reinterpret_cast<const uint8_t*>(proof.data())+sizeof(Header);
+  auto box=[&](U i,U k) {
+    U packed;
+    std::memcpy(&packed,bytes+i*sizeof(Slot)+offsetof(Slot,box)+4*k,4);
+    b.box_reads+=4;
+    return packed;
+  };
+  Pixels moved;
+  std::vector<uint8_t> changed(before.count);
+  for (U i=0;i<before.count;++i) {
+    const auto current=in.signature(i);
+    if (std::memcmp(current.bytes.data(),bytes+i*sizeof(Slot),32)) {
+      moved.push_back(i);
+      changed[i]=1;
+    }
+  }
+  need(moved.size()<before.count,"not a local revision");
+  b.changed+=moved.size();
+
+  // One common set of sites across the exposure, never a class or
+  // final-pixel decision. Include every old and new moving footprint.
+  std::array<t::OverlayLists,S> mobile;
+  Bands prior{},after{};
+  for (U k=0;k<S;++k) {
+    in.expand(k,moved,mobile[k]);
+    b.moved+=moved.size();
+    for (U v=0;v<moved.size();++v) {
+      mark(prior,box(moved[v],k),b);
+      mark(after,in.bounds(mobile[k].steps.front().draws.at(v)),b);
+    }
+  }
+  Pixels dirty;
+  U bands=0;
+  for (U y=0;y<ny;++y) {
+    both[y]=prior[y]|after[y];
+    b.prior+=std::popcount(prior[y]);
+    b.current+=std::popcount(after[y]);
+    b.departure+=std::popcount(prior[y]&~after[y]);
+    b.arrival+=std::popcount(after[y]&~prior[y]);
+    bands+=both[y]!=0;
+    for (U bits=both[y];bits;bits&=bits-1) {
+      const U x=std::countr_zero(bits);
+      dirty.push_back(y*nx+x);
+    }
+  }
+  if (dirty.empty()) { h.empty(f); return; }
+  need(bands<ny && dirty.size()<=nx*ny/2,"unbounded revision");
+  b.rows+=bands;
+  b.tiles+=dirty.size();
+  b.proof_peak=std::max(b.proof_peak,capacity(proof)+capacity(moved)+capacity(changed)+
+                        capacity(dirty)+2*sizeof(Bands));
+  std::cout<<"footprint position="<<before.pos<<" changed_ordinals="<<moved.size()
+           <<" union_rows="<<bands<<" union_tiles="<<dirty.size()<<'\n';
+
+
+  t::Overlay image;
+  l::LocalRows assembler(pool);
+  for (U k=0;k<S;++k) {
+    Pixels still;
+    for (U i=0;i<before.count;++i)
+      if (!changed[i] && hits(both,box(i,k),b)) still.push_back(i);
+    b.overlaps+=still.size();
+    t::OverlayLists stationary;
+    in.expand(k,still,stationary);
+    t::DisplayList selected;
+    selected.width=W; selected.height=H;
+    selected.draws.reserve(moved.size()+still.size());
+    size_t a=0,d=0;
+    while (a<moved.size() || d<still.size()) {
+      if (d==still.size() || (a<moved.size() && moved[a]<still[d]))
+        selected.draws.push_back(mobile[k].steps.front().draws.at(a++));
+      else selected.draws.push_back(stationary.steps.front().draws.at(d++));
+    }
+    l::Rows cost;
+    const auto patch=assembler.assemble(selected,dirty,cost);
+    need(cost.strips==bands && cost.grid==dirty.size(),"swept outside damage");
+    b.workspace=std::max(b.workspace,assembler.workspace()+cost.temp+
+                         capacity(selected.draws)+capacity(still));
+    b.swept+=cost.strips;
+    b.clears+=cost.clears;
+    b.bucketed+=cost.total_sweeps;
+    b.visits+=cost.sweeps;
+    b.emitted+=cost.emitted;
+    b.emitted_B+=cost.emitted_bytes;
+    b.merge+=selected.draws.size()*sizeof(t::Draw);
+    resolve(patch,pool,image,b);
+    need(image.width==64 && image.entity.size()==dirty.size()*area,"packed overlay");
+    // Synchronous borrow: both path owners and all original flattened
+    // segments are live. LocalRows may recycle these on its next call.
+    h.local(f,k,selected,dirty,image,assembler);
+  }
+}
+
+// Independent address check. Selection is fixed by the prior 1/128
+// stratification and the damage masks alone. No record predicates.
+void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows) {
+  U seed=15485863;
+  std::vector<std::pair<int,int>> keys;
+  for (U p=0;p<W*H;p+=128) {
+    seed=1664525u*seed+1013904223u;
+    const U q=p+(seed>>25),x=q%W,y=q/W;
+    if (!rows || ((*rows)[y/4]&(1u<<(x/64)))) keys.emplace_back(x,y);
+  }
+  std::sort(keys.begin(),keys.end());
+  need(keys.size()==sites.size(),"address count");
+  for (size_t i=0;i<sites.size();++i)
+    need(sites[i].x==keys[i].first && sites[i].y==keys[i].second,"address order");
+}
+
+void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
+  const bool cold=mode=="COLD",patch=mode=="PATCH";
+  need(cold || patch || mode=="FRESH","mode");
+  const auto* dir=std::getenv("PLD_CUT_EXPORT");
+  need(dir && *dir,"missing PLD_CUT_EXPORT");
+  const auto path=std::filesystem::path(dir)/mode;
+  need(!std::filesystem::exists(path),"output exists");
+  Bill b;
+  t::ThreadPool pool(1);
+  pqbeam::History h;
+  std::array<Bands,N> damage{};
+  std::unique_ptr<Witness> witness;
+  if (cold || patch) witness=std::make_unique<Witness>(cold);
+  for (U j=0;j<N;++j) {
+    const U pos=A+j;
+    ir::Diagnostics diag;
+    const auto bytes=eval.snapshot(pos,S,diag);
+    need(bytes && !diag.has_errors() && !ir::validate_snapshot(*bytes,S).has_errors(),"snapshot");
+    b.snapshots+=bytes->size();
+    const auto& snap=*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes->data());
+    const auto sections=ir::section_hashes(snap);
+    const auto key=ir::frame_key(sections);
+    need(key.hex()==keys[j],"SDK order/key");
+    auto any=[](const auto* v){return v && v->size();};
+    need(!any(snap.tier1()->draws()) && !any(snap.tier1()->cards()) &&
+         snap.overlay()->steps() && snap.overlay()->steps()->size()==S,"not eight overlay poses");
+    U n=0;
+    for (const auto* step:*snap.overlay()->steps()) {
+      need(step && any(step->draws()),"empty step");
+      if (!n) n=step->draws()->size();
+      need(n<=t::kMaxPaints && n==step->draws()->size(),"pose ordinal count");
+    }
+    Input in{snap,{pos,n,key,sections.view,sections.tier1},[&](const schema::Hash256& h) {
+      ir::Hash hash;
+      std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
+      auto data=eval.resource(hash).value();
+      b.fetch+=data.size();
+      return data;
+    },b};
+    std::cout<<"beamPosition="<<pos<<" mode="<<mode<<" key="<<key.hex()<<'\n';
+    if (patch) local(in,pool,h,*witness,keys[N+j],damage[j]);
+    else dense(in,pool,h,witness.get());
+  }
+  if (witness) witness->close(b);
+  if (patch) {
+    const auto& rows=h.sparse();
+    for (U j=0;j<N;++j) {
+      verify_sites(rows[j],&damage[j]);
+      b.sites_sent+=rows[j].size();
+      std::cout<<"beamPatch frame="<<A+j<<" candidates="<<rows[j].size()<<'\n';
+    }
+    need(b.headers==S*b.tiles && b.swept==S*b.rows && b.sites==S*b.tiles*area &&
+         b.changed && b.departure && b.arrival && b.sites_sent>0,"missing union repair");
+    pqbeam::patch(path.c_str(),rows);
+  } else {
+    const auto& all=h.complete();
+    verify_sites(all,nullptr);
+    b.sites_sent=N*all.size();
+    pqbeam::save(path.c_str(),A,all);
+  }
+  struct rusage ru{};
+  need(!getrusage(RUSAGE_SELF,&ru),"usage");
+  std::cout<<"beamDamage mode="<<mode<<" snapshot_B="<<b.snapshots<<" canonical_draw_hashes="<<b.hashes
+    <<" ordinal_hash_input_B="<<b.hash_inputs<<" support_hash_B="<<b.support_hash
+    <<" support_file_B="<<b.transfers<<" old_boxes_read_B="<<b.box_reads
+    <<" bound_input_points="<<b.points<<" row_probes="<<b.probes
+    <<" changed_ordinals="<<b.changed<<" moved_draws="<<b.moved<<" overlaps="<<b.overlaps
+    <<" resource_fetch_B="<<b.fetch<<" gathered_snapshot_B="<<b.gathered<<" merge_B="<<b.merge
+    <<" expanded_draws="<<b.draws<<" strokes="<<b.strokes<<" expanded_B="<<b.expanded
+    <<" old_tiles="<<b.prior<<" new_tiles="<<b.current<<" old_only="<<b.departure
+    <<" new_only="<<b.arrival<<" union_tiles="<<b.tiles<<" union_rows="<<b.rows
+    <<" processed_rows="<<(patch ? b.swept : N*S*ny)
+    <<" selected_bucketed_draw_rows="<<b.bucketed<<" selected_swept_draw_rows="<<b.visits
+    <<" emitted_commands="<<b.emitted<<" emitted_cmd_data_B="<<b.emitted_B
+    <<" segments="<<b.segments<<" output_headers="<<b.headers<<" empty_replacements="<<b.clears
+    <<" output_commands="<<b.commands<<" output_strip_B="<<b.strips<<" stock_pixel_poses="<<b.sites
+    <<" announced_site_poses="<<b.sites_sent*S<<" stream_B="<<std::filesystem::file_size(path)
+    <<" rows_workspace_B="<<b.workspace<<" strip_peak_B="<<b.patch_peak
+    <<" resolve_peak_B="<<b.resolve_peak<<" proof_peak_B="<<b.proof_peak
+    <<" support_scratch_peak_B="<<b.scratch_peak<<" process_peak_KiB="<<ru.ru_maxrss<<'\n';
+  std::cout<<"PASS "<<mode<<'\n';
+}
+} // namespace
+
+int main(int argc,char** argv) try {
+  if (argc==2 && std::string_view(argv[1])=="controls") {
+    pqbeam::historyControls();
+    std::cout<<"PASS historyControls\n";
+    return 0;
+  }
+  need(argc>1 && argc==int(4+N+(std::string_view(argv[1])=="PATCH" ? N : 0)),
+       "mode package hash keys [source keys]");
+  std::string error;
+  auto bytes=palladion::ir::read_file(argv[2],error);
+  if (!bytes) throw std::runtime_error(error);
+  palladion::ir::Diagnostics diag;
+  auto pkg=palladion::ir::parse_container(*bytes,palladion::ir::Verify::Full,diag);
+  need(pkg && pkg->built() && pkg->package_hash.hex()==argv[3],"wrong package");
+  auto eval=palladion::eval::SceneEvaluator::create(*pkg,diag);
+  need(eval && eval->duration()==360 && eval->grid().num()==60*eval->grid().den(),"wrong clock");
+  trial(argv[1],*eval,argv+4);
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr<<"beam_revision: "<<e.what()<<'\n';
+  return 1;
+}
