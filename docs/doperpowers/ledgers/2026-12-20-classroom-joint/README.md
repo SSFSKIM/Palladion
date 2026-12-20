@@ -1,4 +1,54 @@
-# Which pixels pay for a joint edge?
+# Mixed 2D and 3D: what to carry through the shutter
+
+**Start with the [full direct comparison](DIRECT.md#all-site-result-and-price).**
+The [same packed overlay can require different backdrop colour](../2026-12-20-screen-edge.md).
+Keep the ordered stock words and owner for colour, run boundaries
+and picking; transmit discontinuities of the fraction of light that
+survives the paint. The private CPU candidate uses that extra input
+to find the visible area and first moments of each surface, including
+sky. It finished both exposures before opening the reference.
+
+At `5ee3e016c`, all 518,400 sampled pose records agreed with the
+independent classification. Compared with the complete transmission
+reference, whole-face averaging without conditioning changed 43 of
+32,400 rounded picture transitions. Integrating the discontinuities
+changed none. This is one location per 128 pixels, two pairs with
+the same 3D camera path, flat materials, no shadows or textures.
+It does **not** establish native parity, speed, temporal convergence,
+or a reason to change the identity of existing renders.
+
+| Question | Evidence |
+|---|---|
+| How much can one geometric cut explain? | [Analytic crop](RESULT.md), [stock subset](STOCK.md), [where a single line loses](TRANSMISSION.md) |
+| Can it work without a full paint partition? | [Direct source](../../../../perf/pq_shot/source_edges.md), [actual packet bytes](../../../../perf/c11/pq_incremental/n1/beam_wire.md), [cold playback](direct.counts) |
+| Which work shrinks, and which grows? | [Rank versus bands](RANK.md), [deferred apertures](SELECT.md), [per-pose reuse costs](LIGHT-REUSE.md) |
+| What still fails at lower precision? | [Signed clipping](INTEGRAL.md), [collapsed masks and escalation](SECTOR.md) |
+| What changes when only the animation changes? | [Colour revisions](../2026-12-20-ink-regions.md), [trajectory repair](../2026-12-21-lift-rows.md) |
+
+## Why the first full run was rejected
+
+The [first comparison](direct-dispute.counts) had the right rounded
+pictures but the wrong surface partition at 174 poses. [Removing
+all overlay input](owners.cpp) reproduced 174 disagreements in 259,200
+site-poses. The [witness pairs](owner-dispute.counts) include different
+triangles at exactly the same Y, and opposite windings at the same X.
+A reciprocal-depth plane computed with an area factor or fitted through
+rounded projected depths could order them differently. The change at
+`d5e340825` uses the common axis coordinate when all three original
+vertices agree exactly. One solver uses a world-space reciprocal
+vector; the other evaluates the camera equation. Both retain separate
+apertures, source order on ties, and original face IDs. No epsilon
+merges nearby surfaces. The paint-free check then reported zero
+disagreements, including independent checks for reversed winding
+and for a displaced plane staying distinct. The [fresh direct
+run](direct.counts) compared all 390,715 visible steps. This is not
+a general coplanarity test for oblique polygons.
+
+## Original crop discriminator
+
+The rest of this page describes the precursor test at `6065653b8`,
+not the later layout-independent solver or the full direct runner.
+Use the respective source pin when reproducing historical counts.
 
 Private CPU study. Keep the [frozen classroom shot, moving Screen
 edge, Mid8 poses and colour transfer](../2026-12-20-classroom-ink/README.md).
