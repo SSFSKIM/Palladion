@@ -579,27 +579,39 @@ TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
   EXPECT_EQ(submitted(1)->segments.size(), 2u);
 }
 
-TEST_P(Trace, PreflightProbeReportsUnreadStampsAndStillRunsBothArms) {
+// A device that completes every submission cleanly but answers no timestamp: the preflight probe's first sample has a
+// hand-over bracket the shared validator refuses (take.h), so the probe fails once, by that name; no sample line holds
+// an "na" standing for it, nothing is fitted, and no submission pair runs to report an unanswered sum.
+TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
   if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
   CalibrateFilterConfig cfg;
   cfg.preflight_only = true;
   cfg.growing = {{64, 2}};
   cfg.growing_k = {1};
   cfg.split.clear();
-  // All submissions complete cleanly. Only the timestamps are unavailable.
   td_->timestampChecks(false, true);
-  ::testing::internal::CaptureStdout();
-  const auto r = calibrate_filter_arm(ex_, cfg);
-  const std::string log = ::testing::internal::GetCapturedStdout();
+  ::testing::TestPartResultArray failures;
+  std::string log;
+  const CalibrateFilterResult r = [&] {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    ::testing::internal::CaptureStdout();
+    CalibrateFilterResult out = calibrate_filter_arm(ex_, cfg);
+    log = ::testing::internal::GetCapturedStdout();
+    return out;
+  }();
+  td_->timestampChecks(false, false);
+  ASSERT_EQ(failures.size(), 1) << log;
+  const std::string failure = failures.GetTestPartResult(0).message();
+  EXPECT_NE(failure.find("preflight: calibrate-filter.preflight: the bracket of passes 0 to 1 (the hand-over): a "
+                         "timestamp was not answered"),
+            std::string::npos)
+      << failure;
   EXPECT_TRUE(r.points.empty());
   EXPECT_TRUE(r.fits.empty());
   EXPECT_NE(log.find("preflight verdict=sample-count"), std::string::npos);
-  EXPECT_NE(log.find("preflight sample=49 "), std::string::npos);
-  EXPECT_NE(log.find("submission-pair segments=2 submissions=2"), std::string::npos);
-  EXPECT_NE(log.find("submission-pair segments=2 submissions=1"), std::string::npos);
-  const auto serials = td_->submitted();
-  ASSERT_FALSE(serials.empty());
-  EXPECT_EQ(td_->submission(serials.back())->segments.size(), 2u);
+  EXPECT_EQ(log.find("preflight sample=0 "), std::string::npos) << "a sample line from an invalid bracket";
+  EXPECT_EQ(log.find("submission-pair segments=2"), std::string::npos) << "a submission pair ran after the failure";
 }
 
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
