@@ -207,7 +207,7 @@ def test_two_builds(tmp_path, runtime):  # noqa: F811
 def two_narrations(script: Path, store: BlobStore, *, extra: bool = True, cue_always: bool = False, tex: bool = False):
     """`narrating`'s scene, with a second speech request (never materialized) when `extra`, the
     square cued on the narration whatever its binding when `cue_always`, and an external-TeX
-    equation (refused at the hand-over) when `tex`."""
+    equation with a malformed preamble (refused at the hand-over) when `tex`."""
     from palladion.tex import MathTex
 
     s = Scene(fps=30)
@@ -220,7 +220,7 @@ def two_narrations(script: Path, store: BlobStore, *, extra: bool = True, cue_al
     if n.bound or cue_always:
         items.append(FadeIn(sq).at(n.cue("signature")))
     if tex:
-        s.add(MathTex("x", engine="tex", key="eq"))
+        s.add(MathTex("x", engine="tex", tex_template=r"\begin{document}", key="eq"))
     s.timeline = Parallel(*items)
     return s, n
 

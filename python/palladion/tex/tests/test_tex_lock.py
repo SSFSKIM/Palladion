@@ -28,7 +28,7 @@ TEMPLATE = "\\begin{align*}\n%s\n\\end{align*}"
 SVG = b"<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0h1'/></svg>\n"
 
 
-def accept(svg: bytes) -> None:
+def accept(key, svg: bytes) -> None:
     ET.fromstring(svg)
 
 
@@ -262,7 +262,7 @@ def test_fake_more_than_one_page_is_refused(lock_dir, store, fake_tools):
 
 
 def test_fake_validate_refusal_binds_nothing(lock_dir, store, fake_tools):
-    def refuse(svg):
+    def refuse(key, svg):
         raise ValueError("not decodable")
 
     req = make_request("a", PREAMBLE, TEMPLATE)

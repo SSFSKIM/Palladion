@@ -12,10 +12,9 @@ a time. *Why not one document with a page per equation:* Manim's default preambl
 works for every class; and where pages do split, a page's SVG names its glyphs by the DVI's
 font numbers, which depend on the equations set before it (``g1-100`` beside others, ``g0-100``
 alone; measured with TeX Live 2026 and dvisvgm 3.6), so a batched binding's bytes would depend
-on which equations happened to be cold together. One document per request is what Manim does,
-gives the bytes of the request alone, and shares no counter or macro between equations.
+on which equations happened to be cold together. One document per request gives the bytes of the request alone, and shares no counter or macro between equations.
 
-Nothing from a lock entry or a request is ever run or passed as a flag: a request must equal
+Tool names and flags are not taken from a lock entry or request: a request must equal
 what ``make_request`` makes, and the tools are found by an explicit directory, then ``PATH``,
 then ``/Library/TeX/texbin`` on macOS.
 """
@@ -223,13 +222,13 @@ def materialize(
     scene: str,
     requests: Iterable[dict],
     *,
-    validate: Callable[[bytes], object],
+    validate: Callable[[str, bytes], object],
     texbin: str | os.PathLike[str] | None = None,
 ) -> dict[str, bytes]:
     """Every request's SVG, keyed by its C6 ``tex_key``; TeX runs only for requests the lock lacks.
 
     A bound request stands without finding or running TeX. Cold ones are compiled (at most
-    ``MAX_CONCURRENT`` at a time), checked by ``validate`` (which raises, or returns ``False``, for
+    ``MAX_CONCURRENT`` at a time), checked by ``validate(key, data)`` (which raises, or returns ``False``, for
     bytes the caller cannot decode), put in ``store`` and bound create-only; when another writer
     bound the key first, its blob is returned. Requests that fail leave the others bound and
     raise one ``TexFailure`` naming each. ``MaterializerError`` for a lock that is invalid or
@@ -268,7 +267,7 @@ def materialize(
         try:
             data = _compile_one(request, tools, env)
             try:
-                verdict = validate(data)
+                verdict = validate(key, data)
             except Exception as e:
                 raise TexFailure(f"the SVG does not decode: {e}") from e
             if verdict is False:

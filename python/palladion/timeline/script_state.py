@@ -704,6 +704,14 @@ class ScriptState:
             # "create_reversed", "create_there_and_back".
             if getattr(item, "reverse", False):
                 return _Decision.unknown("writes its members in the opposite order, whose end is not proved here")
+            if kind is Write and end is None and not item.reverse_rate_function and "_lag_ratio" not in vars(item):
+                # Write's default lag is nonnegative for every member
+                # count; linear clamps all terminal progresses to 1.
+                # Don't force lazy ink to count the members at play time.
+                from palladion.rate import linear
+
+                if item.rate_func is linear:
+                    return _NOOP_DECISION
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 1.0 else _partway(r)
         if kind is ShowIncreasingSubsets:

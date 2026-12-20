@@ -121,8 +121,9 @@ import numbers
 import numpy as np
 
 from palladion.core import Equation, TextStyle
-from palladion.expr import call_site
+from palladion.expr import Expr, call_site
 from palladion.glyphs.typeset import GlyphTypeset
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import _guard_edit
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
@@ -139,9 +140,24 @@ def _norm(s: str) -> str:
     return "".join(s.split())
 
 
+def _check_external_source(strings):
+    if any(isinstance(t, Expr) and t.has_runtime_input for t in strings):
+        raise DiagnosticError("RUNTIME_INPUT_IN_BAKED_SINK",
+                              "external TeX source is fixed when the page is materialized; "
+                              "use a live DecimalNumber for a changing value", *call_site())
+
+
 class SingleStringMathTex(GlyphTypeset):
     """One TeX string as one equation node; its members, once declared, are its glyphs
     (`palladion.glyphs.typeset.GlyphTypeset`, the lazy base it shares with `Text`).
+
+    The default engine needs no TeX installation. With engine="tex", run
+    in a project: the builder binds a monochrome LaTeX page in the scene
+    lock. Only a cold build needs latex and dvisvgm. Pass an extra preamble
+    string as tex_template, and call scene.materialize_tex(eq) before
+    measuring a cold equation. Use separate arguments or substrings_to_isolate
+    for addressable groups; external pages have no native syntax tree.
+
     A mobject added to it: the supported surface is stated in the module docstring."""
 
     _KIND = "math"
@@ -157,6 +173,8 @@ class SingleStringMathTex(GlyphTypeset):
     def __init__(self, tex_string: str, *, stroke_width: float = 0, should_center: bool = True, height=None,
                  organize_left_to_right: bool = False, tex_environment: str | None = "align*", tex_template=None,
                  font_size: float = 48, color=WHITE, engine: str = "typst", key: str | None = None, **kwargs):
+        if engine == "tex":
+            _check_external_source([tex_string])
         if not isinstance(tex_string, str):
             raise TypeError("SingleStringMathTex takes one TeX string")
         self._setup([tex_string], "", (), stroke_width=stroke_width, should_center=should_center, height=height,
@@ -194,6 +212,10 @@ class SingleStringMathTex(GlyphTypeset):
         self.tex_string = self._source.author
         self.tex_environment = tex_environment
         self.tex_template = tex_template
+        if engine == "tex":
+            from . import external  # make the external hand-over available only when used
+
+            self._external_tex = True
         self.organize_left_to_right = organize_left_to_right
         self.name = name or type(self).__name__
         self._font_size = font_size
@@ -220,6 +242,26 @@ class SingleStringMathTex(GlyphTypeset):
         return self._resolution.isolated
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
+    @property
+    def intrinsic_width(self):
+        """The typeset ink width before placement, layout and animated transforms."""
+        x0, _, x1, _ = self.ink_box()
+        return x1 - x0
+
+    def _ink_box(self):
+        if self.__dict__.get("_external_tex"):
+            from .external import page
+
+            return tuple(v * self.node.style.font_size for v in page(self).structure.ink)
+        return super()._ink_box()
+
+    def _ask_structure(self):
+        if self.__dict__.get("_external_tex"):
+            from .external import page
+
+            return page(self).structure
+        return super()._ask_structure()
+
     def _typeset_label(self) -> str:
         return f"{type(self).__name__} {self.tex_string!r}"
 
@@ -240,7 +282,7 @@ class SingleStringMathTex(GlyphTypeset):
         """Each part's items. A paragraph's go by the part rule (`resolution.ship_parts`:
         the group open when TeX ships the item). An equation's: those whose range starts
         in its span; an item with no range goes with the item before it."""
-        if self._PARAGRAPH:
+        if self._PARAGRAPH and not self.__dict__.get("_external_tex"):
             return ship_parts(structure, self._source.part_spans)
         src = self._source
         out: list[list[int]] = [[] for _ in self._parts]
@@ -268,6 +310,8 @@ class SingleStringMathTex(GlyphTypeset):
     def select_term(self, term: str, occurrence: int | None = None) -> TexSelection:
         """The glyphs under the syntax node whose source text is `term`, spaces aside (or
         only its `occurrence`-th, from 1, in source order), resolved when first needed."""
+        if self.__dict__.get("_external_tex"):
+            raise LookupError("external TeX has no syntax tree; select an isolated part or use the native engine")
         site = call_site()
         return TexSelection(self, _term_finder(term, occurrence, site), tex_string=term, what=f"term {term!r}",
                             requery=_term_requery(term, occurrence, site))
@@ -289,6 +333,8 @@ class MathTex(SingleStringMathTex):
     def __init__(self, *tex_strings: str, arg_separator: str = " ", substrings_to_isolate=None, tex_to_color_map=None,
                  tex_environment: str | None = "align*", font_size: float = 48, color=WHITE, engine: str = "typst",
                  key: str | None = None, **kwargs):
+        if engine == "tex":
+            _check_external_source(tex_strings)
         if not tex_strings or not all(isinstance(t, (str, numbers.Real)) and not isinstance(t, (bool, np.bool_))
                                       for t in tex_strings):
             raise TypeError(f"{type(self).__name__} takes one or more TeX strings")
@@ -480,6 +526,12 @@ def _refuse_cut(tex: str, spans, eq) -> None:
 
 def _find_tex(tex: str, spans, first: bool, eq) -> list[int]:
     items = eq._structure.items
+    if eq.__dict__.get("_external_tex"):
+        marked = {span.start: span for group in eq._resolution.groups(tex)
+                  for span in [eq._resolution.part_spans[group] if isinstance(group, int) else group]}
+        if any(sp.start not in marked for sp in spans):
+            raise LookupError(f"{tex!r} was not isolated; use substrings_to_isolate for an external equation")
+        spans = [marked[sp.start] for sp in spans]
     if first:
         # the first occurrence holding glyphs is the selection, and only it is validated
         for sp in spans:

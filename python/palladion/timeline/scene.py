@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 import tempfile
 import weakref
 from fractions import Fraction
@@ -135,7 +136,8 @@ class Scene:
         # beside the scene's script, the one the runner and the materializer name); set it
         # before `narrate` to read another.
         self._lock_read = False
-        self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        self._explicit_lock = False
+        self._lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers
@@ -164,6 +166,7 @@ class Scene:
             raise ValueError(f"scene.lock_dir = {os.fspath(value)!r}: a narration of this scene has read its lock "
                              f"directory, {os.fspath(self._lock_dir)!r}; every narration of a scene reads one: set "
                              "lock_dir before the first narrate")
+        self._explicit_lock = True
         self._lock_dir = value
 
     def _lock_dir_read(self):
@@ -622,6 +625,14 @@ class Scene:
         groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
         return [m for it in items for m in it._handles()] + groups
 
+    def materialize_tex(self, *equations) -> None:
+        """Bind external equations in this scene before reading their concrete sizes."""
+        from palladion.tex.external import bind_scene
+
+        if not all(vars(eq).get("_external_tex") for eq in equations):
+            raise TypeError('materialize_tex takes external equations (engine="tex")')
+        bind_scene(self, equations, explicit=True)
+
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
         returns its `Narration`, a timeline leaf. `key` labels it in the scene and is not
@@ -923,6 +934,10 @@ class Scene:
         from palladion.mobject.membership import reachable
 
         with settling():
+            if "palladion.tex.external" in sys.modules:
+                from palladion.tex.external import prepare
+
+                prepare(self, [*self._handles, *self._timeline_handles()])
             on_scene = frozenset(id(h) for h in reachable(list(self._handles)))
             for item in self._timeline_items():
                 adopt = getattr(item, "_adopt", None)

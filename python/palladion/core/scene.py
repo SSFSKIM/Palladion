@@ -824,6 +824,11 @@ class _Emitter:
     # -- node kinds --------------------------------------------------------------
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
+        # A locked external equation has its ink already. Only the
+        # payload changes: tracks, reads and identity stay on this node.
+        equation = n.parent if isinstance(n, N.Glyph) else n
+        if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
+            n = page.path(equation, n)
         if isinstance(n, N.Path):
             data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
                                                           (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)

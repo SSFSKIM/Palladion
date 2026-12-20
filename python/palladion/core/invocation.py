@@ -16,7 +16,24 @@ way names the script it means, `run(scene, script=...)`, and sets its measure pr
 from __future__ import annotations
 
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+
+
+# The runner also accepts a script explicitly (tests, notebooks). A
+# locked external measurement and the subsequent build need the same
+# script and blob store, even during construct or a nested run.
+build_scope = ContextVar("build_scope", default=None)
+
+
+@contextmanager
+def building(scene, script, blob_root):
+    token = build_scope.set((scene, script, blob_root))
+    try:
+        yield
+    finally:
+        build_scope.reset(token)
 
 
 def scene_script() -> Path | None:
