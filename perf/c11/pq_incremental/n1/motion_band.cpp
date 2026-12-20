@@ -206,12 +206,27 @@ bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w) {
     if (op==kOpFill) {
       w.paint_bytes+=sizeof(U);
       if (p.flags&kPaintOpaque) {
+        // Full reset of area, four point transmittances and owner.
+        // The global complexity check was deliberately BEFORE culling:
+        // a hidden edge may change the arithmetic at a visible one.
         ++w.solid;
         return true;
       }
+    } else {
+      // Tile origins and command span starts can differ. Compare only
+      // this aligned cell, including every ALPHA point bit or MASK bit.
+      // Row-local data bases are zero in both streams.
+      const U stride=op==kOpMask ? 8 : 2;
+      const U left=4*(x%16);
+      const auto start=[&](const StripBuffer& src,U cursor,U word) {
+        const size_t offset=src.commands[2*(cursor-1)+1];
+        return src.data.data()+offset+stride*(left-((word>>4)&63));
+      };
+      const size_t bytes=4*stride*sizeof(U);
+      w.data_offsets+=2;
+      w.coverage_bytes+=2*bytes;
+      if (std::memcmp(start(a.b,i,lhs),start(b.b,j,rhs),bytes)) return false;
     }
-    // Negative control: opcode, rank, class and suffix alone do
-    // not prove coverage equality at a translated edge.
     ++w.suffix;
     i=previous(a.b,i-1,x,w);
     j=previous(b.b,j-1,x,w);
