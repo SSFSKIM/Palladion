@@ -197,13 +197,15 @@ def using_measure_provider(provider: MeasureProvider):
 _grid = ContextVar("palladion_grid_measure", default=None)
 
 
-def _grid_batch(provider, load, first):
+def _grid_batch(provider, index):
+    """`provider`'s state for the grid being laid out, `index(rows)` made at its first
+    read; None outside a grid or for another provider."""
     grid = _grid.get()
     if grid is None or current_measure_provider() is not provider:
         return None
     rows, batches = grid
     if provider not in batches:
-        batches[provider] = load(rows, first)
+        batches[provider] = index(rows)
     return batches[provider]
 
 

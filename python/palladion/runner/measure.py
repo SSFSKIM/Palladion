@@ -16,10 +16,11 @@ diagnostic for it, raised at the author's line.
 from __future__ import annotations
 
 import threading
+from typing import NamedTuple
 
 from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
-from palladion.mobject.typeset import _grid_batch
+from palladion.mobject.typeset import TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.glyphs.structure import from_measure
 
@@ -40,14 +41,20 @@ class DaemonMeasure:
         self._lock = threading.Lock()
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
-        replies = _grid_batch(self, self._grid_replies, request)
-        if replies and request in replies:
-            return self._checked(request, replies[request]).ink
-        return self._measure(request).ink
+        grid = _grid_batch(self, self._grid_index) if type(self) is DaemonMeasure else None
+        key = _wire_key(request) if grid is not None else None
+        if key is None or key not in grid.chunk_of:
+            return self._measure(request).ink
+        chunk = grid.chunks[grid.chunk_of[key]]
+        if key not in grid.replies:
+            # A chunk is asked for by its first read, which reports what it raises.
+            grid.replies.update(zip(chunk, self._send(request, [measure_item(r) for r in chunk]), strict=True))
+        return self._checked(request, grid.replies[key]).ink
 
-    def _grid_replies(self, rows, first):
-        """Share measurements in em, not transformed boxes. Validate each
-        reply at its actual read so a bad cell still reports its own site."""
+    def _grid_index(self, rows):
+        """A grid's distinct canonical cell requests in chunks of at most 64 (and bounded
+        payload), none sent yet. Replies are em, not transformed boxes, and each is checked
+        at its own read so a bad cell reports its own site."""
         from palladion.tex.mathtex import MathTex, SingleStringMathTex, Tex
         from palladion.text import Text
 
@@ -58,24 +65,12 @@ class DaemonMeasure:
                     continue
                 if cell.__dict__.get("_ink") is not None or cell.__dict__.get("_external_tex"):
                     continue
-                r = cell._request()
-                # Keep large inputs on their own; bound both item count
-                # and payload per job.
-                size = len(r.source) + len(r.font_family) + len(r.environment) + len(r.markers)
-                if r.engine == "typst" and size <= 4096:
-                    unique[r] = None
-        requests = list(unique)
-        replies = {}
-        for i in range(0, len(requests), 64):
-            chunk = requests[i:i + 64]
-            try:
-                items = self._send(first, [measure_item(r) for r in chunk])
-            except (ValueError, TypeError, OverflowError):
-                # The client could not encode a member. Individual reads
-                # recover the offending source instead of blaming 'first'.
-                continue
-            replies.update(zip(chunk, items, strict=True))
-        return replies
+                key = _wire_key(cell._request())
+                if key is not None:
+                    unique[key] = None
+        keys = list(unique)
+        chunks = [keys[i:i + 64] for i in range(0, len(keys), 64)]
+        return _GridIndex(chunks, {k: i for i, c in enumerate(chunks) for k in c}, {})
 
     def structure(self, request):
         """A request's Structure (C3 AD9), an equation's or a text's, converted on V6's side
@@ -103,6 +98,33 @@ class DaemonMeasure:
                 return self._connect().measure(items)
         except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
             raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
+
+
+class _GridIndex(NamedTuple):
+    chunks: list
+    chunk_of: dict
+    replies: dict
+
+
+def _wire_key(r):
+    """`r` as a request of exact built-in types the client encodes as they are, or None:
+    a malformed, unsupported, external or oversized request (or one only equal to such a
+    request, as 400.0 is to 400) is measured on its own. `measure_item` reads only these
+    fields, so the key is what is asked."""
+    if type(r) is not TypesetRequest:
+        return None
+    strings = (r.kind, r.source, r.engine, r.font_family, r.environment)
+    if not all(type(v) is str for v in strings) or type(r.weight) is not int or type(r.italic) is not bool:
+        return None
+    if type(r.markers) is not tuple or not all(type(m) is int and 0 <= m < 2**32 for m in r.markers):
+        return None
+    if r.engine != "typst" or r.kind not in ("math", "text", "tex") or not 0 <= r.weight < 2**16:
+        return None
+    try:
+        size = sum(len(v.encode()) for v in strings) + 4 * len(r.markers)
+    except UnicodeEncodeError:
+        return None
+    return r if size <= 4096 else None
 
 
 __all__ = ["DaemonMeasure"]

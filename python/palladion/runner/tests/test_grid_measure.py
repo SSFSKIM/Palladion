@@ -88,3 +88,67 @@ def test_an_unencodable_later_cell_does_not_implicate_the_first(client):
             P.MobjectMatrix([[good, bad]])
         assert caught.value.site == tuple(bad.node.site)
         assert "invalid weight" in str(caught.value)
+
+
+@needs_daemon
+@pytest.mark.parametrize("source", ["same", "other"])
+def test_a_noncanonical_face_is_measured_on_its_own(client, calls, source):
+    # 400.0 == 400, but only an int encodes: the bad cell must neither share the good
+    # cell's reply nor make the good cell's read fail.
+    from dataclasses import replace
+
+    with using_measure_provider(DaemonMeasure(lambda: client)):
+        good = P.Text("same")
+        bad = P.Text(source)
+        bad.node.style = replace(bad.node.style, weight=400.0)
+        with pytest.raises(TypesetMeasureError) as caught:
+            P.MobjectMatrix([[good, bad]])
+        assert caught.value.site == tuple(bad.node.site)
+        assert [(q.source, q.weight) for q in calls[0]] == [("same", 400)]
+
+
+@needs_daemon
+def test_an_unhashable_source_is_measured_on_its_own(client, calls):
+    class Source(str):
+        __hash__ = None
+
+    with using_measure_provider(DaemonMeasure(lambda: client)):
+        odd = P.Text(Source("odd"))
+        P.MobjectMatrix([[P.Text("plain"), odd]])
+        assert [q.source for q in calls[0]] == ["plain"]
+        assert odd.width == P.Text("odd").width
+
+
+@needs_daemon
+def test_a_chunk_is_sent_at_its_first_read_and_reports_that_reads_diagnostic(client, calls, monkeypatch):
+    logged = client.measure
+
+    def second_call_fails(items):
+        if len(calls) == 1:
+            raise OSError("injected transport failure")
+        return logged(items)
+
+    monkeypatch.setattr(client, "measure", second_call_fails)
+    with using_measure_provider(DaemonMeasure(lambda: client)):
+        cells = [P.Text("x 中")] + [P.Text(f"c{i}") for i in range(64)]
+        with pytest.raises(TypesetMeasureError) as caught:
+            P.MobjectMatrix([cells])
+        assert caught.value.site == tuple(cells[0].node.site)
+        assert "TYPESET_GLYPH" in str(caught.value)
+        assert [len(batch) for batch in calls] == [64]
+
+
+@needs_daemon
+def test_chunks_are_bounded_and_unrelated_reads_prefetch_nothing(client, calls):
+    from palladion.mobject.typeset import TypesetRequest, _grid_measurements
+
+    daemon = DaemonMeasure(lambda: client)
+    with using_measure_provider(daemon):
+        cells = [P.Text(f"c{i}") for i in range(65)]
+        with _grid_measurements([cells]):
+            daemon.ink_box(TypesetRequest("text", "outside"))
+            assert [[q.source for q in batch] for batch in calls] == [["outside"]]
+        calls.clear()
+        P.MobjectMatrix([cells])
+        assert [len(batch) for batch in calls[:2]] == [64, 1]
+        assert all(len(batch) == 1 and not batch[0].source.startswith("c") for batch in calls[2:])  # the brackets
