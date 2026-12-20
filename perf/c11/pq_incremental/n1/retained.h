@@ -36,8 +36,17 @@ struct View {
   struct Block { uint32_t first, bits; };
   std::span<const Block> blocks{};
   std::span<const render::tier0::Paint> recycled{}, spill{};
+  // Alternative direct path. Offsets are one-based within this pose's
+  // rebased edit stream. Zero inherits the opening, even for rank zero.
+  std::span<const uint16_t> offsets{};
   const render::tier0::Paint& paint(uint32_t rank) const {
-    if (!blocks.empty()) {
+    if (!offsets.empty()) {
+      const auto slot=offsets[rank];
+      if (slot) {
+        const size_t i=slot-1;
+        return i<recycled.size() ? recycled[i] : spill[i-recycled.size()];
+      }
+    } else if (!blocks.empty()) {
       const auto [first,bits]=blocks[rank/32];
       const auto bit=1u<<(rank%32);
       if (bits&bit) {

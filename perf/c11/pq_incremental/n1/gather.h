@@ -7,6 +7,7 @@
 namespace palladion::pq::opening {
 class Gather {
  public:
+  enum class Lookup { Blocks, Direct16 };
   using Masks=std::array<uint32_t,7>; // indexed by compact opening page, then k-1
   struct Cost {
     size_t fetches=0, builds=0;
@@ -17,9 +18,13 @@ class Gather {
     // Additional capacity (palette_bytes) excludes the program's slots;
     // staged_bytes includes logical payload even when written there.
     size_t edits=0, index_bytes=0, recycled_bytes=0, spill_bytes=0;
+    size_t rows=0, local_bytes=0, stage_peak_bytes=0;
+    // Logical operands, not bus traffic. Lookup cost is per actual
+    // paint() call; base cost is per pose view, not per paint.
+    size_t schedule_bytes=0, nomination_bytes=0, lookup_bytes=0, base_bytes=0;
     bool dense=false;
   };
-  Gather(render::tier0::ThreadPool&,render::tier0::PathResource);
+  Gather(render::tier0::ThreadPool&,render::tier0::PathResource,Lookup=Lookup::Direct16);
 
   // A false return requires ordinary production for the entire exposure.
   // Consume synchronously before another build, even one that fails.
@@ -43,8 +48,11 @@ class Gather {
   bool advance(const scene::FrameDescription&);
   void stage(const scene::FrameDescription&,retained::View);
   Probe probe;
+  Lookup lookup;
   std::optional<retained::View> last_pose;
   std::vector<retained::View::Block> directory;
+  std::vector<uint16_t> offsets;
+  std::array<uint32_t,7> first{};
   std::vector<render::tier0::Paint> staged; // overflow beyond recycled Producer slots
   std::vector<Masks> lanes;
   Cost work;
