@@ -39,6 +39,37 @@ struct Packet {
 
 struct Cost : Work {
   size_t simple_sites=0, fixed_sites=0, pack_slots=0;
+  size_t mask_tests=0, promotions=0;
+  void begin(Pixel& s,bool simple) {
+    // Preserve the arithmetic class. A single fixed fragment is
+    // NOT the float simple path, even when the colours look equal.
+    s.kf=1;
+    s.entity=0;
+    for (auto& t:s.t) t=1;
+    if (simple) {
+      std::memset(s.sc,0,sizeof s.sc);
+      resets+=sizeof s.sc;
+    } else {
+      s.fm[0][0]=s.fm[0][1]=~0u;
+      std::memset(s.fc[0],0,sizeof s.fc[0]);
+      resets+=sizeof s.fc[0]+sizeof s.fm[0];
+    }
+  }
+  void before_mask(Pixel& s,const Word* m) {
+    ++mask_tests;
+    if (!(m[0]|m[1]) || (m[0]&m[1])==~0u) return;
+    // Before this first partial mask, fragment zero owns every
+    // sample. Empty slots' previous colours cannot influence slot
+    // choice; initialize them before any six-slot load, even a
+    // multiply by zero at pack. Never coalesce by colour later.
+    for (int f=1;f<kFragments;++f) {
+      std::memset(s.fm[f],0,sizeof s.fm[f]);
+      std::memset(s.fc[f],0,sizeof s.fc[f]);
+    }
+    s.kf=kFragments;
+    resets+=(kFragments-1)*(sizeof s.fc[0]+sizeof s.fm[0]);
+    ++promotions;
+  }
   size_t payload=0, equal=0, detaches=0, adds=0;
   size_t adjacent=0, returned=0, saves=0, reads=0, map_bytes=0;
   size_t indexed=0, directories=0, flags=0, incidences=0, fallback=0;
@@ -61,7 +92,7 @@ struct Cost : Work {
              <<" proof_tests="<<proof_tests<<" proof_builds="<<proof_builds
              <<" source_B="<<input_bytes()<<" reset_B="<<resets
              <<" simple_sites="<<simple_sites<<" fixed_sites="<<fixed_sites
-             <<" pack_slots="<<pack_slots
+             <<" pack_slots="<<pack_slots<<" mask_tests="<<mask_tests<<" promotions="<<promotions
              <<" index_headers="<<directories<<" flags_B="<<sizeof(Word)*flags
              <<" incidence_B="<<index_bytes()<<" long_fallback="<<fallback
              <<" scratch_B="<<scratch_bytes<<" packet_max_B="<<sizeof(Packet)
@@ -143,7 +174,7 @@ struct History {
 
 enum class Replay { Spatial, Temporal, Joint, Adjacent, IndexedSpatial, IndexedAdjacent };
 
-template<Replay arm>
+template<Replay arm,bool Late=false>
 void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w) {
   constexpr bool Spatial=arm!=Replay::Temporal;
   constexpr bool Indexed=arm==Replay::IndexedSpatial || arm==Replay::IndexedAdjacent;
@@ -246,10 +277,11 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
       w.one_pose+=single;
       w.sites+=lanes;
       (simple ? w.simple_sites : w.fixed_sites)+=lanes;
-      w.resets+=lanes*(sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc));
+      if constexpr (!Late) w.resets+=lanes*(sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc));
       for (Word i=0;i<lanes;++i) {
         auto& state=batch.states[0][i];
-        state.reset(simple ? 1 : kFragments);
+        if constexpr (Late) w.begin(state,simple);
+        else state.reset(simple ? 1 : kFragments);
         state.overflows=0;
       }
       if (indexed) {
@@ -258,11 +290,11 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
           cursor.end=cursor.pos+1;
           cursor.advance(left,w);
           check(cursor.ordinal!=UINT32_MAX,"incorrect visible incidence");
-          batch.apply(cursor,left,single ? 1 : 0,w);
+          batch.template apply<Late>(cursor,left,single ? 1 : 0,w);
         }
       } else {
         while (cursor.ordinal!=UINT32_MAX) {
-          batch.apply(cursor,left,single ? 1 : 0,w);
+          batch.template apply<Late>(cursor,left,single ? 1 : 0,w);
           cursor.advance(left,w);
         }
       }
@@ -353,7 +385,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     consume<Replay::Adjacent>(band,f,truth,bg,adjacent);
     consume<Replay::IndexedSpatial>(band,f,truth,bg,indexed_spatial);
     consume<Replay::IndexedAdjacent>(band,f,truth,bg,indexed_adjacent);
-    consume<Replay::IndexedAdjacent>(band,f,truth,bg,late);
+    consume<Replay::IndexedAdjacent,true>(band,f,truth,bg,late);
     ++next;
   },BandProof::Adjacent);
   ASSERT_TRUE(local.accepted);
@@ -428,6 +460,8 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_EQ(late.overflows,base.overflows);
   EXPECT_EQ(late.fixed_sites,base.fixed_sites);
   EXPECT_EQ(late.simple_sites+late.fixed_sites,late.sites);
+  EXPECT_EQ(late.pack_slots,late.fixed_sites+(kFragments-1)*late.promotions);
+  EXPECT_GT(late.promotions,0u);
   EXPECT_LT(late.resets,base.resets);
   EXPECT_LT(late.pack_slots,base.pack_slots);
 }
