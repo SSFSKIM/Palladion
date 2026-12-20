@@ -53,3 +53,13 @@ include("${CMAKE_SOURCE_DIR}/perf/pq_shot/group.cmake")
 target_include_directories(pld_motion_composite_test PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
 target_link_libraries(pld_motion_composite_test PRIVATE pq-gather)
 include("${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1/motion.cmake")
+
+# The private delivery probe needs the same generated headers and pinned
+# dependencies as the CPU renderer; don't reconstruct the link line in Python.
+if(TARGET n1_borrow)
+  add_executable(pq-tangent-frames EXCLUDE_FROM_ALL "${delivery}/tangent_frames.cpp")
+  target_include_directories(pq-tangent-frames PRIVATE "${CMAKE_SOURCE_DIR}")
+  target_compile_options(pq-tangent-frames PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(pq-tangent-frames PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve pld_render_tier0)
+  set_target_properties(pq-tangent-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()

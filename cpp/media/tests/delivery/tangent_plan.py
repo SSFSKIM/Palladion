@@ -63,7 +63,7 @@ def file_hash(path):
     return h.hexdigest()
 
 
-def capture(build_dir):
+def capture(build_dir, with_packages=None):
     # Only capture imports the warm tree. suite._build would evaluate all
     # 2,400 positions; suite.private_build chooses its own scratch parent.
     repo = Path(os.environ["PALLADION_ROOT"]).resolve(strict=True)
@@ -131,6 +131,9 @@ def capture(build_dir):
             # Client.stop never launches a daemon. This socket was absent
             # before this run and cannot name a shared-runtime daemon.
             client.stop(wait=30)
+        if with_packages is not None:
+            # The consumer finishes before either package leaves scratch.
+            with_packages(root, result)
     return result
 
 
