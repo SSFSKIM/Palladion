@@ -378,3 +378,45 @@ pose or live geometry is needed at decode.
   sizes: frequent short direction changes cost endpoints where one
   ALPHA column can describe all four pixel rows at once. Don't charge
   the empty stock rows of the rest of the frame to this comparison.
+
+## Which rejected cuts need more than one line?
+
+The one-segment screen test is sufficient, not necessary. On the
+200/201 illustration pair, `510946e02` reports 4,916,302 piece/pixel
+incidences at 2,988,153 distinct contacts. Of these, 99,384 solo
+multiple contacts already consume at least one excess incidence each.
+So at least 785,043 of 2,613,808 overlap contacts have just **one**
+piece incidence and other draws covering the entire pixel. This does
+not say they are visible. It gives no lower bound on the visible
+partial population; the same argument gives zero for 535/536.
+
+The [reducer](motion_transmission.h) instead classifies the spatial
+field `T = product(1 − opacity × inside)` on a trusted partition of
+the pixel into convex, positive-area CCW cells. Include cells with zero
+transmission. The product concerns only the backdrop estimator. It
+**does not** commute the actual paint operations, replace the eight
+packed words or owner, or define the shutter run key.
+
+* Normalize only within a step. A uniform positive factor cancels
+  from conditioned area and first moments, even for an intervening
+  translucent layer. Constant zero has no defined visible backdrop;
+  count it explicitly when the packed area alpha is below one.
+* With two distinct levels, a straight separator must contain an edge
+  of some darker cell. Test the supporting lines of those edges against
+  every vertex on both sides. Convexity proves containment. A stripe
+  or checkerboard does not reduce just because it has two values.
+  Store the higher level as scale, orient the line toward the lower
+  level and carry opacity (high − low) / high. Never let conversion to
+  binary64 turn a positive transmitted side into zero.
+* The test uses the supplied geometry, not an epsilon to discard small
+  faces. Distinguish inseparable fields, three or more levels and
+  representation losses from unresolved predicates and missing input.
+  The full-cell reference must remain available independently of the
+  reduction; a whole-pixel substitute is not ground truth for a
+  complex field.
+* Visit all 16 instants of all 16,200 sampled coordinates **before**
+  any qualification. `retained_partial` counts uncertified partial
+  steps at sites where at least one instant passed the original cut
+  test. `never_partial` counts the omitted cohort. The original
+  747 + 69 unknown partial steps measure only the first population.
+  Draw, leg and whole-layer bins overlap and must not be summed.
