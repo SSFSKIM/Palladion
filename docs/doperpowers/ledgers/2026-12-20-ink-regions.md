@@ -262,3 +262,37 @@ and hashes separately. Named peaks exclude allocator and internal
 scratch; don't sum peaks or treat field counts as timing. The probe
 aborts on failed admission; no production fallback or atomic commit
 protocol is tested.
+
+### Result and close
+
+Advisor pin `f43a5c10d`, receipt
+`9ae1fb3f4:docs/doperpowers/ledgers/2026-12-20-ink-promotion.counts`.
+All 12 ordered pictures were exact after the SDK rebuilds. Both stale
+tiles and the retagged program failed. The changed lift declined at
+position 198 after 6,220 B of backing reads and one 2,105,404 B
+snapshot, before any row, program payload, colour decode or output.
+
+| Stage | Backing read B | New backing B | Gate rows | Resolved pixel-poses |
+|---|---:|---:|---:|---:|
+| Original | 0 | 2,193,963 | 1,080 | 66,355,200 |
+| First edit, including promotion | 279,646 | 479,361 | 1,080 | 702,464 |
+| Second edit | 470,611 | 286,905 | 0 | 702,464 |
+
+The ordered RGB file and index cost just 2,976 B here. First edit
+adds a 190,965 B program bank beside 288,396 B of colour. Both edits
+found 128 changed slots, used 2,744 cells and decoded/re-encoded 27
+colour records each. Each still hashed 8,421,616 snapshot bytes and
+851,472 RGB bytes, plus 754,876 B of program. Total backing 2,960,229 B
+vs 6,507,709 B for three whole versions; no stock export included.
+
+**Promotion avoids geometry only from the second edit.** Original
+and promotion each paid for 70,944 draws, 17,177 stroke expansions,
+4,147,200 header, 11,762,600 command and 146,841,568 coverage bytes,
+plus 55,537,308 B of unused classification operands. Rolling limited
+the named producer peak to 7,998,372 B; capture peaked at another
+358,960 B and joining it copied 754,332 B. Replay needed none of that
+producer work but did reconstruct 1,142,664 B of compact strips.
+Keep this evidence for repeated edits to the same slots. It does not
+show that a first edit accelerates, that other targets have small
+support, or that an RGB witness covers a moving outline. Colour-only
+investigation closed.
