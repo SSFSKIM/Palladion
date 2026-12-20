@@ -18,6 +18,9 @@
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
 #include "cpp/render/regions/tests/no_view_fold.h"
+#ifdef PQ_TANGENT_BORROW
+#include "tangent_borrow.h"
+#endif
 
 using namespace palladion;
 namespace t = palladion::render::tier0;
@@ -39,16 +42,22 @@ float upload(double v) {
 
 template<class T> bool any(const T* list) { return list && list->size() != 0; }
 
+#ifndef PQ_TANGENT_BORROW
 void write_record(const std::string& key, const std::vector<uint32_t>& rgba) {
   need(key.size() == 64 && std::fwrite(key.data(), 1, key.size(), stdout) == key.size() &&
        std::fwrite(rgba.data(), sizeof(uint32_t), rgba.size(), stdout) == rgba.size(), "short stream");
 }
+#endif
 
 int main(int argc, char** argv) {
   int frame = -1;
   ir::Diagnostics diag;
   try {
+#ifdef PQ_TANGENT_BORROW
+    need(argc == 7, "expected package hash begin end output repair|control");
+#else
     need(argc == 5, "expected package hash begin end");
+#endif
     const int lo = std::stoi(argv[3]), hi = std::stoi(argv[4]);
     need(lo >= 1800 && lo < hi && hi <= 2040, "range");
     std::string error;
@@ -66,10 +75,16 @@ int main(int argc, char** argv) {
     t::ThreadPool pool(1);
     t::StripBuilder builder(pool);
     t::StripBuffer strips;
+#ifdef PQ_TANGENT_BORROW
+    tangent_borrow::Writer writer;
+    writer.open(argv[5], argv[6], hi-lo);
+    uint64_t inline_paths = 0, resources = 0, strokes = 0;
+#else
     t::Overlay image;
     std::vector<uint32_t> rgba(W * H);
     uint64_t inline_paths = 0, resources = 0, strokes = 0, overflows = 0, covered = 0;
     fold::Traffic traffic;
+#endif
     fold::RGB previous{};
     for (frame = lo; frame < hi; ++frame) {
       auto snapshot = eval->snapshot(frame, 1, diag);
@@ -100,6 +115,11 @@ int main(int argc, char** argv) {
       }
       builder.build(lists.steps.front(), {}, strips);
       need(strips.stats.gap_violations == 0, "strip gap");
+#ifdef PQ_TANGENT_BORROW
+      std::string expected;
+      need(bool(std::getline(std::cin, expected)) && expected == ir::frame_key(snap).hex(), "wrong key");
+      writer.submit(frame-lo, strips, bg);
+#else
       t::resolve(strips, pool, image);
       overflows += image.overflows;
       // composite_common.slang COMPOSITE_ONE, no Tier 1. No run
@@ -121,10 +141,18 @@ int main(int argc, char** argv) {
         rgba[p] = fold::detail::picture(light, 0, traffic, p).rgba;
       }
       write_record(ir::frame_key(snap).hex(), rgba);
+#endif
     }
+#ifdef PQ_TANGENT_BORROW
+    need(std::cin.peek() == std::char_traits<char>::eof(), "extra input keys");
+    writer.finish();
+    std::cerr << "CPU borrowed [" << lo << ',' << hi << ") inline=" << inline_paths
+              << " resource=" << resources << " strokes=" << strokes << '\n';
+#else
     need(covered && !std::fflush(stdout), "empty raster or flush error");
     std::cerr << "CPU [" << lo << ',' << hi << ") inline=" << inline_paths << " resource=" << resources
               << " strokes=" << strokes << " covered=" << covered << " fragment_merges=" << overflows << '\n';
+#endif
     return 0;
   } catch (const std::exception& ex) {
     std::cerr << "refused at " << frame << ": " << ex.what() << '\n';

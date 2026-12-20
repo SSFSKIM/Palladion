@@ -62,4 +62,17 @@ if(TARGET n1_borrow)
   target_compile_options(pq-tangent-frames PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
   target_link_libraries(pq-tangent-frames PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve pld_render_tier0)
   set_target_properties(pq-tangent-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+  # Private alternative consumer of the same snapshot and strip program.
+  # tangent_sparse.h is supplied by the cooperating painter trial.
+  add_executable(pq-tangent-borrow EXCLUDE_FROM_ALL "${delivery}/tangent_frames.cpp")
+  target_compile_definitions(pq-tangent-borrow PRIVATE PQ_TANGENT_BORROW=1)
+  target_compile_options(pq-tangent-borrow PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_include_directories(pq-tangent-borrow PRIVATE
+    "${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1" "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src"
+    "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/perf/pq_shot" "${CMAKE_SOURCE_DIR}" "${prefix}/include")
+  target_link_libraries(pq-tangent-borrow PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve
+    pld_render_tier0 "${prefix}/lib/libavformat.so" "${prefix}/lib/libavcodec.so" "${prefix}/lib/libavutil.so")
+  set_target_properties(pq-tangent-borrow PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    BUILD_RPATH "${prefix}/lib")
 endif()

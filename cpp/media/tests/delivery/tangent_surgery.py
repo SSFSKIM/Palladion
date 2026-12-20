@@ -2,6 +2,8 @@
 
 ninja -C build/release pq-tangent-frames palladiond
 tools/env python3 -Bu cpp/media/tests/delivery/tangent_surgery.py
+With tangent_sparse.h and target pq-tangent-borrow add --borrow; only
+the repair changes. Keep the dense CLI donor and full fresh reference.
 Warm release libraries, pinned FFmpeg and sibling tangent_plan.py + n1_canvas.py.
 No GPU, cache, publication, audio, persistent packages, movies or raw dumps.
 """
@@ -138,7 +140,16 @@ def changes(old, new):
     return [i for i, (x, y) in enumerate(zip(old, new, strict=True), LO) if x != y]
 
 
-def run(exe, root, pair):
+def borrow(binary, root, pair, lo, hi, arm):
+    entry = pair["after"]
+    pkg = root/"after/scene.pldn"
+    need(file_hash(pkg) == entry["package_sha256"], "changed repair input")
+    keys = "".join(key+"\n" for _, key in entry["frames"][lo-LO:hi-LO])
+    sp.run([binary, pkg, entry["package_hash"], str(lo), str(hi), root/(arm+".mkv"), arm],
+           input=keys.encode("ascii"), check=True, timeout=120)
+
+
+def run(exe, root, pair, borrowed=None):
     print("PAIR_SHA256", plan.digest(plan.pack(pair)))
     before, after = plan.cpu_keys(pair)
     print("key_changes", changes(before, after), "new_distinct", len(set(after)-set(before)))
@@ -153,7 +164,12 @@ def run(exe, root, pair):
     lo, hi = dirty[0][0], dirty[-1][1]
     need(LO < lo < hi < HI and sum(b-a for a, b in dirty) == hi-lo, "need one interior span")
     a, b = lo-LO, hi-LO
-    repair = encode(exe, root, pair, "after", lo, hi, root/"repair.mkv")
+    if borrowed:
+        need(hi-lo == 60, "expected one 60-position repair")
+        borrow(borrowed, root, pair, lo, hi, "repair")
+        repair = None  # collect only from the sealed movie below
+    else:
+        repair = encode(exe, root, pair, "after", lo, hi, root/"repair.mkv")
     assemble(root, a, b)
     counts = {"donor": COUNT, "repair": b-a, "part-000": a, "part-001": b-a,
               "part-002": COUNT-b, "joined": COUNT}
@@ -176,10 +192,15 @@ def run(exe, root, pair):
     need(head + packets["repair"] + tail == packets["joined"], "join changed packets")
     need(packets["joined"] == packets["fresh"], "fresh packet mismatch")
 
-    expected = dict(donor=original, repair=repair, fresh=fresh, joined=fresh)
+    expected = dict(donor=original, repair=fresh[a:b], fresh=fresh, joined=fresh)
     expected.update({"part-000": original[:a], "part-001": original[a:b], "part-002": original[b:]})
     for name, n in counts.items():
-        need(decode(root/(name+".mkv"), n) == expected[name], (name, "wrong decoded order"))
+        actual = decode(root/(name+".mkv"), n)
+        need(actual == expected[name], (name, "wrong decoded order"))
+        if name == "repair":
+            if repair is not None:
+                need(actual == repair, "CLI lost submitted repair pixels")
+            repair = actual
     need(original[:a] + repair + original[b:] == fresh, "wrong blind repair")
     pixels = changes(original, fresh)
     compressed = changes(old, packets["fresh"])
@@ -192,15 +213,29 @@ def run(exe, root, pair):
     print("VERIFY probed", sum(counts.values()), "decoded", sum(counts.values()),
           "RGBA_B", SIZE*sum(counts.values()))
     print("PASS two packages; CPU Hybrid64 one step; isolated stretches, clock, ordered FFV1 and pixels")
+    if borrowed:
+        # Separate from the measured candidate. Retain the backing of an
+        # actual submitted picture through later mutations; poison reset
+        # pixels and test row padding. A fresh G12 begins at this same cut.
+        borrow(borrowed, root, pair, lo, lo+GOP, "control")
+        path = root/"control.mkv"
+        cfg, body, _ = probe(path, GOP)
+        need(cfg == profile and body == packets["fresh"][a:a+GOP], "control profile or packets")
+        need(decode(path, GOP) == fresh[a:a+GOP], "control pixels")
+        print("PASS additional padded/COW/reset control; submissions, probes, decodes", GOP,
+              "extra decoded RGBA_B", GOP*SIZE)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=REPO/"build/release")
+    parser.add_argument("--borrow", action="store_true")
     args = parser.parse_args()
     need(sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1, "one pinned Linux CPU required")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
     binary = args.build_dir.resolve()/"bin/pq-tangent-frames"
     need(binary.is_file(), "build pq-tangent-frames first")
-    plan.capture(args.build_dir, lambda root, pair: run(binary, root, pair))
+    borrowed = binary.with_name("pq-tangent-borrow") if args.borrow else None
+    need(not borrowed or borrowed.is_file(), "build pq-tangent-borrow with the painter header first")
+    plan.capture(args.build_dir, lambda root, pair: run(binary, root, pair, borrowed))
