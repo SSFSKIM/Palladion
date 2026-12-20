@@ -8731,10 +8731,11 @@ TEST(Room, AKeptRefusalWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere
 // impossible; the ninth read, R9-2: nothing else calls it here). A persistent range keeps something able to come back;
 // a refused allocation gates the device. F holds 1 MiB of scratch under a 3 MiB frame root and grows its reservation
 // by 512 KiB; then the device refuses its 512 KiB stream region's gated make, whose request is exactly F's grown
-// reservation. Held at its exit, before any ticket names F, the root is cut to 1 MiB, below the request (nothing held
-// is revoked): a cut changes the room only of a frame a ticket names (DeviceImpl::limitLowered), so F's generation does
-// not move and the ticket's samples are all current. Registered after the cut, only its request no longer fitting
-// calls it, and its retry answers Never: it does not sleep.
+// reservation. Held at its exit, the root is cut to 1 MiB, below the request (nothing held is revoked). Registered
+// after the cut, it is called, and its retry answers Never: it does not sleep. Two judgements call it: its request no
+// longer fits (registration's `fits`), and the cut moved F's room, which the retry named in its hold (R9-3;
+// DeviceImpl::limitLowered). Each alone keeps it green; with the naming removed, `bytes <= reserved_` back turns it
+// red, so the case still pins `fits`.
 TEST(Room, AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImpossible) {
     DeviceOptions o;
     o.budgets.frame = 3 * MiB;
@@ -8776,12 +8777,13 @@ TEST(Room, AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImp
 // A stale ticket's wake does not end a newer refusal of its frame whose samples match but whose wake differs (the ninth
 // read, R9-1; gpu.h, "Stalls": a frame waits until a runnable wake of the refusal it waits on). Under a 3 MiB frame
 // root F and G each hold 1 MiB of textures, so neither's own memory makes E6 true; F grows by 512 KiB and a refused
-// allocation gates the device. The device refuses F's 512 KiB stream make, and the root is cut to 1 MiB at its exit,
-// before any ticket names F: its ticket X asks 1.5 MiB with no cohort. Then the driver refuses a texture placed in F's
-// arena: ticket Y, the same samples and the same 1.5 MiB, but no new charge, and it waits. X, registered late, is
-// called (its request no longer fits); Y is not, and F still waits on it. So G, refused the same way, closes the
-// two-holder stall on the device and is told AHolderEnds. Were F's record ended by X's wake, G would wait alone and
-// both would sleep.
+// allocation gates the device. The device refuses F's 512 KiB stream make, and the root is cut to 1 MiB at its exit:
+// its ticket X asks 1.5 MiB with no cohort. Then the driver refuses a texture placed in F's arena: ticket Y, 1.5 MiB,
+// but no new charge, and it waits. X, registered late, is called (its request no longer fits); Y is not, and F still
+// waits on it. So G, refused the same way, closes the two-holder stall on the device and is told AHolderEnds. Were F's
+// record ended by X's wake, G would wait alone and both would sleep. Since R9-3 the cut also moves F's room (its retry
+// named it), so X's frame generation is no longer Y's and a match on samples would tell them apart here too; with that
+// naming removed, X and Y share every sample, and woke without the serial turns the case red.
 TEST(Room, AStaleTicketsWakeLeavesANewerRefusalWithTheSameSamplesWaiting) {
     DeviceOptions o;
     o.budgets.frame = 3 * MiB;
