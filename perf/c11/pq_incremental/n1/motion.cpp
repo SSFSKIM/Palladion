@@ -268,9 +268,12 @@ Cell Exposure::cell(U k,U id) const {
   const auto& pose=state->live->poses[k];
   const auto a=fixed.touch[id], b=pose.touch[id];
   const bool complex=a+b>=2;
-  // Negative control: jointly classify, but leave the coverage of
-  // otherwise stationary edges unchanged.
-  const auto* art=&fixed.words;
+  // A singleton static edge might now use Mask64, even if the mover
+  // emitted nothing. Locally complex edges and untouched gaps already
+  // have the correct representation. Do not redirect a whole wide tile.
+  const bool promote=a==1 && b!=0;
+  if (promote && !state->repaired[id/cols]) throw std::logic_error("missing static repair");
+  const auto* art=promote ? &state->alternate : &fixed.words;
   return {complex,complex && a<2,{Stream{art,fixed.ordinal},Stream{&pose.words,pose.ordinal}}};
 }
 
