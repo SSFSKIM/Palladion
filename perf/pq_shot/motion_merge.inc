@@ -179,12 +179,17 @@ Work merge(const Exposure& e,auto& sink) {
           ++w.held_reads;
           ++w.inherited;
         }
+        w.raw_comparisons+=k!=0;
         runs[i].add(k,raw);
         sink.step(index(id,i),k,raw);
       }
     }
     for (Word i=0;i<16;++i) {
       const Word p=index(id,i);
+      // Every split closed a run. finish closes the final one even
+      // if all eight records were equal.
+      w.closures+=1+std::popcount(runs[i].splits);
+      ++w.pictures;
       sink.pixel(p,owners[i],runs[i].finish(p));
     }
   }

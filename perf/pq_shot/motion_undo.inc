@@ -182,6 +182,11 @@ struct UndoTrial {
     c.source=w.source_bytes();
     c.merges=w.comparisons;
     c.resets=w.resets;
+    c.applications=w.applications;
+    c.held_reads=w.held_reads;
+    c.raw_comparisons=w.raw_comparisons;
+    c.closures=w.closures;
+    c.pictures=w.pictures;
     c.pending=owed.count();
     check(c.debt==w.restored && c.restored+c.debt==result.restored &&
           w.emitted+c.restored==result.emitted && w.sites+16*c.restored==result.sites &&

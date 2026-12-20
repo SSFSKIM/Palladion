@@ -76,6 +76,7 @@ struct Result : Work {
        <<" command_B="<<8*c.scans<<" hits="<<c.hits<<" ordinal_B="<<4*c.hits
        <<" paint_B="<<sizeof(Paint)*c.hits<<" coverage_B="<<8*c.coverage
        <<" source_B="<<c.source_bytes()<<" held_read_B="<<sizeof(Raw)*c.held_reads
+       <<" raw_compares="<<c.raw_comparisons<<" run_closures="<<c.closures<<" pictures="<<c.pictures
        <<" reset_B="<<c.resets<<" serial_scratch_B="<<c.serial.scratch_bytes
        <<" serial_streams="<<c.serial.streams<<" serial_merge_tests="<<c.serial.comparisons
        <<" serial_scans="<<c.serial.scans<<" serial_coverage="<<c.serial.coverage
@@ -85,7 +86,9 @@ struct Result : Work {
        <<" undo_payload_B="<<c.undo.wire<<" undo_sender_extra_B="<<c.undo.sender
        <<" undo_pending="<<c.undo.pending<<" debt_queries="<<c.undo.debt_queries
        <<" debt_updates="<<c.undo.debt_updates<<" undo_merge_tests="<<c.undo.merges
-       <<" undo_reset_B="<<c.undo.resets
+       <<" undo_applications="<<c.undo.applications<<" undo_held_read_B="<<sizeof(Raw)*c.undo.held_reads
+       <<" undo_raw_compares="<<c.undo.raw_comparisons<<" undo_run_closures="<<c.undo.closures
+       <<" undo_pictures="<<c.undo.pictures<<" undo_reset_B="<<c.undo.resets
        <<" undo_receiver_extra_B="<<c.undo.receiver<<" undo_map_IO_B="<<c.undo.map_io
        <<" undo_copy_IO_B="<<c.undo.copies<<" undo_growth_IO_B="<<c.undo.growth;
   }
