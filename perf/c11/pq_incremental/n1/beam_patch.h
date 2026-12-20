@@ -166,7 +166,9 @@ struct Bill {
         reveals+=before.raw[3]==0x3c00&&now.raw[3]!=0x3c00;
         visibleSame+=before.raw[3]!=0x3c00&&now.raw[3]!=0x3c00&&
                      before.type!=Type::Zero&&!shape&&!boundary;
-        return colour;
+        // Identical packed ink neither identifies the opening pick
+        // nor fixes the conditional transmission program.
+        return colour||id||shape||boundary;
     }
 };
 
