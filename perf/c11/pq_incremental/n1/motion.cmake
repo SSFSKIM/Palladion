@@ -1,5 +1,14 @@
 # Standalone private CPU target; include after perf/pq_shot/group.cmake.
 include_guard(GLOBAL)
+function(pq_motion_producer target)
+  set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+  target_sources(${target} PRIVATE "${src}/motion.cpp")
+  target_include_directories(${target} PRIVATE "${src}" "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src"
+    "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/perf/pq_shot")
+  target_compile_options(${target} PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(${target} PRIVATE pld_render_tier0)
+endfunction()
+
 function(pq_motion_target)
   set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
   set(tier "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src")
@@ -34,13 +43,26 @@ function(pq_motion_target)
         if (!base.empty()) s.counts[x]=uint8_t(std::min(2,int(contact[x])+base[x]));
       }
     }" sweep "${sweep}")
-  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/motion-sweep.inc" CONTENT "@sweep@\n};\n" @ONLY)
-  add_executable(pq-motion-test EXCLUDE_FROM_ALL "${src}/motion.cpp" "${src}/motion_test.cpp")
-  target_include_directories(pq-motion-test PRIVATE "${src}" "${tier}" "${CMAKE_CURRENT_BINARY_DIR}"
-    "${CMAKE_SOURCE_DIR}/perf/pq_shot")
-  target_compile_options(pq-motion-test PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
-  target_link_libraries(pq-motion-test PRIVATE pld_render_tier0 GTest::gtest_main)
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-sweep.inc" CONTENT "@sweep@\n};\n" @ONLY)
+  add_executable(pq-motion-test EXCLUDE_FROM_ALL "${src}/motion_test.cpp")
+  pq_motion_producer(pq-motion-test)
+  target_link_libraries(pq-motion-test PRIVATE GTest::gtest_main)
   set_target_properties(pq-motion-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include("${CMAKE_SOURCE_DIR}/perf/pq_shot/motion_fold.cmake")
+  if(TARGET pq-illustration-test)
+    # Rolling band: bucket just-entered items with exactly stock's
+    # segment -> row membership, including horizontal boundary pieces.
+    string(FIND "${source}" "      it.bucket_off.clear();" start)
+    string(FIND "${source}" "    });\n    row_items.resize" finish)
+    if(start LESS 0 OR finish LESS_EQUAL start)
+      message(FATAL_ERROR "Missing single-item bucket seam")
+    endif()
+    math(EXPR length "${finish}-${start}")
+    string(SUBSTRING "${source}" ${start} ${length} bucket)
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-bucket.inc" CONTENT "@bucket@" @ONLY)
+    target_sources(pq-illustration-test PRIVATE
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_project_test.cpp"
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_band.cpp")
+  endif()
 endfunction()
 pq_motion_target()

@@ -1,0 +1,335 @@
+// Fresh full-motion path. A change to every slot rules out a stationary
+// donor, not a shared cell. Lifetime = one exposure; published words live
+// for one strip row of that exposure.
+#include "motion_band.h"
+#include "coverage.h"
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+
+namespace palladion::render::tier0::band_sweep {
+#include "motion-sweep.inc"
+}
+
+namespace palladion::pq::motion {
+namespace {
+using namespace render::tier0;
+using namespace render::tier0::band_sweep;
+using U=uint32_t;
+constexpr U wides=width/64;
+constexpr U stop=UINT32_MAX;
+size_t cap(const auto& v) { return v.capacity()*sizeof(v.front()); }
+size_t bytes(const Item& i) {
+  return cap(i.segs)+cap(i.contours)+cap(i.bucket_off)+cap(i.bucket);
+}
+void bucket(Item& it) {
+  constexpr int HA=height,nrows=rows;
+#include "motion-bucket.inc"
+}
+
+struct Pose {
+  MotionEngine e;
+  StripBuffer b;
+  std::vector<U> ordinal;
+  std::array<U,rows> begin;
+  std::vector<U> next;
+  std::vector<uint64_t> active;
+  std::vector<int> queue;
+  // Last command covering this cell, plus one. A zero head is empty.
+  std::array<U,cols> head;
+  size_t live=0;
+
+  explicit Pose(ThreadPool& pool):e(pool) {}
+  void prepare(const DisplayList& source,BandCost& w) {
+    b.width=width; b.height=4;
+    b.tiles_x=wides; b.tiles_y=1; b.wide_w=64;
+    b.tiles.resize(4*wides);
+    const auto& pattern=standard_pattern();
+    b.positions=pattern.positions;
+    for (U j=0;j<4;++j) b.sample_bits|=U(pattern.bits[j])<<(8*j);
+
+    e.W=e.WA=width;
+    e.H=e.HA=height;
+    e.set_pattern(pattern);
+    e.prepare(source,b);
+    e.row_items.resize(rows);
+    ordinal.reserve(e.n_items);
+    for (U i=0;i<source.draws.size();++i) {
+      const auto& draw=source.draws[i];
+      if (draw.color[3]==0 || draw.path->empty()) continue;
+      b.paints.at(ordinal.size()).entity=i+1;
+      ordinal.push_back(i);
+    }
+    if (ordinal.size()!=e.n_items) throw std::logic_error("active ordinal mismatch");
+    w.active+=e.n_items;
+    begin.fill(stop);
+    next.resize(e.n_items);
+    active.resize((e.n_items+63)/64);
+    // Same transformed controls as curve::flatten's Bounds::add. They
+    // determine row admission, not an approximate raster or a time hull.
+    for (U i=0;i<e.n_items;++i) {
+      const auto& d=*e.items[i].draw;
+      curve::Bounds bounds;
+      for (auto p:d.path->points()) {
+        const auto q=d.transform.apply(p);
+        if (!std::isfinite(q.x) || !std::isfinite(q.y))
+          throw std::range_error("nonfinite projected control");
+        bounds.add(q.x,q.y);
+        ++w.points;
+      }
+      const int lo=std::max(0,floor_clamped(bounds.y0,-1,height)>>2);
+      const int hi=std::min(int(rows)-1,floor_clamped(bounds.y1,-1,height)>>2);
+      if (lo>hi) { ++w.culled; continue; }
+      next[i]=begin[lo];
+      begin[lo]=i;
+      w.event_words+=3;
+    }
+  }
+
+  // One full draw activation, not a reflatten for each strip. A
+  // horizontal piece on a boundary belongs to the following row too.
+  void enter(U y,BandCost& w) {
+    constexpr curve::Bounds view{-1,-1,float(width+1),float(height+1)};
+    ++w.event_words;
+    for (U i=begin[y];i!=stop;i=next[i]) {
+      ++w.event_words;
+      auto& item=e.items[i];
+      curve::flatten(*item.draw->path,item.draw->transform,e.cfg.tolerance,item.segs,
+                     {&item.bb,&view,&item.contours});
+      bucket(item);
+      w.segments+=item.segs.size();
+      w.geometry_total+=bytes(item);
+      if (item.row1<0) { item=Item{}; continue; }
+      if (item.row0!=int(y)) throw std::logic_error("activation disagrees with stock row");
+      live+=bytes(item);
+      active[i/64]|=uint64_t{1}<<(i%64);
+      w.bitmap_words+=2;
+    }
+    queue.clear();
+    for (size_t i=0;i<active.size();++i) {
+      ++w.bitmap_words;
+      for (auto bits=active[i];bits;bits&=bits-1) queue.push_back(int(i*64)+std::countr_zero(bits));
+    }
+    w.sweeps+=queue.size();
+  }
+
+  void emit(U y,Scratch& scratch,RowOut& row,BandCost& w) {
+    // Reuse both halves of stock row assembly; a vector swap hands
+    // ownership to the consumer without a final copy of any payload.
+    row.cmds.swap(b.commands);
+    row.data.swap(b.data);
+    queue.swap(e.row_items[y]);
+    e.process_row(int(y),scratch,row);
+    queue.swap(e.row_items[y]);
+    if (!queue.empty()) w.pieces+=scratch.pieces.size();
+    row.cmds.swap(b.commands);
+    row.data.swap(b.data);
+    w.command_words+=b.commands.size();
+    w.coverage_words+=b.data.size();
+    std::ranges::fill(b.tiles,0);
+    head.fill(0);
+    for (const auto& entry:row.entries) {
+      ++w.entries;
+      auto* h=b.tiles.data()+4*entry.wt;
+      h[0]=entry.start;
+      h[1]=entry.count;
+      h[3]=entry.complex;
+      for (U ci=entry.start;ci<entry.start+entry.count;++ci) {
+        const auto cmd=b.commands[2*ci];
+        ++w.command_reads;
+        const U lo=(cmd>>6)&15, hi=(cmd>>12)&15;
+        for (U x=lo;x<=hi;++x) head[16*entry.wt+x]=ci+1;
+        w.head_writes+=hi-lo+1;
+      }
+    }
+  }
+
+  void leave(U y,BandCost& w) {
+    for (int i:queue) if (e.items[i].row1==int(y)) {
+      auto& item=e.items[i];
+      live-=bytes(item);
+      item=Item{};
+      active[i/64]&=~(uint64_t{1}<<(i%64));
+      w.bitmap_words+=2;
+    }
+  }
+  size_t descriptor_bytes() const {
+    return sizeof(*this)+cap(e.items)+cap(e.row_items)+cap(ordinal)+cap(next)+cap(active)+
+           cap(queue)+cap(b.paints)+cap(b.positions);
+  }
+  size_t row_bytes() const { return cap(b.tiles)+cap(b.commands)+cap(b.data); }
+};
+
+// Scan only predecessors intersecting this four-column interval. Heads
+// and positions are local to the current row; no guessed spatial offset.
+U previous(const StripBuffer& b,U ci,U x,BandCost& w) {
+  const U first=b.tiles[4*(x/16)];
+  const U local=x%16;
+  while (ci>first) {
+    const U cmd=b.commands[2*--ci];
+    ++w.command_reads;
+    if (((cmd>>6)&15)<=local && local<=((cmd>>12)&15)) return ci+1;
+  }
+  return 0;
+}
+
+bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w) {
+  ++w.probes;
+  const U field=4*(x/16)+3;
+  w.class_reads+=2;
+  if (((a.b.tiles[field]^b.b.tiles[field])>>(x%16))&1) return false;
+  U i=a.head[x],j=b.head[x];
+  w.head_reads+=2;
+  if (!i || !j) {
+    w.empty+=i==j;
+    return i==j;
+  }
+  for (;;) {
+    const U lhs=a.b.commands[2*(i-1)], rhs=b.b.commands[2*(j-1)];
+    w.command_reads+=2;
+    const U op=lhs&15;
+    if (op!=(rhs&15)) return false;
+    const auto& p=a.b.paints[lhs>>16];
+    if (w.common_paints) {
+      if ((lhs>>16)!=(rhs>>16)) return false;
+    } else {
+      w.paint_bytes+=2*sizeof(Paint);
+      if (p!=b.b.paints[rhs>>16]) return false;
+    }
+    if (op==kOpFill) {
+      w.paint_bytes+=sizeof(U);
+      if (p.flags&kPaintOpaque) {
+        // Full reset of area, four point transmittances and owner.
+        // The global complexity check was deliberately BEFORE culling:
+        // a hidden edge may change the arithmetic at a visible one.
+        ++w.solid;
+        return true;
+      }
+    } else {
+      // Tile origins and command span starts can differ. Compare only
+      // this aligned cell, including every ALPHA point bit or MASK bit.
+      // Row-local data bases are zero in both streams.
+      const U stride=op==kOpMask ? 8 : 2;
+      const U left=4*(x%16);
+      const auto start=[&](const StripBuffer& src,U cursor,U word) {
+        const size_t offset=src.commands[2*(cursor-1)+1];
+        return src.data.data()+offset+stride*(left-((word>>4)&63));
+      };
+      const size_t bytes=4*stride*sizeof(U);
+      w.data_offsets+=2;
+      w.coverage_bytes+=2*bytes;
+      if (std::memcmp(start(a.b,i,lhs),start(b.b,j,rhs),bytes)) return false;
+    }
+    ++w.suffix;
+    i=previous(a.b,i-1,x,w);
+    j=previous(b.b,j-1,x,w);
+    if (!i || !j) {
+      w.equal+=i==j;
+      return i==j;
+    }
+  }
+}
+
+struct Window {
+  std::array<std::unique_ptr<Pose>,steps> poses;
+  std::array<Roles,cols> roles;
+  Scratch scratch;
+  RowOut out;
+  Band band{};
+  void price(BandCost& w) const {
+    size_t geometry=0, row=0, fixed=sizeof(*this);
+    for (const auto& p:poses) {
+      fixed+=p->descriptor_bytes();
+      row+=p->row_bytes();
+      geometry+=p->live;
+    }
+    const auto& s=scratch;
+    row+=cap(s.pieces)+cap(s.ranges)+cap(s.deltas)+cap(s.pt)+cap(s.tiles)+cap(s.spans)+
+        cap(s.counts)+cap(s.wt_cmds)+cap(out.entries)+cap(out.cmds)+cap(out.data);
+    for (const auto& list:s.wt_cmds) row+=cap(list);
+    w.geometry_peak=std::max(w.geometry_peak,geometry);
+    w.row_peak=std::max(w.row_peak,row);
+    w.peak_bytes=std::max(w.peak_bytes,fixed+geometry+row);
+  }
+  void classify(BandCost& w) {
+    for (U x=0;x<cols;++x) {
+      auto& rep=roles[x];
+      U groups=0;
+      for (U k=0;k<steps;++k) {
+        rep[k]=uint8_t(k);
+        for (U j=0;j<k;++j) if (rep[j]==j) {
+          if (equivalent(*poses[k],*poses[j],x,w)) {
+            rep[k]=uint8_t(j);
+            break;
+          }
+          ++w.rejected;
+        }
+        groups+=rep[k]==k;
+        w.repeats+=k>0 && rep[k]!=k && rep[k]!=rep[k-1];
+      }
+      w.classes+=groups==1;
+      w.representatives+=groups;
+    }
+  }
+};
+} // namespace
+
+BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume) {
+  BandCost w;
+  for (const auto& list:frame)
+    if (list.width!=int(width) || list.height!=int(height) || list.draws.size()>kMaxPaints) return w;
+  Window window;
+  w.common_paints=true;
+  for (U k=0;k<steps;++k) {
+    auto& p=window.poses[k];
+    p=std::make_unique<Pose>(pool);
+    p->prepare(frame[k],w);
+    if (k && w.common_paints) {
+      const auto& base=window.poses[0]->b.paints;
+      if (p->b.paints.size()==base.size()) w.paint_bytes+=2*base.size()*sizeof(Paint);
+      w.common_paints=p->b.paints==base;
+    }
+    window.band.streams[k]={&p->b,p->ordinal};
+  }
+  window.band.first=window.roles;
+  for (U y=0;y<rows;++y) {
+    window.band.y=y;
+    for (auto& p:window.poses) {
+      p->enter(y,w);
+      p->emit(y,window.scratch,window.out,w);
+    }
+    window.price(w);
+    for (auto& p:window.poses) p->leave(y,w);
+    window.classify(w);
+    consume(window.band);
+  }
+  w.accepted=true;
+  return w;
+}
+
+std::ostream& operator<<(std::ostream& out,const BandCost& w) {
+  return out<<"accepted="<<w.accepted<<" common_paints="<<w.common_paints
+    <<" active="<<w.active<<" culled="<<w.culled<<" hull_points="<<w.points
+    <<" event_B="<<4*w.event_words<<" bitmap_B="<<8*w.bitmap_words
+    <<" segments="<<w.segments<<" sweeps="<<w.sweeps<<" pieces="<<w.pieces
+    <<" entries="<<w.entries<<" cmd_u32="<<w.command_words<<" data_u32="<<w.coverage_words
+    <<" header_B="<<16*rows*wides*steps<<" row_copy_B="<<4*w.command_words
+    <<" pose_cells="<<size_t(cols)*rows*steps<<" reps="<<w.representatives
+    <<" one="<<w.classes<<" repeats="<<w.repeats<<" probes="<<w.probes
+    <<" empty="<<w.empty<<" solid="<<w.solid<<" whole="<<w.equal
+    <<" suffix="<<w.suffix<<" rejected="<<w.rejected
+    <<" heads_B="<<4*(size_t(cols)*rows*steps+w.head_reads+w.head_writes)
+    <<" cmd_read_B="<<4*w.command_reads<<" class_read_B="<<4*w.class_reads
+    <<" paint_check_B="<<w.paint_bytes<<" offsets_B="<<4*w.data_offsets
+    <<" cov_compare_B="<<w.coverage_bytes<<" role_B="<<size_t(cols)*rows*steps
+    <<" geometry_peak_B="<<w.geometry_peak<<" geometry_all_B="<<w.geometry_total
+    <<" row_peak_B="<<w.row_peak<<" producer_peak_B="<<w.peak_bytes;
+}
+} // namespace palladion::pq::motion

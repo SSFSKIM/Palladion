@@ -39,6 +39,25 @@ size_t geometry(const MotionEngine& e) {
   return bytes;
 }
 
+// Discovery is after expansion. In particular, two stroked draws may
+// both have identity transforms and different device-space paths. A
+// shared Path is a shortcut only within the pinned, immutable input.
+bool same_value(const Draw& a,const Draw& b,Price& cost) {
+  cost.key_bytes+=sizeof(a.transform)+sizeof(a.color)+sizeof(a.rule);
+  if (a.rule!=b.rule || std::memcmp(&a.transform,&b.transform,sizeof(a.transform)) ||
+      std::memcmp(a.color.data(),b.color.data(),sizeof(a.color))) return false;
+  if (a.path==b.path) {
+    ++cost.aliases;
+    return true;
+  }
+  auto same=[&](const auto& x,const auto& y) {
+    if (x.size()!=y.size()) return false;
+    const size_t n=x.size()*sizeof(x.front());
+    cost.path_bytes+=n;
+    return !n || std::memcmp(x.data(),y.data(),n)==0;
+  };
+  return same(a.path->verbs(),b.path->verbs()) && same(a.path->points(),b.path->points());
+}
 struct Key {
   U slot;
   curve::Path path;
@@ -46,16 +65,7 @@ struct Key {
   std::array<float,4> colour;
   FillRule rule;
   bool matches(const Draw& d,Price& cost) const {
-    cost.key_bytes+=sizeof(transform)+sizeof(colour)+sizeof(rule);
-    if (rule!=d.rule || std::memcmp(&transform,&d.transform,sizeof(transform)) ||
-        std::memcmp(colour.data(),d.color.data(),sizeof(colour))) return false;
-    auto same=[&](const auto& x,const auto& y) {
-      if (x.size()!=y.size()) return false;
-      const size_t n=x.size()*sizeof(x.front());
-      cost.path_bytes+=n;
-      return !n || std::memcmp(x.data(),y.data(),n)==0;
-    };
-    return same(path.verbs(),d.path->verbs()) && same(path.points(),d.path->points());
+    return same_value({&path,transform,colour,rule,0},d,cost);
   }
 };
 
@@ -156,26 +166,13 @@ struct Discovery {
   }
 };
 
-// The stock preparer assigns compact ranks after removing inactive and
-// empty paths. Supply only those draws and tag ranks by source ordinal.
-void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t> track,
-                Part& part,Discovery rec,Price& w,U k=steps) {
+// The selected route borrows already tagged sublists. Only the full
+// display-list route needs a second copy to partition and assign tags.
+void generate(MotionEngine& e,const DisplayList& list,Part& part,Discovery rec,Price& w,
+              U k,size_t copied) {
   const bool moving=k!=steps;
-  DisplayList list{int(width),int(height),{}};
-  const auto n=std::count(track.begin(),track.end(),uint8_t(moving));
-  w.partition_slots+=2*track.size(); // count, then select by membership
-  list.draws.reserve(n);
-  part.ordinal.reserve(n);
-  for (U i=0;i<track.size();++i) {
-    const auto& d=input.draws[i];
-    if (track[i]!=moving || d.color[3]==0 || d.path->empty()) continue;
-    list.draws.push_back(d);
-    list.draws.back().entity=i+1;
-    part.ordinal.push_back(i);
-  }
-  w.sublist_bytes+=list.draws.size()*sizeof(Draw);
   ++w.builds;
-  w.flat+=list.draws.size();
+  w.flat+=part.ordinal.size();
   e.W=e.WA=width;
   e.H=e.HA=height;
   e.set_pattern(standard_pattern());
@@ -204,8 +201,29 @@ void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t
   }
   e.contact={};
   e.base={};
-  w.workspace=std::max(w.workspace,tmp.bytes()+cap(list.draws)+
+  w.workspace=std::max(w.workspace,tmp.bytes()+copied+
       (moving ? sizeof(e)+geometry(e) : 0));
+}
+
+// The stock preparer assigns compact ranks after removing inactive and
+// empty paths. Supply only those draws and tag ranks by source ordinal.
+void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t> track,
+                Part& part,Discovery rec,Price& w,U k=steps) {
+  const bool moving=k!=steps;
+  DisplayList list{int(width),int(height),{}};
+  const auto n=std::count(track.begin(),track.end(),uint8_t(moving));
+  w.partition_slots+=2*track.size(); // count, then select by membership
+  list.draws.reserve(n);
+  part.ordinal.reserve(n);
+  for (U i=0;i<track.size();++i) {
+    const auto& d=input.draws[i];
+    if (track[i]!=moving || d.color[3]==0 || d.path->empty()) continue;
+    list.draws.push_back(d);
+    list.draws.back().entity=i+1;
+    part.ordinal.push_back(i);
+  }
+  w.sublist_bytes+=list.draws.size()*sizeof(Draw);
+  generate(e,list,part,rec,w,k,cap(list.draws));
 }
 
 } // namespace
@@ -383,7 +401,16 @@ Exposure Producer::exposure() const {
   return {state->live->labels,state->current,state->live->previous,work.cold,state.get()};
 }
 
+void Producer::reset() {
+  state.reset();
+  work={};
+}
+bool Producer::build(const Frame& frame) { return produce(frame,{},true); }
 bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
+  return produce(frame,moving,false);
+}
+
+bool Producer::produce(const Frame& frame,std::span<const uint8_t> moving,bool discover) {
   work={};
   auto s=std::move(state); // a refusal or throw revokes both donor and history
   work.cold=!s;
@@ -393,44 +420,118 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
     return false;
   };
   if (s) s->live.reset();
-  if (moving.empty() || moving.size()>kMaxPaints ||
-      std::ranges::any_of(moving,[](auto b){return b>1;})) return reject(Route::Unsupported);
+  const auto n=frame[0].draws.size();
+  if (!n || n>kMaxPaints || (!discover && (moving.size()!=n ||
+      std::ranges::any_of(moving,[](auto b){return b>1;})))) return reject(Route::Unsupported);
   for (const auto& d:frame) {
-    if (d.width!=int(width) || d.height!=int(height) || d.draws.size()!=moving.size())
+    if (d.width!=int(width) || d.height!=int(height) || d.draws.size()!=n)
       return reject(Route::Unsupported);
     for (const auto& x:d.draws) {
       ++work.slots;
       if (!x.path) return reject(Route::Unsupported);
     }
   }
-  if (std::ranges::all_of(moving,[](auto b){return b!=0;})) return reject(Route::Broad);
+  std::vector<uint8_t> found;
+  if (discover) {
+    if (s && s->membership.size()!=n) return reject(Route::Mismatch);
+    found.resize(n);
+    work.discovery_bytes=cap(found);
+    work.workspace=work.discovery_bytes;
+    for (size_t i=0;i<n;++i) {
+      for (U k=1;k<steps;++k) {
+        ++work.discovery_pairs;
+        if (!same_value(frame[0].draws[i],frame[k].draws[i],work)) {
+          ++work.movers;
+          found[i]=1;
+          break;
+        }
+      }
+      // A held mover is not necessarily back at the original placement.
+      if (s) found[i]|=s->membership[i];
+    }
+    moving=found;
+  }
+  work.tracked=std::count(moving.begin(),moving.end(),uint8_t{1});
+  if (work.tracked==n) return reject(Route::Broad);
   if (!s) {
     s=std::make_unique<State>(pool,policy);
     s->remember(frame[0],moving);
   } else if (!std::ranges::equal(moving,s->membership)) return reject(Route::Mismatch);
-  for (const auto& d:frame)
+  // Discovery already checked all static poses against the opening.
+  // A warm donor also needs that opening compared to the owned key.
+  const U checks=discover ? (work.cold ? 0 : 1) : steps;
+  for (U k=0;k<checks;++k)
     for (const auto& key:s->key)
-      if (!key.matches(d.draws[key.slot],work)) return reject(Route::Mismatch);
+      if (!key.matches(frame[k].draws[key.slot],work)) return reject(Route::Mismatch);
+  moving=s->membership;
+  std::vector<uint8_t>().swap(found);
 
+  std::vector<U> labels;
+  labels.reserve(moving.size());
+  for (const auto& d:frame[0].draws) labels.push_back(d.entity);
+  return assemble(std::move(s),std::move(labels),[&](MotionEngine& e,Part& p,Discovery rec,U k) {
+    build_part(e,frame[k==steps ? 0 : k],moving,p,rec,work,k);
+  });
+}
+
+void Producer::retire_current() {
+  if (state) state->live.reset();
+  work={};
+}
+
+bool Producer::selected(const DisplayList* fixed,std::span<const DisplayList> poses,
+                        std::span<const uint8_t> moving,std::vector<U> labels) {
+  auto s=std::move(state);
+  work.cold=!s;
+  if (work.cold!=(fixed!=nullptr) || poses.size()!=steps || labels.size()!=moving.size()) return false;
+  work.tracked=poses[0].draws.size();
+  work.partition_slots=moving.size();
+  if (!s) {
+    s=std::make_unique<State>(pool,policy);
+    s->membership.assign(moving.begin(),moving.end());
+    // Resident rows use only the prepared geometry after admission.
+    // On-demand repair needs its own copy of the stationary values.
+    if (policy==Repair::OnDemand) {
+      s->key.reserve(fixed->draws.size());
+      for (const auto& d:fixed->draws)
+        s->key.push_back({d.entity-1,*d.path,d.transform,d.color,d.rule});
+    }
+  } else if (!std::ranges::equal(moving,s->membership)) return false;
+  return assemble(std::move(s),std::move(labels),[&](MotionEngine& e,Part& p,Discovery rec,U k) {
+    const auto& list=k==steps ? *fixed : poses[k];
+    p.ordinal.reserve(list.draws.size());
+    for (const auto& d:list.draws) {
+      ++work.slots;
+      if (d.color[3]!=0 && !d.path->empty()) p.ordinal.push_back(d.entity-1);
+    }
+    generate(e,list,p,rec,work,k,0);
+  });
+}
+
+template<class Build>
+bool Producer::assemble(std::unique_ptr<State> s,std::vector<U> labels,Build build) {
   s->live=std::make_unique<Mobile>();
   auto& live=*s->live;
   const Discovery rec{s->background,s->current,live};
   if (work.cold) {
-    build_part(*s->scenery,frame[0],moving,s->fixed,rec,work);
+    build(*s->scenery,s->fixed,rec,steps);
     if (policy==Repair::OnDemand) {
       work.workspace+=sizeof(*s->scenery)+geometry(*s->scenery);
       s->scenery.reset();
     }
   }
-  live.labels.reserve(moving.size());
-  for (const auto& d:frame[0].draws) live.labels.push_back(d.entity);
+  live.labels=std::move(labels);
   for (U i=0;i<cells;++i) live.previous[i]=s->current[i]!=0;
   s->current.fill(0);
   for (U k=0;k<steps;++k) {
     MotionEngine engine(pool);
-    build_part(engine,frame[k],moving,live.poses[k],rec,work,k);
+    build(engine,live.poses[k],rec,k);
   }
-  if (!s->discover(pool,work)) return reject(Route::Broad);
+  if (!s->discover(pool,work)) {
+    work.route=Route::Broad;
+    s->price(work);
+    return false;
+  }
   s->price(work);
   state=std::move(s);
   work.route=Route::Accepted;
@@ -439,6 +540,8 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
 
 std::ostream& operator<<(std::ostream& out,const Price& w) {
   return out<<"route="<<int(w.route)<<" cold="<<w.cold<<" slots="<<w.slots
+    <<" movers="<<w.movers<<" tracked="<<w.tracked<<" discover_pairs="<<w.discovery_pairs
+    <<" aliases="<<w.aliases<<" discovery_B="<<w.discovery_bytes
     <<" slot_key_B="<<w.key_bytes<<" path_cmp_B="<<w.path_bytes<<" sublist_B="<<w.sublist_bytes
     <<" partition_slots="<<w.partition_slots
     <<" builds="<<w.builds<<" flat="<<w.flat<<" segments="<<w.segments

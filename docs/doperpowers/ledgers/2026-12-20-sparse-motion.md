@@ -107,3 +107,26 @@ with spatial proofs, 1,338,780 collapsing equal final records too.
 These are sizes, **not a transported stream**: the witness expands
 representatives at the sender, retains a 16,588,800 B canvas and
 omits allocator and oracle from named estimates. Not timings.
+
+## When all 2,217 paths move
+
+[Flight probe](2026-12-20-flight.counts) at 7d1c1dfd3, same setup,
+Authored.Flight. Keep eight four-pixel-high rows. Find identical
+visible command suffixes **within** the exposure, including global
+class, ordered paint, tag and aligned coverage. The payload-blind
+control at 2c68fa104 got the packed sample wrong at (67,0), step 1.
+
+On flight 200, 16,588,800 dense pixel poses became 4,974,585 with
+only spatial sharing, 4,961,552 with only temporal sharing and
+3,461,897 with both. The joint path used 662,040 folds, 5,321,388
+payload bytes including labels and 10,101,440 named rolling bytes
+excluding expanded inputs, Worker, receiver and oracle. But the
+proof read 90,366,016 coverage bytes alone, **in addition** to
+116,866,548 receiver source bytes. All 9,472 strokes still expanded.
+On settle 274 joint replay takes only 810,306 sites but it can't
+skip the dense bridge or most geometry as projection can. Keep
+both approaches for comparison, not an unconditional new route.
+
+Only 51 returns after interruptions compared with 726,652 adjacent
+matches in flight; at settle, 3 vs 894,516. Test just the previous
+pose before investing in a more elaborate recurrence cache.
