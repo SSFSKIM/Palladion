@@ -182,11 +182,12 @@ class Table(KeyedGroup):
         return mob_table
 
     def _line(self, kind: str, group: VGroup, frame: MembersFrame, start, end) -> None:
-        """A line from `start` to `end` in the entries' frame, taken by the table."""
+        """Build a divider in the entries' frame. All parallel lines use the
+        same geometry, so one add per axis can preserve their placement
+        without taking a rollback snapshot of the whole table per line."""
         line = frame.to_scene(Line(start, end, **{"key": self.child_key(f"{kind}_line.{len(group)}"),
                                                   **self.line_config}))
         group.add(line)
-        add_as_drawn(self, line)
 
     def _add_horizontal_lines(self):
         frame = MembersFrame([self.elements])
@@ -203,6 +204,8 @@ class Table(KeyedGroup):
             top_next, bottom = frame.critical(rows[k + 1], UP)[1], frame.critical(rows[k], DOWN)[1]
             anchor = top_next + 0.5 * (bottom - top_next)
             self._line("horizontal", line_group, frame, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
+        if len(line_group):
+            add_as_drawn(self, *line_group)
         self.horizontal_lines = line_group
         return self
 
@@ -221,6 +224,8 @@ class Table(KeyedGroup):
             left_next, right = frame.critical(columns[k + 1], LEFT)[0], frame.critical(columns[k], RIGHT)[0]
             anchor = left_next + 0.5 * (right - left_next)
             self._line("vertical", line_group, frame, [anchor, anchor_bottom, 0], [anchor, anchor_top, 0])
+        if len(line_group):
+            add_as_drawn(self, *line_group)
         self.vertical_lines = line_group
         return self
 
