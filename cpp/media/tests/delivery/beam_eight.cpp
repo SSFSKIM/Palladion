@@ -27,6 +27,8 @@
 #include "perf/pq_shot/beam_clock.h"
 #include "perf/pq_shot/beam_opening.h"
 #include "perf/c11/pq_incremental/n1/beam_eight.h"
+#include "perf/pq_shot/beam_panel.h"
+#include "beam_cold.h"
 
 namespace palladion::eval {
 std::vector<std::uint8_t> clock_slice(const SceneEvaluator&,std::span<const std::int64_t>);
@@ -67,6 +69,7 @@ Bytes regular(const eval::SceneEvaluator& e,int frame,int poses) {
 }
 
 struct Bill {
+  pq::cold::Cost cold;
   size_t poses=0,snapshots=0,fetch=0,draws=0,strokes=0,paths=0,points=0,expanded=0,entities=0;
   void report(const char* role) const {
     std::cout<<"eightBatch role="<<role<<" poses="<<poses<<" snapshot_B="<<snapshots
@@ -91,7 +94,7 @@ struct Batch {
   t::OverlayLists lists;
   ir::Hash first,display,frame_key;
   Batch(const eval::SceneEvaluator& e,const ir::Hash& package,const Bytes& data,
-        std::span<const Tick> ticks,bool mid,Bill& b) {
+        std::span<const Tick> ticks,bool mid,Bill& b,bool panel) {
     const auto& s=*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
     auto any=[](const auto* v){return v && v->size();};
     need(!any(s.tier1()->draws()) && !any(s.tier1()->cards()) &&
@@ -122,13 +125,16 @@ struct Batch {
       colour.hash(frame_key);
       display=colour.finish();
     }
-    t::overlay_lists(s,W,H,[&](const schema::Hash256& h) {
+    t::PathResource fetch=[&](const schema::Hash256& h) {
       ir::Hash hash;
       std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
       auto value=e.resource(hash).value();
       b.fetch+=value.size();
       return value;
-    },t::kFlattenTolerance,lists);
+    };
+    // The keys and original step counts above are intentionally unchanged.
+    if (panel) pq::cold::Gate(b.cold).gather(s,fetch,lists);
+    else t::overlay_lists(s,W,H,fetch,t::kFlattenTolerance,lists);
     need(lists.steps.size()==ticks.size(),"expanded pose count");
     b.poses+=ticks.size();
     b.snapshots+=data.size();
@@ -144,16 +150,29 @@ struct Batch {
   }
 };
 
-void send(const eval::SceneEvaluator& e,const ir::Hash& package,const char* path,bool mid) {
+struct Dense {
+  pqbeam::TimeHistory history;
+  t::ThreadPool pool{1};
+  t::StripBuilder builder{pool};
+  t::StripBuffer stock;
+  std::span<const pqbeam::Record> gather(const t::DisplayList& list) {
+    builder.build(list,{},stock);
+    need(stock.width==W && stock.height==H && stock.mode==t::Mode::Hybrid64 &&
+         !stock.stats.gap_violations,"stock mode or gap");
+    return history.gather(list,stock);
+  }
+};
+
+void send(const eval::SceneEvaluator& e,const ir::Hash& package,const char* path,bool mid,bool panel) {
   need(!std::filesystem::exists(path),"existing packet");
   wire::Writer out(path,mid);
   Bill opening,display;
   std::unique_ptr<pqbeam::OpeningLabels> picks;
   if (mid) picks=std::make_unique<pqbeam::OpeningLabels>();
-  pqbeam::TimeHistory history;
-  t::ThreadPool pool(1);
-  t::StripBuilder builder(pool);
-  t::StripBuffer stock;
+  std::unique_ptr<Dense> dense;
+  std::unique_ptr<pqbeam::PanelHistory> local;
+  if (panel) local=std::make_unique<pqbeam::PanelHistory>();
+  else dense=std::make_unique<Dense>();
   for (int f=0;f<N;++f) {
     const int frame=A+f;
     const Schedule s(e,frame,mid);
@@ -161,21 +180,18 @@ void send(const eval::SceneEvaluator& e,const ir::Hash& package,const char* path
     if (mid) {
       // Pay for the one real opening evaluation and stroke expansion.
       // No opening colours, edge fans, stock strips or midpoint proxies.
-      Batch tap(e,package,regular(e,frame,1),std::span<const Tick>(&s.opening,1),false,opening);
+      Batch tap(e,package,regular(e,frame,1),std::span<const Tick>(&s.opening,1),false,opening,panel);
       const auto labels=picks->gather(tap.lists.steps.front());
       need(labels.size()==M,"opening extent");
       out.open(f,s.opening,labels);
       open_key=tap.first;
     }
     Batch batch(e,package,mid ? eval::clock_slice(e,s.ticks) : regular(e,frame,K),
-                s.ticks,mid,display);
+                s.ticks,mid,display,panel);
     if (!mid) open_key=batch.first;
     for (int j=0;j<K;++j) {
       const auto& list=batch.lists.steps[j];
-      builder.build(list,{},stock);
-      need(stock.width==W && stock.height==H && stock.mode==t::Mode::Hybrid64 &&
-           !stock.stats.gap_violations,"stock mode or gap");
-      const auto rows=history.gather(list,stock);
+      const auto rows=panel ? local->gather(list) : dense->gather(list);
       need(rows.size()==M,"display extent");
       out.add(f,j,s.ticks[j],rows);
     }
@@ -189,7 +205,14 @@ void send(const eval::SceneEvaluator& e,const ir::Hash& package,const char* path
   need(n && n==std::filesystem::file_size(path),"packet length");
   display.report("display");
   opening.report("opening");
-  history.report();
+  if (panel) {
+    for (const auto* b:{&display,&opening})
+      need(b->cold.inputs==b->entities && b->cold.expanded+b->cold.skip_stroke==b->strokes &&
+           b->cold.selected==b->draws,"unbilled panel selection");
+    display.cold.report("display");
+    opening.cold.report("opening");
+    local->report();
+  } else dense->history.report();
   if (picks) picks->report();
 }
 
@@ -243,6 +266,8 @@ void audit(const eval::SceneEvaluator& e,char** paths) {
 } // namespace
 
 int main(int argc,char** argv) try {
+  const bool panel=argc>1 && std::string_view(argv[1])=="--panel";
+  if (panel) { --argc; ++argv; }
   const std::string_view mode=argc>1 ? argv[1] : "";
   const bool test=mode=="audit";
   need((test && argc==7) || ((mode=="MID" || mode=="LEFT") && argc==5),
@@ -260,7 +285,12 @@ int main(int argc,char** argv) try {
     audit(*e,argv+4);
     pqbeam::eight::controls();
     pqbeam::openingControls();
-  } else send(*e,pkg->package_hash,argv[4],mode=="MID");
+    if (panel) {
+      palladion::pq::cold::controls();
+      pqbeam::panelControls();
+      std::cout<<"PASS coldControls\n";
+    }
+  } else send(*e,pkg->package_hash,argv[4],mode=="MID",panel);
   struct rusage ru{};
   need(!getrusage(RUSAGE_SELF,&ru),"usage");
   std::cout<<"eightChild peak_KiB="<<ru.ru_maxrss<<"\nPASS eight "<<mode<<'\n';
