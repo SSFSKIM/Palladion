@@ -1,5 +1,15 @@
 # How much light variation does one centroid miss?
 
+**Keep one transmitted centroid on the original window.** In
+`199d5fc2a:docs/doperpowers/ledgers/2026-12-20-classroom-joint/sheet.counts`
+(source `a65fd71c9`), 18,883,746 quadrature samples plus 169,573
+repeated anchors changed **zero of 97,200** rounded endpoint pixels.
+Peak All−Fine was 1.604e−8 display codes; peak temporal discrepancy
+1.491e−8. The independent Tensor−Fine endpoint gap stayed below
+2e−13, and holding only specular fixed peaked at 1.819e−8. This is
+a nearly face-on crop (minimum N·V 0.9875) with **no metal**. It
+does not establish a general shading rule for grazing reflections.
+
 The comparison is **All − Fine**. It asks about integrating
 view-dependent light within a visible owner's aperture, *not*
 whether the Screen transmission, opaque geometry, Mid8 clock,
@@ -57,6 +67,17 @@ subdivision found ID 98800 with normalized weight 3.22787e−51,
 absent in All. No B/C scores from that attempt. A had no metal,
 no facing flips and minimum N·V 0.98755. The synthetic GGX control
 had 0.008874 relative centroid error; do not attribute it to A.
+
+**Resolved in the sheet receipt:** 351 rational replays (21/266/64
+in A/B/C). Strict binary128 subdivision **failed twice** in B,
+both on ID 98800: the original witness and (928,400), frame 201,
+shutter index 2, weight 4.34441e−48. Both exact masses were zero.
+These were spurious positive regions in the diagnostic, not owners
+missing from All. Strict primary support passed all three versions.
+The largest challenged radii were ≤6.952e−47 in W and ≤2.848e−43
+in RGB, with zero post-addition code effect. Relative mass alerts
+above 1% were on weights ≤7.299e−17; no positive-area cutoff was
+needed. Keep the exact replay as a diagnostic, not a rendering cost.
 
 The diagnostic repeats every contested ID set, owner mass ratio
 off by more than 1%, or negative triangle event using the original
