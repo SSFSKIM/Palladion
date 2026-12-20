@@ -464,3 +464,39 @@ the seam:
    path. The named sender peak excludes allocator overhead, transient
    growth and sort stack. Pixel/pose dispatch, stock records, creation
    of the input field and 3D polygon intersection are separate bills.
+
+Receipt `cbb57ca9b`: 43,610 and 5,264 supplemental bytes for 984 and
+80 nonopaque complex/uncertain visits. This **selected** comparison
+cannot price an all-address handoff: the classification itself came
+from the arrangement. The direct source experiment at the same pin
+produced 3,541 and 336 fans at those sites, not necessarily the same
+decomposition, even when the transmitted fields agree.
+
+## Direct ordered handoff
+
+[The direct codec](beam_wire.h) supersedes the private literal control
+in `9eae40c33`. Both sides must use the same variant: the harness's
+outer framing does not distinguish them. It consumes only sorted
+addresses and sixteen original records per site. Neither the chart
+of transmission classes nor the old qualified-site list enters it.
+An interior jump passing through the fan anchor can leave **only
+wall fans**, so preserve the sender's explicit nonuniform type.
+
+* Position deltas refer to x-major addresses, not input traversal
+  of a framebuffer. The count, addresses and one shared selector byte
+  per site are separate costs. The other predictors reset per site.
+* Stock half words and opening-owner words are independent. Each
+  channel uses zero, one opening update, a 16-bit change mask, or
+  literals when deltas would cost more. Changes to just one point
+  record, just an owner, or just the backdrop program must survive.
+* A mixed type sequence costs 32 bits. A boundary may reuse the last
+  boundary at this address only if **all ordered bits** of its fans
+  agree. This does not coalesce shutter runs. Each fresh fan carries
+  five three-bit selectors and its weight sign. Encode +0 and +1
+  directly; otherwise use binary64 literals or the five most recent
+  literals for coordinates or magnitudes. Keep negative zero.
+* Sum `count_B + address_B + modes_B + raw_B + owner_B + tags_B +
+  geometry_B` for the actual body. Add external framing once. Payload
+  size is not the receiver's resident size: this driver materializes
+  all sixteen records and their vectors. Growth copies and named
+  scratch are reported separately. No timing or device claim follows.
