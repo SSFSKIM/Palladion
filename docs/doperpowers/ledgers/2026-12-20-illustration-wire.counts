@@ -1,0 +1,25 @@
+# ac16821a6 whole-cell control; expected strict less-than failure
+verified illustration 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd [60, 1] 360
+[  PASSED  ] 5 tests.
+transport frame=274 cold=1 sites=951472 applied=129600 restored=0 flat=105894 literals=485190 comparisons=1944000 bursts=270 staging_B=16568 labels_B=8868 post_B=4408788 sent_B=4408788 receiver_B=16597668 scatter_B=16588800
+Expected: (actual) < (post), actual: 4408788 vs 4408788
+transport frame=275 cold=0 sites=385037 applied=4928 restored=108 flat=2879 literals=35663 comparisons=73920 bursts=19 staging_B=16568 labels_B=8868 post_B=313884 sent_B=313884 receiver_B=16597668 scatter_B=630784
+Expected: (actual) < (post), actual: 313884 vs 313884
+transport frame=295 cold=0 sites=282837 applied=5278 restored=2106 flat=3024 literals=39088 comparisons=79170 bursts=21 staging_B=16568 labels_B=8868 post_B=342684 sent_B=342684 receiver_B=16597668 scatter_B=675584
+Expected: (actual) < (post), actual: 342684 vs 342684
+transport frame=310 cold=0 sites=382922 applied=5338 restored=446 flat=3234 literals=36898 comparisons=80070 bursts=20 staging_B=16568 labels_B=8868 post_B=325404 sent_B=325404 receiver_B=16597668 scatter_B=683264
+Expected: (actual) < (post), actual: 325404 vs 325404
+transport frame=274 cold=0 sites=396427 applied=6255 restored=1354 flat=3981 literals=40365 comparisons=93825 bursts=22 staging_B=16568 labels_B=8868 post_B=356808 sent_B=356808 receiver_B=16597668 scatter_B=800640
+Expected: (actual) < (post), actual: 356808 vs 356808
+transport frame=290 cold=1 sites=841292 applied=129600 restored=0 flat=105749 literals=487365 comparisons=1944000 bursts=271 staging_B=16568 labels_B=8868 post_B=4426188 sent_B=4426188 receiver_B=16597668 scatter_B=16588800
+Expected: (actual) < (post), actual: 4426188 vs 4426188
+[  PASSED  ] 0 tests.
+# 026b059b0 transitions
+verified illustration 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd [60, 1] 360
+transport frame=274 cold=1 sites=951472 applied=129600 restored=0 flat=105894 literals=298255 comparisons=483255 bursts=179 staging_B=16456 labels_B=8868 post_B=4408788 sent_B=2913308 receiver_B=16597668 scatter_B=16588800
+transport frame=275 cold=0 sites=385037 applied=4928 restored=108 flat=2879 literals=21743 comparisons=47160 bursts=12 staging_B=16456 labels_B=8868 post_B=313884 sent_B=202524 receiver_B=16597668 scatter_B=630784
+transport frame=295 cold=0 sites=282837 applied=5278 restored=2106 flat=3024 literals=23683 comparisons=44415 bursts=13 staging_B=16456 labels_B=8868 post_B=342684 sent_B=219444 receiver_B=16597668 scatter_B=675584
+transport frame=310 cold=0 sites=382922 applied=5338 restored=446 flat=3234 literals=22110 comparisons=47355 bursts=13 staging_B=16456 labels_B=8868 post_B=325404 sent_B=207100 receiver_B=16597668 scatter_B=683264
+transport frame=274 cold=0 sites=396427 applied=6255 restored=1354 flat=3981 literals=23978 comparisons=51555 bursts=14 staging_B=16456 labels_B=8868 post_B=356808 sent_B=225712 receiver_B=16597668 scatter_B=800640
+transport frame=290 cold=1 sites=841292 applied=129600 restored=0 flat=105749 literals=299820 comparisons=479475 bursts=180 staging_B=16456 labels_B=8868 post_B=4426188 sent_B=2925828 receiver_B=16597668 scatter_B=16588800
+[  PASSED  ] 2 tests.

@@ -130,3 +130,47 @@ both approaches for comparison, not an unconditional new route.
 Only 51 returns after interruptions compared with 726,652 adjacent
 matches in flight; at settle, 3 vs 894,516. Test just the previous
 pose before investing in a more elaborate recurrence cache.
+
+## Limit histories, index visible spans
+
+[All alternatives](2026-12-20-flight-adjacent.counts), pin
+666d7d5ed. Authored.Flight includes discovery reads in proof plus
+source, then adds index I/O separately. CPU work, not bus traffic.
+
+| Proof and replay | Flight 200, B incl index | Settle 274, B incl index |
+|---|---:|---:|
+| All earlier poses, early word exit | 194,654,476 | 119,956,612 |
+| Just predecessor | 159,993,264 | 116,532,692 |
+| Empty or terminal opaque | 148,221,477 | 144,771,927 |
+| Predecessor + reverse incidence | 137,522,104 | 104,576,064 |
+
+Dropping interrupted reuse costs 681 extra sites on flight and
+48 on settle. Terminal proof costs 2,496,253 extra sites on
+settle. Prefer adjacent. A reverse index of up to 64 commands
+per wide header, stopping at an opaque fill, cuts the flight to
+3,331,598 sites and 6,672,684 applications. It reduces opaque
+prefix work, but still needs a full expanded input and a new
+geometry pass. Keep projection on the warm sparse path.
+
+## Materialized colour and picking transport
+
+[Whole-cell control and transition packets](2026-12-20-illustration-wire.counts).
+Authored.Transport at 026b059b0 emits 17 bits of 4×4 cell address
+and 15 transition bits per header, then the initial pair and one
+RGBA/owner pair per change in row-major order. This buys sharing
+within mixed cells. No prior picture at the sender. The receiver
+keeps contiguous RGBA and owner arrays, plus the refreshed opening
+label map. The dense oracle runs **after** consumption; every
+pixel, owner and pick must match, including prior-only restores.
+Ordinary flight and hold invalidate this receiver, not encoded
+here. Five small motion controls passed in the comparison build.
+
+Four hot visits: **854,780 B** including 35,472 B of labels vs
+1,338,780 B for whole-cell equality at ac16821a6. That control
+matched stock but failed the strict reduction on all six admitted
+visits. The candidate spent 190,485 pair comparisons, 91,514
+literals, 52 synchronous bursts and 16,456 B sender staging.
+Receiver: 16,597,668 B resident, 2,790,272 B of colour and owner
+writes excluding labels. Two cold starts cost 2,913,308 and
+2,925,828 B respectively. This tests ordered in-process transfer,
+not device traffic, dropped messages or encoder submission.
