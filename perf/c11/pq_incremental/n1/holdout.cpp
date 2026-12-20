@@ -54,7 +54,7 @@ constexpr Arm selection{"opening",1,false};
 std::vector<Tick> select(Clock grid,Arm arm){
     need(grid.size()==size_t(arm.n*(arm.mid?2:1)),"wrong timestamp count");
     std::vector<Tick> out(arm.n);
-    for(int j=0;j<arm.n;++j)out[j]=grid[arm.mid?2*j:j];
+    for(int j=0;j<arm.n;++j)out[j]=grid[arm.mid?2*j+1:j];
     return out;
 }
 std::vector<Tick> times(const eval::SceneEvaluator& e,int frame,Arm arm){
