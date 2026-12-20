@@ -430,3 +430,5 @@ TEST(Authored, Linearity) {
 #include "stock_pair.inc"
 } // namespace
 } // namespace palladion::pq::motion
+
+#include "film_source.inc"
