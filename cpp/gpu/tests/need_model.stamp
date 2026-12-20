@@ -1,1 +1,187 @@
-fnv1a64 c2ada4e2c8a994bc closes-after 59 states 58356634 transitions 692701008
+fnv1a64 2be746f1d395001a classes 170 worlds 51025 states 2924487707 transitions 11922370420 perclass 180e28f770e9a58a
+named: 134 worlds (fourth and their red forms), 12271062 states
+checks: sound never, gate entries at most k (most seen 3), quiescent feasibility and terminality, acyclic with arrivals, releases, publications, grows and limit changes frozen
+cpu-s: classes 10485, named 29; largest world 4178606 states
+probe: seeds 1-12, 250 worlds each: 2569 run, 431 skipped (419 past 3000000 states, 12 past the slots), 14.4% skipped; smaller probes (over a third skipped): none
+class adm10+adm10 worlds 120 states 159014 transitions 416947 quiescent 287 sleepers 648 publications 35820 largest 14943 entries 2 cpu 0.1
+class adm10+adm11 worlds 216 states 2748366 transitions 9218628 quiescent 1138 sleepers 2423 publications 282430 largest 291663 entries 2 cpu 5.0
+class adm10+adm12 worlds 216 states 1224518 transitions 3749136 quiescent 1142 sleepers 2445 publications 165419 largest 78608 entries 2 cpu 1.5
+class adm10+adm20 worlds 216 states 726088 transitions 2183143 quiescent 900 sleepers 1952 publications 145419 largest 46587 entries 2 cpu 0.8
+class adm10+adm21 worlds 216 states 1959354 transitions 6491994 quiescent 1270 sleepers 2715 publications 247704 largest 113664 entries 2 cpu 3.0
+class adm10+creD10 worlds 180 states 292406 transitions 826066 quiescent 480 sleepers 1234 publications 63418 largest 10698 entries 2 cpu 0.3
+class adm10+creD11 worlds 216 states 3195364 transitions 10956606 quiescent 788 sleepers 2006 publications 355760 largest 150900 entries 2 cpu 3.9
+class adm10+creD20 worlds 216 states 386978 transitions 1104594 quiescent 764 sleepers 1880 publications 81280 largest 10029 entries 2 cpu 0.3
+class adm10+creR10 worlds 180 states 292406 transitions 826066 quiescent 480 sleepers 1234 publications 63418 largest 10698 entries 2 cpu 0.2
+class adm10+creR11 worlds 216 states 3195364 transitions 10956606 quiescent 788 sleepers 2006 publications 355760 largest 150900 entries 2 cpu 5.5
+class adm10+none worlds 18 states 458 transitions 686 quiescent 24 sleepers 40 publications 54 largest 76 entries 1 cpu 0.0
+class adm10+plc10100 worlds 108 states 49221 transitions 127918 quiescent 254 sleepers 554 publications 8358 largest 3487 entries 1 cpu 0.0
+class adm10+plc11000 worlds 180 states 1161074 transitions 3994904 quiescent 540 sleepers 1252 publications 226747 largest 108246 entries 2 cpu 1.3
+class adm10+plc11011 worlds 180 states 1970746 transitions 7130271 quiescent 664 sleepers 1553 publications 329822 largest 141835 entries 2 cpu 3.3
+class adm10+plc11100 worlds 180 states 1652087 transitions 5658463 quiescent 655 sleepers 1496 publications 301213 largest 127616 entries 2 cpu 2.7
+class adm10+plc11100L1b worlds 180 states 3554697 transitions 12758518 quiescent 1405 sleepers 2995 publications 760664 largest 268657 entries 2 cpu 6.8
+class adm10+plc12100 worlds 216 states 1643594 transitions 5713864 quiescent 794 sleepers 1822 publications 305334 largest 109569 entries 2 cpu 2.6
+class adm10+plc21000 worlds 180 states 2110852 transitions 7291448 quiescent 904 sleepers 2130 publications 357993 largest 192137 entries 2 cpu 2.7
+class adm11+adm11 worlds 432 states 10590775 transitions 37256990 quiescent 1743 sleepers 4091 publications 814622 largest 598410 entries 2 cpu 17.2
+class adm11+adm12 worlds 432 states 9773472 transitions 33772173 quiescent 2847 sleepers 6162 publications 750650 largest 644852 entries 2 cpu 14.4
+class adm11+adm21 worlds 432 states 11041368 transitions 38967078 quiescent 2543 sleepers 5577 publications 817059 largest 460568 entries 2 cpu 22.3
+class adm11+creD10 worlds 360 states 3118704 transitions 10058200 quiescent 1394 sleepers 3348 publications 484476 largest 114667 entries 2 cpu 4.4
+class adm11+creD11 worlds 480 states 22365002 transitions 80806686 quiescent 2500 sleepers 6244 publications 1492730 largest 469890 entries 2 cpu 35.6
+class adm11+creD20 worlds 480 states 4113728 transitions 13017166 quiescent 2464 sleepers 6066 publications 504412 largest 115841 entries 2 cpu 5.4
+class adm11+creR10 worlds 360 states 3118704 transitions 10058200 quiescent 1394 sleepers 3348 publications 484476 largest 114667 entries 2 cpu 4.3
+class adm11+creR11 worlds 480 states 22365002 transitions 80806686 quiescent 2500 sleepers 6244 publications 1492730 largest 469890 entries 2 cpu 36.7
+class adm11+none worlds 72 states 18430 transitions 41196 quiescent 222 sleepers 494 publications 956 largest 1425 entries 1 cpu 0.0
+class adm11+plc10100 worlds 270 states 595483 transitions 1702497 quiescent 1128 sleepers 2454 publications 32014 largest 19686 entries 1 cpu 0.6
+class adm11+plc11000 worlds 378 states 25734400 transitions 102749872 quiescent 2077 sleepers 4789 publications 1832223 largest 1731189 entries 2 cpu 57.4
+class adm11+plc11011 worlds 378 states 40439959 transitions 169978635 quiescent 2363 sleepers 5327 publications 2472266 largest 2207644 entries 2 cpu 115.3
+class adm11+plc11100 worlds 378 states 32802046 transitions 129417905 quiescent 2216 sleepers 4965 publications 2416936 largest 1704381 entries 2 cpu 74.5
+class adm11+plc11100L1b worlds 378 states 94086475 transitions 401925658 quiescent 4320 sleepers 9155 publications 8964566 largest 4018207 entries 2 cpu 249.6
+class adm11+plc12100 worlds 432 states 69094960 transitions 288031601 quiescent 3560 sleepers 8191 publications 3874498 largest 2853963 entries 2 cpu 187.8
+class adm11+plc21000 worlds 378 states 16260656 transitions 61683193 quiescent 2418 sleepers 5564 publications 1277748 largest 1278590 entries 2 cpu 41.5
+class adm12+adm12 worlds 432 states 11738878 transitions 42056110 quiescent 1715 sleepers 4047 publications 877528 largest 658809 entries 2 cpu 25.4
+class adm12+creD10 worlds 360 states 1614488 transitions 4942802 quiescent 1380 sleepers 3310 publications 309294 largest 32338 entries 2 cpu 1.7
+class adm12+creD11 worlds 480 states 17202334 transitions 62457720 quiescent 2368 sleepers 5740 publications 1362028 largest 649733 entries 2 cpu 35.4
+class adm12+creD20 worlds 480 states 4008548 transitions 12743152 quiescent 2352 sleepers 5644 publications 598796 largest 117156 entries 2 cpu 5.3
+class adm12+creR10 worlds 360 states 1614488 transitions 4942802 quiescent 1380 sleepers 3310 publications 309294 largest 32338 entries 2 cpu 1.7
+class adm12+creR11 worlds 480 states 17202334 transitions 62457720 quiescent 2368 sleepers 5740 publications 1362028 largest 649733 entries 2 cpu 26.5
+class adm12+none worlds 72 states 18430 transitions 41196 quiescent 222 sleepers 494 publications 956 largest 1425 entries 1 cpu 0.0
+class adm12+plc10100 worlds 324 states 915376 transitions 2666986 quiescent 1329 sleepers 2948 publications 37324 largest 19894 entries 1 cpu 0.9
+class adm12+plc11000 worlds 432 states 45604466 transitions 188529807 quiescent 2676 sleepers 5768 publications 3292919 largest 1812860 entries 2 cpu 119.0
+class adm12+plc11011 worlds 432 states 74116763 transitions 320683499 quiescent 3455 sleepers 7308 publications 4609264 largest 2284917 entries 2 cpu 210.9
+class adm12+plc11100 worlds 432 states 56349822 transitions 229530479 quiescent 3084 sleepers 6543 publications 4164064 largest 1739401 entries 2 cpu 134.2
+class adm12+plc11100L1b worlds 378 states 99236497 transitions 425888516 quiescent 4866 sleepers 10356 publications 6848495 largest 4178606 entries 2 cpu 294.2
+class adm12+plc12100 worlds 432 states 107363495 transitions 463672220 quiescent 2704 sleepers 6280 publications 4273649 largest 3699970 entries 2 cpu 330.9
+class adm12+plc21000 worlds 378 states 21192641 transitions 82210154 quiescent 2597 sleepers 5939 publications 1305030 largest 1574603 entries 2 cpu 49.4
+class adm20+adm11 worlds 432 states 6312748 transitions 21091721 quiescent 2811 sleepers 6188 publications 514649 largest 327597 entries 2 cpu 11.1
+class adm20+adm12 worlds 432 states 4948119 transitions 16475843 quiescent 2470 sleepers 5312 publications 478941 largest 356013 entries 2 cpu 6.4
+class adm20+adm20 worlds 432 states 1941307 transitions 6082533 quiescent 1560 sleepers 3661 publications 352494 largest 74452 entries 2 cpu 1.7
+class adm20+adm21 worlds 432 states 5571735 transitions 18969388 quiescent 2324 sleepers 4968 publications 575586 largest 278189 entries 2 cpu 9.6
+class adm20+creD10 worlds 360 states 929654 transitions 2738850 quiescent 1164 sleepers 2822 publications 223102 largest 25004 entries 2 cpu 0.6
+class adm20+creD11 worlds 480 states 7816262 transitions 26911792 quiescent 2062 sleepers 5200 publications 792046 largest 160959 entries 2 cpu 12.9
+class adm20+creD20 worlds 480 states 1649844 transitions 4893326 quiescent 2040 sleepers 5094 publications 331574 largest 30041 entries 2 cpu 1.1
+class adm20+creR10 worlds 360 states 929654 transitions 2738850 quiescent 1164 sleepers 2822 publications 223102 largest 25004 entries 2 cpu 0.9
+class adm20+creR11 worlds 480 states 7816262 transitions 26911792 quiescent 2062 sleepers 5200 publications 792046 largest 160959 entries 2 cpu 9.3
+class adm20+none worlds 72 states 8792 transitions 18307 quiescent 205 sleepers 460 publications 764 largest 509 entries 1 cpu 0.0
+class adm20+plc10100 worlds 270 states 257689 transitions 712479 quiescent 1211 sleepers 2613 publications 18488 largest 8215 entries 1 cpu 0.2
+class adm20+plc11000 worlds 378 states 6726850 transitions 24637710 quiescent 2114 sleepers 4876 publications 803237 largest 284697 entries 2 cpu 12.9
+class adm20+plc11011 worlds 378 states 10306754 transitions 39939450 quiescent 2244 sleepers 5082 publications 1053283 largest 360800 entries 2 cpu 17.0
+class adm20+plc11100 worlds 378 states 8471612 transitions 30767716 quiescent 2102 sleepers 4741 publications 992639 largest 329248 entries 2 cpu 13.6
+class adm20+plc11100L1b worlds 378 states 12029767 transitions 45970075 quiescent 2377 sleepers 5167 publications 2146712 largest 559502 entries 2 cpu 28.0
+class adm20+plc12100 worlds 432 states 10763244 transitions 40777492 quiescent 2502 sleepers 5857 publications 1100413 largest 336287 entries 2 cpu 23.6
+class adm20+plc21000 worlds 378 states 2021954 transitions 6920843 quiescent 991 sleepers 2260 publications 371891 largest 128503 entries 2 cpu 3.3
+class adm21+adm12 worlds 432 states 19156017 transitions 69660952 quiescent 3573 sleepers 7859 publications 1017207 largest 908595 entries 2 cpu 42.5
+class adm21+adm21 worlds 432 states 10978738 transitions 38407118 quiescent 1772 sleepers 4150 publications 801804 largest 499171 entries 2 cpu 22.4
+class adm21+creD10 worlds 360 states 1705988 transitions 5248026 quiescent 1290 sleepers 3066 publications 290642 largest 33539 entries 2 cpu 1.8
+class adm21+creD11 worlds 480 states 12664404 transitions 44104466 quiescent 2190 sleepers 5310 publications 1065136 largest 280333 entries 2 cpu 16.0
+class adm21+creD20 worlds 480 states 2910288 transitions 8966118 quiescent 2166 sleepers 5178 publications 431808 largest 66525 entries 2 cpu 2.2
+class adm21+creR10 worlds 360 states 1705988 transitions 5248026 quiescent 1290 sleepers 3066 publications 290642 largest 33539 entries 2 cpu 1.8
+class adm21+creR11 worlds 480 states 12664404 transitions 44104466 quiescent 2190 sleepers 5310 publications 1065136 largest 280333 entries 2 cpu 22.1
+class adm21+none worlds 72 states 18205 transitions 40668 quiescent 219 sleepers 487 publications 764 largest 1168 entries 1 cpu 0.0
+class adm21+plc10100 worlds 324 states 1002316 transitions 3035952 quiescent 1385 sleepers 3017 publications 29724 largest 32894 entries 1 cpu 1.0
+class adm21+plc11000 worlds 432 states 22348804 transitions 88235629 quiescent 2467 sleepers 5315 publications 1950896 largest 806129 entries 2 cpu 56.8
+class adm21+plc11011 worlds 432 states 40430203 transitions 170172536 quiescent 3021 sleepers 6517 publications 2713778 largest 1093586 entries 2 cpu 93.9
+class adm21+plc11100 worlds 432 states 29434828 transitions 115412164 quiescent 2703 sleepers 5799 publications 2362572 largest 862809 entries 2 cpu 73.0
+class adm21+plc11100L1b worlds 378 states 47329201 transitions 192211570 quiescent 3701 sleepers 8108 publications 4209755 largest 1612708 entries 2 cpu 109.4
+class adm21+plc12100 worlds 432 states 39518684 transitions 158220692 quiescent 3552 sleepers 7954 publications 1895856 largest 1415296 entries 2 cpu 104.1
+class adm21+plc21000 worlds 378 states 16951885 transitions 66383315 quiescent 2146 sleepers 4951 publications 1758878 largest 1271375 entries 2 cpu 32.4
+class creD10+creD10 worlds 108 states 328196 transitions 915685 quiescent 218 sleepers 644 publications 69892 largest 23569 entries 2 cpu 0.2
+class creD10+creD11 worlds 108 states 1000198 transitions 3182825 quiescent 200 sleepers 504 publications 121720 largest 79330 entries 2 cpu 0.9
+class creD10+creD20 worlds 108 states 204679 transitions 561886 quiescent 199 sleepers 498 publications 51084 largest 9822 entries 2 cpu 0.1
+class creD10+creR11 worlds 180 states 1373298 transitions 4381672 quiescent 344 sleepers 972 publications 193994 largest 47904 entries 2 cpu 1.7
+class creD10+none worlds 72 states 7466 transitions 15070 quiescent 106 sleepers 274 publications 960 largest 430 entries 1 cpu 0.0
+class creD10+plc10100 worlds 180 states 206592 transitions 600426 quiescent 586 sleepers 1408 publications 29452 largest 7467 entries 1 cpu 0.2
+class creD10+plc11000 worlds 300 states 2242314 transitions 7358240 quiescent 1286 sleepers 3378 publications 400686 largest 55720 entries 2 cpu 2.6
+class creD10+plc11011 worlds 300 states 3353164 transitions 12261904 quiescent 1364 sleepers 3578 publications 584182 largest 76041 entries 2 cpu 3.7
+class creD10+plc11100 worlds 300 states 2238862 transitions 7329094 quiescent 1286 sleepers 3378 publications 400078 largest 55597 entries 2 cpu 3.0
+class creD10+plc11100L1b worlds 300 states 5127084 transitions 18570626 quiescent 1300 sleepers 3340 publications 1184106 largest 136593 entries 2 cpu 8.8
+class creD10+plc12100 worlds 360 states 2402004 transitions 8164898 quiescent 1572 sleepers 3776 publications 438842 largest 83886 entries 2 cpu 2.4
+class creD10+plc21000 worlds 300 states 2063690 transitions 6664786 quiescent 1274 sleepers 3320 publications 392554 largest 51756 entries 2 cpu 2.7
+class creD11+creD11 worlds 144 states 3333599 transitions 11079289 quiescent 372 sleepers 1030 publications 234220 largest 208550 entries 2 cpu 5.5
+class creD11+none worlds 72 states 29528 transitions 69808 quiescent 132 sleepers 326 publications 1472 largest 2584 entries 1 cpu 0.0
+class creD11+plc10100 worlds 300 states 3359364 transitions 10989572 quiescent 1484 sleepers 3772 publications 172084 largest 83400 entries 1 cpu 3.8
+class creD11+plc11000 worlds 420 states 40676866 transitions 161110750 quiescent 2604 sleepers 6712 publications 2765948 largest 822198 entries 2 cpu 97.6
+class creD11+plc11011 worlds 420 states 58112792 transitions 248412566 quiescent 2778 sleepers 7114 publications 3401864 largest 1177497 entries 2 cpu 125.0
+class creD11+plc11100 worlds 420 states 40655718 transitions 160511212 quiescent 2604 sleepers 6696 publications 2764604 largest 821923 entries 2 cpu 96.5
+class creD11+plc11100L1b worlds 420 states 119994242 transitions 526344788 quiescent 2642 sleepers 6762 publications 10817282 largest 2212648 entries 2 cpu 325.1
+class creD11+plc12100 worlds 480 states 46941588 transitions 191736418 quiescent 2944 sleepers 7742 publications 2674332 largest 1076400 entries 2 cpu 121.8
+class creD11+plc21000 worlds 420 states 33534710 transitions 129438886 quiescent 2508 sleepers 6430 publications 2711402 largest 770883 entries 2 cpu 72.5
+class creD20+creD11 worlds 144 states 1347356 transitions 4254125 quiescent 372 sleepers 1018 publications 135706 largest 111209 entries 2 cpu 1.9
+class creD20+creD20 worlds 144 states 372000 transitions 1041341 quiescent 372 sleepers 1014 publications 71882 largest 22050 entries 2 cpu 0.3
+class creD20+none worlds 72 states 7654 transitions 15338 quiescent 132 sleepers 326 publications 944 largest 436 entries 1 cpu 0.0
+class creD20+plc10100 worlds 300 states 452698 transitions 1304940 quiescent 1404 sleepers 3460 publications 45028 largest 8944 entries 1 cpu 0.4
+class creD20+plc11000 worlds 420 states 4174086 transitions 13741236 quiescent 2504 sleepers 6312 publications 587050 largest 56911 entries 2 cpu 5.5
+class creD20+plc11011 worlds 420 states 6329732 transitions 23279054 quiescent 2678 sleepers 6722 publications 820030 largest 86974 entries 2 cpu 10.0
+class creD20+plc11100 worlds 420 states 4165938 transitions 13672050 quiescent 2504 sleepers 6296 publications 586058 largest 56772 entries 2 cpu 5.4
+class creD20+plc11100L1b worlds 420 states 9849760 transitions 36021924 quiescent 2580 sleepers 6460 publications 1916450 largest 136480 entries 2 cpu 17.0
+class creD20+plc12100 worlds 480 states 5525012 transitions 19169436 quiescent 2860 sleepers 7398 publications 731684 largest 96050 entries 2 cpu 8.7
+class creD20+plc21000 worlds 420 states 3821602 transitions 12332914 quiescent 2412 sleepers 6024 publications 591434 largest 59590 entries 2 cpu 4.7
+class creR10+creD10 worlds 180 states 439188 transitions 1244664 quiescent 376 sleepers 1144 publications 99228 largest 12914 entries 2 cpu 0.4
+class creR10+creD11 worlds 180 states 1373298 transitions 4381672 quiescent 344 sleepers 972 publications 193994 largest 47904 entries 2 cpu 1.2
+class creR10+creD20 worlds 180 states 311778 transitions 865988 quiescent 342 sleepers 960 publications 84404 largest 6725 entries 2 cpu 0.2
+class creR10+creR10 worlds 108 states 328196 transitions 915685 quiescent 218 sleepers 644 publications 69892 largest 23569 entries 2 cpu 0.2
+class creR10+creR11 worlds 108 states 1000198 transitions 3182825 quiescent 200 sleepers 504 publications 121720 largest 79330 entries 2 cpu 1.0
+class creR10+none worlds 72 states 7466 transitions 15070 quiescent 106 sleepers 274 publications 960 largest 430 entries 1 cpu 0.0
+class creR10+plc10100 worlds 180 states 206592 transitions 600426 quiescent 586 sleepers 1408 publications 29452 largest 7467 entries 1 cpu 0.1
+class creR10+plc11000 worlds 300 states 2242314 transitions 7358240 quiescent 1286 sleepers 3378 publications 400686 largest 55720 entries 2 cpu 2.0
+class creR10+plc11011 worlds 300 states 3353164 transitions 12261904 quiescent 1364 sleepers 3578 publications 584182 largest 76041 entries 2 cpu 5.3
+class creR10+plc11100 worlds 300 states 2238862 transitions 7329094 quiescent 1286 sleepers 3378 publications 400078 largest 55597 entries 2 cpu 3.0
+class creR10+plc11100L1b worlds 300 states 5127084 transitions 18570626 quiescent 1300 sleepers 3340 publications 1184106 largest 136593 entries 2 cpu 8.7
+class creR10+plc12100 worlds 360 states 2402004 transitions 8164898 quiescent 1572 sleepers 3776 publications 438842 largest 83886 entries 2 cpu 3.2
+class creR10+plc21000 worlds 300 states 2063690 transitions 6664786 quiescent 1274 sleepers 3320 publications 392554 largest 51756 entries 2 cpu 2.5
+class creR11+creD11 worlds 240 states 5235978 transitions 17441544 quiescent 610 sleepers 1750 publications 430196 largest 121445 entries 2 cpu 8.4
+class creR11+creD20 worlds 240 states 1949988 transitions 6146942 quiescent 602 sleepers 1714 publications 242108 largest 64094 entries 2 cpu 2.5
+class creR11+creR11 worlds 144 states 3333599 transitions 11079289 quiescent 372 sleepers 1030 publications 234220 largest 208550 entries 2 cpu 5.5
+class creR11+none worlds 72 states 29528 transitions 69808 quiescent 132 sleepers 326 publications 1472 largest 2584 entries 1 cpu 0.0
+class creR11+plc10100 worlds 300 states 3359364 transitions 10989572 quiescent 1484 sleepers 3772 publications 172084 largest 83400 entries 1 cpu 4.8
+class creR11+plc11000 worlds 420 states 40676866 transitions 161110750 quiescent 2604 sleepers 6712 publications 2765948 largest 822198 entries 2 cpu 96.3
+class creR11+plc11011 worlds 420 states 58112792 transitions 248412566 quiescent 2778 sleepers 7114 publications 3401864 largest 1177497 entries 2 cpu 144.5
+class creR11+plc11100 worlds 420 states 40655718 transitions 160511212 quiescent 2604 sleepers 6696 publications 2764604 largest 821923 entries 2 cpu 92.9
+class creR11+plc11100L1b worlds 420 states 119994242 transitions 526344788 quiescent 2642 sleepers 6762 publications 10817282 largest 2212648 entries 2 cpu 328.7
+class creR11+plc12100 worlds 480 states 46941588 transitions 191736418 quiescent 2944 sleepers 7742 publications 2674332 largest 1076400 entries 2 cpu 116.6
+class creR11+plc21000 worlds 420 states 33534710 transitions 129438886 quiescent 2508 sleepers 6430 publications 2711402 largest 770883 entries 2 cpu 70.6
+class plc10100+none worlds 18 states 378 transitions 648 quiescent 30 sleepers 70 publications 0 largest 44 entries 0 cpu 0.0
+class plc10100+plc10100 worlds 54 states 5958 transitions 14560 quiescent 96 sleepers 220 publications 0 largest 464 entries 0 cpu 0.0
+class plc10100+plc11011 worlds 144 states 932437 transitions 3044928 quiescent 525 sleepers 1085 publications 164929 largest 50475 entries 1 cpu 1.3
+class plc10100+plc11100L1b worlds 90 states 114260 transitions 319019 quiescent 527 sleepers 1084 publications 8558 largest 5435 entries 1 cpu 0.1
+class plc10100+plc12100 worlds 180 states 176482 transitions 519803 quiescent 583 sleepers 1259 publications 7784 largest 5471 entries 1 cpu 0.1
+class plc10100+plc21000 worlds 108 states 528075 transitions 1616076 quiescent 465 sleepers 970 publications 98138 largest 34217 entries 1 cpu 0.4
+class plc11000+none worlds 54 states 7103 transitions 15938 quiescent 126 sleepers 277 publications 384 largest 439 entries 1 cpu 0.0
+class plc11000+plc10100 worlds 108 states 518603 transitions 1588791 quiescent 360 sleepers 725 publications 107648 largest 36103 entries 1 cpu 0.7
+class plc11000+plc11000 worlds 90 states 7548168 transitions 28536794 quiescent 295 sleepers 587 publications 948002 largest 597896 entries 2 cpu 19.3
+class plc11000+plc11011 worlds 180 states 11041162 transitions 43478727 quiescent 526 sleepers 1064 publications 1192762 largest 777075 entries 2 cpu 21.8
+class plc11000+plc11100 worlds 180 states 11855201 transitions 44984708 quiescent 520 sleepers 1054 publications 1132036 largest 835847 entries 2 cpu 23.4
+class plc11000+plc11100L1b worlds 234 states 19188839 transitions 76022853 quiescent 1828 sleepers 3692 publications 2616471 largest 1150750 entries 2 cpu 51.7
+class plc11000+plc12100 worlds 378 states 28011615 transitions 108839936 quiescent 2362 sleepers 5353 publications 2698922 largest 879274 entries 2 cpu 73.4
+class plc11000+plc21000 worlds 90 states 7539430 transitions 28290472 quiescent 590 sleepers 1174 publications 951486 largest 628040 entries 2 cpu 18.9
+class plc11011+none worlds 54 states 11179 transitions 29518 quiescent 132 sleepers 287 publications 384 largest 710 entries 1 cpu 0.0
+class plc11011+plc11011 worlds 234 states 26840730 transitions 108929070 quiescent 1556 sleepers 3188 publications 2518768 largest 1706720 entries 2 cpu 73.7
+class plc11011+plc11100L1b worlds 234 states 25075834 transitions 103878823 quiescent 1882 sleepers 3783 publications 3010013 largest 1448752 entries 2 cpu 56.3
+class plc11011+plc12100 worlds 378 states 36341681 transitions 147671370 quiescent 2477 sleepers 5605 publications 2963396 largest 1057808 entries 2 cpu 84.7
+class plc11011+plc21000 worlds 180 states 11412319 transitions 44455829 quiescent 1009 sleepers 2059 publications 1208270 largest 813411 entries 2 cpu 29.9
+class plc11100+none worlds 54 states 7103 transitions 15938 quiescent 126 sleepers 277 publications 384 largest 439 entries 1 cpu 0.0
+class plc11100+plc10100 worlds 144 states 432673 transitions 1292938 quiescent 531 sleepers 1095 publications 54648 largest 14401 entries 1 cpu 0.5
+class plc11100+plc11011 worlds 234 states 16240920 transitions 63964165 quiescent 787 sleepers 1624 publications 1332496 largest 1036782 entries 2 cpu 39.8
+class plc11100+plc11100 worlds 234 states 10536527 transitions 38714358 quiescent 760 sleepers 1574 publications 1136366 largest 602040 entries 2 cpu 18.9
+class plc11100+plc11100L1b worlds 234 states 18065345 transitions 71174807 quiescent 1790 sleepers 3640 publications 2604091 largest 1150750 entries 2 cpu 46.5
+class plc11100+plc12100 worlds 378 states 27740486 transitions 107758991 quiescent 2362 sleepers 5353 publications 2674742 largest 879274 entries 2 cpu 72.7
+class plc11100+plc21000 worlds 180 states 12141152 transitions 45553484 quiescent 1003 sleepers 2049 publications 1159100 largest 870070 entries 2 cpu 31.0
+class plc11100L1b+none worlds 54 states 15590 transitions 38314 quiescent 133 sleepers 290 publications 1278 largest 1213 entries 1 cpu 0.0
+class plc11100L1b+plc11100L1b worlds 144 states 10491814 transitions 42055797 quiescent 1721 sleepers 3685 publications 1931348 largest 1341711 entries 2 cpu 20.4
+class plc11100L1b+plc12100 worlds 234 states 22124925 transitions 90656189 quiescent 2855 sleepers 6048 publications 2564659 largest 1255185 entries 2 cpu 46.9
+class plc12100+none worlds 72 states 12247 transitions 28174 quiescent 201 sleepers 449 publications 548 largest 691 entries 1 cpu 0.0
+class plc12100+plc12100 worlds 378 states 31102629 transitions 124640460 quiescent 1481 sleepers 4185 publications 1604960 largest 1232150 entries 2 cpu 81.4
+class plc21000+none worlds 54 states 7103 transitions 15938 quiescent 126 sleepers 277 publications 384 largest 439 entries 1 cpu 0.0
+class plc21000+plc11100L1b worlds 144 states 8319129 transitions 32840321 quiescent 1371 sleepers 2902 publications 1298014 largest 990344 entries 2 cpu 15.9
+class plc21000+plc12100 worlds 180 states 10639952 transitions 40503163 quiescent 1192 sleepers 2572 publications 929402 largest 566801 entries 2 cpu 19.2
+class plc21000+plc21000 worlds 72 states 3874541 transitions 14683341 quiescent 241 sleepers 483 publications 641150 largest 589199 entries 2 cpu 6.7
+probe seed 1 worlds 210 states 44622308 transitions 192171330 quiescent 3422 sleepers 8275 publications 17229156 largest 2915545 entries 2 cpu 393.9 skipped 40 bound 0 slots
+probe seed 10 worlds 216 states 50493239 transitions 214314406 quiescent 2999 sleepers 7627 publications 18275843 largest 2887228 entries 2 cpu 389.7 skipped 33 bound 1 slots
+probe seed 11 worlds 221 states 39656795 transitions 173572573 quiescent 3195 sleepers 7261 publications 14163592 largest 2806705 entries 3 cpu 322.6 skipped 28 bound 1 slots
+probe seed 12 worlds 212 states 44313990 transitions 179588292 quiescent 3766 sleepers 8820 publications 15663089 largest 2652500 entries 3 cpu 492.8 skipped 37 bound 1 slots
+probe seed 2 worlds 219 states 47066716 transitions 203347024 quiescent 3171 sleepers 8250 publications 19435361 largest 2925192 entries 3 cpu 343.1 skipped 31 bound 0 slots
+probe seed 3 worlds 210 states 46165126 transitions 203135050 quiescent 2718 sleepers 6947 publications 17596334 largest 2573771 entries 3 cpu 398.1 skipped 39 bound 1 slots
+probe seed 4 worlds 219 states 57357336 transitions 257400888 quiescent 3437 sleepers 10117 publications 18741400 largest 2827003 entries 3 cpu 357.6 skipped 30 bound 1 slots
+probe seed 5 worlds 215 states 61334178 transitions 275876179 quiescent 3708 sleepers 9903 publications 25934077 largest 2998782 entries 3 cpu 394.9 skipped 33 bound 2 slots
+probe seed 6 worlds 208 states 54187414 transitions 234051522 quiescent 3417 sleepers 8728 publications 20245432 largest 2808454 entries 2 cpu 440.1 skipped 42 bound 0 slots
+probe seed 7 worlds 209 states 42885734 transitions 186991831 quiescent 2728 sleepers 6587 publications 15619148 largest 2869446 entries 2 cpu 486.0 skipped 41 bound 0 slots
+probe seed 8 worlds 213 states 51311596 transitions 217379375 quiescent 3371 sleepers 7995 publications 20439406 largest 2852644 entries 2 cpu 459.5 skipped 35 bound 2 slots
+probe seed 9 worlds 217 states 50699175 transitions 220484675 quiescent 3539 sleepers 7969 publications 18671493 largest 2892075 entries 3 cpu 450.8 skipped 30 bound 3 slots
