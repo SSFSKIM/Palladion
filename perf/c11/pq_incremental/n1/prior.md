@@ -104,6 +104,39 @@ lane overrides beat whole candidates when L/Q < 15.75 and save
 exclude compute, selection, allocation and memory hierarchy.
 They don't measure frame time or device speed.
 
+## Integrated window: the program-count prediction held
+
+The private Linux CPU stream actually built **11 programs** and
+fetched **25,207 resources** over frames [0,600), matching the
+one-slot shorter-bypass calculation: one full 2,337 and ten short
+2,287 lists. This is a different traversal from the five paired
+visits above. Evidence: `75ea66143`, repeated with a finite container
+extent check at `ea639d82f`; both receipts in
+`2564e6265272851ac7aa4000700e462860322fe6:docs/doperpowers/ledgers/2026-12-20-window-delivery.counts`.
+
+There were 580 partial deliveries. The twenty full scatters
+were frames 60j and 60j+1 for j=0…9. A mixed-program exposure breaks
+the comparison chain for itself **and** the following exposure, even
+when the full program is already resident. The private sender
+(`ea639d82f:cpp/render/regions/tests/grid_test.cpp:712–776`) unions
+the opening change with both exposures' later overrides. The frame
+numbers describe the result, never select the route.
+
+* 231,866,944 sites resolved, 75,478,572 actual record loads,
+  150,760,596 inherited. Anchor 4,234,700 B, program 6,032,092 B,
+  peak patch capacity 1,949,696 B. The 3,514,277,888 B compared
+  and 621,446,856 B of patches are cumulative, not reservations.
+* 914,135 × 128 B pages plus 600 × 8,100 B masks reconcile the
+  121,869,280 B handoff. The codec still received 4,976,640,000 B
+  (600 × 1920 × 1080 × 4). All 600 packets and pictures decoded;
+  24 distinct pictures, **not all 600**, had independent dense
+  comparisons. The extent guard rejected truncation and extra tail
+  bytes. Decoded SHA-256:
+  `effb781a37399c2873427dead5c3fd82292da203aecd9be3486d0f0ece6ea7a7`.
+
+This closes the private program-count witness. It does not establish
+a throughput gain against an unpruned stream or a native device result.
+
 ## Why saturation is plausible
 
 At `bcb086f23:cpp/ir/tests/py/bench_builder.py` all fills are white.
