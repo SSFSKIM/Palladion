@@ -40,6 +40,8 @@ SHOTS = {
                      "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
     "physics": ("illustration", "ap2-u14c01-waves-sound-doppler", "doppler", 1110, 30,
                 "science wavefronts flashes live-tallies text", "walk", "WALK_SPEED = 0.30", "WALK_SPEED = 0.24"),
+    "gears": ("math", "calcab-u3c01-chain-rule", "typeset-shapes", 1606, 30,
+              "gear-train sustained-motion equations transform holds", "spin", "W1 = 0.75", "W1 = 0.5"),
     "recap": ("math", "calcab-u7c03-separation", "typeset-text", 1439, 30,
               "badges equations write indicate dim holds", "gloss",
               "taking the branch through that point", "choosing the branch through that point"),

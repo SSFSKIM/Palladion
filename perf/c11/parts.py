@@ -101,11 +101,19 @@ def bridge(history, *, max_gap):
     return dict(frames=history["decode"]+sum(gaps), spans=history["spans"]-len(gaps))
 
 
-def _shots():
-    catalog = suite.catalog(list(suite.SHOTS))
+def _shots(names=None):
+    catalog = suite.catalog(list(suite.SHOTS) if names is None else names)
     require(not catalog["gaps"], "incomplete library")
     return {s["name"]: s for s in catalog["shots"] if s["split"] == "development"
             and s["family"] in ("math", "illustration")}
+
+
+def _recorded_panel():
+    # The independent CPU inventory defines membership. Do not let a new
+    # workload expand a historical comparison or an incomplete archive shrink it.
+    record = json.loads((Path(__file__).parent/"screen30/noto/inputs.json").read_bytes())
+    return _shots([s["name"] for s in record["shots"] if s["split"] == "development"
+                   and s["family"] in ("math", "illustration")])
 
 
 def pack(a, b, shot):
@@ -119,7 +127,7 @@ def pack(a, b, shot):
 
 def inputs():
     archive = json.loads(gzip.decompress(ARCHIVE.read_bytes()))
-    shots = _shots()
+    shots = _recorded_panel()
     require(shots.keys() == archive.keys(), "wrong panel")
     result = {}
     for name, record in archive.items():
@@ -133,7 +141,7 @@ def inputs():
 
 def build(destination):
     archive = {}
-    for name, shot in _shots().items():
+    for name, shot in _recorded_panel().items():
         with suite.private_build(shot) as (root, script, env):
             _, a = suite._build(shot, script, root/"first", env)
             suite.edit(shot, script)

@@ -11,18 +11,18 @@ lands and turns for the rest of the beat, the big gear once for every two turns 
 and four of the amber. Its meshes are labelled x2 and x2, the whole train x4, and Leibniz's
 form of the rule writes in one factor at a time.
 
-- Each `self.cue(k)` is an anchor: the play starts at narration sentence k, which the solve
-  puts on the nearest frame. The sentences' times are the producer's, from their word counts
-  and the measured narration (`cues`); no speech is needed or played. Each `self.wait(d)` is
-  a `wait`, and the closing `self.hold()` holds to the beat's 53.5 s.
+- Anchor actions at the observed release frames, not fractional estimates of the sentence
+  starts. The ordinary waits are three `wait`s, the closing hold ends at position 1606.
 - The source attaches a time-step updater to each gear when the train lands. Here each
   gear's turn is an expression of scene time: every part of a gear is drawn about the gear's
-  axle, turned by its rate times the time since the train landed (`spin`).
+  axle, turned by its rate times the accumulated moving time (`spin`).
 - The labels and the brace under the train are placed from the train as built. The source
   reads the labels' height there too, but builds the brace after about 5.5 s of turning,
   which moves its ends by under a pixel.
 - The producer's layout checks draw nothing and are not ported.
 """
+
+from fractions import Fraction
 
 import numpy as np
 
@@ -36,10 +36,14 @@ FPS = 30
 # Colour is role: the outer function amber, the inner blue, structure off-white, furniture grey.
 OUTER, INNER, GOOD, BAD, PLAIN, QUIET = "#FFB74D", "#4FC3F7", "#7ED97E", "#EF5350", "#ECEFF1", "#9E9E9E"
 
-# The narration clock: words in each of the beat's 14 sentences, the measured narration,
-# the head pad before it and the beat's length.
-WORDS = (9, 10, 4, 18, 5, 11, 2, 4, 13, 14, 13, 12, 25, 15)
-MEASURED, HEAD, TARGET = 51.84, 0.3, 53.5
+# The original cue numbers, with frame boundaries from the release.
+CUES = {0: 9, 1: 99, 2: 199, 3: 239, 4: 420, 5: 470, 7: 600, 8: 642, 9: 772,
+        10: 913, 11: 1043, 12: 1163, 13: 1414}
+LAND = (CUES[7] + 33) / FPS  # 1.1 s to draw the train
+# Zero-dt first frame of each subsequent play and wait in the released movie.
+PAUSES = (642, 772, 802, 913, 958, 1043, 1070, 1097, 1130,
+          1163, 1199, 1217, 1259, 1280, 1325, 1414, 1447, 1480)
+TARGET = Fraction(1606, FPS)
 
 # The gear train: radii halving, one tooth module, a hair of slack so meshed teeth kiss.
 GEAR_POS = np.array([-3.95, -0.75, 0.0])
@@ -52,19 +56,6 @@ W3 = -W2 * R2 / R3  # meshed again: twice as fast again
 TITLE_POS = np.array([0.0, 2.95, 0.0])
 ANS_L, ANS_R = np.array([-3.05, -0.55, 0.0]), np.array([3.05, -0.55, 0.0])
 CHAIN_CORNER_SCALE = 0.55
-
-
-def cues():
-    """Start of each narration sentence, as its word fraction of the measured narration."""
-    total, out, seen = sum(WORDS), [], 0
-    for n in WORDS:
-        out.append(HEAD + seen / total * MEASURED)
-        seen += n
-    return out
-
-
-CUES = cues()
-LAND = CUES[7] + 1.1  # the train lands at the end of its 1.1 s draw and starts turning
 
 
 # ---------------------------------------------------------------- shared constructions
@@ -142,9 +133,16 @@ def gear_train():
 
 
 def spin(train, since):
-    """Every part of each gear drawn about that gear's axle, turned by the gear's rate times
-    the seconds since `since`: still before it, then steady to the end."""
-    turned = X.maximum(0.0, X.time() - since)
+    """Match the source updater without integration or a pose table.
+
+    Subtract one step per boundary, gradually over the interval that stood
+    still: the phase stays continuous even for a subframe evaluation.
+    """
+    tick = X.time() * FPS
+    elapsed = X.maximum(0.0, tick - since * FPS)
+    for boundary in PAUSES:
+        elapsed = elapsed - X.minimum(1.0, X.maximum(0.0, tick - (boundary - 1)))
+    turned = elapsed / FPS
     for g, w in zip(train, (W1, W2, W3)):
         axle = g[0].get_center()
         for part in g:
@@ -156,7 +154,7 @@ def spin(train, since):
 
 def cue(k, *animations):
     """`self.cue(k)` and then `self.play(*animations)`: one play, starting at sentence k."""
-    return (animations[0] if len(animations) == 1 else Parallel(*animations)).at(CUES[k])
+    return (animations[0] if len(animations) == 1 else Parallel(*animations)).at(Fraction(CUES[k], FPS))
 
 
 # ---------------------------------------------------------------- the beat
@@ -219,7 +217,7 @@ def build():
     s.play(Write(leib[3:], run_time=1.5, key="dy_dx_in"))
     s.play(cue(13, Indicate(leib[0], color=OUTER, run_time=1.1, key="dy_du_pulse")))
     s.play(Indicate(leib[2], color=INNER, run_time=1.1, key="du_dx_pulse"))
-    s.play(Hold(key="hold").until(TARGET))  # self.hold(): to the beat's 53.5 s
+    s.play(Hold(key="hold").until(TARGET))
     return s
 
 

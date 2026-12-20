@@ -14,7 +14,7 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 23 original timelines here cover **31,668 positions**, and the edits
+The initial 23 timelines covered **31,668 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
@@ -27,7 +27,7 @@ certify fidelity.
 ## What the edits exercise
 
 The [Noto Serif recording](../screen30/noto/README.md) covers both
-versions of all 23 shots. The table below is historical.
+versions of the initial 23 shots. The table below is historical.
 
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
 (the two calculus panel shots and the 13 subsequent translations
@@ -240,3 +240,9 @@ character acting, a lit math surface is not a cinematic environment, and
 a narrated example is not a continuous production. Keep a separate
 development row for each distinct source. Never count the same project's
 edited cuts as holdouts.
+
+## Unfiltered chapter sample
+
+[The chain rule](../panel/chain/README.md) adds a lesson chosen without
+filtering for engine support. Keep the chapter together when counting
+origins. It is development material, not a new holdout.
