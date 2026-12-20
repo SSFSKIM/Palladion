@@ -5,7 +5,11 @@ not how many cells can be skipped before paying for an encoder. These
 are isolated studies, not a production sink,
 C11 policy, hardware speedup or general-purpose bitstream parser.
 
-**First comparison to take forward:** a staged dense baseline versus
+**First export of N1 math:** the [borrowed-page comparison](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md)
+matched the ordinary FFV1 CLI's packets and closed decode without a
+dense pipe. This was a CPU diagnostic, not a device or timing result.
+
+**Revision comparison:** a staged dense baseline versus
 one prior cut and four prior cuts, all producing 1080p FFV1 level 3
 Rice with CRC, identical layout and cadence, 225 aligned slices, six
 positions per key interval, capacity 46 for sparse groups. Keep the
@@ -17,7 +21,7 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
-* **First export of sparse math.** [A constant background without an old movie](../../../../docs/doperpowers/ledgers/2026-12-20-blank-first.md)
+* **Archived math, different profile.** [A constant background without an old movie](../../../../docs/doperpowers/ledgers/2026-12-20-blank-first.md)
   compares compact input into a reusable BGRA frame with encoding
   one representative blank history. Neither is a rawvideo pipe flag.
 * **W-3d local revision.** [Complete-file comparison](../../../../docs/doperpowers/ledgers/2026-12-20-orbit-comparison.md)
