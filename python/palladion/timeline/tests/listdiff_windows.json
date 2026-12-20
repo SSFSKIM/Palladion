@@ -2,30 +2,20 @@
  "gen0271": {
   "refused": "ModelStopped"
  },
- "gen0352": {
-  "causes": [
-   "Manim draws: another entry",
-   "order: held once",
-   "order: held several"
-  ],
-  "order": 2,
-  "presence": 1
- },
  "own0037": {
+  "rejected": true
+ },
+ "own0063": {
   "rejected": true
  },
  "own0108": {
   "rejected": true
  },
- "own0120": {
-  "causes": [
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 0
- },
  "own0164": {
   "refused": "ModelStopped"
+ },
+ "own0199": {
+  "rejected": true
  },
  "own0257": {
   "refused": "ModelStopped"
@@ -47,5 +37,8 @@
  },
  "own0843": {
   "refused": "OrderRefused"
+ },
+ "own0855": {
+  "rejected": true
  }
 }
