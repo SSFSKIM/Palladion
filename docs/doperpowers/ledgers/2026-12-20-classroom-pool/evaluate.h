@@ -86,7 +86,8 @@ struct Endpoint {
     space::Exposure data;
     vector<Flags> flags;
     md::Errors phase,low;
-    void evaluate(const World& w,const md::Window& win,const Frame& f,Work& bill){
+    void evaluate(const World& w,const md::Window& win,const Frame& f,Work& bill,
+                  BatchRows* retained=nullptr,vector<Lanes>* opening=nullptr){
         auto& fixed=data.rows[Fixed];auto& pooled=data.rows[Pool];
         fixed=md::frame(w,win,f,bill.reference);
         size_t n=fixed.size();
@@ -144,6 +145,7 @@ struct Endpoint {
             Pixel p=win.sites[i];
             Schedule plan;
             plan.build(w,cam,p,parts,i,bill.price,bill.paid);
+            if(opening)opening->push_back(plan.hits[0]);
             mm::Sizes sizes{};
             for(int j=1;j<8;++j)sizes[j]=int(parts[j][i].size());
             auto before=mm::admit(sizes);
@@ -206,6 +208,7 @@ struct Endpoint {
             control[md::Area8].finish(w,bill.area.light[md::Area8]);
             v[md::Area8]=control[md::Area8];
         }
+        if(retained)*retained=std::move(parts);
     }
 };
 } // namespace room::pool
