@@ -2,7 +2,7 @@
 #
 #   pld_library(<target> SOURCES ... [DEPS ...] [PUBLIC_DEPS ...])
 #   pld_test(<target> SOURCES ... [DEPS ...] [LABELS ...])
-#   pld_rust_staticlib(<target> MANIFEST <Cargo.toml> CRATE <name> INCLUDE <dir> [NATIVE_LIBS ...])
+#   pld_rust_staticlib(<target> MANIFEST <Cargo.toml> CRATE <name> INCLUDE <dir> [NATIVE_LIBS ...] [FEATURES ...])
 #
 # Every C/C++/Objective-C++ translation unit is compiled without floating-point
 # contraction and without fast-math (root I3): CPU results compared across
@@ -216,10 +216,11 @@ endfunction()
 # per-machine store keyed by its content (cmake/rust_prebuilt.py): a build whose
 # crate content the machine has built before runs no Cargo. TESTS (release only)
 # also builds the crate's test executables, which `${PALLADION_RUST_PREBUILT} test`
-# runs (pld_rust_test).
+# runs (pld_rust_test). FEATURES are the crate's Cargo features for this build (part of the
+# store's key, as every argument of the Cargo command is).
 set(PALLADION_RUST_PREBUILT "${CMAKE_CURRENT_LIST_DIR}/rust_prebuilt.py")
 function(pld_rust_staticlib name)
-  cmake_parse_arguments(A "TESTS" "MANIFEST;CRATE;INCLUDE" "NATIVE_LIBS" ${ARGN})
+  cmake_parse_arguments(A "TESTS" "MANIFEST;CRATE;INCLUDE" "NATIVE_LIBS;FEATURES" ${ARGN})
   find_program(PALLADION_CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
   if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(profile release)
@@ -238,10 +239,19 @@ function(pld_rust_staticlib name)
   if(A_TESTS AND profile STREQUAL "release")
     set(tests --tests)
   endif()
+  set(features "")
+  if(A_FEATURES)
+    if(tests)
+      # pld_rust_test's `cargo test`, on a store miss, would build the tests again without them.
+      message(FATAL_ERROR "pld_rust_staticlib(${name}): FEATURES with TESTS in a release build is not supported")
+    endif()
+    list(JOIN A_FEATURES "," joined)
+    set(features --features "${joined}")
+  endif()
   get_filename_component(crate_dir "${A_MANIFEST}" DIRECTORY)
   set(prebuilt "${Python3_EXECUTABLE}" "${PALLADION_RUST_PREBUILT}")
   set(args --crate-dir "${crate_dir}" --crate-name ${A_CRATE} --target-dir "${target_dir}" --profile ${profile} ${tests}
-           -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag})
+           -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag} ${features})
   add_custom_target(${name}_cargo ALL
     COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build ${args}
     BYPRODUCTS "${lib}"

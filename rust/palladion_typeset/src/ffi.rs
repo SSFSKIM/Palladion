@@ -500,6 +500,8 @@ pub unsafe extern "C" fn pld_typeset_checked(
         return PLD_TS_ERR_INVALID;
     }
     let run = AssertUnwindSafe(|| {
+        // held until the batch is dropped, at the end of this closure (lib.rs, Serial)
+        let _one_at_a_time = crate::Serial::lock_for(crate::SCHEDULE);
         let reqs: &[PldTsRequest] = if count == 0 {
             &[]
         } else {
@@ -508,7 +510,7 @@ pub unsafe extern "C" fn pld_typeset_checked(
         };
         let parsed: Vec<Result<Request, String>> = reqs.iter().map(|r| unsafe { request(r) }).collect();
         let valid: Vec<Request> = parsed.iter().filter_map(|r| r.as_ref().ok().cloned()).collect();
-        let mut batch = crate::typeset_batch(&valid);
+        let mut batch = crate::typeset_unserialized(&valid, crate::SCHEDULE);
         // Put the invalid requests' errors back in their places.
         let mut done = batch.results.into_iter();
         batch.results = parsed
