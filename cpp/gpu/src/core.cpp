@@ -2293,6 +2293,7 @@ public:
         MakerEntry entry;
         AtCommit at;
         FrameImpl* frame = nullptr;  // in: the placement's frame, the lineage's record
+        uint64_t needs = 0;          // in: the frame's reservation once the request's chunk is placed
     };
     // The gate form (gpu.h, "Room"): while the device is Gated, a lineage that made a gated entry makes another only
     // after a mark the gate's decision reads moved since (kGateReads: E2, E3 under its root); else it gets the standing
@@ -3148,16 +3149,6 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                                            budget_, needs);
                 return failed(AllocFail::Never, TA::never());
             }
-            // A limit lowered below the pool undid this call's make (makeChunk): its exit answers the cut (never, or a
-            // Bound wait on the marks before the cut, which the cut moved: called as it registers; the model's undo),
-            // not this placement decided again, whose credit or growth order would wait on the marks after it.
-            if (DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) {
-                why = "the frame pool's limit (" + std::to_string(budget_->root()->limit()) +
-                      " bytes) was lowered below what it holds before a new " + memKindName(kind) + " chunk of " +
-                      std::to_string(chunk) + " bytes was made";
-                call->budget = budget_, call->bytes = needs, call->frame = this;
-                return failed(AllocFail::Physical, {});
-            }
             // The frame's own loan as the obstacle at the pool or its credit (the model's ownLoan): the request fits
             // both with the loan not the frame's.
             BudgetImpl* const root = budget_->root();
@@ -3194,7 +3185,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             }
             Arena ar;
             DeviceImpl::Took took;
-            took.frame = this;
+            took.frame = this, took.needs = needs;
             if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc, need, took)) {
                 if (need && *need) return nullptr;  // made outside the lock, then the caller retries
                 Block* anew = nullptr;
@@ -3385,6 +3376,10 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
     // Its next call ends a refusal's waiting (a refusal in this hold restarts it); a registered growth waits on until
     // it is served or refused (setWaiting), whatever the frame asks meanwhile.
     dev_->beginCall(*this);
+    // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's exit
+    // answers the cut for the request its reservation kept (never, or a Bound wait on the marks before the cut, which
+    // the cut moved: called as it registers; the model's undo; gpu.h, "Room").
+    if (const DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) return out;
     reqKey_ = DeviceImpl::lineageKey(2, key, bytes);  // a stream region: its key and exact bytes
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
@@ -5035,13 +5030,6 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         return true;
     }
     Call* call = tlCall;
-    // A limit lowered below the pool undid this call's reservation (makeChunk): the retry decides nothing again and
-    // reports the cut, which the call's exit answers (never, or a Bound wait on the marks before the cut, which the cut
-    // moved: called as it registers; the model's undo). A decision anew would wait at the bound on the marks after it.
-    if (call && call->met == Call::Met::Cut) {
-        took.fail = AllocFail::Physical;
-        return false;
-    }
     // The one decision, for the one part (gpu.h, "Release", "Room"): a Batch it schedules is performed by the
     // placement's retry (its owner waits for the completed frees, a marked change).
     uint64_t parts[4] = {};
@@ -5092,6 +5080,10 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 if (ends)
                     call->lineageFrame = took.frame, call->linKey = key, call->linE2 = took.frame->linE2_,
                     call->linE3 = took.frame->linE3_;
+                // The request this reservation is for, kept from now: what makeChunk meets (the device's refusal, or
+                // a limit lowered before the make) is answered at the call's exit for it, the placement not replayed
+                // first for a cut (record(), Frame::stream), so no later branch of a placement intercepts it.
+                if (took.frame) call->budget = took.frame->budget_, call->bytes = took.needs, call->frame = took.frame;
                 p.held += size;  // counted from now: no other call takes the room while this one is made
                 ++p.growing;
                 *need = {root, kind, size, root->marksLocked()};
@@ -6016,6 +6008,12 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse(validate(g, labels));
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
+        } else if (tlCall && tlCall->met == Call::Met::Cut && tlCall->budget) {
+            // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's
+            // exit answers the cut for the request its reservation kept (never, or a Bound wait on the marks before
+            // the cut, called as it registers; the model's undo; gpu.h, "Room").
+            refuse("the frame pool's limit (" + std::to_string(tlCall->budget->root()->limit()) +
+                   " bytes) was lowered below what it holds before a new chunk was made for the recording");
         } else {
             // Its next call ends a refusal's waiting (a refusal in this hold restarts it), never a registered growth's.
             beginCall(*r->frame);
