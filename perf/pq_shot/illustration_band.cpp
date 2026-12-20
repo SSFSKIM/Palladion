@@ -252,11 +252,13 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   // Separate roll: admission, geometry and discovery are paid anew.
   // The predecessor schedule can only miss interrupted returns. Stock
   // still verifies the independently replayed halves and the packet.
-  Cost adjacent;
+  Cost adjacent,indexed_spatial,indexed_adjacent;
   next=0;
   const auto local=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
     consume<true,true,true>(band,f,truth,bg,adjacent);
+    consume<true,false>(band,f,truth,bg,indexed_spatial);
+    consume<true,true,true>(band,f,truth,bg,indexed_adjacent);
     ++next;
   },BandProof::Adjacent);
   ASSERT_TRUE(local.accepted);
@@ -307,5 +309,19 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   totals("all_words",producer,joint);
   totals("adjacent",local,adjacent);
   totals("terminal",cheap,terminal);
+  auto compare_index=[&](const char* name,const Cost& original,const Cost& indexed) {
+    indexed.report(position,name,labels);
+    EXPECT_EQ(indexed.streams,original.streams);
+    EXPECT_EQ(indexed.adjacent,original.adjacent);
+    EXPECT_EQ(indexed.equal,original.equal);
+    EXPECT_LE(indexed.sites,original.sites);
+    EXPECT_LE(indexed.payload,original.payload);
+    EXPECT_LE(indexed.applications,original.applications);
+    EXPECT_EQ(indexed.sites+15*indexed.one_pose+16*indexed.adjacent,steps*pixels);
+    EXPECT_LT(indexed.scans,original.scans);
+  };
+  compare_index("indexed_spatial",spatial,indexed_spatial);
+  compare_index("indexed_adjacent",adjacent,indexed_adjacent);
+  totals("indexed_adjacent",local,indexed_adjacent);
 }
 } // namespace palladion::pq::motion
