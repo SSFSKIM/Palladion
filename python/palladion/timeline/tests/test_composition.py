@@ -1246,15 +1246,16 @@ def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None
     assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
 
 
-def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> None:
-    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+@pytest.mark.parametrize("sequence", [TL.Sequential, TL.Succession])
+def test_a_chain_uses_the_first_target_at_the_second_morphs_start(sequence, pld_ir) -> None:
+    h = keyed(a=None, b=None, c=None, m1=None, m2=None)
     s = TL.Scene(fps=30)
-    s.add(a)
-    s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
-    with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):
-        s.to_wire()
-    s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
-    s.to_wire()  # two plays: b is on screen when the second begins
+    s.add(h["a"])
+    s.timeline = TL.Sequential(sequence(ReplacementTransformish(h["a"], h["b"], h["m1"]),
+                                        ReplacementTransformish(h["b"], h["c"], h["m2"])), TL.Wait(1))
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    assert [drawn_keys(pld_ir, f) for f in (29, 30, 60)] == [["m1"], ["m2"], ["c"]]
 
 
 def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_authored_order() -> None:
@@ -1437,16 +1438,15 @@ def test_a_morph_of_a_node_drawn_inside_an_owner_never_on_screen_builds(pld_ir) 
     assert {f: drawn_keys(pld_ir, f) for f in want} == want
 
 
-def test_a_replacement_of_a_part_whose_owner_a_succession_brings_on_only_at_its_end_is_refused() -> None:
-    """The Succession's cleanup brings the owner on with every member it draws, the part
-    taken off included: the same refusal as for the part itself, naming the Sequential."""
+@pytest.mark.parametrize("sequence", [TL.Sequential, TL.Succession])
+def test_an_owner_introduced_at_a_handoff_does_not_restore_a_replaced_part(sequence, pld_ir) -> None:
     h, owner = _owned("src", "sib", src=None, sib=None, m=None)
     s = TL.Scene(fps=30)
-    s.timeline = TL.Succession(IntroduceAt(owner, "front"), Replace(h["m"], h["src"]))
-    with pytest.raises(NotImplementedError, match=r"Sequential\(IntroduceAt"):
-        s.to_wire()
-    s.timeline = TL.Sequential(IntroduceAt(owner, "front"), Replace(h["m"], h["src"]))
-    s.to_wire()
+    s.timeline = TL.Sequential(sequence(IntroduceAt(owner, "front"), Replace(h["m"], h["src"])), TL.Wait(1))
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    for frame in (30, 60):
+        assert sorted(drawn_keys(pld_ir, frame)) == ["m", "sib"]
 
 
 class FadeOwner(Animation):

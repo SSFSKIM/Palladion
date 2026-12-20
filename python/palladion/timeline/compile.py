@@ -245,6 +245,7 @@ class Compiler(PresenceMixin):
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
+        self._group_conflict = None
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
@@ -699,6 +700,8 @@ class Compiler(PresenceMixin):
         self.trackers()
         if "lens" in self.__dict__ or self.owners:
             self.lens.check_live()
+        if self._group_conflict is not None:
+            raise self._group_conflict
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -786,8 +789,8 @@ class Compiler(PresenceMixin):
         class, a `Parallel` of three groups or more, a `Parallel` of no item or of one, an
         empty group, and a `Succession` member before the last that removes or whose removals
         cannot be read. The first three name the default clock as the way to build the scene
-        today; the next three name the form to write instead; the last names none, since the default clock
-        draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
+        today; the next three name the form to write instead. On the default clock an ordinary
+        Succession removes a subject at the member's own hand-off."""
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
         today = _DEFAULT_CLOCK_REMEDY.replace(":", " to build the scene today:", 1) + "."
 
@@ -1176,12 +1179,14 @@ class Compiler(PresenceMixin):
                         "animations on two branches of a play, so it does not draw an object both write.")
 
     def _record_changes(self, x, changes) -> None:
-        """Remember which transforms can share a pivot translation with this writer."""
+        """Retain channel conflicts and the transforms sharing a pivot with this writer."""
         if self.frame_clock == "manim":
             return
         # Only the same writer's scale or turn can own a pivot translation.
         # A sibling's independent offset (e.g. a shifted fade) has no such dependency.
         for c in changes:
+            if self._group_conflict is None:
+                self._group_conflict = c.conflict
             if c.prop in _LINEAR_PROPS:
                 for writer in c.by or (x,):
                     self._linear_changes.setdefault((id(writer), id(c.node)), set()).add(c.prop)

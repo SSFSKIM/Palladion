@@ -266,18 +266,19 @@ class AnimationGroup(Animation):
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
+            conflict = ws[0][1].conflict
             if len(ws) > 1 and getattr(self, "_frame_clock", "exact") != "manim":
-                self._order_writers(ws)
+                conflict = self._order_writers(ws)
             for k, c in ws:
                 self._holds(k, c)
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws),
-                              chain=_one_chain_of(ws), by=by))
+                              chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
 
-    def _order_writers(self, ws: list) -> None:
+    def _order_writers(self, ws: list) -> DiagnosticError | None:
         """Check before lowering to a single clip. Use group time: even a
         sub-frame overlap can be sampled. A common endpoint hands off to
         the next writer; two instant edits at one point have no ordering."""
@@ -287,11 +288,12 @@ class AnimationGroup(Animation):
             following, stop = self.timings[j]
             if end > following or start == end == following == stop:
                 a, b = self.animations[i], self.animations[j]
-                raise DiagnosticError(
+                return DiagnosticError(
                     "PROPERTY_CONFLICT",
                     f"{_node_name(c.node)}.{c.prop} has overlapping writers in {type(self).__name__}: "
-                    f"{_written(a)} and {_written(b)}. Put them in a Succession to play them in turn",
+                    f"{_written(a)} and {_written(b)}; use a Succession to play them in turn",
                     *(b.site or (None, None)))
+        return next((c.conflict for _, c in ws if c.conflict is not None), None)
 
     def _turns_after_stretch(self, writers: dict) -> None:
         """Refuses one member stretching a node unevenly and another turning it: inside

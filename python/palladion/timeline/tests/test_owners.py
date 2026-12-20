@@ -2227,15 +2227,21 @@ _UNDER_PARALLEL = pytest.mark.xfail(strict=True, raises=O.ModelStopped, reason=(
 def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
     """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (gen0362),
     each with its defaults, inside a Parallel as recorded: the windows order them (the
-    allow-list covers them, as the check against the solve did), and the scene builds,
-    as it did before the narrowing."""
+    allow-list covers them). Ordering the outer play cannot resolve simultaneous
+    opacity writers inside own0311's LaggedStart."""
     from palladion.timeline import scenelist as SL
 
     path = tmp_path / f"{name}.py"
     path.write_text(Script(_recorded(name)).source()[0])
     s = runpy.run_path(str(path))["s"]
     assert SL._Order(SL.from_timeline(s.timeline, s.core.frame), float(s.frame_rate)).windows
-    s.to_wire()
+    if name == "own0311":
+        from palladion.ir.diagnostics import DiagnosticError
+
+        with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*FadeIn.*FadeOut"):
+            s.to_wire()
+    else:
+        s.to_wire()
 
 
 def test_only_the_allowed_kinds_with_their_defaults_are_timed():

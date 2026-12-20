@@ -3068,6 +3068,13 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
+    # A member now leaves at its own hand-off, not the outer end.
+    # Circumscribe is itself a Succession. The effect of the changed
+    # removal is checked against the drawn frames in the hand-off test.
+    base.update({
+        "a Succession with a remover before its last member": "0f1218a7d0907bff004efc0f2388fd6bbf7f7ef862822cb9876ae5790ca758ea",
+        "Circumscribe in an AnimationGroup": "c4f94c15f426ca93a47dd1b271aebc160b4ad8284d1b3af3582beb1eb0580cc2",
+    })
     assert here == base
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
         s.to_wire()  # builds on the default clock, on the default arm
