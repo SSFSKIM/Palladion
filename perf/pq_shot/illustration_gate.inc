@@ -15,6 +15,17 @@ int eager_row(const curve::Path& outline,const curve::Affine& m={}) {
   return int(std::floor(std::max(0.f,bb.y0)/4));
 }
 
+// Check the complete, already stroked contours. Pieces get ±0.01 px
+// in the stock sweep; being outside the sampled rectangle isn't enough.
+bool side_clear(const Draw& draw) {
+  curve::Bounds bb;
+  for (auto p:draw.path->points()) {
+    const auto q=draw.transform.apply(p);
+    bb.add(q.x,q.y);
+  }
+  return !bb.empty() && (bb.x1<-.02f || bb.x0>=width+.02f);
+}
+
 TEST(GateReach, OutlineBeforeCoverage) {
   using namespace curve;
   const StrokeStyle round{4,Cap::Round,Join::Round,4};
@@ -163,6 +174,18 @@ TEST(GateReach, HiddenContactAndMixedActivation) {
     add(Outline().move(0,0).cubic(2,14,8,13,10,0),178,790,3);
     add(line,200,float(height)+1.75f,4);
     add(Outline().move(-8,-8).line(68,-8).line(68,10).line(-8,10).close(),0,0,0);
+    // Whole closed outlines outside the frame may leave. Left-only
+    // pieces of a crossing outline may not: they establish winding.
+    const auto vertical=Outline().move(0,0).line(0,50);
+    add(Outline().move(0,0).line(20,40).line(0,40).line(20,0).close(),-60,680,4);
+    add(vertical,width+16,680,4);
+    const float gap=k%2 ? 2.25f : 2.005f;
+    add(vertical,-gap,680,4);
+    add(vertical,width+gap,680,4);
+    const auto slab=Outline().move(0,0).line(20,0).line(20,50).line(0,50).close();
+    add(slab,.25f,680,0);
+    add(slab,width-20.25f,680,0);
+    add(Outline().move(-40,0).line(width+40,0),0,460,8);
   }
   Gate gate;
   OverlayLists full;
@@ -183,12 +206,22 @@ TEST(GateReach, HiddenContactAndMixedActivation) {
     EXPECT_EQ(gate.first_row(k,1),-1);
     EXPECT_EQ(gate.first_row(k,3),-2);
     EXPECT_EQ(gate.first_row(k,4),-2);
+    EXPECT_EQ(gate.first_row(k,11),-1);
+    EXPECT_EQ(gate.first_row(k,12),-1);
+    for (Word i:{13u,14u,17u}) EXPECT_GE(gate.first_row(k,i),0);
   }
   ThreadPool pool(1);
   StockRows evidence(f,pool);
   for (Word k=0;k<steps;++k) {
     const auto& b=evidence.stock[k];
     ASSERT_EQ((b.tiles.at(3)>>8)&1,1-k%2);
+    constexpr Word wides=width/64;
+    const Word edge=4*(700/4)*wides;
+    EXPECT_EQ(b.tiles.at(edge+3)&1,1-k%2);
+    EXPECT_EQ((b.tiles.at(edge+4*(wides-1)+3)>>15)&1,1-k%2);
+    const auto* mid=b.tiles.data()+4*((460/4)*wides+wides/2);
+    ASSERT_GT(mid[1],0u);
+    EXPECT_EQ(b.paints.at(b.commands.at(2*mid[0])>>16).entity,18u);
     // Even the tangent has no command at x=32. Only its pre-cull
     // contact explains why the underlying coverage representation flips.
     for (Word i=0;i<b.tiles[1];++i) {
@@ -205,6 +238,7 @@ TEST(GateReach, HiddenContactAndMixedActivation) {
   });
   EXPECT_TRUE(work.accepted);
   EXPECT_EQ(next,rows);
+  EXPECT_EQ(gate.cost().side_culled,2*steps);
 }
 } // namespace
 
@@ -213,7 +247,7 @@ void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
   using namespace shutter;
   const auto labels=gate.labels();
   ASSERT_EQ(labels.size(),f[0].draws.size());
-  size_t eligible=0, rejected=0, touched=0, early=0;
+  size_t eligible=0, rejected=0, touched=0, early=0, horizontal=0;
   for (Word k=0;k<steps;++k) {
     const auto list=gate.draws(k);
     ASSERT_EQ(list.size(),f[k].draws.size());
@@ -224,11 +258,13 @@ void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
       if (!gate.eligible(k,i)) continue;
       ++eligible;
       const int scheduled=gate.first_row(k,i), actual=eager_row(*ref.path,ref.transform);
-      if (scheduled < -1 || scheduled>=int(rows) ||
-          (actual>=0 && (scheduled<0 || scheduled>actual)))
+      const bool side=scheduled==-1 && actual>=0;
+      if (scheduled < -1 || scheduled>=int(rows) || (side && !side_clear(ref)) ||
+          (actual>=0 && scheduled>actual))
         FAIL()<<"unsafe stroke k="<<k<<" ordinal="<<i<<" scheduled="<<scheduled<<" actual="<<actual;
       rejected+=scheduled<0;
-      if (actual>=0) {
+      horizontal+=side;
+      if (actual>=0 && !side) {
         ++touched;
         early+=actual-scheduled;
       }
@@ -254,6 +290,7 @@ void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
   std::cout<<"gate frame="<<position<<" checked_commands="<<evidence.hits
            <<" checked_words="<<evidence.words<<" stock_row_B="<<evidence.bytes
            <<" oracle_B="<<stock.oracle_bytes<<" reaches="<<touched<<" early_rows="<<early
+           <<" side_with_stock_rows="<<horizontal
            <<" with_index_IO_B="<<producer.proof_bytes()+receiver.input_bytes()+receiver.index_bytes()
            <<" gate_roll_B="<<c.retained_bytes+c.temporary_bytes+producer.peak_bytes+
                                 receiver.scratch_bytes+sizeof(Packet)
@@ -263,6 +300,8 @@ void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
   EXPECT_EQ(2*evidence.hits,producer.command_words);
   EXPECT_EQ(eligible,c.eligible);
   EXPECT_EQ(rejected,c.culled);
+  EXPECT_LE(horizontal,c.side_culled);
+  EXPECT_LE(c.side_culled,c.culled);
   EXPECT_LT(c.item_slots,producer.active);
   EXPECT_GT(touched,0u);
   EXPECT_GT(rejected,0u);
