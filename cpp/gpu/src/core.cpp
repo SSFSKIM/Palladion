@@ -2154,10 +2154,22 @@ public:
         enum class Met : uint8_t { None, Device, Cut } met = Met::None;
         uint64_t cutMarks = 0;  // Met::Cut: its root's marks from before the cut
         // The request the exit's answer is for (the placement that reported what makeChunk met): its frame's budget,
-        // the reservation the frame would need (whether it can ever fit), and the frame (G2).
+        // the reservation the frame would need (whether it can ever fit), and the frame (G2). Unset, the exit answers
+        // nothing and the call's own answer stands (a released frame's, a rule's).
         BudgetImpl* budget = nullptr;
         uint64_t bytes = 0;
         FrameImpl* frame = nullptr;
+        // The request the call's last fresh reservation is for (takeChunk), kept from the reservation on for a cut:
+        // a cut's retry hands it to the exit (armCut), the placement not replayed, so no later branch of a placement
+        // intercepts it; nothing else reads it, so an exit with no cut to answer keeps its own answer. `kind`, `chunk`:
+        // the chunk the reservation was for.
+        struct Kept {
+            BudgetImpl* budget = nullptr;
+            uint64_t bytes = 0;
+            FrameImpl* frame = nullptr;
+            MemKind kind = MemKind::Scratch;
+            uint64_t chunk = 0;
+        } kept;
         // The frame whose lineage this call's attempt ends unless the device refuses it (takeChunk): the one its gated
         // entry recorded (frameEntered: it holds only once the device has refused the entry), or the earlier one of the
         // same request its Normal attempt meets (the model's). `lin*`: that record as the attempt found it; a newer one
@@ -2166,6 +2178,14 @@ public:
         uint64_t linKey = 0, linE2 = 0, linE3 = 0;
     };
     static inline thread_local Call* tlCall = nullptr;
+    // A cut's retry (record, Frame::stream): a limit lowered below the pool undid this call's make; its exit answers the
+    // cut for the request the reservation kept (never, or a Bound wait on the marks before the cut, which the cut moved:
+    // called as it registers; the model's undo; gpu.h, "Room"). Only after the retry found the frame live, so a released
+    // frame's final answer stands.
+    static void armCut(Call& c) {
+        assert(c.met == Call::Met::Cut && c.kept.budget && "a cut met with no fresh reservation kept");
+        c.budget = c.kept.budget, c.bytes = c.kept.bytes, c.frame = c.kept.frame;
+    }
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
     // (idle when the call published), needplan::leave counting them, and the answer to what makeChunk met (none when it
     // met nothing). `published`: the call's result holds what it placed.
@@ -3389,9 +3409,11 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
     // it is served or refused (setWaiting), whatever the frame asks meanwhile.
     dev_->beginCall(*this);
     // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's exit
-    // answers the cut for the request its reservation kept (never, or a Bound wait on the marks before the cut, which
-    // the cut moved: called as it registers; the model's undo; gpu.h, "Room").
-    if (const DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) return out;
+    // answers the cut for the request its reservation kept (DeviceImpl::armCut).
+    if (DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) {
+        DeviceImpl::armCut(*call);
+        return out;
+    }
     reqKey_ = DeviceImpl::lineageKey(2, key, bytes);  // a stream region: its key and exact bytes
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
@@ -5094,10 +5116,8 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 if (ends)
                     call->lineageFrame = took.frame, call->linKey = key, call->linE2 = took.frame->linE2_,
                     call->linE3 = took.frame->linE3_;
-                // The request this reservation is for, kept from now: what makeChunk meets (the device's refusal, or
-                // a limit lowered before the make) is answered at the call's exit for it, the placement not replayed
-                // first for a cut (record(), Frame::stream), so no later branch of a placement intercepts it.
-                if (took.frame) call->budget = took.frame->budget_, call->bytes = took.needs, call->frame = took.frame;
+                // The request this reservation is for, kept from now for a cut makeChunk may meet (Call::kept).
+                if (took.frame) call->kept = {took.frame->budget_, took.needs, took.frame, kind, size};
                 p.held += size;  // counted from now: no other call takes the room while this one is made
                 ++p.growing;
                 *need = {root, kind, size, root->marksLocked()};
@@ -6022,10 +6042,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse(validate(g, labels));
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
-        } else if (tlCall && tlCall->met == Call::Met::Cut && tlCall->budget) {
+        } else if (tlCall && tlCall->met == Call::Met::Cut) {
             // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's
-            // exit answers the cut for the request its reservation kept (never, or a Bound wait on the marks before
-            // the cut, called as it registers; the model's undo; gpu.h, "Room").
+            // exit answers the cut for the request its reservation kept (armCut).
+            armCut(*tlCall);
             refuse("the frame pool's limit (" + std::to_string(tlCall->budget->root()->limit()) +
                    " bytes) was lowered below what it holds before a new chunk was made for the recording");
         } else {
