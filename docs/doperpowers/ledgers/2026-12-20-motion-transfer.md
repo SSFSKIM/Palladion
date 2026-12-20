@@ -175,3 +175,30 @@ the candidate pixels.
   layer needs both the foreground contribution and the ordered
   background on rays not covered by the ball. More temporal samples
   do not establish that order.
+
+## A full transmitting layer can be handled, not ignored
+
+Frame 31, 320×180, [nine squares](2026-12-20-mixed-rim.counts)
+around (190,122), private CPU source `0ee3dc48f`. Each has exactly
+one translucent wave in front throughout the shutter. The negative
+(190,127) has no such guarantee and was refused. On each side of
+the moving silhouette, shade the actual ordered layers at that
+region's centroid. The exposed background sees **two torus hits**
+on each of the 58 sampled complement rays, not just a bare floor.
+
+At the [centre](2026-12-20-mixed-rim.counts#L39), four rays estimated
+50% ball coverage versus 31.66% at 192 midpoints. With fresh clipped
+areas at the original eight poses the estimate was 31.62%. After
+film the RGB codes went from (224,199,181) to (210,187,176),
+matching the independent projected-triangle reference. The reference
+splits changes in depth order inside the pixel before integrating
+the ordered stack. Its two quadratures differed by less than
+.000001 level here; this does not bound shutter sampling error.
+
+All five cut sites improved: peak error 13.864 → .04713.
+The four uncut sites all worsened slightly (peak .00067 → .00124).
+Keep ordinary sampling outside the cuts. Across all nine, the
+candidate took 104 centroid rays and 324 shades, versus 288 rays
+and 910 shades. Geometry, exclusion, clipping and sorting are real
+additional work. This does not establish a speedup, a general
+transparency algorithm or a correction for all 255 refusals.
