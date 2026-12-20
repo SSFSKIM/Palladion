@@ -14,6 +14,9 @@ struct GateCost {
   size_t strokes=0,eligible=0,culled=0,expanded=0,points=0,controls=0;
   size_t retained_bytes=0,temporary_bytes=0,rescheduled=0,fetches=0;
   size_t recipes=0,reads=0,device_points=0;
+  // High-water item slots summed over poses. Their backing is
+  // included in the rolling producer, not in Gate retention.
+  size_t item_slots=0,item_bytes=0,slot_io=0;
 };
 std::ostream& operator<<(std::ostream&,const GateCost&);
 

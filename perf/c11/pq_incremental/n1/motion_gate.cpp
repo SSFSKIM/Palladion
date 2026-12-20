@@ -115,6 +115,7 @@ std::ostream& operator<<(std::ostream& o,const GateCost& c) {
     <<" expanded="<<c.expanded<<" points="<<c.points<<" controls="<<c.controls
     <<" retained_B="<<c.retained_bytes<<" temporary_B="<<c.temporary_bytes
     <<" rescheduled="<<c.rescheduled<<" fetches="<<c.fetches
-    <<" recipe_B="<<c.recipes<<" recipe_read_B="<<c.reads<<" device_points="<<c.device_points;
+    <<" recipe_B="<<c.recipes<<" recipe_read_B="<<c.reads<<" device_points="<<c.device_points
+    <<" item_slots="<<c.item_slots<<" item_B="<<c.item_bytes<<" slot_IO_B="<<c.slot_io;
 }
 } // namespace palladion::pq::motion
