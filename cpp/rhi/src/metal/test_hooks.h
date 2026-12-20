@@ -43,8 +43,9 @@ AllocatorRule allocatorRule(Device&);
 // Under validation: while on, the device keeps a reference of its own to each command buffer a collected submission
 // lets go, as Metal may hold one past the completion, so their allocators wait; off lets them go. False without it.
 bool holdCommandBuffers(Device&, bool on);
-// Under validation: the next submission, when collected, puts its allocators back before it lets its command buffers
-// go, the order before the rule, for the rule's count (pooledWithLive) to see. False without it.
+// Under validation: the next submission, when collected, has the rule's check run on its allocators where the order
+// before the rule put them back (before its command buffers go), and pooledWithLive counts what that order would have
+// put back live; the allocators then go back by the rule. False without it.
 bool poolAllocatorBeforeItsCommandBuffers(Device&);
 
 // A tracked submission's commits' GPU start and end (host time, seconds): for one with timestamps a piece per timestamp

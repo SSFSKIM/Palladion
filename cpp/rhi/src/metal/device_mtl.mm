@@ -574,7 +574,7 @@ public:
         // Under validation (freshCommandBuffers), its committed command buffers, released when it is collected, before
         // its allocators go back (poolAllocator); empty otherwise.
         std::vector<id<MTL4CommandBuffer>> commandBuffers;
-        bool allocatorFirst = false;  // testing (test::poolAllocatorBeforeItsCommandBuffers): the order before the rule
+        bool allocatorFirst = false;  // testing (test::poolAllocatorBeforeItsCommandBuffers): checked as the old order
     };
     std::deque<Pending> pending;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
@@ -637,14 +637,13 @@ public:
     // past that (Metal's own, or a native pass's caller's) makes the allocator wait in `settling`, held and looked at
     // again at each take, for as long as it takes: never pooled, nor released, while one lives. Without validation
     // nothing is recorded and nothing waits: a command buffer goes back to its own pool once committed and is begun
-    // again only from an allocator taken later, as Metal documents. `now`: testing, the order before this rule.
-    void poolAllocator(id<MTL4CommandAllocator> a, bool now) {
-        if (freshCommandBuffers && !now && liveFrom(a)) {
+    // again only from an allocator taken later, as Metal documents.
+    void poolAllocator(id<MTL4CommandAllocator> a) {
+        if (freshCommandBuffers && liveFrom(a)) {
             ++allocatorWaits;
             settling.push_back(a);
             return;
         }
-        if (freshCommandBuffers) pooledWithLive += liveFrom(a) != 0;  // testing (test::allocatorRule): only the hook
         freeAllocators.push_back(a);  // its record stays until its next take, which checks it again
     }
     void settleAllocators() {
@@ -1318,7 +1317,13 @@ bool MtlDev::init(const DeviceOptions& opt) {
     auto envOn = [](const char* v) { const char* x = std::getenv(v); return x && std::strcmp(x, "1") == 0; };
     apiValidation = envOn("MTL_DEBUG_LAYER");
     caps_.validation = apiValidation && envOn("MTL_SHADER_VALIDATION");
-    freshCommandBuffers = apiValidation || envOn("MTL_SHADER_VALIDATION");
+    {
+        // Any validation layer, however it shows: a switch set to anything but 0 (Metal's own reading is looser than
+        // envOn's), or a device wrapped in a debug class. A safety decision, apart from caps_.validation.
+        auto envSet = [](const char* v) { const char* x = std::getenv(v); return x && *x && std::strcmp(x, "0") != 0; };
+        const bool wrapped = std::strstr(NSStringFromClass([device class]).UTF8String, "Debug") != nullptr;
+        freshCommandBuffers = apiValidation || envSet("MTL_DEBUG_LAYER") || envSet("MTL_SHADER_VALIDATION") || wrapped;
+    }
     if (opt.validation && !caps_.validation)
         std::fprintf(stderr, "[rhi][metal] validation requested, but MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are "
                              "not both set for this process\n");
@@ -2141,6 +2146,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                 begin(sep, e->allocator);
                 [sep endCommandBuffer];
                 [queue commit:&sep count:1];
+                if (freshCommandBuffers) kept.push_back(sep);  // as the submission's others (not pooled without)
             }
             [queue waitForEvent:heldPiece.event value:heldPiece.value];
             heldPiece = {};
@@ -2256,17 +2262,17 @@ void MtlDev::collect() {
                 feedback->tracked.erase(unread);
             }
         }
-        // Its command buffers first, then its allocators (poolAllocator); the hook's submission the other way round.
+        // Its command buffers first, then its allocators (poolAllocator). The hook's submission has the rule's check
+        // run where the order before the rule pooled them, before its command buffers go, and counted; they are then
+        // pooled by the rule all the same, so no allocator the hook saw live reaches a later take on the shared device.
         if (p.allocatorFirst) {
-            poolAllocator(p.allocator, true);
-            if (p.uploadAllocator) poolAllocator(p.uploadAllocator, true);
+            pooledWithLive += liveFrom(p.allocator) != 0;
+            if (p.uploadAllocator) pooledWithLive += liveFrom(p.uploadAllocator) != 0;
         }
         if (holding) held.insert(held.end(), p.commandBuffers.begin(), p.commandBuffers.end());  // testing
         p.commandBuffers.clear();
-        if (!p.allocatorFirst) {
-            poolAllocator(p.allocator, false);
-            if (p.uploadAllocator) poolAllocator(p.uploadAllocator, false);
-        }
+        poolAllocator(p.allocator);
+        if (p.uploadAllocator) poolAllocator(p.uploadAllocator);
         pending.pop_front();
     }
     staging.collect(done, lastSerial, [&](StagingChunk& c) { releaseStaging(c); });

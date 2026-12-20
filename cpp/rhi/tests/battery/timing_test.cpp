@@ -447,9 +447,10 @@ TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
 // allocator's command buffers and checks both doors, an allocator put back for reuse and one taken for it
 // (metal_hooks::allocatorRule). Submissions of three command buffers each (two timestamps split them), half with a
 // staged upload (an allocator and a command buffer of its own), give theirs back with neither door counted; the red arm
-// (poolAllocatorBeforeItsCommandBuffers) puts one submission's allocators back before its command buffers go, the
-// order before the rule, and the check counts both. Metal under validation only: without it command buffers are
-// pooled and nothing is recorded.
+// (poolAllocatorBeforeItsCommandBuffers) runs the check on one submission's two allocators where the order before the
+// rule put them back, before its command buffers go, and the check counts both (they then go back by the rule, so the
+// shared device takes none of them live). Metal under validation only: without it command buffers are pooled and
+// nothing is recorded.
 class AllocatorRule : public Timing {
 protected:
     void SetUp() override {
@@ -459,15 +460,27 @@ protected:
         if (!metal_hooks::allocatorRule(dev()).on)
             GTEST_SKIP() << "metal without validation: command buffers are pooled, none recorded";
         uploaded_ = buffer(256, kBufStorage | kBufCopyDst, "allocator-rule");
+        // A texture's upload is always staged (a buffer's is written directly with nothing in flight).
+        staged_ = texture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst | kTexSampled, "allocator-rule-staged"});
     }
     // One submission of three command buffers, with a staged upload or not, waited for.
     void submitThree(bool upload) {
         if (upload) {
-            const uint32_t v[4] = {++uploads_, 0, 0, 0};
-            dev().writeBuffer(uploaded_, 0, v, sizeof v);
+            const uint64_t before = dev().syncCounters().stagedSubmissions;
+            std::array<uint32_t, 16> texels{};
+            texels[0] = ++uploads_;
+            dev().writeTexture(staged_, texels.data(), 16);
+            CommandEncoder* enc = dev().beginCommands();
+            ASSERT_NE(enc, nullptr);
+            submitRest(enc);
+            ASSERT_GT(dev().syncCounters().stagedSubmissions, before) << "the upload was not staged";
+            return;
         }
         CommandEncoder* enc = dev().beginCommands();
         ASSERT_NE(enc, nullptr);
+        submitRest(enc);
+    }
+    void submitRest(CommandEncoder* enc) {
         enc->clearBuffer(uploaded_, 16, 16);
         ASSERT_EQ(enc->writeTimestamp(), 0u);
         enc->clearBuffer(uploaded_, 32, 16);
@@ -476,6 +489,7 @@ protected:
         dev().wait(dev().submit(enc));
     }
     Buffer* uploaded_ = nullptr;
+    Texture* staged_ = nullptr;
     uint32_t uploads_ = 0;
 };
 
@@ -492,7 +506,7 @@ TEST_F(AllocatorRule, AnAllocatorGoesBackOnlyOnceItsCommandBuffersAreGone) {
     ASSERT_TRUE(metal_hooks::poolAllocatorBeforeItsCommandBuffers(dev()));
     ASSERT_NO_FATAL_FAILURE(submitThree(true));
     EXPECT_GE(metal_hooks::allocatorRule(dev()).pooledWithLive, ruled.pooledWithLive + 2)
-        << "the red arm put its two allocators back before their command buffers, and the check did not see it";
+        << "the red arm's order puts its two allocators back before their command buffers, and the check missed it";
 }
 
 // The rule when Metal keeps a command buffer past the completion (as it may): with the device holding a reference to
