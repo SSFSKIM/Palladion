@@ -25,3 +25,24 @@ add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_
 pld_library(pld_motion_reference SOURCES tests/reference.cpp PUBLIC_DEPS pld_motion_composite
   DEPS pld_motion_reference_shaders)
 pld_test(pld_motion_reference_test SOURCES tests/reference_test.cpp DEPS pld_motion_reference)
+
+# Private Linux comparison. Use the same installation as the CLI control.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "$ENV{PALLADION_INSTALL}/bin/ffmpeg")
+  file(REAL_PATH "$ENV{PALLADION_INSTALL}/bin/ffmpeg" cli)
+  get_filename_component(bin "${cli}" DIRECTORY)
+  get_filename_component(prefix "${bin}" DIRECTORY)
+  set(delivery "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery")
+  add_library(n1_borrow STATIC "${delivery}/n1_linked.c")
+  add_executable(n1_check EXCLUDE_FROM_ALL "${delivery}/n1_linked.c")
+  foreach(t IN ITEMS n1_borrow n1_check)
+    target_include_directories(${t} PRIVATE "${prefix}/include")
+    target_link_libraries(${t} PRIVATE "${prefix}/lib/libavformat.so" "${prefix}/lib/libavcodec.so"
+                                      "${prefix}/lib/libavutil.so")
+    target_compile_features(${t} PRIVATE c_std_11)
+  endforeach()
+  target_compile_definitions(n1_borrow PRIVATE N1_BORROW)
+  target_compile_definitions(pld_motion_composite_test PRIVATE PLD_LINKED_TRIAL)
+  target_include_directories(pld_motion_composite_test PRIVATE "${delivery}")
+  target_link_libraries(pld_motion_composite_test PRIVATE n1_borrow)
+  set_target_properties(n1_check pld_motion_composite_test PROPERTIES BUILD_RPATH "${prefix}/lib")
+endif()

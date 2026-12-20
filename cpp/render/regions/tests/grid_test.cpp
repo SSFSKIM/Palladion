@@ -14,6 +14,9 @@
 
 #include "cubic_lift.h"
 #include "no_view_fold.h"
+#ifdef PLD_LINKED_TRIAL
+#include "n1_borrow.h"
+#endif
 #include "w_math.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/tier0/overlay.h"
@@ -489,6 +492,15 @@ using pq::MathPackage;
 TEST_F(MathPackage, FirstFifteenPages) {
   Export output;
   ASSERT_NO_FATAL_FAILURE(output.open(true));
+  // When borrowing, the file export is only an input for the CLI control.
+  const bool borrow = std::getenv("PLD_BORROW") != nullptr;
+#ifdef PLD_LINKED_TRIAL
+  ASSERT_TRUE(!borrow || output.deliver);
+  const auto path = std::filesystem::temp_directory_path() / "w_math" / "unchecked.mkv";
+  auto* writer = borrow ? n1_open(path.c_str()) : nullptr;
+#else
+  ASSERT_FALSE(borrow) << "missing Linux FFV1 trial";
+#endif
   const auto s = settings(width, height);
   for (U frame = 0; frame < 15; ++frame) {
     SCOPED_TRACE(frame);
@@ -504,20 +516,29 @@ TEST_F(MathPackage, FirstFifteenPages) {
     Pair pair;
     pair.bg = {};  // describe() checked the actual view is black and has no 3D inputs
     ASSERT_NO_FATAL_FAILURE(pair.build(plan, candidate, missing, nullptr, 0, &fresh));
-    // The dense recurrence and both competitors see the same unpruned
-    // Y5 values. Verify the recurrence against the independent run scan
-    // as well as comparing the three arms at every boundary and output.
-    const auto fold = no_view_fold::compare(plan, pair.bg,
-        [&](U k, U p) -> const Record& { return pair.oracle[k].raw.at(p); },
-        [&](U p, const no_view_fold::Sample& got) {
-          const auto ref = finish(pair.fresh(p), pair.oracle[0].ids.at(p), pair.bg);
-          if (got.linear != ref.linear || got.rgba != ref.rgba)
-            throw std::runtime_error("dense recurrence vs scanner at pixel " + std::to_string(p));
-        });
-    std::cout << "fold frame=" << frame << ' ' << fold << '\n';
+    if (!borrow) {
+      // The dense recurrence and both competitors see the same unpruned
+      // Y5 values. Verify the recurrence against the independent run scan
+      // as well as comparing the three arms at every boundary and output.
+      const auto fold = no_view_fold::compare(plan, pair.bg,
+          [&](U k, U p) -> const Record& { return pair.oracle[k].raw.at(p); },
+          [&](U p, const no_view_fold::Sample& got) {
+            const auto ref = finish(pair.fresh(p), pair.oracle[0].ids.at(p), pair.bg);
+            if (got.linear != ref.linear || got.rgba != ref.rgba)
+              throw std::runtime_error("dense recurrence vs scanner at pixel " + std::to_string(p));
+          });
+      std::cout << "fold frame=" << frame << ' ' << fold << '\n';
+    }
     ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+#ifdef PLD_LINKED_TRIAL
+    if (writer) n1_push(writer, frame, pair.mask.data(), pair.mask.size(),
+                        pair.pages.data(), pair.pages.size() * sizeof(U));
+#endif
     ASSERT_NO_FATAL_FAILURE(output.append(frame, pair));
   }
+#ifdef PLD_LINKED_TRIAL
+  if (writer) n1_close(writer);
+#endif
   ASSERT_NO_FATAL_FAILURE(output.finish("w_math 0:15 s8"));
   EXPECT_LT(output.sent, 15u * width * height * sizeof(U));
 }
