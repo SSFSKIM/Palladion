@@ -277,3 +277,33 @@ def test_external_width_and_item_ink_in_em_match_the_native_example(project, too
         return boxes - np.tile(boxes[2, :2], 2)
 
     np.testing.assert_allclose(ink(native), ink(outside), atol=.01)
+
+
+@pytest.mark.parametrize("src,token", [
+    (r"\frac{a}{b}", "a"),  # not the a in the name of the control word
+    (r"x^2 + y_2", "2"),
+    (r"t^\alpha", r"\alpha"),
+])
+def test_isolating_an_atom_keeps_the_ink_and_selects_only_that_atom(project, src, token):
+    require_tex()
+    scene = P.Scene(fps=30)
+    scene.lock_dir, scene.blob_store = project[0].with_suffix(".lock"), project[1]
+    plain = P.MathTex(src, engine="tex")
+    marked = P.MathTex(src, engine="tex", substrings_to_isolate=[token])
+    scene.materialize_tex(plain, marked)
+    assert len(marked.select_tex(token)) == (2 if token == "2" else 1)
+    assert len(marked.select_tex(token, occurrence=1)) == 1
+    for a, b in zip(plain._ask_structure().items, marked._ask_structure().items, strict=True):
+        assert a.shape == b.shape
+        assert a.ink == pytest.approx(b.ink, abs=1e-6)
+
+
+def test_two_spellings_of_one_marked_page_retain_their_own_source_ranges(project):
+    require_tex()
+    s = P.Scene(fps=30)
+    s.lock_dir, s.blob_store = project[0].with_suffix(".lock"), project[1]
+    eqs = [P.MathTex(src, engine="tex", substrings_to_isolate=["2"]) for src in ("x^2", "x^{2}")]
+    s.materialize_tex(*eqs)
+    for eq in eqs:
+        assert len(eq[0]) == 2
+        assert len(eq.select_tex("2")) == 1

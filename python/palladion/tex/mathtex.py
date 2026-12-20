@@ -196,7 +196,7 @@ class SingleStringMathTex(GlyphTypeset):
         if tex_template is not None and engine != "tex":
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
-        self._source = Source(strings, separator, paragraph=self._PARAGRAPH)
+        self._source = Source(strings, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
         # The one resolution of Manim's groups (`resolution.py`): the markers, the
         # constructor's painting and the parts all come from it.
         self._resolution = resolve(self._source, list(isolate or ()))

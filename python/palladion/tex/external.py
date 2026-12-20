@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import itertools
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,10 +44,18 @@ def _marked(eq):
     cursor = 0
     for i, span in enumerate(eq._resolution.part_spans):
         start(f"part{i}", span)
-        for j, (_, sub) in enumerate(eq._resolution.isolated[i]):
+        for j, (text, sub) in enumerate(eq._resolution.isolated[i]):
             pieces.append(source[cursor:sub.start].decode())
+            # In x^2 the next token is the entire exponent. A special
+            # cannot be that token: group just the isolated atom with it.
+            script = (source[:sub.start].rstrip().endswith((b"^", b"_"))
+                      and re.fullmatch(r"[^\s{}\\]|\\(?:[a-zA-Z]+|.)", text))
+            if script:
+                pieces.append("{")
             start(f"piece{i}.{j}", sub)
             pieces.extend((source[sub.start:sub.end].decode(), end))
+            if script:
+                pieces.append("}")
             cursor = sub.end
         pieces.extend((source[cursor:span.end].decode(), end))
         cursor = span.end
@@ -154,18 +163,23 @@ def bind(equations, script, store, *, compile_missing, site=None):
     try:
         project = find_project(script)
         records = [(e, *request(e)) for e in equations]
-        spans = {tex_key(req): groups for _, req, groups in records}
+        # A single compiler request can serve different source ranges
+        # (isolating the 2 in x^2 or x^{2}). Share ink, not provenance.
+        spans = {tex_key(req): tuple(groups.items()) for _, req, groups in records}
 
         @functools.cache
-        def read(key, data):
-            return Page.read(data, spans[key])
+        def read(data, markers):
+            return Page.read(data, dict(markers))
+
+        def validate(key, data):
+            return read(data, spans[key])
 
         if compile_missing:
             files = tex_lock.materialize(lock_dir, store, project.id, Path(script).stem,
-                                         [req for _, req, _ in records], validate=read)
+                                         [req for _, req, _ in records], validate=validate)
         else:
             files = {tex_key(req): tex_lock.lookup(lock_dir, store, req) for _, req, _ in records}
-        for eq, req, _ in records:
+        for eq, req, groups in records:
             key = tex_key(req)
             data = files[key]
             if data is None:
@@ -174,7 +188,7 @@ def bind(equations, script, store, *, compile_missing, site=None):
             if used is not None and used.data != data:
                 raise DiagnosticError("TYPESET_INVALID", "the locked external equation changed after measurement; "
                                       "rebuild the scene from its source", *eq.node.site)
-            eq.node._tex_page = read(key, data)
+            eq.node._tex_page = read(data, tuple(groups.items()))
     except MaterializerError as error:
         if error.code == PROJECT_NOT_FOUND:
             raise _cold(eq, site or eq.node.site, str(error)) from error
