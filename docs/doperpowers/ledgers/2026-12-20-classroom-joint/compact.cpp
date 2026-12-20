@@ -201,6 +201,31 @@ struct Fresh {
     }
 };
 
+// Audit-only export of both completed previews, before reading either
+// fresh file. The stored orientation is x-major, the P6 payload row-major.
+inline void preview(const Resident& state,const char* version,const std::filesystem::path& dir){
+    for(int f=0;f<2;++f){
+        const auto name=std::string(version)+"-"+std::to_string(200+f)+"-all.ppm";
+        std::ofstream stream(dir/name,std::ios::binary);
+        stream<<"P6\n180 90\n255\n";
+        for(size_t y=0;y<90;++y)for(size_t x=0;x<180;++x){
+            const auto i=x*90+y;
+            if(!f){
+                const auto s=state.source.at(i);
+                check(s.x==int(x+896)&&s.y==int(y+344),"unexpected preview address");
+            }
+            const V c=state.image.get(i,f).codes.base;
+            for(double v:{c.x,c.y,c.z}){
+                check(v>=0&&v<=255,"invalid preview code");
+                stream.put(static_cast<char>(static_cast<unsigned char>(std::floor(v+.5))));
+            }
+        }
+        stream.close();
+        check(bool(stream)&&std::filesystem::file_size(dir/name)==48614,"preview export");
+        cout<<"previewAuditOnly "<<name<<" payloadBytes=48600\n";
+    }
+}
+
 struct Verified {
     long changed=0,changedFrames=0,changedRecords=0,screen=0;
     size_t cursor=0;
@@ -255,7 +280,7 @@ int main(int argc,char** argv)try{
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     std::cout<<std::setprecision(15);
-    room::check(argc==6,"expected COLD PATCH1 PATCH2 FRESH1 FRESH2");
+    room::check(argc==6||argc==7,"expected COLD PATCH1 PATCH2 FRESH1 FRESH2 [NEW_PREVIEW_DIR]");
     room::revision::checkControls();
     room::revision::refillControls();
     room::revision::lightControls();
@@ -273,6 +298,11 @@ int main(int argc,char** argv)try{
     state.seal("C");
     std::cout<<"compactAuditOnly snapshotB="<<savedB.bytes()
              <<" masksB="<<b.maskBytes()<<" masksC="<<c.maskBytes()<<std::endl;
+    if(argc==7){
+        room::check(std::filesystem::create_directory(argv[6]),"need new preview directory");
+        room::chain::preview(savedB,"B",argv[6]);
+        room::chain::preview(state,"C",argv[6]);
+    }
     room::chain::verify(w,argv[1],argv[4],argv[5],savedB,state,a,b,c);
     std::cout<<"PASS compact sites="<<state.source.size()<<" revisions=2\n";
 }catch(const std::exception& e){

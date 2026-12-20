@@ -8,7 +8,7 @@ import beam_revision as single
 
 
 def play(mode):
-    single.need(mode in ("revision", "compact"), "unknown trial")
+    single.need(mode in ("revision", "compact", "crop"), "unknown trial")
     export = single.EXPORT
     single.need(export.is_absolute() and export.is_dir() and not export.is_symlink()
                 and export.resolve() != Path("/tmp"), "private export required")
@@ -22,17 +22,22 @@ def play(mode):
         paths = [export/name for name in single.FILES]
     else:
         paths = [export/name for name in chain.FILES]
-        chain.verify(paths)
-    # This motion and grid have a known cold and first patch even when
-    # the producer takes the selected-lane route. No arbitrary receiver
-    # arguments, donor substitution, or independent reordering.
-    single.need(single.fingerprint(paths[0]) == chain.OLD and
-                single.fingerprint(paths[1]) == chain.FIRST, "first edit drift")
+        chain.verify(paths, crop=mode == "crop")
+    if mode == "crop":
+        receiver = tmp/"compact"
+        args = [*paths, tmp/"preview"]
+        extra = 0
+    else:
+        single.need(single.fingerprint(paths[0]) == chain.OLD and
+                    single.fingerprint(paths[1]) == chain.FIRST, "first edit drift")
+        receiver = tmp/mode
+        args = paths
+        extra = chain.OLD[0]+chain.FIRST[0]
     print("verifiedPlayback", mode, *(p.name for p in paths),
-          "first_pair_recheck_B", chain.OLD[0]+chain.FIRST[0], flush=True)
-    os.execv(tmp/mode, [mode, *paths])
+          "first_pair_recheck_B", extra, flush=True)
+    os.execv(receiver, [mode, *args])
 
 
 if __name__ == "__main__":
-    single.need(len(sys.argv) == 2, "expected revision or compact; no path arguments")
+    single.need(len(sys.argv) == 2, "expected revision, compact or crop; no path arguments")
     play(sys.argv[1])
