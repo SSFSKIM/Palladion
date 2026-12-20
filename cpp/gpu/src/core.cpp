@@ -1746,7 +1746,8 @@ public:
     // The frame wait transitions (gpu.h, "Stalls"): WaitBook's, the one writer of a frame's wait record, of the
     // registered growths and of the count of waiting frames (book_), with the device's part: a frame that starts
     // waiting is named, and a change of waiting is marked (a pass judges the stall). Under the lock.
-    //  - beginCall: the frame's call into the layer ends the refusal it waits on (a registered growth waits on).
+    //  - beginCall: the frame's call into the layer ends the refusal it waits on (a registered growth waits on). Private:
+    //    a call reaches it only by constructing a FrameCall.
     //  - refused: a placement's refusal `r` (a Wait) it waits on; `deficit`: a frame-local one. `yield`: the second
     //    form's (none yet: always false).
     //  - told: a stall's report reached it (AHolderEnds, or a call at the stall's edge): it waits on until its call.
@@ -1755,7 +1756,34 @@ public:
     //    refusal ends it). A stale ticket's wake (a refusal the frame has moved past) says nothing about it.
     //  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
     //  - ended: its end (release): it waits no more.
+    // A call of a frame into the layer (gpu.h, "Stalls"; D1: its call ends the refusal it waits on, told or not; a
+    // registered growth waits on), constructed in the entry's hold before anything the entry decides: for a frame of
+    // this device that is not released, it ends that refusal, the one way to (beginCall is private to it). Every public
+    // entry that takes a frame and can place for it constructs one: Frame::stream and Device::record (on each attempt),
+    // both Frame::grow forms, Recording::holdReadback. A query (Frame::shortfall, reserved, used, held) is no call, and
+    // Frame::release ends the frame instead (ended).
+    class FrameCall {
+    public:
+        FrameCall(DeviceImpl& d, FrameImpl* f) : d_(d), f_(f && f->dev_ == &d && !f->released_ ? f : nullptr) {
+            if (f_) d_.beginCall(*f_);
+        }
+        // The refusal this call has just recorded is answered as no wait (Recording::holdReadback, ReadsInHook): it
+        // ends as the call's start ended the one before.
+        void noWait() {
+            if (f_) d_.beginCall(*f_);
+        }
+        FrameCall(const FrameCall&) = delete;
+        FrameCall& operator=(const FrameCall&) = delete;
+
+    private:
+        DeviceImpl& d_;
+        FrameImpl* f_;
+    };
+
+private:
     void beginCall(FrameImpl& f);
+
+public:
     void refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield);
     void told(FrameImpl& f);
     void woke(const Waiter& w);
@@ -3439,9 +3467,9 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         out.refused = TA::never();
         return out;
     }
-    // Its next call ends a refusal's waiting (a refusal in this hold restarts it); a registered growth waits on until
-    // it is served or refused (setWaiting), whatever the frame asks meanwhile.
-    dev_->beginCall(*this);
+    // A call: it ends the refusal the frame waits on (a refusal in this hold restarts it); a registered growth waits on
+    // until it is served or refused, whatever the frame asks meanwhile.
+    const DeviceImpl::FrameCall fc(*dev_, this);
     // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's exit
     // answers the cut for the request its reservation kept (DeviceImpl::armCut).
     if (DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) {
@@ -3491,9 +3519,7 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
     {
         DeviceLock l(dev_->m_);
         if (!released_) {
-            // A call: it ends the refusal its frame waits on, told or not (D1), a registered growth waiting on, though
-            // a second growth is refused while one waits.
-            dev_->beginCall(*this);
+            const DeviceImpl::FrameCall fc(*dev_, this);  // a second growth is refused while one waits
             if (!wait().growthRegistered) result = growLocked(key, charges::growth(bytes), {}, done, d);
         }
     }
@@ -3515,7 +3541,7 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
     {
         DeviceLock l(dev_->m_);
         if (!released_) {
-            dev_->beginCall(*this);  // a call: it ends the refusal it waits on, told or not, a registered growth waiting on
+            const DeviceImpl::FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph);
             const uint64_t size = shortfallOf(places);
             // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
@@ -4293,6 +4319,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
     out.refused = TA::never();  // not a readback slot readable here, a slot its frame keeps, or its frame finished
     if (!dev) return out;
     DeviceLock l(dev->m_);
+    DeviceImpl::FrameCall fc(*dev, frame.get());  // its frame's call, whatever it answers
     const std::span<const std::byte> b = readbackLocked(slot);
     if (b.empty()) return out;
     // A slot its frame keeps: a later graph of the frame may write it (gpu.h, Recording::holdReadback).
@@ -4308,8 +4335,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
         // Not waited for: the bytes are readable only inside this hook (readbackLocked), so the caller copies or
         // consumes them there, or ends the frame (gpu.h, Refusal::Action::ReadsInHook). No ticket.
         if (waits || !frame->budget_->fits(rest)) {
-            dev->beginCall(*frame);   // its call ends its waiting (not a growth's)
-            frame->reqChunk_ = {};    // its credit alone: no fresh chunk
+            frame->reqChunk_ = {};  // its credit alone: no fresh chunk
             // In a scope stalled with the frame counted: a holder must end (AHolderEnds); else not waitable.
             const Refusal r = dev->placementAnswer(
                 dev->roomWait(waits ? needplan::Obstacle::Growth : needplan::Obstacle::Budget, frame->budget_,
@@ -4319,7 +4345,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
                 out.refused = r;
                 return out;
             }
-            dev->beginCall(*frame);  // consumed: the caller reads in its hook (not a wait)
+            fc.noWait();  // consumed: the caller reads in its hook (not a wait)
             out.refused = TA::ownEvent(Refusal::Action::ReadsInHook);
             return out;
         }
@@ -6057,6 +6083,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         ++recordingsAlive_;
         r->id_ = ++recordingIds_;
         r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
+        // A call of its frame (another device's frame, or a released one, is not touched), whatever it answers.
+        const FrameCall fc(*this, r->frame.get());
         r->graph = std::make_shared<const PassGraph>(graph);
         r->labels = labels;
         r->derived = Memo::process().get(graph, api_);
@@ -6089,8 +6117,6 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                        std::to_string(k.chunk) + " bytes was made (budget '" + k.budget->name() + "')",
                    false);
         } else {
-            // Its next call ends a refusal's waiting (a refusal in this hold restarts it), never a registered growth's.
-            beginCall(*r->frame);
             r->frame->reqKey_ = r->reqKey_ = requestKey(g);  // its lineage's request: a different one replaces it
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
