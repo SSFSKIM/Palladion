@@ -11,9 +11,11 @@
 #include <bitset>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace palladion::pq::motion {
@@ -49,7 +51,7 @@ struct Work {
     // one header per unique cursor; ordinal, sample bits and Paint
     // only on a hit. This is not a claim about physical traffic.
     return (2+2*sizeof(Stream))*cell_reads+16*streams+8*scans+(8+sizeof(Paint))*hits+8*coverage+
-           sizeof(Word)*proof_words;
+           sizeof(Word)*(proof_words+2*proof_builds);
   }
 };
 struct Result : Work {
@@ -91,6 +93,7 @@ struct Result : Work {
        <<" uniform_poses="<<c.interior.one_pose<<" uniform_cells="<<c.interior.one_cell
        <<" proof_words="<<c.interior.proof_words<<" proof_tests="<<c.interior.proof_tests
        <<" proof_builds="<<c.interior.proof_builds<<" proof_rejects="<<c.interior.proof_rejects
+       <<" proof_input_B="<<sizeof(Word)*(c.interior.proof_words+2*c.interior.proof_builds)
        <<" spatial_sites="<<c.interior.sites<<" spatial_applications="<<c.interior.applications
        <<" spatial_folds="<<c.interior.folds<<" ordinary_folds="<<c.folds
        <<" spatial_reset_B="<<c.interior.resets<<" spatial_source_B="<<c.interior.source_bytes()
@@ -336,7 +339,8 @@ class Witness {
     result.oracle_bytes+=capacity(last)+capacity(prior);
 #ifdef PLD_MOTION_1080
     Observer spatial{truth,canvas,false};
-    const auto& t=result.interior=merge<8,true>(*e,spatial,bg);
+    result.interior=merge<8,true>(*e,spatial,bg);
+    const auto& t=result.interior;
     check(t.emitted==result.emitted && t.restored==result.restored && t.overflows==result.overflows &&
           t.reclassified==result.reclassified && t.hits==result.hits && t.coverage==result.coverage &&
           t.comparisons==result.comparisons && t.scans==result.scans,"spatial discovery mismatch");
