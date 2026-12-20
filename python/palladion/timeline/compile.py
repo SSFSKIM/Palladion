@@ -47,7 +47,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
-from .composition import AnimationGroup, Succession, _finish_of, _written
+from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
@@ -638,6 +638,7 @@ class Compiler(PresenceMixin):
         if not solving:  # where a solve is read, the declaration pass follows it (B1's step 5, below)
             self._declare()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
+        self._fractional_groups: list[tuple[Succession, T.Interval]] = []
         self.remapped: list = []  # a Succession's members under a rate function other than linear
         self.fold_of: dict[int, tuple] = {}  # a remapped member -> (Succession, its run, its index there)
         self.runs = 0  # runs of members finishing at one frame, numbered for the compile
@@ -667,6 +668,11 @@ class Compiler(PresenceMixin):
         # the owners' table (the model's first order question) and its refusal.
         # Manim's frame clock asks no solve (`_will_solve`).
         self._solve_now()
+        for group, beat in self._fractional_groups:
+            # Only the original beat participates in timing choices. These
+            # fixed offsets are outputs of that solve, never extra preferences.
+            start, end = self._interval_frames(beat, self.require_solve())
+            self.succession(group, beat=beat, solved=(start, end))
         if solving:
             self.__dict__["_owners"] = owners.table(self)
             owners.refuse(self)
@@ -1777,6 +1783,12 @@ class Compiler(PresenceMixin):
             iv = self.core.par(*parts, label="Parallel", site=site)
         elif isinstance(item, Narration):
             iv = self.narration(item)
+        elif isinstance(item, Succession) and getattr(item, "_native_beat", False):
+            iv = self.beat(item)
+            if iv.min == iv.max:
+                self.succession(item, beat=iv)
+            else:
+                self._fractional_groups.append((item, iv))
         elif isinstance(item, Succession):
             iv = self.succession(item)
         elif isinstance(item, AnimationGroup) and item._branches():
@@ -1825,7 +1837,7 @@ class Compiler(PresenceMixin):
                                    duration_flicks=e["media"]["duration_flicks"], key=item.key,
                                    label=item.key or item.asset_id, site=item.site)
 
-    def succession(self, g: Succession) -> T.Interval:
+    def succession(self, g: Succession, *, beat=None, solved=None) -> T.Interval:
         """A `Sequential` of the members on one clock, the group's: its run time in whole
         frames, and member k from the first frame at which the group's time (its rate
         function of its linear progress, times its members' total) reaches the end of the
@@ -1861,7 +1873,7 @@ class Compiler(PresenceMixin):
             if ctx is None and self._on_play(g):
                 self.__dict__.setdefault("_f1_successions", []).append((g, N))
         else:
-            N, bounds = g.clock(f)
+            N, bounds = g.clock(f, frames=solved[1] - solved[0] if solved is not None else None)
         exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time) and \
             (ctx is None or ctx[0] == "own")
         members = g._played()
@@ -1949,6 +1961,18 @@ class Compiler(PresenceMixin):
             parts.append(ivk)
         if manim and N > bounds[-1]:  # its last member finished: nothing written to its own end
             parts.append(self.core.beat(T.Flicks((N - bounds[-1]) * f), label="Succession's end", site=g.site))
+        if beat is not None:
+            # A lowered lagged group is still a beat: replacing it with
+            # a sequence would permit arbitrary trailing holds at its pins.
+            for k, (member, iv) in enumerate(zip(members, parts, strict=True)):
+                offset = T.Flicks(bounds[k] * f)
+                self.core.constrain(beat.start, iv.start, lo=offset, hi=offset, label="member", site=member.site)
+                if solved is not None:
+                    span = (solved[0] + bounds[k], solved[0] + bounds[k + 1])
+                    self.__dict__.setdefault("_span_frames", {})[id(iv)] = span
+                    if self.model_frames() is not None:
+                        self.model_frames()[id(member)] = span
+            return beat
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
     def _f1_bounds(self, g: Succession, ctx) -> tuple:
@@ -2008,7 +2032,7 @@ class Compiler(PresenceMixin):
         clock (`clock`) is the group's, its window its exact start and end there."""
         found = g._branches()
         retimed = Fraction(g.run_time) != Fraction(g.max_end_time)
-        if not g._linear() or (retimed and any(isinstance(a, Succession) for a, _, _ in found)):
+        if not g._linear() or (retimed and _has_sequence(found)):
             raise NotImplementedError(f"{type(g).__name__} with a Succession, or a member that writes clips of its "
                                       "own, among its members and a rate function other than linear (or a Succession "
                                       "and a run time other than its members'), is left to Manim's frame sampling, "
@@ -2089,6 +2113,10 @@ class Compiler(PresenceMixin):
                                             else Clock(iv, Fraction(0), Fraction(0), whole))
             self.member_group[id(a)] = g
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
+        if getattr(g, "_native_beat", False):
+            for branch in branches[1:]:
+                self.core.constrain(iv.start, branch.start, lo=0, hi=0, label="member", site=g.site)
+            return iv
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
     # -- anchors -------------------------------------------------------------------------

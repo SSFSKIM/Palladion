@@ -85,3 +85,100 @@ def test_a_shared_lagged_clip_cannot_restart_a_later_move_from_before_the_first(
     s.timeline = P.LaggedStart(a.animate.shift(P.RIGHT), P.Wait(1), a.animate.shift(P.UP), lag_ratio=.5)
     with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*Succession"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("form", ["disjoint", "instant"])
+@pytest.mark.parametrize("duration, end", [(1.06, 10), (1.04, 11)])
+def test_a_pinned_group_uses_its_solved_duration_not_a_rounded_sequence(pld_ir, tmp_path, duration, end, form):
+    a = P.Square(key="a")
+    s = P.Scene(fps=10)
+    s.add(a)
+    first = a.animate(run_time=0 if form == "instant" else .5, rate_func=P.linear).shift(P.RIGHT)
+    second = a.animate(run_time=duration if form == "instant" else .5, rate_func=P.linear).shift(P.UP)
+    group = P.AnimationGroup(first, second, lag_ratio=1 if form == "disjoint" else 0, run_time=duration, key="moves")
+    s.timeline = P.Sequential(group.until(end / 10), P.Wait(.2))
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.spans["moves"] == (0, end)
+    for f in range(end + 2):
+        p = min(f / end, 1.)
+        xy = [min(2*p, 1.), max(2*p - 1, 0.)] if form == "disjoint" else [1., p]
+        assert _centre(ev, "a", f) == pytest.approx(xy), f
+
+
+@pytest.mark.parametrize("instant", [False, True])
+def test_a_group_does_not_gain_a_tail_hold_at_its_end_pin(pld_ir, instant):
+    from palladion.timeline import solve
+
+    a = P.Square()
+    s = P.Scene(fps=10)
+    s.add(a)
+    first = a.animate(run_time=0 if instant else .5).shift(P.RIGHT)
+    second = a.animate(run_time=1 if instant else .5).shift(P.UP)
+    s.timeline = P.AnimationGroup(first, second, lag_ratio=0 if instant else 1).until(2)
+    try:
+        result = pld_ir.build(s)
+    except solve.SolveRefused as e:
+        assert e.code == "TIMING_CONFLICT"
+    else:
+        assert result.returncode and "TIMING_CONFLICT" in result.stderr
+
+
+@pytest.mark.parametrize("lag", [.5, 1])
+def test_a_mapped_group_still_names_the_collection_after_a_replacement(lag):
+    from palladion.timeline.owners import OwnerRefused
+
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    g = P.VGroup(a, c)
+    s = P.Scene(fps=10)
+    s.add(g)
+    s.timeline = P.Sequential(P.ReplacementTransform(a, b),
+                              P.LaggedStartMap(P.FadeOut, g, arg_creator=lambda m: (m,), lag_ratio=lag))
+    with pytest.raises(OwnerRefused) as exc:
+        s.to_wire()
+    assert exc.value.owner is g
+
+
+def test_an_internal_gap_is_not_an_authored_wait(pld_ir):
+    s = P.Scene(fps=10)
+    a = P.Square()
+    s.add(a)
+    s.timeline = P.LaggedStart(a.animate.shift(P.RIGHT), a.animate.shift(P.UP), lag_ratio=1.5, key="moves")
+    P.Wait.set_default(run_time=.2)
+    try:
+        built = pld_ir.build(s)
+        assert built.returncode == 0, built.stderr
+        assert ("moves", 0, 25) in pld_ir.spans()
+    finally:
+        P.Wait.set_default()
+
+
+def test_a_staggered_presence_edit_is_not_applied_at_the_groups_start():
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s = P.Scene(fps=10)
+    s.timeline = P.LaggedStart(P.Wait(1), P.Add(P.Square()), lag_ratio=.5)
+    with pytest.raises(DiagnosticError, match="GROUP_INSTANT_JOIN"):
+        s.to_wire()
+    s.timeline = P.LaggedStart(P.Wait(1), P.Wait(0), lag_ratio=.5)
+    s.to_wire()
+
+
+@pytest.mark.parametrize("form", ["tree", "play"])
+def test_retiming_the_group_preserves_the_initial_step_and_the_end_anchor(pld_ir, tmp_path, form):
+    a, b = P.Square(key="a"), P.Square(key="b").shift(3 * P.RIGHT)
+    s = P.Scene(fps=10)
+    s.add(a, b)
+    args = (a.animate(run_time=0).shift(P.RIGHT), a.animate(rate_func=P.linear).shift(P.UP))
+    if form == "play":
+        group = P.AnimationGroup(*args, key="moves")
+        s.play(group, run_time=2)
+        s.play(b.animate(key="after").move_to(a).at(group.end))
+    else:
+        group = P.AnimationGroup(*args, key="moves", run_time=2)
+        s.timeline = P.Sequential(group, b.animate(key="after").move_to(a).at(group.end))
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.spans["moves"] == (0, 20) and ev.spans["after"] == (20, 30)
+    for f in range(21):
+        assert _centre(ev, "a", f) == pytest.approx([1, f / 20])
+    assert _centre(ev, "b", 30) == pytest.approx([1, 1])
+    assert s.to_wire() == (tmp_path / "scene.wire").read_bytes()

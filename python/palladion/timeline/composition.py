@@ -125,7 +125,7 @@ class AnimationGroup(Animation):
             end = 0
             for a, (start, stop) in zip(self.animations, self.timings, strict=True):
                 if start > end:
-                    gap = Wait(start - end)
+                    gap = Wait(run_time=start - end, frozen_frame=None, key=None)
                     gap.site = self.site
                     members.append(gap)
                 members.append(a)
@@ -133,10 +133,10 @@ class AnimationGroup(Animation):
             group = Succession(*members, group=self.group, run_time=self.run_time,
                                rate_func=self.rate_func, lag_ratio=1, key=self.key)
             group._at, group._until, group.site = self._at, self._until, self.site
-            for flag in ("introducer", "remover"):
+            for flag in ("introducer", "remover", "_authored_args"):
                 if flag in vars(self):
                     setattr(group, flag, vars(self)[flag])
-        elif self._linear() and self.length == ("fixed", self.max_end_time) and self.lag_ratio == 0 and any(
+        elif self._linear() and self.length[0] == "fixed" and self.lag_ratio == 0 and any(
                 a.run_time == 0 and not isinstance(a, Succession) for a in self.animations):
             group = copy.copy(self)
             vars(group).pop("_play_site", None)
@@ -145,11 +145,13 @@ class AnimationGroup(Animation):
                 if a.run_time == 0 and not isinstance(a, Succession):
                     step = Succession(a, run_time=0, rate_func=linear, lag_ratio=1)
                     step.site = a.site
+                    step._native_step = True
                     a = step
                 group.animations.append(a)
         else:
             return self
         group._copy_of = self
+        group._native_beat = True
         return group
 
     def _build_timings(self, lag_ratio) -> None:
@@ -234,7 +236,7 @@ class AnimationGroup(Animation):
                 inner = a._branches()
                 if inner:
                     k = _exact(a.run_time) / a.max_end_time if a.max_end_time else Fraction(0)
-                    if not a._linear() or (k != 1 and any(isinstance(x, Succession) for x, _, _ in inner)):
+                    if not a._linear() or (k != 1 and _has_sequence(inner)):
                         raise NotImplementedError(
                             f"a Succession, or a member that writes clips of its own, inside a {type(a).__name__} "
                             "whose rate function is not linear (or a Succession inside one whose run time is not "
@@ -304,8 +306,8 @@ class AnimationGroup(Animation):
             if isinstance(a, Succession):
                 continue
             changes = self._member_changes(k, a)
-            if (changes and len(members) > 1 and a.run_time == 0
-                    and getattr(self, "_frame_clock", "exact") != "manim"):
+            if (len(members) > 1 and a.run_time == 0 and getattr(self, "_frame_clock", "exact") != "manim"
+                    and (changes or a._handles())):
                 raise DiagnosticError(
                     "GROUP_INSTANT_JOIN",
                     f"{type(self).__name__}: the instant {_written(a)} has no separate interval on this "
@@ -527,7 +529,7 @@ class Succession(AnimationGroup):
             return []  # a rate function that does not take numbers: the compile says so
         return [k for k, (_, e) in enumerate(self.timings) if reached < T.to_flicks(_exact(e))]
 
-    def clock(self, frame_flicks: int) -> tuple[int, list[int]]:
+    def clock(self, frame_flicks: int, *, frames: int | None = None) -> tuple[int, list[int]]:
         """The group on the frame grid of `frame_flicks`: `N`, its run time in whole frames,
         and the frame at which each member begins, `bounds[k]` (`bounds[-1] == N`): the
         first frame `i` whose group time, `rate_func(i / N) · max_end_time`, reaches the
@@ -540,7 +542,7 @@ class Succession(AnimationGroup):
         from palladion.core import timing as T
 
         R = T.to_flicks(_exact(self.run_time))
-        N = (2 * R + frame_flicks) // (2 * frame_flicks)
+        N = (2 * R + frame_flicks) // (2 * frame_flicks) if frames is None else frames
         if N * frame_flicks > ENGINE_FLICKS:
             raise ValueError(f"{type(self).__name__}: a run of {R / T.FLICKS_PER_SECOND:g} s is longer than the "
                              f"engine's timing holds (2^48 Flicks, about {ENGINE_FLICKS / T.FLICKS_PER_SECOND / 86400:.1f} "
@@ -747,6 +749,11 @@ def _reads_live(exprs) -> bool:
 
 
 __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEFAULT_LAGGED_START_LAG_RATIO"]
+
+
+def _has_sequence(branches) -> bool:
+    """A synthesized step has no clock of its own to rescale."""
+    return any(isinstance(a, Succession) and not getattr(a, "_native_step", False) for a, _, _ in branches)
 
 
 def _unsequenced(g: AnimationGroup) -> list:
