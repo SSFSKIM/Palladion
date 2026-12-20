@@ -556,6 +556,7 @@ TEST_F(MathPackage, FirstFifteenPages) {
       std::cout << "fold frame=" << frame << ' ' << fold << '\n';
     }
     ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+    ASSERT_EQ(pair.counts.sites, pair.counts.loads) << "resolved columns without any consumer";
 #ifdef PLD_LINKED_TRIAL
     if (writer) n1_push(writer.get(), frame, pair.mask.data(), pair.mask.size(),
                         pair.pages.data(), pair.pages.size() * sizeof(U));
