@@ -77,6 +77,39 @@ TEST(GatherControl, PaintRowsDoNotProveMaskRows) {
     for (unsigned k=1;k<=7;++k) EXPECT_EQ(page[k-1],k==5 ? UINT32_MAX : 0u);
 }
 
+// An exceptional opening can leave the first later pose as its own
+// reference. An empty role has no stored column, not a copy of k2.
+TEST(GatherControl, EmptyThenSixAndTwoDistinct) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  Gather blocks(pool,input.paths(),Gather::Lookup::Blocks);
+  for (unsigned groups:{1u,2u,0u,1u}) {
+    scene::DescriptionBuilder b;
+    b.view(*input.frame(0,false,1)->view);
+    for (unsigned k=0;k<8;++k) {
+      auto left=input.draw(3),right=left;
+      right.transform[4]+=8;
+      left.opacity=right.opacity=.25f;
+      if (k>=2 && groups) {
+        auto& changed=groups==2 && k%2 ? right : left;
+        changed.opacity=.0625f*(k+3);
+      }
+      b.overlay_step({left,right});
+    }
+    auto frame=b.finish();
+    ASSERT_TRUE(g.build(*frame));
+    ASSERT_TRUE(blocks.build(*frame));
+    ASSERT_TRUE(std::ranges::equal(g.masks(),blocks.masks()));
+    EXPECT_EQ(g.cost().mask_bytes,groups*4*g.opening().raw.size());
+    EXPECT_EQ(g.cost().index_bytes,groups*2*g.opening().paints.size());
+    for (unsigned k=1;k<=7;++k) {
+      const auto x=g.view(k), y=blocks.view(k);
+      for (unsigned rank=0;rank<2;++rank) EXPECT_EQ(x.paint(rank),y.paint(rank));
+    }
+  }
+}
+
 // Equal edit counts are not equal supports. Rotate label-only edits
 // across a word boundary, leave a hole, then recolor a different rank.
 TEST(GatherControl, OffsetRowsAreNotCounts) {
@@ -96,7 +129,7 @@ TEST(GatherControl, OffsetRowsAreNotCounts) {
   }
   const auto frame=b.finish();
   ASSERT_TRUE(g.build(*frame));
-  EXPECT_EQ(g.cost().rows,7u);
+  EXPECT_EQ(g.cost().rows,4u);
   retained::Producer oracle(pool,input.paths());
   for (unsigned k:{7u,2u,4u,1u,5u,3u,6u}) {
     const auto v=g.view(k);
