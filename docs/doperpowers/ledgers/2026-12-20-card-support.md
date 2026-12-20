@@ -100,3 +100,15 @@ exercises generated ink, including a brief interior shutter change.
 This is opt-in support inference for the eligible Tier 0 shapes,
 not arbitrary overlay provenance, projective cards or a speed test.
 Metal is still outstanding for both pins.
+
+### Metal provenance
+
+For the booked comparison the operator merged the sync-only fd
+limit fix. The card pin is now 7c01acf55 (Vulkan 4d56408ce), ink
+e160b0fc9 (Vulkan b8ecd74f2). Checked both full Git diffs: only
+tools/lib, tools/tests and two plan documents changed. These are
+equivalent render inputs, not a Metal pass. The independent adapter
+read found the same pixel map and nested 4/8-row bins at 0e7cb017e.
+At integration keep overlay frame size equal to the view's or
+compute the bound with the overlay's own size. The adapter itself
+was not part of the earlier Vulkan trial.

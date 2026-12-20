@@ -289,3 +289,17 @@ donor reads and a larger result may outweigh it. Prefer the
 inverse journal when preserving the actual G12 packet sequence
 is required. Neither strategy assumes inter-coded hardware packets
 are independently reusable.
+
+## Integration boundary
+
+Keep these private tests out of the live sink. Independent closed
+units belong above ordered frame commits. A reusable unit needs
+the ordered **full** render identities, the effective encoder
+profile including restart and rational clock, and a verified
+closed artifact. Neither these CPU frame keys nor a short record
+join ID establishes that. A donor-dependent packet layout is not
+automatically a reproducible cold profile. Preserve normal stop,
+drain, output ownership, audio and caption obligations. C11's
+lossless protocol counts raw pipe bytes per encoded position;
+a linked writer with zero pipe traffic and different submission
+and output counts cannot be reported under that protocol unchanged.
