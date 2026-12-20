@@ -36,13 +36,13 @@ enum class Route { Accepted, Mismatch, Broad, Unsupported };
 struct Price {
   Route route=Route::Unsupported;
   bool cold=false;
-  size_t slots=0, key_bytes=0, path_bytes=0, sublist_bytes=0;
+  size_t slots=0, key_bytes=0, path_bytes=0, sublist_bytes=0, partition_slots=0;
   size_t builds=0, flat=0, stationary=0, mobile=0, repairs=0, draw_rows=0;
-  size_t segments=0, pieces=0, counts=0, span_words=0, marks=0;
+  size_t segments=0, pieces=0, counts=0, span_headers=0, span_words=0, marks=0;
   size_t edge_visits=0, silent=0, flips=0, switched=0, union_tests=0;
   size_t old_cells=0, new_cells=0, restore=0, dirty=0;
   size_t headers=0, commands=0, coverage=0, palettes=0, relocation=0;
-  size_t retained=0, exposure=0, workspace=0;
+  size_t retained=0, exposure=0, workspace=0, standby=0, buckets=0;
 };
 std::ostream& operator<<(std::ostream&,const Price&);
 
