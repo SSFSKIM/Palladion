@@ -27,13 +27,31 @@ else:
 ROOT = suite.ROOT
 BIN = suite.BIN
 PRESETS = {"preview": [1920, 1080], "master-1080p": [1920, 1080], "master-4k": [3840, 2160]}
-EDITS = tuple(suite.SHOTS)
+EDITS = (*suite.SHOTS, "unroll")
 
 
 def _shot(scene):
-    catalog = suite.catalog([scene])
+    catalog = suite.catalog(["circle_area" if scene == "unroll" else scene])
     evidence.require(not catalog["gaps"], f"missing or stale shot: {scene}")
-    return catalog["shots"][0]
+    shot = catalog["shots"][0]
+    if scene == "unroll":
+        # This alternate script uses the original's lock and SCRIPT path.
+        # Keep both in the staging manifest without adding a new origin.
+        script = Path(shot["script"]).with_name("unroll.py")
+        inputs = {**shot["inputs"], str(script): hashlib.sha256((suite.ROOT/script).read_bytes()).hexdigest()}
+        shot.update(name=scene, script=str(script), inputs=inputs, input_sha256=evidence.digest(inputs),
+                    edit="cue", edit_args=["--late"], edit_sha256=evidence.digest([inputs, [], ["--late"]]),
+                    features=["locked-narration", "word-cue", "expression-paths"])
+    return shot
+
+
+def _phase_args(shot, dest, phase):
+    if phase == "first":
+        return []
+    if "edit_args" in shot:
+        return shot["edit_args"]
+    suite.edit(shot, dest)
+    return []
 
 
 def spec(host, scene, preset, *, verified=False, height=None, isolate_cache=False):
@@ -50,6 +68,15 @@ def _shot_spec(host, shot, preset, *, verified=False, height=None, isolate_cache
                 suite="revision", extent=[height*16//9, height], preset=preset, steps=1, endpoint="file",
                 method="wall", sink="hardware", cache="cold-then-revise", budget="engine-default",
                 frames=shot["frames"], rate=[shot["fps"], 1], input_sha256=shot["edit_sha256"])
+    if scene == "unroll":
+        evidence.require(not isolate_cache, "the cue retime already has a seeded control")
+        if verified:
+            case["verified_original"] = True
+        # Charge the original write even when no new picture is needed.
+        # Zero edit readbacks cannot establish an active write policy.
+        return dict(host=host, mode="same-executable", cases=[case],
+                    arms=["redraw", "seed-redraw", "seed-read"],
+                    extra_pairs=[["seed-redraw", "seed-read"]])
     if isolate_cache:
         evidence.require(not verified, "seeded comparison has no direct original")
         case["isolate_cache"] = True
@@ -89,6 +116,12 @@ def revision_work(first, edit):
             hits += 1
         seen.add(key)
     return dict(changed_positions=changed, prior_keys=len(seen & prior), prior_cache_hits=hits)
+
+
+def _check_retime(video, work):
+    evidence.require(work["changed_positions"] > 0 and not video["sources"].get("rendered", 0)
+                     and work["prior_cache_hits"] == work["prior_keys"] == video["distinct_keys"] > 0,
+                     "expected a moved sequence with no new draws")
 
 
 def _jobs(plan, validate):
@@ -147,6 +180,8 @@ def collect(plan, directory, *, validate=False):
                              "unexpected output or route")
         timelines = [video.pop("timeline") for video in files]
         work = revision_work(*timelines)
+        if case["workload"] == "unroll" and route == "seed-read":
+            _check_retime(edit, work)
         for video, timeline in zip(files, timelines, strict=True):
             video["keys_sha256"] = evidence.digest([k for k, _ in timeline])
         if case.get("isolate_cache") and edit["cache"]:
@@ -192,9 +227,8 @@ def _take(folder, job, base_env, validate, *, ready=False):
         times = {}
         try:
             for phase, policy in zip(("first", "edit"), POLICIES[job["arm"]], strict=True):
-                if phase == "edit":
-                    suite.edit(shot, dest)
-                cmd = [sys.executable, str(dest), "--encode", "--preset", case["preset"], "--sink", "hardware",
+                args = _phase_args(shot, dest, phase)
+                cmd = [sys.executable, str(dest), *args, "--encode", "--preset", case["preset"], "--sink", "hardware",
                        "--size", f"{width}x{height}", *FLAGS[policy], "--out", str(folder / phase)]
                 with (folder / f"{phase}.log").open("x") as log:
                     if not validate:

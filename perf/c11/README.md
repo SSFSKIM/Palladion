@@ -133,6 +133,11 @@ record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
 
+For the [word-cue retime](cue.md), use the special `unroll` workload,
+not the historical `circle_area` title edit. It compares direct redraw
+with paying for the first write and reading or bypassing that cache
+on the edit. No observed write is expected on an all-hit revision.
+
 [Measured delivery and cache attribution](delivery.md): two completed
 1080p experiments on a second L4. Neither is a reference-machine baseline.
 
