@@ -124,3 +124,27 @@ parts of the same moving shot. Compare all three candidate clocks
 against M192 on each pair's common targetJump sites. These are
 neither different source scenes nor an estimate of perceptual
 quality on the full frame.
+
+### Results on later motion
+
+[Three complete holdouts](holdouts.counts), `0398f12bb`. Compare
+the change in the displayed edit over each pair. RMS and peak
+component errors against the 192 midpoint projection reference,
+on the same target sites for each rule:
+
+| Start | Target / all | U8 | Mid8 | R15 |
+|---:|---:|---:|---:|---:|
+| 65 | 771 / 979 | 2.128 / 17.466 | 1.521 / 17.526 | 1.466 / 15.813 |
+| 77 | 817 / 1,031 | 2.202 / 16.061 | 1.276 / 10.001 | 1.353 / 9.854 |
+| 89 | 960 / 1,144 | 1.856 / 13.948 | 1.168 / 12.555 | 1.238 / 10.649 |
+
+R15 reduced edit RMS and peak vs U8 in all three, without
+additional opening queries. Mid8 had the best RMS twice but
+its edit peak on the first pair rose slightly. Both improved
+whole-footprint original and revised jump RMS in all three.
+None is pointwise dominant. On R15 at 65 the edit's spatial
+component peaks at 15.69 levels and its clock component at
+1.07; test the spatial distribution next. At the same clock
+the optional 16-bit relighting response changed 368, 540 and
+550 rounded pixels respectively despite continuous errors
+under .125 level; do not treat this as lossless.
