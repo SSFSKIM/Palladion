@@ -975,6 +975,12 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_EQ(partial, window ? 580u : edited ? 6u : 13u);
   const size_t page_wire=window ? 121869280u : edited ? 8411036u : 4097692u;
   EXPECT_LT(handoff,page_wire) << "still sending every lane of a changed page";
+  // Reordering traversal must retire the packed shutter intermediates,
+  // not trade them for extra raster work or a coarser update stream.
+  EXPECT_EQ(total.patches,0u) << "still materializing later shutter records";
+  EXPECT_EQ(total.patch_capacity,0u);
+  EXPECT_EQ(total.sites,window ? 64020993u : edited ? 6570958u : 2794953u);
+  EXPECT_EQ(handoff,window ? 46479264u : edited ? 7544972u : 2381468u);
   if (!edited && !window) {
     EXPECT_LT(total.compared, 87066624u) << "compared all 32 opening records per candidate";
     EXPECT_LT(total.sites, 6857664u) << "replayed every lane of every candidate page";
