@@ -28,6 +28,7 @@ TEST_F(MathPackage, GatherDirectLookup) {
     EXPECT_LE(c.mask_bytes,sizeof(uint32_t)*g.opening().raw.size());
     EXPECT_EQ(c.nominations,b.nominations);
     EXPECT_EQ(c.nominated_union,b.nominated_union);
+    EXPECT_EQ(7*c.mask_updates,b.mask_updates);
     for (unsigned k=1;k<=7;++k) {
       const auto x=g.view(k), y=blocks.view(k);
       ASSERT_TRUE(x.blocks.empty());
@@ -46,6 +47,9 @@ TEST_F(MathPackage, GatherDirectLookup) {
     const auto cross=fixed(c)<fixed(b) ? 0 :
         (fixed(c)-fixed(b))/(b.lookup_bytes-c.lookup_bytes)+1;
     std::cout<<"rank_map frame="<<frame<<" binds="<<binds<<" rows="<<c.rows
+             <<" mask_rows="<<c.mask_rows<<" mask_B="<<c.mask_bytes
+             <<" mask_expand_B="<<c.mask_expand_bytes
+             <<" direct_mask_rmw_B="<<8*c.mask_updates<<" blocks_mask_rmw_B="<<8*b.mask_updates
              <<" blocks_schedule_B="<<b.schedule_bytes<<" direct_schedule_B="<<c.schedule_bytes
              <<" blocks_nominate_B="<<b.nomination_bytes<<" direct_nominate_B="<<c.nomination_bytes
              <<" blocks_local_B="<<b.local_bytes<<" direct_local_B="<<c.local_bytes
