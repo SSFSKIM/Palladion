@@ -6,8 +6,10 @@ are isolated studies, not a production sink,
 C11 policy, hardware speedup or general-purpose bitstream parser.
 
 **First export of N1 math:** the [borrowed-page comparison](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md)
-matched the ordinary FFV1 CLI's packets and closed decode without a
-dense pipe. This was a CPU diagnostic, not a device or timing result.
+matched the ordinary FFV1 CLI's packets and closed decode on 15 frames
+without a dense pipe. The [600-frame window](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#ten-seconds-of-sequential-output-measured-not-extrapolated)
+decoded all frames and matched independent references at 24 positions.
+These were CPU diagnostics, not device or timing results.
 
 **Revision comparison:** a staged dense baseline versus
 one prior cut and four prior cuts, all producing 1080p FFV1 level 3
