@@ -48,12 +48,15 @@ from __future__ import annotations
 import copy
 import itertools
 import numbers
+from dataclasses import dataclass
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import PropertyId
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -751,6 +754,20 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
 
 
 # -- views --------------------------------------------------------------------------------------
+@dataclass(frozen=True, eq=False, repr=False)
+class RoleBox(ReadTarget):
+    """A handle's live box, distinct from a raw read of its authored node.
+
+    Until Transform publishes a result this reads as an ordinary box.
+    The role participates in expression interning, never in the package.
+    """
+
+    role: object = None
+
+    def _key(self):
+        return (*super()._key(), id(self.role))
+
+
 class _Views:
     """The views of one `.animate` chain (reads captured when it starts, edits recorded)
     or of `mob.live` (reads of the engine's state at each instant, no edits): one view
@@ -1031,7 +1048,7 @@ class _View:
             return CP.mapped_rows(CP.world(self), [p])[0]
         return super()._world_point(p)
 
-    def _box(self, which: str) -> tuple[list, list]:
+    def _box(self, which: str, *, role=None) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
@@ -1063,10 +1080,18 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
-        # Read the actual result. An endpoint can move independently
-        # after the morph, and a later item may have moved the result.
-        lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
-        hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
+
+        def edge(d):
+            # Running views can serve a concrete edge instead of a read.
+            # Only a symbolic, live edge needs a role at compile time.
+            value = node.read_box(which, d, captured=c)
+            if not c and is_expr(value) and value.op == X.Op.Read:
+                value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
+                                       role=self._real if role is None else role))
+            return Lin.of(value)
+
+        lo = [edge(d) for d in range(3)]
+        hi = [edge(d + 3) for d in range(3)]
         for op in ops:
             if op[0] == "ends":
                 raise _after_ends(self._real)
@@ -1135,7 +1160,16 @@ class _View:
         return lo, hi
 
     def _boxes(self, which: str) -> list:
-        return [c._box(which) for c in self._carriers()]
+        carriers = self._carriers()
+        # Updater traces have their own reached-handle check, even for
+        # empty members. Only a direct live view lacks that provenance.
+        if not carriers and isinstance(self, _LiveView) and not self._vs.captured and self._real.node is None:
+            # Without even one node there is no read for the timeline to
+            # bind when a later Transform gives this collection geometry.
+            raise NotImplementedError(
+                "TRANSFORM_LIVE: an empty collection has no live box to follow. "
+                "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
+        return [c._box(which, role=self._real) for c in carriers]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
