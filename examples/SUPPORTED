@@ -8,3 +8,4 @@ expr_surface --size 640x360  # K9.c: the 3D ExprIR surface (G7)
 vertex_form --size 640x360  # K9.c: the 2D pre-calculus scene (G7)
 circle_area --size 640x360  # C6 M4: narration synthesized and locked by palladion-materializer run
 camera_pixels --size 640x360  # C3 V10: the 2D camera (zoom to 4x, pan, follow); compared in tests/parity/camera
+live_tangent --size 640x360  # C3 N-plot: moving graph with a live tangent, following camera and held comparison
