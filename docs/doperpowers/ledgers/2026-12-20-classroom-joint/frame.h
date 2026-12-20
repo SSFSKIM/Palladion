@@ -15,19 +15,31 @@ struct Bill {
     array<Work,Count> work{};
     array<Support,IndependentHigh> support{};
     ink::RunBill offline;
-    long partial=0,clear=0,saturated=0,opaque=0,mixed=0,unresolved=0,unseen=0;
-    long equalIDs=0,returns=0,clearPatch=0;
-    double peakZ=0,clearZ=0,batchGap=0;
+    long partial=0,clear=0,saturated=0,opaque=0,mixed=0,candidateMixed=0,unseen=0;
+    long equalIDs=0,returns=0,sparseOnly=0,fusedOnly=0;
+    struct Route {
+        long steps=0,clear=0;
+        double peakZ=0,clearZ=0;
+    };
+    array<Route,IndependentHigh> routes{};
+    double batchGap=0;
     void print(long n)const{
         const long visible=partial-saturated;
-        check(work[Patch].weighted==unresolved&&work[Overlap].weighted==unresolved&&
+        check(routes[Patch].steps-sparseOnly==routes[Overlap].steps-fusedOnly&&
               work[Move].weighted==visible&&work[Area].whole==n-opaque&&
               work[Point].runs.points==n-opaque,"routing drift");
         cout<<"jointStates records="<<n<<" opaque="<<opaque<<" edge="<<partial
             <<" roundedClear="<<clear<<" saturated="<<saturated<<" visibleCuts="<<visible
-            <<" mixed="<<mixed<<" unresolved="<<unresolved<<" clearPatch="<<clearPatch
+            <<" mixed="<<mixed<<" candidateMixed="<<candidateMixed
+            <<" sparseOnly="<<sparseOnly<<" fusedOnly="<<fusedOnly
             <<" equalIDsMixed="<<equalIDs<<" unseen="<<unseen<<" returns="<<returns
-            <<" peakZError="<<peakZ<<" peakClearZError="<<clearZ<<" batchGap="<<batchGap<<'\n';
+            <<" batchGap="<<batchGap<<'\n';
+        for(auto k:{Patch,Overlap,Move}){
+            auto& r=routes[k];
+            check(r.steps==work[k].weighted,"route and shade count disagree");
+            cout<<"jointRoute "<<names[k]<<" weighted="<<r.steps<<" roundedClear="<<r.clear
+                <<" peakZError="<<r.peakZ<<" peakClearZError="<<r.clearZ<<'\n';
+        }
         sparse.print(Patch,n,visible);baseline.print(Area,n,n-opaque);fused.print(Overlap,n,n-opaque);
         for(int k=0;k<Count;++k){
             auto& a=work[k];
@@ -65,15 +77,15 @@ struct Stream {
         b.saturated+=t.edge&&t.screen.a==1;
         b.opaque+=t.screen.a==1;
         if(t.edge&&t.screen.a<1){
-            if(sample.patch){
-                result.patch|=bit;
-                ++b.unresolved;b.clearPatch+=t.screen.a==0;
-            }
+            if(sample.patch)result.patch|=bit;
+            if(sample.overlap)result.fused|=bit;
             for(auto k:{Patch,Overlap,Move}){
-                if(k!=Move&&!sample.patch)continue;
+                if((k==Patch&&!sample.patch)||(k==Overlap&&!sample.overlap))continue;
+                auto& r=b.routes[k];
+                ++r.steps;r.clear+=t.screen.a==0;
                 double gap=std::abs(sample.transmission[k]-t.z);
-                b.peakZ=std::max(b.peakZ,gap);
-                if(t.screen.a==0)b.clearZ=std::max(b.clearZ,gap);
+                r.peakZ=std::max(r.peakZ,gap);
+                if(t.screen.a==0)r.clearZ=std::max(r.clearZ,gap);
                 check(gap<1e-9,"transmission disagrees with source CDF");
             }
             for(int k=0;k<IndependentHigh;++k)b.support[k].add(sample.v[k],t.high);
@@ -124,7 +136,6 @@ struct Frame {
 
             auto& ref=refs[i];
             auto t=truth(ref,ink::plane(p,axis,j),paint);
-            check(sample.patch==sample.overlap,"patch disagreement");
             check(bool(patch)==(t.edge&&t.screen.a<1)&&bool(area)==(t.screen.a<1)&&
                   bool(full)==bool(area),"compact index");
             if(area){
@@ -145,9 +156,25 @@ struct Frame {
                         ++positive;
                         missing|=std::find(ids.begin(),ids.end(),face)==ids.end();
                     }
+                    // Different bounding rectangles can admit different
+                    // supersets. A refusal to certify is not evidence of
+                    // mixed ownership. A positive second owner is.
+                    bool multi=patch->whole.size()>1||full->whole.size()>1||area->whole.size()>1;
+                    b.candidateMixed+=multi;
+                    bool missed=(all.size()>1||multi)&&(!sample.patch||!sample.overlap);
+                    bool sparseOnly=sample.patch&&!sample.overlap;
+                    bool fusedOnly=sample.overlap&&!sample.patch;
+                    b.sparseOnly+=sparseOnly;b.fusedOnly+=fusedOnly;
+                    if((sparseOnly&&b.sparseOnly==1)||(fusedOnly&&b.fusedOnly==1)||missed){
+                        cout<<"jointDecision";ink::label(axis,int(paint.reverse)+2*(paint.opacity==.5));
+                        cout<<" time="<<c.frame<<" j="<<j<<" p="<<p.first<<","<<p.second
+                            <<" sparse="<<sample.patch<<" fused="<<sample.overlap
+                            <<" ownersOracleSparseFusedArea="<<all.size()<<","<<patch->whole.size()
+                            <<","<<full->whole.size()<<","<<area->whole.size()<<" missed="<<missed<<std::endl;
+                    }
+                    check(!missed,"mixed cut wrongly certified");
                     if(positive>1){
                         ++b.mixed;
-                        check(sample.patch,"missed mixed cut");
                         b.equalIDs+=std::all_of(ids.begin(),ids.end(),[&](int v){return v==ids[0];});
                         if(missing){++b.unseen;streams[i].result.missedOwner|=1u<<j;}
                     }

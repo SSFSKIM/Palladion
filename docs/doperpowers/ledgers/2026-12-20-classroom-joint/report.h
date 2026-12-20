@@ -2,7 +2,7 @@
 namespace room::joint {
 struct Result {
     array<ink::Value,Count> v{};
-    unsigned edge=0,patch=0,missedOwner=0,overlap=0,hidden=0,sliver=0,returns=0;
+    unsigned edge=0,patch=0,fused=0,missedOwner=0,overlap=0,hidden=0,sliver=0,returns=0;
     // Adapt one pair to ink's unchanged signed and rounded error metric.
     ink::Result pair(int arm)const{
         ink::Result r;
@@ -29,7 +29,7 @@ struct Scores {
 };
 inline void witness(Pixel p,int f,const Result& r){
     cout<<"jointWitness f="<<f<<" p="<<p.first<<","<<p.second<<" edge="<<r.edge
-        <<" patch="<<r.patch<<" unseen="<<r.missedOwner<<" overlap="<<r.overlap
+        <<" patch="<<r.patch<<" fused="<<r.fused<<" unseen="<<r.missedOwner<<" overlap="<<r.overlap
         <<" sliver="<<r.sliver<<" hidden="<<r.hidden;
     for(auto k:{Point,Patch,Area,Overlap,Move,Reference}){
         auto bytes=r.v[k].bytes();
@@ -47,6 +47,9 @@ inline void compare(const vector<Pixel>& sites,const Crop& a,const Crop& b){
         groups["jump"].add(p,r,&l);
         if(r.edge)groups["edgeJump"].add(p,r,&l);
         if(l.patch||r.patch)groups["patchJump"].add(p,r,&l);
+        if(l.fused||r.fused)groups["fusedJump"].add(p,r,&l);
+        if((l.patch&~l.fused)||(r.patch&~r.fused))groups["sparseOnlyJump"].add(p,r,&l);
+        if((l.fused&~l.patch)||(r.fused&~r.patch))groups["fusedOnlyJump"].add(p,r,&l);
         if(l.missedOwner||r.missedOwner)groups["unseenJump"].add(p,r,&l);
         if(l.overlap||r.overlap)groups["overlapJump"].add(p,r,&l);
         if(l.hidden||r.hidden)groups["hiddenJump"].add(p,r,&l);
