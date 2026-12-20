@@ -124,3 +124,34 @@ done
 ```
 
 Keep all pair outputs; identical `wall` rows need keeping only once.
+
+## Decision from [the complete pair runs](pairs.counts)
+
+Reject this net as a general replacement for fixed R15. At
+`4e13197a5`, 319,808 queries in each arm, no observed ownership
+disagreement against the independent geometry control. Same opening
+and same per-pose weights. Target edit-jump error in display levels
+against M192 (RMS / worst channel):
+
+| Pair start | Pixels | Fixed | Net | Better / worse pixels by peak |
+|---:|---:|---:|---:|---:|
+|58|28|1.021 / 3.38|1.037 / 2.87|9 / 10|
+|59|276|1.026 / 7.57|1.307 / 9.69|104 / 124|
+|65|771|1.467 / 15.81|1.349 / 11.51|175 / 231|
+|77|817|1.353 / 9.85|1.127 / 9.07|194 / 263|
+|89|960|1.238 / 10.65|1.368 / 10.44|286 / 328|
+
+Pooling 2,852 pixel transitions gives 1.317 → 1.289 but hides
+three worse pairs and more regressions than wins in **each** pair.
+At 65 the net loses eight rounded edits vs three for fixed. On
+the walls it wins integrated error for all 88 static directions
+but loses 351 of 352 translating cases. The largest unseen stripe
+at +1 rises from 0.116 to 0.236 of exposure. The static advantage
+doesn't justify deploying this in motion.
+
+The response cache is a separate decision. All ten exact streams
+reconstructed their own gains and masses and reproduced rounded
+edited RGB. At 89 fixed, 11 of 1,790 updates escaped; compact
+plus mask costs 117,024 bits vs 231,408 for raw doubles plus mask.
+The 16-bit approximation missed 550 rounded results there. Neither
+compression nor a fixed sampling table corrects missing visibility.
