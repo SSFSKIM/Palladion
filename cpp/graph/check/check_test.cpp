@@ -438,8 +438,9 @@ TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
   x.reset();
 }
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
-// a list) fail the arm; here the trace device refuses every stamp. (b)'s per-dispatch brackets fail it once, naming how
-// many; (a)'s runs fail each chain by the shared validator's name (run_times, take.h); nothing else fails.
+// a list) fail the arm; here the trace device refuses every stamp. Each chain's (b) take fails inside itself by the
+// count rule, naming its run and how many (so no wait could void it into a clean retake); each chain's (a) runs fail by
+// the shared validator's name (run_times, take.h); nothing else fails.
 TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
   ::testing::TestPartResultArray failures;
@@ -452,11 +453,13 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   std::size_t counted = 0, named = 0;
   for (int i = 0; i < failures.size(); ++i) {
     const std::string m = failures.GetTestPartResult(i).message();
-    if (m.find("brackets; lower the dispatch count") != std::string::npos) ++counted;
+    if (m.find("estimates.") != std::string::npos && m.find(": the device did not answer ") != std::string::npos &&
+        m.find(" brackets; lower the dispatch count") != std::string::npos)
+      ++counted;
     else if (m.find("(empty bracket): a timestamp was not answered") != std::string::npos) ++named;
     else ADD_FAILURE() << "another failure than the unanswered brackets': " << m;
   }
-  EXPECT_EQ(counted, 1u);
+  EXPECT_EQ(counted, run_chains().size()) << "a (b) take that lost stamps was accepted";
   EXPECT_EQ(named, run_chains().size());
 }
 // GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7

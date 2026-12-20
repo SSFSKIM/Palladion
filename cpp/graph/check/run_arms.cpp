@@ -336,12 +336,16 @@ Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t w
     Outcome o;
     std::vector<DispatchTime> times;
   };
+  // Unvalidated, every interval is required (each judges the ceiling): a stamp the device did not answer fails the take
+  // inside it, by the count rule, so a wait cannot void it into a clean retake. Validated, nothing is judged.
+  const bool required = reference.device->facts().timestamps && !reference.device->validationState().on();
   Taken<Timed> taken = take<Timed>(r.name + " (oracle)", [&](std::uint64_t& waits) {
     Timed x;
     std::string error;
     r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
       const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
       if (!t.error.empty() && error.empty()) error = t.error;
+      if (required && error.empty()) error = unanswered_error(t, r.name);
       x.times.insert(x.times.end(), t.dispatches.begin(), t.dispatches.end());
     };
     x.o = execute(reference, r);
@@ -544,6 +548,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
   judge_options.calibrated_bracket_ns = filter_bracket_ns(ex.device->deviceClass());
   if (placement == TimingPlacement::GraphCost) judge_options.print_only = "graph-cost: an unguarded job";
   std::size_t compared = 0, unanswered = 0, bracketed = 0;
+  bool failed = false;
   for (const auto [w, h] : sizes)
     for (const RunChain& ch : run_chains()) {
       // (b): every dispatch on its own (dispatch_timing.h): a multi-pass node's passes, and a chunked one's chunks, each
@@ -565,6 +570,8 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
                 r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
                   const DispatchTimes dt = dispatch_times(d, I, ui, rec, r.name, {}, &(*r.recorded)[ui]);
                   if (!dt.error.empty() && error.empty()) error = dt.error;
+                  // Every interval is required: a lost stamp fails the take here, by the count rule, never voided.
+                  if (error.empty()) error = unanswered_error(dt, r.name);
                   x.insert(x.end(), dt.dispatches.begin(), dt.dispatches.end());
                 };
                 const Outcome o = execute(ex, r);
@@ -575,6 +582,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
               });
           if (!t.value) {
             ADD_FAILURE() << t.error;
+            failed = true;
             break;
           }
           voided += t.voided;
@@ -598,6 +606,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
         const RunJudgement j = judge_chain(ex, ch, "runs." + ch.name + "." + size_name(w, h), w, h, judge_options);
         for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
         EXPECT_EQ(j.error, "");
+        failed |= !j.error.empty();
         for (const std::string& f : j.envelope_failures) ADD_FAILURE() << f;
         compared += j.compared;
         unanswered += j.unanswered;
@@ -608,7 +617,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
   if (unanswered)
     ADD_FAILURE() << "the device did not answer " << unanswered << " of " << bracketed
                   << " brackets; lower the dispatch count";
-  else
+  else if (!failed)  // a failed take or chain has failed the arm by name already
     EXPECT_GT(compared, 0u) << "no dispatch was timed";
 }
 
