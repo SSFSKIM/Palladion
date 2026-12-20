@@ -30,6 +30,7 @@
 #include <set>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <cstring>
 #include <deque>
 #include <stdexcept>
@@ -6686,7 +6687,7 @@ TEST(Room, EachNeverTextSaysWhyTheAnswerIsFinal) {
 // they are charged. In F's hook, B's stream region is refused for the root's credit (it waits), then F's hold asks the
 // chunk's other 8 KiB of it: F and B both wait on credit only they hold, nothing else able to give it: a holder must
 // end.
-TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
+void stalledReadback(OnRefusal mode, Refusal::Action expected) {
     DeviceOptions o;
     o.budgets.frame = 128 * KiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -6705,8 +6706,9 @@ TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
     const uint32_t rb = b.readback(8 * KiB);
     b.fill(rb);
     const PassGraph g = b.build();
-    auto r = f.record(F, g);
+    auto r = f.d().record(F, g, {}, {}, mode);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    ASSERT_TRUE(Fixture::recordAll(*r, g));
     Refusal bAnswer, answer;
     bool hookRan = false, held = false;
     r->onSegment([&](SegmentEvent&) {
@@ -6720,11 +6722,19 @@ TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
     ASSERT_TRUE(hookRan);
     ASSERT_TRUE(bAnswer.waits()) << "B's region was not refused for the root's credit";
     EXPECT_FALSE(held);
-    EXPECT_EQ(answer.action(), Refusal::Action::AHolderEnds)
-        << "a readback top-up in a stalled scope was answered " << int(answer.action()) << ", not AHolderEnds";
+    EXPECT_EQ(answer.action(), expected);
+    EXPECT_EQ(detail::frameWaitView(*F).waiting, mode == OnRefusal::Wait);
     r.reset();
     F->release();
     B->release();
+}
+
+TEST(Delivery, AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds) {
+    stalledReadback(OnRefusal::Wait, Refusal::Action::AHolderEnds);
+}
+
+TEST(Yield, AReadbackHoldsTopUpLeavesTheCallerToReadInTheHook) {
+    stalledReadback(OnRefusal::Yield, Refusal::Action::ReadsInHook);
 }
 
 // A readback hold whose chunk's charge does not fit its frame's budget answers the caller's own remedy, never a wait
@@ -13864,6 +13874,260 @@ TEST(SpeculativeRelease, TakeReleasedHereIsThisThreadsAndThisBackends) {
     const detail::BackendImpl::Released again = b.takeReleasedHere();
     EXPECT_EQ(again.bytes, 0u);
     EXPECT_EQ(again.speculative, 0u);
+}
+
+// Form 2. Each frame holds half the root. A stream region or a readback needs credit the other holds.
+TEST(Yield, AStreamEndsItsEarlierWaitAndTheOtherWaiterSleepsUntilTheHolderEnds) {
+    int calls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    ASSERT_TRUE(a->stream(1, 8 * KiB).refused.waits());
+    const auto y = a->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(y.waits());
+    EXPECT_FALSE(detail::frameWaitView(*a).waiting);
+    const auto w = b->stream(1, 8 * KiB).refused;
+    ASSERT_TRUE(w.waits()) << "the yielding holder was counted";
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(w.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls, 0);
+    EXPECT_TRUE(a->stream(1, 8 * KiB, OnRefusal::Yield).refused.waits());
+    EXPECT_EQ(calls, 0);
+    a->release();
+    EXPECT_EQ(calls, 1);
+    b->release();
+}
+
+TEST(Yield, TheSameTwoHoldersWithBothWaitingAreToldAHolderEnds) {
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    ASSERT_TRUE(a->stream(1, 8 * KiB).refused.waits());
+    EXPECT_EQ(b->stream(1, 8 * KiB).refused.action(), Refusal::Action::AHolderEnds);
+    a->release();
+    b->release();
+}
+
+TEST(Yield, ARecordingDoesNotJoinTheStall) {
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    ASSERT_TRUE(a->stream(1, 8 * KiB).refused.waits());
+    Builder g;
+    g.fill(g.readback(8 * KiB));
+    auto r = f.d().record(b, g.build(), {}, {}, OnRefusal::Yield);
+    ASSERT_TRUE(r->refused().waits()) << r->refusal();
+    EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Budget);
+    EXPECT_FALSE(detail::frameWaitView(*b).waiting);
+    b->release();
+    a->release();
+}
+
+TEST(Yield, APhysicalPassOpenDoesNotJoinTheStall) {
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(0, 0, 0, 32 * KiB);
+    ASSERT_TRUE(a && b);
+    Builder g;
+    const uint32_t t = g.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+    g.compute({{t, W, kStageCompute}});
+    auto r = f.d().record(b, g.build(), {}, {}, OnRefusal::Yield);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    ASSERT_TRUE(a->stream(1, 8 * KiB).refused.waits());
+    f.t->refusePassOpensAfter(0);
+    ASSERT_FALSE(r->list(0)->compute(0));
+    EXPECT_EQ(r->refusalKind(), RefusalKind::Physical);
+    EXPECT_TRUE(r->refused().waits()) << r->refusal();
+    EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Device);
+    EXPECT_FALSE(detail::frameWaitView(*b).waiting);
+    b->release();
+    a->release();
+}
+
+TEST(Yield, ARegisteredTicketIsCalledAtReleaseEvenWhileARecordingKeepsTheMemory) {
+    int calls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    Builder g;
+    g.fill(g.scratch(256));
+    auto r = f.record(b, g.build());
+    ASSERT_EQ(r->state(), RecordingState::Recording);
+    auto& budget = f.d().frameBudget();
+    const auto y = b->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(y.waits());
+    ASSERT_TRUE(budget.whenRoom(y.ticket(), [&] { ++calls; }));
+    ASSERT_EQ(calls, 0);
+    b->release();
+    EXPECT_EQ(budget.used(), 64 * KiB);
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(budget.whenRoom(y.ticket(), [&] { ++calls; }));
+    r.reset();
+    b.reset();
+    EXPECT_FALSE(budget.whenRoom(y.ticket(), [&] { ++calls; }));
+    a->release();
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(Yield, TwoParkedHoldersEndOnlyTheYoungestAndRoomCallsTheSurvivor) {
+    std::promise<void> called;
+    int oldCalls = 0, youngCalls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    auto& budget = f.d().frameBudget();
+    const auto young = b->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    const auto old = a->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(old.waits() && young.waits());
+    ASSERT_TRUE(budget.whenRoom(young.ticket(), [&] { if (++youngCalls == 1) called.set_value(); }));
+    ASSERT_EQ(youngCalls, 0);
+    ASSERT_TRUE(budget.whenRoom(old.ticket(), [&] { ++oldCalls; }));
+    ASSERT_EQ(called.get_future().wait_for(std::chrono::seconds(1)), std::future_status::ready)
+        << "park timeout: two yielding holders slept with no report";
+    EXPECT_EQ(oldCalls, 0);
+    EXPECT_EQ(b->stream(1, 8 * KiB, OnRefusal::Yield).refused.action(), Refusal::Action::EndThisFrame);
+    Builder g;
+    g.fill(g.scratch(256));  // would fit: the instruction to end sticks beyond the refused request
+    const auto graph = g.build();
+    EXPECT_EQ(f.d().record(b, graph)->refused().action(), Refusal::Action::EndThisFrame);
+    EXPECT_EQ(b->grow(graph, {}), Grow::Refused);
+    EXPECT_EQ(b->grow(1, 256, {}), Grow::Refused);
+    EXPECT_EQ(oldCalls, 0);
+    b->release();
+    EXPECT_EQ(oldCalls, 1);
+    EXPECT_EQ(youngCalls, 1);
+    a->release();
+}
+
+TEST(Yield, AYoungerOrdinaryWaiterDoesNotDisplaceTheParkedHolder) {
+    int calls = 0, waits = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    auto& budget = f.d().frameBudget();
+    const auto y = a->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(y.waits());
+    ASSERT_TRUE(budget.whenRoom(y.ticket(), [&] { ++calls; }));
+    const auto w = b->stream(1, 8 * KiB).refused;
+    ASSERT_TRUE(w.waits()) << "the younger Wait frame was told AHolderEnds";
+    EXPECT_EQ(calls, 1);
+    ASSERT_TRUE(budget.whenRoom(w.ticket(), [&] { ++waits; }));
+    EXPECT_EQ(a->stream(1, 8 * KiB).refused.action(), Refusal::Action::EndThisFrame);
+    EXPECT_EQ(waits, 0);
+    a->release();
+    EXPECT_EQ(waits, 1);
+    b->release();
+}
+
+TEST(Yield, AReportedFrameLeavesGrowthOrderWithItsGrowthRefused) {
+    int calls = 0, growths = 0, oldCalls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    auto& budget = f.d().frameBudget();
+    ASSERT_EQ(b->grow(1, 8 * KiB, [&](bool granted, const std::string& why) {
+        ++growths;
+        EXPECT_FALSE(granted);
+        EXPECT_NE(why.find("EndThisFrame"), std::string::npos);
+    }), Grow::Waiting);
+    const auto young = b->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(young.waits());
+    ASSERT_TRUE(budget.whenRoom(young.ticket(), [&] { ++calls; }));
+    const auto old = a->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(old.waits());
+    ASSERT_TRUE(budget.whenRoom(old.ticket(), [&] { ++oldCalls; }));
+    EXPECT_EQ(growths, 1);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(b->stream(1, 8 * KiB).refused.action(), Refusal::Action::EndThisFrame);
+    ASSERT_EQ(oldCalls, 1) << "leaving growth order did not call the frame behind it";
+    const auto retry = a->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(retry.waits()) << "the pass picked a second victim";
+    ASSERT_TRUE(budget.whenRoom(retry.ticket(), [&] { ++oldCalls; }));
+    EXPECT_EQ(oldCalls, 1);
+    b->release();
+    EXPECT_EQ(oldCalls, 2);
+    a->release();
+}
+
+TEST(Yield, AStaleTicketCannotParkANewerRefusal) {
+    int calls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b);
+    const auto stale = a->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(stale.waits());
+    ASSERT_TRUE(a->stream(1, 8 * KiB, OnRefusal::Yield).refused.waits());
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(stale.ticket(), [&] { ++calls; }));
+    EXPECT_TRUE(b->stream(1, 8 * KiB).refused.waits());
+    EXPECT_EQ(calls, 0);
+    b->release();
+    EXPECT_EQ(calls, 1);
+    a->release();
+}
+
+TEST(Yield, PoolBytesAreTheRootsIncludingIdleAndRetiringUntilFreed) {
+    Fixture f;
+    auto& root = f.d().frameBudget();
+    auto* child = root.child("job", 32 * KiB);
+    auto a = f.admit(32 * KiB);
+    ASSERT_TRUE(a && child);
+    EXPECT_EQ(child->pool().held, 32 * KiB);
+    EXPECT_EQ(f.d().residentBudget().pool().held, 0u);
+    a->release();
+    EXPECT_EQ(root.pool().idle, 32 * KiB);
+    root.setLimit(16 * KiB);
+    const auto p = child->pool();
+    EXPECT_EQ(p.held, 32 * KiB);
+    EXPECT_EQ(p.idle, 0u);
+    EXPECT_EQ(p.retiring, 32 * KiB);
+    f.d().reclaim();
+    EXPECT_EQ(root.pool().held, 0u);
+    EXPECT_EQ(root.pool().retiring, 0u);
+}
+
+// No frame generation on the pass ticket, and no credit at release: the ticket must still be called.
+TEST(Yield, APassOpensDeviceTicketIsCalledEvenWhenReleaseGivesNothingBack) {
+    int calls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(0, 0, 0, 32 * KiB);
+    ASSERT_TRUE(a && b);
+    Builder g;
+    const uint32_t t = g.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+    g.compute({{t, W, kStageCompute}});
+    const auto graph = g.build();
+    auto live = f.record(b, graph);
+    ASSERT_EQ(live->state(), RecordingState::Recording);
+    auto r = f.d().record(b, graph, {}, {}, OnRefusal::Yield);
+    ASSERT_EQ(r->state(), RecordingState::Recording);
+    f.t->refusePassOpensAfter(0);
+    ASSERT_FALSE(r->list(0)->compute(0));
+    const auto y = r->refused();
+    ASSERT_EQ(y.obstacle(), RoomObstacle::Device);
+    auto& budget = f.d().frameBudget();
+    ASSERT_TRUE(budget.whenRoom(y.ticket(), [&] { ++calls; }));
+    ASSERT_EQ(calls, 0);
+    b->release();
+    EXPECT_EQ(budget.used(), 64 * KiB);
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(budget.whenRoom(y.ticket(), [&] { ++calls; }));
+    live.reset();
+    a->release();
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(Yield, AFreshMakeLeavesItsLineageButNoWaitAndALocalDeficitStillNeedsGrowth) {
+    Fixture f;
+    auto a = f.admit(16 * KiB);
+    ASSERT_TRUE(a);
+    const auto local = a->stream(1, 24 * KiB, OnRefusal::Yield).refused;
+    ASSERT_EQ(local.obstacle(), RoomObstacle::Frame);
+    EXPECT_TRUE(detail::frameWaitView(*a).waiting);
+    f.t->capMemory(f.t->liveBytes());
+    const auto region = [&] { return a->stream(1, 8 * KiB, OnRefusal::Yield).refused; };
+    ASSERT_EQ(region().obstacle(), RoomObstacle::Device);
+    EXPECT_FALSE(detail::frameWaitView(*a).waiting);
+    ASSERT_EQ(region().obstacle(), RoomObstacle::Device);
+    EXPECT_FALSE(detail::frameWaitView(*a).waiting);
+    EXPECT_TRUE(region().never()) << "the gated refusal's lineage was lost";
+    a->release();
 }
 
 }  // namespace

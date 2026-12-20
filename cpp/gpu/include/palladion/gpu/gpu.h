@@ -440,6 +440,7 @@ private:
     uint64_t sample_[3] = {};      // marks; or return generation, credits, cohort; or return generation; or frame's
     uint64_t bytes_ = 0;           // the request, for a lowered limit that makes it impossible
     uint64_t frameGen_ = 0;        // a placement's (not a Frame ticket's): its frame's usable-local-change generation
+    bool yield_ = false;           // a yielding placement: its ticket ends with its frame
     bool noMake_ = false;          // a device refusal no fresh make caused: judged on no new charge
     uint64_t serial_ = 0;          // the refusal that recorded its frame's wait: only it wakes that record (0: none)
 };
@@ -478,11 +479,10 @@ private:
 //  - Product::refused() answers None, Wait or Never; Product::resize may also answer OwnEvent(LastUnbind) and
 //    OwnEvent(ProducerSettles). Their Wait tickets have the same guarantee: never Frame tickets, and the budget each
 //    was refused under (the product's, a root or a child) lives as long as its device;
-//  - Recording::ReadbackAnswer::refused answers only None, OwnEvent(ReadsInHook), OwnEvent(AHolderEnds) or Never,
-//    never Wait;
-//  - a placement (Recording::refused(), Frame::StreamAnswer::refused) answers Wait, OwnEvent(AHolderEnds),
-//    OwnEvent(LoansEnd) or Never; a Frame ticket (a frame-local shortage) is the only ticket that can outlive its
-//    scope, and whenRoom then answers false.
+//  - Recording::ReadbackAnswer::refused answers only None, OwnEvent(ReadsInHook, AHolderEnds or EndThisFrame) or
+//    Never, never Wait;
+//  - a placement (Recording::refused(), Frame::StreamAnswer::refused) answers Wait, OwnEvent(AHolderEnds, LoansEnd
+//    or EndThisFrame) or Never. A Frame ticket or a yielding placement's ticket can outlive its scope.
 // Every Never's text (the entry's text accessor) says why the answer is final: the device's final refusal ("refused by
 // the device, and nothing the device holds can come back") is told apart from a request larger than a budget can ever
 // hold ("is larger than budget '<name>' can ever hold (its limit is <n> bytes)"). Never is answered only from a check
@@ -520,6 +520,9 @@ public:
         // does not meet it. Answered at the pool's bound and its chain's credit, and where the standing refusal would
         // answer Never; while a loan holds no block, the layer gives it back under the same lock instead.
         LoansEnd,
+        // A stalled scope with a parked yielding holder: nothing returns there while this frame holds. Its owner
+        // ends this frame and readmits it, leaving a survivor to be served first as for AHolderEnds.
+        EndThisFrame,
     };
     Refusal() = default;
     State state() const { return state_; }
@@ -552,6 +555,12 @@ public:
     virtual const std::string& name() const = 0;
     virtual uint64_t limit() const = 0;
     virtual uint64_t used() const = 0;
+    // Bytes of the frame pool under this budget's root, read together under the lock. Held counts the whole pool,
+    // including idle chunks and those retiring (sent to their free but not yet freed).
+    struct Pool {
+        uint64_t held, idle, retiring;
+    };
+    virtual Pool pool() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
     // nothing held: what is charged stays charged, and new charges are refused, or wait, until the use under it is
@@ -573,9 +582,11 @@ public:
     // layer. Like every hook the layer calls (onSegment, onDone, onComplete, a growth's callback), it does not throw: a
     // throw terminates. A call means "retry now"; a spurious one is allowed: a retry refused again answers again. It
     // waits on the ticket's own scope, whichever budget of the ticket's device it is called on. False, keeping nothing,
-    // for an empty ticket (a Refusal that does not wait), another device's ticket, or a Frame ticket whose frame no
-    // longer exists; never for any other ticket of this device (the budget it was refused under lives as long as its
-    // device). A closing device calls no waiter. Memory the device gets back from outside the layer (another process's,
+    // for an empty ticket, another device's ticket, or a Frame ticket whose frame no longer exists.
+    // A yielding placement's ticket names its frame, a pass's refusal at open included. If still registered at the
+    // frame's release, it is called once then. A released frame's Yield ticket answers false at once, even while its
+    // memory waits for its last recording to finish. The caller's readmission gets a fresh admission ticket.
+    // A closing device calls no waiter. Memory the device gets back from outside the layer (another process's,
     // the driver's own) is no event: a wait on the device retries on the layer's events or at its owner's pace, never
     // on that lift alone.
     virtual bool whenRoom(const RoomTicket&, std::function<void()> fn) = 0;
@@ -796,8 +807,10 @@ struct SurfaceAnswer {
 // next step, which frees every pool's idle chunks and the idle staging and kept ranges); and the idle point's trim past
 // the floor.
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
-// refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
-// in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
+// refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never.
+// OnRefusal::Yield answers with the same ticket but starts no wait until that ticket is registered on the live frame.
+// It never answers AHolderEnds. A frame-local deficit is unchanged in either mode: grow first.
+// An attempt meets its obstacles in its entry's order and the first one met names its ticket. Its room events are:
 //  - its root's room (Bound: the frame pool's bound; Budget: its chain's credit; Surface: a busy surface; Growth: a
 //    waiting growth on its chain): on a marked change under its root since the refusal (a credit; a reservation
 //    released without a commit; a chunk lent, taken or being made going idle or back; device memory released and
@@ -840,7 +853,7 @@ struct SurfaceAnswer {
 // Those two are the marks a Device ticket samples, and the gate's decision is a function of them alone: memory that
 // came back is either a non-speculative return or a credit, a speculative one returns nothing a refused call could not
 // have had, and gate availability and a frame-local wake give no device memory. Otherwise the request makes no entry
-// and gets the standing refusal: OwnEvent(AHolderEnds) while its scope is stalled with it counted (placements); Never
+// and gets the standing refusal: OwnEvent(AHolderEnds) in a stall that tells its ordinary waiters (Stalls); Never
 // when nothing but what it holds for itself can come back (every pending free, speculative or not, counted as able to;
 // a placement's own frame, its chunks and a loan it still holds, counted out); else Wait on a fresh Device ticket. A
 // frame that still holds a loan never gets Never: where the answer would be Never, an unblocked loan is given back and
@@ -852,9 +865,10 @@ struct SurfaceAnswer {
 // lineage gets the same answers whether it registered its ticket or not (a retry before its ticket is called, while a
 // release it needs is pending, answers Wait, not Never).
 // The lineage. A gated entry is its lineage's only once the device has refused it. A frame keeps its own in the layer:
-// its waiting record, keyed by the request (operation, stream key and exact bytes or the placements' descriptors, the
-// fresh part's kind and size); a different request is an arrival, and a call whose makes the device served (published,
-// or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's next request is one too.
+// its lineage record, independent of waiting, keyed by the request (operation, stream key and exact bytes or the
+// placements' descriptors, the fresh part's kind and size). A different request is an arrival. A call whose makes the
+// device served (published, or made for a retry that left them unclaimed) ends the record as it leaves, so the frame's
+// next request is one too.
 // An admission or a creation has no object until it succeeds, so its caller carries it: a device refusal after a gated
 // entry hands back a Lineage (Refusal::lineage), and the retry presents it (Reservation::retryOf; the trailing
 // `retryOf` of Device::allocate, allocateTexture, stage, product and Product::resize). A refusal before the call
@@ -865,11 +879,14 @@ struct SurfaceAnswer {
 // wait retries on them or at its owner's pace, never on that lift alone (a signal for it is L2's follow-up). This
 // owner-paced external recovery is kept as it was: a retry held back at the gate is answered by its last entry's
 // marks, so a lift alone neither lets it enter nor calls its ticket.
-// Stalls (form S). A frame waits from a refusal of one of its own requests (Wait, or OwnEvent(AHolderEnds)), before
-// its ticket is registered too, until the first of: its ticket resolves because room came back for it, its next call
-// into the layer, its end. Neither a stall's call nor the AHolderEnds answer ends it; a retry ends it and the refusal
-// it returns starts it again in the same locked step. A scope is stalled when at least two frames hold memory there,
-// every frame holding memory there waits, they are linked through the obstacles that refuse them (two frames each
+// Stalls (form S). Under OnRefusal::Wait a frame waits from its refusal (Wait or OwnEvent(AHolderEnds)), even before
+// its ticket is registered. Under Yield it waits when parked: its owner registers the current refusal's ticket.
+// The owner may block only on the current ticket: a stale one cannot park a frame. A frame-local deficit and a
+// registered growth wait in either mode.
+// A refusal's wait ends when its ticket resolves for room, at the frame's next call, or at its end, whichever comes
+// first. Queries are not calls. Neither a stall's call to an ordinary waiter nor AHolderEnds ends its wait.
+// A scope is stalled when at least two frames hold memory there, every frame holding memory there waits,
+// they are linked through the obstacles that refuse them (two frames each
 // waiting where only it holds are no stall), and nothing else there can give room: no maker in flight, no pending
 // free, no idle memory the pool or the pressure step would use, no readback hold. An obstacle is the device, a budget
 // node whose limit refuses the request (each node has its own), or a root's pool at its bound; its scope is what is
@@ -879,10 +896,16 @@ struct SurfaceAnswer {
 // obstacle until that wake has come, and the recovery's own pass judges what remains. A frame stays in a stall while
 // one of its obstacles is closed with a partner holding there. After any pass of the layer's decision (the end of
 // every hold that changed what a waiter could wait on), a stalled scope is reported:
-//  - where every waiting frame waits to grow, the youngest registered growth is refused (Frame::grow's done(false),
-//    "end this frame"); otherwise each waiting placement's ticket is called once and its next call answers
-//    OwnEvent(AHolderEnds), its growths staying registered.
+//  - With parked yielding frames, only the youngest of those by admission is told to end, even with a younger Wait
+//    frame in the group. Its ticket is called once and it stops waiting. Its registered growth, if any, is refused
+//    in the same pass (done(false), naming EndThisFrame). Its next record, stream or holdReadback answers
+//    OwnEvent(EndThisFrame). A frame told EndThisFrame stays told until its release, whatever its calls' modes.
+//    No Wait frame in that group is told AHolderEnds by this pass.
+//  - Otherwise, where every waiting frame waits to grow, the youngest registered growth is refused (Frame::grow's
+//    done(false), "end this frame"). In every other group each waiting placement's ticket is called once and its next
+//    call answers OwnEvent(AHolderEnds), its growths staying registered.
 // The events that can form a stall no refusal's own answer reports, so that a pass must:
+//  - a yielding holder parking on its refusal;
 //  - a maker's exit;
 //  - a holder's drop (a frame's end, a readback hold's drop);
 //  - a growth's registration (a grow that registers behind an older growth, or a deficit's grow that no longer fits,
@@ -893,7 +916,7 @@ struct SurfaceAnswer {
 //  - a limit cut, for a growth registered by a direct grow (no refusal before it, so no ticket the cut wakes): a cut
 //    that refuses such growths under a node only they hold closes a circle at the cut, and the cut's pass judges it.
 // The events that cannot (each stall they could form is reported by a refusal's own answer or a later pass):
-//  - a ticket's registration: waiting starts at the refusal;
+//  - an ordinary ticket's registration: waiting starts at the refusal;
 //  - a limit cut for every other waiter: it moves the room of every frame under the cut budget that a ticket names or
 //    whose call's retry has decided an answer its exit will give, which a placement's ticket samples (a placed
 //    texture's included), so the cut calls it and its retry's own answer judges; a pass's refusal at its open carries
@@ -902,7 +925,7 @@ struct SurfaceAnswer {
 //  - a limit raise: a credit under its root, which only removes obstacles.
 // The caller's contract for AHolderEnds is the action's (Refusal::Action::AHolderEnds), and it rests on fairness: a
 // frame or a readback hold that holds memory and is not waiting is eventually ended or dropped by its holder without
-// needing a waiting frame to progress.
+// needing a waiting frame to progress. A yielding holder that does not wait is under this same contract.
 // Progress: with finitely many arrivals, retries made when called, makes that complete and reclaim steps that run
 // (fair reclaim: an owner without a reclaim thread calls Device::reclaim), a retry that neither commits nor meets an
 // external change (an arrival, a frame's release, a non-speculative return, a limit or credit change) either
@@ -953,6 +976,9 @@ struct Reservation {
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
+// Per placement (Release, "Refusals"). A Recording keeps record's mode for pass opens and holdReadback.
+enum class OnRefusal : uint8_t { Wait, Yield };
+
 enum class Grow : uint8_t { Granted, Waiting, Refused };
 
 // The key of a growth for the frame as a whole (Frame::grow), naming no slot or stream region: its refusal refuses no
@@ -975,17 +1001,18 @@ public:
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
     // region. Refused (empty bytes): Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold
-    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never
-    // (the frame released, or memory the device can never give).
+    // it: grow first; Budget or Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), OwnEvent
+    // (AHolderEnds, LoansEnd or EndThisFrame), or Never (the frame released, or memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;
     };
-    virtual StreamAnswer stream(uint32_t key, uint64_t bytes) = 0;
+    StreamAnswer stream(uint32_t key, uint64_t bytes) { return stream(key, bytes, OnRefusal::Wait); }
+    virtual StreamAnswer stream(uint32_t key, uint64_t bytes, OnRefusal) = 0;
     // Asks for `bytes` more of the frame's reservation, for the slot or stream region under `key` (CPU-built stream
     // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting, or Refused at once
-    // (larger than the budget could ever hold). A Waiting growth's `done(granted, why)` is called once, outside every
-    // lock of the layer's, by the thread whose call served or refused it (the holder runs what its hold decided): the
+    // (larger than the budget could ever hold, or a frame told EndThisFrame). A Waiting growth's `done(granted, why)`
+    // is called once, outside every lock of the layer's, by the thread whose call served or refused it: the
     // completion thread when completed work ends another frame and frees its room; a thread that releases another
     // frame with nothing in flight, and so grants it (or refuses it, as below); or the grower's own thread,
     // synchronously, before grow() returns Waiting, when the wait would close a circle of frames waiting on each other
@@ -1003,8 +1030,9 @@ public:
     // slots. Its cost is a walk of those slots over the frame's free ranges: meant for the path a refusal or a growth
     // takes, not for every record.
     virtual uint64_t shortfall(const PassGraph& graph) const = 0;
-    // A growth for the frame as a whole (kWholeFrame) of shortfall(graph), computed under the same hold: Granted at
-    // once with nothing charged when that is 0, a growth of the frame's own that waits left as it is; else Granted,
+    // A frame told EndThisFrame is refused at once here too. Otherwise a growth for the frame as a whole (kWholeFrame)
+    // of shortfall(graph), computed under the same hold: Granted at once with nothing charged when that is 0,
+    // a growth of the frame's own that waits left as it is; else Granted,
     // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
     // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
     // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
@@ -1546,7 +1574,8 @@ public:
     // refused at record unless its reservation has room beyond the held chunk or the frame grows (Frame::grow). The bytes
     // are the slot's as its segment's hook saw them: whether they are final is its submission's final outcome
     // (SegmentEvent), which its owner reads from the completion (onDone, Device::onComplete) before using them.
-    // Refused (no hold): OwnEvent(ReadsInHook) when the chunk's charge does not fit its frame's budget or a growth
+    // Refused (no hold): OwnEvent(EndThisFrame) on a frame told to end, OwnEvent(AHolderEnds) in an ordinary stall
+    // under OnRefusal::Wait, OwnEvent(ReadsInHook) when the chunk's charge does not fit its frame's budget or a growth
     // waits on its chain (the hold is not granted and cannot be waited for; the bytes stay readable until the hook
     // returns: copy or consume them there, or end the frame), or Never (not a readback slot readable here, a slot its
     // frame keeps, or its frame finished). Never Wait (Refusal).
@@ -1724,8 +1753,12 @@ public:
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;
     // or a Recording already Refused with the rule broken (a counted error, delivered by its onDone), a frame already
     // released among them.
-    virtual std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings& = {},
-                                              const GraphLabels& = {}) = 0;
+    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g, const Bindings& b = {},
+                                      const GraphLabels& labels = {}) {
+        return record(f, g, b, labels, OnRefusal::Wait);
+    }
+    virtual std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
+                                              const GraphLabels&, OnRefusal) = 0;
 
     // Takes segments of one or several recordings in a stated order and makes one queue submission of them, with the
     // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the

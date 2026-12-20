@@ -3129,9 +3129,10 @@ class CountingDevice final : public gpu::Device {
       if (s.own == gpu::Ownership::FrameLocal && !s.carried && s.kind == gpu::SlotKind::Texture) r.textures += pad;
     return r;
   }
+  using gpu::Device::record;
   std::shared_ptr<gpu::Recording> record(const std::shared_ptr<gpu::Frame>& f, const gpu::PassGraph& g,
-                                         const gpu::Bindings& b, const gpu::GraphLabels& l) override {
-    return d_->record(f, g, b, l);
+                                         const gpu::Bindings& b, const gpu::GraphLabels& l, gpu::OnRefusal mode) override {
+    return d_->record(f, g, b, l, mode);
   }
   gpu::Serial submit(std::span<const gpu::SegmentRef> s) override { return d_->submit(s); }
   void onComplete(gpu::Serial s, std::function<void(const gpu::Completion&)> fn) override { d_->onComplete(s, std::move(fn)); }
