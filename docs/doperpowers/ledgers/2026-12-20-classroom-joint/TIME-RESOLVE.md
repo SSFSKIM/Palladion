@@ -51,6 +51,24 @@ clocks as complete estimators. Run and singleton counts help
 distinguish changes in the pooling partition. No finite arm is an
 independent continuous reference.
 
+## Direct eight without dense playback inputs
+
+`a79df43cf` → `78ed0847e:docs/doperpowers/ledgers/2026-12-20-classroom-joint/eight.counts`.
+Direct MID used the original eight-step Runs: 5,654 runs and 3,081
+views per colour, matching the sweep; LEFT used 5,683 and 3,057.
+Both reverse reductions agreed within 5.69e−14 codes. Only after
+sealing did the dense-clock check match all 23,040 display records
+and 2,880 opening labels **per arm**. The MID−LEFT jump RMS of
+11.854 is the distance between clocks, not a new accuracy estimate.
+
+Keep the separate opening. Borrowing the first midpoint for Screen,
+3D or both changed 47, 100 or 147 picks respectively. MID's opening
+labels cost 261 wire bytes, but two additional snapshots expanded
+4,434 draws (only five flattened); 1,457 3D queries were still
+needed. This proves the separation works on one panel. It does
+not establish the cost on a different shot or authorize changing
+the renderer's default clock.
+
 ## What grouping actually contributes
 
 Use the existing `viewTerm` jump rows, no new render. Let G be
