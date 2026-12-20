@@ -53,7 +53,17 @@ function(pq_motion_target)
     # In gated mode validate & populate the palette as usual but
     # allocate Item records only for draws entering the live window.
     string(REPLACE "struct MotionEngine {" "struct MotionEngine {
+      ::palladion::pq::motion::cut::Collector* cuts=nullptr;
       bool palette_only=false;" live "${sweep}")
+    # Preserve the sorted stock piece links before any per-pixel area,
+    # winding mask or span decisions, including fully culled slivers.
+    set(ordered "std::sort(s.pt.begin(), s.pt.end());")
+    string(FIND "${live}" "${ordered}" hook)
+    if(hook LESS 0)
+      message(FATAL_ERROR "Missing pre-coverage piece order")
+    endif()
+    string(REPLACE "${ordered}" "${ordered}
+    if (cuts) cuts->observe(it,pb,pe,y0,s);" live "${live}")
     string(REPLACE "if (n_items >= items.size()) items.emplace_back();"
       "if (palette_only) { o.paints.push_back(p); ++n_items; continue; }
        if (n_items >= items.size()) items.emplace_back();" live "${live}")

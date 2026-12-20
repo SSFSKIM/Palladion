@@ -3,6 +3,7 @@
 // for one strip row of that exposure.
 #include "motion_band.h"
 #include "motion_cut.h"
+#include "motion_cut_detail.h"
 #include "motion_gate.h"
 #include "coverage.h"
 
@@ -617,20 +618,25 @@ cut::Cost cut::scan(const DisplayList& frame,ThreadPool& pool,
   Scratch s;
   RowOut out;
   pose.prepare(frame,w,{},false);
+  Collector cuts(c,frame);
+  pose.e.cuts=&cuts;
   for (U y=0;y<rows;++y) {
+    cuts.begin();
     pose.enter(y,w,{});
     pose.emit(y,s,out,w,BandProof::Wide);
-    consume({y,pose.b,{}});
+    consume({y,pose.b,cuts.finish()});
     size_t scratch=sizeof(s)+sizeof(out)+cap(s.pieces)+cap(s.ranges)+cap(s.deltas)+cap(s.pt)+
         cap(s.tiles)+cap(s.spans)+cap(s.counts)+cap(s.wt_cmds)+cap(out.entries)+cap(out.cmds)+cap(out.data);
     for (const auto& list:s.wt_cmds) scratch+=cap(list);
     const size_t common=pose.descriptor_bytes()+pose.row_bytes()+pose.live+scratch;
-    c.peak_bytes=std::max(c.peak_bytes,common);
+    c.peak_bytes=std::max(c.peak_bytes,common+c.extra_peak_bytes);
     pose.leave(y,w);
   }
   c.segments=w.segments;
   c.pieces=w.pieces;
   c.draw_rows=w.sweeps;
+  if (c.candidates!=c.eligible+c.overlap+c.multiple+c.endpoint+c.grazing+c.winding+c.uncertain)
+    throw std::logic_error("cut decision accounting mismatch");
   c.accepted=true;
   return c;
 }
