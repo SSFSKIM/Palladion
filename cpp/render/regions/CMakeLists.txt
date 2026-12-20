@@ -106,15 +106,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # Test-only: joint Screen revision and independent shutter clock.
   add_executable(pq-beam-revision EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_revision.cpp")
   add_executable(pq-beam-clock EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock.cpp")
+  add_executable(pq-beam-eight EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_eight.cpp")
   # Same compilation options as pld_eval, not the stock-lane FP overrides.
-  # Include the original realization TU only in this private executable.
+  # Include the original realization TU only in the private shutter trials.
   add_library(pq-clock-slice OBJECT EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock_slice.cpp")
   target_include_directories(pq-clock-slice PRIVATE "${CMAKE_SOURCE_DIR}")
   target_compile_options(pq-clock-slice PRIVATE -Wall -Wextra)
   target_link_libraries(pq-clock-slice PRIVATE pld_eval)
   target_sources(pq-beam-clock PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
-  foreach(t IN ITEMS pq-beam-revision pq-beam-clock)
+  target_sources(pq-beam-eight PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
+  foreach(t IN ITEMS pq-beam-revision pq-beam-clock pq-beam-eight)
     target_include_directories(${t} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
       "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src" "${CMAKE_SOURCE_DIR}/perf/pq_shot" "${ink_src}")
     target_compile_options(${t} PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
