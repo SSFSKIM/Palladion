@@ -221,3 +221,44 @@ this moving stroked flight. Keep a bounded promotion only for small
 support; replay later edits against the pinned base when all changed
 slots are covered. Otherwise regenerate or fall back. This is a proposal,
 not a first-edit speed result.
+
+## First-edit promotion trial
+
+Private source `458f4c0f2bef5d73bef879048402d2488130828f` on
+`baa402896`, same guest runner. Scope is still four flight exposures,
+opaque solid fill RGB changes, CPU colour only. Both edits branch from
+the same immutable original; the violet version needs the promoted
+program but not the turquoise pictures.
+
+1. Before staging any edit, render the original through the incremental
+   producer's rolling bands. Save colour regions, the snapshot commitments
+   and one Zstd1 record per exposure of **every** draw's raw RGB words,
+   in order, plus position and eight draw counts. This adds 851,472 B of
+   compressor input and a 176 B index. No support marking or coverage
+   persistence at cold. Resolve and fold within each four-pixel band.
+2. For turquoise, compare the two ordered RGB sequences, saving changed
+   slots by pose and ordinal. Substitute those slots' old bits, hash
+   the entire snapshot against cold, undo the substitution. Run the
+   rolling producer on the new values. While all eight streams coexist,
+   union the changed commands' 8×4 cells, gather their full shutter
+   programs, and retain the ordinal lists and tagged palettes. Limit
+   admission to nonempty support at most one eighth of an exposure.
+   Consume the newly assembled words directly, not via a disk reread.
+3. Repeat the comparison for violet. Require **exactly** the promoted
+   ordinals at each step, rebind float and fixed paints from that
+   snapshot, and prohibit another geometry pass. Both edits decode only
+   replaced colour records from the original. A separate SDK build of
+   violet with approach lift 35 → 75 must decline at 198 via the same
+   snapshot check before publishing output. The three admitted versions
+   owe independent rebuilds and dense comparisons.
+
+`strip_B` and `expanded_B` price the dense control, **not** rolling
+production. Cold and promotion each owe 1,080 band callbacks, gate
+stroke expansions, full header/command/data emission and the unused
+Wide classification (`unused_gate_proof_B`, already included in the
+per-exposure proof lines). No colour-dependent sharing decision is
+inherited. Also charge capture, wire assembly, RGB and program codecs
+and hashes separately. Named peaks exclude allocator and internal
+scratch; don't sum peaks or treat field counts as timing. The probe
+aborts on failed admission; no production fallback or atomic commit
+protocol is tested.
