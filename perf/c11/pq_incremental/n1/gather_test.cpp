@@ -10,6 +10,39 @@ namespace palladion::pq::opening {
 namespace {
 using render::tier0::ThreadPool;
 
+const auto& at_rank(const auto& v,size_t rank) {
+  if constexpr (requires { v.paint(rank); }) return v.paint(rank);
+  else return v.paints[rank];
+}
+
+TEST_F(MathPackage, GatherCompactPaints) {
+  ThreadPool pool(1);
+  Gather g(pool,paths(opened));
+  retained::Producer stock(pool,paths(opened));
+  for (unsigned frame:{1u,2u,14u,599u,1u}) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    ASSERT_TRUE(g.build(*description));
+    const auto& base=g.opening().paints;
+    size_t edits=0;
+    for (unsigned k:{7u,1u,6u,2u,3u,5u,4u}) {
+      const auto v=g.view(k);
+      const auto expected=stock.build(*description,k);
+      ASSERT_EQ(base.size(),expected.paints.size());
+      for (size_t i=0;i<base.size();++i) {
+        if (at_rank(v,i)!=expected.paints[i]) FAIL()<<"step="<<k<<" rank="<<i;
+        edits+=base[i]!=expected.paints[i];
+      }
+    }
+    const auto& c=g.cost();
+    const auto dense=6*base.size()*sizeof(render::tier0::Paint);
+    EXPECT_LT(c.palette_bytes,dense/4);
+    EXPECT_LT(c.staged_bytes,c.mask_bytes+dense/4);
+    std::cout<<"palette frame="<<frame<<" edits="<<edits<<" dense_B="<<dense
+             <<" logical_B="<<c.staged_bytes-c.mask_bytes<<" extra_B="<<c.palette_bytes<<'\n';
+  }
+}
+
 TEST_F(MathPackage, GatherRefusesMixedAndExternal) {
   ThreadPool pool(1);
   auto lookup=paths(opened);
@@ -64,6 +97,46 @@ TEST_F(MathPackage, GatherBoundedOpening) {
   }
 }
 
+// Cross a rank-word boundary, then overflow one palette and finally
+// change every label. Empty and inactive paths consume no paint slots.
+TEST(GatherControl, SparseSpillDenseAndBack) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  retained::Producer stock(pool,input.paths());
+  for (unsigned changes:{2u,8u,33u,0u,2u}) {
+    scene::DescriptionBuilder b;
+    b.view(*input.frame(0,false,1)->view);
+    for (unsigned k=0;k<8;++k) {
+      std::vector<scene::Draw2> draws;
+      for (unsigned i=0;i<33;++i) {
+        if (i==31) draws.push_back(input.draw(1));
+        if (i==k) {
+          draws.push_back(input.draw(3));
+          draws.back().opacity=0.f;
+        }
+        auto d=input.draw(3);
+        d.entity=k && i>=33-changes ? 0u : i+1;
+        if (k==2 && changes==2 && i==32) d.color={1,0,0,1};
+        draws.push_back(d);
+      }
+      b.overlay_step(std::move(draws));
+    }
+    auto frame=b.finish();
+    ASSERT_TRUE(g.build(*frame));
+    EXPECT_EQ(g.opening().pick(0),33u);
+    EXPECT_EQ(g.cost().nominations,changes==2 ? 64u : 0u);
+    EXPECT_LE(g.cost().palette_bytes,6*33*sizeof(render::tier0::Paint));
+    for (unsigned k=1;k<=7;++k) {
+      const auto view=g.view(k);
+      const auto expected=stock.build(*frame,k);
+      ASSERT_EQ(expected.paints.size(),33u);
+      for (size_t i=0;i<33;++i)
+        EXPECT_EQ(at_rank(view,i),expected.paints[i])<<changes<<':'<<k<<':'<<i;
+    }
+  }
+}
+
 // Two fully covered 8x4 pages. White on opaque white can skip every
 // lane, except at k=3 where the translucent paint turns red. No patch
 // or comparison is involved. Relabel, hide, and move are distinct.
@@ -98,8 +171,8 @@ TEST(GatherControl, RebindAllOwnersAndGuardEachPose) {
   for (unsigned k=1;k<8;++k) {
     const auto pose=g.view(k);
     ASSERT_EQ(pose.paints.size(),2u);
-    EXPECT_EQ(pose.paints[1].entity,100+k);
-    EXPECT_EQ(pose.paints[1].color[1],k==3 ? 0.f : .5f);
+    EXPECT_EQ(at_rank(pose,1).entity,100+k);
+    EXPECT_EQ(at_rank(pose,1).color[1],k==3 ? 0.f : .5f);
     for (const auto& m:g.masks()) EXPECT_EQ(m[k-1],k==3 ? UINT32_MAX : 0u);
   }
   EXPECT_EQ(g.cost().nominations,64u);
