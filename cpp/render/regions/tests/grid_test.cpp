@@ -897,6 +897,7 @@ TEST_F(MathPackage, StreamOnly) {
   pq::group::History history;
   const auto s = settings(width, height);
   Counts total;
+  size_t fallback_records=0, fallback_capacity=0;
   size_t handoff=0, grouped=0, staged=0, replay_peak=0, setup_peak=0, calls=0;
   U partial=0;
   std::optional<ir::Hash> submitted;
@@ -945,6 +946,14 @@ TEST_F(MathPackage, StreamOnly) {
       for (U k=0;k<steps;++k) {
         ASSERT_NO_FATAL_FAILURE(image.compact(plan,producer.fallback(),cpu,k));
       }
+      // These ordinary images coexist through emit. Report their raw
+      // storage separately from grouped replay and the retained opening.
+      size_t capacity=0;
+      for (const auto& grid:image.grid) {
+        fallback_records+=grid.image.raw.size()*sizeof(Record);
+        capacity+=grid.image.raw.capacity()*sizeof(Record);
+      }
+      fallback_capacity=std::max(fallback_capacity,capacity);
       ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan,0xff000000u));
     }
     // Check the routes, never use the frame number to select them.
@@ -992,12 +1001,13 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_EQ(partial, window ? 580u : edited ? 6u : 13u);
   const size_t page_wire=window ? 121869280u : edited ? 8411036u : 4097692u;
   EXPECT_LT(handoff,page_wire) << "still sending every lane of a changed page";
-  // Reordering traversal must retire the packed shutter intermediates,
+  // Reordering traversal must retire the grouped override patches,
   // not trade them for extra raster work or a coarser update stream.
   EXPECT_EQ(grouped,window ? 590u : edited ? 10u : 14u);
+  std::cout << "fallback_raw_B=" << fallback_records << " fallback_raw_peak_B=" << fallback_capacity << '\n';
   std::cout << "grouped=" << grouped << " page_steps=" << calls << " staged_B=" << staged
             << " setup_peak_B=" << setup_peak << " replay_peak_B=" << replay_peak << '\n';
-  EXPECT_EQ(total.patches,0u) << "still materializing later shutter records";
+  EXPECT_EQ(total.patches,0u) << "still materializing packed override patches";
   EXPECT_EQ(total.patch_capacity,0u);
   EXPECT_EQ(total.sites,window ? 64020993u : edited ? 6570958u : 2794953u);
   EXPECT_EQ(handoff,window ? 46479264u : edited ? 7544972u : 2381468u);
