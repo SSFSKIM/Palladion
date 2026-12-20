@@ -15,6 +15,7 @@
 
 #include "cubic_lift.h"
 #include "no_view_fold.h"
+#include "retained.h"
 #ifdef PLD_LINKED_TRIAL
 #include "n1_borrow.h"
 #endif
@@ -156,6 +157,7 @@ Grid produce(StripBuffer s, ThreadPool& pool, const FrameContext& plan, U k) {
 }
 
 struct Counts {
+  U prepared = 0;
   std::uint64_t sites = 0, loads = 0, directory = 0, full = 0, blank = 0;
 };
 
@@ -184,6 +186,7 @@ struct Pair {
       if (k == unprepared) grid[k] = {plan.width(), (plan.width()+63)/64, {}, oracle[k]};
       else {
         builder.build(lists.steps.at(k), {}, candidate);
+        ++counts.prepared;
         grid[k] = produce(std::move(candidate), pool, plan, k);
         counts.sites += grid[k].image.raw.size();
       }
@@ -518,6 +521,8 @@ TEST_F(MathPackage, FirstFifteenPages) {
     Pair pair;
     pair.bg = {};  // describe() checked the actual view is black and has no 3D inputs
     ASSERT_NO_FATAL_FAILURE(pair.build(plan, candidate, missing, nullptr, 0, &fresh));
+    ASSERT_EQ(pair.counts.prepared, frame ? 0u : 2u)
+        << "re-prepared a complete strip program for a paint-only change";
     if (!borrow) {
       // The dense recurrence and both competitors see the same unpruned
       // Y5 values. Verify the recurrence against the independent run scan

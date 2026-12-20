@@ -46,3 +46,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PALLADION_INSTALL_BIN AND EXISTS "${PA
   target_link_libraries(pld_motion_composite_test PRIVATE n1_borrow)
   set_target_properties(n1_check pld_motion_composite_test PROPERTIES BUILD_RPATH "${prefix}/lib")
 endif()
+
+include("${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1/retained.cmake")
+target_link_libraries(pld_motion_composite_test PRIVATE pq-retained)
