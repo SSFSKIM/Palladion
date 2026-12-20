@@ -148,3 +148,48 @@ totals are the five packed arrays only. Fresh microseconds start
 needed subset bridge and exclude the bank. Single serial diagnostic
 samples, not a throughput comparison. No speed claim without a
 matched end-to-end run including the actual consumer and lifetimes.
+
+## Is the insertion case representative?
+
+**Prediction, not a run.** In the M4 verdict window
+(`cpp/scene/tools/m4/batch.sh`, frames [0,600)), expect just ten
+non-full lists among 4,800 demands. Test that prediction separately
+with `--gtest_also_run_disabled_tests --gtest_filter=ResourceFills.DISABLED_OrderedWindow`.
+That optional test only reads N1 descriptions. It compares full
+ordered signatures and counts positive-alpha occurrences, not
+nonempty paths, successful preparations, timing or pixels.
+
+The builder's first ten one-second beats start one 50-path group's
+smoothstep at zero apiece. All placements and paths are fixed.
+At 60 Hz × 8, times are j/480 seconds. For the five sine opacity
+expressions, 2t+i is on the 1/240 grid, i in {0,10,20,30,40}.
+The nearest grid points to the nine sine minima in [0,60) radians
+have numerators 1,131 + 1,508k for k=0..8. The closest distance
+is about 0.000111 radians; even the smallest ideal half-offset
+sine is above 3e-9. The first nonzero smoothstep is above 1.29e-5.
+Their product remains representable as a positive float, though
+not necessarily a nonzero fixed alpha. Eval uses double sine,
+then `opacity_shows` tests positive narrowed opacity
+(`cpp/eval/src/{expr_ops.cpp,frame_snapshot.cpp}`). Confirm the
+actual transitions on the package rather than trusting the clock
+or using this calculation as an admission rule.
+
+| Retention under serial demand | Program builds | Draw occurrences on misses |
+|---|---:|---:|
+| Fresh every step | 4,800 | 11,217,100 |
+| Reset program each exposure | 610 | 1,425,070 |
+| Last program within one pinned package | 20 | 46,240 |
+| Keep one program, bypass shorter misses | 11 | 25,207 |
+
+Length decides **replacement only**; it is never evidence of
+equality. The last row needs separate scratch/output for a shorter
+miss without evicting the full program. A first short list seeds the
+slot, the next full list replaces it, and the nine later short lists
+don't displace it. Current palette and IDs still bind each time.
+The per-exposure unique shape count is predicted at 1,402,200:
+retaining buckets saves just 1.60% of the frame-local Program
+flattenings over this window. Test a bounded immutable word-template
+slot before a long-lived segment cache. No package-wide retention
+is implemented in the producer. The census assumes every step
+is actually demanded in sequence; graph pruning, contention or
+independent workers change the economics, never the output rule.

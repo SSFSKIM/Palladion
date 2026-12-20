@@ -95,15 +95,22 @@ struct WordBank {
   }
 };
 
-class Producer : private RowEngine::Impl {
-  using Draw2 = scene::Draw2;
-  using Source = std::vector<const Draw2*>;
+struct Signature {
   struct Key {
     ir::Hash path;
     std::array<uint32_t, 6> transform;
     schema::FillRule rule;
     auto operator<=>(const Key&) const = default;
   };
+  scene::Vec2 frame_size;
+  std::vector<Key> order;
+  bool operator==(const Signature&) const = default;
+};
+
+class Producer : private RowEngine::Impl {
+  using Draw2 = scene::Draw2;
+  using Source = std::vector<const Draw2*>;
+  using Key = Signature::Key;
   static constexpr int width=1920, height=1080, strips=height/kTileRows;
   PathResource fetch;
   Policy policy;
@@ -298,6 +305,19 @@ class Producer : private RowEngine::Impl {
   }
 
  public:
+  // Incidence only. Same support and field comparisons as bind(), no
+  // snapshots or resource bytes. The caller fixes the package lifetime.
+  static Signature signature(const scene::FrameDescription& f, size_t k) {
+    if (!f.view || !f.overlay.at(k) || f.overlay[k]->header)
+      throw std::invalid_argument("wrong view or overlay context");
+    Signature result{f.view->frame_size,{}};
+    result.order.reserve(f.overlay[k]->draws.size());
+    for (const auto* d : f.overlay[k]->draws)
+      if (active(d)) result.order.push_back(key(*d));
+    if (result.order.size()>kMaxPaints) throw std::length_error("fixture exceeds paint bound");
+    return result;
+  }
+
   Work work;
   Producer(ThreadPool& p, PathResource resource, Policy mode)
       : RowEngine::Impl(p), fetch(std::move(resource)), policy(mode), full(p) {

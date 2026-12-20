@@ -3,6 +3,8 @@
 #include "resource.h"
 
 #include <chrono>
+#include <optional>
+#include <set>
 #include <tuple>
 
 namespace palladion::pq::resource {
@@ -218,6 +220,59 @@ TEST_F(ResourceFills, FirstExposure) {
             << " paints_B=" << sizeof(Paint)*bank.paints.size() << '\n';
   ASSERT_LT(compiled, fresh_draws);
   ASSERT_GT(program_hits, 0u) << "no paint-only transitions on the package";
+}
+
+// Optional incidence check, NOT a timing or rendering run. All sections
+// assumed demanded in sequence. Do not fetch resources to test admission.
+TEST_F(ResourceFills, DISABLED_OrderedWindow) {
+  ASSERT_EQ(opened->package_hash().hex(), "170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac");
+  struct Slot {
+    std::optional<Signature> held;
+    size_t builds=0, draws=0;
+    void visit(const Signature& s, bool bypass_shorter=false) {
+      if (held && *held==s) return;
+      ++builds;
+      draws+=s.order.size();
+      if (!bypass_shorter || !held || s.order.size()>=held->order.size()) held=s;
+    }
+  };
+  Slot local, last, longest;
+  size_t visits=0, total=0, short_lists=0, unique_per_frame=0;
+  for (int frame=0; frame<600; ++frame) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    local.held.reset();
+    std::set<Signature::Key> unique;
+    for (unsigned k=0; k<steps; ++k) {
+      SCOPED_TRACE(k);
+      const auto s=Producer::signature(*description,k);
+      ++visits;
+      total+=s.order.size();
+      local.visit(s);
+      last.visit(s);
+      longest.visit(s,true);
+      unique.insert(s.order.begin(),s.order.end());
+      if (s.order.size()!=2337) {
+        ++short_lists;
+        std::cout << "short frame=" << frame << " step=" << k << " effective=" << s.order.size() << '\n';
+      }
+    }
+    unique_per_frame+=unique.size();
+  }
+  std::cout << "demand=" << visits << " occurrences=" << total << " short=" << short_lists
+            << " local=" << local.builds << '/' << local.draws << " local_unique=" << unique_per_frame
+            << " last=" << last.builds << '/' << last.draws
+            << " longest=" << longest.builds << '/' << longest.draws << '\n';
+  EXPECT_EQ(visits,4800u);
+  EXPECT_EQ(total,11217100u);
+  EXPECT_EQ(short_lists,10u);
+  EXPECT_EQ(local.builds,610u);
+  EXPECT_EQ(local.draws,1425070u);
+  EXPECT_EQ(unique_per_frame,1402200u);
+  EXPECT_EQ(last.builds,20u);
+  EXPECT_EQ(last.draws,46240u);
+  EXPECT_EQ(longest.builds,11u);
+  EXPECT_EQ(longest.draws,25207u);
 }
 }  // namespace
 }  // namespace palladion::pq::resource
