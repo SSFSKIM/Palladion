@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
+from types import MappingProxyType
 
 from palladion import expr as X
 from palladion.compat import idioms
@@ -18,6 +19,19 @@ from ._values import varies
 from .regions import MovingRegion
 
 
+def _near_steps(start, end, step):
+    # Shortest decimal spellings can disagree even for exact binary
+    # multiples (pi and pi/2). Both bounds contribute rounding error,
+    # especially when their difference is small. Don't snap a nonzero
+    # span to zero, or guess a tick when the uncertainty reaches half a step.
+    span = end - start
+    n = round(span / step)
+    tolerance = max(abs(start), abs(end), abs(span)) * Fraction(math.ulp(1.))
+    if n and abs(span - n*step) <= tolerance < step/2:
+        return n
+    return None
+
+
 def _axis(spec, name):
     if len(spec) not in (2, 3) or varies(spec) or not all(math.isfinite(x) for x in spec):
         raise ValueError(f"VectorField {name}: give fixed finite (start, end[, step])")
@@ -25,12 +39,22 @@ def _axis(spec, name):
     lo, hi, step = [Fraction(str(float(v))) for v in (*spec, 1)[:3]]
     if step <= 0 or hi < lo:
         raise ValueError(f"VectorField {name}: use increasing bounds and a positive step")
-    return lo, step, 1 + (hi-lo)//step
+    steps = _near_steps(lo, hi, step)
+    if steps is None:
+        return lo, step, 1 + (hi-lo)//step, None
+    return lo, step, 1 + steps, hi
 
 
 def _grid(axis, name):
-    start, step, count = axis
-    sites = [float(start + i*step) for i in range(count)]
+    start, step, count, end = axis
+    # Anchor the whole lattice at zero when it belongs on the grid. Just
+    # snapping the zero sample leaves the neighbouring keys off by an ulp.
+    tick = _near_steps(0, start, step)
+    base = start if tick is None else tick*step
+    sites = [float(base + i*step) for i in range(count)]
+    sites[0] = float(start)
+    if end is not None:
+        sites[-1] = float(end)
     if len(set(sites)) != count:
         raise ValueError(f"VectorField {name}: step too small for distinct sample positions")
     return sites
@@ -72,8 +96,10 @@ class ArrowVectorField(KeyedGroup):
     for exact lengths. Colour interpolates over the *unscaled* magnitudes,
     clamped to magnitude_range, unless color fixes a single ink.
 
-    arrows[x, y] is the existing mark. get_vector(p) makes a new one
-    at p in the original field coordinates, before group placement.
+    arrows[x, y] is the existing mark. The lookup is read-only: marks
+    can be styled, moved and reordered, but membership is fixed. For
+    a different collection use VGroup(*field). get_vector(p) makes a
+    new mark at p in the original coordinates, before group placement.
     """
 
     def __init__(self, func, *, x_range=(-6, 6), y_range=(-3, 3), length_func=None,
@@ -89,12 +115,19 @@ class ArrowVectorField(KeyedGroup):
         self.low, self.high = map(float, magnitude_range)
         if not self.colors or not (math.isfinite(self.low) and math.isfinite(self.high) and self.low < self.high):
             raise ValueError("VectorField needs at least one color and an increasing finite magnitude_range")
-        self.arrows = {}
         xs, ys = _grid(xs, "x_range"), _grid(ys, "y_range")
-        for y in ys:
-            for x in xs:
-                self.arrows[x, y] = self.get_vector((x, y), key=self.child_key(f"at.{x},{y}"))
-        self.add(*self.arrows.values())
+        self._arrows = {(x, y): self.get_vector((x, y), key=self.child_key(f"at.{x},{y}"))
+                        for y in ys for x in xs}
+        self.add(*self._arrows.values())
+
+    @property
+    def arrows(self):
+        return MappingProxyType(self._arrows)
+
+    def _set_members(self, members):
+        if len(members) != len(self._arrows) or set(map(id, members)) != set(map(id, self._arrows.values())):
+            raise ValueError("VectorField has a fixed grid; use VGroup(*field) to edit membership")
+        super()._set_members(members)
 
     @staticmethod
     def scale_func(func, scalar):

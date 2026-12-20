@@ -50,10 +50,60 @@ def test_decimal_grid_has_no_extra_row_and_keeps_samples_after_expansion():
     np.testing.assert_allclose((tip - [2, 3, 0])[:2], np.array([.6, .8]) * .045 * math.tanh(5))
 
 
+def test_angular_grid_samples_exact_quarter_turns_and_hides_the_origin():
+    field = P.VectorField(lambda p: (p[0], 0), x_range=(-math.pi, math.pi, math.pi/2),
+                          y_range=(0, 0), length_func=lambda n: .5)
+    assert list(field.arrows) == [(x, 0) for x in (-math.pi, -math.pi/2, 0, math.pi/2, math.pi)]
+    assert not field.arrows[0, 0].node.visible
+    assert field.arrows[math.pi/2, 0].node.visible
+
+
+def test_offset_grid_includes_the_last_quarter_turn_only_when_complete():
+    start = 3*math.pi/2
+
+    def sites(end):
+        return list(P.VectorField(lambda p: (1., 0.), x_range=(start, end, math.pi/2),
+                                  y_range=(0, 0)).arrows)
+    assert sites(math.tau) == [(start, 0), (math.tau, 0)]
+    assert sites(math.tau - 1e-10) == [(start, 0)]
+
+
+def test_inclusive_endpoint_does_not_snap_a_tiny_start_to_zero():
+    field = P.VectorField(lambda p: (p[0], 0), x_range=(1e-20, 1., 1/3), y_range=(0, 0))
+    assert list(field.arrows) == [(x, 0) for x in (1e-20, 1/3, 2/3, 1.)]
+    assert field.arrows[1e-20, 0].node.visible
+
+
 @pytest.mark.parametrize("bad", [(0, 1, 0), (0, 1, -1), (1, 0), (0, math.inf)])
 def test_reject_invalid_grid_before_sampling(bad):
     with pytest.raises(ValueError, match="x_range"):
         P.VectorField(lambda p: pytest.fail("sampled"), x_range=bad)
+
+
+def test_grid_refuses_to_orphan_a_sample_through_either_interface():
+    field = P.VectorField(lambda p: (1., 0.), x_range=(0, 1), y_range=(0, 0))
+    arrows = field.arrows
+    first, second = field
+    with pytest.raises(ValueError, match="fixed grid"):
+        field[0] = field.get_vector((2, 0))
+    with pytest.raises(ValueError, match="fixed grid"):
+        field.remove(first)
+    with pytest.raises(TypeError):
+        arrows[0, 0] = second
+    assert list(field) == [first, second]
+    assert arrows == {(0, 0): first, (1, 0): second}
+
+
+def test_saved_lookup_follows_marks_not_order_and_copies_have_their_own_marks():
+    field = P.VectorField(lambda p: (1., 0.), x_range=(0, 1), y_range=(0, 0), color=P.BLUE)
+    arrows = field.arrows
+    field.submobjects.reverse()
+    assert arrows[0, 0] is field[1]
+    other = field.copy()
+    other.arrows[0, 0].set_color(P.RED)
+    assert other.arrows[0, 0] is other[1] and other[1].get_fill_color() == P.RED
+    assert arrows[0, 0].get_fill_color() == P.BLUE
+    assert other.get_vector((0, 0)) is not other[1]
 
 
 def test_scaling_the_field_by_a_slider_keeps_the_plane_and_follows_it(executable, tmp_path):
