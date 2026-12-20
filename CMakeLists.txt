@@ -46,3 +46,6 @@ set(PALLADION_DIRECTORIES
 foreach(dir IN LISTS PALLADION_DIRECTORIES)
   add_subdirectory(${dir})
 endforeach()
+
+# Private CPU trial only; no cache setting survives a change of pin.
+include(perf/c11/pq_incremental/n1/target.cmake)
