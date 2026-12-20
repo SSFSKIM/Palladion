@@ -547,11 +547,10 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   const double det = a * d - b * c;
   // σ1 ≥ σ2, the singular values of the linear part [[a, c], [b, d]], in closed form: σ1 = Q + R,
   // and σ2 = |det| / σ1 (as accurate as det, where Q − R would cancel). The rule compares them as
-  // rounded here, so a frame within a rounding of σ2 = τ σ1 falls on either side, as at any hard
-  // threshold. Nothing here overflows for what can be drawn, frame entries and coordinates within
-  // float's range (the draw narrows both to float). Past entries of about 2^511 a square here
-  // overflows and a finite frame takes the raised start path (before the rule, a frame whose
-  // determinant overflowed gave no geometry).
+  // computed here, so a frame near σ2 = τ σ1, within their rounding, may fall on either side, as at
+  // any hard threshold. For frame entries within float's range (the draw narrows the frame to float)
+  // det and σ1 are finite; a frame for which either overflows takes the raised start path (before
+  // the rule, a frame whose determinant overflowed gave no geometry).
   const double he = (a + d) / 2, hf = (a - d) / 2, hg = (b + c) / 2, hh = (b - c) / 2;
   const double s1 = std::sqrt(he * he + hh * hh) + std::sqrt(hf * hf + hg * hg);
   const bool finite = std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && std::isfinite(d) &&
