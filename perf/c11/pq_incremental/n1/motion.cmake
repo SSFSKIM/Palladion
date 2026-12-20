@@ -50,7 +50,19 @@ function(pq_motion_target)
   set_target_properties(pq-motion-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include("${CMAKE_SOURCE_DIR}/perf/pq_shot/motion_fold.cmake")
   if(TARGET pq-illustration-test)
-    target_sources(pq-illustration-test PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_project_test.cpp")
+    # Rolling band: bucket just-entered items with exactly stock's
+    # segment -> row membership, including horizontal boundary pieces.
+    string(FIND "${source}" "      it.bucket_off.clear();" start)
+    string(FIND "${source}" "    });\n    row_items.resize" finish)
+    if(start LESS 0 OR finish LESS_EQUAL start)
+      message(FATAL_ERROR "Missing single-item bucket seam")
+    endif()
+    math(EXPR length "${finish}-${start}")
+    string(SUBSTRING "${source}" ${start} ${length} bucket)
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/motion-bucket.inc" CONTENT "@bucket@" @ONLY)
+    target_sources(pq-illustration-test PRIVATE
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_project_test.cpp"
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/motion_band.cpp")
   endif()
 endfunction()
 pq_motion_target()
