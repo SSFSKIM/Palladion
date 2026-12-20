@@ -313,8 +313,11 @@ before comparing rates, rather than accepting unequal images on trust.
 
 ### Archiving a measured revision
 
-For a current two-policy pilot with `--decode-quality` in validation,
-use the accepted collection and its corresponding validation directory:
+For a pilot with `--decode-quality` in validation and a verified original,
+use the accepted collection and its corresponding validation directory.
+This supports redraw vs write-cache, or redraw alongside both seeded
+controls (populate then ignore, populate then read). A seeded-only
+comparison has no direct original and cannot use this join.
 
 ```sh
 tools/env python3 -B -m perf.c11.revision_archive "$RESULT" \

@@ -41,7 +41,7 @@ def frames(folder, record):
 def match(plan, rows, pair):
     """Bind both validation decodes to every measured version, not just the original."""
     case, = plan["spec"]["cases"]
-    point = screen._size_point((plan, rows), case["extent"][1])
+    point = screen._size_point((plan, rows), case["extent"][1], seeded=len(plan["spec"]["arms"]) == 3)
     first = rows[0]
     level = "api+shader" if first["host"] == "mini" else "on"
     require(first["arm"] == "redraw" and pair["index"] == first["index"] and pair["validation_level"] == level

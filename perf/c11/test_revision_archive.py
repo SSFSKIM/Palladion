@@ -60,3 +60,35 @@ def test_do_not_attach_quality_to_a_different_edit_or_sitting():
     rows[-1]["files"][1]["keys_sha256"] = "0"*64
     with pytest.raises(ValueError):
         archive.match(plan, rows, pair)
+
+
+def test_direct_plus_seeded_controls_are_archivable_not_a_two_arm_size_screen():
+    from copy import deepcopy
+    from perf.c11 import evidence, screen
+    old, examples = sitting(1080)
+    plan = evidence.make_plan(dict(old["spec"], arms=["redraw", "seed-redraw", "seed-read"],
+                                   extra_pairs=[["seed-redraw", "seed-read"]]))
+    rows = []
+    for job in plan["jobs"]:
+        arm = job["arm"]
+        row = dict(deepcopy(examples[0]), **job, plan_sha256=evidence.digest(plan), actual_route=arm)
+        if job["index"]:
+            del row["verified_original"]
+        if arm != "redraw":
+            row["files"][0] = deepcopy(examples[1]["files"][0])
+        if arm == "seed-read":
+            row["files"][1].update(cache=True, sources={"cached": 121, "reused": 59})
+        rows.append(row)
+    first = rows[0]
+    pair = {k: first[k] for k in ("host", "device", "driver", "boot", "commit", "binary", "parity_ref",
+                                   "plan_sha256", "index")}
+    pair.update(hold=first["validated_run"], validation_level="on",
+                first=dict(clip=first["files"][0]), edit=dict(clip=first["files"][1]))
+    assert archive.match(plan, rows, pair) == evidence.digest(rows)
+    with pytest.raises(ValueError):
+        screen._size_point((plan, rows), 1080)
+    with pytest.raises(ValueError):
+        archive.match(plan, rows[:-1], pair)
+    rows[2]["files"][1] = first["files"][1]  # valid redraw, not a read
+    with pytest.raises(ValueError, match="policy"):
+        archive.match(plan, rows, pair)
