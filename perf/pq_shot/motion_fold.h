@@ -41,6 +41,7 @@ struct Work {
   size_t scratch_bytes=0, cell_reads=0, streams=0, joins=0, comparisons=0;
   size_t scans=0, hits=0, coverage=0, applications=0, overflows=0;
   size_t resets=0, skipped=0, held_reads=0;
+  size_t raw_comparisons=0, closures=0, pictures=0;
   size_t source_bytes() const {
     // Logical inputs: two contact bytes and two stream descriptors,
     // one header per unique cursor; ordinal, sample bits and Paint
@@ -57,6 +58,7 @@ struct Result : Work {
     size_t saved=0, restored=0, debt=0, active=0, map_reads=0, map_writes=0, growth=0;
     size_t wire=0, receiver=0, sender=0, source=0, sites=0, map_io=0, copies=0;
     size_t debt_queries=0, debt_updates=0, pending=0, merges=0, resets=0;
+    size_t applications=0, held_reads=0, raw_comparisons=0, closures=0, pictures=0;
   } undo;
   friend std::ostream& operator<<(std::ostream& o,const Result& c) {
     o<<"ordinary="<<c.fallback<<" fresh_segments="<<c.fresh_segments<<" fresh_words="<<c.fresh_words
@@ -278,6 +280,16 @@ class Witness {
     result.wire_bytes=(sizeof(Word)+16*sizeof(Received))*result.emitted+result.label_bytes;
     result.receiver_bytes=capacity(canvas);
     undo.visit(*e,truth,canvas,result);
+    // Local restoration replaces an all-static fold: the same packed
+    // record for eight steps, one run termination, one picture.
+    const auto& u=result.undo;
+    const size_t local=16*u.restored;
+    check(result.pictures==shared.written && result.raw_comparisons==7*shared.written &&
+          result.closures>=result.pictures && result.closures<=shared.checked,
+          "unaccounted output fold");
+    check(u.pictures+local==result.pictures && u.held_reads+7*local==result.held_reads &&
+          u.raw_comparisons+7*local==result.raw_comparisons && u.closures+local==result.closures &&
+          u.applications<=result.applications,"unaccounted local restore");
     for (Word id=0;id<cells;++id) {
       if (!e->cold) check(e->previous[id]==prior[id],"incorrect old motion support");
       const bool skip=!e->cold && !e->current[id] && !e->previous[id];
