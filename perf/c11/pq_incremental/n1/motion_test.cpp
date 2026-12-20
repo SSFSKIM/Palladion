@@ -191,5 +191,28 @@ TEST(Motion,PanAndBroadRefuseAndInvalidate) {
   base.leaf.move_to({0,0}).line_to({1,1});
   r.visit("mutation",base,Route::Mismatch);
 }
+
+TEST(Motion,NoIdleRepairDonor) {
+  MotionTrial r;
+  for (unsigned pose:{0u,1u,13u,0u,99u}) {
+    Art a;
+    a.paint(pose,pose==99);
+    const auto c=r.visit("demand",a,Route::Accepted);
+    const auto& w=r.producer.cost();
+    EXPECT_EQ(w.buckets,0u);
+    EXPECT_EQ(w.standby,0u);
+    EXPECT_LT(w.segments,c.fresh_segments);
+    if (pose==99) EXPECT_EQ(w.repairs,0u);
+    else EXPECT_GT(w.switched,0u);
+  }
+  MotionTrial hidden;
+  for (bool thin:{false,true}) {
+    Art a;
+    a.hidden(thin);
+    const auto c=hidden.visit("demand-hidden",a,Route::Accepted);
+    EXPECT_GT(c.class_delta,0u);
+    EXPECT_EQ(hidden.producer.cost().standby,0u);
+  }
+}
 } // namespace
 } // namespace palladion::pq::motion
