@@ -1199,12 +1199,12 @@ def test_a_succession_finishing_on_the_frame_of_anothers_set_up_keeps_the_solved
     assert _before(order, eg["end"], el["begin"])
 
 
-# -- a play the solve places out of its own order: presence stops by name -------------------
+# -- one replay tick, two native cuts ------------------------------------------------------
 def _off_grid():
     """At 30 fps, two Successions of .52 s and .51 s and a 2 s Wait in one AnimationGroup,
     beside a 1 s ReplacementTransform of `a` (on scene): Manim's loop finishes both
     Successions on tick 16 in member order, but `Succession.clock` rounds them to 16 and
-    15, so the solve places the play's events out of its own order."""
+    15. Only the historical replay requires them in that order."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     s = TL.Scene(fps=30)
@@ -1222,12 +1222,10 @@ def _outcome(make, arm=None):
         return (type(e).__name__, str(e))
 
 
-def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and_builds_as_bare(
+def test_off_grid_releases_follow_the_solve_even_when_replay_stops(
         monkeypatch, needs_solver) -> None:
-    """Binding (C3's ruling): presence stops by the play's name, with the solved frames as
-    the fact, the owners' table orders that Parallel by the tree's windows, and the whole
-    outcome on the solved route is the windows route's (the same bytes, or the same
-    refusal); the route still reads "solved"."""
+    """Native ownership sees the earlier release first. The explicit replay
+    still diagnoses its contradictory order, without changing the package."""
     stops = []
     real = LP.verdicts
 
@@ -1240,12 +1238,14 @@ def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and
     s, group = _off_grid()
     _, comp = _compiled(monkeypatch, s, LP.MODEL)
     assert comp.order_route == "solved"
-    [taken] = comp.owners.scene_list.contradicted
-    assert taken.play.item is group
-    assert stops and stops[0] == f"the model stops: {taken.text}"
-    assert stops[0].startswith(f"the model stops: the build's solve places the events of the play of AnimationGroup "
-                               f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on "
-                               "frames: begin 0, ")
+    owners = comp.owners.scene_list
+    assert owners.contradicted == [] and owners.applied.solved_pars
+    cuts = comp.model_frames()
+    releases = [ev.data[2].animations[ev.data[3] - 1].item for ev in owners.applied.events if ev.kind == "release"]
+    assert [cuts[id(m)][1] for m in releases] == [15, 16]
+    assert stops and stops[0].startswith(
+        f"the model stops: the build's solve places the events of the play of AnimationGroup "
+        f"at {group.site[0]}:{group.site[1]} out of the play's own order (in that order, on frames: begin 0, ")
     solved = _outcome(lambda: _off_grid()[0])
     assert solved[0] == "built", solved
     # the stop draws the scene by the tree's presence, so the solved outcome is the tree's
