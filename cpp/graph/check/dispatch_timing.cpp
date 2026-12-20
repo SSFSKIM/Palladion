@@ -129,6 +129,14 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
   return out;
 }
 
+std::string unanswered_error(const DispatchTimes& t, std::string_view name) {
+  if (!t.unanswered) return {};
+  std::size_t bracketed = 0;
+  for (const DispatchTime& d : t.dispatches) bracketed += d.bracketed;
+  return std::string(name) + ": the device did not answer " + std::to_string(t.unanswered) + " of " +
+         std::to_string(bracketed) + " brackets; lower the dispatch count";
+}
+
 DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view name,
                                    std::span<const std::vector<DispatchTime>> executions, const DispatchIntervals& intervals) {
   DispatchJudgement out;

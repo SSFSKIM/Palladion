@@ -295,8 +295,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     }
     const ChunkKernels* k = heavy ? kernels_for(radius, heavy->chunks) : nullptr;
     if (k) {
+      // The warm-up's budget used so far: the wall time since it began, every round's waits for room and retakes
+      // included. A bound on the loop, printed as the budget used; never a timing of the work.
       const auto start = std::chrono::steady_clock::now();
-      const auto elapsed_ms = [&] {
+      const auto budget_used_ms = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
       };
       std::optional<std::uint64_t> last;
@@ -306,14 +308,14 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       // At least one round; a round that ends past the bound cannot settle.
       do {
         // No round starts past the bound (the first always runs).
-        if (rounds > 0 && elapsed_ms() > double(cfg.warmup_ms)) {
+        if (rounds > 0 && budget_used_ms() > double(cfg.warmup_ms)) {
           why = fmt_line(" (the bound of %u ms passed before round %u)", cfg.warmup_ms, rounds + 1);
           break;
         }
         const SweepPoint w = measure_point(dev, once_for(k, *heavy, name_of(shape, heavy->chunks, "warmup")),
                                            std::uint64_t(heavy->chunks) * heavy->rows, heavy->chunks, 0,
                                            PointShape{shape, false, RunGranularity::Node, select});
-        const double at = elapsed_ms();
+        const double at = budget_used_ms();
         ++rounds;
         if (!w.median_ps) {
           note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u refusal=%s", shape.c_str(), heavy->chunks, rounds,
@@ -321,10 +323,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           why = " (round " + std::to_string(rounds) + " was refused)";
           break;
         }
-        note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f elapsed_ms=%.0f", shape.c_str(),
+        note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f budget_used_ms=%.0f", shape.c_str(),
                       heavy->chunks, rounds, double(*w.median_ps) / 1000.0, at));
         if (at > double(cfg.warmup_ms)) {
-          why = fmt_line(" (the round ended at %.0f ms, past the %u ms bound)", at, cfg.warmup_ms);
+          why = fmt_line(" (the round ended with %.0f ms of the budget used, past the %u ms bound)", at, cfg.warmup_ms);
           break;
         }
         if (last) {
@@ -333,8 +335,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         }
         last = w.median_ps;
       } while (!settled);
-      note(fmt_line("calibrate-filter warmup %s%s after %u rounds, %.0f ms (two successive medians within %.0f%%, bounded at %u ms)",
-                    settled ? "settled" : "not settled", why.c_str(), rounds, elapsed_ms(), kWarmupAgreement * 100,
+      note(fmt_line("calibrate-filter warmup %s%s after %u rounds, budget used %.0f ms including waits and retakes (not a "
+                    "timing; two successive medians within %.0f%%, bounded at %u ms)",
+                    settled ? "settled" : "not settled", why.c_str(), rounds, budget_used_ms(), kWarmupAgreement * 100,
                     cfg.warmup_ms));
     }
   }

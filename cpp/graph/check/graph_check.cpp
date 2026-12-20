@@ -370,13 +370,13 @@ TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
       std::printf("graph-check salted class on a pool of %u threads under validation, salt 0x%08x: %zu of %zu "
                   "pipelines made, %zu refused, %zu distinct; module compiles: unknown%s; the same snapshot warmed "
                   "again in process and dispatched, digest %016llx, the shipped class's %016llx (a correctness "
-                  "meeting: its time, %.1f ms, means nothing)\n",
+                  "meeting: its time is not reported, since validation instruments every pipeline)\n",
                   threads, salt, decls.size() - pool.refused, decls.size(), pool.refused, pool.distinct,
                   testkit::executor() == "metal"
                       ? (", between " + std::to_string(modules) + " and " + std::to_string(decls.size()) +
                          ": the layer's memo checks under its lock and compiles outside it").c_str()
                       : "",
-                  (unsigned long long)v.digest, (unsigned long long)shipped.digest, pool.ms);
+                  (unsigned long long)v.digest, (unsigned long long)shipped.digest);
     }
   }
   EXPECT_TRUE(testkit::noErrors(*d));

@@ -692,6 +692,46 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
+/// A wall time of work that admits no frame (pipeline or library creation), as one take (take.h), so that every printed
+/// figure is a take's: it asks for no room, so its waits are 0 and nothing voids it, and it is never re-taken (bound 0:
+/// a second creation would be warm). `fn` does the work and answers its wall time, or its failure by name, every check
+/// made inside it.
+template <class M>
+Taken<M> take_creation(const std::string& what, const std::function<Measured<M>()>& fn) {
+  return take<M>(what, [&](std::uint64_t& waits) {
+    waits = 0;  // no frame is admitted or recorded: there is no room to wait for
+    return fn();
+  }, 0);
+}
+
+/// Pipelines::warm of `w`'s registry on `d`, timed as a creation take.
+struct Warmed {
+  std::shared_ptr<const Pipelines> set;
+  double ms = 0;
+};
+Taken<Warmed> warm_taken(const std::string& what, const ArmWorld& w, gpu::Device& d) {
+  return take_creation<Warmed>(what, [&]() -> Measured<Warmed> {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string e;
+    std::shared_ptr<const Pipelines> set = Pipelines::warm(*w.registry, d, nullptr, &e);
+    const double ms = ms_since(t0);
+    if (!set) return Measured<Warmed>::failed(what + ": " + e);
+    if (!(ms > 0)) return Measured<Warmed>::failed(what + ": no positive wall time");
+    return Measured<Warmed>::ok(Warmed{std::move(set), ms});
+  });
+}
+
+/// A library step's result judged inside its creation take: its error, every module's library made, a positive wall time.
+template <class L>
+Measured<L> judged_libraries(L r, std::size_t modules, const std::string& what) {
+  if (!r.error.empty()) return Measured<L>::failed(what + ": " + r.error);
+  if (r.libraries != modules)
+    return Measured<L>::failed(what + ": " + std::to_string(r.libraries) + " libraries for " + std::to_string(modules) +
+                               " modules");
+  if (!(r.ms > 0)) return Measured<L>::failed(what + ": no positive wall time");
+  return Measured<L>::ok(std::move(r));
+}
+
 // Every pipeline of the class made once by Pipelines::warm, the layer's cache off, salted or not as the script says.
 TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
@@ -701,11 +741,10 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double ms = ms_since(t0);
-    ASSERT_TRUE(all) << e;
+    const Taken<Warmed> warmed = warm_taken("Pipelines::warm of the class", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& all = warmed.value->set;
+    const double ms = warmed.value->ms;
 #ifdef PLD_GRAPH_COST_COLD
     if (testkit::executor() == "metal") {
       // The eviction probe's processes: no file of Apple's cache open outside the probe's folder is required (the
@@ -741,11 +780,10 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double ms = ms_since(t0);
-    ASSERT_TRUE(all) << e;
+    const Taken<Warmed> warmed = warm_taken("Pipelines::warm, layer cache on", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& all = warmed.value->set;
+    const double ms = warmed.value->ms;
     // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
     // The label is the counts': an empty directory finds nothing, and every later process finds every pipeline. On
@@ -803,11 +841,10 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double ms = ms_since(t0);
-    ASSERT_TRUE(all) << e;
+    const Taken<Warmed> warmed = warm_taken("Pipelines::warm, layer cache on", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& all = warmed.value->set;
+    const double ms = warmed.value->ms;
     // Apple's cache must be this binary's alone before anything else counts: the eviction probe's small cap is applied
     // only behind this (a cap honoured on the shared folder would trim every unbundled program's cache).
     std::string isolated;
@@ -860,7 +897,11 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
   // open under the arm's com.apple.metal is what shows the step used the arm's folder, and without it the line says
   // the folder's use is unproven rather than claiming it.
   Isolation iso;
-  const TextToLibrary r = text_to_library(mods, [&] { iso = apple_isolation(); });
+  const Taken<TextToLibrary> lib = take_creation<TextToLibrary>("text to library", [&]() -> Measured<TextToLibrary> {
+    return judged_libraries(text_to_library(mods, [&] { iso = apple_isolation(); }), mods.size(), "text to library");
+  });
+  ASSERT_TRUE(lib.value) << lib.error;
+  const TextToLibrary& r = *lib.value;
   EXPECT_TRUE(iso.alone) << "Apple's cache is not the arm's alone: " << iso.what;
   const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
   const std::string where = "in the archive arm's folder, every entry of it (" + std::string(parts ? parts : "") +
@@ -868,12 +909,14 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
                             (iso.shown || !iso.alone ? "" : "; that this step used the arm's folder is UNPROVEN (no file open under its "
                                           "com.apple.metal)");
 #else
-  const TextToLibrary r = text_to_library(mods);
+  const Taken<TextToLibrary> lib = take_creation<TextToLibrary>("text to library", [&]() -> Measured<TextToLibrary> {
+    return judged_libraries(text_to_library(mods), mods.size(), "text to library");
+  });
+  ASSERT_TRUE(lib.value) << lib.error;
+  const TextToLibrary& r = *lib.value;
   const std::string where = "in Apple's shared cache folder, where earlier processes on this machine left the front "
                             "end's precompiled module";
 #endif
-  EXPECT_EQ(r.error, "");
-  EXPECT_EQ(r.libraries, mods.size());
   std::printf("graph-cost metal text to library alone: %zu modules' Metal text compiled to %zu libraries in %.1f ms "
               "(%.2f ms each); %s; through an MTL4Compiler and a device of its own, the layer's options mirrored "
               "(MTLCompileOptions mathMode MTLMathModeSafe, preserveInvariance YES; each library named by its module "
@@ -923,9 +966,11 @@ TEST(GraphCostOffline, MetalLibraryFromData) {
   ASSERT_EQ(bytes.size(), mods.size()) << e;
   std::size_t total = 0;
   for (const auto& b : bytes) total += b.size();
-  const DataToLibrary r = data_to_library(mods, bytes);
-  EXPECT_EQ(r.error, "");
-  EXPECT_EQ(r.libraries, mods.size());
+  const Taken<DataToLibrary> lib = take_creation<DataToLibrary>("library from data", [&]() -> Measured<DataToLibrary> {
+    return judged_libraries(data_to_library(mods, bytes), mods.size(), "library from data");
+  });
+  ASSERT_TRUE(lib.value) << lib.error;
+  const DataToLibrary& r = *lib.value;
   std::printf("graph-cost metal library from data: %zu modules' metallibs (%zu KB, compiled by the job before this "
               "process) loaded into %zu libraries in %.1f ms (%.2f ms each), every entry present; newLibraryWithData: "
               "on a device of its own, sharing nothing with the layer's memo, no pipeline made; %s\n",
@@ -951,15 +996,24 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
   {
     const std::uint32_t threads = GetParam();
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    const Pool pool = create_on_pool(*d, decls, threads);  // salt.h: the pool graph-check meets under validation
+    // salt.h: the pool graph-check meets under validation; its wall time a creation take, its checks inside it.
+    const Taken<Pool> pooled = take_creation<Pool>("the pool of threads", [&]() -> Measured<Pool> {
+      Pool p = create_on_pool(*d, decls, threads);
+      if (p.refused)
+        return Measured<Pool>::failed("the pool: " + std::to_string(p.refused) + " pipelines the device refused");
+      if (p.distinct != decls.size())
+        return Measured<Pool>::failed("the pool: " + std::to_string(p.distinct) + " distinct pipelines for " +
+                                      std::to_string(decls.size()) + " declarations (one handed out twice)");
+      if (!(p.ms > 0)) return Measured<Pool>::failed("the pool: no positive wall time");
+      return Measured<Pool>::ok(std::move(p));
+    });
+    ASSERT_TRUE(pooled.value) << pooled.error;
+    const Pool& pool = *pooled.value;
     const double ms = pool.ms;
-    EXPECT_EQ(pool.refused, 0u) << "pipelines the device refused";
-    EXPECT_EQ(pool.distinct, decls.size() - pool.refused) << "the pool was handed one pipeline object twice";
-    const auto t1 = std::chrono::steady_clock::now();
-    std::string e;
-    std::shared_ptr<const Pipelines> again = Pipelines::warm(*w.registry, *d, nullptr, &e);
-    const double again_ms = ms_since(t1);
-    ASSERT_TRUE(again) << e;
+    const Taken<Warmed> warmed = warm_taken("the same snapshot warmed again", w, *d);
+    ASSERT_TRUE(warmed.value) << warmed.error;
+    const std::shared_ptr<const Pipelines>& again = warmed.value->set;
+    const double again_ms = warmed.value->ms;
     const std::string arm = "on " + std::to_string(threads) + (threads == 1 ? " thread" : " threads");
     char after[160];
     std::snprintf(after, sizeof after, "the same snapshot warmed again in this process took %.1f ms, and of that set ",
