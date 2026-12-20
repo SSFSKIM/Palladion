@@ -530,6 +530,49 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
 
 using pq::MathPackage;
 
+#ifdef PLD_LINKED_TRIAL
+// Isolate the candidate process from the verifier. The verifier runs
+// afterwards, consuming only the closed file and a separately pinned
+// fresh decode commitment, never a producer-controlled expected value.
+TEST_F(MathPackage, StreamOnly) {
+  if (!std::getenv("PLD_STREAM_ONLY")) GTEST_SKIP() << "requires private output directory";
+  static_assert(std::endian::native == std::endian::little);
+  const auto root = std::filesystem::temp_directory_path();
+  ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
+  ASSERT_EQ(opened->package_hash().hex(), "170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac");
+  const auto path = root / "stream.mkv";
+  std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(n1_open(path.c_str()), n1_abandon);
+  ThreadPool cpu(1);
+  pq::retained::Producer producer(cpu, paths(opened));
+  const auto s = settings(width, height);
+  Counts total;
+  for (U frame = 0; frame < 15; ++frame) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    const FrameContext plan(description, s, {}, {}, {}, true, OverlaySource::Tier0WidthNeutral, bounds.get());
+    ASSERT_TRUE(plan.local());
+    Pair image;
+    image.bg = {};
+    ASSERT_NO_FATAL_FAILURE(image.build(plan, {}, missing, nullptr, 0, &producer));
+    ASSERT_NO_FATAL_FAILURE(image.compare(plan, 0xff000000u));
+    ASSERT_TRUE(image.full_rgba.empty());
+    ASSERT_EQ(image.counts.full, 0u);
+    ASSERT_EQ(image.counts.sites, image.counts.loads);
+    ASSERT_FALSE(independent);
+    n1_push(writer.get(), frame, image.mask.data(), image.mask.size(),
+            image.pages.data(), image.pages.size() * sizeof(U));
+    total.sites += image.counts.sites;
+    total.fetches += image.counts.fetches;
+    total.prepared += image.counts.prepared;
+  }
+  n1_close(writer.release());
+  EXPECT_EQ(total.prepared, 2u);
+  EXPECT_EQ(total.fetches, 4624u);
+  std::cout << "stream sites=" << total.sites << " builds=" << total.prepared
+            << " fetches=" << total.fetches << " closed=" << std::filesystem::file_size(path) << '\n';
+}
+#endif
+
 // 15 actual frames (a subset of N1's sequential 0:600). Each is made
 // from eight authored instants; no count or colour comes from the PDL.
 TEST_F(MathPackage, FirstFifteenPages) {
