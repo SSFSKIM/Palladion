@@ -265,3 +265,27 @@ verification pictures matched in each pass. No natural copy on
 write. A further 12 submissions separately checked padded stride,
 a retained frame forcing one 8,294,400 B active copy, poisoned
 reset and exact decode. No timing claim or general cache policy.
+
+## Trade packet size for fewer codec submissions
+
+[Independent packet bank](2026-12-20-tangent-bank.counts),
+2a4b8b51d, same inputs, `--bank` instead of `--borrow`, journal
+off. The one-frame GOP had incompatible CodecPrivate. Do **not**
+edit the header. Instead start stock G12 for each new key and
+keep only its first packet. Count 25 codec opens including the
+rejected profile. The extra pass over the donor found one
+matching independent packet. With 24 new keys and 36 packet hits,
+that covered all 60 positions. Packet backing 1,739,433 B; decoded
+or uncompressed frame storage is not used for these hits.
+
+The revision submitted **24 frames**, 199,065,600 B of codec input
+instead of 497,664,000. On this arm 55 packets differ vs fresh G12
+within the repair, none outside. Joined file 15,503,033 B instead
+of 15,139,090 (+363,943 B, 2.40%). Swapping two replay packets at
+1872 and 1902 was rejected. Ordered pixels and clock still match
+fresh; verified 1,020 pictures. This is the smallest submission
+count tested here, not a timing win: repeated codec setup, extra
+donor reads and a larger result may outweigh it. Prefer the
+inverse journal when preserving the actual G12 packet sequence
+is required. Neither strategy assumes inter-coded hardware packets
+are independently reusable.

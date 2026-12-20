@@ -1,0 +1,38 @@
+PAIR_SHA256 bad9838d1fc6d434f5001e4a4d6cefa8652e60c2375b57f20b9d8de9173b47d9
+key_changes [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] new_distinct 24
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8351601 fragment_merges=0
+donor.mkv source before submitted 240 pipe_B 1990656000
+donor.mkv packets 240 payload_B 15119154 closed_B 15122394
+DONOR starts + projected edit spans [(1800, 1872, 'keep'), (1872, 1932, 'repair'), (1932, 2040, 'keep')] units 20 conditional_keep 180 conditional_repair 60 REFUSED stale unit (1872, 1884) first mismatch 1878
+G1 incompatible: testing independent stock singleton sessions
+donor_private_B=43 bank_private_B=43
+frame=1872 background_srgb=0,0,0 linear_half=0,0,0
+sparse headers=194400 spans=52204 sites=1507968 visits=6147344 paint_hits=1671168 covered=842337 overflows=0 restarts=1 clear_sites=2011232 restore_sites=0 written_B=14076800 history_B=64800 pixel_B=192
+bank entries=25 donor_keys=1 mode=singleton codec_opens=25 packet_refs_B=1739433 distinct_payload_B=1737833 packet_hits=36 positions=60
+arm=bank submitted=24 reset=1 padded_control=0 cow=0 cow_active_B=0 frame_buf_peak_B=8356352 writer_and_pin_peak_B=8356352 packet_buf_peak_B=70110 painter_object_B=352 process_peak_KiB=216296 raw_pipe_B=0 codec_in_B=199065600 payload_B=4164368 avio_B=4168071
+CPU borrowed [1872,1932) inline=48 resource=960 strokes=408
+BANK dirty 60 donor reset keys 1 actual submissions 24 saved_codec_in_B 298598400
+CLOSED before fresh 9036d8b8049c9f5089aac5e681301471762be0f9e7d0640b53e68907d413b331
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8361436 fragment_merges=0
+fresh.mkv source after submitted 240 pipe_B 1990656000
+repair.mkv packets 60 payload_B 4164368 closed_B 4167559
+part-000.mkv packets 72 payload_B 4533378 closed_B 4534769
+part-001.mkv packets 60 payload_B 3785709 closed_B 3786968
+part-002.mkv packets 108 payload_B 6800067 closed_B 6801855
+joined.mkv packets 240 payload_B 15497813 closed_B 15503033
+fresh.mkv packets 240 payload_B 15135850 closed_B 15139090
+REFUSED replay swap at 1872 1902
+BANK vs fresh G12 changed_packets 55 repair_payload_delta_B 361963 full_file_delta_B 363943
+donor.mkv decoded 240 rgba_sha256 1035aa4482850cba4c93dc7242536c296727f6615cf6c16922fb3bfb2af00c34
+repair.mkv decoded 60 rgba_sha256 551bd254ab6cbe461aed91e88c1c048cb5f5c3e03b2e91e0f2b2ce6c2f954f96
+part-000.mkv decoded 72 rgba_sha256 c34069f6fa6ed500ced05a7c256fa1d8a22b01f12328e20cc971ceedcf8d8c88
+part-001.mkv decoded 60 rgba_sha256 7ea47f397d5dbf8b2f169564dcd1c1672c18ae596b440f2439df13dbbafd358d
+part-002.mkv decoded 108 rgba_sha256 95c26e3e2e9621504411be8eb76eefdef59af5c40aead9c291c25a24170ae837
+joined.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+fresh.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+REFUSED untreated pixels [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] packets [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924, 1925, 1926, 1927, 1928, 1929, 1930, 1931] and first dirty unit (1872, 1884)
+REMUX split 240 discard 60 join 240 kept 180 kept_B 11333445 repair_B 4164368
+VERIFY probed 1020 decoded 1020 RGBA_B 8460288000
+PASS two packages; CPU Hybrid64 one step; isolated stretches, clock, ordered FFV1 and pixels
