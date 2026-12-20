@@ -1,6 +1,6 @@
 // Private single-run experiment, not a sink API. Compile n1_linked.c as C
 // with -DN1_BORROW for this entry point (no main). Failures abort the job.
-// No new candidate file except the unchecked movie. With the normal build,
+// No new candidate file except the unchecked movie. For the 15-frame arm
 // run n1_linked --check unchecked.mkv fresh.rgba cli.mkv in new scratch.
 //
 // p = locked FFmpeg prefix, not its bin directory. Compile beside this header:
@@ -19,8 +19,12 @@ extern "C" {
 
 typedef struct N1Writer N1Writer;
 
-// New absolute path in private scratch. The file is NOT evidence until --check.
+// New absolute path in private scratch. Neither opener verifies the file.
 N1Writer *n1_open(const char *unchecked);
+
+// Fixed [0,600) at 60/1. Requires independent closed-file validation;
+// the CLI comparison and --check remain strictly 15 positions.
+N1Writer *n1_open_window(const char *unchecked);
 
 // Synchronous. Borrow exactly the little-endian Pair buffers until return,
 // without retaining either. No reference to the dense RGBA oracle.
@@ -35,7 +39,7 @@ void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
 void n1_patch(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
               const void *rgba, size_t bytes);
 
-// Require all 15 in order, drain, close and destroy w.
+// Require exactly the chosen 15 or 600 in order, drain, close and destroy w.
 void n1_close(N1Writer *w);
 
 // On a failed assertion, discard without completing the unchecked file.
