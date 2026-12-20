@@ -62,7 +62,7 @@ struct World {
 inline constexpr double nearZ=double(.1f),farZ=1000.;
 struct Camera {
     static constexpr int width=1920,height=1080;
-    double frame,focal;
+    double frame,focal,cx=960; // optional horizontal sensor shift, in pixels
     V eye,right,up,forward;
     explicit Camera(double time):frame(time){
         // Re-evaluate the authored smoothstep and Rz(-5°) Rx(90°-11°u)
@@ -79,7 +79,7 @@ struct Camera {
         focal=540/std::tan(.5*fov);
     }
     V ray(double x,double y)const{
-        return forward+right*((x-960)/focal)+up*((540-y)/focal);
+        return forward+right*((x-cx)/focal)+up*((540-y)/focal);
     }
 };
 struct Hit {int face=-1;double depth=0;};
