@@ -196,6 +196,21 @@ struct Pair {
   std::vector<U> pages;
   RGB bg{0x1p-10f, .125f, .25f};
 
+  // One demanded compact production, with no full-list or oracle input.
+  void compact(const FrameContext& plan, pq::retained::Producer& producer, ThreadPool& pool, U k) {
+    const auto view = producer.build(*plan.description, k);
+    const auto& cost = producer.last();
+    if (cost.result == pq::retained::Result::Hit) {
+      ASSERT_EQ(cost.fetches, 0u);
+    } else ++counts.prepared;
+    counts.fetches += cost.fetches;
+    counts.retained = std::max(counts.retained, cost.retained_bytes);
+    counts.materialized += cost.output_bytes;
+    grid[k] = produce(view, pool, plan, k);
+    counts.sites += grid[k].image.raw.size();
+    counts.directory += grid[k].address.size()*sizeof(U);
+  }
+
   void build(const FrameContext& plan, const OverlayLists& lists, U unprepared = missing,
              const perf::pdl::File* file = nullptr, U first = 0, pq::retained::Producer* producer = nullptr) {
     ThreadPool pool(1);
@@ -209,23 +224,14 @@ struct Pair {
       // section. Don't call the strip builder on that side in this case.
       if (k == unprepared) grid[k] = {plan.width(), (plan.width()+63)/64, {}, oracle[k]};
       else if (producer) {
-        const auto view = producer->build(*plan.description, k);
-        const auto& cost = producer->last();
-        if (cost.result == pq::retained::Result::Hit) {
-          ASSERT_EQ(cost.fetches, 0u);
-        } else ++counts.prepared;
-        counts.fetches += cost.fetches;
-        counts.retained = std::max(counts.retained, cost.retained_bytes);
-        counts.materialized += cost.output_bytes;
-        grid[k] = produce(view, pool, plan, k);
-        counts.sites += grid[k].image.raw.size();
+        ASSERT_NO_FATAL_FAILURE(compact(plan, *producer, pool, k));
       } else {
         builder.build(lists.steps.at(k), {}, candidate);
         ++counts.prepared;
         grid[k] = produce(std::move(candidate), pool, plan, k);
         counts.sites += grid[k].image.raw.size();
       }
-      counts.directory += grid[k].address.size()*sizeof(U);
+      if (!producer) counts.directory += grid[k].address.size()*sizeof(U);
       counts.full += oracle[k].raw.size();
     }
   }
@@ -253,11 +259,16 @@ struct Pair {
   }
 
   void compare(const FrameContext& plan, U blank = 0xff896303u) {
+    emit<true>(plan, blank);
+  }
+
+  template<bool Check>
+  void emit(const FrameContext& plan, U blank) {
     const U width = plan.width(), height = plan.height();
     const U cols = (width+63)/64, rows = (height+3)/4;
     const Output empty = finish({}, 0, bg);
     ASSERT_EQ(empty.rgba, blank);
-    full_rgba.resize(width*height);
+    if constexpr (Check) full_rgba.resize(width*height);
     mask.resize(rows*cols);
     // No classification from the reference, no "unchanged means blank".
     // A dense-only hit has no support information. Demand it everywhere
@@ -281,6 +292,9 @@ struct Pair {
     for (U t = 0; t < mask.size(); ++t) {
       for (U bit = 0; bit < 8; ++bit) {
         const bool present = (mask[t] & (1u << bit)) != 0;
+        if constexpr (!Check) {
+          if (!present) continue;
+        }
         const U x0 = t%cols*64 + bit*8, y0 = t/cols*4;
         if (x0 >= width) {
           ASSERT_FALSE(present);
@@ -303,7 +317,7 @@ struct Pair {
             pages.push_back(out[i].rgba);
           }
         }
-        for (U i = 0; i < 32; ++i) {
+        if constexpr (Check) for (U i = 0; i < 32; ++i) {
           const U x = x0 + i%8, y = y0 + i/8;
           if (x >= width || y >= height) continue;
           const U p = y*width+x;
@@ -553,8 +567,10 @@ TEST_F(MathPackage, StreamOnly) {
     ASSERT_TRUE(plan.local());
     Pair image;
     image.bg = {};
-    ASSERT_NO_FATAL_FAILURE(image.build(plan, {}, missing, nullptr, 0, &producer));
-    ASSERT_NO_FATAL_FAILURE(image.compare(plan, 0xff000000u));
+    for (U k = 0; k < steps; ++k) {
+      ASSERT_NO_FATAL_FAILURE(image.compact(plan, producer, cpu, k));
+    }
+    ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u));
     ASSERT_TRUE(image.full_rgba.empty());
     ASSERT_EQ(image.counts.full, 0u);
     ASSERT_EQ(image.counts.sites, image.counts.loads);
