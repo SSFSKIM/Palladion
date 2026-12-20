@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -7496,6 +7496,35 @@ TEST(Room, AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole) {
     EXPECT_EQ(calls->load(), 1) << "the served growth's callback was not called once";
     EXPECT_EQ(detail::waitingFrames(f.d()), 0u);
     A.frame->release();
+}
+
+// A frame whose last handle goes without a release ends its waiting (the medium read of 366932730, finding 3): A and B
+// each hold 512 KiB of a full 1 MiB child, and each one's 256 KiB stream region, past its reservation, waits for
+// credit (no growth, no callback). Both handles are dropped: neither frame waits any more, and the count the stall's
+// fast path reads is back to none; a frame that then waits alone is the one waiter. Left counted, two such drops would
+// defeat the fast path for good.
+TEST(Room, AFrameDroppedWithoutAReleaseEndsItsWaiting) {
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* c = f.d().frameBudget().child("c", 1 * MiB);
+    ASSERT_TRUE(c);
+    Reservation half;
+    half.scratch = 512 * KiB;
+    Admission A = f.d().admit(*c, half), B = f.d().admit(*c, half);
+    ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+    const Frame::StreamAnswer a = A.frame->stream(1, 256 * KiB), b = B.frame->stream(1, 256 * KiB);
+    ASSERT_TRUE(a.bytes.empty() && b.bytes.empty());
+    ASSERT_TRUE(a.refused.waits() && b.refused.state() != Refusal::State::None);
+    ASSERT_EQ(detail::waitingFrames(f.d()), 2u);
+    A.frame.reset(), B.frame.reset();  // their last handles: no release() call
+    EXPECT_EQ(detail::waitingFrames(f.d()), 0u) << "a frame dropped without a release is still counted as waiting";
+    // The fast path survives: a frame that then waits alone is the one waiter (fewer than two: no stall judged).
+    Admission C = f.d().admit(*c, half);
+    ASSERT_TRUE(C.frame) << C.what;
+    ASSERT_TRUE(C.frame->stream(1, 1 * MiB).refused.waits());  // past its reservation: a frame-local deficit
+    EXPECT_EQ(detail::waitingFrames(f.d()), 1u) << "the dropped frames still count beside the one waiting";
+    C.frame->release();
 }
 
 // An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the

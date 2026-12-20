@@ -3031,6 +3031,8 @@ FrameImpl::~FrameImpl() {
     Deferred d;
     {
         DeviceLock l(dev_->m_);
+        // Released with its last handle (no release() call): its waiting ends with it, as release()'s does.
+        if (!released_) dev_->ended(*this);
         released_ = true;
         maybeFinish(d);
         assert(finished_ && !wait().growthRegistered && "a frame destroyed unfinished, or on the device's waiting list");
