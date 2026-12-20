@@ -128,7 +128,9 @@ struct Codec {
 
 struct Cost {
   uint64_t snapshots=0, normals=0, draws=0, resource=0, expanded=0, strip=0;
-  uint64_t discovery=0, marked=0, sites=0, selected_headers=0, packed=0, rejoined=0;
+  uint64_t discovery=0, marked=0, sites=0, packed=0, rejoined=0;
+  uint64_t extract=0, compact=0, cells=0, patched=0, program_hash=0, scatter=0;
+  size_t peak_wire=0;
   size_t peak_strips=0, peak_resolve=0, peak_picture=0;
 };
 
@@ -155,15 +157,21 @@ float upload(double v) {
   return float(_Float16(float(std::copysign(std::min(d,65504.0),v))));
 }
 
-// At cold, mark actual command support before discarding each pose.
+// Union across the entire shutter, not just poses where this cell is inked.
+constexpr U C=8, area=C*4, lanes=64/C, wide=W/64*H/4;
+using Union = std::array<uint8_t,wide>;
+using Shutter = std::array<t::StripBuffer,S>;
+bool orange(const float* c) {
+  return c[0]==1.f && c[1]==105.f/255 && c[2]==45.f/255 && c[3]==1.f;
+}
+
 // Geometry, opacity, z-order and all other paints MUST survive the
 // normalized snapshot test. Nothing depends on observed final pixels.
-void discover(const t::StripBuffer& s, Frame& frame, Cost& cost) {
+void discover(const t::StripBuffer& s, Frame& frame, Union& active, Cost& cost) {
   std::vector<uint8_t> ink(s.paints.size());
   U hits=0;
   for (size_t i=0; i<s.paints.size(); ++i) {
-    const auto* c=s.paints[i].color;
-    ink[i]=c[0]==1.f && c[1]==105.f/255 && c[2]==45.f/255 && c[3]==1.f;
+    ink[i]=orange(s.paints[i].color);
     hits+=ink[i];
   }
   need(hits==4,"not four visible orange fills");
@@ -178,6 +186,8 @@ void discover(const t::StripBuffer& s, Frame& frame, Cost& cost) {
       // Storage regions contain whole 64x4 headers. Even pixels whose
       // final colour cancels must remain in the conservative repair set.
       frame.support[(t/(W/64)/(Y/4))*NX + (t%(W/64))/(X/64)]=1;
+      for (U lane=((word>>4)&63)/C;lane<=((word>>10)&63)/C;++lane)
+        active[t]|=uint8_t(1u<<lane);
       ++cost.marked;
     }
   }
@@ -185,8 +195,187 @@ void discover(const t::StripBuffer& s, Frame& frame, Cost& cost) {
 
 template<class V> size_t capacity(const V& v) { return v.capacity()*sizeof(v.front()); }
 
+size_t strip_capacity(const t::StripBuffer& s) {
+  return capacity(s.tiles)+capacity(s.commands)+capacity(s.data)+capacity(s.simple)+
+         capacity(s.complex)+capacity(s.paints)+capacity(s.positions);
+}
+
+// Private, same-executable stream. Only offsets, never host pointers.
+// One checksummed Zstd frame per exposure, one shared cell list then S poses.
+// No dependency on paint numbers, commands or data *outside* this file.
+struct Record { Block block; U words; ir::Hash hash; };
+using Table = std::array<Record,N>;
+static_assert(sizeof(Table)==N*44 && std::is_trivially_copyable_v<Table>);
+static_assert(sizeof(t::Paint)==48 && std::is_trivially_copyable_v<t::Paint>);
+constexpr U paintWords=sizeof(t::Paint)/4;
+struct Bank {
+  Codec codec;
+  Table table{};
+  std::ofstream out;
+  Reader source, old;
+  explicit Bank(bool repair) : source(repair ? "ink.programs" : nullptr),
+                                old(repair ? "old.tiles" : nullptr) {
+    need(codec.enc && codec.dec,"bank codec");
+    if (!repair) out.open("ink.programs",std::ios::binary);
+    else {
+      std::ifstream in("ink.idx",std::ios::binary);
+      in.read(reinterpret_cast<char*>(&table),sizeof(table));
+      need(in && in.peek()==EOF,"program directory");
+    }
+  }
+};
+
+U stride(U op) {
+  need(op==t::kOpMask || op==t::kOpAlpha || op==t::kOpFill,"bad op");
+  return op==t::kOpMask ? 8 : op==t::kOpAlpha ? 2 : 0;
+}
+ir::Hash program_hash(const Pixels& buf, Cost& bill) {
+  bill.program_hash+=4*buf.size();
+  return ir::blake3({reinterpret_cast<const uint8_t*>(buf.data()),4*buf.size()});
+}
+
+// The cell is aligned to two complete 4x4 complexity domains. Retain paint
+// order and clip column-local data, *not* the underlying geometry. A last
+// opaque fill spanning the entire cell resets all fragments and point taps.
+void pack_pose(const t::StripBuffer& s, const Pixels& cells, Pixels& wire, Cost& bill) {
+  Pixels local(s.paints.size(),~0u);
+  std::vector<t::Paint> paints;
+  wire.push_back(s.sample_bits);
+  const size_t count=wire.size();
+  wire.push_back(0);
+  for (U cell:cells) {
+    const U left=cell%lanes*C, right=left+C-1;
+    const auto* h=s.tiles.data()+4*(cell/lanes);
+    bill.extract+=16;
+    U first=h[0], end=first+h[1];
+    for (U i=end;i>first;--i) {
+      const U w=s.commands.at(2*(i-1));
+      bill.extract+=4;
+      if ((w&15)!=t::kOpFill || ((w>>4)&63)>left || ((w>>10)&63)<right) continue;
+      bill.extract+=4;
+      if (s.paints.at(w>>16).flags&t::kPaintOpaque) { first=i-1; break; }
+    }
+    const size_t header=wire.size();
+    wire.push_back((h[3]>>(left/4))&3);
+    for (U i=first;i<end;++i) {
+      const U w=s.commands.at(2*i), a=(w>>4)&63, b=(w>>10)&63;
+      bill.extract+=4;
+      if (a>right || b<left) continue;
+      const U x=std::max(a,left), y=std::min(b,right), p=w>>16;
+      auto& id=local.at(p);
+      if (id==~0u) {
+        id=U(paints.size());
+        paints.push_back(s.paints.at(p));
+        bill.extract+=sizeof(t::Paint);
+      }
+      wire[header]+=4;
+      wire.push_back(t::command_word(w&15,x-left,y-left,id));
+      if (const U words=stride(w&15)) {
+        const size_t base=size_t(h[2])+s.commands.at(2*i+1)+(x-a)*words;
+        const size_t n=(y-x+1)*words;
+        need(base+n<=s.data.size(),"short coverage source");
+        wire.insert(wire.end(),s.data.begin()+base,s.data.begin()+base+n);
+        bill.extract+=4+4*n;
+      }
+    }
+  }
+  wire[count]=U(paints.size());
+  const size_t start=wire.size();
+  wire.resize(start+paints.size()*paintWords);
+  if (!paints.empty()) std::memcpy(wire.data()+start,paints.data(),paints.size()*sizeof(t::Paint));
+}
+
+void archive(Bank& bank, const Frame& frame, const Shutter& poses, const Union& active, Cost& bill) {
+  Pixels cells;
+  for (U h=0;h<wide;++h)
+    for (U lane=0;lane<lanes;++lane) if ((active[h]>>lane)&1) cells.push_back(h*lanes+lane);
+  bill.extract+=active.size();
+  bill.cells+=cells.size();
+  Pixels wire{frame.position,U(cells.size())};
+  wire.resize(10);
+  std::memcpy(wire.data()+2,frame.snapshot.bytes.data(),32);
+  wire.insert(wire.end(),cells.begin(),cells.end());
+  for (const auto& s:poses) pack_pose(s,cells,wire,bill);
+  bill.peak_wire=std::max(bill.peak_wire,capacity(wire));
+  bank.table.at(frame.position-A)={bank.codec.put(bank.out,wire),U(wire.size()),program_hash(wire,bill)};
+}
+
+struct Cursor {
+  std::span<const U> rest;
+  std::span<const U> take(size_t n) {
+    need(n<=rest.size(),"short program");
+    auto part=rest.first(n);
+    rest=rest.subspan(n);
+    return part;
+  }
+  U word() { return take(1)[0]; }
+};
+
+void unpack_pose(Cursor& src, U cells, t::StripBuffer& s, Cost& bill) {
+  s.width=s.wide_w=C; s.tiles_x=1; s.tiles_y=int(cells); s.height=4*s.tiles_y;
+  s.sample_bits=src.word();
+  for (U i=0;i<4;++i) need(((s.sample_bits>>(8*i))&255)<64,"sample bit");
+  const U np=src.word();
+  need(np<=t::kMaxPaints,"palette");
+  s.tiles.clear(); s.commands.clear(); s.data.clear();
+  for (U i=0;i<cells;++i) {
+    const U h=src.word();
+    s.tiles.insert(s.tiles.end(),{U(s.commands.size()/2),h>>2,0,h&3});
+    for (U j=0;j<(h>>2);++j) {
+      const U w=src.word(), x=(w>>4)&63, y=(w>>10)&63;
+      need(x<=y && y<C && (w>>16)<np,"cell command");
+      auto data=src.take(stride(w&15)*(y-x+1));
+      s.commands.insert(s.commands.end(),{w,U(s.data.size())});
+      s.data.insert(s.data.end(),data.begin(),data.end());
+    }
+  }
+  auto palette=src.take(np*paintWords);
+  s.paints.resize(np);
+  if (np) std::memcpy(static_cast<void*>(s.paints.data()),palette.data(),palette.size_bytes());
+  bill.discovery+=np*16;
+  for (auto& p:s.paints) if (orange(p.color)) {
+    need(p.flags==t::kPaintOpaque,"unsupported pigment");
+    p.color[0]=0; p.color[1]=206.f/255; p.color[2]=209.f/255;
+    for (U i=0;i<3;++i) p.fixed[i]=t::to_fixed(p.color[i]);
+    ++bill.patched;
+  }
+  bill.compact+=4*(s.tiles.size()+s.commands.size()+s.data.size())+palette.size_bytes();
+  bill.peak_strips=std::max(bill.peak_strips,strip_capacity(s));
+}
+
+bool bound(const Pixels& wire, const Frame& frame) {
+  return wire.size()>=10 && wire[0]==frame.position &&
+         !std::memcmp(wire.data()+2,frame.snapshot.bytes.data(),32);
+}
+
+
+// Produce offsets into the same ascending region order as the repair encoder.
+// Open exactly the old records intersected by the command-support union.
+Pixels donor(Bank& bank, const Frame& entry, Codec& reads, std::span<const U> cells, Pixels& offsets) {
+  std::array<U,T> base{};
+  U n=0;
+  for (U id=0;id<T;++id) if (entry.support[id]) { base[id]=n; n+=tile; }
+  need(n && n<full && !cells.empty() && cells.size()*area<n,"no spatial reduction");
+  std::array<bool,T> covered{};
+  for (size_t i=0;i<cells.size();++i) {
+    const U cell=cells[i];
+    need(cell<wide*lanes && (!i || cells[i-1]<cell),"bad cell order");
+    const U x=cell%(W/C)*C, y=cell/(W/C)*4, id=y/Y*NX+x/X;
+    need(entry.support[id],"missing region");
+    covered[id]=true;
+    offsets.push_back(base[id]+y%Y*X+x%X);
+  }
+  Pixels out(n);
+  for (U id=0;id<T;++id) if (entry.support[id]) {
+    need(covered[id] && !(entry.blocks[id].offset&patchBit),"wrong donor");
+    reads.get(bank.old,entry.blocks[id],std::span<U>(out).subspan(base[id],tile));
+  }
+  return out;
+}
+
 Pixels render(eval::SceneEvaluator& evaluator, U pos, Frame& entry, bool repair, bool cold,
-              const std::string& expected, Cost& bill) {
+              const std::string& expected, Cost& bill, Bank* bank=nullptr, Codec* reads=nullptr,
+              const Frame* other=nullptr) {
   ir::Diagnostics diag;
   auto bytes=evaluator.snapshot(pos,S,diag);
   need(bytes && !diag.has_errors() && !ir::validate_snapshot(*bytes,S).has_errors(),"bad snapshot");
@@ -199,19 +388,21 @@ Pixels render(eval::SceneEvaluator& evaluator, U pos, Frame& entry, bool repair,
   const auto& b=*snap.view()->background();
   const f::RGB bg{upload(b.x()),upload(b.y()),upload(b.z())};
   t::OverlayLists lists;
-  t::overlay_lists(snap,W,H,[&](const schema::Hash256& h) {
-    ir::Hash hash;
-    std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
-    auto data=evaluator.resource(hash).value();
-    bill.resource+=data.size();
-    return data;
-  },t::kFlattenTolerance,lists);
-  need(lists.steps.size()==S,"expected eight moving poses");
-  for (const auto& p:lists.paths)
-    bill.expanded+=p.points().size()*sizeof(curve::Point)+p.verbs().size()*sizeof(curve::Verb);
-  for (const auto& list:lists.steps) {
-    bill.draws+=list.draws.size();
-    bill.expanded+=list.draws.size()*sizeof(t::Draw);
+  if (!repair) {
+    t::overlay_lists(snap,W,H,[&](const schema::Hash256& h) {
+      ir::Hash hash;
+      std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
+      auto data=evaluator.resource(hash).value();
+      bill.resource+=data.size();
+      return data;
+    },t::kFlattenTolerance,lists);
+    need(lists.steps.size()==S,"expected eight moving poses");
+    for (const auto& p:lists.paths)
+      bill.expanded+=p.points().size()*sizeof(curve::Point)+p.verbs().size()*sizeof(curve::Verb);
+    for (const auto& list:lists.steps) {
+      bill.draws+=list.draws.size();
+      bill.expanded+=list.draws.size()*sizeof(t::Draw);
+    }
   }
   if (cold) {
     entry.position=pos;
@@ -220,13 +411,16 @@ Pixels render(eval::SceneEvaluator& evaluator, U pos, Frame& entry, bool repair,
     bill.normals+=bytes->size();
   } else if (repair) {
     need(key!=entry.key,"whole frame still hits");
-    // The expanded, owning display lists already carry the new colour.
     // Normalize just the 32 inline RGB triples in our private evaluator
     // buffer; hash every byte, including draw order and resource hashes.
+    need(snap.overlay() && snap.overlay()->steps() && snap.overlay()->steps()->size()==S,"poses");
     for (const auto* step:*snap.overlay()->steps()) {
+      need(step && step->draws(),"draws");
       U changed=0;
       for (const auto* draw:*step->draws()) {
-        const auto* c=draw->paint_as_SolidPaint()->color();
+        const auto* paint=draw->paint_as_SolidPaint();
+        need(paint && paint->color(),"solid paint");
+        const auto* c=paint->color();
         bill.discovery+=12;
         if (c->x()!=0 || c->y()!=206.f/255 || c->z()!=209.f/255) continue;
         need(!draw->stroke() && c->w()==1 && draw->opacity()==1,"not an opaque wing fill");
@@ -243,57 +437,73 @@ Pixels render(eval::SceneEvaluator& evaluator, U pos, Frame& entry, bool repair,
     entry.key=key;
   } else need(key==entry.key,"wrong fresh frame");
 
-  std::vector<U> ids;
-  if (repair)
-    for (U id=0;id<T;++id) if (entry.support[id]) ids.push_back(id);
-  need(!repair || (!ids.empty() && ids.size()<T),"no spatial reduction");
-  const U n=repair ? U(ids.size())*tile : full;
+  Pixels wire, offsets, rgba;
+  Cursor cursor{};
+  U n=full;
+  if (repair) {
+    const Record& rec=bank->table.at(pos-A);
+    need(rec.words && rec.words<=32u*1024*1024,"bank length");
+    wire.resize(rec.words);
+    bank->codec.get(bank->source,rec.block,wire);
+    bill.peak_wire=std::max(bill.peak_wire,capacity(wire));
+    need(program_hash(wire,bill)==rec.hash && bound(wire,entry),"wrong program");
+    if (pos==A) {
+      // Valid program, retagged with the next position: reject on snapshot alone.
+      wire[0]=other->position;
+      need(!bound(wire,*other),"accepted stale program");
+      wire[0]=pos;
+      std::cout<<"REFUSED stale program at position="<<other->position<<'\n';
+    }
+    cursor.rest=std::span<const U>(wire).subspan(10);
+    rgba=donor(*bank,entry,*reads,cursor.take(wire[1]),offsets);
+    bill.cells+=offsets.size();
+    n=U(offsets.size())*area;
+  } else rgba.resize(full);
   std::vector<Run> runs(n);
   t::ThreadPool pool(1);
-  t::StripBuilder builder(pool);
-  t::StripBuffer strips;
   t::Overlay o;
+  Shutter poses;
+  Union active{};
+  size_t staged=0;
+  std::unique_ptr<t::StripBuilder> builder;
+  if (!repair) builder=std::make_unique<t::StripBuilder>(pool);
   for (U k=0;k<S;++k) {
-    builder.build(lists.steps[k],{},strips);
-    need(strips.width==int(W) && strips.height==int(H) && strips.wide_w==64 &&
-         strips.tiles_x==int(W/64) && strips.tiles_y==int(H/4) &&
-         strips.stats.gap_violations==0,"unexpected strip layout");
-    bill.strip+=4*(strips.tiles.size()+strips.commands.size()+strips.data.size()+
-                   strips.simple.size()+strips.complex.size())+sizeof(t::Paint)*strips.paints.size();
-    bill.peak_strips=std::max(bill.peak_strips,capacity(strips.tiles)+capacity(strips.commands)+
-       capacity(strips.data)+capacity(strips.simple)+capacity(strips.complex)+capacity(strips.paints));
-    if (cold) discover(strips,entry,bill);
-    if (repair) {
-      // Compact to a 128-wide stack. Move only the four header words;
-      // their command and coverage offsets stay in the original program.
-      auto source=std::move(strips.tiles);
-      strips.tiles.clear();
-      strips.tiles.reserve(ids.size()*X/64*Y/4*4);
-      for (U id:ids)
-        for (U row=0;row<Y/4;++row) {
-          const U h=((id/NX*(Y/4)+row)*(W/64)+id%NX*(X/64))*4;
-          strips.tiles.insert(strips.tiles.end(),source.begin()+h,source.begin()+h+8);
-          bill.selected_headers+=32;
-        }
-      strips.width=X; strips.height=int(ids.size()*Y); strips.tiles_x=2; strips.tiles_y=strips.height/4;
-      t::resolve(strips,pool,o);
-      strips.tiles=std::move(source);
-    } else t::resolve(strips,pool,o);
+    auto& strips=poses[cold ? k : 0];
+    if (repair) unpack_pose(cursor,n/area,strips,bill);
+    else {
+      builder->build(lists.steps[k],{},strips);
+      need(strips.width==int(W) && strips.height==int(H) && strips.wide_w==64 &&
+           strips.tiles_x==int(W/64) && strips.tiles_y==int(H/4) &&
+           strips.stats.gap_violations==0,"unexpected strip layout");
+      bill.strip+=4*(strips.tiles.size()+strips.commands.size()+strips.data.size()+
+                     strips.simple.size()+strips.complex.size())+sizeof(t::Paint)*strips.paints.size();
+      staged=(cold ? staged : 0)+strip_capacity(strips);
+      bill.peak_strips=std::max(bill.peak_strips,staged);
+      if (cold) discover(strips,entry,active,bill);
+    }
+    t::resolve(strips,pool,o);
     bill.sites+=n;
     need(o.entity.size()==n,"bad output size");
     bill.peak_resolve=std::max(bill.peak_resolve,capacity(runs)+capacity(o.rgba)+
        capacity(o.alpha_at)+capacity(o.entity));
     for (U p=0;p<n;++p) runs[p].add(o,p,k,bg);
   }
-  Pixels rgba(n);
+
+  if (cold) archive(*bank,entry,poses,active,bill);
+  if (repair) {
+    need(cursor.rest.empty(),"unconsumed program");
+    bill.scatter+=4*n;
+  }
   f::Traffic stats;
   for (U p=0;p<n;++p) {
     auto& r=runs[p];
     f::detail::emit(r.linear,r.raw,float(S-r.start),bg);
-    rgba[p]=f::detail::picture(r.linear,0,stats,p).rgba;
+    const U dest=repair ? offsets[p/area]+(p%area)/C*X+p%C : p;
+    rgba[dest]=f::detail::picture(r.linear,0,stats,p).rgba;
   }
-  bill.peak_picture=std::max(bill.peak_picture,capacity(rgba));
-  std::cout<<"position="<<pos<<" key="<<key.hex()<<" output_sites="<<n<<" dirty="<<ids.size()<<'\n';
+  bill.peak_picture=std::max(bill.peak_picture,capacity(rgba)+capacity(offsets));
+  std::cout<<"position="<<pos<<" key="<<key.hex()<<" output_sites="<<n
+           <<" dirty="<<(repair ? rgba.size()/tile : 0)<<'\n';
   return rgba;
 }
 
@@ -323,7 +533,9 @@ void report(std::string_view mode, const Cost& b, const Codec& c) {
   need(!getrusage(RUSAGE_SELF,&ru),"rusage");
   std::cout<<mode<<" snapshot_B="<<b.snapshots<<" proof_hash_B="<<b.normals<<" discovery_fields_B="<<b.discovery
     <<" marked_commands="<<b.marked<<" resource_fetch_B="<<b.resource<<" expanded_B="<<b.expanded
-    <<" draws="<<b.draws<<" strip_B="<<b.strip<<" selected_header_copy_B="<<b.selected_headers
+    <<" draws="<<b.draws<<" strip_B="<<b.strip<<" extract_fields_B="<<b.extract
+    <<" replay_strip_B="<<b.compact<<" cells="<<b.cells<<" patched_paints="<<b.patched
+    <<" program_hash_B="<<b.program_hash<<" wire_peak_B="<<b.peak_wire<<" scatter_B="<<b.scatter
     <<" resolved_pixel_poses="<<b.sites<<" pack_copy_B="<<b.packed<<" rejoin_copy_B="<<b.rejoined
     <<" encode_calls="<<c.calls<<" input_B="<<c.inputs<<" payload_B="<<c.payload
     <<" decode_calls="<<c.decodes<<" selected_read_B="<<c.reads<<" decode_B="<<c.decoded
@@ -341,6 +553,7 @@ void run(const std::string& mode, eval::SceneEvaluator& eval, char** keys) {
   Codec codec;
   need(codec.enc && codec.dec,"codec setup");
   if (repair || cold) {
+    Bank bank(repair);
     Index idx=cold ? Index{magic,0,W,H,X,Y,A,N,{}} : read_index("old.idx",0);
     idx.version=repair;
     std::ofstream blob(prefix+".tiles",std::ios::binary);
@@ -348,7 +561,8 @@ void run(const std::string& mode, eval::SceneEvaluator& eval, char** keys) {
     size_t live=0, obsolete=0;
     for (U j=0;j<N;++j) {
       Frame& rec=idx.frames[j];
-      const Pixels rgba=render(eval,A+j,rec,repair,cold,keys[j],bill);
+      const Pixels rgba=render(eval,A+j,rec,repair,cold,keys[j],bill,&bank,&codec,
+                               &idx.frames[(j+1)%N]);
       size_t cursor=0;
       for (U id=0;id<T;++id) {
         auto& block=rec.blocks[id];
@@ -370,10 +584,23 @@ void run(const std::string& mode, eval::SceneEvaluator& eval, char** keys) {
     blob.close();
     need(bool(blob) && std::filesystem::file_size(prefix+".tiles")==codec.payload,"tile file length");
     save(prefix+".idx",idx);
-    std::cout<<mode<<" index_read_B="<<(repair ? sizeof(idx) : 0)<<" old_payload_read_B=0"
+    if (cold) {
+      bank.out.close();
+      need(bool(bank.out),"bank close");
+      save("ink.idx",bank.table);
+    } else need(codec.reads==obsolete && codec.decoded==codec.inputs &&
+                codec.decodes==codec.calls && bill.patched,"donor mismatch");
+    const size_t programs=std::filesystem::file_size("ink.programs");
+    need(programs==(cold ? bank.codec.payload : bank.codec.reads) &&
+         std::filesystem::file_size("ink.idx")==sizeof(Table),"bank extent");
+    std::cout<<mode<<" index_read_B="<<(repair ? sizeof(idx) : 0)<<" old_payload_read_B="<<codec.reads
       <<" written_B="<<codec.payload+sizeof(idx)<<" index_B="<<sizeof(idx)
-      <<" live_payload_B="<<live<<" superseded_payload_B="<<obsolete<<" tile_scratch_B="<<capacity(scratch)<<'\n';
+      <<" live_payload_B="<<live<<" superseded_payload_B="<<obsolete<<" tile_scratch_B="<<capacity(scratch)
+      <<" bank_index_B="<<sizeof(Table)<<" bank_backing_B="<<programs+sizeof(Table)
+      <<" total_written_B="<<codec.payload+sizeof(idx)+(cold ? programs+sizeof(Table) : 0)
+      <<" total_read_B="<<(repair ? programs+sizeof(Table)+sizeof(idx)+codec.reads : 0)<<'\n';
     report(mode,bill,codec);
+    report(mode+"-bank",{},bank.codec);
     return;
   }
 

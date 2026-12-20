@@ -101,13 +101,26 @@ def main(root):
     need(original[1][0] != edit[1][0] and not set(original[1][2]).intersection(edit[1][2]),
          "not a persistent full-key miss")
     run("cold", original)
-    # No read of the cold payload, including from this Python driver.
+    # The candidate must price all support programs and old colour records it opens.
     idx_pin = digest(root/"old.idx")
     repair = run("repair", edit)
     need(digest(root/"old.idx") == idx_pin, "mutated cold directory")
-    files = ("old.idx", "old.tiles", "edit.idx", "edit.tiles")
+    files = ("old.idx", "old.tiles", "edit.idx", "edit.tiles", "ink.idx", "ink.programs")
     seal = {name: digest(root/name) for name in files}
     sizes = {name: (root/name).stat().st_size for name in files}
+
+    def field(line, key):
+        return int(re.search(rf"^{line} .*?\b{key}=(\d+)", repair, re.M)[1])
+
+    need(all(field("repair", key) == 0 for key in ("draws", "expanded_B", "resource_fetch_B", "strip_B")),
+         "repair rebuilt geometry")
+    need(field("repair-bank", "selected_read_B") == sizes["ink.programs"] and
+         field("repair-bank", "decode_calls") == B-A and "REFUSED stale program" in repair,
+         "incomplete program replay or missing crossed-exposure control")
+    need(field("repair", "old_payload_read_B") == field("repair", "superseded_payload_B") and
+         field("repair", "decode_B") == field("repair", "input_B") and
+         0 < field("repair", "resolved_pixel_poses") < field("repair", "input_B")//4*STEPS,
+         "not a subregion replay from just the replaced records")
     print("SEALED before independent rebuild", seal, "backing_B", sizes)
     first, second = pair("reference-")
     need(first[1] == original[1] and second[1] == edit[1], "non-deterministic package bytes or ordered keys")
@@ -117,11 +130,19 @@ def main(root):
     need(all(digest(root/name) == h for name, h in seal.items()), "mutated backing")
     whole = [(root/(phase+".whole"+suffix)).stat().st_size
              for phase in ("old", "edit") for suffix in ("", ".idx")]
-    cold, patch = sum(sizes[k] for k in files[:2]), sum(sizes[k] for k in files[2:])
+    cold, patch = sum(sizes[k] for k in files[:2]), sum(sizes[k] for k in files[2:4])
+    side = sizes["ink.idx"] + sizes["ink.programs"]
+    reads = side + sizes["old.idx"] + field("repair", "old_payload_read_B")
+    need(reads == field("repair", "total_read_B"), "unpriced repair extent")
+    advantage = sum(whole) - sum(sizes.values())
+    saving = sum(whole[2:]) - patch
+    extra = max(0, (-advantage + saving - 1)//saving) if saving > 0 else None
     inputs = int(re.search(r"repair .*? input_B=(\d+)", repair)[1])
     need(0 < inputs < RAW and inputs % REGION == 0, "repair did not avoid whole-picture compression")
-    print("BACKING cold/repair/combined_B regions", cold, patch, cold+patch,
+    print("BACKING cold/repair/combined_B regions_with_programs", cold+side, patch, cold+side+patch,
           "whole", sum(whole[:2]), sum(whole[2:]), sum(whole), "inc_indices_obsolete_retained")
+    print("TRADE program_backing_B", side, "two_version_advantage_B", advantage,
+          "repair_backing_read_B", reads, "additional_equal_size_edits_to_amortize", extra)
     print("DISCOVERY separate index integrity rereads_B", 2*sizes["old.idx"],
           "verification seal reads_B", 2*sum(sizes.values()))
     print("PASS exact four ordered RGBA pictures per version; dirty regions", inputs//REGION,
