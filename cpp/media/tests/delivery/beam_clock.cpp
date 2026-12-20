@@ -1,5 +1,5 @@
 // Private dense Screen clock. No camera, 3D, donor or reference input to send.
-// One complete 128-step SDK frame at a time; all coordinates stay absolute.
+// Realize bounded groups of the actual SDK ticks. No 128-step frame key.
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,6 +29,10 @@
 #include "perf/pq_shot/beam_clock.h"
 #include "perf/c11/pq_incremental/n1/beam_time.h"
 
+namespace palladion::eval {
+std::vector<std::uint8_t> clock_slice(const SceneEvaluator&,std::span<const std::int64_t>);
+}
+
 namespace {
 using namespace palladion;
 namespace t=render::tier0;
@@ -36,6 +40,8 @@ namespace wire=pqbeam::time;
 using pqbeam::Record;
 using Tick=std::int64_t;
 constexpr int A=200,N=2,S=128,K=8,W=1920,H=1080;
+constexpr int Batch=16;
+static_assert(S%Batch==0);
 constexpr int X=918,Y=344,Width=16,Height=90,M=Width*Height;
 constexpr Tick F=eval::kFlicksPerSecond/60;
 static_assert(F==11760000 && F%S==0 && S%K==0);
@@ -87,7 +93,62 @@ struct Proof {
   }
 };
 
-void send(const eval::SceneEvaluator& e,const char* path,char** keys) {
+// Independent of partition and FlatBuffer layout. Bind each step's
+// canonical draws plus the entity words omitted from semantic keys.
+struct Steps {
+  std::array<ir::Hash,S> values{};
+  ir::Hash view{},tier{};
+  size_t groups=0,bytes=0,max_bytes=0,draws=0;
+  const schema::FrameSnapshot& accept(const std::vector<uint8_t>& data,
+                                     std::span<const Tick> ticks,int start,int stride) {
+    const auto& snap=*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
+    auto any=[](const auto* v){return v && v->size();};
+    need(!any(snap.tier1()->draws()) && !any(snap.tier1()->cards()) &&
+         snap.overlay()->steps() && snap.overlay()->steps()->size()==ticks.size(),
+         "not a moving Screen slice");
+    auto v=ir::canonical_hash(*snap.view()),t1=ir::canonical_hash(*snap.tier1());
+    if (!groups) { view=v; tier=t1; }
+    need(v==view && t1==tier,"changing view or Tier 1");
+    for (size_t k=0;k<ticks.size();++k) {
+      const auto& step=*snap.overlay()->steps()->Get(k);
+      need(any(step.draws()),"empty step");
+      auto& value=values.at(start+stride*k);
+      need(value.is_zero(),"duplicate step");
+      const auto hash=ir::canonical_hash(step);
+      std::vector<uint8_t> words(40+4*size_t(step.draws()->size()));
+      std::memcpy(words.data(),&ticks[k],8);
+      std::memcpy(words.data()+8,hash.bytes.data(),32);
+      size_t p=40;
+      for (const auto* d:*step.draws()) {
+        const uint32_t entity=d->entity();
+        std::memcpy(words.data()+p,&entity,4);
+        p+=4;
+      }
+      value=ir::blake3(words);
+      draws+=step.draws()->size();
+    }
+    ++groups;
+    bytes+=data.size();
+    max_bytes=std::max(max_bytes,data.size());
+    return snap;
+  }
+  void report(int frame,int batch) const {
+    need(groups*batch==S,"incomplete groups");
+    std::vector<uint8_t> chain;
+    auto push=[&](const ir::Hash& hash) {
+      need(!hash.is_zero(),"missing step hash");
+      chain.insert(chain.end(),hash.bytes.begin(),hash.bytes.end());
+    };
+    push(view); push(tier);
+    for (const auto& v:values) push(v);
+    std::cout<<"clockSteps frame="<<frame<<" digest="<<ir::blake3(chain).hex()<<'\n'
+             <<"clockSlices frame="<<frame<<" groups="<<groups<<" poses_per_group="<<batch
+             <<" self_checked="<<groups<<" draws="<<draws<<" total_B="<<bytes
+             <<" largest_B="<<max_bytes<<'\n';
+  }
+};
+
+void send(const eval::SceneEvaluator& e,const char* path) {
   need(!std::filesystem::exists(path),"existing CLOCK");
   wire::Writer out(path);
   pqbeam::TimeHistory history;
@@ -97,44 +158,44 @@ void send(const eval::SceneEvaluator& e,const char* path,char** keys) {
   for (int f=0;f<N;++f) {
     const int frame=A+f;
     auto ticks=clock_for(e,frame,S);
-    ir::Diagnostics diag;
-    auto bytes=e.snapshot(frame,S,diag);
-    need(bytes && !diag.has_errors() && !ir::validate_snapshot(*bytes,S).has_errors(),"128 snapshot");
-    const auto& snap=*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes->data());
-    auto key=ir::frame_key(snap).hex();
-    need(key==keys[2*f] && ir::blake3(*bytes).hex()==keys[2*f+1],"128 snapshot vs reversed pld-ir keys");
-    auto any=[](const auto* v){return v && v->size();};
-    need(!any(snap.tier1()->draws()) && !any(snap.tier1()->cards()) &&
-         snap.overlay()->steps() && snap.overlay()->steps()->size()==S,"not 128 real Screen steps");
     size_t fetch=0,draws=0,segments=0,commands=0,points=0;
-    t::OverlayLists lists;
-    t::overlay_lists(snap,W,H,[&](const schema::Hash256& h) {
+    auto resource=[&](const schema::Hash256& h) {
       ir::Hash hash;
       std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
       auto value=e.resource(hash).value();
       fetch+=value.size();
       return value;
-    },t::kFlattenTolerance,lists);
-    need(lists.steps.size()==S,"missing expanded steps");
-    for (const auto& p:lists.paths) points+=p.points().size();
+    };
     Proof proof;
-    for (int j=0;j<S;++j) {
-      const auto& list=lists.steps[j];
-      need(!list.draws.empty() && list.width==W && list.height==H,"display list");
-      builder.build(list,{},stock);
-      need(stock.width==W && stock.height==H && stock.mode==t::Mode::Hybrid64 &&
-           !stock.stats.gap_violations,"stock mode or gap");
-      draws+=list.draws.size();
-      segments+=stock.stats.segments;
-      commands+=stock.commands.size()/2;
-      const auto rows=history.gather(list,stock);
-      need(rows.size()==M,"wrong slab");
-      proof.add(ticks[j],[&](int i)->const Record&{return rows[i];});
-      out.add(f,j,ticks[j],rows);
+    Steps steps;
+    for (int start=0;start<S;start+=Batch) {
+      const auto group=std::span<const Tick>(ticks).subspan(start,Batch);
+      auto bytes=eval::clock_slice(e,group);
+      const auto& snap=steps.accept(bytes,group,start,1);
+      t::OverlayLists lists;
+      t::overlay_lists(snap,W,H,resource,t::kFlattenTolerance,lists);
+      need(lists.steps.size()==Batch,"missing expanded steps");
+      for (const auto& p:lists.paths) points+=p.points().size();
+      for (int k=0;k<Batch;++k) {
+        const int j=start+k;
+        const auto& list=lists.steps[k];
+        need(!list.draws.empty() && list.width==W && list.height==H,"display list");
+        builder.build(list,{},stock);
+        need(stock.width==W && stock.height==H && stock.mode==t::Mode::Hybrid64 &&
+             !stock.stats.gap_violations,"stock mode or gap");
+        draws+=list.draws.size();
+        segments+=stock.stats.segments;
+        commands+=stock.commands.size()/2;
+        const auto rows=history.gather(list,stock);
+        need(rows.size()==M,"wrong slab");
+        proof.add(ticks[j],[&](int i)->const Record&{return rows[i];});
+        out.add(f,j,ticks[j],rows);
+      }
     }
+    steps.report(frame,Batch);
     std::cout<<"clockFrame frame="<<frame<<" count="<<ticks.size()<<" first="<<ticks.front()
              <<" last="<<ticks.back()<<" end="<<e.grid().frame_start(frame+1)
-             <<" key="<<key<<" snapshot_B="<<bytes->size()<<" resource_B="<<fetch
+             <<" resource_B="<<fetch
              <<" expanded_draws="<<draws<<" points="<<points<<" segments="<<segments
              <<" commands="<<commands<<'\n';
     proof.report(frame);
@@ -154,7 +215,7 @@ bool same(const Record& a,const Record& b) {
   return true;
 }
 
-void audit(const eval::SceneEvaluator& e,const char* path,const char* control) {
+void audit(const eval::SceneEvaluator& e,const char* path,const char* control,char** coarse_keys) {
   int first=-1;
   const auto old=pqbeam::load(control,first);
   need(first==A && old.size()==180*90,"wrong reference");
@@ -163,6 +224,21 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control) {
   for (int f=0;f<N;++f) {
     const auto ticks=clock_for(e,A+f,S);
     const auto coarse=clock_for(e,A+f,K);
+    // Repartition without rendering, in a fresh process. Phase 0
+    // contains exactly the prior eight left edges and must reproduce
+    // their ordinary SDK frame key, not a putative 128-step key.
+    Steps steps;
+    constexpr int stride=S/K;
+    for (int phase=stride-1;phase>=0;--phase) {
+      std::array<Tick,K> group;
+      for (int k=0;k<K;++k) group[k]=ticks[phase+stride*k];
+      auto bytes=eval::clock_slice(e,group);
+      const auto& snap=steps.accept(bytes,group,phase,stride);
+      if (!phase)
+        need(std::equal(group.begin(),group.end(),coarse.begin()) &&
+             ir::frame_key(snap).hex()==coarse_keys[f],"phase zero vs SDK 8-left");
+    }
+    steps.report(A+f,K);
     Proof proof;
     for (int j=0;j<S;++j) {
       need(src.tick(f,j)==ticks[j] && src.index(f,ticks[j])==j,"clock lookup");
@@ -191,9 +267,9 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control) {
 } // namespace
 
 int main(int argc,char** argv) try {
-  const bool produce=argc==9 && std::string_view(argv[1])=="send";
-  need(produce || (argc==6 && std::string_view(argv[1])=="audit"),
-       "send|audit package hash CLOCK [key snapshot key snapshot | FRESH1]");
+  const bool produce=argc==5 && std::string_view(argv[1])=="send";
+  need(produce || (argc==8 && std::string_view(argv[1])=="audit"),
+       "send|audit package hash CLOCK [FRESH1 coarse_key200 coarse_key201]");
   std::string error;
   auto bytes=palladion::ir::read_file(argv[2],error);
   if (!bytes) throw std::runtime_error(error);
@@ -202,9 +278,9 @@ int main(int argc,char** argv) try {
   need(pkg && pkg->built() && pkg->package_hash.hex()==argv[3],"wrong package");
   auto e=palladion::eval::SceneEvaluator::create(*pkg,diag);
   need(e && e->duration()==360 && e->grid().num()==60*e->grid().den(),"wrong grid");
-  if (produce) send(*e,argv[4],argv+5);
+  if (produce) send(*e,argv[4]);
   else {
-    audit(*e,argv[4],argv[5]);
+    audit(*e,argv[4],argv[5],argv+6);
     pqbeam::time::controls();
     pqbeam::clockControls();
   }

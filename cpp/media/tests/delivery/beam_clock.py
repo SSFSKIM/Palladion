@@ -25,6 +25,7 @@ B = ("cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3",
 CONTROL = [637928, "5fc0fe5d2ff990be54916c98c03c779a253c437910f5d749317f395a5eabf2c3"]
 SETTINGS = dict(lift=105, frames=[200, 201], fps=60, flicks_per_s=705600000,
                 time="SceneEvaluator.step_times", poses=128, control_poses=8,
+                realization="contiguous16-vs-interleaved8", self_check=True,
                 resolution=[1920, 1080], xy_half_open=[[918, 934], [344, 434]],
                 order="x,y", raster="Hybrid64", fans="ChangesOnly")
 
@@ -50,15 +51,18 @@ def verify(paths):
          "different producer, package, settings or directory")
     pins = {name: fingerprint(EXPORT/name) for name in FILES}
     need(pins == meta["streams"] and pins["FRESH1"] == CONTROL, "changed clock or wrong control")
-    need(meta["sent"] == meta["read"] and len(meta["sent"]) == 2, "unverified clock")
+    need(meta["sent"] == meta["read"] and len(meta["sent"]["records"]) == 2 and
+         len(meta["sent"]["steps"]) == 2, "unverified clock")
     print("CLOCK BOUND", *FILES, "manifest_sha256", digest(binding),
           "manifest_B", binding.stat().st_size, "recheck_B", sum(v[0] for v in pins.values()), flush=True)
 
 
 def proof(out):
-    matches = re.findall(r"^clockProof frame=(\d+) digest=([0-9a-f]{64})$", out, re.M)
-    need([int(f) for f, _ in matches] == SETTINGS["frames"], "missing proof or wrong timeline")
-    return [value for _, value in matches]
+    def pair(label):
+        matches = re.findall(r"^"+label+r" frame=(\d+) digest=([0-9a-f]{64})$", out, re.M)
+        need([int(f) for f, _ in matches] == SETTINGS["frames"], "missing proof or wrong timeline")
+        return [value for _, value in matches]
+    return dict(records=pair("clockProof"), steps=pair("clockSteps"))
 
 
 def main(root):
@@ -87,26 +91,22 @@ def main(root):
     finally:
         client.stop(wait=30)
     need(pin == B and digest(pkg) == B[1], "not the prior SDK B")
-    # Separate evaluator, opposite evaluation order; pld-ir returns rows in frame order.
-    recipe = [IR, "keys", pkg, "--frames", "200:202", "--steps", "128", "--reverse"]
-    rows = [json.loads(line) for line in sp.check_output(recipe, cwd=root, timeout=150).splitlines()]
-    need([r["frame"] for r in rows] == SETTINGS["frames"] and
-         len(set(B[2]+[r["frame_key"] for r in rows])) == 4, "clock keys or order")
-    keys = [r[k] for r in rows for k in ("frame_key", "snapshot")]
+    # No monolithic 128-pose key: the reference path exceeded the guard
+    # even for one exposure. Compare all poses under a second grouping.
     clock, fresh = paths = [EXPORT/name for name in FILES]
 
     def run(mode, *args):
         result = sp.run([SENDER, mode, pkg, B[0], clock, *args], cwd=root, text=True,
-                        stdout=sp.PIPE, timeout=360 if mode == "send" else 90)
+                        stdout=sp.PIPE, timeout=360 if mode == "send" else 180)
         print(result.stdout, end="", flush=True)
         result.check_returncode()
         need("PASS clock "+mode in result.stdout.splitlines(), "incomplete "+mode)
         return proof(result.stdout)
 
-    sent = run("send", *keys)
+    sent = run("send")
     pins = {"CLOCK": fingerprint(clock)}
     need(not os.path.lexists(fresh), "premature control")
-    meta = dict(context=ctx, fine=rows, sent=sent, streams=pins)
+    meta = dict(context=ctx, sent=sent, streams=pins)
     print("CLOCK SEALED before control", json.dumps(meta, sort_keys=True), flush=True)
 
     # Use the established full-resolve control, not the new gather or a
@@ -115,8 +115,10 @@ def main(root):
     sp.run([CPU, "--crop", "FRESH1", pkg, B[0], *B[2]], cwd=root, check=True, timeout=120)
     pins["FRESH1"] = fingerprint(fresh)
     need(pins["FRESH1"] == CONTROL and fingerprint(clock) == pins["CLOCK"], "control or seal changed")
-    meta["read"] = run("audit", fresh)
-    need(meta["read"] == sent and digest(pkg) == B[1], "clock record drift or package changed")
+    meta["read"] = run("audit", fresh, *B[2])
+    need(meta["read"]["steps"] == sent["steps"], "SDK step changed with grouping")
+    need(meta["read"]["records"] == sent["records"] and digest(pkg) == B[1],
+         "clock record drift or package changed")
     try:
         ordered(paths[::-1])
     except ValueError:
