@@ -7,6 +7,8 @@ but refused 76 newly lit cases. This comparison changes who can enter,
 holds the clock and spatial reference fixed and splits two responses
 to a previously unseen material. No reference samples train a choice.
 
+[Results](PACKET-RESULT.md) and [adjacent peak analysis](NEIGHBORS.md).
+
 ## Pins and controls
 
 [Single TU](joint.cpp) and [comparisons](joint_report.h) at 469cdf7db.
