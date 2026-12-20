@@ -238,8 +238,10 @@ struct Pair {
       if (!work.seed) counts.compared += work.candidates*sizeof(pq::opening::Page);
       if (k) {
         ASSERT_TRUE(grid[0].surface);
-        counts.patches += g.surface->raw.size()*sizeof(pq::opening::Page);
-        counts.patch_capacity += g.surface->raw.capacity()*sizeof(pq::opening::Page);
+        using Block = pq::opening::Surface::Block;
+        counts.patches += g.surface->blocks.size()*sizeof(Block) + g.surface->changes.size()*sizeof(Record);
+        counts.patch_capacity += g.surface->blocks.capacity()*sizeof(Block) +
+                                 g.surface->changes.capacity()*sizeof(Record);
       }
     }
     counts.directory += grid[k].directory().size()*sizeof(U);
@@ -295,9 +297,16 @@ struct Pair {
         }
         continue;
       }
-      if (surface) {
+      if (surface && k) {
+        if (const auto* r = surface->override_at(index)) records[k] = *r;
+        else {
+          records[k] = records[0];
+          ++counts.inherited;
+          continue;
+        }
+      } else if (surface) {
         records[k] = surface->raw.at(index/32)[index%32];
-        if (!k) pick = surface->pick(index);
+        pick = surface->pick(index);
       } else {
         records[k] = grid[k].image.raw.at(index);
         if (!k) pick = grid[k].image.ids.at(index);

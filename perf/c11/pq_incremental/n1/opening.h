@@ -2,6 +2,7 @@
 #pragma once
 #include "retained.h"
 #include <array>
+#include <bit>
 #include <optional>
 #include <span>
 #include <vector>
@@ -18,7 +19,18 @@ struct Work {
 // missing page in a patch inherits that opening, never a previous patch.
 struct Surface {
   std::vector<uint32_t> address; // (first compact page << 8) | columns
+  // Opening is directly indexed. For later poses the page ordinal
+  // instead indexes one descriptor and only changed lanes exist.
   std::vector<Page> raw;
+  struct Block { uint32_t first, lanes; };
+  std::vector<Block> blocks;
+  std::vector<Record> changes;
+  const Record* override_at(uint32_t pixel) const {
+    const auto [first,lanes]=blocks.at(pixel/32);
+    const auto bit=1u<<(pixel%32);
+    if (!(lanes&bit)) return nullptr;
+    return &changes.at(first+std::popcount(lanes&(bit-1)));
+  }
   std::vector<uint32_t> owners;
   std::vector<render::tier0::Paint> paints;
   uint32_t pick(size_t pixel) const {

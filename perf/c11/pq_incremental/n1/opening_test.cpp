@@ -1,5 +1,6 @@
 // CPU-only paired probe. Every dense traversal is on the test/oracle side.
 #include "opening.h"
+#include "prior.h"
 #include "paint_boundary.h"
 #include "w_math.h"
 
@@ -191,6 +192,89 @@ TEST_F(MathPackage, IdentityOcclusionAndReturn) {
   Probe limited(pool,inputs.paths(),0);
   ASSERT_FALSE(limited.build(*make(),0));
   ASSERT_EQ(limited.last().bytes,0u);
+}
+
+TEST_F(MathPackage, PartialBarriers) {
+  StripBuffer b;
+  b.tiles={0,3,0,1};
+  b.paints.resize(3);
+  b.paints[0].flags=b.paints[1].flags=kPaintOpaque;
+  b.commands={command_word(kOpMask,0,0,0),0, command_word(kOpMask,0,0,1),8,
+              command_word(kOpFill,0,0,2),0};
+  for (unsigned half=0;half<2;++half) for (int y=0;y<4;++y) {
+    b.data.push_back(half ? 0 : UINT32_MAX);
+    b.data.push_back(half ? UINT32_MAX : 0);
+  }
+  std::array<uint8_t,1> columns{1};
+  const retained::View v{b,b.commands,b.data,b.paints,columns,b.tiles,64,4,64,1,1,0x30201000u,{}};
+  auto proof=prior::compile(v);
+  ASSERT_EQ(proof[2].suffix,1u);
+  ASSERT_EQ(proof[2].white,0u); // opaque masks partition the complex pixel
+  b.tiles[3]=0;
+  ASSERT_EQ(prior::compile(v)[2].white,1u); // same masks only give 3/4 simple area
+  b.tiles[1]=1;
+  b.commands[0]=command_word(kOpAlpha,0,0,2);
+  b.data[0]=0;
+  b.data[1]=1;
+  ASSERT_EQ(prior::compile(v)[0].white,1u); // q8 zero, point bit live
+  b.data[1]=0;
+  ASSERT_EQ(prior::compile(v)[0].live,0u);
+
+  prior::Partition partition;
+  partition.refine(0x5555555555555555ull);
+  partition.refine(0x3333333333333333ull);
+  ASSERT_EQ(partition.n,4u);
+  partition.refine(0x0f0f0f0f0f0f0f0full);
+  ASSERT_GT(partition.n,kFragments);
+  prior::Barrier barrier;
+  barrier.add({1,1,0});
+  ASSERT_TRUE(barrier.needs({1,0,0},false)); // a merge could spread the change
+  barrier.add({prior::all,prior::all,0});
+  ASSERT_FALSE(barrier.needs({1,0,0},false)); // single reset
+}
+
+TEST_F(MathPackage, WhiteBarrier) {
+  boundary::Inputs inputs;
+  ThreadPool pool(1);
+  Probe probe(pool,inputs.paths());
+  auto back=inputs.draw(3), front=back;
+  auto make=[&] {
+    scene::View v;
+    v.frame_size={1920,1080};
+    v.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+    scene::DescriptionBuilder b;
+    b.view(v);
+    b.overlay_step({back,front});
+    return b.finish();
+  };
+  front.opacity=.25f;
+  front.entity=17;
+  ASSERT_TRUE(probe.build(*make(),0));
+  const auto white=probe.record(3,3);
+  front.opacity=.75f;
+  front.entity=0;
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_GT(probe.last().postings,0u);
+  ASSERT_EQ(probe.last().candidates,0u) << "white over white was replayed";
+  ASSERT_EQ(probe.record(3,3),white);
+  ASSERT_EQ(probe.pick(3,3),0u);
+  back.opacity=.5f; // Old full-cover witness is no longer opaque.
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_GT(probe.last().changed,0u);
+  ASSERT_NE(probe.record(3,3),white);
+  front.opacity=1.f;
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_EQ(probe.record(3,3),white);
+  back.opacity=.125f;
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_EQ(probe.last().candidates,0u) << "unchanged opaque suffix was replayed";
+  back.opacity=1.f;
+  front.opacity=.5f;
+  ASSERT_TRUE(probe.build(*make(),0));
+  front.color={0,1,0,1}; // Same alpha; the white-stack argument no longer holds.
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_GT(probe.last().changed,0u);
+  ASSERT_NE(probe.record(3,3),white);
 }
 }  // namespace
 }  // namespace palladion::pq::opening

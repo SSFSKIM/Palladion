@@ -1,4 +1,5 @@
 #include "opening.h"
+#include "prior.h"
 
 #include <algorithm>
 #include <bit>
@@ -60,14 +61,25 @@ void spans(const retained::View& s,F visit) {
     for (U j=0;j<h[1];++j) {
       const U word=s.commands.at(2*(size_t(h[0])+j));
       const U first=(word>>7)&7, last=(word>>13)&7;
-      visit(word>>16,(t<<8)|((255u<<first)&(255u>>(7-last))));
+      visit(word>>16,(t<<8)|((255u<<first)&(255u>>(7-last))),size_t(h[0])+j);
     }
   }
 }
 }  // namespace
 
 struct Probe::Anchor : Surface {
-  std::vector<U> starts, posts; // rank -> (header number << 8) | columns
+  static_assert(headers<=65536);
+  std::vector<U> starts, posts; // guarded mask : header (16 bits) : ordinary mask
+  bool compiled=false;
+
+  void compile(const retained::View& s) {
+    auto proof=prior::compile(s);
+    auto cursor=starts;
+    spans(s,[&](U rank,U post,size_t ci) {
+      posts.at(cursor[rank]++)=post|(U(proof.at(ci).white)<<24);
+    });
+    compiled=true;
+  }
 
   size_t bytes() const {
     return sizeof(Anchor)+sizeof(U)*(starts.capacity()+posts.capacity()+address.capacity()+owners.capacity())
@@ -90,10 +102,10 @@ struct Probe::Anchor : Surface {
     owners.resize(32*pages);
     if (bytes()>limit) return false;
 
-    spans(s,[&](U rank,U){ ++starts.at(rank+1); });
+    spans(s,[&](U rank,U,size_t){ ++starts.at(rank+1); });
     for (size_t i=1;i<starts.size();++i) starts[i]+=starts[i-1];
     auto cursor=starts;
-    spans(s,[&](U rank,U post){ posts.at(cursor[rank]++)=post; });
+    spans(s,[&](U rank,U post,size_t){ posts.at(cursor[rank]++)=post; });
     U base=0;
     for (U t=0;t<headers;++t) {
       address[t]=(base<<8)|s.columns[t];
@@ -158,6 +170,12 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     patch->address.resize(headers);
   }
   work.pages=a.raw.size();
+  // High posting bytes are valid only for this opening's opacity
+  // classes and a wholly white stack at both ends. Keep the low byte
+  // so a single incompatible pose needs no recompile or guess.
+  const bool guarded=std::equal(a.paints.begin(),a.paints.end(),v.paints.begin(),v.paints.end(),
+                                prior::compatible);
+  if (guarded && !a.compiled) a.compile(v);
   std::vector<uint8_t> mask(headers);
   for (size_t i=0;i<v.paints.size();++i) {
     // At this producer, normalized premultiplied floats uniquely determine
@@ -167,7 +185,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
     work.postings+=a.starts[i+1]-a.starts[i];
     for (U j=a.starts[i];j<a.starts[i+1];++j) {
       U post=a.posts[j];
-      mask[post>>8]|=uint8_t(post);
+      mask[(post>>8)&65535]|=guarded ? uint8_t(post>>24) : uint8_t(post);
     }
   }
   selected=select_pages(mask);
@@ -179,18 +197,28 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
       const U t=selected[j]/8,b=1u<<(selected[j]%8);
       auto& base=a.raw.at(a.page(t,b));
       auto page=pack_page(image,j);
-      if (page==base) continue;
+      if (k) {
+        const U first=U(patch->changes.size());
+        U lanes=0;
+        for (U i=0;i<32;++i) if (page[i]!=base[i]) {
+          lanes|=1u<<i;
+          patch->changes.push_back(page[i]);
+        }
+        if (!lanes) continue;
+        auto& entry=patch->address[t];
+        if (!entry) entry=U(patch->blocks.size())<<8;
+        entry|=b;
+        patch->blocks.push_back({first,lanes});
+      } else {
+        if (page==base) continue;
+        base=page; // only opening advances the retained records
+      }
       ++work.changed;
       different[t]|=uint8_t(b);
-      if (k) {
-        auto& entry=patch->address[t];
-        if (!entry) entry=U(patch->raw.size())<<8;
-        entry|=b;
-        patch->raw.push_back(page);
-      } else base=page; // only opening advances the retained records
     }
   }
   if (!k) {
+    if (!guarded) a.compiled=false;
     std::copy(v.paints.begin(),v.paints.end(),a.paints.begin());
     paired=true;
   }
@@ -202,7 +230,9 @@ Record Probe::record(unsigned x,unsigned y) const {
   if (patch) {
     const auto entry=patch->address[t];
     const U d=index(entry>>8,entry&255,b);
-    if (d!=absent) return patch->raw[d][lane(x,y)];
+    if (d!=absent) {
+      if (auto* r=patch->override_at(32*d+lane(x,y))) return *r;
+    }
   }
   const U p=anchor->page(t,b);
   return p==absent ? Record{} : anchor->raw[p][lane(x,y)];
