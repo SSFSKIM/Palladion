@@ -1,5 +1,24 @@
 # Eight colour samples and an opening selection
 
+**Keep the opening separate when sampling colour at midpoints.**
+After both arms were sealed, each matched all 23,040 display records
+and 2,880 opening labels at the corresponding dense ticks. Both
+returned the same 1,423 Screen and 1,457 underlying picks. Using the
+first midpoint instead of the opening gave 47 wrong picks for Screen
+alone, 100 for the camera alone and 147 for both. A further 1,357
+camera selections kept the ID but changed the depth.
+
+MID sent the opening in 261 bytes across two frames (90 runs and two
+tick/length headers). Its display blocks were 690 bytes smaller than
+LEFT's, so the **total** packet was 429 bytes smaller: 102,465 versus
+102,894. This is not a speed claim. The two extra opening evaluations
+still examined 4,434 draws, of which five were flattened. Neither the
+label compression nor that rejection rate is established beyond this
+action and panel.
+
+Source `a79df43cf`, receipt
+`78ed0847e:docs/doperpowers/ledgers/2026-12-20-classroom-joint/eight.counts`.
+
 [The two private packets](beam_eight.h) keep display and picking on
 separate clocks. A role tag, layout and exact absolute ticks are checked
 before playback. The outer runner binds the role, SDK package, draw and
