@@ -102,7 +102,9 @@ tools/env python3 -B -m perf.c11.stream_quality "$CHAPTER_REPORT" \
 ```
 
 Use the chapter's actual target settings; omit the ledger if unavailable.
-Both files must have one video stream decoding as `yuv420p`. Both PTS
+Each input must be a self-contained .nut, .mkv, .mp4 or .mov file with
+one video stream decoding as `yuv420p`. No manifests or playlists:
+their hashes would not cover the actual pictures. Both PTS
 sequences must match the zero-based rational target grid **exactly**.
 For example, use a time base that can represent 1/60 s when capturing
 FFV1 (such as NUT at 60 Hz). A Matroska clock quantized to milliseconds
@@ -127,6 +129,8 @@ a peak RAM claim. Compressed inputs, metadata and JSON reports grow with
 duration. For producers already exposing blocking NV12 readers, use
 [compare_streams](paired_clip.py) directly with frame count and both
 independent PTS iterables in exact seconds, available before pixel reads.
+The producers must make progress independently even if the other pipe is
+full: the reader consumes one source picture before its decoded counterpart.
 Check both producer exit statuses too. The existing short-shot capture
 still stages raw movies; this does not change the renderer or gate jobs.
 

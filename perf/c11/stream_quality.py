@@ -10,10 +10,19 @@ from . import delivery, evidence, paired_clip
 require = evidence.require
 
 
+def _format(path):
+    # The digest covers one file. Force its demuxer on both passes so
+    # a renamed playlist cannot source pictures from unmeasured files.
+    formats = {".nut": "nut", ".mkv": "matroska", ".mov": "mov", ".mp4": "mov"}
+    suffix = path.suffix.lower()
+    require(suffix in formats and path.is_file(), "expected one self-contained video file")
+    return formats[suffix]
+
+
 def _probe(path, plan):
     fields = "stream=time_base,codec_name:frame=width,height,pix_fmt,pts"
     result = subprocess.run(["ffprobe", "-v", "error", "-threads", "1", "-select_streams", "v",
-                             "-show_entries", fields, "-of", "json", path], capture_output=True)
+                             "-show_entries", fields, "-of", "json", "-f", _format(path), path], capture_output=True)
     require(not result.returncode and not result.stderr, "video probe failed")
     data = json.loads(result.stdout)
     stream, = data["streams"]
@@ -27,7 +36,7 @@ def _probe(path, plan):
 
 def _decode(path):
     return subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
-                             "-threads", "1", "-hwaccel", "none", "-noautorotate", "-i", path,
+                             "-threads", "1", "-hwaccel", "none", "-noautorotate", "-f", _format(path), "-i", path,
                              "-map", "0:v:0", "-fps_mode", "passthrough", "-threads", "1",
                              "-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1"], stdout=subprocess.PIPE)
 

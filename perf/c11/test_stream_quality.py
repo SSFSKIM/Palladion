@@ -138,6 +138,12 @@ def test_chapter_cli_streams_ffv1_and_a_muxed_movie_across_a_cut(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert json.loads(summary.read_bytes())["metrics"]["temporal"]["held_drift_positions"] == []
 
+    # Same samples, but hashing a playlist does not cover its pictures.
+    playlist = tmp_path/"indirect.nut"
+    playlist.write_text("ffconcat version 1.0\nfile lossless.nut\n")
+    proc, summary = run(playlist, lossless, "indirect")
+    assert proc.returncode == 2 and not summary.exists()
+
     report.write_text(json.dumps(receipt))
     slower = tmp_path/"slower.nut"
     encode(slower, original, rate=25)

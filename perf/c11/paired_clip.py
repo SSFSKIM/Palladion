@@ -64,6 +64,8 @@ def compare_streams(source, decoded, extent, rate, n, source_pts, decoded_pts, r
 
     Read both exact PTS sequences (seconds) before pixels. The caller owns the readers
     and must check both producers' exit status before accepting the result.
+    Each producer must progress independently: a single writer that blocks on
+    the decoded pipe before finishing a source picture can deadlock this loop.
     """
     w, h = extent
     require(all(evidence._positive(v) and v % 2 == 0 for v in extent)
