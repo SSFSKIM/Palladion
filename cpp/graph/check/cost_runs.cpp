@@ -96,7 +96,19 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
       for (std::uint32_t round = 0; round < kRounds; ++round)
         for (Lowering& l : ls) {
           const check::Run r = run_of(ch, "cost.runs." + ch.name + "." + l.name, w, h, l.tuning);
-          Outcome out = execute(&l == &ls[0] ? reference : ex, r);
+          // Its span (gpu_span_ns) includes the next unit's admission: a sample whose admission waited is void.
+          std::uint32_t voided = 0;
+          Outcome failed;
+          failed.error = "every retake of the sample waited for an admission";
+          Outcome out = unwaitedSample<Outcome>(
+              [&](std::uint64_t& waits) {
+                Outcome o = execute(&l == &ls[0] ? reference : ex, r);
+                waits = o.room_waits;
+                return o;
+              },
+              failed, voided);
+          if (voided) std::printf("graph-cost runs %s: %u timed sample(s) voided (an admission waited), re-taken\n",
+                                  r.name.c_str(), voided);
           ASSERT_EQ(out.error, "") << r.name;
           if (&l == &ls[0]) {
             EXPECT_TRUE(out.runs.empty() && !out.time_cuts) << r.name << ": the whole lowering was cut";

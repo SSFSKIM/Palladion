@@ -1,0 +1,464 @@
+// How graph-check and graph-cost wait for room (C12 N3): an admission, a record() placement or a frame's growth that is
+// answered "wait" waits for its event and retries, in a loop, until it is served or refused for good, under a
+// wall-clock cap. Every admission, record and grow under cpp/graph/check comes through admitWaiting, recordWaiting or
+// growWaiting (check_opens.sh refuses any other), and the three share one round (RoomWait): its cap, its reclaim step,
+// its counters and its figures. Header-only on gpu.h, so the libraries that admit (pld_graph_check,
+// pld_graph_calibrate) and the binaries share it.
+//
+// Why: a frame pool keeps the chunks earlier configs used, idle, until its reclaim step frees them; back-to-back
+// configs reach the pool's bound with idle chunks of other sizes, and an admission is refused with a Wait (Bound) that
+// the reclaim step answers (R2's first mini run: two KosmicKrisp admissions refused so, and taken as failures); a frame
+// lent a larger idle chunk there meets its own loan at record (OwnEvent(LoansEnd)). The loop is N2's contract (gpu.h,
+// "Progress"): one retry is not guaranteed to pass, repeated rounds progress. The cap turns a real leak into a red with
+// the pool's figures, never a hang or a silent pass.
+//
+// Every call runs on the arm's own thread, one request at a time, so at most one frame per scope waits while holding
+// memory: OwnEvent(AHolderEnds) cannot reach it by contract (gpu.h, Refusal::Action::AHolderEnds), and is failed by name
+// as a harness defect if it does. The helper holds that to account per device: a call whose wait is still outstanding
+// (it gave up at its cap with its ticket or growth registered) is the device's outstanding wait until its event is
+// called, its frame is called again or its frame ends, and any other call on the device that starts before then fails
+// by name as a harness defect (RoomWait::busy).
+#pragma once
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "palladion/gpu/gpu.h"
+
+namespace palladion::graph::check {
+
+// The cap on one call's waiting, every round of it (a LoansEnd redo's readmission included): the reclaim step answers
+// a Bound wait in milliseconds under pressure (its idle trim waits reclaimIdleMs, 250 ms), so 10 s is far past any
+// legitimate wait and short against any job's timeout.
+inline constexpr std::chrono::milliseconds kAdmissionWait{10'000};
+
+// A device's waits so far: printed as the device closes (graph_open.h), a nonzero count on a quiet host being a
+// finding about idle buildup.
+struct RoomWaits {
+  std::uint64_t waits = 0;         // rounds waited on a ticket or a growth
+  std::uint64_t calls = 0;         // admissions, records and grows that waited at least once
+  std::uint64_t loan_redos = 0;    // OwnEvent(LoansEnd) answered by a readmission without loans
+  std::uint64_t freed_rounds = 0;  // rounds whose reclaim step freed (Reclaimed::freed() > 0)
+  double ms = 0;
+};
+inline std::mutex& roomWaitsLock() {
+  static std::mutex m;
+  return m;
+}
+inline std::map<const gpu::Device*, RoomWaits>& roomWaitsTable() {
+  static std::map<const gpu::Device*, RoomWaits> t;
+  return t;
+}
+// A device's outstanding wait: the call whose round registered on an event that has not been called yet. `frame` is
+// the frame it waits for (a placement's or a growth's); an admission's has none, and only its ticket resolves it.
+struct OutstandingWait {
+  std::uint64_t round = 0;  // the round's token: a late event clears only its own entry
+  bool has_frame = false;
+  std::weak_ptr<gpu::Frame> frame;
+  std::string what;  // the call's text and the request it waits with
+};
+inline std::map<const gpu::Device*, OutstandingWait>& outstandingTable() {  // under roomWaitsLock
+  static std::map<const gpu::Device*, OutstandingWait> t;
+  return t;
+}
+// The device's waits, taken out of the table (so a later device at the same address starts at zero), with its
+// outstanding wait (the device is closing).
+inline RoomWaits takeRoomWaits(const gpu::Device& d) {
+  std::lock_guard<std::mutex> l(roomWaitsLock());
+  RoomWaits w;
+  if (auto it = roomWaitsTable().find(&d); it != roomWaitsTable().end()) {
+    w = it->second;
+    roomWaitsTable().erase(it);
+  }
+  outstandingTable().erase(&d);
+  return w;
+}
+// The other frames an arm holds in the frame root while one request of its waits: a wait they starve cannot be served
+// by anything but their end, which the arm will not do (a carried frame keeps what the next unit continues; a measured
+// or filler frame is the measurement). Its timeout says so (RoomWait::failure), and is the harness's budget to fix.
+struct HeldOthers {
+  std::uint64_t frames = 0, bytes = 0;  // bytes: their reservations (Frame::reserved)
+};
+
+inline std::string roomWaitsLine(const RoomWaits& w) {
+  char b[200];
+  std::snprintf(b, sizeof b,
+                "[graph-check] room waits %llu (%llu calls), LoansEnd redos %llu, reclaim rounds that freed %llu, "
+                "%.1f ms in all",
+                (unsigned long long)w.waits, (unsigned long long)w.calls, (unsigned long long)w.loan_redos,
+                (unsigned long long)w.freed_rounds, w.ms);
+  return b;
+}
+
+inline const char* obstacleName(gpu::RoomObstacle o) {
+  switch (o) {
+    case gpu::RoomObstacle::None: return "none";
+    case gpu::RoomObstacle::Bound: return "Bound";
+    case gpu::RoomObstacle::Budget: return "Budget";
+    case gpu::RoomObstacle::Device: return "Device";
+    case gpu::RoomObstacle::Gate: return "Gate";
+    case gpu::RoomObstacle::Surface: return "Surface";
+    case gpu::RoomObstacle::Growth: return "Growth";
+    case gpu::RoomObstacle::Frame: return "Frame";
+  }
+  return "?";
+}
+
+// What the device's frame root holds at a moment: the figures a timed-out call reports. held is not readable today:
+// `held >= used + idle` is a lower bound (the pool's held also counts retiring chunks and a lent chunk's extra), never a
+// total. The one seam: when Budget::pool() lands (N2's form 2 row), held and retiring fill here, and nothing else
+// changes. Read on the arm's thread only: outstanding() takes the device's lock.
+struct PoolReading {
+  std::uint64_t limit = 0, used = 0, idle = 0, pending_frees = 0;
+};
+inline PoolReading readPool(gpu::Device& d, gpu::Budget& b) {
+  PoolReading p;
+  p.limit = b.limit(), p.used = b.used();
+  const gpu::Outstanding o = d.outstanding();  // idleBytes sums every root's; only the frame root has frame chunks
+  p.idle = o.idleBytes, p.pending_frees = o.pendingFrees;
+  return p;
+}
+
+// One call's waiting: its cap, its rounds and its figures. A round registers on its event (a refusal's ticket, or a
+// growth's done), runs the reclaim step where the device has no reclaim thread, and blocks on this call's own condition
+// variable until the event is called or the cap passes. The event's callback only signals: it may run before the
+// registration returns, or on another thread, never under the layer's lock.
+class RoomWait {
+ public:
+  RoomWait(gpu::Device& d, std::string what, std::chrono::milliseconds cap, HeldOthers others = {})
+      : d_(d), what_(std::move(what)), cap_(cap), others_(others), t0_(clock::now()) {}
+  RoomWait(const RoomWait&) = delete;
+  RoomWait& operator=(const RoomWait&) = delete;
+  // The device's counters take this call's rounds as it ends.
+  ~RoomWait() {
+    if (!rounds_ && !redos_) return;
+    std::lock_guard<std::mutex> l(roomWaitsLock());
+    RoomWaits& w = roomWaitsTable()[&d_];
+    w.waits += rounds_, ++w.calls, w.loan_redos += redos_, w.freed_rounds += freed_rounds_, w.ms += ms();
+  }
+
+  gpu::Device& device() const { return d_; }
+  const std::string& what() const { return what_; }
+  std::uint64_t rounds() const { return rounds_; }
+  std::uint64_t redos() const { return redos_; }
+  double ms() const { return std::chrono::duration<double, std::milli>(clock::now() - t0_).count(); }
+  double waited_ms() const { return rounds_ ? ms() : 0; }
+
+  // "" when the call may start on its device; else the harness defect by name: another call's wait on the device is
+  // still outstanding. `own` is the frame this call works on (null for an admission): its next call resolves its own
+  // frame's outstanding wait, and an ended frame's resolves too.
+  std::string busy(const gpu::Frame* own) const {
+    std::lock_guard<std::mutex> l(roomWaitsLock());
+    auto it = outstandingTable().find(&d_);
+    if (it == outstandingTable().end()) return {};
+    const OutstandingWait& o = it->second;
+    if (o.has_frame) {
+      const std::shared_ptr<gpu::Frame> f = o.frame.lock();
+      if (!f || f.get() == own) {
+        outstandingTable().erase(it);
+        return {};
+      }
+    }
+    return what_ + " began while " + o.what +
+           " is still outstanding on this device (its event not called, its frame neither called again nor ended): "
+           "a harness defect (one outstanding wait per device)";
+  }
+
+  // A LoansEnd redo (recordWaiting): one round, under the same cap.
+  void redo() { ++redos_, ++rounds_; }
+
+  // Waits on a refusal's ticket, `refused` its entry's text: "" when it is called (retry now), else why not (the cap,
+  // with the pool's figures, or a defect).
+  // `frame` is the frame whose placement waits (null for an admission).
+  std::string onTicket(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused,
+                       const std::shared_ptr<gpu::Frame>& frame = nullptr) {
+    auto s = pend(frame, refused);
+    if (!b.whenRoom(r.ticket(), [s] { s->fire(true, {}); })) {
+      s->settle();
+      return failure(b, r, refused, "was refused with a ticket its budget does not wait on (a harness defect)");
+    }
+    return block(b, r, refused, s);
+  }
+
+  // Grows `frame` with `grow` (one of Frame::grow's two forms, given the done to pass) and waits on its answer:
+  // Granted, "" at once; Refused, why; Waiting, its done's answer under the cap.
+  template <class GrowCall>
+  std::string onGrow(const std::shared_ptr<gpu::Frame>& frame, std::uint64_t bytes, GrowCall grow) {
+    gpu::Budget& b = d_.frameBudget();
+    const std::string asked = "a growth of " + std::to_string(bytes) + " bytes";
+    auto s = pend(frame, asked);
+    const gpu::Grow g = grow([s](bool granted, const std::string& why) { s->fire(granted, why); });
+    if (g != gpu::Grow::Waiting) s->settle();
+    if (g == gpu::Grow::Granted) return {};
+    if (g == gpu::Grow::Refused) return failure(b, {}, asked, "was refused at once (larger than its budget can ever hold)");
+    if (std::string e = block(b, {}, asked, s); !e.empty()) return e;
+    if (!s->granted)
+      return failure(b, {}, asked, "was refused: " + s->why + " (done(false): the frame is to end, never retried)");
+    return {};
+  }
+
+  // The figures of a call that failed after waiting, or a defect's: the pool, the refusal's obstacle and bytes, the time
+  // and the rounds.
+  std::string failure(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused, const std::string& why) const {
+    const PoolReading p = readPool(d_, b);
+    char f[400];
+    std::snprintf(f, sizeof f,
+                  " (limit %llu, used %llu, held >= used + idle = %llu, idle %llu, pending frees %llu; obstacle %s, "
+                  "ticket %llu bytes; %.1f ms waited over %llu rounds)",
+                  (unsigned long long)p.limit, (unsigned long long)p.used, (unsigned long long)(p.used + p.idle),
+                  (unsigned long long)p.idle, (unsigned long long)p.pending_frees, obstacleName(r.obstacle()),
+                  (unsigned long long)r.bytes(), ms(), (unsigned long long)rounds_);
+    return what_ + " " + why + ": " + refused + f;
+  }
+
+  // The wait's own state, shared with its event's callback: fire() is the event (it clears the device's outstanding
+  // wait if it is still this round's, then wakes the call), settle() clears it where no event was registered.
+  struct Signal {
+    const gpu::Device* d = nullptr;
+    std::uint64_t round = 0;
+    std::mutex m;
+    std::condition_variable cv;
+    bool set = false, granted = true;
+    std::string why;
+    void settle() {
+      std::lock_guard<std::mutex> l(roomWaitsLock());
+      auto it = outstandingTable().find(d);
+      if (it != outstandingTable().end() && it->second.round == round) outstandingTable().erase(it);
+    }
+    void fire(bool g, std::string w) {
+      settle();
+      {
+        std::lock_guard<std::mutex> l(m);
+        set = true, granted = g, why = std::move(w);
+      }
+      cv.notify_all();
+    }
+  };
+
+ private:
+  using clock = std::chrono::steady_clock;
+
+  // A round's signal, registered as the device's outstanding wait before its event is: the event may be called before
+  // the registration returns.
+  std::shared_ptr<Signal> pend(const std::shared_ptr<gpu::Frame>& frame, const std::string& request) {
+    static std::atomic<std::uint64_t> next{0};
+    auto s = std::make_shared<Signal>();
+    s->d = &d_, s->round = ++next;
+    OutstandingWait o;
+    o.round = s->round, o.has_frame = frame != nullptr, o.frame = frame, o.what = what_ + " (" + request + ")";
+    std::lock_guard<std::mutex> l(roomWaitsLock());
+    outstandingTable()[&d_] = std::move(o);
+    return s;
+  }
+
+  // One round: the reclaim step, then a block until `s` fires or the cap passes.
+  std::string block(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused, const std::shared_ptr<Signal>& s) {
+    ++rounds_;
+    if (!d_.options().reclaimThread) {
+      // Reclaimed is read exactly as the frame loop's port reads it (its "freed" is `allowed && freed() > 0`):
+      //  - allowed false is a harness defect (reclaim refused on a frame-path thread; this runs on the arm's own
+      //    thread, outside every hook), failed by name and never retried;
+      //  - a round progressed only when freed() > 0: the non-speculative bytes whose release this step completed.
+      //    Speculative bytes, deferred frees and pressure only just started are not progress, so a loop of refuse,
+      //    make and free never looks like it. Either way the wait stays on the event, under the same cap.
+      const gpu::Reclaimed rc = d_.reclaim();
+      if (!rc.allowed) return failure(b, r, refused, "could not run the reclaim step (refused on a frame-path thread: a harness defect)");
+      if (rc.freed() > 0) ++freed_rounds_;
+    }
+    std::unique_lock<std::mutex> l(s->m);
+    if (s->cv.wait_until(l, t0_ + cap_, [&] { return s->set; })) return {};
+    l.unlock();
+    const std::string cap = "was not served within " + std::to_string(cap_.count()) + " ms";
+    if (!others_.frames) return failure(b, r, refused, cap);
+    return failure(b, r, refused,
+                   cap + ": the arm holds " + std::to_string(others_.frames) + " other frames in this root (" +
+                       std::to_string(others_.bytes) +
+                       " bytes) while its request waits: the harness needs more budget");
+  }
+
+  gpu::Device& d_;
+  std::string what_;
+  std::chrono::milliseconds cap_;
+  HeldOthers others_;
+  clock::time_point t0_;
+  std::uint64_t rounds_ = 0, redos_ = 0, freed_rounds_ = 0;
+};
+
+// The one admission (check_opens.sh's single exception): admits `r` on `b`, waiting while the answer is a Wait and
+// retrying with the latest refusal's lineage, until a frame or a Never. Null with `error` otherwise.
+inline std::shared_ptr<gpu::Frame> admitWith(RoomWait& w, gpu::Budget& b, gpu::Reservation r, std::string& error) {
+  for (;;) {
+    gpu::Admission a = w.device().admit(b, r);
+    if (a.frame) return std::move(a.frame);
+    if (!a.refused.waits()) {
+      error = w.what() + ": a frame of " + std::to_string(r.total()) + " bytes was refused for good: " + a.what;
+      return nullptr;
+    }
+    if (std::string e = w.onTicket(b, a.refused, "a frame of " + std::to_string(r.total()) + " bytes: " + a.what);
+        !e.empty()) {
+      error = e;
+      return nullptr;
+    }
+    r.retryOf = a.refused.lineage();  // a retry presents its refusal's lineage (Reservation::retryOf)
+  }
+}
+
+struct Admitted {
+  std::shared_ptr<gpu::Frame> frame;  // null: `error` says why
+  std::string error;
+  std::uint64_t waits = 0;  // the rounds it waited
+  double waited_ms = 0;
+};
+
+// Admits `r` on `b` (admitWith), under `cap`. `others`: the frames the arm holds in the root meanwhile.
+inline Admitted admitWaiting(gpu::Device& d, gpu::Budget& b, const gpu::Reservation& r, const std::string& what,
+                             HeldOthers others = {}, std::chrono::milliseconds cap = kAdmissionWait) {
+  RoomWait w(d, what, cap, others);
+  Admitted out;
+  out.error = w.busy(nullptr);
+  if (out.error.empty()) out.frame = admitWith(w, b, r, out.error);
+  out.waits = w.rounds(), out.waited_ms = w.waited_ms();
+  return out;
+}
+
+// How recordWaiting readmits its frame for a LoansEnd redo: the frame's budget and reservation, and what the frame
+// needs before it is recorded (its stream data). None for a frame admitted with Reservation::noLoan from the start (one
+// that may be continued with what an earlier recording kept, where readmitting would lose those slots): it holds no
+// loan, so a LoansEnd on it breaks the layer's contract and fails by name.
+struct Readmit {
+  gpu::Budget* budget = nullptr;
+  gpu::Reservation reservation;
+  std::function<bool(gpu::Frame&, std::string*)> prepare;  // may be empty
+};
+
+struct Recorded {
+  std::shared_ptr<gpu::Recording> rec;  // Recording, or null: `error` says why
+  std::string error;
+  std::uint64_t waits = 0, redos = 0;
+};
+
+// Records `g` on `frame`, waiting while the placement is answered "wait", until it records or is refused for good:
+//  - Wait on a Frame ticket (the frame's own reservation cannot hold it): Frame::grow(graph), then record again;
+//  - Wait on any other ticket: whenRoom on it, then record again (the same graph and bindings on the same frame: the
+//    layer keys the frame's placement lineage by the request, so the retry is the same request; record takes none);
+//  - OwnEvent(LoansEnd), the frame's own loans in the way: the frame ends and is readmitted without loans, then
+//    recorded again (readmit, below), once: a second LoansEnd breaks the layer's contract and fails by name;
+//  - OwnEvent(AHolderEnds): a harness defect (one waiting frame per scope cannot receive it), failed by name;
+//  - Never: failed, with its text.
+// `frame` is the frame recorded on at the end (a redo replaces it).
+inline Recorded recordWaiting(gpu::Device& d, std::shared_ptr<gpu::Frame>& frame, const gpu::PassGraph& g,
+                              const gpu::Bindings& bindings, const gpu::GraphLabels& labels, const std::string& what,
+                              const Readmit* readmit, HeldOthers others = {},
+                              std::chrono::milliseconds cap = kAdmissionWait) {
+  RoomWait w(d, what, cap, others);
+  Recorded out;
+  const auto done = [&](std::string error) {
+    out.error = std::move(error);
+    out.waits = w.rounds(), out.redos = w.redos();
+    if (!out.error.empty()) out.rec.reset();
+    return std::move(out);
+  };
+  if (std::string e = w.busy(frame.get()); !e.empty()) return done(e);
+  for (;;) {
+    out.rec = d.record(frame, g, bindings, labels);
+    if (out.rec->state() == gpu::RecordingState::Recording) return done({});
+    const gpu::Refusal r = out.rec->refused();
+    const std::string text = out.rec->refusal();
+    out.rec.reset();  // the refused recording goes before the next call
+    switch (r.state()) {
+      case gpu::Refusal::State::Wait: {
+        std::string e;
+        if (r.obstacle() == gpu::RoomObstacle::Frame) {
+          e = w.onGrow(frame, frame->shortfall(g), [&](auto fire) { return frame->grow(g, std::move(fire)); });
+        } else {
+          e = w.onTicket(d.frameBudget(), r, "the graph's placement: " + text, frame);
+        }
+        if (!e.empty()) return done(e);
+        continue;
+      }
+      case gpu::Refusal::State::OwnEvent:
+        if (r.action() == gpu::Refusal::Action::AHolderEnds)
+          return done(what + ": the graph's placement was answered OwnEvent(AHolderEnds), which a caller with one waiting "
+                             "frame per scope cannot receive (a harness defect): " + text);
+        if (r.action() == gpu::Refusal::Action::LoansEnd) {
+          // ---- LoansEnd: the frame's own loans are the obstacle (gpu.h, Refusal::Action::LoansEnd: "a redo admitted
+          // without loans (Reservation::noLoan) does not meet it"). The frame ends and is readmitted through the same
+          // admission with noLoan, as a new arrival (retryOf empty: LoansEnd is no admission refusal, so it hands back
+          // no lineage; a Wait of the readmission retries on that admission's own), its stream data prepared again,
+          // then recorded again. All of it is one round under the same cap.
+          if (!readmit)
+            return done(what + ": CONTRACT VIOLATION: the graph's placement was answered OwnEvent(LoansEnd) on a "
+                               "frame admitted without loans (Reservation::noLoan), which a redo without loans does "
+                               "not meet (gpu.h, Refusal::Action::LoansEnd): " + text);
+          if (w.redos())
+            return done(what + ": CONTRACT VIOLATION: the frame readmitted without loans (Reservation::noLoan) met "
+                               "OwnEvent(LoansEnd) again, which a redo without loans does not meet (gpu.h, "
+                               "Refusal::Action::LoansEnd): " + text);
+          w.redo();
+          frame->release();
+          frame.reset();
+          gpu::Reservation again = readmit->reservation;
+          again.noLoan = true;
+          again.retryOf = {};
+          std::string e;
+          frame = admitWith(w, *readmit->budget, again, e);
+          if (!frame) return done(e);
+          if (readmit->prepare && !readmit->prepare(*frame, &e))
+            return done(what + ": the frame readmitted without loans could not be prepared: " + e);
+          continue;
+          // ---- end LoansEnd
+        }
+        return done(what + ": the graph's placement was answered an own event no placement answers: " + text);
+      case gpu::Refusal::State::Never:
+      case gpu::Refusal::State::None: break;
+    }
+    return done(what + " was refused: " + text);
+  }
+}
+
+struct Grown {
+  bool granted = false;  // false: `error` says why
+  std::string error;
+  std::uint64_t waits = 0;
+};
+
+// Grows `frame` by `bytes` for `key`, waiting while the growth waits, until it is granted or refused (a done(false) is
+// the layer's "end this frame", never retried).
+inline Grown growWaiting(gpu::Device& d, const std::shared_ptr<gpu::Frame>& frame, std::uint32_t key,
+                         std::uint64_t bytes, const std::string& what, HeldOthers others = {},
+                         std::chrono::milliseconds cap = kAdmissionWait) {
+  RoomWait w(d, what, cap, others);
+  Grown out;
+  out.error = w.busy(frame.get());
+  if (out.error.empty())
+    out.error = w.onGrow(frame, bytes, [&](auto fire) { return frame->grow(key, bytes, std::move(fire)); });
+  out.granted = out.error.empty();
+  out.waits = w.rounds();
+  return out;
+}
+
+// A timed sample whose admission or placement waited is void: `take` runs the sample and says how many rounds it
+// waited; a sample that waited is discarded and re-taken, at most `retakes` times, and never averaged in. `voided`
+// counts the discarded ones (printed beside the timing). After the last retake a sample that still waited is void too,
+// and the result is that of a failed sample (`failed`).
+template <class Sample>
+Sample unwaitedSample(const std::function<Sample(std::uint64_t& waits)>& take, Sample failed, std::uint32_t& voided,
+                      std::uint32_t retakes = 3) {
+  voided = 0;
+  for (std::uint32_t i = 0; i <= retakes; ++i) {
+    std::uint64_t waits = 0;
+    Sample s = take(waits);
+    if (!waits) return s;
+    ++voided;
+  }
+  return failed;
+}
+
+}  // namespace palladion::graph::check

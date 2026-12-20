@@ -13,6 +13,8 @@
 
 namespace palladion::graph::check {
 
+struct HeldOthers;  // frame_admit.h
+
 inline constexpr std::size_t kPreflightExecutions = 50;
 inline constexpr std::uint64_t kAwakeBandNs = 20'000;
 struct AwakeSample {
@@ -43,8 +45,9 @@ class KeepAwake {
   explicit KeepAwake(gpu::Device& device, std::function<void()> settle = {});
 
   /// Records the unbracketed filler, submits both in immediate succession, waits on the measured one.
-  /// Returns its serial, zero on failure. The caller owns the measured frame, recording and pipelines.
-  gpu::Serial execute(std::span<const gpu::SegmentRef> measured, std::string& error) const;
+  /// Returns its serial, zero on failure. The caller owns the measured frame, recording and pipelines; `held` names
+  /// what it holds in the frame root while the filler is admitted and recorded (the measured frame).
+  gpu::Serial execute(std::span<const gpu::SegmentRef> measured, HeldOthers held, std::string& error) const;
 
   /// The same filler alone: wall time including admission, recording, submission, wait and release.
   std::uint64_t filler_wall_ns(std::string& error) const;
@@ -56,7 +59,7 @@ class KeepAwake {
 
  private:
   gpu::Serial launch(std::span<const gpu::SegmentRef> measured, bool separate, std::uint64_t* wall_ns,
-                     std::string& error) const;
+                     HeldOthers held, std::string& error) const;
   gpu::Device& device_;
   std::function<void()> settle_;
   std::shared_ptr<gpu::Pipeline> pipeline_;

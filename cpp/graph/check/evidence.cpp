@@ -1,4 +1,5 @@
 #include "evidence.h"
+#include "frame_admit.h"
 
 #include <algorithm>
 #include <bit>
@@ -293,13 +294,20 @@ std::vector<std::uint32_t> run_graph(gpu::Device& d, const gpu::PassGraph& g, st
                                      const std::function<gpu::PassEncoder*(gpu::List&, std::uint32_t)>& open,
                                      const std::function<void(std::uint32_t, gpu::PassEncoder*)>& record,
                                      const std::function<void()>& settle, const std::string& what, std::string* error) {
-  gpu::Admission adm = d.admit(d.frameBudget(), d.need(g));
+  Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), what + "'s frame");
   if (!adm.frame) {
-    *error = what + "'s frame was not admitted: " + adm.what;
+    *error = adm.error;
     return {};
   }
   std::shared_ptr<gpu::Frame> frame = adm.frame;
-  std::shared_ptr<gpu::Recording> rec = d.record(frame, g);
+  const Readmit again{&d.frameBudget(), d.need(g), {}};
+  Recorded recorded = recordWaiting(d, frame, g, {}, {}, what, &again);
+  if (!recorded.rec) {
+    *error = recorded.error;
+    if (frame) frame->release();
+    return {};
+  }
+  std::shared_ptr<gpu::Recording> rec = std::move(recorded.rec);
   struct Taken {
     std::mutex m;
     std::vector<std::uint32_t> words;
@@ -312,11 +320,6 @@ std::vector<std::uint32_t> run_graph(gpu::Device& d, const gpu::PassGraph& g, st
     frame.reset();
     pipes.clear();
   };
-  if (rec->state() != gpu::RecordingState::Recording) {
-    *error = what + " was refused: " + rec->refusal();
-    let_go();
-    return {};
-  }
   gpu::Recording* raw = rec.get();
   rec->onSegment([taken, raw, readbacks](gpu::SegmentEvent&) {
     std::lock_guard<std::mutex> l(taken->m);

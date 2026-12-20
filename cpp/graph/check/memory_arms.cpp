@@ -1,5 +1,6 @@
 // graph-cost's memory arms (memory_arms.h).
 #include "memory_arms.h"
+#include "frame_admit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -266,23 +267,24 @@ Ran run(gpu::Device& d, const Kernels& k, const Plan& p, const std::function<voi
     out.error = p.arm + " (" + p.form + "): the graph breaks " + invalid;
     return out;
   }
-  gpu::Admission adm = d.admit(d.frameBudget(), d.need(g));
+  Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), p.arm + " (" + p.form + ")");
   if (!adm.frame) {
-    out.error = p.arm + " (" + p.form + "): a frame of " + std::to_string(d.need(g).total()) + " bytes was not admitted: " +
-                adm.what;
+    out.error = adm.error;
     return out;
   }
   std::shared_ptr<gpu::Frame> f = adm.frame;
-  std::shared_ptr<gpu::Recording> r = d.record(f, g);
+  const Readmit again{&d.frameBudget(), d.need(g), {}};
+  Recorded recorded = recordWaiting(d, f, g, {}, {}, p.arm + " (" + p.form + ")", &again);
+  if (!recorded.rec) {
+    out.error = recorded.error;
+    if (f) f->release();
+    return out;
+  }
+  std::shared_ptr<gpu::Recording> r = std::move(recorded.rec);
   const auto let_go = [&] {
     r.reset();
     f->release();
   };
-  if (r->state() != gpu::RecordingState::Recording) {
-    out.error = p.arm + " (" + p.form + "): the graph was refused: " + r->refusal();
-    let_go();
-    return out;
-  }
   // The outputs are readable inside the hook of the segment that wrote them (gpu.h, Recording::readback); after the
   // wait the recording may have let its memory go.
   struct Taken {
