@@ -1009,7 +1009,10 @@ TEST_F(MathPackage, StreamOnly) {
             << " setup_peak_B=" << setup_peak << " replay_peak_B=" << replay_peak << '\n';
   EXPECT_EQ(total.patches,0u) << "still materializing packed override patches";
   EXPECT_EQ(total.patch_capacity,0u);
-  EXPECT_EQ(total.sites,window ? 64020993u : edited ? 6570958u : 2794953u);
+  // A lone different opening cannot force seven ordinary pose grids.
+  EXPECT_EQ(fallback_records,0u);
+  EXPECT_EQ(fallback_capacity,0u);
+  EXPECT_LT(total.sites,window ? 64020993u : edited ? 6570958u : 2794953u);
   EXPECT_EQ(handoff,window ? 46479264u : edited ? 7544972u : 2381468u);
   if (!edited && !window) {
     EXPECT_LT(total.compared, 87066624u) << "compared all 32 opening records per candidate";
