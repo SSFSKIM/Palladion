@@ -447,6 +447,7 @@ TEST(NamedCase, CancelThenStale) {
   const Result r = run(cancelThenStale());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
+  EXPECT_GT(r.witness.freshAfterCancel, 0u);     // the new attempt instantiated cold, never on the retired frame
   EXPECT_GT(r.witness.staleRefusals, 0u);         // A's queued commit refused at the check
   EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check ran while the cancel's guard write was queued, and won
   EXPECT_GT(r.witness.cancelsLostToCommit, 0u);    // ... and the record counts the cancel that lost (A keeps no cause)
@@ -470,6 +471,7 @@ TEST(NamedCase, StopLandsOnCommit) {
   const Result r = run(stopLandsOnCommit());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
+  EXPECT_GT(r.witness.stoppedPastReader, 0u);
   EXPECT_GT(r.witness.stoppedButCommitted, 0u);  // a check ran while the stop's write was queued, and won
   EXPECT_GT(r.witness.stopRefusals, 0u);         // a check ran after it, and was refused
   EXPECT_TRUE(r.witness.ends.count("cancelled;"));
@@ -521,12 +523,14 @@ TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   const Result r = run(parks());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
+  EXPECT_GT(r.witness.freshAfterRevoke, 0u);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
   // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
   // forecast already counts once (the exclusion); counting it again as held would have deferred it.
   if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
 }
+TEST(Mutant, RetryAfterEligible) { expectRed(parks(), Mutation::RetryAfterEligible, "retired instance:"); }
 // The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
 // counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
 TEST(Mutant, CoverAsksCountedTwice) {
@@ -3165,6 +3169,37 @@ TEST(DeviceRoom, PublishedByOtherJob) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;impossible;"});
+}
+
+// Only one generation fits. In the overlapping case a reader can still pin K when L first waits.
+WorldConfig derivedPressure(bool overlap) {
+  WorldConfig w = world(overlap ? "product/reader-retires" : "product/store-only", 8);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.derivedLimit = w.productBytes = 1;
+  JobPlan j = job(1, overlap ? 3 : 2, 1, 0, overlap ? 2 : 1);
+  for (auto& p : j.positions) p.reads = {kK};
+  j.positions.back().reads = {kK + 1};
+  w.products[kK] = w.products[kK + 1] = UnitPlan{};
+  w.jobs = {j};
+  return w;
+}
+
+TEST(DeviceRoom, DerivedPressure) {
+  for (bool overlap : {false, true}) {
+    const Result r = run(derivedPressure(overlap));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.productWaits, 0u);
+    EXPECT_GT(r.witness.productEvictions, 0u);
+    if (overlap) EXPECT_GT(r.witness.pinnedDuringPressure, 0u);
+  }
+}
+TEST(DeviceRoom, PinUntilCommit) {
+  expectRed(derivedPressure(true), Mutation::PinUntilCommit, "progress: job 1 never");
+}
+TEST(DeviceRoom, PlacementEvictionOnly) {
+  expectRed(derivedPressure(false), Mutation::PlacementEvictionOnly, "progress: job 1 never");
 }
 
 // The first position produces and reads K. Its instance then dies; only the store pins the trusted

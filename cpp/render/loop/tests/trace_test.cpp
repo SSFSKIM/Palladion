@@ -960,6 +960,58 @@ EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t p
   return j;
 }
 
+// Two distinct keys with the same layout. Once the first is trusted, keep exactly its charge
+// available: only the loop can unpin that generation to let the second instantiation finish.
+void productWaitEvicts(bool reclaimThread) {
+  gpu::DeviceOptions o;
+  o.reclaimThread = reclaimThread;
+  Rig r(0, 0, 3, 0, [](const auto& reg) { return graph::test::today_2d(reg); }, false, o);
+  auto first = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto next = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 1, Class::Master, 64, 1, 1, first));
+  ASSERT_TRUE(r.engine->wait(1, 10s));
+  ASSERT_EQ(r.engine->failure(1), Failure::None);
+  ASSERT_TRUE(r.engine->settle(5s));
+  auto& derived = r.w.td->device().derivedBudget();
+  const auto charge = derived.used();
+  ASSERT_GT(charge, 0u);
+  ASSERT_EQ(r.engine->holding().products, 1u);
+  derived.setLimit(charge);
+  auto job = jobAt(r, 2, Class::Master, 64, 1, 1, next);
+  job.renderEpoch = ir::blake3(std::span<const std::uint8_t>{});
+  r.engine->add(std::move(job));
+  const bool ended = r.engine->wait(2, 5s);
+  r.engine->read([&](const Core& c) {
+    std::printf("[trace] ProductWaitEvicts reclaimThread %d job 2 ended %d product tickets outstanding %llu\n%s",
+                int(reclaimThread), int(c.jobDone(2)), (unsigned long long)EngineTestPeer::productTicketsOutstanding(*r.engine),
+                c.describe().c_str());
+  });
+  if (!ended) {
+    ADD_FAILURE() << "Engine::wait: job 2 never ended";
+    r.engine->cancel(2);
+    derived.setLimit(charge * 2);
+    return;
+  }
+  ASSERT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
+  ASSERT_TRUE(r.engine->settle(5s));
+  EXPECT_EQ(next->committed(), std::vector<std::uint32_t>{0});
+  EXPECT_EQ(derived.used(), charge);
+  r.engine->read([&](const Core& c) {
+    std::size_t evicted = 0, trusted = 0;
+    for (const auto& [key, claim] : c.claims()) {
+      evicted += claim.state == ClaimState::Abandoned;
+      trusted += claim.state == ClaimState::Trusted;
+    }
+    EXPECT_EQ(evicted, 1u);
+    EXPECT_EQ(trusted, 1u);
+  });
+}
+
+TEST(TraceLoop, ProductWaitEvictsStoreOnlyGeneration) {
+  for (bool reclaimThread : {false, true}) productWaitEvicts(reclaimThread);
+}
+
 // What one frame of today's graph at `side` charges the frame pool (its chunks, exact below 1 MiB): one position on a
 // device of its own, read from the pool once the job is done.
 std::uint64_t frameBytesAt(std::uint32_t side) {

@@ -134,6 +134,9 @@ enum class Mutation : std::uint8_t {
   CountFinal,                // the old lone-bind rule, regardless of an outstanding free         -> progress
   NonWinnerFinal,            // judge while a different position can still return room            -> progress
   EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
+  RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
+  PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  PlacementEvictionOnly,    // no owner pressure for a derived-product wait                      -> progress
   KeepProducts,              // do not evict unpinned generations before judging                   -> progress
   ReturnOnEmission,          // a replacement takes its own victim's room before release reports -> progress
   PostponeOnMaker,           // let a stream of fresh makers keep the winner from revoking        -> progress
@@ -515,6 +518,7 @@ struct Effect {
   bool noLoan = false;
   // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
   bool waitOnRefusal = false;
+  bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
   bool remake = false;  // Record: a pass-open failure invalidated this recording's produced bindings
   std::uint64_t value = 0;
   struct Entry {
@@ -742,6 +746,7 @@ class Core {
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   Phase phase(AttemptId) const;
+  bool needsInstance(AttemptId) const;  // source pins end once every reader and trust check is done
   std::uint32_t attemptLeases(AttemptId) const;
   JobId jobOf(AttemptId) const;
   AttemptId current(JobId, std::uint32_t stream, std::uint32_t pos) const;
@@ -1114,6 +1119,7 @@ class Core {
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out
+  std::size_t productWaiters_ = 0;  // pending Instantiate/Retry room tickets, including cancelled attempts'
   bool reclaimOut_ = false;  // a reclaim is out
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
   bool loadPaused_ = false;  // the load guard pauses master admission and submission

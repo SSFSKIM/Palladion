@@ -134,6 +134,7 @@ struct WorldConfig {
   // The device form: frame chunks, resident allocation and staging, products and an asynchronous free share
   // the device. Worlds size the initial admissions to fit; only an additional placement can hit the device.
   std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
+  std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
   bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
   bool checkReplayOrder = false, checkDeviceTurn = false;
@@ -221,6 +222,8 @@ struct Witness {
                 holderEndsAnswers = 0, yieldedBesideWinner = 0, readmittedBesideWinner = 0,
                 deviceRefusals = 0, deviceStanding = 0, deviceWhileDraining = 0, deviceWhileFreeing = 0,
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
+                freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
+                productWaits = 0, pinnedDuringPressure = 0,
                 keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
@@ -444,6 +447,8 @@ class World {
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
   std::map<std::pair<Key, std::uint64_t>, Product> products;
+  std::set<Req> productWaiters;
+  std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream
   std::map<RangeId, Range> ranges;
   std::uint64_t residentUsed = 0;
@@ -462,6 +467,7 @@ class World {
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
   std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
+  std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
   // Cancels the core took while their attempt lived and had not committed. Not digested: while such an attempt lives
   // the core's state shows the cancel (its death, or its pending cancel), and once its cause is stamped it never changes.
   std::set<AttemptId> cancelTaken;

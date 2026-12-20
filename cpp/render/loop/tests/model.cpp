@@ -904,7 +904,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       r.req = e.req;
       if (third()) {  // the reclaim step completes the frees the planner started
         bool evicted = false, delayed = false;
-        if (e.flag) {
+        if (e.flag || e.productPressure) {
           DeviceRoom room;
           if (cfg.delayFreeCallback && pendingDevice) {
             pendingDevice = 0;  // another thread released it under the lock, then paused before calling us
@@ -914,32 +914,51 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           room.pendingFrees = pendingDevice || cfg.freeStream;
           room.makersInFlight = cfg.makerStream;
           // Device pressure reclaims the idle pool, even where it would normally stay below its floor.
-          if (!idle3.empty()) {
+          if (e.flag && !idle3.empty()) {
             idle3.clear();
             r.flag = true;
           }
           if (cfg.productBytes) {
             for (auto it = products.begin(); it != products.end();) {
               const auto [key, gen] = it->first;
-              if (!core.evictProduct(key, gen)) {
+              const Claim& c = core.claims().at(key);
+              const bool passed = cfg.derivedLimit && (c.gen != gen || c.state == ClaimState::Abandoned ||
+                                                       c.state == ClaimState::Failed);
+              if (!passed && !core.evictProduct(key, gen)) {
+                if (!productWaiters.empty()) ++witness_.pinnedDuringPressure;
                 ++it;
                 continue;
               }
-              for (const auto& [att, inst] : insts)
-                if (core.phase(att) != Phase::Gone)
+              for (const auto& [att, inst] : insts) {
+                const auto phase = core.phase(att);
+                if (!passed && (phase < Phase::Eligible || phase == Phase::Draining))
                   for (const auto& kg : inst.reads)
                     if (kg == it->first) violation = "product: pressure evicted a live instance's read";
+              }
+              // The commit's trust check still needs the original producer's verdict, not a live handle.
+              const Product& p = it->second;
+              if (p.state == Product::State::Complete && !p.tainted && p.by && subs[p.by - 1].final)
+                evictedTrusted.insert(it->first);
               it = products.erase(it);
               ++witness_.productEvictions;
               evicted = true;
             }
             room.pinnedProducts = products.size() * cfg.productBytes;
           }
-          r.room = room;
+          if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
         }
         r.flag |= !freeing.empty();
         freeing.clear();
+        if (evicted) {
+          for (Req req : productWaiters) {
+            Event x;
+            x.kind = Event::Kind::Room;
+            x.req = req;
+            post(x);
+          }
+          productWaiters.clear();
+        }
         if (evicted && !r.flag) ++witness_.evictionOnly;
         // Eviction is the owner's drop before reclaim: a ticket wake, not bytes the step freed.
         // A worker still between posting Recorded and registering would miss the drop until after
@@ -1286,6 +1305,15 @@ void World::execPool(Core& core, const Effect& e) {
         for (Key key : pp.reads) {
           const Resolved r = core.resolve(e.att, key);
           const std::uint64_t gen = core.claims().at(key).gen;
+          if (cfg.derivedLimit && !products.contains({key, gen})) {
+            if ((products.size() + 1) * cfg.productBytes > cfg.derivedLimit) {
+              ++witness_.productWaits;
+              productWaiters.insert(e.req);
+              d.answer = Answer::Wait;
+              break;
+            }
+            products.emplace(std::pair{key, gen}, Product{});
+          }
           if (r == Resolved::Publish) {
             UnitPlan up = cfg.products.at(key);
             if (e.flag || e.value) up.overflow = false;
@@ -1296,6 +1324,10 @@ void World::execPool(Core& core, const Effect& e) {
           }
           inst.reads.emplace_back(key, gen);
           inst.external.push_back(r == Resolved::Read && core.claims().at(key).producer != e.att);
+        }
+        if (d.answer == Answer::Wait) {
+          post(d);
+          break;
         }
         UnitPlan fp = pp.frame;
         if (e.flag || e.value >= fp.demand) {
@@ -1708,6 +1740,10 @@ void World::execPool(Core& core, const Effect& e) {
       }
       if (e.unit + 1 == inst.plans.size()) {
         rec.reads = inst.reads;
+        if (cfg.derivedLimit)
+          for (const auto& kg : rec.reads)
+            if (!products.contains(kg) || products.at(kg).state == Product::State::Empty)
+              violation = "product: a retry read the generation its failed instantiation never produced";
         if (cfg.passOpen != WorldConfig::PassOpen::None)
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state != Product::State::Producing)
@@ -1921,6 +1957,7 @@ void World::execStream(Core& core, const Effect& e) {
         if (holdsDiscarded.count(e.att)) violation = "stale: an attempt whose output was discarded committed";
         const Inst& inst = insts[e.att];
         for (const auto& [key, gen] : inst.reads) {
+          if (evictedTrusted.contains({key, gen})) continue;
           auto pit = products.find({key, gen});
           if (pit == products.end() || pit->second.state != Product::State::Complete || pit->second.tainted ||
               !pit->second.by || !subs[pit->second.by - 1].final)
@@ -2211,6 +2248,29 @@ void World::apply(Core& core, const Action& a) {
         e.reserved = fit != frames.end() ? fit->second.bytes : 0;
       }
       core.step(e, out);
+      if (cfg.revokes || cfg.cancels || cfg.jobCancels) {
+        // Eligibility can go straight to Committing in this step. Commit and discard need the
+        // output, never the source instance. Even a re-armed commit cannot record on it again.
+        for (const auto& [id, inst] : insts) {
+          const Phase p = core.phase(id);
+          if (p >= Phase::Eligible && p <= Phase::Committed) retiredInstances.insert(id);
+          if (!retiredInstances.contains(id)) continue;
+          if (p < Phase::Eligible) violation = "retired instance: its attempt returned to frame work";
+          const auto& old = core.attemptRecords().at(id);
+          if (core.failure(old.job) != Failure::None && core.attemptDead(id)) ++witness_.stoppedPastReader;
+          for (const Effect& x : out) {
+            if (x.att == id && (x.kind == Effect::Kind::Instantiate || x.kind == Effect::Kind::Retry ||
+                               x.kind == Effect::Kind::Prepare || x.kind == Effect::Kind::Record ||
+                               x.kind == Effect::Kind::Drop))
+              violation = "retired instance: an effect uses a finished reader";
+            if (x.kind != Effect::Kind::Instantiate || x.att == id || !x.flag) continue;
+            const auto& fresh = core.attemptRecords().at(x.att);
+            if (fresh.job != old.job || fresh.stream != old.stream || fresh.pos != old.pos) continue;
+            if (old.cause == Cause::Revoked) ++witness_.freshAfterRevoke;
+            if (old.cause == Cause::Cancelled) ++witness_.freshAfterCancel;
+          }
+        }
+      }
       if (cfg.freeStream && e.kind == Event::Kind::Reclaimed && e.room) {
         // The unrelated free just sampled finishes. Its successor is already pending (a
         // continuous stream), whether recovery happened to call the ticket first or not.
@@ -2848,7 +2908,7 @@ std::string World::checkFinal(const Core& core) const {
       if (s.state == Surface::State::Bound || s.state == Surface::State::Finished)
         return "no leak: a surface was never returned";
   if (!queuedCopies.empty()) return "no leak: a queued copy was never carried";
-  if (!roomWaiters.empty() || !residentWaiters.empty()) return "no leak: a room waiter the layer keeps was never called";
+  if (!roomWaiters.empty() || !residentWaiters.empty() || !productWaiters.empty()) return "no leak: a room waiter the layer keeps was never called";
   if (core.ledger().backlog || !core.ledger().grants.empty()) return "no leak: credit was never returned";
   if (!core.quiescent()) return "no leak: an attempt still holds something";
   for (const Rec& r : recs)
@@ -2858,7 +2918,7 @@ std::string World::checkFinal(const Core& core) const {
 
 static void digestEffect(const Effect& e, std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt) {
   w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8 | std::uint64_t(e.noLoan) << 9 |
-              std::uint64_t(e.waitOnRefusal) << 10 | std::uint64_t(e.remake) << 11);
+              std::uint64_t(e.waitOnRefusal) << 10 | std::uint64_t(e.remake) << 11 | std::uint64_t(e.productPressure) << 12);
   reqAt.push_back(w.size());
   w.push_back(rawOf(e.req));
   if (e.kind == Effect::Kind::Reclaim) {
@@ -3019,6 +3079,9 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [r, b] : roomWaiters) R(r), w.push_back(b);
   w.push_back(0x7777);
   for (Req r : residentWaiters) R(r);
+  for (Req r : productWaiters) w.push_back(0x7788), R(r);
+  for (AttemptId id : retiredInstances) w.push_back(0x7799000000000000ull ^ id);
+  for (const auto& [k, gen] : evictedTrusted) w.insert(w.end(), {0x7789, k, gen});
   for (const Rec& r : recs)
     w.insert(w.end(), {std::uint64_t(r.att) << 32 | r.unit << 16 | r.round, r.frame,
                        std::uint64_t(r.submitted) | std::uint64_t(r.delivered) << 8 | std::uint64_t(r.state) << 16 |

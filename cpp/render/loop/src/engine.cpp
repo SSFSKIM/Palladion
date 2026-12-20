@@ -840,9 +840,9 @@ Key Engine::keyOf(const ir::Hash& h) {
   return it->second;
 }
 
-// What the engine holds and nothing needs any more: an attempt the core reports gone (its leases returned, its
-// recordings done, its submissions final), a product generation the store has moved past (a reader that bound it holds
-// it through its instance), and the description of a committed position (its attempts hold their own).
+// Drop an instance after its final trust check (commit reads the job's description, not the instance)
+// or when its attempt is gone, a passed product generation (a reader holds it through its instance),
+// and the description of a committed position (its attempts hold their own).
 void Engine::reclaim() {
   std::vector<AttemptId> ids;
   std::vector<std::pair<JobId, std::uint32_t>> heads;
@@ -857,7 +857,7 @@ void Engine::reclaim() {
   {
     std::lock_guard l(coreM_);
     for (AttemptId id : ids)
-      if (core_.phase(id) == Phase::Gone) gone.push_back(id);
+      if (!core_.needsInstance(id)) gone.push_back(id);
     for (const auto& [k, c] : core_.claims()) claims[k] = {c.gen, c.state};
     for (auto& [j, head] : heads) {
       head = core_.committed(j, 0);
@@ -1288,7 +1288,7 @@ void Engine::execSched(const Effect& e) {
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
-      if (e.flag) evictProducts();
+      if (e.flag || e.productPressure) evictProducts();
       r.flag = reclaimFreed(dev_.reclaim());
       if (e.flag) {
         // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge

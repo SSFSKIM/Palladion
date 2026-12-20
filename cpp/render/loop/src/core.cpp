@@ -53,6 +53,9 @@ const char* name(Mutation m) {
     case Mutation::CountFinal: return "count-final";
     case Mutation::NonWinnerFinal: return "non-winner-final";
     case Mutation::EvictPinned: return "evict-pinned";
+    case Mutation::RetryAfterEligible: return "retry-after-eligible";
+    case Mutation::PinUntilCommit: return "pin-until-commit";
+    case Mutation::PlacementEvictionOnly: return "placement-eviction-only";
     case Mutation::KeepProducts: return "keep-products";
     case Mutation::ReturnOnEmission: return "return-on-emission";
     case Mutation::PostponeOnMaker: return "postpone-on-maker";
@@ -563,13 +566,21 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
   return c.gen;
 }
 
+// Eligible has finished all its readers and trust checks. Only the output waits for commit;
+// keeping source pins too can block the head that must commit before this position.
+bool Core::needsInstance(AttemptId id) const {
+  const Phase p = phase(id);
+  if (p == Phase::Gone) return false;
+  return config_.mutation == Mutation::PinUntilCommit || p < Phase::Eligible || p == Phase::Draining;
+}
+
 bool Core::evictProduct(Key key, std::uint64_t generation) {
   if (config_.mutation == Mutation::KeepProducts) return false;
   auto it = claims_.find(key);
   if (it == claims_.end() || it->second.gen != generation || it->second.state != ClaimState::Trusted) return false;
   const auto kg = std::pair{key, generation};
   for (const auto& [id, a] : attempts_) {
-    if (a.phase == Phase::Gone || config_.mutation == Mutation::EvictPinned) continue;
+    if (!needsInstance(id) || config_.mutation == Mutation::EvictPinned) continue;
     if (std::ranges::find(a.claims, kg) != a.claims.end() || std::ranges::find(a.reads, kg) != a.reads.end() ||
         std::ranges::find(a.ownReads, kg) != a.ownReads.end()) return false;
   }
@@ -633,6 +644,16 @@ void Core::releaseFrames(Attempt& a) {
 void Core::kill(Attempt& a, Death d) {
   if (d == Death::Cold && config_.mutation == Mutation::NoColdRoute) return;  // the mutant: the attempt keeps waiting
   if (a.death != Death::None) return;
+  if (config_.mutation == Mutation::RetryAfterEligible && a.phase == Phase::Eligible && d == Death::Revoked) {
+    // Reuse the finished output's last frame instead of instantiating a fresh successor.
+    Effect x;
+    x.kind = Effect::Kind::Record;
+    x.att = a.id;
+    x.frame = round(a).units.back().frame;
+    x.waitOnRefusal = true;
+    emit(x);
+    return;
+  }
   a.death = d;
   if (deviceTurn_ == a.id) deviceTurn_ = 0;
   // A new refusal preserves its original turn even if another wake arrives before Released.
@@ -758,6 +779,7 @@ void Core::maybeGone(Attempt& a) {
   Position& p = streams_[a.stream].positions[a.pos];
   if (p.returning == a.id) p.returning = 0;
   a.phase = Phase::Gone;
+  if (productWaiters_) reclaimDue_ = true;  // its last reader or producer pin can now go
   gone_.push_back(a.id);  // erased when the step ends: callers up the stack may still hold the reference
 }
 
@@ -1153,6 +1175,8 @@ void Core::onInstantiated(const Event& e) {
     w.kind = kind;
     w.roomWait = true;
     pending_[e.req] = w;
+    ++productWaiters_;
+    reclaimDue_ = true;
   }
   Attempt* a = attempt(e.att);
   if (!a) return;
@@ -1161,6 +1185,11 @@ void Core::onInstantiated(const Event& e) {
   if (e.answer == Answer::Wait && a->death == Death::None) {
     note(*a, StageNote::Stage::Instantiate, 0, false, "a derived product waits for room");
     a->productWait = true;
+    // The instance never stood: its own unproduced generations are still Publish on re-entry,
+    // not products the retry may read. Keep already trusted products of earlier rounds as reads.
+    for (const auto& [key, gen] : a->claims)
+      if (const auto& c = claims_.at(key); c.gen == gen && c.state == ClaimState::Claimed)
+        a->adopted.insert(key);
     return;
   }
   if (a->death != Death::None) {
@@ -1383,13 +1412,16 @@ void Core::maybeReclaim() {
   if (reclaimOut_ || !reclaimDue_ || config_.mutation == Mutation::NoReclaim) return;
   // With a reclaim thread the layer frees idle memory itself. A placement still needs the loop's own
   // reclaim evidence: fallback for the winner and a genuine return for a parked non-winner.
-  if (config_.reclaimThread && !winnerRoomWait() && bindWaiting_.empty()) return;
+  // No layer thread can evict store-only products. The instantiation cannot reach record
+  // (and thus deviceWait) until its own ticket is called.
+  if (config_.reclaimThread && !productWaiters_ && !winnerRoomWait() && bindWaiting_.empty()) return;
   if (inFlight()) return;
   reclaimOut_ = true;
   reclaimDue_ = false;  // asked again only after something could have made idle memory (or a fresh refusal)
   tally_.add(&CoreCounters::reclaims);
   Effect r;
   r.kind = Effect::Kind::Reclaim;
+  r.productPressure = productWaiters_ && config_.mutation != Mutation::PlacementEvictionOnly;
   r.req = next();
   Pending p;
   p.kind = Effect::Kind::Reclaim;
@@ -1465,7 +1497,7 @@ bool Core::revokeDeviceHolders(Attempt& w) {
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     Attempt* a = attempt(*it);
     if (!a || a == &w || !revocableAttempt(*a)) continue;
-    bool holds = !a->claims.empty() || !a->reads.empty() || !a->ownReads.empty();
+    bool holds = needsInstance(a->id) && (!a->claims.empty() || !a->reads.empty() || !a->ownReads.empty());
     for (const auto& [rid, r] : ranges_)
       if (r.maker == a->id && (r.state == Range::State::Allocated || r.state == Range::State::Staging ||
                                r.state == Range::State::Staged)) holds = true;
@@ -2010,6 +2042,7 @@ void Core::onRoom(const Event& e) {
   const Pending pd = pit->second;
   if (pd.kind == Effect::Kind::Instantiate || pd.kind == Effect::Kind::Retry) {
     // A derived product's ticket: the waiting attempt instantiates again; a waiter whose attempt is gone has run.
+    --productWaiters_;
     pending_.erase(pit);
     if (Attempt* a = attempt(pd.att);
         a && a->death == Death::None && a->productWait && a->phase == Phase::Instantiating && !a->req) {
@@ -2844,6 +2877,7 @@ void Core::finalCheck(Attempt& a) {
   }
   a.phase = Phase::Eligible;
   a.holdsOutput = true;
+  if (productWaiters_) reclaimDue_ = true;
 }
 
 void Core::onTrustCount(const Event& e) {
@@ -4287,7 +4321,7 @@ void Core::pump() {
     reclaimDue_ = true;
     maybeReclaim();
   } else if (config_.reclaimThread) {
-    if (winnerRoomWait() || !bindWaiting_.empty()) maybeReclaim();
+    if (productWaiters_ || winnerRoomWait() || !bindWaiting_.empty()) maybeReclaim();
   } else {
     bool waiting = false;
     for (const auto& [id, a] : attempts_)
@@ -4467,11 +4501,12 @@ std::string Core::describe() const {
   std::string o;
   const auto add = [&](const std::string& x) { o += x; };
   add("held " + std::to_string(heldBytes()) + "/" + std::to_string(config_.frameLimit) + " backlog " +
-      std::to_string(ledger_.backlog) + " winner " + std::to_string(winnerAttempt()) + " reclaimOut " +
-      std::to_string(reclaimOut_) + " inFlight " + std::to_string(inFlight()) + "\n");
+      std::to_string(ledger_.backlog) + " winner " + std::to_string(winnerAttempt()) + " reclaimDue " +
+      std::to_string(reclaimDue_) + " reclaimOut " + std::to_string(reclaimOut_) + " inFlight " + std::to_string(inFlight()) + "\n");
   for (const auto& [id, a] : attempts_) {
     add("  att " + std::to_string(id) + " job " + std::to_string(a.job) + " pos " + std::to_string(a.pos) + " " +
-        name(a.phase) + (a.death != Death::None ? " dead" : "") + " leases " + std::to_string(a.leases) + " held " +
+        name(a.phase) + (a.productWait ? " parked on product ticket" : "") +
+        (a.death != Death::None ? " dead" : "") + " leases " + std::to_string(a.leases) + " held " +
         std::to_string(heldBy(a)) + " units:");
     if (!a.rounds.empty())
       for (const Unit& u : a.rounds.back().units)
