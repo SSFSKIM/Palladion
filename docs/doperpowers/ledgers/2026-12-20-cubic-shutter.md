@@ -191,15 +191,33 @@ palette. Borrowed views expire at the next build. The 8 MiB limit is
 for the retained entry, not transient construction, the package, or
 codec memory.
 
-Through the first fifteen exports there were **two actual builds,
+On the pre-tight `f17d2faf1` baseline, frames 0–14 required **two actual builds,
 118 hits**, 4,624 resource callbacks, peak retained 6,032,092 B and
 24,679,744 B of materialized words plus paints. The independent
 oracle still prepared every step. With alignment, 24,150,528 sites
 were resolved and 18,299,712 packed records read. Page and fresh
 digests were unchanged from the earlier counts and both checked
-movies passed the strengthened progressive comparison. The remaining
-gap is physical: a single needed column group still resolves the
-whole 64×4 site.
+movies passed the strengthened progressive comparison. A single
+needed column group still caused the entire 64×4 tile to resolve.
+
+At `6f6d82c86` the equal-work assertion failed on frame zero:
+1,607,168 sites vs 1,217,024 loads. In `0e3b19980` an atlas page
+names an original tile and one of its eight column groups. Source
+coordinates still select the original complexity class, commands,
+coverage and palette, while writes use contiguous 8×4 destinations.
+The inverse is the first page index plus a popcount of lower bits.
+
+[Counts and checks](2026-12-20-tight-pages.counts): **18,299,712
+resolved and read**, down 92.65% from 248,832,000 dense. Four-byte
+source IDs total 2,287,464 B across the 15 frames instead of 1,509,408 B
+of selected headers. This costs an extra 778,056 B of selection data
+to avoid 5,850,816 unused records (93,613,056 B at 16 B each). Original
+header storage, 3,888,000 B of inverse maps, the opening pick plane
+and the final encoder input are separate. The four retained controls,
+the nonblack ragged grid, the complete fifteen-frame comparison
+and both closed-file checks passed again. The page stream still
+has the digest in [the pre-tight receipt](2026-12-20-resource-fold.counts).
+No claim that the extra indirection improves native occupancy.
 
 ### Resource association
 

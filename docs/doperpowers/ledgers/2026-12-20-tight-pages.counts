@@ -1,0 +1,78 @@
+# 318b1cb2c MathPackage.SequentialWindow
+frame=0 active=2641 changed=1157
+frame=1 active=2641 changed=1148
+frame=2 active=2641 changed=1148
+frame=3 active=2641 changed=1148
+frame=4 active=2641 changed=1148
+frame=5 active=2641 changed=1148
+frame=6 active=2641 changed=1148
+frame=7 active=2641 changed=1148
+frame=8 active=2641 changed=1148
+frame=9 active=2641 changed=1148
+frame=10 active=2641 changed=1148
+frame=11 active=2641 changed=1148
+frame=12 active=2641 changed=1148
+frame=13 active=2641 changed=1148
+frame=14 active=2641 changed=1148
+frame=60 active=2588 changed=1115
+frame=120 active=2551 changed=1097
+frame=180 active=2540 changed=1087
+frame=240 active=2551 changed=1078
+frame=300 active=2594 changed=1132
+frame=360 active=2601 changed=1092
+frame=420 active=2601 changed=1073
+frame=480 active=2608 changed=1114
+frame=540 active=2566 changed=1090
+aligned active=1550460 peak=2641 bytes_sum=6434646000
+w_math 0:600 s8 draws=11217100 frames_with_length_change=10 active=2188800 peak=3648 state_plus_maps_sum dense=79626242400 rows=11295360000 xy=9051840000
+
+# 0e3b19980 MathPackage.FirstFifteenPages and closed verification
+w_math package=170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac
+w_math package=170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac
+w_math package=170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac
+w_math package=170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac
+w_math package=170712cbeea9e918edbe23770e59c3816608947a789958f52c4c3fa18feac5ac
+index entries=2337 retained=112200
+frame=0 page_id_bytes=152128
+first=0 resolved=1217024 loads=1217024 directory=259200 blank=1874528
+frame=1 page_id_bytes=152524
+first=1 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=2 page_id_bytes=152524
+first=2 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=3 page_id_bytes=152524
+first=3 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=4 page_id_bytes=152524
+first=4 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=5 page_id_bytes=152524
+first=5 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=6 page_id_bytes=152524
+first=6 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=7 page_id_bytes=152524
+first=7 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=8 page_id_bytes=152524
+first=8 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=9 page_id_bytes=152524
+first=9 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=10 page_id_bytes=152524
+first=10 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=11 page_id_bytes=152524
+first=11 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=12 page_id_bytes=152524
+first=12 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=13 page_id_bytes=152524
+first=13 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+frame=14 page_id_bytes=152524
+first=14 resolved=1220192 loads=1220192 directory=259200 blank=1874624
+pages=93273 restored=3 wire=12060444 reads=0 map_copy=113400 swizzle=11938944 restore=384 init=8294400 cow=0 cow_bytes=0 canvas_writes=20233728 pipe=0 codec_in=124416000
+wire_scratch=8116 max_frame_buf=8356352 max_packet_buf=70274 avio_written=982345 process_peak_KiB=738160
+w_math 0:15 s8: full=248832000 resolved=18299712 loads=18299712 directory=3888000 blank=28119264 handoff=12060444
+programs=2 fetches=4624 retained_peak=6032092 materialized=24679744
+pages=[6221, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218, 6218] total=93273 restored=3 wire=12060444 canvas_writes=20233728 pipe=124416000 closed=981869
+PASS N1 canvas: disappearance and malformed-wire controls; 15 FFV1 BGRA pictures at 60/1 decoded exactly to fresh RGBA
+cli.mkv closed=981869 private=43 pri/trc/matrix/range/chroma=1/13/0/2/0 field=1 sar=0/1 codec_sar=0/1 tb=1/1000 avg=60/1 end_us=250000
+w_math/unchecked.mkv closed=981834 private=43 pri/trc/matrix/range/chroma=1/13/0/2/0 field=1 sar=0/1 codec_sar=0/1 tb=1/1000 avg=60/1 end_us=250000
+equal CodecPrivate=1 tags=1 progressive=1 sar=1 clock_header=1
+payload=981081 keys=0x1001 demux_read=981869
+payload=981081 keys=0x1001 demux_read=981834
+fresh=124416000 decoded=248832000 exact; diff_masks flags=0 clock=0 payload=0 peak_all_KiB=41984
+PASS borrowed.mkv vs CLI: closed BGRA, fresh RGBA, tags, clock, configuration and packets
