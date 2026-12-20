@@ -214,16 +214,28 @@ TEST_F(MathPackage, GatherRefusesMixedAndExternal) {
 TEST_F(MathPackage, GatherBoundedOpening) {
   ThreadPool pool(1);
   Gather g(pool,paths(opened));
+  Gather batch(pool,paths(opened),Gather::Lookup::Direct16,Gather::Refresh::Batch);
   Probe oracle(pool,paths(opened));
   for (unsigned frame:{1u,2u,599u,1u}) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
     ASSERT_TRUE(g.build(*description));
+    ASSERT_TRUE(batch.build(*description));
     ASSERT_TRUE(oracle.build(*description,0));
     const auto& cost=g.cost();
+    const auto& ref=batch.cost();
     EXPECT_GT(cost.setup_bytes,0u);
     EXPECT_LT(cost.setup_bytes,64u<<10);
     EXPECT_EQ(cost.opening_sites,oracle.last().resolved);
+    EXPECT_EQ(cost.opening_pages,oracle.last().candidates);
+    EXPECT_EQ(cost.opening_pages,ref.opening_pages);
+    EXPECT_EQ(cost.opening_sites,ref.opening_sites);
+    EXPECT_EQ(cost.opening_resets,ref.opening_resets);
+    EXPECT_LT(cost.setup_bytes,ref.setup_bytes);
+    EXPECT_GT(ref.opening_clear,0u);
+    EXPECT_EQ(cost.opening_clear+cost.opening_planes+cost.opening_read,0u);
+    EXPECT_EQ(cost.opening_calls,0u);
+    EXPECT_TRUE(std::ranges::equal(g.masks(),batch.masks()));
     EXPECT_EQ(g.seed(),oracle.last().seed);
     EXPECT_TRUE(std::ranges::equal(g.changed(),oracle.changed()));
     EXPECT_TRUE(std::ranges::equal(g.edits(),oracle.opening_changes()));
@@ -231,6 +243,13 @@ TEST_F(MathPackage, GatherBoundedOpening) {
     EXPECT_TRUE(g.opening().raw==expected->raw);
     EXPECT_TRUE(g.opening().owners==expected->owners);
     EXPECT_TRUE(g.opening().paints==expected->paints);
+    std::cout<<"refresh frame="<<frame<<" pages="<<cost.opening_pages
+             <<" sites="<<cost.opening_sites<<" local_reset_B="<<cost.opening_resets
+             <<" batch_calls="<<ref.opening_calls<<" clear_B="<<ref.opening_clear
+             <<" store_B="<<ref.opening_planes<<" pack_read_B="<<ref.opening_read
+             <<" batch_palette_writes_B="<<ref.opening_paint_writes
+             <<" inline_palette_writes_B="<<cost.opening_paint_writes
+             <<" batch_setup_B="<<ref.setup_bytes<<" inline_setup_B="<<cost.setup_bytes<<'\n';
   }
 }
 

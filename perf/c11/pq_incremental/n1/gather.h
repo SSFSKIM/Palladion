@@ -9,6 +9,7 @@ namespace palladion::pq::opening {
 class Gather {
  public:
   enum class Lookup { Blocks, Direct16 };
+  enum class Refresh { Batch, Inline };
   using Masks=std::array<uint32_t,7>; // indexed by compact opening page, then k-1
   struct Cost {
     size_t fetches=0, builds=0;
@@ -16,6 +17,8 @@ class Gather {
     size_t palette_bytes=0, mask_bytes=0, staged_bytes=0;
     size_t temporary_bytes=0, setup_bytes=0;
     size_t nominations=0, nominated_union=0, opening_sites=0;
+    size_t opening_pages=0, opening_calls=0, opening_clear=0, opening_planes=0;
+    size_t opening_read=0, opening_resets=0, opening_paint_writes=0;
     // Additional capacity (palette_bytes) excludes the program's slots;
     // staged_bytes includes logical payload even when written there.
     size_t edits=0, index_bytes=0, recycled_bytes=0, spill_bytes=0;
@@ -26,7 +29,8 @@ class Gather {
     size_t schedule_bytes=0, nomination_bytes=0, lookup_bytes=0, base_bytes=0;
     bool dense=false;
   };
-  Gather(render::tier0::ThreadPool&,render::tier0::PathResource,Lookup=Lookup::Direct16);
+  Gather(render::tier0::ThreadPool&,render::tier0::PathResource,Lookup=Lookup::Direct16,
+         Refresh=Refresh::Inline);
 
   // A false return requires ordinary production for the entire exposure.
   // Consume synchronously before another build, even one that fails.
@@ -71,6 +75,7 @@ class Gather {
   void stage(const scene::FrameDescription&,retained::View);
   Probe probe;
   Lookup lookup;
+  Refresh refresh_mode;
   std::optional<retained::View> last_pose;
   std::vector<retained::View::Block> directory;
   std::vector<uint16_t> offsets;
