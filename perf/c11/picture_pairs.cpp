@@ -9,6 +9,7 @@
 #include "palladion/daemon/lint/overlay_pdl.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/keys.h"
 #include "palladion/reference/exact.h"
 #include "palladion/render/tier0/overlay.h"
@@ -87,8 +88,9 @@ static void compare_edits(Scene& before, Scene& after, ir::Diagnostics& diagnost
 
 int main(int argc, char** argv) try {
   const bool edits = argc == 4 && !std::strcmp(argv[2], "edits");
-  if (!edits && (argc != 3 || (std::strcmp(argv[2], "exact") && std::strcmp(argv[2], "overlay"))))
-    throw std::invalid_argument("usage: pld-picture-pairs PACKAGE exact|overlay|edits REVISION");
+  const bool digests = argc == 3 && !std::strcmp(argv[2], "overlay-digests");
+  if (!edits && !digests && (argc != 3 || (std::strcmp(argv[2], "exact") && std::strcmp(argv[2], "overlay"))))
+    throw std::invalid_argument("usage: pld-picture-pairs PACKAGE exact|overlay|overlay-digests|edits REVISION");
   const bool exact = std::strcmp(argv[2], "exact") == 0;
   std::string error;
   auto bytes = ir::read_file(argv[1], error);
@@ -123,6 +125,7 @@ int main(int argc, char** argv) try {
       std::printf("[%lld,\"%s\",\"%s\"]\n", static_cast<long long>(i), ir::frame_key(frame).hex().c_str(), status);
     };
     if (has_tier1(frame)) {
+      if (digests) throw std::invalid_argument("expected a 2D-only package");
       previous.clear();
       emit("tier1");
       continue;
@@ -145,6 +148,13 @@ int main(int argc, char** argv) try {
     }
     const auto& pixels = overlay.rgba;
     if (pixels.size() != kWidth*kHeight*4) throw std::runtime_error("wrong frame size");
+    if (digests) {
+      // Compare across edits of unequal length without retaining two movies.
+      // Hash precisely the float bytes compared below, including signed zero.
+      emit(ir::blake3({reinterpret_cast<const std::uint8_t*>(pixels.data()), pixels.size()*sizeof(float)})
+               .hex().c_str());
+      continue;
+    }
     emit(previous.empty() ? "start" :
          std::memcmp(pixels.data(), previous.data(), pixels.size()*sizeof(float)) == 0 ? "equal" : "different");
     previous.swap(overlay.rgba);
