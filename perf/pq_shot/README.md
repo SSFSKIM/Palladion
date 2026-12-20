@@ -107,9 +107,11 @@ for the same reuse:
   state with reading already-live records at final consumption;
   point-alpha splits can change an output byte even without a view.
   [Package comparison](no_view_fold.md) checks both against the dense
-  recurrence on 15 real w_math frames. All eight compact directories
-  coincide within 14 of them; prefer testing a shared mask before
-  more state compression.
+  recurrence on 15 real w_math frames. The common directory result
+  is specific to the earlier wide mask. [Fused strip consumption](fusion.md)
+  prices the narrower retained-program path: keep the opening atlas
+  and compare 4×4 cells across poses instead of replaying eight wide
+  lists per thread.
   A [bounded channel table](channel.md) helps only with opaque states;
   [whole-path streaming](front.md) loses on producer memory. A different
   [source-curve order](cursor.md) recovers much of that cost at 1080p,
