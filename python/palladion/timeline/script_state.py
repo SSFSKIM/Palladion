@@ -18,7 +18,8 @@ a read of an object whose end state the play that touched it is not ported for h
 read of an object an updater moves (it moves every frame, so no line of the script knows
 where it stands), once a play has run with it on the scene; and a read of where an object
 placed by avoidance stands (`avoid`), through anything that holds it or that it holds, once a
-play has run: the build chooses its candidate from the obstacles' sweep (`_placed`).
+play has run: the build chooses its candidate from the obstacles' sweep (`_placed`); and a read
+of where a play left an object whose edit read where a placed object stands (`_Replay`).
 
 The end states are known only where proved (`ScriptState._decide`, the proved list), for a
 play of one animation or of several that stand apart (below): a leaf, by its class and the shape of its arguments (the
@@ -324,6 +325,8 @@ class ScriptState:
         self.plays = 0  # the plays applied
         self._frozen: list[dict] = []  # parallel scopes: id(real) -> its shadow as the scope began
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
+        self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
+        self._replaying: _Replay | None = None  # the replay under way (`_carry_out`)
 
     # -- the shadows ---------------------------------------------------------------------
     def shadowed(self, h) -> bool:
@@ -853,28 +856,35 @@ class ScriptState:
         return False
 
     def _carry_out(self, leaf) -> None:
+        """Replays a leaf on its subject's shadow. Where the build places an object (`avoid`),
+        the shadows hold it unplaced: a replay that reads where one stands, other than as an
+        object the same placement moves with the subject as a whole (`_Replay.read`), leaves
+        every object it moves at a place the script's line does not know, so the subject's
+        geometry is marked unknown; what it reads of nothing placed (a shift, paint, a scale
+        about the subject's own centre) answers as replayed. A replacement reads its target
+        whole."""
         d = leaf.decision
-        # The build chooses an operand's placement. Replay on shadows for
-        # independent edits (e.g. next_to(...).set_fill(...)), but never
-        # serve the geometric result of that replay as a solved position.
-        placement = None
-        for op in d.operands:
-            placed = _placed(op)
-            if placed is not None:
-                self.touch(op)
-                placement = f"reads {op!r}, and {_placed_why(op, placed)}"
         if d.kind == _REPLACE:
             self._replaced(leaf.item)
-        else:
-            self._freeze(d.subject)
-            work = self.touch(d.subject)
-            try:
-                d.fn(work)
-            except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
-                self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
-                                                        f"({type(e).__name__}: {e})")
-        if placement:
-            self.mark_unknown(d.subject, leaf.item, placement, reads=_PLACING)
+            target = d.operands[0] if d.operands else None
+            placed = None if target is None else _placed(target)
+            if placed is not None:
+                self.mark_unknown(d.subject, leaf.item, f"reads {target!r}, and {_placed_why(target, placed)}",
+                                  reads=_PLACING)
+            return
+        self._freeze(d.subject)
+        work = self.touch(d.subject)
+        outer, self._replaying = self._replaying, _Replay(self, work)
+        try:
+            d.fn(work)
+        except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
+            self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
+                                                    f"({type(e).__name__}: {e})")
+            return
+        finally:
+            replay, self._replaying = self._replaying, outer
+        if replay.why:
+            self.mark_unknown(d.subject, leaf.item, replay.why, reads=_PLACING)
 
     def _replay(self, builder, work) -> None:
         for name, args, kwargs in builder._calls:
@@ -917,19 +927,22 @@ class ScriptState:
         for scope in reversed(self._frozen):  # a port inside a parallel scope: as the scope began
             got = scope.get(id(h))
             if got is not None:
+                if self._replaying is not None:
+                    self._replaying.reads(got, name)
                 if copy_memo is not None:
                     from palladion.mobject.copying import copy_placed
 
                     return copy_placed(got, copy_memo)
                 return got
+        from palladion.core.nodes import AVOIDS
         from palladion.mobject.copying import _handles
         from palladion.mobject.handle import MEMBERSHIP
         from palladion.mobject.membership import reachable
 
-        # What a read of `h` answers changes only with a play (its marks and shadows) or a
-        # change of some family's members: kept per handle until then (a shadow's own reads,
-        # inside a replay, are the many).
-        version = (self.plays, MEMBERSHIP[0])
+        # What a read of `h` answers changes only with a play (its marks and shadows), a
+        # change of some family's members or an avoidance stated: kept per handle until then
+        # (a shadow's own reads, inside a replay, are the many).
+        version = (self.plays, MEMBERSHIP[0], AVOIDS[0])
         # A whole copy also reads companions and must populate the caller's memo,
         # even when a preceding geometry read could use the handle as-is.
         kept = self._answers.get(id(h)) if copy_memo is None else None
@@ -960,15 +973,24 @@ class ScriptState:
             event = _carries_updater(x)
             if event is not None:
                 _refuse_updated(h, name, x, event)
-            # A copy states the same avoidance, so the build places it too. A shadow is read inside
-            # an answer or a replay: the read of the object it stands for is the one checked.
-            if name != "copy" and _avoids(x) and not self._is_shadow(h):
-                partly = True  # what a read answers depends on its name: not kept for another read
-                if _category(name) == "paint":
-                    continue
-                if name not in _TRANSLATION_FREE or not _moves_whole(h, x):
+            if not _avoids(x):
+                continue
+            partly = True  # what a read answers depends on its name: not kept for another read
+            if self._replaying is not None:  # it answers unplaced; the replay notes what it read
+                self._replaying.read(h, name, x)
+                continue
+            # A shadow is read inside an answer: the read of the object it stands for is the one checked.
+            if self._is_shadow(h):
+                continue
+            if name == "copy":  # a copy states the same avoidance, so the build places it too, if it holds it
+                if id(x) not in {id(y) for y in family}:
                     _refuse_placed(h, name, x)
-                whole = True
+                continue
+            if _category(name) == "paint":
+                continue
+            if name not in _TRANSLATION_FREE or not _moves_whole(h, x):
+                _refuse_placed(h, name, x)
+            whole = True
         if copy_memo is not None:
             return self._made_for_read(h, family, copy_memo)
         got = self.memo.get(id(h))
@@ -976,8 +998,8 @@ class ScriptState:
             if not partly:
                 self._keep(h, version, "shadow")
             return got
-        if whole:  # from a shadow, whose own reads (a length read through its ends) are not checked again
-            return self.touch(h)
+        if whole:  # from a copy read as a shadow, whose own reads (a length through its ends) are not checked again
+            return self._temporary(h)
         if not placed:
             if not partly:
                 self._keep(h, version, "self")
@@ -985,7 +1007,25 @@ class ScriptState:
         return self._made_for_read(h, _handles(h), {})
 
     def _is_shadow(self, h) -> bool:
+        ref = self._temps.get(id(h))
+        if ref is not None and ref() is h:
+            return True
         return any(v is h for v in self.memo.values()) or any(v is h for f in self._frozen for v in f.values())
+
+    def _temporary(self, h):
+        """A copy of `h` as the script's line holds it, made for one read and read as a shadow,
+        never kept as one: an object no play has taken is still the author's to edit, and a
+        shadow kept of it would answer later reads from before those edits."""
+        from palladion.mobject.copying import _handles
+
+        memo: dict = {}
+        got = self._made_for_read(h, _handles(h), memo)
+        if len(self._temps) > 1024:
+            self._temps = {k: r for k, r in self._temps.items() if r() is not None}
+        for v in memo.values():
+            if _is_handle(v):
+                self._temps[id(v)] = weakref.ref(v)
+        return got
 
     def _keep(self, h, version, decision: str) -> None:
         try:
@@ -1000,6 +1040,51 @@ class ScriptState:
 
         with Off():
             return copy_at_poses(h, family, self.memo, memo)
+
+
+class _Replay:
+    """A replay of an edit on `work`, its subject's shadow (`ScriptState._carry_out`): `why`,
+    once it has read where the build places an object in a way the shadows do not hold."""
+
+    __slots__ = ("_state", "_reals", "_whole", "why")
+
+    def __init__(self, state: ScriptState, work):
+        self._state, self.why = state, ""
+        self._reals = {id(v): k for k, v in state.memo.items() if _is_handle(v)}
+        for scope in state._frozen:
+            self._reals.update({id(v): k for k, v in scope.items()})
+        self._whole = {self._real(work)} | {self._real(o) for o in _owners_above(work)}
+
+    def _real(self, h) -> int:
+        return self._reals.get(id(h), id(h))
+
+    def reads(self, h, name: str) -> None:
+        """`read` for each object placed by avoidance that moves what a read of `h` answers."""
+        from palladion.mobject.membership import reachable
+
+        try:
+            family = reachable([h])
+        except ValueError:
+            return
+        for x in _contributors(family):
+            if _avoids(x):
+                self.read(h, name, x)
+
+    def read(self, h, name: str, x) -> None:
+        """A read of `h` named `name`, whose family or an owner above it holds `x`, placed by
+        avoidance. Where `x` moves `h` as a whole the read is off by `x`'s placement alone: a
+        size reads true, and a place reads true relative to a subject `x` moves as a whole too
+        (whose own place is then not answered). Any other read leaves what the edit moves where
+        the script's line does not know."""
+        if self.why or _category(name) == "paint":
+            return
+        rx = self._real(x)
+        moves_h = rx in {self._real(h)} | {self._real(o) for o in _owners_above(h)}
+        if name != "copy" and moves_h and (name in _TRANSLATION_FREE or rx in self._whole):
+            return
+        reals = {id(r): r for r in self._state.pinned}
+        real_h, real_x = reals.get(self._real(h), h), reals.get(rx, x)
+        self.why = f"reads {real_h!r}, and {_placed_why(real_h, real_x)}"
 
 
 class _Arguments:
@@ -1171,9 +1256,11 @@ def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
 
 def _refuse_placed(h, name: str, x) -> None:
     file, line = _read_site(name)
+    left = (f" A copy of {h!r} leaves {x!r}, and with it the placement; a copy of {x!r} states the same avoidance, "
+            "and the build places it too." if name == "copy" else "")
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)} is read after a play, and {_placed_why(h, x)}, so no line of the script knows "
-              f"where it stands. {_remedy(h, name)}.", file, line)
+              f"where it stands.{left} {_remedy(h, name)}.", file, line)
 
 
 def _refuse_updated(h, name: str, x, event) -> None:
