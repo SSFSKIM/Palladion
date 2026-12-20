@@ -150,6 +150,13 @@ enum class Mutation : std::uint8_t {
   // S4's (iii): a queued copy's staging, under a resident wait, is left for a later submission (which needs a pool
   // admission) rather than flushed.
   ResidentWaitStrandsDebt,   // the step's flush drops its resident-wait trigger                       -> resident (iii)
+  // A commit in flight cannot be recalled: its answer decides the attempt. Each ends one anyway, so a commit that then
+  // wins delivers its position by an attempt recorded dead.
+  StopKillsCommitting,       // a job's stop stamps and kills an attempt whose commit is in flight     -> delivered
+  CancelKillsCommitting,     // an attempt's cancel stamps and kills it while its commit is in flight  -> delivered
+  StopLeavesRefusedOpen,     // a stopped job's commit refused after the stop leaves its position unended -> stopped
+  StopRefusalUnstamped,      // ... its live attempt falls through to Superseded with no cause       -> stopped
+  LostDeliveredOnStop,       // a stopped job's winning commit never ends Delivered (the sink's answer lost) -> delivered
 };
 const char* name(Mutation);
 
@@ -178,6 +185,10 @@ struct JobCounts {
   // Counted once per attempt deferred. Beside revoked, bindRefusals, droppedUnits and droppedEstimate: the waste the
   // rule avoids and the waits it costs.
   std::uint64_t coverDeferrals = 0;
+  // Cancels of an attempt (Event::Kind::CancelAttempt) that lost to its commit: the commit's check had run when the
+  // cancel came, and the commit won (its check is the linearisation point). The attempt keeps Cause::None; this is the
+  // record that a cancel came too late (S8's and S10's cancels are of suspect output).
+  std::uint64_t cancelsLostToCommit = 0;
   // Admissions asked without a loan (Effect::noLoan): the replays of units unwound because a sibling was refused.
   std::uint64_t noLoanAdmits = 0;
   // An edit's: positions refused at bind that kept master admission out until they recorded (S5 across the cold gap),
@@ -206,6 +217,7 @@ struct CoreCounters {
   std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
   std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
   std::uint64_t coverDeferrals = 0;  // readmissions the cover rule deferred (JobCounts::coverDeferrals, all jobs)
+  std::uint64_t cancelsLostToCommit = 0;  // cancels that lost to their attempt's commit (JobCounts's, all jobs)
   // How the cover rule's deferrals ended: the room returned (winner and its forecast unchanged), the winner's
   // forecast changed, the winner changed (or the waiter became it); and deferrals of a re-ask after a Wait answer.
   std::uint64_t coverEndsRoom = 0, coverEndsNeed = 0, coverEndsWinner = 0, coverReasks = 0;
@@ -774,6 +786,9 @@ class Core {
     std::set<Serial> serials;     // every serial that carried its work
     bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
     Req commitReq;
+    // A cancel came while its commit was in flight: the cancel's guard is out, and the commit's answer decides (Done
+    // delivers it, anything else ends it Cancelled).
+    bool cancelAsked = false;
     bool sourcesLost = false;
     std::map<std::uint32_t, std::uint64_t> demands;  // learned (unit index of the frame unit -> bytes) for cold
   };
@@ -972,6 +987,8 @@ class Core {
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void wakeWaiters(Claim& c);
   void stopJob(Job& j, Failure f, const std::string& text);
+  void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
+  void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
   void readCount();
   void liveUp(JobId);

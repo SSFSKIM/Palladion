@@ -64,11 +64,11 @@ void expect_outline(const Bytes& bytes) {
 }
 
 TEST(ItemOutline, OneLetterGivesOneByteStringAtEverySizeAndPlace) {
-  // Math: x in two places of one equation and in a second equation; the text face's x at
-  // full size and in a superscript (0.7), within one equation. (A math letter in a script
-  // takes the font's script variant, another glyph, so the text face is the one letter the
-  // library sets at two sizes in one equation.)
-  const std::string a = "x + x", b = "a = x", c = "\\text{x} + y^{\\text{x}}";
+  // Math: x in two places of one equation and in a second equation; one text font's x at
+  // two sizes within one equation: cmr12 at \large (12pt) and at \Large (14.4pt). (A math
+  // letter in a script takes the font's script variant, and a text run in a script LaTeX's
+  // cmr7, each another glyph.)
+  const std::string a = "x + x", b = "a = x", c = "\\text{\\large x} + \\text{\\Large x}";
   // A layout leaf set at three times the em: the same equation at another size.
   const std::string leaf_source = "x";
   const PldTsRequest leaf = math(leaf_source);
@@ -99,13 +99,13 @@ TEST(ItemOutline, OneLetterGivesOneByteStringAtEverySizeAndPlace) {
   ASSERT_FLOAT_EQ(scaled->items[0].transform[0], 3.0f * first[0]->transform[0]) << "the leaf's size";
   EXPECT_EQ(item_outline(*batch.r, scaled->items[0]), x);
 
-  // "\text{x}" is bytes [6, 7), its superscript copy bytes [20, 21).
-  const auto full = at(batch.content(2), 6, 7), script = at(batch.content(2), 20, 21);
+  // the \Large x is bytes [31, 32), the \large x bytes [13, 14).
+  const auto full = at(batch.content(2), 31, 32), small = at(batch.content(2), 13, 14);
   ASSERT_EQ(full.size(), 1u);
-  ASSERT_EQ(script.size(), 1u);
-  ASSERT_LT(script[0]->transform[0], full[0]->transform[0]) << "two sizes within one equation";
+  ASSERT_EQ(small.size(), 1u);
+  ASSERT_LT(small[0]->transform[0], full[0]->transform[0]) << "two sizes within one equation";
   expect_outline(item_outline(*batch.r, *full[0]));
-  EXPECT_EQ(item_outline(*batch.r, *script[0]), item_outline(*batch.r, *full[0]));
+  EXPECT_EQ(item_outline(*batch.r, *small[0]), item_outline(*batch.r, *full[0]));
 
   // Across two calls the bytes are the same too: they hold nothing of the batch.
   const Batch again({math(b)});
