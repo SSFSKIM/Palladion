@@ -118,3 +118,42 @@ using `5ee3e016c` plus `8ddb411dd` beam reader and controls,
 invocation, COLD PATCH FRESH in that order with the converted
 room stream on stdin. No film input. Keep full receipts through
 the final PASS or failure.
+
+## First measured edit
+
+Assembled `a5f977790` with the receiver from `cc4c4e19d` and the
+extra geometry-intersection counters, receipt
+`fb5f9e368:docs/doperpowers/ledgers/2026-12-20-classroom-joint/revision.counts`.
+COLD, PATCH, FRESH, controls and revision passed. All 259,200 source
+records, 129,600 underlying hits and 32,400 endpoint outputs and
+selected picks matched. Of 1,233 changed picks, **53 had no rounded
+colour change**. Of 1,352 endpoints whose rounded colour changed,
+172 had no pick change. Output colour alone is not a damage key.
+
+The 48,730-byte patch covered 1,108 sites. Source comparison found
+755 changed sites (658 both frames, 97 one), 10,452 different records,
+including 709 owner-only changes and 12 transmission changes with
+identical packed colour/point fields. Repair inherited 15,445 sites
+untouched and processed 12,080 steps vs 259,200 fresh. Of those,
+3,286 were visible vs 135,718 fresh. It paid 209,960 row gates vs
+58,472,444, 3,707 base shades vs 173,332 and 587 base views vs
+19,228. No opening rays were recomputed vs 129,600 fresh. Counts
+exclude the separate 2D work and are not elapsed time.
+
+The first method **retained 18,551,216 bytes** before patching,
+including 13,107,968 decoded source bytes, 2,073,624 hit bytes and
+3,369,624 paired output bytes. Sparse replacement added 1,902,584
+bytes. The 64,800-byte diagnostic masks were not used for repair.
+Do not count patch decode capacity again after moving its vectors.
+This single-level result does not price carrying that state through
+a second edit.
+
+Of 3,286 visible repaired steps, 2,412 were reveals. An ideal
+same-input per-step light cache could recover 686 steps versus
+320 members of 40 unchanged-extent runs, only 366 more. Both
+figures include unchanged endpoints. Another 188 steps changed
+transmission while staying visible, 22 turning an old mixed
+constant into a boundary. None of these prospective cache hits
+were used here. This evidence favors measuring a compact donor
+and a real second edit before paying for richer geometry or
+lighting retention.
