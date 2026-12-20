@@ -1,55 +1,26 @@
 """Presence and paint order (C3 AD3, AD5; owner V3): the part of the timeline's compile
 (`compile.py`) that writes who is on screen when, and in which order nodes paint.
 
-**Presence** (AD5): per node, from each animation's `introduces`, `introduces_at_end`,
-`removes` and `replaces` (at its start, the source off screen and the handle on): a node is on screen from frame 0 if `scene.add` put it there, else from
-its first introduction; introducing a collection or an owner introduces its members;
-introducing an item of an owner that is not on screen brings the owner on as a frame
-only. Each change is a write of `visible`: a removal a step at the remover's end, an
-introduction a step at its start (where the node is also removed, a span of its frame,
-so a removal at that instant comes first), events that the tree places at one
-instant merged in Manim's order (what ends, then what begins).
+Native visibility follows the declared introductions, removals and replacements.
+Effects do not put their subjects on screen. A member introduced alone brings its
+owner on as a frame, with the other members hidden. The authored visibility mask
+still applies. One step per solved frame settles endings before new starts.
 
-**Paint order** (AD5): at every frame, `z_index` first, then the tree order of each
-node's latest placement at or before the frame. A placement is what `scene.add` put on
-screen (in its order), an introduction of a node off screen at that instant (never added,
-or removed before it), a bring to front or back (`Item.places`); a morph's target, and a
-replacement's handle (`replaces`, at the start), take their source's rank, whether or not
-the handle is on screen (Manim's `Scene.replace`); of a source that names several nodes, its
-first node's. A source drawn inside an owner (a part of an equation, `eq[0]`) leaves alone,
-the owner and its other members staying drawn, and its handle takes the outermost owner's
-slot and band (its `z_index`, and a foreground mobject's band if it is one), painted
-directly above it, as does what takes the handle's slot at the end; what the handle cannot
-carry from the owners is refused (an in-world card's plane, an opacity other than 1), and
-an owner never on screen is kept in the package, off, for what reads the source. Named
-difference: Manim's clean-up `scene.add` draws the target again on top of everything, while
-here a target drawn inside an owner keeps its owner's place in the paint order. A replacement is a removal of the source
-and an introduction of the handle at the item's start, in authored order, so later
-introductions weigh them as any other; a Succession whose member replaces what an earlier
-member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
-its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
-`Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
-timeline, still moves what it adds again to the top). Named differences, until presence
-reads the scene-list model's lists: a play of a group new to the scene whose members are
-on (an `AnimationGroup`'s, `LaggedStart`'s or `Succession`'s group, `VGroup(...).animate`,
-a fade of a new `VGroup`) places nothing here, where Manim adds the group and its members
-move to the end of the list, painted there; a lone `Add` of no length between plays of
-what is already on places nothing here, where Manim's `self.add` moves it to the end; and a
-replacement whose target is also held in a list Manim's search reaches only after the
-source's slot keeps that entry too in Manim, painted there, where here it takes the
-source's slot alone. The tree decides "on screen": where it
-does not prove the node on screen there (an introduction or a removal of it that the tree
-does not order against this one), the introduction places it, as one of a node off screen. The scene's foreground mobjects paint above the rest of their `z_index`.
-Ranks never depend on a pin's value or on solved times. The root's children
-are in the order of first placement; where a node is placed twice, ranks are written into
-`z_index` (`placement_ranks`). Named differences: a later member of a `Succession` inside
-a group keeps its tree place (Manim sets it up when it becomes active, above the group's
-other introductions); inside an owner (the glyphs of a typeset node) `z_index` orders
-among that owner's children only; and an item introduced while its owner is on screen
-stays in its owner's order. Manim's counterpart: `Scene.add` of the member makes it a
-top-level object placed at that moment, drawn above everything on screen, so something
-introduced between two of an owner's members can paint between them; here the members
-paint together, in their owner's place.
+Paint order is z_index, then paint_rank, then stable sibling order. First
+placements establish root order. A later placement can change a rank without
+editing the author's z_index. The foreground stays above the rest of its band.
+An introduction of an already present drawing does not restack it. Use an
+explicit front or back placement to change layers.
+
+A morph takes the first source drawing's occupied slot; its target inherits
+that slot. For a part inside an owner this is the outermost owner's slot and
+band: the stand-in paints directly above it. Where the stand-in cannot carry
+the owner's opacity or plane the action refuses. A group that defers a
+member's introduction until cleanup cannot replace it earlier.
+
+The historical comparison arm can instead take placements from a replay
+of the scene lists. Whether that replay recognizes a score must not
+change the pictures produced by native authoring.
 """
 
 from __future__ import annotations
@@ -396,11 +367,19 @@ class PresenceMixin:
 
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
             slot, band = slot_of(source, item)
+            instant = (id(self.item_of[id(iv)]), which, order)
+            # A stand-in may only inherit an occupied slot. In particular
+            # TransformFromCopy replaces its target, which in turn inherits
+            # the stand-in's rank at handover. Without an initial placement
+            # neither rank would be anchored. An inner part uses its owner's band.
+            if (which == "start" and slot is not None and band is None and not self._manim_clock()
+                    and not on_screen(slot, ("out", *instant))):
+                slot = None
             for top in self._nodes_at(item, h):
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
                         place(top, slot, item, iv, which, order)
-                    elif not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
+                    elif not on_screen(top, ("in", *instant)):
                         place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
@@ -595,9 +574,8 @@ class PresenceMixin:
         if arm not in (None, listpresence.TREE_ONLY, listpresence.TREE) and model is not None and model.stop is None:
             self.__dict__["_model_drew"] = True
             self._model_presence(model, arm, events, own, targets, removed, after, band_of)
-        else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
-            # A stopped list model has no off-times. Keep the tree's
-            # proof of a sole departure for live owner reads (no return).
+        else:
+            # Keep proof of a sole departure for live owner reads (no return).
             departures = self.__dict__["_tree_departures"] = {}
             for nid in own:
                 kept = self.write_presence(targets[nid], events[nid].events, nid in removed)
@@ -971,8 +949,8 @@ class PresenceMixin:
         return cache[key]
 
     def _on_screen(self, present: bool, changes: list) -> dict:
-        """For each introduction among a top node's `changes` (in authored order), keyed by
-        `(id(item), edge, order)`: whether the tree proves the node on screen at its
+        """For each introduction or replacement start among a top node's changes,
+        keyed by `(kind, id(item), edge, order)`: whether the tree proves the node on screen at its
         instant: the latest of its changes proved before that instant are introductions
         (with none, whether `scene.add` put it there, `present`), and no removal of it is
         left unordered against the instant.
@@ -1009,9 +987,9 @@ class PresenceMixin:
 
         out: dict[tuple, bool] = {}
         for k, c in enumerate(changes):
-            if c[0] != "in":
+            if c[0] != "in" and c[2] != "start":
                 continue
-            key = (id(c[1]), c[2], c[3])
+            key = (c[0], id(c[1]), c[2], c[3])
             if k in prev:
                 p = prev[k]
                 out[key] = verdict(c, [changes[p]] if p is not None else [], rest)
@@ -1485,8 +1463,9 @@ class PresenceMixin:
                 raise NeverOnScreen(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{what} acts on {_name(node)}{held}, which is never on screen. "
-                    f"Place {_name(top)} with `scene.add(mob)` before the timeline, "
-                    "or use `Sequential(Add(mob), action)` to put it on screen when the action starts", *_site(item))
+                    f"Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
+                    f"`{what}(mob, ...)` (mob being {_name(top)}), or add it before the "
+                    "timeline with `scene.add(mob)`", *_site(item))
 
     def _play_holding(self, item):
         """The play on the timeline that holds `item`: `item` where it is one, else the
