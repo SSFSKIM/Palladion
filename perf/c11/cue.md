@@ -74,3 +74,34 @@ across arms. Keep per-file identities, stage counters, decoded quality
 against each version's staged NV12 and one separate original through
 verification. Report a refused run, not its best prefix. No timing from
 the check or CPU build belongs in the result.
+
+## Scoring the booked comparison
+
+Only after strict collection at `1859df3dd` and the offline revision
+archive join, run:
+
+```sh
+tools/env python3 -B -m perf.c11.cue_score "$ARCHIVE/receipt.json"
+```
+
+For each rotation average the two mirrored times per arm. Report the
+three differences (second arm minus first, in rotation order). A tie
+or mixed signs leaves the choice and regret unresolved. Otherwise
+charge redraw the positive part of the median paired excess over
+seed-read. This need not equal the difference of the two arms'
+individual medians. Use all six takes, even a stall, for the aggregate
+elapsed time and delivered rate.
+
+The secondary differences explain the primary one without adding
+unrelated clocks. In each rotation, seed-read minus redraw through
+both closes equals:
+
+- `write_first`: seed-redraw minus redraw on the original;
+- plus `same_write`: seed-read minus seed-redraw on that same write
+  operation (a control for variation);
+- plus `redraw_after_write`: seed-redraw minus redraw on the edit
+  (same edit policy but different preceding work);
+- plus `read_edit`: seed-read minus seed-redraw on the edit.
+
+Do not add the four medians. The control and the preceding work can
+matter even when the two edit invocations have identical flags.
