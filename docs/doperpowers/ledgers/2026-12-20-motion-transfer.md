@@ -82,3 +82,45 @@ cause a flash.
   peaks at 221,856 and 21,612 top shades respectively. The choice
   depends on projected normal variation, not resolution alone. No
   general material selector follows from this fixture.
+
+## Catching edges between poses
+
+**Keep event discovery for fast, persistent edges.** In the
+[follow-up](2026-12-20-axis-events.counts#L153) at `70a7f50bc`,
+the bar crossed (649,1049) between two samples, but never cut the
+pixel at a sample. The error in the jump to frame 52 fell from
+1.03683 to .00974. A different pixel, (642,1053), looked like floor
+at **every** pose, yet was partly covered after the last sample.
+Its peak colour error fell from .682 to .00095. Adjacent (641,1053)
+also looked like floor at every pose and correctly stayed untouched.
+
+Over the original [20,585 adjacent pairs](2026-12-20-axis-events.counts#L197)
+at 1080p, the peak fell 1.03683 → .26418 (now at a previously treated
+edge), RMS .05725 → .05344. 343 improved and 127 worsened, by at
+most .01473. Among all 21,185 scored pairs after expansion, peak
+1.83790 → .26418. 86 pairs remain unscored. At 320 pixels wide the
+original peak stayed .36751: no case here for paying the extra work
+on that preview.
+
+For this known camera and box, a projected material point moves less
+than .88 pixels per axis from the nearest pose, including the tail.
+Take the one-pixel neighbourhood of the **complete** cut union before
+any exclusions. Find actual finite-segment crossings in shutter time
+before accumulating signed areas. A nearby sample alone is not enough
+to accept a pixel: inherit visibility only inside an already proven
+rectangle, otherwise recheck. Across the three 1080p frames:
+
+- 7,339 extra candidates; 58,712 edge tests, 4,437 roots and
+  121,861 intervals. Of 770 events, 651 inherited exclusion;
+  checking 119 more cost 2,068 extra box visits. 15 were refused.
+- 755 added pixel-frames including 728 tail-only. 6,040 extra pose
+  states, 1,173 extra signed updates. The new sites used 617 anchor
+  lights plus 343 new top and 137 new floor evaluations. No change
+  to the original 19,492 corrected sites. The dense 192-midpoint
+  check found no missed change inside the neighbourhood, but did
+  not see 32 nominated events; it cannot rule out shorter contacts.
+
+This tests where to apply the previous correction, **not** a new
+shutter preset. Costs also include the tile masks and event lists.
+The bound cannot be transferred to newly appearing contours or
+unknown camera paths. This is not full-frame or device evidence.
