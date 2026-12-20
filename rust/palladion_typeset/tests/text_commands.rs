@@ -45,9 +45,9 @@ fn gap(tex: &str) -> f32 {
 
 #[test]
 fn spaces_take_latexs_text_widths() {
-    // Palladion Text's space, cmr10's 3.33334pt to the face's unit
+    // cmr10's interword space, 3.33334pt
     let space = gap(r"\text{a b}");
-    assert!(close(space, 0.333), "{space}");
+    assert!(close(space, 0.333334), "{space}");
     // control space and tie are the interword space; a control word's own trailing
     // spaces are skipped, as TeX's tokenizer skips them
     for (tex, want) in [
@@ -113,15 +113,31 @@ fn escapes_and_text_symbols_are_their_characters() {
     // the same glyphs as the characters typed into a text request, at the same places
     for (tex, chars) in [
         (r"\text{\#16 \% \& \$3 \_ \{x\}}", "#16 % & $3 _ {x}"),
-        (r"\text{a\textemdash b\textendash c}", "a—b–c"),
         (r"\text{\S 2 \P \textdagger\textbullet\textperiodcentered}", "§2 ¶†•·"),
-        (r"\text{\AA\o\ss\ae}", "Åøßæ"),
     ] {
         let (c, p) = (math(tex), plain(chars));
         assert_eq!(c.items.len(), p.items.len(), "{tex}");
         for (a, b) in c.items.iter().zip(&p.items) {
             assert!(close(a.transform[4], b.transform[4]) && a.advance == b.advance, "{tex}: {:?} {:?}", a, b);
         }
+    }
+    // characters of the OT1 text fonts at LaTeX's origins (latex + dvisvgm), y up: the
+    // dashes, \AA as TeX's ring accent raised over A, and \o, \ss, \ae their own characters
+    for (tex, want) in [
+        (r"\text{a\textemdash b\textendash c}", &[(0.0, 0.0), (0.5, 0.0), (1.5, 0.0), (2.05556, 0.0), (2.55556, 0.0)][..]),
+        (r"\text{\AA\o\ss\ae}", &[(0.0, 0.17681), (0.0, 0.0), (0.75, 0.0), (1.25, 0.0), (1.75001, 0.0)]),
+    ] {
+        let c = math(tex);
+        let mut got: Vec<(u32, f32, f32)> = c.items.iter().map(|i| (i.source.0, i.transform[4], i.transform[5])).collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
+        // from the glyph LaTeX puts at (0, 0): the first on the baseline
+        let at = want.iter().position(|w| *w == (0.0, 0.0)).unwrap().min(got.len() - 1);
+        let (x0, y0) = (got[at].1, got[at].2);
+        let got: Vec<(f32, f32)> = got.iter().map(|g| (g.1 - x0, g.2 - y0)).collect();
+        assert!(
+            got.len() == want.len() && got.iter().zip(want).all(|(g, w)| close(g.0, w.0 as f32) && close(g.1, w.1 as f32)),
+            "{tex}: {got:?} against {want:?}"
+        );
     }
     // LaTeX's text ellipsis: three periods, each followed by a kern of 1/6 em
     let tex = r"\text{a\ldots b}";
@@ -136,16 +152,21 @@ fn escapes_and_text_symbols_are_their_characters() {
 }
 
 #[test]
-fn text_accents_compose_with_their_letter() {
-    for (tex, chars) in [
-        (r"\text{Ch\^ateau}", "Château"),
-        (r"\text{fa\c{c}ade}", "façade"),
-        (r#"\text{na\"\i ve}"#, "naïve"),
-        (r"\text{\'el\`eve}", "élève"),
-        (r"\text{\~n\=o}", "ñō"),
+fn text_accents_sit_over_their_letter_as_latexs() {
+    // each glyph's origin from the first's (latex + dvisvgm, Manim's template): TeX's
+    // \accent centres the accent over the letter by their widths and the font's slant
+    for (tex, want) in [
+        (r"\text{Ch\^ateau}", &[0.0, 0.72222, 1.27778, 1.27778, 1.77778, 2.16667, 2.61112, 3.11112][..]),
+        (r"\text{fa\c{c}ade}", &[0.0, 0.30556, 0.80556, 0.80556, 1.25001, 1.75001, 2.30557]),
+        (r#"\text{na\"\i ve}"#, &[0.0, 0.55556, 0.94445, 1.05556, 1.33334, 1.83334]),
+        (r"\text{\'el\`eve}", &[0.0, 0.02778, 0.47222, 0.72222, 0.75, 1.19445, 1.69445]),
+        (r"\text{\~n\=o}", &[0.0, -0.02778, 0.52778, 0.52778]),
     ] {
-        let (c, p) = (math(tex), plain(chars));
-        assert!(close(c.width, p.width), "{tex}: {} against {}", c.width, p.width);
+        let c = math(tex);
+        let mut got: Vec<(u32, f32)> = c.items.iter().map(|i| (i.source.0, i.transform[4])).collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let got: Vec<f32> = got.iter().map(|g| g.1 - got[0].1).collect();
+        assert!(got.len() == want.len() && got.iter().zip(want).all(|(g, w)| close(*g, *w as f32)), "{tex}: {got:?} against {want:?}");
     }
     // in mathematics LaTeX refuses a text accent
     let b = typeset_batch(&[Request::Math(r"\c{x}")]);
@@ -161,14 +182,7 @@ fn font_declarations_end_with_their_group() {
     assert!(close(scale(0), 0.9) && close(scale(1), 1.0), "{:?}", c.items);
     assert_eq!(
         (0..6).map(font).collect::<Vec<_>>(),
-        [
-            "PalladionText-Regular",
-            "PalladionText-Regular",
-            "PalladionText-Bold",
-            "PalladionText-Regular",
-            "PalladionText-Italic",
-            "PalladionText-Regular"
-        ]
+        ["CMR9", "CMR10", "CMBX10", "CMR10", "CMTI10", "CMR10"]
     );
     // a size is absolute, as LaTeX's are
     assert!(close(math(r"\text{{\small\small a}}").items[0].transform[0], 0.9));
@@ -235,6 +249,19 @@ fn no_command_sets_its_math_name_as_text() {
         }
         let tex = format!(r"\text{{a\{name} b}}");
         let Ok(typst) = palladion_typeset::debug_typst(&tex) else { continue };
+        if typst.contains("pldn-tbox") {
+            // set from the text font's TFM metrics: the two letters, and between them at
+            // most three characters (an ellipsis), each from the command
+            let (_, c) = batch(&tex);
+            let set: Vec<&str> = c.items.iter().map(|i| &tex[i.source.0 as usize..i.source.1 as usize]).collect();
+            let between = &set[1.min(set.len())..set.len().saturating_sub(1)];
+            assert!(
+                set.first() == Some(&"a") && set.last() == Some(&"b") && between.len() <= 3 && between.iter().all(|s| s.starts_with('\\')),
+                "{tex} is set as {set:?}"
+            );
+            checked += 1;
+            continue;
+        }
         // what the run sets is the two letters around the command and at most the three
         // characters of an ellipsis between them
         // (a symbol's text-presentation selector is no character of its own)
@@ -257,34 +284,36 @@ fn no_command_sets_its_math_name_as_text() {
 }
 
 #[test]
-fn an_accented_letter_is_its_commands_glyph() {
+fn an_accented_letter_is_its_accent_and_its_letter() {
+    // TeX's \accent: the accent's character, the command's, then the letter's own
     let tex = r"\text{fa\c{c}ade \^a}";
     let c = math(tex);
     let src: Vec<&str> = xs(tex, &c).iter().map(|p| p.0).collect();
-    assert_eq!(src, ["f", "a", r"\c{c}", "a", "d", "e", r"\^a"]);
-    // an accent alone is its spacing form, and leaves the letter before it alone
+    assert_eq!(src, ["f", "a", r"\c{c}", "c", "a", "d", "e", r"\^a", "a"]);
+    // an accent alone is its character, and leaves the letter before it alone (LaTeX's
+    // box: the ^ at 1.55556 em, cmr10's 0.5 em wide)
     let tex = r"\text{a\~{}b\^{}}";
-    let (c, p) = (math(tex), plain("a\u{02DC}b\u{02C6}"));
+    let c = math(tex);
     assert_eq!(xs(tex, &c).iter().map(|p| p.0).collect::<Vec<_>>(), ["a", r"\~{}", "b", r"\^{}"]);
-    assert!(close(c.width, p.width), "{} against {}", c.width, p.width);
+    assert!(close(c.width, 2.05556), "{}", c.width);
 }
 
 #[test]
 fn spacing_is_kept_through_a_line_end_and_absolute_lengths_stay_absolute() {
     // a control word's line end and the next line's indentation are skipped, as TeX skips them
     assert!(close(gap("\\text{a\\quad\n   b}"), 1.0));
-    // 10pt is 10pt in small type; 1em is the small font's
+    // 10pt is 10pt in small type; 1em is the small font's quad (cmr9's, 9.25pt)
     assert!(close(gap(r"\text{\small a\hspace{10pt}b}"), 1.0));
-    assert!(close(gap(r"\text{\small a\hspace{1em}b}"), 0.9));
+    assert!(close(gap(r"\text{\small a\hspace{1em}b}"), 0.925));
 }
 
 #[test]
 fn series_and_shape_commands_select_rather_than_toggle() {
     for (tex, want) in [
-        (r"\text{\itshape a\textit{b}}", ["PalladionText-Italic", "PalladionText-Italic"]),
-        (r"\text{\textbf{a\mdseries b}}", ["PalladionText-Bold", "PalladionText-Regular"]),
-        (r"\text{\bfseries a\rmfamily b}", ["PalladionText-Bold", "PalladionText-Bold"]),
-        (r"\text{\textit{a\textup{b}}}", ["PalladionText-Italic", "PalladionText-Regular"]),
+        (r"\text{\itshape a\textit{b}}", ["CMTI10", "CMTI10"]),
+        (r"\text{\textbf{a\mdseries b}}", ["CMBX10", "CMR10"]),
+        (r"\text{\bfseries a\rmfamily b}", ["CMBX10", "CMBX10"]),
+        (r"\text{\textit{a\textup{b}}}", ["CMTI10", "CMR10"]),
     ] {
         let (b, c) = batch(tex);
         let fonts: Vec<&str> = c.items.iter().map(|i| b.outlines[i.outline as usize].font.as_deref().unwrap()).collect();
@@ -292,7 +321,7 @@ fn series_and_shape_commands_select_rather_than_toggle() {
     }
     // \emph toggles, as LaTeX's does
     let (b, c) = batch(r"\text{\itshape a\emph{b}}");
-    assert_eq!(b.outlines[c.items[1].outline as usize].font.as_deref(), Some("PalladionText-Regular"));
+    assert_eq!(b.outlines[c.items[1].outline as usize].font.as_deref(), Some("CMR10"));
 }
 
 #[test]

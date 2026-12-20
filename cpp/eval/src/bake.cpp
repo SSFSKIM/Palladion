@@ -268,19 +268,24 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
 }
 
 void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
-                 std::span<double> out) {
+                 std::span<double> out, bool hold) {
   sample_step(std::span<const double>(data.values()->data(), data.values()->size()), data.dims(), data.step(),
-              property, local, out);
+              property, local, out, hold);
+}
+
+bool step_copies(const schema::StepClip& clip, schema::PropertyId property) {
+  const PropertyInfo* info = property_info(property);
+  return clip.sample_mode() == schema::SampleMode::Hold || (info && info->discrete);
 }
 
 void sample_step(std::span<const double> values, std::uint32_t dims, std::int64_t step, schema::PropertyId property,
-                 std::int64_t local, std::span<double> out) {
+                 std::int64_t local, std::span<double> out, bool hold) {
   const std::int64_t samples = std::int64_t(values.size() / dims);
   local = std::clamp<std::int64_t>(local, 0, (samples - 1) * step);
   const std::int64_t i = local / step, r = local - i * step;
   const std::size_t a = std::size_t(i) * dims;
   const PropertyInfo* info = property_info(property);
-  if (r == 0 || (info && info->discrete)) {
+  if (r == 0 || hold || (info && info->discrete)) {
     for (std::uint32_t j = 0; j < dims; ++j) out[j] = values[a + j];
     return;
   }
