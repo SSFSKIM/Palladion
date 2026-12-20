@@ -10,6 +10,51 @@ namespace palladion::pq::opening {
 namespace {
 using render::tier0::ThreadPool;
 
+TEST_F(MathPackage, GatherDirectLookup) {
+  ThreadPool pool(1);
+  Gather g(pool,paths(opened));
+  for (unsigned frame:{1u,2u,14u,599u}) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    ASSERT_TRUE(g.build(*description));
+    const auto& c=g.cost();
+    ASSERT_FALSE(c.dense);
+    const size_t n=g.opening().paints.size();
+    EXPECT_LE(c.index_bytes,2*n); // no seven independent dense columns here
+    for (unsigned k=1;k<=7;++k)
+      EXPECT_TRUE(g.view(k).blocks.empty())<<"still reads a block per paint at "<<k;
+  }
+}
+
+// Equal edit counts are not equal supports. Rotate label-only edits
+// across a word boundary, leave a hole, then recolor a different rank.
+TEST(GatherControl, OffsetRowsAreNotCounts) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  scene::DescriptionBuilder b;
+  b.view(*input.frame(0,false,1)->view);
+  for (unsigned k=0;k<8;++k) {
+    std::vector<scene::Draw2> draws(35,input.draw(3));
+    for (unsigned i=0;i<draws.size();++i) draws[i].entity=i+1;
+    if (k && k!=4) {
+      draws[30+k%3].entity=0;
+      if (k==7) draws[34].color={0,1,0,1};
+    }
+    b.overlay_step(std::move(draws));
+  }
+  const auto frame=b.finish();
+  ASSERT_TRUE(g.build(*frame));
+  retained::Producer oracle(pool,input.paths());
+  for (unsigned k:{7u,2u,4u,1u,5u,3u,6u}) {
+    const auto v=g.view(k);
+    const auto expected=oracle.build(*frame,k);
+    for (unsigned i=0;i<35;++i)
+      ASSERT_EQ(v.paint(i),expected.paints[i])<<k<<':'<<i;
+    for (const auto& page:g.masks()) EXPECT_EQ(page[k-1],k==7 ? UINT32_MAX : 0u);
+  }
+}
+
 TEST_F(MathPackage, GatherCompactPaints) {
   ThreadPool pool(1);
   Gather g(pool,paths(opened));
