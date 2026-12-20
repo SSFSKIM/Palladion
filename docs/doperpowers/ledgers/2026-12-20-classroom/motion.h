@@ -223,12 +223,26 @@ struct Window {
             P e=uv[k-1]-uv[0],g=uv[k]-uv[0];
             double z=1/q[0].z,ze=1/q[k-1].z-z,zg=1/q[k].z-z;
             double dx=(ze*g.y-zg*e.y)/best,dy=(zg*e.x-ze*g.x)/best;
+            // A screen-space fit through three rounded depths need not
+            // preserve an exact world-axis plane. For that case solve
+            // coordinate = eye + depth * (forward + image offsets)
+            // directly, retaining source insertion order on a tie.
+            int flat=-1;
+            for(int axis=0;axis<3;++axis)
+                if(t.a[axis]==t.b[axis]&&t.a[axis]==t.c[axis]&&t.a[axis]!=c.eye[axis])
+                    flat=axis;
+            if(flat>=0){
+                double gap=t.a[flat]-c.eye[flat];
+                dx=(c.right[flat]/c.focal)/gap;
+                dy=(-c.up[flat]/c.focal)/gap;
+                z=c.forward[flat]/gap;
+            }
             for(int y=u;y<v;++y)for(int x=l;x<r;++x){
                 int j=lookup[y*stride+x];
                 if(j<0)continue;
                 P shift{x+ox,y+oy},o=uv[0]-shift;
                 Sheet s;
-                s.face=id;s.inv={dx,dy,z-dx*o.x-dy*o.y};
+                s.face=id;s.inv={dx,dy,flat<0?z-dx*o.x-dy*o.y:z+dx*shift.x+dy*shift.y};
                 bool reject=false;
                 for(int h=0;h<n;++h){
                     P p=uv[h]-shift,bp=uv[(h+1)%n]-shift;

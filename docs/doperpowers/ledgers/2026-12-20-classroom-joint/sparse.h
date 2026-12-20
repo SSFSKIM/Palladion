@@ -86,11 +86,24 @@ struct Raw {
     std::array<co::Form,5> wall;
     bool full;
 };
+// If one world coordinate is identical at all three vertices, the
+// reciprocal-depth vector depends only on that coordinate and the eye.
+// Normal-area factors in n/d can otherwise round coplanar rivals apart.
+// Keep the original winding and all aperture inequalities.
+inline V depthVector(const Triangle& t,V eye,V normal,double d){
+    for(int axis=0;axis<3;++axis){
+        if(t.a[axis]!=t.b[axis]||t.a[axis]!=t.c[axis])continue;
+        double r=1/(t.a[axis]-eye[axis]);
+        return {axis==0?r:0,axis==1?r:0,axis==2?r:0};
+    }
+    return normal/d;
+}
 inline Raw setup(const co::Cone& cone,V eye,const Triangle& t,int id){
     V normal=cross(t.b-t.a,t.c-t.a);
     double d=dot(t.a-eye,normal);
     check(d!=0&&dot2(normal)>0,"invalid admitted span");
-    auto z=cone.line(normal/d);
+    V inv=depthVector(t,eye,normal,d);
+    auto z=cone.line(inv);
     bool full=true;
     auto gate=[&](V n,double bias=0.){
         auto w=cone.line(n);w.c+=bias;
@@ -99,7 +112,7 @@ inline Raw setup(const co::Cone& cone,V eye,const Triangle& t,int id){
     };
     auto edge=[&](V a,V b){return gate(cross(a-eye,b-a)*(d>0?1.:-1.));};
     std::array<co::Form,5> wall{edge(t.a,t.b),edge(t.b,t.c),edge(t.c,t.a),
-                               gate(normal/d,-1/farZ),gate(-normal/d,1/nearZ)};
+                               gate(inv,-1/farZ),gate(-inv,1/nearZ)};
     return {id,z,wall,full};
 }
 

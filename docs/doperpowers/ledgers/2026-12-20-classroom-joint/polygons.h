@@ -205,8 +205,9 @@ struct Select {
             index.resize(end,int(faces.size()));
             // Re-evaluate negative slopes to preserve signed zeros on
             // cancellation (negating the result is not bit equivalent).
-            auto nearPlane=plane(-n/d);
-            faces.push_back({id,plane(n/d),edge(t.a,t.b),edge(t.b,t.c),edge(t.c,t.a),
+            auto inv=sd::depthVector(t,c.eye,n,d);
+            auto nearPlane=plane(-inv);
+            faces.push_back({id,plane(inv),edge(t.a,t.b),edge(t.b,t.c),edge(t.c,t.a),
                              nearPlane.x,nearPlane.y});
         }
     };
