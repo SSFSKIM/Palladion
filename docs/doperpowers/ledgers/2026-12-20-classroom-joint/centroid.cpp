@@ -81,8 +81,10 @@ struct Surface {
     }
 };
 struct Owner {int id;double mass;P center;};
+#include "centroid-exact.h"
 struct Study {
     Partition partition;
+    Escalation audit;
     LightBill anchors,nodes;
     bt::Cost all;
     array<ink::RunBill,Arms> bills{};
@@ -110,13 +112,16 @@ struct Study {
                 {v.first.x/v.mass,v.first.y/v.mass}});
         }
         if(owners.size()>1){++mixed;flags|=Mixed;}
+        long before=partition.negative;
         auto shapes=partition.build(cell.pieces,edges,z);
+        double disputed=audit.audit(shapes,owners,z,cell.pieces,edges,p,slot,partition.negative!=before);
         double dm=0,df=0;
         for(auto o:owners){
             auto it=shapes.find(o.id);
             if(it==shapes.end()){
-                std::cerr<<"missing positive region owner="<<o.id<<" AllMass="<<o.mass<<'\n';
-                throw std::runtime_error("missing light support");
+                check(disputed>0,"unreported missing support");
+                dm+=o.mass;df+=o.mass*(std::abs(o.center.x)+std::abs(o.center.y));
+                continue;
             }
             auto& r=it->second;
             double a=double(r.area/z);
@@ -125,11 +130,12 @@ struct Study {
             df+=std::abs(double(r.x/z)-o.mass*o.center.x)+std::abs(double(r.y/z)-o.mass*o.center.y);
             partition.maxRatio=std::max(partition.maxRatio,std::abs(a-o.mass)/o.mass);
         }
-        if(shapes.size()!=owners.size()){
+        if(disputed>0){
             for(auto& [id,r]:shapes)
-                if(std::none_of(owners.begin(),owners.end(),[&](Owner o){return o.id==id;}))
-                    std::cerr<<"extra region owner="<<id<<" normalizedMass="<<double(r.area/z)<<'\n';
-            throw std::runtime_error("extra light support");
+                if(std::none_of(owners.begin(),owners.end(),[&](Owner o){return o.id==id;})){
+                    check(disputed>0,"unreported extra support");
+                    dm+=double(r.area/z);df+=double((r.x+r.y)/z);
+                }
         }
         partition.massL1=std::max(partition.massL1,dm);
         partition.firstL1=std::max(partition.firstL1,df);
@@ -138,11 +144,15 @@ struct Study {
         Change change{};
         for(auto o:owners){
             if(o.id<0){++sky;continue;}
-            const auto& r=shapes.at(o.id);
             Surface face(w,c,p,o.id);
             auto litBefore=anchors.lit;
             auto center=face.at(o.center,anchors);
             if(anchors.lit!=litBefore&&face.m.rough==double(.32f)){++litMetal;flags|=LitMetal;}
+            // A primary-only owner has no exact domain to sample. Hold
+            // its anchor, and bound *every* possible missing correction
+            // before emitting this step. Never call it a support match.
+            if(!shapes.count(o.id))continue;
+            const auto& r=shapes.at(o.id);
             bool side=dot(face.raw,md::rayAt(c,p,o.center))>0;
             for(auto t:r.triangles){
                 ++quadratureTriangles;
@@ -163,6 +173,7 @@ struct Study {
             flips+=face.flipped;
         }
         for(auto v:change)check(std::isfinite(dot2(v)),"nonfinite centroid correction");
+        audit.bound(disputed,original,change);
         if(peak(change[Fine])>maxStep){
             maxStep=peak(change[Fine]);peakPixel=p;peakSlot=slot;
         }
@@ -182,6 +193,7 @@ struct Study {
             <<" maxStepTensorGap="<<maxTensor<<" peakAt="<<peakPixel.first<<","<<peakPixel.second
             <<","<<peakSlot<<'\n';
         partition.print();
+        audit.print();
         all.print(bt::All,visible,2*ql::count);
         for(int i=0;i<Arms;++i)
             check(bills[i].steps==16*ql::count&&bills[i].runs==bills[All].runs,"run drift");
@@ -292,12 +304,17 @@ int main(int argc,char** argv)try{
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     std::cout<<std::setprecision(15);
-    room::check(argc==4,"expected COLD FRESH1 FRESH2");
+    room::check(argc==5,"use centroid-exact.py ./centroid COLD FRESH1 FRESH2 room.txt");
     room::quality::scoreControls();
     room::centroid::controls();
-    const room::World w(std::cin);
+    room::centroid::boundControls();
+    std::ifstream file(argv[4]);
+    const room::World w(file);
+    for(auto& m:w.meshes)room::check(room::peak(room::lighting::f32(m.color))<=2,"material bound");
+    room::check(room::peak(room::lighting::rig().energy)<=3&&room::peak(room::lighting::rig().env)<=1,
+                "rig bound");
     room::centroid::run(w,argv);
-    std::cout<<"PASS centroid versions=3 revisions=2\n";
+    std::cout<<"PASS centroid versions=3 revisions=2 scope=bounded-output\n";
 }catch(const std::exception& e){
     std::cerr<<"FAIL centroid: "<<e.what()<<'\n';
     return 1;
