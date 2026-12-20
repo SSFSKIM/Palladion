@@ -1,7 +1,11 @@
 """Stage C's high read (C3 AD17): its repros, each against the pinned release's lists
 (a dry run of Manim CE 0.20.1 at 10 fps, the camera's display list in paint order), and the
 fail-closed rule (`listpresence._unproved`): a group shape the model does not prove is the
-tree's compile, byte for byte. The scenes are the read's, with keys on every shape."""
+tree's compile, byte for byte. The scenes are the read's, with keys on every shape.
+
+The default clock draws native presence and never runs the replay, so every obligation of the
+replay's arm here asks for it (`LP.MODEL`); where the tree draws a scene on that arm, the native
+default is checked too: its frames, its refusals, its timing and its single compile."""
 
 from __future__ import annotations
 
@@ -20,9 +24,10 @@ def _model_drew(compilers) -> None:
     assert compilers[-1].arm is LP.MODEL and compilers[-1].__dict__.get("_model_drew"), compilers[-1].arm
 
 
-def drawn(pld_ir, s, frames) -> dict:
-    """Each frame's drawn keyed leaves, in paint order (`test_release_adds.built`)."""
-    return {f: [k for k, _ in row] for f, row in built(pld_ir, s, frames).items()}
+def drawn(pld_ir, s, frames, arm=None) -> dict:
+    """Each frame's drawn keyed leaves on `arm` (None: the default), in paint order
+    (`test_release_adds.built`)."""
+    return {f: [k for k, _ in row] for f, row in built(pld_ir, s, frames, arm).items()}
 
 
 def z_above_target():
@@ -38,7 +43,7 @@ def test_a_fade_copy_keeps_its_own_z_index(pld_ir, needs_solver) -> None:
     family by z_index, so the copy draws below a source of z_index 2 all through the play
     (`[copy:Circle, a]`); the copy keeps its own z_index, never its source's."""
     assert _stop_of(z_above_target()) is None  # the model draws it: the order is the model's, not the tree's
-    got = drawn(pld_ir, z_above_target(), range(11))
+    got = drawn(pld_ir, z_above_target(), range(11), LP.MODEL)
     _model_drew(needs_solver)
     assert all(got[f] == ["fz.target.0", "a"] for f in range(1, 10)), got
     assert got[10] == ["b"]
@@ -56,9 +61,9 @@ def test_a_remover_shorter_than_a_frame_before_a_pinned_sibling_builds_as_the_tr
     """Read finding 2: a remover shorter than a frame is outside the model's proved set
     (`PresenceMixin.classify_sub_frame_plays`, C3's ruling D): the model stops and the scene
     is the tree's compile byte for byte, which builds, the fade taking no frame (frame 10 draws
-    nothing), as trunk's."""
+    nothing), as trunk's; natively too."""
     assert "authored duration is under one frame" in (_stop_of(pinned_after_short_fade()) or "")
-    assert pinned_after_short_fade().to_wire() == pinned_after_short_fade()._to_wire(LP.TREE)
+    assert pinned_after_short_fade()._to_wire(LP.MODEL) == pinned_after_short_fade()._to_wire(LP.TREE)
     got = drawn(pld_ir, pinned_after_short_fade(), range(12))
     assert all(got[f] == ["x"] for f in range(10)) and got[10] == [] and got[11] == [], got
 
@@ -84,7 +89,7 @@ def test_fade_copies_sharing_a_place_keep_their_fades_order(under, pld_ir, needs
     copy:Triangle, a, b, c`). After the play the release restores each source, which the
     foreground still holds, on top (`FadeTransform.clean_up_from_scene`)."""
     assert _stop_of(fades_ending_apart(under)) is None
-    got = drawn(pld_ir, fades_ending_apart(under), range(11))
+    got = drawn(pld_ir, fades_ending_apart(under), range(11), LP.MODEL)
     _model_drew(needs_solver)
     head = ["d"] if under else []
     for f in range(1, 5):
@@ -112,7 +117,7 @@ def zero_add_in_a_nested_sequential():
 def test_introducers_around_a_nested_group_draw_in_the_releases_order(pld_ir, needs_solver) -> None:
     """Read finding 4: the release sets the nested group's first introducer up between its
     siblings', `x, y, z`; a group nested in a Parallel is outside the model's proved set
-    (`listpresence._unproved`), so the tree draws it, in that order."""
+    (`listpresence._unproved`), so the tree draws it, in that order, as the native default does."""
     assert "nested in a Parallel" in (_stop_of(introducers_around_a_nested_group()) or "")
     got = drawn(pld_ir, introducers_around_a_nested_group(), [5, 15])
     assert got[5] == ["x", "y", "z"] and got[15] == ["x", "y", "z"], got
@@ -121,7 +126,7 @@ def test_introducers_around_a_nested_group_draw_in_the_releases_order(pld_ir, ne
 def test_a_zero_add_in_a_nested_sequential_keeps_a_present_subject_in_place(pld_ir, needs_solver) -> None:
     """Read finding 5: in a Sequential nested in a Parallel the release's `Add` is an
     animation of its structural Succession, whose set-up skips the present x: `x, y`
-    throughout. Outside the proved set, the tree draws it."""
+    throughout. Outside the proved set, the tree draws it, as the native default does."""
     assert "nested in a Parallel" in (_stop_of(zero_add_in_a_nested_sequential()) or "")
     got = drawn(pld_ir, zero_add_in_a_nested_sequential(), [5, 10, 15, 19])
     assert all(v == ["x", "y"] for v in got.values()), got
@@ -142,7 +147,7 @@ def test_an_owners_replaced_parts_keep_their_order(pld_ir, needs_solver) -> None
     """Read finding 6: the release's `VGroup(a, b)` holds `u, v` after the two replacements,
     drawn `u, v` through the Wait; the owner's targets move above it as one block."""
     assert _stop_of(owner_parts_replaced()) is None
-    got = drawn(pld_ir, owner_parts_replaced(), [10, 15, 19])
+    got = drawn(pld_ir, owner_parts_replaced(), [10, 15, 19], LP.MODEL)
     _model_drew(needs_solver)
     assert all(v == ["u", "v"] for v in got.values()), got
 
@@ -177,11 +182,11 @@ def _nested_shapes():
 @pytest.mark.parametrize("name", list(_nested_shapes()))
 def test_a_group_shape_outside_the_proved_set_is_the_trees_compile(name) -> None:
     """The fail-closed rule (`listpresence._unproved`): a group nested in a Parallel, at any
-    depth, is a stop before the model plays anything, and the default compile is the tree's
-    arm's byte for byte."""
+    depth, is a stop before the model plays anything, and the replay's arm's compile is the
+    tree's arm's byte for byte."""
     make = _nested_shapes()[name]
     assert "nested in a Parallel" in (_stop_of(make()) or "")
-    assert make().to_wire() == make()._to_wire(LP.TREE)
+    assert make()._to_wire(LP.MODEL) == make()._to_wire(LP.TREE)
 
 
 # -- the fail-closed wave's reads (C3's rulings): an anchored leaf beside a play; removers shorter
@@ -198,7 +203,7 @@ def test_a_leaf_that_begins_apart_from_its_parallels_play_is_the_trees(needs_sol
     from the play's begin at 0 that the model ports (`scenelist._CoBegin`); outside the proved
     set (`listpresence._unproved`), the tree's compile, byte for byte."""
     assert "does not begin with them" in (_stop_of(anchored_beside_a_play()) or "")
-    assert anchored_beside_a_play().to_wire() == anchored_beside_a_play()._to_wire(LP.TREE)
+    assert anchored_beside_a_play()._to_wire(LP.MODEL) == anchored_beside_a_play()._to_wire(LP.TREE)
 
 
 def owner_refused_by_holds():
@@ -365,7 +370,8 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, nee
     repros: an owner beside an unproved group shape, a narration a cue anchors to, a run time
     under half a Flick, a layout pose whose undo logs a membership change, an item whose input
     is read once, two sub-frame fades around a pin, a sub-frame fade beside a longer one in a
-    Parallel, and an author's `places` that reads its own interval."""
+    Parallel, and an author's `places` that reads its own interval. The native default compiles
+    each in one compile too, to a timing the build's solve answers."""
     from palladion.timeline import solve
     from palladion.timeline.compile import Compiler
 
@@ -377,15 +383,19 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, nee
         real(self, scene, arm, **kw)
 
     monkeypatch.setattr(Compiler, "__init__", init)
-    made = iter(range(3))
+    made = iter(range(4))
     make = REPROS[name] if name != "narrated" else (lambda: narrated_after_a_short_fade(tmp_path / str(next(made))))
     stop = _stop_of(make()) or ""
     # the model stops: on the remover, or before it where another stop comes first (a group shape
     # outside the proved set, a layout call)
     assert "authored duration is under one frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
     arms.clear()
-    got = _wire(make(), None)
+    native = _wire(make(), None)
     assert arms == [None], arms
+    solve.solved_frames(native)  # the native timing is feasible: the build's solve answers
+    arms.clear()
+    got = _wire(make(), LP.MODEL)
+    assert arms == [LP.MODEL], arms
     assert got == _wire(make(), LP.TREE)
     solve.solved_frames(got)  # the timing is feasible: the build's solve answers
 
@@ -396,8 +406,9 @@ def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, rout
     """The fourth read's windows repro and ship-with finding 7: the sub-frame removers are
     classified once, before the declaration pass, so a declaration hook's `on_lists` answer, a
     planning hook's (`Probe`: `model_reached` and `on_lists`) and presence's run of the model
-    see the one stop on either route (no internal error), and the compile is the tree's byte
-    for byte."""
+    see the one stop on either route (no internal error), and the replay's arm's compile is the
+    tree's byte for byte. The native default takes the same route and its hooks' answers see
+    the same stop."""
     from palladion.timeline import solve
 
     if route == "windows":
@@ -414,8 +425,15 @@ def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, rout
         real(self, *a, **kw)
 
     monkeypatch.setattr(Compiler, "__init__", init)
+    native = asked_on_lists(asks)
+    _wire(native, None)
+    assert [c.order_route for c in made] == [route], [c.order_route for c in made]
+    # the historical read is the replay's whatever arm draws presence: it sees the same stop
+    assert len(native.seen) == 1 and "authored duration is under one frame" in str(native.seen[0][1]), native.seen
+    assert native.seen[0][0] in (None, False), native.seen
+    made.clear()
     s = asked_on_lists(asks)
-    got = _wire(s, None)
+    got = _wire(s, LP.MODEL)
     assert [c.order_route for c in made] == [route], [c.order_route for c in made]  # the route step 3 took
     assert got == _wire(asked_on_lists(asks), LP.TREE)
     assert len(s.seen) == 1 and "authored duration is under one frame" in str(s.seen[0][1]), s.seen
@@ -423,9 +441,10 @@ def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, rout
 
 
 def test_the_model_and_the_author_methods_it_reaches_run_once_per_compile(monkeypatch, needs_solver) -> None:
-    """The model's verdicts run once per compile (presence's), as on the base: no trial runs
-    them again. The author methods outside that run (`introduces`, `removes`, `places`, which
-    `manim_flags` and the tree read) are called as the tree's own compile calls them."""
+    """The model's verdicts run once per compile on the replay's arm (presence's), as on the
+    base: no trial runs them again, and never on the native default. The author methods outside
+    that run (`introduces`, `removes`, `places`, which `manim_flags` and the tree read) are
+    called as the tree's own compile calls them."""
     real = LP._verdicts
     runs: list = []
     inside = [False]
@@ -455,11 +474,13 @@ def test_the_model_and_the_author_methods_it_reaches_run_once_per_compile(monkey
         monkeypatch.setattr(Declares, "_count", real_count)
         return dict(Declares.calls)
 
-    outside["model"] = counted(None)
+    outside["model"] = counted(LP.MODEL)
     assert len(runs) == 1, len(runs)
+    outside["native"] = counted(None)
+    assert runs == []
     outside["tree"] = counted(LP.TREE_ONLY)
     assert runs == []
-    assert outside["model"] == outside["tree"], outside
+    assert outside["model"] == outside["native"] == outside["tree"], outside
 
 
 class Late(TL.Animation):
@@ -493,10 +514,11 @@ def test_no_author_removes_is_asked_before_planning(shape, needs_solver) -> None
     authored run times alone (`PresenceMixin.classify_sub_frame_plays`), so stage C asks no
     author's `removes()` before its `_plan`, in a group shape outside the proved set (a
     Sequential nested in a Parallel) or in a proved one (a straight Sequential): the scene
-    builds, the tree's compile byte for byte."""
+    builds, on the replay's arm the tree's compile byte for byte, and natively."""
     Late.asked = []
     assert _stop_of(late_removes(shape))
-    assert _wire(late_removes(shape), None) == _wire(late_removes(shape), LP.TREE)
+    assert _wire(late_removes(shape), LP.MODEL) == _wire(late_removes(shape), LP.TREE)
+    _wire(late_removes(shape), None)
     assert all(Late.asked), Late.asked  # every `removes()` asked came after its `_plan`
 
 
@@ -531,31 +553,37 @@ I1_READS = {"check_alone": lambda: i1_read(False), "check_with_a_short_fade": la
 
 @pytest.mark.parametrize("name", list(I1_READS))
 def test_an_i1_read_refuses_on_the_models_arm_as_on_the_trees(name, needs_solver) -> None:
-    """An author's I1 read refuses on the model's arm as on the tree's, code and text, beside a
+    """An author's I1 read refuses on the model's arm and the native default as on the tree's,
+    code and text, beside a
     remover shorter than a frame or not: in an author hook (`_check`, the first read's critical
     finding), or in a declaration the model reads (`introduces`, which a run of the model alone
     would swallow as a stop: the fourth read's third)."""
     make = I1_READS[name]
     with pytest.raises(Exception) as default:
         make().to_wire()
+    with pytest.raises(Exception) as model:
+        make()._to_wire(LP.MODEL)
     with pytest.raises(Exception) as tree:
         make()._to_wire(LP.TREE)
-    assert getattr(default.value, "code", None) == getattr(tree.value, "code", None) == "TIME_VARYING_READ"
-    assert str(default.value) == str(tree.value)
+    assert getattr(default.value, "code", None) == getattr(model.value, "code", None) == \
+        getattr(tree.value, "code", None) == "TIME_VARYING_READ"
+    assert str(default.value) == str(model.value) == str(tree.value)
 
 
 def test_an_incompatible_solver_refuses_a_short_fades_compile(monkeypatch, tmp_path) -> None:
     """A solver that cannot read the wire (another schema, PACKAGE_INVALID) refuses a compile
     whose order the solve settles, a remover shorter than a frame in it (`solve.unreadable`):
-    the model's stop on the remover is no exemption."""
+    the model's stop on the remover on the replay's arm is no exemption, nor is the native
+    default."""
     from palladion.timeline import solve
 
     from .test_solve import _other_schema
 
     monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
-    with pytest.raises(solve.SolveRefused) as e:
-        short_fade_beside_a_longer_one().to_wire()
-    assert solve.unreadable(e.value) and e.value.code == "PACKAGE_INVALID"
+    for arm in (None, LP.MODEL):
+        with pytest.raises(solve.SolveRefused) as e:
+            short_fade_beside_a_longer_one()._to_wire(arm)
+        assert solve.unreadable(e.value) and e.value.code == "PACKAGE_INVALID"
 
 
 def once_replaces(once: bool = True):
@@ -580,6 +608,7 @@ def once_replaces(once: bool = True):
 
 
 def test_the_model_order_reads_each_items_replacements_once(needs_solver) -> None:
-    got = once_replaces().to_wire()
+    got = once_replaces()._to_wire(LP.MODEL)
     _model_drew(needs_solver)  # the model drew it, so its order writer ran on the frozen answer
-    assert got == once_replaces(once=False).to_wire()  # the wire of an answer that never changes
+    assert got == once_replaces(once=False)._to_wire(LP.MODEL)  # the wire of an answer that never changes
+    assert once_replaces().to_wire() == once_replaces(once=False).to_wire()  # natively as well

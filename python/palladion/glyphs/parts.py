@@ -81,7 +81,7 @@ class TypesetGlyph(VectorFamily, Mobject):
     _VECTOR = True
 
     def __init__(self, equation, index: int, item: Item, key: tuple[int, int, int]):
-        super().__init__(Glyph(item.source, key[2]))
+        super().__init__(Glyph(item.source, key[2], trim_mode=equation._glyph_trim_mode))
         self._equation = equation
         self.index = index
         self.item = item
@@ -162,8 +162,7 @@ class TypesetGlyph(VectorFamily, Mobject):
 
     def _reveal(self, start, end) -> list:
         """A glyph shows a part of itself by its node's visible range (`Mobject._reveal`):
-        the trim of its outline, Manim's proportion of curves (`pointwise_become_partial`
-        of the glyph's path), for the ends given. A glyph with no ink is no drawn member
+        the trim of its chosen outline in the declared metric. A glyph with no ink is no drawn member
         (`_has_own_points`), as Manim's has no points, so a reveal never asks it."""
         from palladion.timeline.animation import Change
 

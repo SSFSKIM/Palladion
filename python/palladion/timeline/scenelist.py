@@ -2344,7 +2344,7 @@ def _animation_of(item, names, label, classify=None):
     flags = {"introducer": introducer, "remover": remover}
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
-    if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:
+    if "TransformMatchingShapes" in names:
         # the model's verdicts (`classify` None: Manim's flags, `listpresence`) sort the parts as the
         # SDK's hand-over does; AD14's replay (`owners`, its own flags) keeps the groups opaque
         key, key_map = _sdk_matching_keys(item) if classify is None else (None, getattr(item, "key_map", None) or None)

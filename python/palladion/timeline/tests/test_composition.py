@@ -14,11 +14,10 @@ from palladion.ir import schema_fb as fb
 from palladion.rate import linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
-from palladion.timeline.listpresence import TREE
+from palladion.timeline.listpresence import MODEL, TREE
 
-# Tests on `TREE` read how the tree's presence writes ranks and steps (it draws every scene the
-# scene-list model stops on, AD17 binding 2); on the default, the model's arm, those scenes draw
-# the same frames (the engine's keys at every frame, compared when stage C was built).
+# TREE also computes the historical list verdicts; only MODEL can
+# draw from them. The native default uses declared placements.
 
 from .test_animate import Played
 from .wiremodel import Model
@@ -1876,10 +1875,10 @@ def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_i
     s.timeline = TL.Succession(*ms, lag_ratio=0)
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
-    model = Model(s.to_wire())
+    model = Model(s._to_wire(MODEL))
     steps = model.clips(model.node("a"), P.Visible)
-    assert [c.end for c in steps] == [(1.0,), (0.0,)]  # on at the play's start (L4), off at its end
-    tree = Model(s._to_wire(TREE))
+    assert [c.end for c in steps] == [(1.0,), (0.0,)]  # implicit placement in the historical replay
+    tree = Model(s.to_wire())
     assert [c.end for c in tree.clips(tree.node("a"), P.Visible)] == [(0.0,)]  # the tree's: from the end alone
 
 

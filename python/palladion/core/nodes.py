@@ -957,8 +957,8 @@ class Glyph(_Shape):
     ordinal)` key: the node's own key is choice 0 and `alternates[i]` choice i + 1.
     `choice` selects which one it draws at each instant; a value that is not an
     integer from 0 to len(alternates) draws nothing (package.fbs PropertyId.Choice).
-    `trim_start` and `trim_end` reveal the item's outline by proportion of its curves
-    (package.fbs TrimStart; no trim mode): at exactly [0, 1] it is drawn whole, by its
+    `trim_start` and `trim_end` reveal the chosen outline by curve count
+    (trim_mode="proportion") or distance ("arc_length"). At [0, 1] it is drawn whole, by its
     resource, as it is with no trim (C3 AD8)."""
 
     KIND = fb.NodeKind.Glyph
@@ -969,8 +969,9 @@ class Glyph(_Shape):
     trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
-                 alternates=(), **kw):
+                 alternates=(), trim_mode: str = "proportion", **kw):
         super().__init__(*children, **kw)
+        self.trim_mode = TRIM_MODES[trim_mode]
         self.source_range = self._range(source_range)
         self.ordinal = int(ordinal)
         alts = []

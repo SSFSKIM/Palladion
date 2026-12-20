@@ -852,7 +852,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
     from .updaters import _Chain
 
     _refuse_nested()
-    call = Call(_BakesOwn(source), who, _Chain())
+    call = Call(_BakesOwn(source), who, _Chain(), role_change=getattr(source, "role_change", None))
     carried = {} if carried is None else carried
     applied = _carry_in(carried)
     watch.begin(applied)
@@ -1732,6 +1732,25 @@ class _Working:
         self._first: dict = {}  # (id(node), prop) -> the first frame a clip other than the bake writes it
         self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
         self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
+
+        # A morph changes the drawing without writing any transform
+        # property on the old node, so _first_clip cannot see it.
+        self._roles: dict[int, int] = {}
+        if compiler is None:  # standalone calls have no timeline
+            return
+        for item in compiler.items:
+            role = getattr(item, "_result_source", None)
+            if role is not None:
+                start, _ = _frames(compiler, item, f"Transform at {_where(item.site)}")
+                for member in role.get_family():
+                    self._roles[id(member)] = min(start, self._roles.get(id(member), start))
+
+    def role_change(self, handle):
+        """First frame whose displayed box is no longer the authored paths'."""
+        if self._roles:
+            return min((self._roles[id(m)] for m in handle.get_family()
+                        if id(m) in self._roles and self._roles[id(m)] <= self.frame), default=None)
+        return None
 
     def write(self, node, prop: str, value: tuple, frame: int) -> None:
         key = (id(node), prop)

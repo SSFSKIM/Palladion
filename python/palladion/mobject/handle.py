@@ -475,6 +475,15 @@ class Mobject(Placement, StyleMixin):
         return live(self)
 
     @property
+    def attachment(self):
+        """A live placement guide for labels. Extra paths that fade in or out
+        during a Transform extend its bounds gradually as they appear.
+        Use .live instead for the exact bounds of all contributing paths."""
+        view = self.live
+        view._vs.attachment = True
+        return view
+
+    @property
     def base(self):
         """This handle's geometry before the timeline, read as meant (C3 V3): `mob.base.get_left()`
         answers what the plain read does, and is never named as a read the timeline may have moved

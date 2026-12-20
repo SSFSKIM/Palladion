@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <future>
 #include <limits>
 #include <string>
@@ -97,6 +98,82 @@ std::vector<double> through(const Mat4& m, std::vector<double> points) {
     points[k + 1] = m[1] * x + m[5] * y + m[13];
   }
   return points;
+}
+
+bool same_bits(const std::vector<double>& a, const std::vector<double>& b) {
+  return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0);
+}
+
+// curve::warp's raise in local units (curve/warp.cpp warp_batch), for paths of one subpath that
+// moves first and whose close the local test and the embedded one agree on: lines, quadratics
+// and the line a close draws as cubics.
+curve::PathD raise_local(const curve::PathD& p) {
+  using Vb = curve::Verb;
+  auto near = [](double a, double b) { return std::fabs(a - b) <= 1e-6 + 1e-5 * std::fabs(b); };
+  curve::PathD out;
+  double sx = 0, sy = 0, cx = 0, cy = 0;
+  std::size_t k = 0;
+  auto cubic = [&](double ax, double ay, double bx, double by, double ex, double ey) {
+    out.verbs.push_back(std::uint8_t(Vb::Cubic));
+    out.points.insert(out.points.end(), {ax, ay, bx, by, ex, ey});
+    cx = ex, cy = ey;
+  };
+  for (std::uint8_t v : p.verbs) {
+    const double* q = p.points.data() + k;
+    switch (Vb(v)) {
+      case Vb::Move:
+        out.verbs.push_back(v);
+        out.points.insert(out.points.end(), {q[0], q[1]});
+        sx = cx = q[0], sy = cy = q[1];
+        k += 2;
+        break;
+      case Vb::Line:
+        cubic((cx + cx + q[0]) / 3, (cy + cy + q[1]) / 3, (cx + q[0] + q[0]) / 3, (cy + q[1] + q[1]) / 3, q[0], q[1]);
+        k += 2;
+        break;
+      case Vb::Quad:
+        cubic((cx + q[0] + q[0]) / 3, (cy + q[1] + q[1]) / 3, (q[0] + q[0] + q[2]) / 3, (q[1] + q[1] + q[3]) / 3, q[2],
+              q[3]);
+        k += 4;
+        break;
+      case Vb::Cubic:
+        cubic(q[0], q[1], q[2], q[3], q[4], q[5]);
+        k += 6;
+        break;
+      case Vb::Close:
+        if (!near(sx, cx) || !near(sy, cy))
+          cubic((cx + cx + sx) / 3, (cy + cy + sy) / 3, (cx + sx + sx) / 3, (cy + sy + sy) / 3, sx, sy);
+        out.verbs.push_back(v);
+        cx = sx, cy = sy;
+        break;
+    }
+  }
+  return out;
+}
+
+// `out`, apply_warp's result for `raised` (its start raised to cubics) under a start transform `t`
+// of rank 1 whose range is the unit direction `u1` and whose stretch is `s1`, is the rank-1 result:
+// its own control points, finite, each moved from its start point by a displacement that `t`
+// takes along u1 to the warp's displacement there along u1, and no more than the warp's
+// displacement over s1.
+void expect_rank_one(const EvaluatedPath& out, const curve::PathD& raised, const Mat4& t, const WarpMap& map,
+                     bool smooth, std::array<double, 2> u1, double s1) {
+  ASSERT_EQ(out.verbs, raised.verbs);
+  ASSERT_EQ(out.points.size(), raised.points.size());
+  const std::vector<double> emb = through(t, raised.points), drawn = through(t, out.points);
+  const curve::PathD target = curve::warp({raised.verbs, emb}, map, smooth);
+  ASSERT_EQ(target.points.size(), emb.size());
+  double worst_d = 0, moved = 0;
+  for (std::size_t k = 0; k < out.points.size(); k += 2) {
+    ASSERT_TRUE(std::isfinite(out.points[k]) && std::isfinite(out.points[k + 1])) << k;
+    const double dx = target.points[k] - emb[k], dy = target.points[k + 1] - emb[k + 1];
+    const double mx = drawn[k] - emb[k], my = drawn[k + 1] - emb[k + 1];
+    EXPECT_NEAR(u1[0] * mx + u1[1] * my, u1[0] * dx + u1[1] * dy, 1e-12) << k;  // along u1: the warp's
+    EXPECT_NEAR(-u1[1] * mx + u1[0] * my, 0.0, 1e-12) << k;                      // across: nothing
+    worst_d = std::max(worst_d, std::hypot(dx, dy));
+    moved = std::max(moved, std::hypot(out.points[k] - raised.points[k], out.points[k + 1] - raised.points[k + 1]));
+  }
+  EXPECT_LE(moved, worst_d / s1 * (1 + 1e-12) + 1e-15);
 }
 
 // The generator's WARP (tests/parity/generators/v2_morph.py), operation for operation, as a
@@ -562,9 +639,11 @@ TEST(Warp, ANodeWithoutControlPointsIsRefusedAtValidation) {
   EXPECT_NE(messages(d).find("Group, which has none"), std::string::npos) << messages(d);
 }
 
-// A start transform that cannot be inverted, a 2D determinant that is zero or not finite,
-// gives no geometry: during the clip and after it, whatever the transform becomes.
-TEST(Warp, AStartTransformThatCannotBeInvertedGivesNoGeometry) {
+// A start transform of zero scale on x, which no inverse takes back from: the displacement comes
+// back by the rank-1 pseudo-inverse (path_ops.h apply_warp), during the clip and after it,
+// whatever the transform becomes. There F0 = diag(0, 1), whose pseudo-inverse is diag(0, 1): the
+// map (x, y + progress) moves each control point of the raised square up by the progress.
+TEST(Warp, AStartTransformOfZeroScaleGivesTheRankOneResult) {
   Package s;
   const auto clip = s.frames(10);
   s.t().root = s.seq({clip, s.frames(5)});
@@ -576,13 +655,21 @@ TEST(Warp, AStartTransformThatCannotBeInvertedGivesNoGeometry) {
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
+  const curve::PathD square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+  const curve::PathD raised = raise_local(square);
   for (const std::int64_t frame : {0, 5, 10, 14}) {
     SCOPED_TRACE(frame);
+    const double progress = frame >= 10 ? 1.0 : frame / 10.0;
     const EvaluatedScene scene = e->evaluate(frame * s.frame);
-    EXPECT_TRUE(geometry(scene, node).verbs.empty());
-    EXPECT_TRUE(geometry(scene, node).points.empty());
-    EXPECT_TRUE(scene.nodes[node].bounds.empty());
-    EXPECT_FALSE(snapshot_of(*e, frame).empty());  // the frame renders, drawing nothing of it
+    const EvaluatedPath& g = geometry(scene, node);
+    ASSERT_EQ(g.verbs, raised.verbs);
+    ASSERT_EQ(g.points.size(), raised.points.size());
+    for (std::size_t k = 0; k < g.points.size(); k += 2) {
+      EXPECT_EQ(g.points[k], raised.points[k]) << k;
+      EXPECT_NEAR(g.points[k + 1], raised.points[k + 1] + progress, 1e-12) << k;
+    }
+    if (frame > 0) EXPECT_FALSE(scene.nodes[node].bounds.empty());
+    EXPECT_FALSE(snapshot_of(*e, frame).empty());
   }
 }
 
@@ -693,21 +780,23 @@ TEST(Warp, ApplyWarpOnATransform) {
   const curve::PathD there = curve::warp({square.verbs, through(m, square.points)}, map, true);
   EXPECT_EQ(back.verbs, there.verbs);
   EXPECT_LE(max_diff(through(m, back.points), there.points), 1e-12);
-  // Not invertible: a zero determinant (a zero column, parallel columns), and one that is
-  // not finite (an infinite scale, a NaN).
-  auto empty = [&](Mat4 t) {
-    const EvaluatedPath out = apply_warp(square, t, map, false);
-    return out.verbs.empty() && out.points.empty();
-  };
+  // Not invertible, a zero determinant (a zero column, parallel columns): the rank-1 result, the
+  // raised square's points moved, all finite. Not finite (an infinite scale, a NaN): the raised
+  // square itself.
+  const curve::PathD raised = raise_local(path_d(square));
   Mat4 zero = kIdentity, parallel = kIdentity, infinite = kIdentity, nan = kIdentity;
   zero[0] = 0;
   parallel[0] = 1, parallel[1] = 2, parallel[4] = 2, parallel[5] = 4;
   infinite[0] = std::numeric_limits<double>::infinity();
   nan[5] = std::numeric_limits<double>::quiet_NaN();
-  EXPECT_TRUE(empty(zero));
-  EXPECT_TRUE(empty(parallel));
-  EXPECT_TRUE(empty(infinite));
-  EXPECT_TRUE(empty(nan));
+  const double r5 = std::sqrt(0.2);
+  expect_rank_one(apply_warp(square, zero, map, false), raised, zero, map, false, {0, 1}, 1);
+  expect_rank_one(apply_warp(square, parallel, map, false), raised, parallel, map, false, {r5, 2 * r5}, 5);
+  for (const Mat4& t : {infinite, nan}) {
+    const EvaluatedPath out = apply_warp(square, t, map, true);
+    EXPECT_EQ(out.verbs, raised.verbs);
+    EXPECT_TRUE(same_bits(out.points, raised.points));
+  }
   // An incomplete start (a curve whose sampling ran out) stays incomplete: nothing draws it.
   EvaluatedPath partial = square;
   partial.complete = false;
@@ -763,6 +852,209 @@ TEST(Warp, AWarpedCurveIsNotClipped) {
   double reach = 0;
   for (std::size_t k = 0; k < g.points.size(); k += 2) reach = std::max(reach, std::abs(g.points[k]));
   EXPECT_EQ(reach, 0.9e9 + 1.0);
+}
+
+// ---- The rule for a start transform near rank 1 (path_ops.h apply_warp) ----------------------
+// Fixtures from the stage-2 measurement of G: one closed subpath of every verb, three maps, and
+// start frames F0(s) = T(0.3, −0.2) · R(25°) · diag(s, 1.25) · H. "axis": H = shear(x += 0.35 y),
+// so the collapsing direction is the local x axis at s = 0; "skew": H = shear(y += 0.35 x), so it
+// is off both local axes.
+
+curve::PathD stage2_path() {
+  return {{0, 3, 3, 1, 2, 4},
+          {-2.0, -0.6, -1.6, 0.9, -0.7, 1.3, 0.0, 0.5, 0.6, -0.1, 1.0, -1.1, 1.7, -0.3, 1.5, 0.9, 0.2, 1.6, -1.1,
+           0.4}};
+}
+
+EvaluatedPath evaluated(const curve::PathD& p) { return {p.verbs, p.points, true}; }
+
+Mat4 stage2_frame(double s, bool skew) {
+  const double c = 0.90630778703664994, sn = 0.42261826174069944;  // cos, sin 25°
+  // diag(s, 1.25) · H, row-major: X = xx x + xy y, Y = yx x + yy y.
+  const double xx = s, xy = skew ? 0 : 0.35 * s, yx = skew ? 1.25 * 0.35 : 0, yy = 1.25;
+  Mat4 m = kIdentity;
+  m[0] = c * xx - sn * yx, m[4] = c * xy - sn * yy;
+  m[1] = sn * xx + c * yx, m[5] = sn * xy + c * yy;
+  m[12] = 0.3, m[13] = -0.2;
+  return m;
+}
+
+struct NamedMap {
+  const char* name;
+  WarpMap map;
+  bool smooth;
+};
+
+std::vector<NamedMap> stage2_maps() {
+  auto bend = [](double x, double y) -> std::array<double, 2> { return {x + 0.3 * y * y - 0.2, y + 0.15 * x}; };
+  return {{"bend", bend, false},
+          {"wave", [](double x, double y) -> std::array<double, 2> { return {x + 0.25 * std::sin(2.5 * y), y}; }, false},
+          {"bend smooth", bend, true}};
+}
+
+// apply_warp before the rule, operation for operation: what it gives wherever σ2 > 2^-20 σ1.
+EvaluatedPath apply_warp_by_inverse(const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth) {
+  const double a = m[0], b = m[1], c = m[4], d = m[5], e = m[12], f = m[13];
+  const double det = a * d - b * c;
+  EvaluatedPath out;
+  if (det == 0 || !std::isfinite(det)) return out;
+  out.complete = start.complete;
+  out.refusal = start.refusal;
+  curve::PathD in{start.verbs, start.points};
+  for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
+    const double x = in.points[k], y = in.points[k + 1];
+    in.points[k] = a * x + c * y + e;
+    in.points[k + 1] = b * x + d * y + f;
+  }
+  curve::PathD warped = curve::warp(in, map, smooth);
+  for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
+    const double x = warped.points[k] - e, y = warped.points[k + 1] - f;
+    warped.points[k] = (d * x - c * y) / det;
+    warped.points[k + 1] = (a * y - b * x) / det;
+  }
+  out.verbs = std::move(warped.verbs);
+  out.points = std::move(warped.points);
+  return out;
+}
+
+// Above τ the rule is the inverse it replaces, bit for bit: on the fixtures of this file, on the
+// stage-2 frames down to s = 1e-5 (σ2/σ1 about 7e-6 there, τ about 9.5e-7), and over a sweep of
+// rotations, stretches, translations and ratios σ2/σ1 from 1 down to 2^-19.
+TEST(WarpRule, AboveTauTheResultIsTheInversesBitForBit) {
+  auto same = [](const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth) {
+    const EvaluatedPath now = apply_warp(start, m, map, smooth), before = apply_warp_by_inverse(start, m, map, smooth);
+    EXPECT_FALSE(before.points.empty());
+    EXPECT_EQ(now.verbs, before.verbs);
+    EXPECT_TRUE(same_bits(now.points, before.points));
+  };
+  const EvaluatedPath square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}, true};
+  const EvaluatedPath fixture = evaluated(stage2_path());
+  Mat4 turned = kIdentity;
+  turned[0] = 1.2, turned[1] = 0.5, turned[4] = -0.7, turned[5] = 2.0, turned[12] = 3, turned[13] = -1;
+  int cases = 0;
+  for (const NamedMap& nm : stage2_maps()) {
+    SCOPED_TRACE(nm.name);
+    for (const Mat4& m : {kIdentity, turned}) {
+      same(square, m, nm.map, nm.smooth);
+      same(fixture, m, nm.map, nm.smooth);
+      cases += 2;
+    }
+    for (const bool skew : {false, true})
+      for (const double s : {1.0, 0.5, 0.1, 1e-2, 1e-3, 1e-4, 1e-5, -1e-3, -0.5}) {
+        SCOPED_TRACE(s);
+        same(fixture, stage2_frame(s, skew), nm.map, nm.smooth);
+        ++cases;
+      }
+    for (const double theta : {0.0, 0.4, 1.3, 2.9})
+      for (const double phi : {0.0, 0.7})
+        for (const double s1 : {1e-3, 1.0, 40.0})
+          for (const double ratio : {1.0, 0.3, 1e-3, 1e-5, 0x1p-19}) {
+            // R(θ) · diag(s1, s1 ratio) · R(φ), shifted.
+            const double ct = std::cos(theta), st = std::sin(theta), cp = std::cos(phi), sp = std::sin(phi);
+            const double s2 = s1 * ratio;
+            Mat4 m = kIdentity;
+            m[0] = ct * s1 * cp - st * s2 * sp, m[4] = -ct * s1 * sp - st * s2 * cp;
+            m[1] = st * s1 * cp + ct * s2 * sp, m[5] = -st * s1 * sp + ct * s2 * cp;
+            m[12] = 0.3 * theta - 1, m[13] = -0.2 * phi + 0.5;
+            same(fixture, m, nm.map, nm.smooth);
+            ++cases;
+          }
+  }
+  EXPECT_EQ(cases, 3 * (4 + 18 + 120));
+}
+
+// At s = 0 (the axis or the skew collapsed) there is no inverse, and before the rule there was no
+// geometry; just off it (s = 1e-9) the inverse exists and its result is of the order of the
+// warp's displacement over σ2, about 1e9 units, which the node's transform shows as soon as it
+// reopens. By the rule both are the bounded rank-1 result, and the one just off zero is the one at
+// zero to within 1e-6 units.
+TEST(WarpRule, ACollapsedStartFrameGivesTheBoundedRankOneResult) {
+  const curve::PathD q = stage2_path();
+  const curve::PathD raised = raise_local(q);
+  ASSERT_EQ(raised.verbs, (std::vector<std::uint8_t>{0, 3, 3, 3, 3, 3, 4}));
+  const double c = 0.90630778703664994, sn = 0.42261826174069944;
+  for (const bool skew : {false, true}) {
+    SCOPED_TRACE(skew ? "skew" : "axis");
+    // At s = 0 the range of F0 is R(25°) (0, 1); σ1 is 1.25 (axis) or |(0.4375, 1.25)| (skew).
+    const double s1 = skew ? std::sqrt(0.4375 * 0.4375 + 1.25 * 1.25) : 1.25;
+    for (const NamedMap& nm : stage2_maps()) {
+      SCOPED_TRACE(nm.name);
+      const EvaluatedPath at0 = apply_warp(evaluated(q), stage2_frame(0, skew), nm.map, nm.smooth);
+      expect_rank_one(at0, raised, stage2_frame(0, skew), nm.map, nm.smooth, {-sn, c}, s1);
+      const EvaluatedPath off = apply_warp(evaluated(q), stage2_frame(1e-9, skew), nm.map, nm.smooth);
+      EXPECT_EQ(off.verbs, raised.verbs);
+      EXPECT_LE(max_diff(off.points, at0.points), 1e-6);
+    }
+  }
+}
+
+// The skewed frame just off rank 1 drawn as the Tier-0 overlay draws it (overlay.cpp): local points
+// narrowed to float, the node's transform composed with the view's in float, applied in float.
+// The view is Manim's 1080p frame, 1920 px across 14.222 units. Bound: the float draw is within
+// 1e-3 px of the exact draw of the same points. Why it holds: the rank-1 result moves no point by
+// more than the warp's displacement over σ1 (about 1 unit over 1.32 here), so every point is within
+// about 3 units of the origin; narrowing a coordinate, an entry of the transform, and each of the
+// two products and two sums of a float apply errs by at most 2^-24 of the operand, about 6e-8 of
+// a pixel coordinate under 1500 px, so about 1e-4 px in all. Before the rule the points at
+// s = 1e-6 lay about 4e5 units out (1e-9: 4e8), where a float's spacing is 0.03 units (32), and
+// the same draw erred by pixels (thousands of pixels).
+TEST(WarpRule, ANearlyCollapsedSkewDrawsInFloatWithinAThousandthOfAPixel) {
+  constexpr double kPx = 1920.0 / 14.222;
+  const curve::PathD q = stage2_path();
+  for (const double s : {1e-6, 1e-9}) {
+    SCOPED_TRACE(s);
+    const Mat4 f0 = stage2_frame(s, true);
+    // view_px: scene units to pixels, y down, origin at the frame's centre.
+    const curve::Affine view{float(kPx), 0, 0, float(-kPx), 960, 540};
+    const curve::Affine node{float(f0[0]), float(f0[1]), float(f0[4]), float(f0[5]), float(f0[12]), float(f0[13])};
+    const curve::Affine to_px = view * node;
+    for (const NamedMap& nm : stage2_maps()) {
+      SCOPED_TRACE(nm.name);
+      const EvaluatedPath out = apply_warp(evaluated(q), f0, nm.map, nm.smooth);
+      ASSERT_FALSE(out.points.empty());
+      double worst = 0;
+      for (std::size_t k = 0; k + 1 < out.points.size(); k += 2) {
+        const curve::Point p = to_px.apply({float(out.points[k]), float(out.points[k + 1])});
+        const double x = f0[0] * out.points[k] + f0[4] * out.points[k + 1] + f0[12];
+        const double y = f0[1] * out.points[k] + f0[5] * out.points[k + 1] + f0[13];
+        worst = std::max(worst, std::hypot(double(p.x) - (kPx * x + 960), double(p.y) - (-kPx * y + 540)));
+      }
+      EXPECT_LE(worst, 1e-3) << "px";
+      std::printf("[ float draw ] s=%g %s: %.3g px\n", s, nm.name, worst);
+    }
+  }
+}
+
+// Near rank 1 and below σ1 = 2^-200, or with a start transform that is not finite, nothing of the
+// warp comes back: the start path raised to cubics, with no NaN. (A tiny frame far from rank 1,
+// σ2 > τ σ1, still takes the inverse: AboveTauTheResultIsTheInversesBitForBit's sweep holds σ1 =
+// 1e-3; the rule's first case has no floor on σ1.)
+TEST(WarpRule, ATinyOrNonFiniteStartFrameGivesTheRaisedStartPath) {
+  const curve::PathD q = stage2_path();
+  const curve::PathD raised = raise_local(q);
+  const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<Mat4> frames;
+  for (const double scale : {0.0, 0x1p-201, 0x1p-260}) {
+    // Rank 1: parallel columns (σ1 about 1.15 scale), and the same with σ2 = 2^-30 σ1 nearly.
+    for (const double off : {0.0, 0x1p-30}) {
+      Mat4 m = kIdentity;
+      m[0] = scale, m[1] = scale * 0.5, m[4] = scale * 0.25, m[5] = scale * (0.125 + off), m[12] = 0.3, m[13] = -0.2;
+      frames.push_back(m);
+    }
+  }
+  for (const std::size_t entry : {0u, 1u, 4u, 5u, 12u, 13u})
+    for (const double bad : {inf, -inf, nan}) {
+      Mat4 m = kIdentity;
+      m[entry] = bad;
+      frames.push_back(m);
+    }
+  for (const NamedMap& nm : stage2_maps())
+    for (const Mat4& m : frames) {
+      const EvaluatedPath out = apply_warp(evaluated(q), m, nm.map, nm.smooth);
+      EXPECT_EQ(out.verbs, raised.verbs);
+      EXPECT_TRUE(same_bits(out.points, raised.points));
+      for (double v : out.points) EXPECT_TRUE(std::isfinite(v));
+    }
 }
 
 }  // namespace
