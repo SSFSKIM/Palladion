@@ -1,7 +1,8 @@
 # Read the revision rectangle and its opening picks, not the frame
 
-**Take CertifiedOnly first for the labelled frame 51 if its screen
-support passes; keep RegionOnly for occupied screen regions.** This
+**Prefer CertifiedOnly for the labelled frame 51.** The independent
+[CPU screen check](#frame-51-screen-receipt) passed. Still require
+the all-step certificate at use; keep RegionOnly for occupied regions. This
 is a private opt-in diagnostic, not a change to a producer, a preset
 or an accepted output format. Source and analytical payload sizes,
 except where a CPU control is identified. No native device result.
@@ -127,6 +128,44 @@ tile rejects this shortcut; one CPU negative moves the panel into the
 box only on step seven. This does not certify global success/failure
 semantics of a skipped overlay renderer or any nonlocal consumer.
 
+## Frame 51 screen receipt
+
+**PASS — CPU only**, reported by Palladion-advisor :331 (2026-12-20).
+[screen.cpp](screen.cpp) at `f38384245284b19dfcf60ef50273107712bb048b`,
+directly linked against warm `f17d2faf126d46140eae87dd47b8ba4d6432747f`
+on palladion-eng3. Verified against comparison pin `e4960e866`:
+same W-3d source blob `0b65e0c8f` and Tier 0 tree `376059536`.
+Reported flags: `clang++-20 -O3 -DNDEBUG -std=c++23 -ffp-contract=off -fno-fast-math`.
+This exercised the standalone TU with `--mirror`, not the CMake
+target, regenerated native fixture or a device.
+
+The first launch failed creating the typesetting pool under the
+1 GiB limit. Its eight 256 MiB stacks reserve address space even
+when mostly untouched (`rust/palladion_typeset/src/lib.rs:382–398`).
+Running the test with `taskset -c` on one allowed CPU passed without
+raising limits. Tier 0's own single worker does not set typesetter
+parallelism.
+
+```text
+pose=0 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=1 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=2 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=3 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=4 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=5 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=6 total_commands=525 tested=222 occupied=0 patch_commands=0
+pose=7 total_commands=527 tested=222 occupied=0 patch_commands=0
+OK f51 empty=1776 late_occupied=66 mirror=1
+```
+
+The CPU mirror found bitwise zero RGBA and all four sample alphas,
+and entity zero, throughout all 416,768 pixel-poses. The left panel
+had a pick on every step. A panel copy added only to the last list
+occupied 66 intersecting tiles and gave entity 23 at (1340,650).
+This supports omitting the screen donor for this edit, not skipping
+the 3D cards, lists used for certification, or the final pick check.
+No GPU parity, savings in elapsed time or full-render outcome inferred.
+
 ## Checks available on a separately authorized lane
 
 1. Advisor :326 reports **1d36787f4** standalone passed on Linux,
@@ -158,7 +197,7 @@ semantics of a skipped overlay renderer or any nonlocal consumer.
    `OrbitLabel.*:OrbitLabelFiles.*:OrbitTransferLayout.*` check actual
    preparation, donor round-trip, the late-panel refusal and graph
    instantiation on both trace classes. No trace pixels count as evidence.
-4. Native validation is queued, not booked. `OrbitTransferNative.CompareWithFull`
+4. Native comparator (source only, no device queued): `OrbitTransferNative.CompareWithFull`
    renders the independent dense fresh edit and compares absolute
    crops by walking the full oracle in raster order, including all
    linear bits in audit mode and exact opening IDs in both modes.
