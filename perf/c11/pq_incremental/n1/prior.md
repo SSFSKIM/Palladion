@@ -1,7 +1,9 @@
 # Why unchanged columns survive the paint-index test
 
-**First reject dependencies hidden by opaque white ink, not small
-paint deltas.** The package stacks many white outlines on top of
+**Prune opaque coverage before replay.** Across five paired visits,
+the proof excluded 71,911 of 78,187 unchanged candidates (91.97%)
+without resolving them or comparing them to the opening image.
+The package stacks many white outlines on top of
 one another. A translucent white layer over opaque white is still
 white, even when the translucent layer is in front. This gives an
 exact pre-resolve test. It is not a general opaque-underlay rule,
@@ -37,6 +39,48 @@ and 3,119 postings were visited at each later step in frame 14,
 changed pages ranged from 1,168 to 1,403. Don't attribute the
 entire gap to one mechanism or infer occlusion from a half match.
 
+## Coordinated result with the proof
+
+Report :342, private Linux CPU, `b1660d5eb`, all four tests passed.
+Full rows (not timings) in
+`8f2e7a99cf4a3a7512e96d89b96d8a9a51612afc:docs/doperpowers/ledgers/2026-12-20-white-prior.counts`.
+The ledger lives on a separate integration branch; use the code
+pin above for this exact diagnostic. All 35 later steps of the
+five paired visits satisfied the guard. D matched the table above,
+including point channels, and no pre-half change escaped the proof.
+
+| Visit | Frame | Suffix removed | Additional white underlay | Q left | Other float-equal | Half only | I | R |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 8,855 | 5,544 | 10,724 | 427 | 790 | 1,532 | 0 |
+| 2 | 2 | 8,855 | 5,544 | 10,724 | 427 | 861 | 1,532 | 0 |
+| 3 | 14 | 8,855 | 5,544 | 10,724 | 427 | 913 | 1,532 | 0 |
+| 5 | 599 | 8,666 | 5,649 | 10,227 | 427 | 787 | 1,461 | 0 |
+| 6 | 1 | 8,855 | 5,544 | 10,724 | 427 | 790 | 1,532 | 0 |
+
+Empty coverage alone removed **zero** pages. Opaque later coverage
+removed 44,086; considering white underneath as well removed 27,825
+more. That cut replay from 125,034 to 53,123 page-steps (57.51%,
+2,301,152 fewer pixel sites). Of the remaining 6,276 equal page-steps,
+2,135 already matched in float and 4,141 matched only after packing.
+These are sequential attribution bins, not independent savings.
+
+The peak anchor was 4,285,202 B including attribution, versus
+4,234,644 B before. There were three certificate compilations:
+frame 1, frame 599 and the seek back to frame 1, each at step 1.
+The two openings across the latter class changes correctly took
+the unfiltered 3,757-page path. For frequent seeks, a conservative
+variation could use only opaque witnesses present in both poses,
+then require those witnesses to remain opaque. Not tested here.
+
+**For materialization, keep every surviving page unless an exact
+change list also saves downstream work.** D/Q is now 46,847/53,123
+(88.19%). With one opening read common, a write and read per candidate
+cost 54,397,952 logical bytes total. Reading opening to compare every
+candidate before writing and reading differences costs 75,170,304.
+The separate 3+4 batch model gives a 15,542,272 B bound for state
+and opening reloads. These figures exclude compute, selection and
+memory hierarchy. They don't measure frame time or device speed.
+
 ## Why saturation is plausible
 
 At `bcb086f23:cpp/ir/tests/py/bench_builder.py` all fills are white.
@@ -68,8 +112,7 @@ zero. Never use a small-opacity threshold to drop a draw.
 ## A prior test, independent of the opening image
 
 [Compiler](prior.h) · [use](opening.cpp) · [controls](opening_test.cpp).
-Source candidate, not a result from the baseline. The coordinated
-red control on `98f4364dd` reported two candidates instead of zero
+The coordinated red control on `98f4364dd` reported two candidates instead of zero
 on WhiteBarrier at opening_test.cpp:218. The new code narrows an
 already matching program. Never apply it across an insertion,
 coverage change or different resolve. For a simple safe first gate
