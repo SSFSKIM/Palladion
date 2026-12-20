@@ -38,6 +38,7 @@ struct Packet {
 };
 
 struct Cost : Work {
+  size_t simple_sites=0, fixed_sites=0, pack_slots=0;
   size_t payload=0, equal=0, detaches=0, adds=0;
   size_t adjacent=0, returned=0, saves=0, reads=0, map_bytes=0;
   size_t indexed=0, directories=0, flags=0, incidences=0, fallback=0;
@@ -59,6 +60,8 @@ struct Cost : Work {
              <<" hits="<<hits<<" coverage="<<coverage<<" proof_words="<<proof_words
              <<" proof_tests="<<proof_tests<<" proof_builds="<<proof_builds
              <<" source_B="<<input_bytes()<<" reset_B="<<resets
+             <<" simple_sites="<<simple_sites<<" fixed_sites="<<fixed_sites
+             <<" pack_slots="<<pack_slots
              <<" index_headers="<<directories<<" flags_B="<<sizeof(Word)*flags
              <<" incidence_B="<<index_bytes()<<" long_fallback="<<fallback
              <<" scratch_B="<<scratch_bytes<<" packet_max_B="<<sizeof(Packet)
@@ -242,6 +245,7 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
       const Word lanes=single ? 1 : 16;
       w.one_pose+=single;
       w.sites+=lanes;
+      (simple ? w.simple_sites : w.fixed_sites)+=lanes;
       w.resets+=lanes*(sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc));
       for (Word i=0;i<lanes;++i) {
         auto& state=batch.states[0][i];
@@ -262,6 +266,7 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
           cursor.advance(left,w);
         }
       }
+      if (!simple) for (Word i=0;i<lanes;++i) w.pack_slots+=batch.states[0][i].kf;
       const Raw first=single ? batch.pack(0,0,w) : Raw{};
       for (Word i=0;i<(uniform ? 1u : 16u);++i) {
         const auto raw=single ? first : batch.pack(0,i,w);
@@ -341,13 +346,14 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   // Separate roll: admission, geometry and discovery are paid anew.
   // The predecessor schedule can only miss interrupted returns. Stock
   // still verifies the independently replayed halves and the packet.
-  Cost adjacent,indexed_spatial,indexed_adjacent;
+  Cost adjacent,indexed_spatial,indexed_adjacent,late;
   next=0;
   const auto local=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
     consume<Replay::Adjacent>(band,f,truth,bg,adjacent);
     consume<Replay::IndexedSpatial>(band,f,truth,bg,indexed_spatial);
     consume<Replay::IndexedAdjacent>(band,f,truth,bg,indexed_adjacent);
+    consume<Replay::IndexedAdjacent>(band,f,truth,bg,late);
     ++next;
   },BandProof::Adjacent);
   ASSERT_TRUE(local.accepted);
@@ -413,5 +419,16 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   compare_index("indexed_spatial",spatial,indexed_spatial);
   compare_index("indexed_adjacent",adjacent,indexed_adjacent);
   totals("indexed_adjacent",local,indexed_adjacent);
+  late.report(position,"late",labels);
+  const auto& base=indexed_adjacent;
+  EXPECT_EQ(late.sites,base.sites);
+  EXPECT_EQ(late.applications,base.applications);
+  EXPECT_EQ(late.input_bytes(),base.input_bytes());
+  EXPECT_EQ(late.payload,base.payload);
+  EXPECT_EQ(late.overflows,base.overflows);
+  EXPECT_EQ(late.fixed_sites,base.fixed_sites);
+  EXPECT_EQ(late.simple_sites+late.fixed_sites,late.sites);
+  EXPECT_LT(late.resets,base.resets);
+  EXPECT_LT(late.pack_slots,base.pack_slots);
 }
 } // namespace palladion::pq::motion
