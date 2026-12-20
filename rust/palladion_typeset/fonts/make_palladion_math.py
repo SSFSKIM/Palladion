@@ -97,6 +97,10 @@ TFM_SHA256 = {
     "cmsy5": "6b7dc18cba9ca8996d7b146f1ed78d9227577b26248083310fec227692198ca5",
     "msam10": "3b54bde5cb0e0bd071eea7bc702ed3a1a284f786779ef8e75b06eba4104bb9f2",
     "msbm10": "d9f5f519ec718e9dbccb8527c1f5d3b4a008dfb946377f97f71611b385d3d010",
+    "msam7": "719d100c110fa1cfae9ad0b63e6c21753f4980f925fa516c1a04961e206f69d5",
+    "msam5": "c800d1dfd533040219fcc06d52e0e00c2a20fb9b0039fe9f58ccec53fd003a9f",
+    "msbm7": "361b5530a4b410c6274e9330c11e993843c62e394323aeaa6e0aee61e8042444",
+    "msbm5": "9e0909a297a3097e50960158d324006ddd5302db665400fa1fdf966df14e1a17",
     "cmbx10": "ae296e8e41b2b0f73e9a17fdc42c743b9ddcc58d23c30acaa3411206f7824780",
     "cmbx7": "e7b284f0ee98b7773be9b57ca652b4bb14391370509a424b5b62b06b5cae86e4",
     "cmbx5": "a746151d8e3a521965bbfae2666e1528374a514375daa7d620e9b89ebbbfb0ae",
@@ -353,6 +357,22 @@ ALPHABETS = {
                                                  0o122: 0x211C, 0o132: 0x2128}),
 }
 
+# 12. The AMS symbols the placement census against Manim CE finds misplaced: amssymb.sty sets
+# \angle, \rightleftharpoons, \therefore and \because from msam, \nmid and \hbar from msbm
+# (umsa.fd and umsb.fd: `<-6>msam5 <6-8>msam7 <8->msam10`, a 7 pt and a 5 pt design wider in
+# proportion than msam10, as cmsy7 is than cmsy10), where New Computer Modern's advances are
+# its own (\angle 0.778 em against msam10's 0.722, \nmid 0.388 against 0.278, \therefore
+# 0.516 against 0.667, too narrow for msam10's outline to be drawn in). As change 6 does for
+# cmr, cmmi and cmsy, each takes CHARWD as its advance and CHARIC as its italic correction at
+# each style size, a script variant made where none exists; the variants are made after
+# change 9's glyphs, so every earlier glyph keeps its id. AMS_CHARS maps the code point the
+# library sets to the TFM position. The other AMS symbols keep New Computer Modern's advances
+# for now (README-PalladionMath.txt, change 12).
+AMS_CHARS = {
+    "msam": {0x21CC: 0o012, 0x2234: 0o051, 0x2235: 0o052, 0x2220: 0o134},
+    "msbm": {0x2224: 0o055, 0x210F: 0o176},
+}
+
 FAMILY = "Palladion Math"
 POSTSCRIPT = "PalladionMath-Regular"
 NOTICES = {0, 7}  # name records: copyright, trademark notice
@@ -475,24 +495,42 @@ def shifted(font, name, dx):
     return draw
 
 
-def script_metrics(font, ssty):
+def script_metrics(font, ssty, done):
     """Change 6: every TFM_CHARS character at each size takes its TFM's CHARWD as advance
     (outline centred) and CHARIC as italic correction, a script variant made where none
     exists. Returns ({glyph: italic correction}, rows for the record of changes)."""
+    fonts = [(family, sorted(chars.items()), [tfm(family + size) for _, size in SIZES], (0, 1, 2))
+             for family, chars in TFM_CHARS.items()]
+    fonts.append(("cmex", sorted(CMEX_OPS.items()), [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], (1, 2)))
+    return tfm_metrics(font, ssty, done, fonts)
+
+
+def ams_metrics(font, ssty, done):
+    """Change 12: as change 6, for AMS_CHARS's characters of msam and msbm."""
+    fonts = [(family, sorted((p, c) for c, p in chars.items()), [tfm(family + size) for _, size in SIZES], (0, 1, 2))
+             for family, chars in AMS_CHARS.items()]
+    return tfm_metrics(font, ssty, done, fonts)
+
+
+def tfm_metrics(font, ssty, done, fonts):
+    """Each (family, [(position, code point)], [TFM per level], levels) character takes, at
+    each of those style sizes, its TFM's CHARWD as advance (outline centred) and CHARIC as
+    italic correction, a script variant made where none exists. `done` maps each glyph set
+    to its character, and a glyph two characters would set stops the generator. Returns
+    ({glyph: italic correction}, rows for the record of changes)."""
     math_table = font["MATH"].table
     info = math_table.MathGlyphInfo
     accents = info.MathTopAccentAttachment
     extended = info.ExtendedShapeCoverage.glyphs
     corrections = info.MathItalicsCorrectionInfo
     before = {g: r.Value for g, r in zip(corrections.Coverage.glyphs, corrections.ItalicsCorrection)}
-    italics, rows, done = {}, [], {}
+    italics, rows = {}, []
     cmap = font.getBestCmap()
-    fonts = [(family, chars, [tfm(family + size) for _, size in SIZES], 0) for family, chars in TFM_CHARS.items()]
-    fonts.append(("cmex", CMEX_OPS, [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], 1))
-    for family, chars, metrics, first in fonts:
-        for position, code in sorted(chars.items()):
+    for family, chars, metrics, levels in fonts:
+        for position, code in chars:
             base = cmap[code]
-            for level, (suffix, size) in list(enumerate(SIZES))[first:]:
+            for level in levels:
+                suffix, size = SIZES[level]
                 wd, _, _, ic = metrics[level][position]
                 if family == "cmex":
                     wd += ic  # an extended shape's advance includes its italic correction
@@ -882,17 +920,21 @@ def main(src, dst, record_path, kerns_path):
     own_variants(font)
 
     ssty = {base: list(alts) for base, alts in ssty.items()}
-    widths, rows = script_metrics(font, ssty)
+    done = {}
+    widths, rows = script_metrics(font, ssty, done)
     italics.update(widths)
     alphabet_italics, alphabet_rows = alphabet_metrics(font, ssty)
     italics.update(alphabet_italics)
     rows += alphabet_rows
     own_glyphs(font, ssty)
+    ams_italics, ams_rows = ams_metrics(font, ssty, done)
+    italics.update(ams_italics)
+    rows += ams_rows
     set_ssty(font, ssty)
     sort_math(font)
     set_italics(font, italics)
     with open(record_path, "w") as f:
-        f.write("# Palladion Math: the advances and italic corrections changes 6, 7 and 11 set from the TFM files\n"
+        f.write("# Palladion Math: the advances and italic corrections changes 6, 7, 11 and 12 set from the TFM files\n"
                 "# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,\n"
                 "# octal position, size (pt), old advance, new advance, 'new' for a variant made from\n"
                 "# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.\n")

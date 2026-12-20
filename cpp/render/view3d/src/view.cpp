@@ -13,7 +13,7 @@
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
-#include "tail_pages.h"
+#include "pool_bounds.h"
 
 namespace palladion::render::view3d {
 
@@ -243,7 +243,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
   auto fits = [](Bytes count, U words) {
     return count && count <= (UINT32_MAX - gpu::kBumpInFlight * words) / words;
   };
-  if (nodes == UINT64_MAX) {
+  if (nodes == kUnmeetableDemand) {
     s.error = "transparency list exceeded its walk limit";
     return s;
   }
@@ -252,23 +252,18 @@ Sizes sizes(const SizeContext& c, bool apple) {
     return s;
   }
   const auto cost = tail::rates(apple);
-  const U limit = U(std::min<Bytes>(65535, c.dispatch_limit ? c.dispatch_limit : 65535));
+  const auto limits = PoolLimits::for_view(c, apple);
+  const U limit = limits.groups();
   // Start with at most one page per class. Learn actual ticket demands,
   // never a multiple of a different frame's node pool high-water mark.
   tail::Counts requested{};
-  Bytes impossible = 0;
   for (U k = 0; k < 4; ++k) {
     const Bytes demand = c.learned[2 + k].value_or(0);
-    if (demand == UINT64_MAX) {
-      // A real request of a zero-capacity class. Trigger the graph's
-      // typed finest-unit refusal, not another replay of identical work.
-      impossible = std::max(impossible, cost.group[k]);
-    }
     const U initial = tail::initial(cost, c.dispatch_bound_ps, limit, pixels, k);
-    requested[k] = U(std::min(pixels, demand && demand != UINT64_MAX ? demand : initial));
+    requested[k] = U(std::min(pixels, demand && demand != kUnmeetableDemand ? demand : initial));
   }
   const Bytes scratch = tail::scratch_words(pixels);
-  const auto q = tail::reserve(cost, c.dispatch_bound_ps, limit, requested, apple, U(scratch / tail::key_words));
+  const auto q = limits.pages(requested);
   Bytes cells = scratch / 2;
   for (U k = 0; k < 4; ++k) {
     if (q.tickets[k] && !fits(q.tickets[k], 2)) {
@@ -290,7 +285,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
   };
   s.counts.insert(s.counts.end(), {{"group limit", limit, std::nullopt}, {"rows", c.height, 1}, {"pixels", pixels, c.width},
               {"pages", s.bands, 1},
-              {"peak page work ps", std::max<Bytes>({1, impossible, q.max_ps - cost.fixed}), std::nullopt},
+              {"peak page work ps", std::max<Bytes>(1, q.max_ps - cost.fixed), std::nullopt},
               {"opaque", triangles(v.opaque), std::nullopt},
               {"transparent", triangles(v.translucent) + 2 * v.glyphs.size(), std::nullopt}});
   s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
@@ -333,14 +328,14 @@ void prepare_step(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
-Judgement judge_pools(bool requested, U, std::span<const std::span<const std::byte>> words) {
+Judgement judge_pools(bool requested, bool apple, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   Report r{};
   if (!words.empty() && words[0].size() >= sizeof r) std::memcpy(&r, words[0].data(), sizeof r);
   if (r.truncated || !r.nodes.capacity || !r.samples.capacity) {
     // Not recoverable by growing a pool. Refuse before any output escapes,
     // and name the terminal failure at the retry's size check.
-    j.overflowed(0, UINT64_MAX);
+    j.overflowed(0, kUnmeetableDemand);
     return j;
   }
   constexpr auto form = gpu::BumpForm::Guarded;
@@ -354,7 +349,11 @@ Judgement judge_pools(bool requested, U, std::span<const std::span<const std::by
   if (!requested && r.nodes.overflowed(form)) return j;
   for (U i = 0; i < 4; ++i) {
     const auto& q = r.queues[i];
-    if (q.overflowed(form)) j.overflowed(2 + i, q.capacity ? q.demand(form) / 2 : UINT64_MAX);
+    if (!q.overflowed(form)) continue;
+    // At zero grant the guarded counter still counts every requested
+    // word. Only an Apple queue deferred for the target can grow from zero.
+    const bool can_grow = q.capacity || (apple && tail::rates(apple).groups_within(PoolLimits::ceiling_ps(apple), i));
+    j.overflowed(2 + i, can_grow ? q.demand(form) / 2 : kUnmeetableDemand);
   }
   return j;
 }
@@ -462,7 +461,16 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   i.kind = "engine.view3d";
   i.id = view_implementation(cls, counts);
   i.classes = {cls};
-  i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
+  // Opaque writes three targets later read per sample; build uses a
+  // separate depth-only extent. sampleDepthAt assumes the standard pattern.
+  i.needs = {
+      {"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
+      {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }},
+      {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
+      {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
+      {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
+      {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }},
+  };
   i.forms = {graph::kY10, graph::kIds, {}};
   auto& x = i.exec;
   x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
@@ -513,8 +521,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.sizes = [metal](const SizeContext& c) { return sizes(c, metal); };
   x.cpu = prepare_step;
   x.record = [requested](RecordContext& c) { record(c, requested); };
-  x.judge = [requested](U point, std::span<const std::span<const std::byte>> words) {
-    return judge_pools(requested, point, words);
+  x.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
+    return judge_pools(requested, metal, words);
   };
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);

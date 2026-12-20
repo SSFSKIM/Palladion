@@ -75,6 +75,9 @@ def _where(site) -> str:
 
 
 class Text(GlyphTypeset):
+    """For reveals, glyph_trim_mode measures progress by curve count
+    ("proportion") or distance along each letter ("arc_length")."""
+
     _KIND = "text"
     _GLYPH = TextGlyph
     _NOUN = "text"
@@ -83,7 +86,7 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None):
+                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion"):
         if weight not in WEIGHTS:
             raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
         if slant not in SLANTS:
@@ -95,7 +98,8 @@ class Text(GlyphTypeset):
         style = TextStyle(font_family=font or current_theme().font, font_size=font_size * EM_PER_FONT_SIZE, weight=WEIGHTS[weight],
                           italic=slant in (ITALIC, OBLIQUE))
         node = CoreText(text, style=style, key=key, type_name="Text")
-        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
+        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
+                                 glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size
         self._parts = []
         self._selections_hear = True

@@ -118,3 +118,35 @@ def test_a_failure_keeps_the_first_differing_frame_pair(tmp_path):
     assert (dest / "differing" / "run-0.rgba").read_bytes() == b"\0" * 16
     assert (dest / "differing" / "replay-0.rgba").read_bytes() == b"\1" * 16
     assert not list(dest.glob("r*/frames/*.rgba"))
+
+
+def test_keep_compresses_the_contact_sheet_without_changing_its_pixels(tmp_path):
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    # The daemon stores unfiltered RGB scanlines in a single uncompressed IDAT.
+    header = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 128, 8, 2, 0, 0, 0))
+    rows = b"".join(b"\0" + bytes((y, 127, 255 - y)) * 256 for y in range(128))
+    end = chunk(b"IEND", b"")
+    original = header + chunk(b"IDAT", zlib.compress(rows, 0)) + end
+    source = tmp_path / "run" / "scene.sheet.png"
+    source.parent.mkdir()
+    source.write_bytes(original)
+    rc = _module()
+    dest = tmp_path / "kept"
+    rc.keep(tmp_path, dest, {})
+    kept = dest / "run" / source.name
+    png = kept.read_bytes()
+    assert source.read_bytes() == original
+    assert len(png) < len(rows) // 2
+    packed = png[len(header) + 8:-4 - len(end)]
+    assert png == header + chunk(b"IDAT", packed) + end
+    assert zlib.decompress(packed) == rows
+
+    # A failed run may leave a partial sheet. Keep the evidence as is.
+    source.write_bytes(original[:-20])
+    rc.keep(tmp_path, dest, {"failures": ["sheet interrupted"]})
+    assert kept.read_bytes() == source.read_bytes()

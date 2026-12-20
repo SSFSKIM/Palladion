@@ -506,8 +506,6 @@ FROZEN_RESOLUTION_OUTCOME: dict[str, str] = {"f0002": "refused", "f0003": "refus
 # none); "unpaired", the two layouts differ, so no item-by-item pairing exists (the four-class
 # report's failures, each a failure before 2b too); "refused", the case does not typeset here.
 FROZEN_PART_OUTCOME: dict[str, str] = {
-    "f0009": "unpaired",  # `{:}` set as a relation (2.78pt each side, a math defect before 2b)
-    "f0301": "unpaired",  # its `{:}`s lengthen a line, which then breaks elsewhere
     "f0314": "unpaired",  # LaTeX hyphenates a word (hyphenation is 2b's follow-up)
     "f0317": "unpaired",  # a \tfrac line 0.14pt taller than TeX's takes \lineskip (1.1pt lower each)
     "f0318": "unpaired",  # the same

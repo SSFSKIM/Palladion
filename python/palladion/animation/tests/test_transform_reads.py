@@ -64,12 +64,46 @@ def test_path_in_a_transformed_group_is_not_the_prepared_path():
     build(True)
 
 
-def test_unbounded_live_reads_of_a_transformed_source_need_a_live_drawable():
+def test_live_box_follows_the_role_not_its_hidden_source(pld_ir, tmp_path):
+    from palladion.rate import linear
+
+    a, b = P.Square(), P.Square().shift(3 * P.UP)
+    row = P.VGroup(a, P.Circle().shift(4 * P.RIGHT))
+    # Bind before any transform exists, in both vocabularies. Only a raw
+    # core read should stay at the original node after the transform.
+    label = P.Dot(key="label")
+    label.always.next_to(a, P.UP, buff=.25)
+    marker = P.Dot(key="marker").move_to(a.live.get_center())
+    raw = P.Dot(key="raw").move_to([a.node.read_box("anchor", 0), 0., 0.])
+    s = scene(row, label, marker, raw, timeline=P.Sequential(
+        a.animate(rate_func=linear).shift(P.RIGHT),
+        Transform(a, b, rate_func=linear),
+        row.animate(rate_func=linear).shift(2 * P.RIGHT),
+        Transform(a, P.Square().shift(P.DOWN), rate_func=linear), P.Wait(.2)))
+    assert s.to_wire() == s.to_wire()
+    ev = Evaluated(pld_ir, s, tmp_path)
+
+    def center(name, f):
+        pts = ev.points(name, f)
+        return (pts.min(0) + pts.max(0)) / 2
+
+    for f in range(41):
+        x = np.interp(f, [0, 10, 20, 30, 40], [0, 1, 0, 2, 0])
+        y = np.interp(f, [0, 10, 20, 30, 40], [0, 0, 3, 3, -1])
+        np.testing.assert_allclose(center("marker", f), [x, y, 0.], atol=1e-6)
+        np.testing.assert_allclose(center("label", f), [x, y + 1.33, 0.], atol=1e-6)
+        assert center("raw", f)[0] == pytest.approx(min(f / 10, 1.) - 1., abs=1e-6)
+
+
+def test_historical_transform_still_requires_the_morph_handle():
     def build(fixed):
         a, b, label = P.Square(), P.Circle().shift(2 * P.UP), P.Dot()
         play = Transform(a, b)
         label.always.next_to(play.morph if fixed else a, P.UP)
-        scene(a, label, timeline=P.Sequential(play, P.Wait(1))).to_wire()
+        s = P.Scene(fps=10, frame_clock="manim")
+        s.add(a, label)
+        s.timeline = P.Sequential(play, P.Wait(1))
+        s.to_wire()
 
     with pytest.raises(NotImplementedError, match=r"TRANSFORM_LIVE.*\.morph"):
         build(False)
@@ -119,3 +153,20 @@ def test_a_prepared_replacement_can_be_reused_after_a_persistent_transform():
         assert shell.children == [prior] and prior.parent is shell
     s.timeline = ordinary
     assert export() == original
+
+
+def test_a_deliberate_hold_of_a_line_uses_the_role_at_the_cut(pld_ir, tmp_path):
+    from palladion.rate import linear
+
+    a, b = P.Square().shift(2 * P.LEFT), P.Square().shift(2 * P.RIGHT)
+    start = a.live.get_center()
+    line = P.Line(start, start + P.UP, key="line")
+    marker = P.Dot(key="marker").move_to(start)
+    s = scene(a, line, marker, timeline=P.Sequential(
+        P.Parallel(Transform(a, b, rate_func=linear),
+                   P.FadeIn(line, suspend_mobject_updating=True, rate_func=linear)),
+        P.Wait(.2)))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in (1, 5, 9, 10, 11):
+        assert ev.points("line", f)[0, 0] == pytest.approx(-2 if f < 10 else 2)
+        assert ev.points("marker", f)[:, 0].max() == pytest.approx(min(2., .4*f - 2) + .08)
