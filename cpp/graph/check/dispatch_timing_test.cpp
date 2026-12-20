@@ -30,9 +30,11 @@ struct Ran {
   InstanceContext ctx;
   Instantiated in;
   Runner run{*w.td};
+  /// `hold_stamps`: the device answers every stamp kTimestampNotYet (pending), as `refuse_stamps` answers none.
   explicit Ran(bool each, bool refuse_stamps = false, const std::function<void(InstanceContext&)>& more = {},
-               const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}, std::size_t blurs = 1) {
-    w.td->timestampChecks(false, refuse_stamps);
+               const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}, std::size_t blurs = 1,
+               bool hold_stamps = false) {
+    w.td->timestampChecks(hold_stamps, refuse_stamps);
     std::vector<std::pair<std::string, Params>> mids(blurs, {"t.blur", amount(1)});
     g = chain(*w.snapshot(), mids);
     pr = w.preset(tuning);
@@ -324,11 +326,9 @@ TEST(DispatchTiming, DispatchesAreMatchedAcrossRepeatsByTheirKey) {
 // A stamp still pending after its retries is an error by the shared validator's name, never counted as unanswered:
 // dispatch_times gives no interval for it, and the first such bracket is `error`.
 TEST(DispatchTiming, APendingStampIsANamedErrorNotAnUnansweredOne) {
-  Ran r(true);
+  Ran r(true, false, {}, {}, 1, true);
   ASSERT_TRUE(r.in.instance);
-  r.w.td->timestampChecks(true, false);
   const DispatchTimes t = dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "held");
-  r.w.td->timestampChecks(false, false);
   EXPECT_NE(t.error.find(": a timestamp is still being checked"), std::string::npos) << t.error;
   EXPECT_EQ(t.error.rfind("held ", 0), 0u) << t.error;
   EXPECT_EQ(t.unanswered, 0u);
@@ -815,19 +815,15 @@ TEST(RunTiming, HandOverPrecedesBAndConsumesTwoCommits) {
 // every stamp (missing) for the hand-over; it holds them (pending, after the retries) for the empty bracket.
 TEST(RunTiming, AnInvalidBracketRefusesTheReadingByName) {
   const auto awake = [](InstanceContext& c) { c.handover_bracket = c.empty_bracket = true; };
-  Ran r(false, false, awake, {{"timed", 1}});
+  Ran r(false, true, awake, {{"timed", 1}});
   ASSERT_TRUE(r.in.instance);
-  r.w.td->timestampChecks(false, true);
   const RunTimes a = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "awake");
-  r.w.td->timestampChecks(false, false);
   EXPECT_EQ(a.error, "awake: the bracket of passes 0 to 1 (the hand-over): a timestamp was not answered");
   EXPECT_FALSE(a.handover_ns);
   EXPECT_TRUE(a.runs.empty());
-  Ran plain(false, false, [](InstanceContext& c) { c.empty_bracket = true; }, {{"timed", 1}});
+  Ran plain(false, false, [](InstanceContext& c) { c.empty_bracket = true; }, {{"timed", 1}}, 1, true);
   ASSERT_TRUE(plain.in.instance);
-  plain.w.td->timestampChecks(true, false);
   const RunTimes b = run_times(plain.device(), *plain.in.instance, plain.last(), plain.recording(), "plain");
-  plain.w.td->timestampChecks(false, false);
   EXPECT_EQ(b.error, "plain: the bracket of passes 0 to 1 (empty bracket): a timestamp is still being checked");
   EXPECT_TRUE(b.runs.empty());
 }
