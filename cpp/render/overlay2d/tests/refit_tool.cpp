@@ -194,13 +194,15 @@ int main(int argc, char** argv) {
   std::map<Row, check::CostCalibration> with_commands_fits;
   std::string rejected;  // the pair's rejection, naming each failing row ("" where both rows' fits stand)
   for (const auto& [row, art] : rows) {
-    // Every spec the artifact records (one written before the fallback records "row" and "no-depth" alone), refitted;
+    // Every spec, refitted, "fallback" only where the artifact records it (one written before the fallback records "row"
+    // and "no-depth" alone; any other spec it lacks is refused by name, as before);
     // the fit to validate is the one the artifact's verdict names (art.row_name: the sitting chose it by
     // publishable_fit, and the refit checks that choice rather than choosing again), and by publishable_fit only where
     // the artifact names none. The others are held as comparisons.
     std::vector<check::NamedSpec> specs;
     for (check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class, form, row))
-      if (n.name == "row" || std::ranges::any_of(art.specs, [&](const check::NamedSpec& r) { return r.name == n.name; }))
+      if (n.name != kFallbackFit ||
+          std::ranges::any_of(art.specs, [&](const check::NamedSpec& r) { return r.name == n.name; }))
         specs.push_back(std::move(n));
     std::map<std::string, check::CostCalibration> refits;
     std::map<std::string, RowFitOutcome> outcomes;

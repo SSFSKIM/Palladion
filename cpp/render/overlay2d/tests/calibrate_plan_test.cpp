@@ -1364,6 +1364,16 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
         << t.out;
     EXPECT_EQ(t.out.find("complex.fallback"), std::string::npos) << t.out;
     std::remove(path.c_str());
+    // Only "fallback" may be absent: an artifact recording "row" and "fallback" but no "no-depth" is refused by name.
+    std::vector<check::NamedSpec> no_comparison;
+    for (const check::NamedSpec& n : all)
+      if (n.name != "no-depth") no_comparison.push_back(n);
+    ASSERT_EQ(no_comparison.size(), 2u);
+    const std::string lacks = write_sitting("boundary-nodepthless-complex", no_comparison, points, &fit.envelope, "", "",
+                                            std::nullopt, true);
+    const ToolRun r = run_refit({clean[Row::Simple], lacks});
+    EXPECT_EQ(r.exit, 1) << r.out;
+    std::remove(lacks.c_str());
   }
   for (const auto& m : {clean, pending})
     for (const auto& [_, path] : m) std::remove(path.c_str());
