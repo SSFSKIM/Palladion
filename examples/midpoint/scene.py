@@ -41,14 +41,15 @@ def build(*, count=4, slope=1.):
         corner = axes.c2p(left, height(mid))
         tip = axes.c2p(left, height(left))
         if i:
-            s.add(P.Line(axes.c2p(left, 0), tip, color="#102b36", stroke_width=2))
+            s.add(P.Line(axes.c2p(left, 0), tip, color="#102b36", stroke_width=2, key=f"edge{i}"))
 
         def turn(p):
             # Rotate in the picture: an x unit and a y unit are not the same length.
             u, v = p[0] - pivot[0], p[1] - pivot[1]
             return pivot[0] + u*cos - v*sin, pivot[1] + u*sin + v*cos, 0.
 
-        s.add(P.Polygon(pivot, corner, tip, color="#000000", fill_opacity=1, stroke_width=0))
+        s.add(P.Polygon(pivot, corner, tip, color="#000000", fill_opacity=1, stroke_width=0,
+                        key=f"cut{i}"))
         pieces.append(P.Polygon(pivot, turn(corner), turn(tip), color=GOLD, fill_opacity=1,
                                 stroke_width=0, key=f"piece{i}"))
         dots.append(P.Dot(radius=.075, color=INK).move_to(pivot))
