@@ -40,10 +40,10 @@ def _do(b, case: dict) -> None:
 
 
 # Where this side's pairs are not Manim's, by a named difference (morph/matching.py):
-# what it pairs instead. Text in a script is the face's one glyph here (one signature),
-# where Manim's LaTeX template sets it in another optical design: the raised k goes into
-# the k as a faded copy's partner instead of fading out.
-NAMED = {"text k to the k into text k": {"pairs": [[0, False, 0, False], [1, False, 0, True]], "out": [], "in": []}}
+# what it pairs instead. None now: text in a script was the face's one glyph (one
+# signature) until a run of text took LaTeX's script-size font (cmr7, another optical
+# design, as Manim's), so "text k to the k into text k" pairs and fades as Manim's.
+NAMED: dict = {}
 
 
 def _played(case: dict, cls_name: str = "TransformMatchingShapes"):

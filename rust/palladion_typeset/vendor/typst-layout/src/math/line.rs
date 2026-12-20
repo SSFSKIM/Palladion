@@ -1,14 +1,23 @@
 use typst_library::diag::SourceResult;
 use typst_library::foundations::{Resolve, StyleChain};
-use typst_library::layout::{Abs, Frame, FrameItem, GroupItem, Point, Size};
+use typst_library::layout::{Abs, Em, Frame, FrameItem, GroupItem, Point, Size};
+use typst_library::math::EquationElem;
 use typst_library::math::ir::{LineItem, MathProperties, Position};
 use typst_library::text::TextElem;
 use typst_library::visualize::{FixedStroke, Geometry};
 
 use super::MathContext;
 use super::fragment::FrameFragment;
+use super::scripts::{CMSY, cmsy_level, tex_box};
 
 /// Lays out a [`LineItem`].
+///
+/// Palladion: TeX's rules 9 and 10 (tex.web §734-735) on TeX's boxes: an overline's rule
+/// θ thick sits 3θ above the base's TeX height (`tex_box`) with θ of clearance above it,
+/// an underline's 3θ below its TeX depth with θ below it, the rule spanning the base's
+/// width; θ is the style's extension font's (`CMSY`). Typst measured the base by its
+/// ink, took the gaps from the MATH table (cmsy10's, scaled with the style) and cut an
+/// underline short by the base's italic correction.
 #[typst_macros::time(name = "math line layout", span = props.span)]
 pub fn layout_line(
     item: &LineItem,
@@ -16,44 +25,29 @@ pub fn layout_line(
     styles: StyleChain,
     props: &MathProperties,
 ) -> SourceResult<()> {
-    let (extra_height, content, line_pos, content_pos, baseline, thickness, line_adjust, clearance);
-    match item.position {
-        Position::Below => {
-            content = ctx.layout_into_fragment(&item.base, styles)?;
-
-            let (font, size) = content.font(ctx, item.base.styles().unwrap_or(styles));
-            let sep = font.math().underbar_extra_descender.at(size);
-            thickness = font.math().underbar_rule_thickness.at(size);
-            let gap = font.math().underbar_vertical_gap.at(size);
-            extra_height = sep + thickness + gap;
-
-            line_pos = Point::with_y(content.height() + gap + thickness / 2.0);
-            content_pos = Point::zero();
-            baseline = content.ascent();
-            line_adjust = -content.italics_correction();
-            clearance = (content.height() + gap + thickness, sep);
-        }
+    let content = ctx.layout_into_fragment(&item.base, styles)?;
+    let (tex_height, tex_depth) = tex_box(&content);
+    let size = styles.resolve(TextElem::size);
+    let thickness = Em::new(CMSY[cmsy_level(styles.get(EquationElem::size))].theta).at(size);
+    // the rule's bottom, the clearance box's bottom and the frame's ascent and descent,
+    // up from the base's baseline
+    let (rule_bottom, clearance_bottom, ascent, descent) = match item.position {
         Position::Above => {
-            content = ctx.layout_into_fragment(&item.base, styles)?;
-
-            let (font, size) = content.font(ctx, item.base.styles().unwrap_or(styles));
-            let sep = font.math().overbar_extra_ascender.at(size);
-            thickness = font.math().overbar_rule_thickness.at(size);
-            let gap = font.math().overbar_vertical_gap.at(size);
-            extra_height = sep + thickness + gap;
-
-            line_pos = Point::with_y(sep + thickness / 2.0);
-            content_pos = Point::with_y(extra_height);
-            baseline = content.ascent() + extra_height;
-            line_adjust = Abs::zero();
-            clearance = (Abs::zero(), sep);
+            let rule_bottom = tex_height + 3.0 * thickness;
+            (rule_bottom, rule_bottom + thickness, content.ascent().max(rule_bottom + 2.0 * thickness), content.descent())
         }
-    }
-
+        Position::Below => {
+            let rule_bottom = -(tex_depth + 4.0 * thickness);
+            (rule_bottom, rule_bottom - thickness, content.ascent(), content.descent().max(thickness - rule_bottom))
+        }
+    };
     let width = content.width();
-    let height = content.height() + extra_height;
-    let size = Size::new(width, height);
-    let line_width = width + line_adjust;
+    let line_width = width;
+    let line_pos = Point::with_y(ascent - rule_bottom - thickness / 2.0);
+    let content_pos = Point::with_y(ascent - content.ascent());
+    let clearance_pos = Point::with_y(ascent - clearance_bottom - thickness);
+    let baseline = ascent;
+    let size = Size::new(width, ascent + descent);
 
     let content_text_like = content.is_text_like();
     let content_italics_correction = content.italics_correction();
@@ -75,8 +69,8 @@ pub fn layout_line(
     // Palladion: the clearance beyond the rule (TeX's kern t, rules 9 and 10) as a box
     // that draws nothing, so that rule 18 reads it (scripts.rs, `tex_box`)
     frame.push(
-        Point::with_y(clearance.0),
-        FrameItem::Group(GroupItem::new(Frame::soft(Size::new(Abs::zero(), clearance.1)))),
+        clearance_pos,
+        FrameItem::Group(GroupItem::new(Frame::soft(Size::new(Abs::zero(), thickness)))),
     );
 
     ctx.push(
