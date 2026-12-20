@@ -80,6 +80,52 @@ std::array<Patch,4> windows() {
           clip(width,height,-3,39,54,11).value()};
 }
 
+// Absence of commands is stronger than a zero centre-sample or zero
+// opening ID. It proves that no Y5 channel can be changed in this box.
+// Only this local supplier is permitted to discard the screen sections.
+Desc clear_supplier(const Desc& source, const ResourceFn& resources, Patch q) {
+  narrow::require(q.valid() && q.width==width && q.height==height);
+  Bytes8 data=scene::to_snapshot(*source);
+  const auto* snap=flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
+  tier0::OverlayLists lists;
+  tier0::overlay_lists(*snap,width,height,[&](const schema::Hash256& hash) {
+    ir::Hash key;
+    std::memcpy(key.bytes.data(),hash.bytes()->data(),key.bytes.size());
+    return resources(key);
+  },tier0::kFlattenTolerance,lists);
+  narrow::require(lists.steps.size()==steps);
+  tier0::ThreadPool pool(1);
+  tier0::StripBuilder builder(pool);
+  tier0::StripBuffer sb;
+  const auto b=q.box;
+  U tested=0;
+  for (const auto& list : lists.steps) {
+    builder.build(list,tier0::Config{},sb);
+    narrow::require(sb.width==int(width) && sb.height==int(height) && sb.wide_w==64 &&
+                    sb.mode==tier0::Mode::Hybrid64 && !sb.stats.gap_violations);
+    for (U j=b.y/4; j<=(b.y+b.h-1)/4; ++j)
+      for (U i=b.x/64; i<=(b.x+b.w-1)/64; ++i) {
+        ++tested;
+        if (sb.tiles.at((j*U(sb.tiles_x)+i)*tier0::kTileWords+1)!=0) return {};
+      }
+  }
+  scene::DescriptionBuilder out;
+  out.view(*source->view);
+  const auto& s=*source->scene3;
+  out.environment(s.environment);
+  for (const auto& l : s.lights) out.light(l);
+  for (const auto& d : s.draws) out.draw3(d);
+  for (const auto& c : s.cards) out.card(c.plane,c.domain,c.content->draws,c.entity);
+  out.overlay_step({});
+  auto result=out.finish();
+  narrow::require(!scene::validate_description(*result,steps).has_errors() &&
+                  result->scene3->hash==s.hash && result->view->hash==source->view->hash &&
+                  result->digest!=source->digest);
+  std::cout << "orbit empty Y5 tile-poses=" << tested << " original=" << source->digest.hex()
+            << " local=" << result->digest.hex() << " donor_reads=0\n";
+  return result;
+}
+
 TEST(OrbitTransferLayout, RootsOnBothDeviceClasses) {
   const perf::w3d::Workload w;
   const ResourceFn resources=[&](const ir::Hash& h)->std::span<const std::uint8_t> {
@@ -89,11 +135,34 @@ TEST(OrbitTransferLayout, RootsOnBothDeviceClasses) {
   const auto seed=scene::describe_snapshot(w.snapshot(changed_frame),diagnostics);
   Desc edit;
   ASSERT_NO_FATAL_FAILURE(orbit_label::make_edit(seed,edit));
+  const auto clear=clear_supplier(edit,resources,windows()[0]);
+  ASSERT_TRUE(clear);
+  ASSERT_FALSE(clear_supplier(edit,resources,windows()[3])) << "screen panel was dropped";
+  // A zero opening ID is insufficient: move the panel only on step 7.
+  const auto bytes=scene::to_snapshot(*edit);
+  std::unique_ptr<schema::FrameSnapshotT> late(
+      flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
+  const float moved[6]={1,0,0,1,1260,-600};
+  late->overlay->steps.at(7)->draws.at(0)->transform=
+      std::make_unique<schema::Affine2f>(flatbuffers::span<const float,6>(moved));
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb,late.get()));
+  const auto last=scene::describe_snapshot(
+      std::span<const std::uint8_t>(fb.GetBufferPointer(),fb.GetSize()),diagnostics);
+  ASSERT_TRUE(last);
+  ASSERT_FALSE(scene::validate_description(*last,steps).has_errors());
+  ASSERT_EQ(last->overlay.front()->hash,edit->overlay.front()->hash);
+  ASSERT_NE(last->overlay.back()->hash,edit->overlay.back()->hash);
+  ASSERT_FALSE(clear_supplier(last,resources,windows()[0])) << "late panel was dropped";
   for (auto cls : {gpu::DeviceClass::AppleTile,gpu::DeviceClass::VulkanCore}) {
     auto t=gpu::trace::TraceDevice::create(cls);
     {
       TestStore cache(t->device());
       ShapeCache shapes;
+      Result clean;
+      ASSERT_NO_FATAL_FAILURE(evaluate(t->device(),t.get(),clear,resources,cache,shapes,{},
+                                       Arm::Strips,windows()[0],clean));
       for (auto q : windows()) {
         Result out;
         const auto arm=q.box.x==patch.x ? Arm::Strips : Arm::Full;
@@ -109,6 +178,7 @@ TEST(OrbitTransferLayout, RootsOnBothDeviceClasses) {
 void transfer(bool compare) {
   // INSERT_NATIVE_SETUP
   ASSERT_EQ(workload.options().frames,positions);
+  ASSERT_EQ(settings.table.settings->tier0_mode,schema::Tier0Mode::Hybrid64);
   ir::Diagnostics diag;
   const auto seed=scene::describe_snapshot(workload.snapshot(changed_frame),diag);
   Desc edit;
@@ -137,6 +207,14 @@ void transfer(bool compare) {
     }
     ASSERT_TRUE(orbit_patch::matches(trials[0],image_of(oracle),image_of(lean)));
     ASSERT_TRUE(std::ranges::any_of(lean.entity,[](U id){return id!=0;}));
+    const auto clear=clear_supplier(edit,resources,trials[0]);
+    ASSERT_TRUE(clear);
+    for (U i : {0u,1u}) {
+      Result got;
+      ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,clear,resources,cache,shapes,{},Arm::Strips,trials[i],got));
+      ASSERT_TRUE(orbit_patch::matches(trials[i],image_of(oracle),image_of(got)));
+      ASSERT_EQ(got.accepted,lean.accepted);
+    }
     for (U i=1; i<trials.size(); ++i) {
       Result got;
       const Patch q=trials[i];
@@ -156,6 +234,41 @@ void transfer(bool compare) {
   }
   ASSERT_EQ(dev->errorCount(),0u);
   ASSERT_TRUE(tk::noErrors(*d));
+}
+// No legacy device or overlay capture on this independent arm.
+TEST(OrbitTransferNative, CertifiedOnly) {
+#ifdef __APPLE__
+  ASSERT_EQ(tk::executor(),"metal");
+#else
+  ASSERT_EQ(tk::executor(),"vulkan");
+#endif
+  auto opts=tk::options();
+  opts.reclaimThread=false;
+  PLD_GPU_OPEN(d,opts);
+  ASSERT_EQ(d->facts().executor,gpu::Executor::Hardware);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  if (d->facts().backend==gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  const perf::w3d::Workload w;
+  const auto preset=w.preset(width,height,"AgX");
+  ASSERT_EQ(flatbuffers::GetRoot<schema::Preset>(preset.data())->settings()->tier0_mode(),
+            schema::Tier0Mode::Hybrid64);
+  const ResourceFn resources=[&](const ir::Hash& h)->std::span<const std::uint8_t> {
+    return w.resources().at(h);
+  };
+  ir::Diagnostics diag;
+  Desc edit;
+  ASSERT_NO_FATAL_FAILURE(orbit_label::make_edit(scene::describe_snapshot(w.snapshot(changed_frame),diag),edit));
+  const auto q=windows()[0];
+  const auto clear=clear_supplier(edit,resources,q);
+  ASSERT_TRUE(clear);
+  TestStore cache(*d);
+  ShapeCache shapes;
+  Result got;
+  ASSERT_NO_FATAL_FAILURE(evaluate(*d,nullptr,clear,resources,cache,shapes,{},Arm::Strips,q,got));
+  const auto ids=std::span<const std::uint8_t>(
+      reinterpret_cast<const std::uint8_t*>(got.entity.data()),got.entity.size()*sizeof(U));
+  ASSERT_TRUE(tk::noErrors(*d));
+  std::cout << "certified rgba=" << ir::blake3(got.rgba8).hex() << " opening=" << ir::blake3(ids).hex() << '\n';
 }
 TEST(OrbitTransferNative, RegionOnly) { transfer(false); }
 TEST(OrbitTransferNative, CompareWithFull) { transfer(true); }

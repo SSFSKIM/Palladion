@@ -46,7 +46,10 @@ void measure(const SizeContext& c, Sizes& s, Request r, Op op) {
 void dispatch(RecordContext& c, Request r, Op op, U pipeline) {
   require(c.width==r.width && c.height==r.height && c.pipelines.size()>pipeline);
   require(c.chunk.begin<c.chunk.end && c.chunk.end<=(op==Op::Donor ? r.height : r.box.h));
-  for (const auto& u : c.uses) require(u.size()==1);
+  for (U j=0; j<c.uses.size(); ++j) {
+    if (op==Op::Pick && j==1 && c.uses[j].empty()) continue;
+    require(c.uses[j].size()==1);
+  }
   if (op==Op::Color) require(c.uses.size()==2 && c.sizes.output_bytes.at(0).at(0)==r.color());
   if (op==Op::Pick) require(c.uses.size()==3 && c.sizes.output_bytes.at(1).at(0)==r.plane());
   if (op==Op::Donor) require(c.uses.size()==2 || c.uses.size()==4);
@@ -61,7 +64,12 @@ void dispatch(RecordContext& c, Request r, Op op, U pipeline) {
     p.dst=addr(1);
   } else if (op==Op::Pick) {
     p.view_ids=handle(0);
-    p.overlay_ids=handle(1);
+    const auto& desc=*regions::FrameContext::from(c.frame).description;
+    require(c.uses[1].empty()==desc.overlay.at(0)->draws.empty());
+    if (!c.uses[1].empty()) {
+      p.flags |= 2;
+      p.overlay_ids=handle(1);
+    }
     p.dst=addr(2);
   } else {
     const bool opening=c.uses.size()==4;
@@ -201,9 +209,12 @@ Implementation terminal(Request r, const std::string& suffix, const scene::Frame
 }
 
 void install(Registry& r, Request q, const scene::FrameDescription& desc, const Overlay& y) {
-  require(q.valid() && q.width==width && q.height==height && desc.overlay.size()==steps);
+  const bool clear=desc.overlay.size()==1 && desc.overlay.front()->draws.empty();
+  require(q.valid() && q.width==width && q.height==height && (clear || desc.overlay.size()==steps));
+  if (clear) require(y.records.empty() && y.ids.empty() &&
+                     q.box==orbit_patch::Box{1296,632,176,296});
   const auto b=q.box;
-  const auto suffix=std::string(q.linear ? ".audit." : ".lean.")+std::to_string(b.x)+"."+
+  const auto suffix=std::string(clear ? ".clear" : ".donor")+(q.linear ? ".audit." : ".lean.")+std::to_string(b.x)+"."+
                     std::to_string(b.y)+"."+std::to_string(b.w)+"."+std::to_string(b.h);
   Registry base=r;
   regions::register_composite(base);

@@ -48,7 +48,8 @@ void csPick(uint3 t : SV_DispatchThreadID) {
     if (t.x >= g.w || t.y >= g.rows) return;
     uint2 q = t.xy + uint2(0, g.firstRow);
     int3 at = int3(q + uint2(g.x, g.y), 0);
-    uint id = g.overlayIds.Load(at);
+    uint id = 0u;
+    if ((g.flags & 2u) != 0u) id = g.overlayIds.Load(at);
     if (id == 0u) id = g.viewIds.Load(at);
     g.dst[q.y * g.w + q.x] = id;
 }
