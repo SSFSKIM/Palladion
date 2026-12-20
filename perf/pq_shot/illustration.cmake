@@ -23,6 +23,7 @@ if(NOT art_sha STREQUAL "629979eacb15f94907436908cf945f162c5805d4727d661991133f0
 endif()
 add_executable(pq-illustration-test EXCLUDE_FROM_ALL
   "${CMAKE_CURRENT_LIST_DIR}/film_geometry_test.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/film_driver.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/illustration_test.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/illustration_band.cpp")
 pq_motion_producer(pq-illustration-test)
