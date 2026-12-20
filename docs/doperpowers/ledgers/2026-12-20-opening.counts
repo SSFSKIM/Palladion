@@ -1,0 +1,51 @@
+# bcb086f23 / 043497151 standalone opening; 2/2 controls PASS
+# Compiled separately against warm stock Tier0 and scene libraries, package SHA256:
+3ae5f41db69abddc807aaf512f6256a381cca4fd6f3b76e1ea26707d14dcf4e9
+frame=0 k=0 seed=1 retained_B=4166484 support=6119 ranks=0 postings=0 raster=6119 different=0
+batches visit=0 frame=0 later=0 unavailable
+frame=1 k=0 seed=1 retained_B=4234644 support=6218 ranks=0 postings=0 raster=6218 different=0
+frame=1 k=1 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1299
+frame=1 k=2 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1331
+frame=1 k=3 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1349
+frame=1 k=4 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1362
+frame=1 k=5 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1379
+frame=1 k=6 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1380
+frame=1 k=7 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1407
+batches visit=1 frame=1 later=7 Q=25123 D=9507 I=3589 R=0 materialized_B=22598144 fused_bound_B=7350272
+frame=2 k=0 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1407
+frame=2 k=1 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1299
+frame=2 k=2 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1329
+frame=2 k=3 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1344
+frame=2 k=4 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1351
+frame=2 k=5 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1356
+frame=2 k=6 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1364
+frame=2 k=7 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1393
+batches visit=2 frame=2 later=7 Q=25123 D=9436 I=3589 R=0 materialized_B=22525440 fused_bound_B=7350272
+frame=14 k=0 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1470
+frame=14 k=1 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1168
+frame=14 k=2 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1337
+frame=14 k=3 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1350
+frame=14 k=4 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1364
+frame=14 k=5 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1375
+frame=14 k=6 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1387
+frame=14 k=7 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1403
+batches visit=3 frame=14 later=7 Q=25123 D=9384 I=3589 R=0 materialized_B=22472192 fused_bound_B=7350272
+batches visit=4 frame=60 later=0 unavailable
+frame=599 k=0 seed=0 retained_B=4234644 support=6218 ranks=325 postings=3655 raster=3757 different=1611
+frame=599 k=1 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1234
+frame=599 k=2 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1253
+frame=599 k=3 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1271
+frame=599 k=4 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1296
+frame=599 k=5 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1316
+frame=599 k=6 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1320
+frame=599 k=7 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3133 raster=3506 different=1323
+batches visit=5 frame=599 later=7 Q=24542 D=9013 I=3506 R=0 materialized_B=21794816 fused_bound_B=7180288
+frame=1 k=0 seed=0 retained_B=4234644 support=6218 ranks=325 postings=3655 raster=3757 different=1611
+frame=1 k=1 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1299
+frame=1 k=2 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1331
+frame=1 k=3 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1349
+frame=1 k=4 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1362
+frame=1 k=5 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1379
+frame=1 k=6 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1380
+frame=1 k=7 seed=0 retained_B=4234644 support=6218 ranks=280 postings=3119 raster=3589 different=1407
+batches visit=6 frame=1 later=7 Q=25123 D=9507 I=3589 R=0 materialized_B=22598144 fused_bound_B=7350272
