@@ -71,7 +71,8 @@ Tap point_test(const Edge& e,SamplePosition tap) {
 struct PointAudit {
   std::vector<U> paint;
   size_t sites=0,tests=0,active=0,near=0,grid=0,ties=0,conflicts=0,packed=0;
-  size_t disputed=0,near_conflicts=0,grid_conflicts=0,owner=0,direct_fails=0;
+  size_t disputed=0,near_conflicts=0,owner=0,direct_fails=0;
+  size_t rounded_hits=0,rounded_conflicts=0; // stock threshold, excluding exact geometry ties
   size_t direct_total=0,direct_vs_stock=0,rounded_outside=0;
   size_t proximity=0,outside=0,byte_loss=0,point_and_byte=0;
   size_t op[4]{};
@@ -127,12 +128,13 @@ struct PointAudit {
       direct_total+=p.direct!=(v>0);
       direct_vs_stock+=p.direct!=actual;
       if ((v>0)==actual) continue;
+      rounded_hits+=p.on_grid;
       dispute=true;
       rounded_outside+=v>0;
       ++conflicts;
       packed+=alpha(v>0)!=got[4+j];
       near_conflicts+=p.near;
-      grid_conflicts+=p.on_grid;
+      rounded_conflicts+=p.on_grid;
       direct_fails+=p.direct!=(v>0);
       owner+=j==0;
       ++op[kind];
@@ -155,7 +157,7 @@ struct PointAudit {
       <<" taps="<<tests<<" on_piece="<<active<<" near="<<near<<" float_ties="<<grid
       <<" exact_ties="<<ties<<" disputes="<<disputed<<" conflicting_taps="<<conflicts
       <<" packed_drift="<<packed<<" near_conflicts="<<near_conflicts
-      <<" rounded_ties="<<grid_conflicts<<" rounded_outside="<<rounded_outside
+      <<" rounded_hits="<<rounded_hits<<" rounded_ties="<<rounded_conflicts<<" rounded_outside="<<rounded_outside
       <<" still_wrong_direct="<<direct_fails<<" all_direct_drift="<<direct_total
       <<" direct_vs_stock="<<direct_vs_stock
       <<" lane0="<<owner<<" empty="<<op[0]<<" fill="<<op[kOpFill]
@@ -164,3 +166,45 @@ struct PointAudit {
       <<" if_q8_or_point_drop="<<byte_loss+disputed-point_and_byte<<std::endl;
   }
 };
+
+TEST(Cut, PointAuditThresholds) {
+  // The opening tap (.375,.125) is the midpoint of this edge. The near
+  // intersection rounds below .375; double then narrow lands exactly on it.
+  curve::Path path;
+  path.move_to({-20,-.1875f}).line_to({20.75f,.4375f})
+      .line_to({20.75f,4}).line_to({-20,4}).close();
+  // Three more opening taps land on the stock threshold. Move the top
+  // endpoint one ulp either way to put the tap strictly outside or inside.
+  for (int move:{-1,0,1}) {
+    const float at=float(X)+64.f*move+.375f;
+    path.move_to({std::nextafter(at,at+move),-1}).line_to({at,1})
+        .line_to({at-32,1}).line_to({at-32,-1}).close();
+  }
+  DisplayList list{int(width),int(height),{{&path,{},{0,0,0,1},FillRule::NonZero,73}}};
+  ThreadPool pool{1};
+  StripBuilder builder{pool};
+  StripBuffer full;
+  builder.build(list,{},full);
+  Overlay image;
+  resolve(full,pool,image);
+  PointAudit audit(list);
+  const auto cost=cut::scan(list,pool,[&](const cut::Row& row) {
+    if (row.y) return;
+    for (const auto& e:row.edges) {
+      if (e.y || (e.x!=0 && e.x!=X-64 && e.x!=X && e.x!=X+64)) continue;
+      SCOPED_TRACE(e.x);
+      const auto got=packed(image,e.x);
+      EXPECT_EQ(got[4],e.x==0 ? 0u : 0x3c00u);
+      EXPECT_TRUE(point_test(e,standard_4x()[0]).direct);
+      audit.visit(e,full,got,false,-1,0);
+    }
+  });
+  ASSERT_TRUE(cost.accepted);
+  ASSERT_EQ(audit.sites,4u);
+  EXPECT_EQ(audit.ties,2u);
+  EXPECT_EQ(audit.direct_vs_stock,1u); // exact midpoint, not a geometric dispute
+  EXPECT_EQ(audit.direct_total,1u);    // only the strictly outside tap
+  EXPECT_EQ(audit.grid,3u);
+  EXPECT_EQ(audit.rounded_hits,2u);    // both one-ulp perturbations
+  EXPECT_EQ(audit.rounded_conflicts,1u);
+}
