@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.WaitWritesOnlyInTransitions
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -29,7 +29,6 @@
 #include <regex>
 #include <set>
 #include <cstdlib>
-#include <fstream>
 #include <functional>
 #include <cstring>
 #include <deque>
@@ -8637,45 +8636,6 @@ TEST(Room, AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame) {
     EXPECT_EQ(f.t->allocationsMade(), made);
     retry.reset(), older.reset();
     F->release();
-}
-
-// The frame wait record's invariant (core.cpp, DeviceImpl's frame wait transitions): every write to a frame's wait
-// record (FrameImpl::wait_), to the registered growths (waiting_) and to the count of waiting frames is made inside
-// the transitions' region, and no other site holds a mutable reference to a wait record. A source check: it reads
-// core.cpp, so a write added anywhere else fails here by its line.
-TEST(Room, WaitWritesOnlyInTransitions) {
-    const std::string path = std::string(PLD_SOURCE_DIR) + "/cpp/gpu/src/core.cpp";
-    std::ifstream in(path);
-    ASSERT_TRUE(in.good()) << path;
-    const std::regex begin("^// ---- The frame wait transitions"), end("^// ---- End of the frame wait transitions");
-    const std::regex write(
-        R"(\bwait_\s*(\.\s*\w+\s*)?(=[^=]|\+=|-=|\+\+|--)|(\+\+|--)\s*[\w.>-]*wait_\b)"
-        R"(|\broomWaitingCount_\s*(=[^=]|\+=|-=|\+\+|--)|(\+\+|--)\s*roomWaitingCount_\b)"
-        R"(|\bwaiting_\s*\.\s*(emplace|erase|insert|clear|try_emplace|emplace_hint)\b)");
-    const std::regex mutableRef(R"((^|[^\w])Wait\s*&\s*\w+\s*=)"), constRef(R"(const\s+(FrameImpl::)?Wait\s*&)");
-    const std::regex declaration(R"(^\s*[\w:<>]+\s+(roomWaitingCount_|wait_)\s*[={;])");  // the members themselves
-    int regions = 0;
-    bool inside = false;
-    std::string bad;
-    std::string line;
-    for (size_t n = 1; std::getline(in, line); ++n) {
-        if (std::regex_search(line, begin)) {
-            inside = true, ++regions;
-            continue;
-        }
-        if (std::regex_search(line, end)) {
-            inside = false;
-            continue;
-        }
-        const std::string code = line.substr(0, line.find("//"));
-        if (inside || std::regex_search(code, declaration)) continue;
-        if (std::regex_search(code, write) ||
-            (std::regex_search(code, mutableRef) && !std::regex_search(code, constRef)))
-            bad += "\n  core.cpp:" + std::to_string(n) + ": " + line;
-    }
-    EXPECT_EQ(regions, 1) << "the frame wait transitions' region was not found once in core.cpp";
-    EXPECT_FALSE(inside) << "the frame wait transitions' region does not end";
-    EXPECT_TRUE(bad.empty()) << "a wait fact written outside the frame wait transitions:" << bad;
 }
 
 namespace {
