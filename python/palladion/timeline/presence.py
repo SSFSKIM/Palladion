@@ -193,7 +193,8 @@ class PresenceMixin:
         group's members appear at its start and leave at its end, and a Succession's
         members begin at their own starts and are cleaned up at its end (or at the end of
         the outermost group that holds it), as Manim's `_setup_scene` and
-        `clean_up_from_scene` run."""
+        `clean_up_from_scene` run. On the default clock a Succession's member is cleaned up at
+        its own end, where its effect is released (a nested group's members at that group's)."""
         from palladion.narration.narration import Narration
 
         item = played(item)
@@ -206,8 +207,12 @@ class PresenceMixin:
         iv = self.intervals[id(item)]
         if isinstance(item, Succession):
             end_iv = cleanup or iv
+            # Its members' effects end at their hand-offs. On the default clock their end
+            # edges do too, so a finished remover's subject is not drawn again, released,
+            # and no later cleanup undoes a re-entry. A remover group keeps the group's end.
+            handed = not self._manim_clock() and not getattr(item, "remover", False)
             for a in item.animations:
-                self._walk_presence(a, end_iv)
+                self._walk_presence(a, None if handed else end_iv)
             extra = _own_presence(item, Succession)  # its own, at its start and its cleanup edge
             if extra:
                 self._presence_of(item, iv, end_iv)

@@ -349,18 +349,35 @@ def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once
     assert not [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
 
 
-def test_two_writers_of_one_object_in_a_play_name_only_the_actual_composition():
+@pytest.mark.parametrize("form", ["play", "tree"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
+def test_two_writers_of_one_object_in_a_play_compose_without_a_warning(pld_ir, tmp_path, form, reverse):
+    """`s.play(Write(z), FadeIn(z))` and the same play as a tree, either listed first: no warning,
+    and the dot is outlined and then filled (a linear Write over 1 s at 10 fps) with every channel
+    multiplied by the FadeIn's opacity."""
     from palladion import Write
+    from palladion.animation.tests.golden import Evaluated
+    from palladion.rate import smooth
 
     s = Scene(fps=10)
     z = Dot([2, 2, 0], key="z")
     s.add(z)
-    s.play(Write(z, run_time=1), FadeIn(z, run_time=1))
-    s.wait(1)
+    items = (Write(z, run_time=1), FadeIn(z, run_time=1))
+    items = items[::-1] if reverse else items
+    if form == "play":
+        s.play(*items)
+        s.wait(1)
+    else:
+        s.timeline = Sequential(Parallel(*items), Wait(1))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        s.to_wire()
-    assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
+        ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert not caught, [str(w.message) for w in caught]
+    assert len(ev.frames) == 21
+    for f in range(21):
+        t = min(f / 10, 1)
+        want = [max(0.0, 2 * t - 1) * smooth(t), smooth(t), 2 * min(1.0, 2 * (1 - t))]
+        np.testing.assert_allclose(ev.style("z", f)[[3, 7, 8]], want, atol=1e-9, err_msg=f)
 
 
 def _owners_pair(**clock):

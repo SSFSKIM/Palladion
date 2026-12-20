@@ -1,38 +1,56 @@
-"""Two writers of one object at once, one of them nested, on the exact clock (C3 V3; C3's
-rulings of 2026-12-17 on S03_Triples' shape, AD18's named difference): the release draws only the
-later-listed one where they overlap, its whole object from the copy it takes at its own start,
-while this build composes the two property by property, so the scene builds and the play is named
-by PLAY_COWRITE_COMPOSED (`Compiler._nested_cowrites`, through `cowrites.warn_composed`), with a
-remedy that builds and says what it changes; Manim's frame clock refuses the play. The pinned release's rows (palladion-cpu, 2026-12-17):
-nine cells of fill 0, a LaggedStart of `.animate.set_fill(opacity=0.35)` beside a FadeIn of the
-cells, run time 1.3: with the FadeIn listed last the release keeps the fill at 0 throughout and
-at the end, where this build filled the cells to 0.35 (frames 8-53 differed); with it listed
-first the release draws each cell's member while it runs, and this build differed on frames
-2-38. The flat form (two writers at the play's own level) is not this rule's."""
+"""Two writers of one object at once in one play, at least one of them nested in a group or a
+branch of the play (C3 V3; the native contract's joins and relationships,
+docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md): on the default clock each
+writer keeps its own channel, whichever is listed first, and the scene builds without a
+warning; Manim's frame clock refuses the play. Expected frames are each writer's own motion,
+evaluated in the package at 30 fps."""
 
 from __future__ import annotations
 
 import warnings
 
+import numpy as np
 import pytest
 
 import palladion as P
+from palladion import rate as R
 from palladion import timeline as TL
-from palladion.timeline.cowrites import PlayComposedWarning
+from palladion.animation.tests.golden import Evaluated
 
-NAMED = "at once in the play at"
+ORDERS = pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
 
 
-def _named(scene) -> list:
-    """The PLAY_COWRITE_COMPOSED texts a build of `scene` warns with; the build succeeds."""
+def _quiet(make):
+    """`make()` run with every warning recorded: a legal composition builds without one."""
     with warnings.catch_warnings(record=True) as got:
         warnings.simplefilter("always")
-        scene.to_wire()
-    return [w.message.text for w in got if isinstance(w.message, PlayComposedWarning)]
+        out = make()
+    assert not got, [str(w.message) for w in got]
+    return out
+
+
+def _box(ev, key, f):
+    pts = ev.points(key, f)[:, :2]
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    return [*(lo + hi) / 2, *(hi - lo)]
+
+
+def _channels(ev):
+    """Per frame: visibility, then (when visible) the box and the drawn style, for every keyed node."""
+    return [[(ev.visible(k, f), *((_box(ev, k, f), ev.style(k, f).tolist()) if ev.visible(k, f) else ()))
+             for k in sorted(ev.ids)] for f in range(len(ev.frames))]
+
+
+def _both_orders(pld_ir, tmp_path, make):
+    """The scene `make(reverse)` builds, listed and reversed, evaluated without a warning; the two
+    draw the same frames. Returns the listed one."""
+    runs = [_quiet(lambda r=r: Evaluated(pld_ir.exe, make(r), tmp_path, name=f"r{r}")) for r in (False, True)]
+    assert _channels(runs[0]) == _channels(runs[1])
+    return runs[0]
 
 
 def _cells():
-    return P.VGroup(*[P.Square(side_length=0.5, stroke_width=1.5, fill_color=P.BLUE, fill_opacity=0.0)
+    return P.VGroup(*[P.Square(side_length=0.5, stroke_width=1.5, fill_color=P.BLUE, fill_opacity=0.0, key=f"c{3 * i + j}")
                       .move_to([0.5 * i, 0.5 * j, 0]) for i in range(3) for j in range(3)])
 
 
@@ -47,114 +65,225 @@ def _scene(timeline, *added, clock="exact"):
     return s
 
 
-@pytest.mark.parametrize("fade_last", [True, False], ids=["cw_triples", "cw_triples_rev"])
-def test_s03_triples_shape_warns_by_name_builds_and_its_remedy_builds(fade_last) -> None:
+def _triples(reverse, clock="exact"):
     g = _cells()
     lag, fade = _fill(g), P.FadeIn(g, run_time=1.3)
-    play = TL.Parallel(lag, fade) if fade_last else TL.Parallel(fade, lag)
-    named = _named(_scene(TL.Sequential(play, TL.Wait(0.5))))
-    assert len(named) == 1, named
-    text = named[0]
-    first, second = (".animate", "FadeIn") if fade_last else ("FadeIn", ".animate")
-    assert text.startswith(f"{first} at ") and f" and {second} at " in text and NAMED in text, text
-    assert "(from 0 s to 0.5909 s of it)" in text and f"Manim draws only the later-listed {second} there" in text, text
-    assert "AnimationBuilder" not in text and "release" not in text and "refused" not in text, text
-    assert "this build draws the two together" in text, text
-    branches = ("LaggedStart", "FadeIn") if fade_last else ("FadeIn", "LaggedStart")
-    assert f"Sequential({branches[0]}(...), {branches[1]}(...)) in place of the two" in text, text
-    assert "This changes the picture: no frame draws the two at once" in text, text
-    g = _cells()  # the remedy as worded
-    lag, fade = _fill(g), P.FadeIn(g, run_time=1.3)
-    assert not _named(_scene(TL.Sequential(TL.Sequential(*((lag, fade) if fade_last else (fade, lag))),
-                                           TL.Wait(0.5))))
+    return _scene(TL.Sequential(TL.Parallel(fade, lag) if reverse else TL.Parallel(lag, fade), TL.Wait(0.5)), g,
+                  clock=clock)
 
 
-@pytest.mark.parametrize("fade_last", [True, False], ids=["cw_triples", "cw_triples_rev"])
-def test_s03_triples_shape_is_still_refused_on_manims_clock(fade_last) -> None:
-    g = _cells()
-    lag, fade = _fill(g), P.FadeIn(g, run_time=1.3)
-    play = TL.Parallel(lag, fade) if fade_last else TL.Parallel(fade, lag)
+def test_s03_triples_shape_fills_each_cell_under_the_fade_in_either_order(pld_ir, tmp_path) -> None:
+    """Nine cells, a LaggedStart of `.animate.set_fill(opacity=0.35)` beside a FadeIn of the cells,
+    both 1.3 s: each cell's fill rises to 0.35 in its own lagged window (0.5909 s, starting 0.15 of
+    that apart) and the fade multiplies the whole cell, so the drawn fill is their product and the
+    stroke the fade's alone; every cell ends filled to 0.35 and opaque."""
+    ev = _both_orders(pld_ir, tmp_path, _triples)
+    assert len(ev.frames) == 55
+    d = 1.3 / (1 + 0.15 * 8)
+    for f in range(54):
+        t = f / 30
+        fade = P.smooth(min(t / 1.3, 1))
+        for m in range(9):
+            own = P.smooth(min(max((t - 0.15 * d * m) / d, 0), 1))
+            assert ev.visible(f"c{m}", f)
+            np.testing.assert_allclose(ev.style(f"c{m}", f)[[3, 7]], [0.35 * own * fade, fade], atol=1e-9,
+                                       err_msg=f"cell {m}, frame {f}")
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["cw_triples", "cw_triples_rev"])
+def test_s03_triples_shape_is_still_refused_on_manims_clock(reverse) -> None:
     with pytest.raises(NotImplementedError):
-        _scene(TL.Sequential(play, TL.Wait(0.5)), clock="manim").to_wire()
+        _triples(reverse, clock="manim").to_wire()
 
 
-def test_a_remover_in_a_succession_beside_a_writer_in_a_group_warns_and_its_remedy_builds() -> None:
-    a, b = P.Square(), P.Circle()
-    named = _named(_scene(TL.Sequential(P.AnimationGroup(P.Succession(P.FadeOut(b), TL.Wait(1)),
-                                                         P.Indicate(b, run_time=2))), a, b))
-    assert len(named) == 1 and NAMED in named[0], named
-    assert "Succession(Succession(...), Indicate(...)) in place of the two" in named[0], named[0]
-    a, b = P.Square(), P.Circle()
-    assert not _named(_scene(TL.Sequential(P.Succession(P.Succession(P.FadeOut(b), TL.Wait(1)),
-                                                        P.Indicate(b, run_time=2))), a, b))
+def _indicate(t):
+    """The drawn size of a radius-1 circle under a default Indicate at progress `t`."""
+    return 2 * (1 + 0.2 * R.there_and_back(min(max(t, 0), 1)))
 
 
-@pytest.mark.parametrize("form", ["group", "parallel"])
-def test_a_nested_pair_whose_spans_do_not_overlap_builds_without_a_warning(form) -> None:
-    a, b = P.Square(), P.Circle()
-    if form == "group":
-        play = P.AnimationGroup(P.Succession(TL.Wait(1), P.FadeOut(b)), P.Indicate(b, run_time=1))
-    else:
-        play = TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(b)), P.Indicate(b, run_time=1))
-    assert not [t for t in _named(_scene(TL.Sequential(play), a, b)) if NAMED in t]
+def _check_circle(ev, size, alpha, gone):
+    for f in range(len(ev.frames)):
+        if f >= gone:
+            assert not ev.visible("b", f), f
+            continue
+        assert ev.visible("b", f), f
+        np.testing.assert_allclose(_box(ev, "b", f), [0, 0, size(f), size(f)], atol=1e-9, err_msg=f)
+        assert ev.style("b", f)[7] == pytest.approx(alpha(f), abs=1e-9), f
 
 
-def test_the_flat_form_is_not_this_rules() -> None:
-    a, b = P.Square(), P.Circle()
-    assert not [t for t in _named(_scene(TL.Sequential(TL.Parallel(P.FadeOut(b), P.Indicate(b))), a, b))
-                if NAMED in t]
+def _remover(reverse):
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    items = (P.Succession(P.FadeOut(b), TL.Wait(1)), P.Indicate(b, run_time=2))
+    return _scene(TL.Sequential(P.AnimationGroup(*(items[::-1] if reverse else items))), a, b)
 
 
-def test_a_member_and_its_collection_written_at_once_name_the_relation() -> None:
-    a, b = P.Square(), P.Circle()
+def test_a_fade_out_in_a_succession_beside_a_longer_indication_composes_while_it_fades(pld_ir, tmp_path) -> None:
+    """The Indicate scales the circle over its 2 s while the FadeOut, the Succession's first 1 s,
+    takes its opacity to 0; the circle is off the screen after the group."""
+    ev = _both_orders(pld_ir, tmp_path, _remover)
+    assert len(ev.frames) == 61
+    for f in range(30):
+        np.testing.assert_allclose(_box(ev, "b", f), [0, 0, _indicate(f / 60), _indicate(f / 60)], atol=1e-9)
+        assert ev.style("b", f)[7] == pytest.approx(1 - P.smooth(f / 30), abs=1e-9), f
+    assert not ev.visible("b", 60)
+
+
+def test_a_faded_out_object_stays_off_while_another_writer_runs_on(pld_ir, tmp_path) -> None:
+    """On the default clock a nested member's end edge is its own end: the FadeOut's circle is
+    off from 1 s while the Indicate runs on to 2 s, as the same two drawn as branches of a
+    Parallel (Manim's frame clock defers the removal to the group's cleanup, where the circle,
+    its fade released, would be drawn whole for the second between)."""
+    ev = _both_orders(pld_ir, tmp_path, _remover)
+    assert [f for f in range(30, 61) if ev.visible("b", f)] == []
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    branches = Evaluated(pld_ir.exe, _scene(TL.Sequential(TL.Parallel(TL.Sequential(P.FadeOut(b), TL.Wait(1)),
+                                                                      P.Indicate(b, run_time=2))), a, b),
+                         tmp_path, name="branches")
+    assert _channels(ev) == _channels(branches)
+
+
+def test_a_return_after_a_nested_removal_is_not_undone_at_the_groups_end(pld_ir, tmp_path) -> None:
+    """FadeOut then FadeIn of the circle in a Succession beside a 3 s Indicate of it: the circle
+    fades out over 1 s, back in over the next, and stays on to the end, the FadeOut's removal
+    standing at its own end rather than at the group's, after the FadeIn brought it back."""
+    def make(reverse):
+        a, b = P.Square(key="a"), P.Circle(key="b")
+        items = (P.Succession(P.FadeOut(b), P.FadeIn(b)), P.Indicate(b, run_time=3))
+        return _scene(TL.Sequential(P.AnimationGroup(*(items[::-1] if reverse else items)), TL.Wait(0.5)), a, b)
+
+    ev = _both_orders(pld_ir, tmp_path, make)
+    assert len(ev.frames) == 106
+    for f in range(len(ev.frames)):
+        alpha = 1 - P.smooth(f / 30) if f < 30 else P.smooth(min((f - 30) / 30, 1))
+        assert ev.visible("b", f) or alpha == 0, f
+        assert ev.style("b", f)[7] == pytest.approx(alpha, abs=1e-9), f
+
+
+def _handoff(morph, nested, clock="exact"):
+    a, t = P.Square(key="a"), P.Circle(key="t").shift(P.RIGHT * 2)
+    c = P.Triangle(key="c").shift(P.LEFT * 3)
+    m = morph(a, t)
+    group = P.AnimationGroup(P.Succession(m, TL.Wait(1)) if nested else m, P.Indicate(c, run_time=2))
+    return _scene(TL.Sequential(group, TL.Wait(0.5)), a, c, clock=clock)
+
+
+@pytest.mark.parametrize("morph", [P.ReplacementTransform, P.FadeTransform, P.TransformMatchingShapes],
+                         ids=lambda m: m.__name__)
+def test_a_morph_in_a_succession_hands_over_at_its_own_end(pld_ir, tmp_path, morph) -> None:
+    """A morph of the square into the circle, the first of a Succession beside a 2 s Indicate:
+    the square (or its stand-in) leaves and the circle comes on together at the morph's own end
+    (1 s), never a frame with neither, and the faded square is not drawn again, released, until
+    the group's end."""
+    ev = Evaluated(pld_ir.exe, _handoff(morph, nested=True), tmp_path)
+    for f in range(len(ev.frames)):
+        drawn = ev.drawn(f)
+        assert "c" in drawn and ("t" in drawn) == (f >= 30), (f, drawn)
+        assert ("t" in drawn) != bool({"a", None} & set(drawn)), (f, drawn)
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_a_morph_directly_in_a_group_hands_over_at_the_groups_end(pld_ir, tmp_path, clock) -> None:
+    """The same morph as a member of the group itself, which holds its end state to the group's
+    end on either clock: the stand-in stays until the cleanup at 2 s, as Manim's play draws it."""
+    ev = Evaluated(pld_ir.exe, _handoff(P.ReplacementTransform, nested=False, clock=clock), tmp_path)
+    for f in range(len(ev.frames)):
+        drawn = ev.drawn(f)
+        assert "c" in drawn and ("t" in drawn) == (f >= 60) and ("t" in drawn) != (None in drawn), (f, drawn)
+
+
+@pytest.mark.parametrize("form", ["group", "parallel", "flat"])
+def test_an_indication_and_a_fade_of_one_object_compose_whether_apart_or_together(pld_ir, tmp_path, form) -> None:
+    """Indicate for 1 s with a FadeOut of the same circle after it (in a Succession or a branch
+    Sequential) or beside it at the play's own level: the size follows the Indicate, the
+    opacity the fade, and the circle is off after the fade."""
+    def make(reverse):
+        a, b = P.Square(key="a"), P.Circle(key="b")
+        if form == "group":
+            items = (P.Succession(TL.Wait(1), P.FadeOut(b)), P.Indicate(b, run_time=1))
+        elif form == "parallel":
+            items = (TL.Sequential(TL.Wait(1), P.FadeOut(b)), P.Indicate(b, run_time=1))
+        else:
+            items = (P.FadeOut(b), P.Indicate(b))
+        items = items[::-1] if reverse else items
+        return _scene(TL.Sequential(P.AnimationGroup(*items) if form == "group" else TL.Parallel(*items)), a, b)
+
+    ev = _both_orders(pld_ir, tmp_path, make)
+    start = 0 if form == "flat" else 30
+    assert len(ev.frames) == start + 31
+    _check_circle(ev, lambda f: _indicate(f / 30), lambda f: 1 - P.smooth(min(max((f - start) / 30, 0), 1)),
+                  gone=start + 30)
+
+
+@ORDERS
+def test_a_member_and_its_collection_moved_at_once_are_refused_by_name_at_the_build(pld_ir, reverse) -> None:
+    """Indicating each member (in a LaggedStart) while the group holding them shifts: the engine
+    has no composition of the two absolute translations and refuses the package by name, in
+    either order, rather than drawing one of them."""
+    a, b = P.Square(key="a"), P.Circle(key="b")
     g = P.VGroup(a, b)
-    named = _named(_scene(TL.Sequential(TL.Parallel(P.LaggedStart(P.Indicate(a), P.Indicate(b)),
-                                                    g.animate.shift(P.UP))), g))
-    assert len(named) == 1 and NAMED in named[0], named
-    assert "Indicate at " in named[0] and ".animate at " in named[0], named[0]
+    items = (P.LaggedStart(P.Indicate(a), P.Indicate(b)), g.animate.shift(P.UP))
+    s = _quiet(lambda: _scene(TL.Sequential(TL.Parallel(*(items[::-1] if reverse else items))), g))
+    built = _quiet(lambda: pld_ir.build(s))
+    assert built.returncode != 0 and '"code":"PROPERTY_CONFLICT"' in built.stderr, built.stderr
+    assert "translation" in built.stderr, built.stderr
 
 
-def _mp(compose: bool):
+def _mp(reverse: bool):
     sq = P.Square(side_length=1.0, key="sq")
     path = P.Line(P.LEFT * 2, P.RIGHT * 2)
     fade, move = P.FadeIn(sq, run_time=1), P.MoveAlongPath(sq, path, run_time=1)
-    play = TL.Parallel(P.LaggedStart(fade), move) if compose else TL.Parallel(P.LaggedStart(move), fade)
+    play = TL.Parallel(P.LaggedStart(move), fade) if reverse else TL.Parallel(P.LaggedStart(fade), move)
     return _scene(TL.Sequential(play, TL.Wait(0.5)))
 
 
-# The pinned release's mp_compose row: per frame, the square's centre x and stroke opacity.
-_MP_COMPOSE = [None, [-1.989, 0.003], [-1.975, 0.006], [-1.954, 0.011], [-1.926, 0.018], [-1.887, 0.028],
-               [-1.835, 0.041], [-1.764, 0.059], [-1.669, 0.083], [-1.544, 0.114], [-1.383, 0.154],
-               [-1.181, 0.205], [-0.937, 0.266], [-0.652, 0.337], [-0.335, 0.416], [-0.0, 0.5], [0.335, 0.584],
-               [0.652, 0.663], [0.937, 0.734], [1.181, 0.795], [1.383, 0.846], [1.544, 0.886], [1.669, 0.917],
-               [1.764, 0.941], [1.835, 0.959], [1.887, 0.972], [1.926, 0.982], [1.954, 0.989], [1.975, 0.994],
-               [1.989, 0.997]] + [[2.0, 1.0]] * 15
+def test_a_nested_fade_and_a_move_along_a_path_compose_whichever_is_nested(pld_ir, tmp_path) -> None:
+    """A FadeIn nested in a LaggedStart beside a MoveAlongPath of the same square, or the move
+    nested beside the fade: the square crosses the path with `smooth` while it fades in."""
+    ev = _both_orders(pld_ir, tmp_path, _mp)
+    assert len(ev.frames) == 46
+    for f in range(45):
+        p = P.smooth(min(f / 30, 1))
+        np.testing.assert_allclose(_box(ev, "sq", f), [-2 + 4 * p, 0, 1, 1], atol=1e-9, err_msg=f)
+        assert ev.style("sq", f)[7] == pytest.approx(p, abs=1e-9), f
 
 
-def test_a_later_listed_writer_of_what_it_touches_composes_as_in_manim(pld_ir) -> None:
-    """A nested FadeIn beside a later-listed MoveAlongPath of the same square: Manim's
-    MoveAlongPath only moves what the FadeIn wrote (`move_to`), so the two compose, as here,
-    and the scene builds without a warning."""
-    assert not _named(_mp(True))
-    from pathlib import Path
+def test_a_flash_beside_a_fade_of_another_object_leaves_the_fade_alone(pld_ir, tmp_path) -> None:
+    def make(reverse):
+        sq = P.Square(key="sq")
+        items = (P.Flash(P.ORIGIN), P.FadeIn(sq))
+        return _scene(TL.Sequential(P.AnimationGroup(*(items[::-1] if reverse else items)), TL.Wait(0.5)), sq)
 
-    from palladion.animation.tests import golden
-
-    ev = golden.Evaluated(pld_ir.exe, _mp(True), Path(pld_ir.tmp), name="mp_compose")
-    sq = next(n for n in ev.nodes if n.get("key") == "sq")
-    key = f"#{sq['id']}"
-    ev.ids.setdefault(key, str(sq["id"]))
-    for frame, want in enumerate(_MP_COMPOSE):
-        if want is None:
-            continue
-        pts, style = ev.points(key, frame), ev.style(key, frame)
-        cx = (pts[:, 0].max() + pts[:, 0].min()) / 2
-        assert (cx, float(style[7])) == pytest.approx(tuple(want), abs=0.01), frame
+    ev = _both_orders(pld_ir, tmp_path, make)
+    for f in range(len(ev.frames)):
+        np.testing.assert_allclose(_box(ev, "sq", f), [0, 0, 2, 2], atol=1e-9)
+        assert ev.style("sq", f)[7] == pytest.approx(P.smooth(min(f / 30, 1)), abs=1e-9), f
 
 
-def test_a_later_listed_whole_object_writer_over_a_move_warns() -> None:
-    """The same with the MoveAlongPath listed first: Manim's FadeIn writes the square from its
-    begin copy every frame, so the square stays where the move's first frame put it (x = -2,
-    mp_overwrite), while this build moves it: named, and the scene builds."""
-    named = _named(_mp(False))
-    assert len(named) == 1 and "Manim draws only the later-listed FadeIn there" in named[0], named
+def test_rebuilding_a_group_holding_a_change_of_speed_is_the_same_build_each_time(monkeypatch) -> None:
+    """A group holding a ChangeSpeed (a fresh stand-in each build) built three times: the same
+    wire each time, nothing added to the authored group, and no earlier compile kept alive."""
+    import gc
+    import weakref
+
+    from palladion.timeline.compile import Compiler
+
+    made: list = []
+    init = Compiler.__init__
+
+    def record(self, *args, **kwargs):
+        made.append(weakref.ref(self))
+        init(self, *args, **kwargs)
+
+    monkeypatch.setattr(Compiler, "__init__", record)
+    a, b = P.Square(), P.Circle()
+    group = P.AnimationGroup(P.ChangeSpeed(a.animate.shift(P.UP), speedinfo={.5: 2.}), P.FadeIn(b))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(group)
+    wires, keys = [], []
+    for _ in range(3):
+        wires.append(s.to_wire())
+        keys.append(set(vars(group)))
+    gc.collect()
+    assert len(set(wires)) == 1 and keys[0] == keys[-1]
+    assert len(made) >= 3 and all(r() is None for r in made[:-1]), [r() is None for r in made]

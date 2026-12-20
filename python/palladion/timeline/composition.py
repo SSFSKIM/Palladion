@@ -14,12 +14,10 @@ its own: it is one leaf of the timeline, and per node and property one clip whos
 is piecewise in the group's progress, every member computing its change from the state
 at the group's start (Manim's `AnimationGroup.begin` begins every member at once). A
 `Succession` is a `Sequential` of its members, each a clip that starts from what the one
-before it left, handing off on the frame grid. Two members that write one property of
-one object compose as AD5 states (a named difference): the last listed of those inside
-their own windows shows, the value last written holds where none is, and the group ends
-on what the last listed writer's `finish()` leaves (Manim finishes every member, in order,
-only when the play ends: a member at progress 1 inside the group is not finished). Members are introduced at the group's start and
-removed at its end, as Manim's `_setup_scene` and `clean_up_from_scene` do.
+before it left, handing off on the frame grid. Members writing the
+same property must have disjoint windows: the compiler would otherwise turn
+two competing writes into a single apparently unambiguous clip. The explicit
+legacy clock keeps its own object-level refusals.
 """
 
 from __future__ import annotations
@@ -268,6 +266,8 @@ class AnimationGroup(Animation):
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
+            if len(ws) > 1 and getattr(self, "_frame_clock", "exact") != "manim":
+                self._order_writers(ws)
             for k, c in ws:
                 self._holds(k, c)
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
@@ -276,6 +276,22 @@ class AnimationGroup(Animation):
                               deepens=any(c.deepens for _, c in ws),
                               chain=_one_chain_of(ws), by=by))
         return out
+
+    def _order_writers(self, ws: list) -> None:
+        """Check before lowering to a single clip. Use group time: even a
+        sub-frame overlap can be sampled. A common endpoint hands off to
+        the next writer; two instant edits at one point have no ordering."""
+        ws.sort(key=lambda w: self.timings[w[0]])
+        for (i, _), (j, c) in zip(ws, ws[1:]):
+            start, end = self.timings[i]
+            following, stop = self.timings[j]
+            if end > following or start == end == following == stop:
+                a, b = self.animations[i], self.animations[j]
+                raise DiagnosticError(
+                    "PROPERTY_CONFLICT",
+                    f"{_node_name(c.node)}.{c.prop} has overlapping writers in {type(self).__name__}: "
+                    f"{_written(a)} and {_written(b)}. Put them in a Succession to play them in turn",
+                    *(b.site or (None, None)))
 
     def _turns_after_stretch(self, writers: dict) -> None:
         """Refuses one member stretching a node unevenly and another turning it: inside
@@ -353,10 +369,8 @@ class AnimationGroup(Animation):
 
     def _composed(self, ws: list):
         """The value of one property under its writers `ws` ((member index, change), in
-        listing order), as a function of the group's linear progress and the value at
-        its start. Windows are compared in the floats `member_progress` reads (the release's
-        under Manim's frame clock: group_winner.out), ties on the exact ends under the default."""
-        timings = self.timings
+        time order on the default clock), as a function of the group's linear progress and the value at
+        its start. The default clock has already ordered disjoint windows."""
         starts, ends, _ = self._float_timings()
         manim = getattr(self, "_frame_clock", "exact") == "manim"
 
@@ -365,10 +379,20 @@ class AnimationGroup(Animation):
             if len(ws) == 1:  # its own progress (a member at progress 1 is not finished: see finish)
                 k, c = ws[0]
                 return tuple(c.value(self.member_progress(k, tau), cur))
-            last_k, last = ws[-1]
+            if not manim:
+                # Before the first window, hold its start. After each
+                # hand-off the new writer stays clamped until the next.
+                k, c = ws[0]
+                v = tuple(c.value(self.member_progress(k, tau), cur))
+                for k, c in ws[1:]:
+                    begun = _ge(tau, starts[k])
+                    current = c.value(self.member_progress(k, tau), cur)
+                    v = tuple(_where(begun, a, b) for a, b in zip(current, v, strict=True))
+                return v
+            _, last = ws[-1]
             v = list(last.value(0.0, cur))  # before every window: begin()'s writes, the last listed last
             # where no window is open: the value last written, the latest end (ties: the last listed)
-            for k, c in sorted(ws, key=lambda w: (ends[w[0]] if manim else timings[w[0]][1], w[0])):
+            for k, c in sorted(ws, key=lambda w: (ends[w[0]], w[0])):
                 done = _gt(tau, ends[k])
                 v = [_where(done, a, b) for a, b in zip(c.value(1.0, cur), v, strict=True)]
             for k, c in ws:  # inside its own window, the last listed of those open

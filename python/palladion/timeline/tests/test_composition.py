@@ -49,13 +49,21 @@ def group_values(g, subject_handle, frames: int, prop=P.Opacity) -> list:
     return [pl.model.value(pl.index(subject_handle), prop, k, pl.spans, unset=(1.0,))[0] for k in range(frames + 1)]
 
 
-def test_two_members_on_one_property_show_the_last_listed_inside_its_window() -> None:
+@pytest.mark.parametrize("lag", [0, .5, .999999])
+def test_a_lagged_group_does_not_hide_overlapping_property_writers(lag) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
     x = subject("x")
-    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=0.5), x, 45)
-    # A over [0, 30], B over [15, 45]: A alone, then B (last listed) where both are open
-    assert got[0] == pytest.approx(10.0) and got[10] == pytest.approx(10 + 10 / 30)
-    assert got[15] == pytest.approx(20.0) and got[30] == pytest.approx(20.5)
-    assert got[45] == pytest.approx(21.0)
+    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*Write.*Succession"):
+        group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=lag), x, 45)
+
+
+def test_touching_member_windows_hand_off_on_the_boundary() -> None:
+    x = subject("x")
+    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=1), x, 60)
+    assert got[29] == pytest.approx(10 + 29 / 30)
+    assert got[30] == pytest.approx(20.)
+    assert got[60] == pytest.approx(21.)
 
 
 def test_between_windows_the_value_last_written_holds() -> None:

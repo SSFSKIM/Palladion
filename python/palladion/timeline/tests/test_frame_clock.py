@@ -1970,14 +1970,10 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
-@pytest.mark.xfail(strict=True, reason="the remover restored at a Succession hand-off, on the default clock (issue #2, "
-                   "comment 7649985243; AD18's to fix): a remover member's end restore is placed at its own end, its "
-                   "removal at the Succession's clean-up, so the build draws it restored in between where the release "
-                   "keeps its end state. AD18's fix makes this pass: then take the mark off")
 def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
-    frame 10; on the default clock this build draws it at 1 on frames 5-9 (section 10's known differences)."""
+    frame 10. On the default clock removal at frame 5 keeps it out of the picture throughout the wait."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
     assert len(want) == 11

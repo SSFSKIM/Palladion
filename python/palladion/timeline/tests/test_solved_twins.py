@@ -286,9 +286,8 @@ PROVISIONAL_SOLVED: dict = {
     # built since its TransformFromCopy of a source never on screen no longer refuses: the engine
     # rejects the model's arm with PROPERTY_CONFLICT, `Indicate(x2)` beside an Indicate of a group
     # holding x2 (base_outcomes' note). ("scale",) is that note's reading, not checked against the
-    # engine (no test reads this list's properties). Two writers of one property in a play show
-    # the last listed inside their windows (AD18), so the rejection is an over-refusal: it comes off
-    # this list with the PROPERTY_CONFLICT admission work
+    # engine (no test reads this list's properties). Native parallel actions on a common
+    # property with no explicit composition must conflict, regardless of listing order.
     "own0065": (("scale",), "two Indicates of one node at once, its own and its group's"),
 }
 
