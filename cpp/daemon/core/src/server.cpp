@@ -18,6 +18,8 @@
 #include <ctime>
 #include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 
 #include "job_queue.h"
@@ -38,6 +40,26 @@ constexpr auto kWakeSlack = std::chrono::milliseconds(2);
 // The largest Withdraw admitted while a client holds a session's turn: a canonical one is under
 // 64 bytes.
 constexpr std::size_t kMaxSessionWithdraw = 256;
+
+// The protocol id (ipc::protocol_id) of the builds before C3's layout_boxes changed measure.fbs:
+// the one protocol whose age relative to this daemon is known. Ids are hashes and carry no
+// order, so any other id that is not this daemon's may be older or newer (the client's twin is
+// PREDECESSOR_PROTOCOL in python/palladion/client/client.py).
+constexpr std::string_view kPredecessorProtocol =
+    "2d3fa6d745aa92912f4f01fe96870b8cbb2533537e8b8d496e59d04c98e0fc78";
+
+// Why a client of protocol `theirs` is refused by this daemon of protocol `mine`, and what to do.
+std::string protocol_skew(const std::string& theirs, const std::string& mine, const std::string& build) {
+  if (theirs == kPredecessorProtocol) {
+    return "the client speaks the protocol from before layout_boxes (" + theirs + ") and this daemon speaks " +
+           mine + ", so the client is the older side: use the client of this daemon's build (" + build +
+           ", from the checkout this palladiond was built from), or a palladiond built from the client's checkout, "
+           "and restart the daemon from that build";
+  }
+  return "the client speaks protocol " + theirs + " and this daemon speaks " + mine +
+         "; neither is a protocol whose age this daemon knows, so it cannot tell which side is older: use a client "
+         "and a palladiond from the same checkout and build, and restart the daemon from that build";
+}
 
 int g_signal_pipe = -1;
 
@@ -251,9 +273,13 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     const std::string protocol(ipc::protocol_id());
     flatbuffers::FlatBufferBuilder fbb;
     if (want_build != o_.build_id || want_protocol != protocol) {
-      const std::string reason = want_build != o_.build_id
-          ? "the client expects build " + want_build + "; this daemon is build " + o_.build_id
-          : "the client speaks protocol " + want_protocol + "; this daemon speaks " + protocol;
+      // The protocol first: across an upgrade it is what says which side to replace.
+      std::string reason;
+      if (want_protocol != protocol) reason = protocol_skew(want_protocol, protocol, o_.build_id);
+      if (want_build != o_.build_id) {
+        reason += (reason.empty() ? "" : "; and ") + std::string("the client expects build ") + want_build +
+                  "; this daemon is build " + o_.build_id;
+      }
       say("connection %llu refused: %s", static_cast<unsigned long long>(id), reason.c_str());
       const auto body = wire::CreateRefusedDirect(fbb, reason.c_str(), o_.build_id.c_str(), protocol.c_str());
       fbb.Finish(wire::CreateMessage(fbb, wire::Body::Refused, body.Union()), wire::MessageIdentifier());

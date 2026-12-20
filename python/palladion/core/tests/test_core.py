@@ -745,3 +745,12 @@ def test_a_built_package_carries_the_step_clip_and_its_bake(pld_ir, tmp_path) ->
     p2 = _built(pld_ir, s2, tmp_path)
     assert p2.returncode != 0
     assert "RUNTIME_INPUT_IN_BAKED_SINK" in p2.stderr and "StepClip.step is baked at build" in p2.stderr, p2.stderr
+
+
+def test_a_private_layout_wire_is_not_an_authored_scene():
+    # The exit hook can still see a failed probe through an exception's traceback.
+    from palladion.core.scene import scenes
+
+    authored = Scene(30)
+    carrier = Scene(30, _register=False)
+    assert authored in scenes() and carrier not in scenes()

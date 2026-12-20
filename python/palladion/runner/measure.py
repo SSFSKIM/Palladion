@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
-from palladion.mobject.typeset import TypesetRequest, _grid_batch
+from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.glyphs.structure import from_measure
 
@@ -28,6 +28,13 @@ from palladion.glyphs.structure import from_measure
 CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPESET_COMPILE",
          MeasureStatus.LIMIT: "TYPESET_LIMIT", MeasureStatus.GLYPH: "TYPESET_GLYPH",
          MeasureStatus.INTERNAL: "TYPESET_INTERNAL"}
+
+
+def _layout_failed(error):
+    """Keep the scene script's report and status even for reads before run()."""
+    site = call_site()
+    cause = error if isinstance(error, DaemonError) else DaemonError(str(error))
+    raise TypesetMeasureError(f"{site[0]}:{site[1]}: could not measure the layout: {error}", site=site) from cause
 
 
 class DaemonMeasure:
@@ -71,6 +78,44 @@ class DaemonMeasure:
         keys = list(unique)
         chunks = [keys[i:i + 64] for i in range(0, len(keys), 64)]
         return _GridIndex(chunks, {k: i for i, c in enumerate(chunks) for k in c}, {})
+
+    def _prepare_layout(self, request, nodes):
+        """The daemon build id covers its linked typesetter. Do not reuse
+        even the same tree across builds or protocol revisions."""
+        from palladion.client import layout, protocol
+        from palladion.layout.projection import project
+
+        wire, indices = project(request, nodes)
+        try:
+            with self._lock:
+                build_id = self._connect().build_id
+        except (OSError, ProtocolError, DaemonError) as e:
+            _layout_failed(e)
+        return layout.LayoutQuery(indices, layout.encode(indices), wire, protocol.protocol_id(), build_id)
+
+    def layout_boxes(self, request):
+        """The solved boxes of the static wire produced by _prepare_layout."""
+        from palladion.client import BuildMismatch, layout, protocol
+        from palladion.ir.diagnostics import registry
+        from palladion.layout.measure import LayoutResult
+
+        try:
+            with self._lock:
+                client = self._connect()
+                if (client.build_id, protocol.protocol_id()) != (request.build_id, request.protocol_id):
+                    raise BuildMismatch("the layout provider changed during measurement; rebuild the scene "
+                                        "with one matching client and daemon")
+                reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=60)
+            boxes, inks, errors = layout.decode(reply.payload, request.nodes)
+        except (OSError, ProtocolError, DaemonError) as e:
+            _layout_failed(e)
+        if errors:
+            d = errors[0]
+            if d["code"] not in registry():
+                _layout_failed(DaemonError(f"unknown layout diagnostic {d['code']}: {d['message']}"))
+            site = (d["file"], d["line"]) if d.get("file") and d.get("line") else call_site()
+            raise DiagnosticError(d["code"], d["message"], *site)
+        return LayoutResult(tuple(boxes), inks)
 
     def structure(self, request):
         """A request's Structure (C3 AD9), an equation's or a text's, converted on V6's side

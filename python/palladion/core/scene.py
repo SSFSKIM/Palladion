@@ -84,7 +84,7 @@ class Scene:
     """A scene: a root group, its timing, cues, runtime inputs and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
-                 aspect=Fraction(16, 9), key: str | None = None):
+                 aspect=Fraction(16, 9), key: str | None = None, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -111,7 +111,8 @@ class Scene:
         self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
-        _made.append(weakref.ref(self, _made.remove))
+        if _register:  # a private measurement wire is never a script to report or materialize
+            _made.append(weakref.ref(self, _made.remove))
 
     @property
     def frame_rate(self) -> Fraction:

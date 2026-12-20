@@ -1971,6 +1971,53 @@ def test_truncated_frames_and_abrupt_closes_leave_the_daemon_serving(rt):
     assert c.measure([Math("y")])[0].ok and c.pid == daemon and alive(daemon)
 
 
+PREDECESSOR_PROTOCOL = "2d3fa6d745aa92912f4f01fe96870b8cbb2533537e8b8d496e59d04c98e0fc78"  # before layout_boxes
+
+
+def hello_speaking(build_id: str, proto: str) -> bytes:
+    """A Hello as a client of another protocol sends it."""
+    b = flatbuffers.Builder(256)
+    bid, p, who = b.CreateString(build_id), b.CreateString(proto), b.CreateString("raw test, another protocol")
+    w.HelloStart(b)
+    w.HelloAddBuildId(b, bid)
+    w.HelloAddProtocol(b, p)
+    w.HelloAddClient(b, who)
+    return protocol._message(b, w.Body.Hello, w.HelloEnd(b))
+
+
+@pytest.mark.parametrize("client, build", [("predecessor", "same"), ("predecessor", "other"),
+                                           ("unknown", "same"), ("unknown", "other")])
+def test_a_client_of_another_protocol_is_refused_and_told_which_side_is_older(rt, client, build):
+    # A client of another protocol is refused at Hello, before any job, with a reason that says
+    # what to do: the known predecessor is named the older side; of any other id, ids being
+    # unordered hashes, the daemon says it cannot tell. The daemon keeps serving.
+    mine = protocol.protocol_id()
+    if client == "predecessor" and mine == PREDECESSOR_PROTOCOL:
+        pytest.skip("this daemon is itself of the predecessor protocol (the tree before layout_boxes)")
+    theirs = PREDECESSOR_PROTOCOL if client == "predecessor" else "c" * 64
+    c = rt.client()
+    c.connect()
+    daemon = c.pid
+    s = raw_connect(rt)
+    s.sendall(hello_speaking(c.build_id if build == "same" else "f" * 64, theirs)
+              + submit_frame())  # a job sent at once never starts
+    refused = read_message(s)
+    assert isinstance(refused, protocol.Refused), refused
+    assert refused.protocol == mine and refused.build_id == c.build_id
+    said = refused.reason
+    assert theirs in said and mine in said, said
+    if client == "predecessor":
+        assert "client is the older side" in said and "before layout_boxes" in said, said
+        assert "cannot tell" not in said, said
+    else:
+        assert "cannot tell which side is older" in said and "older side" not in said, said
+    assert "restart the daemon from that build" in said, said
+    assert ("expects build ffff" in said) == (build == "other"), said
+    assert read_message(s) is None  # and the connection is closed
+    s.close()
+    assert c.measure([Math("x")])[0].ok and c.pid == daemon and alive(daemon)
+
+
 def test_the_daemon_refuses_relative_roots(rt):
     c = rt.client()
     c.connect()

@@ -3,9 +3,9 @@
 Python lays out no container (AD11): a read of a bound a finished container places asks
 the measure provider (`palladion.mobject.measure_provider()`) for the layout of the
 item's whole layout tree, `layout_boxes(request)`, beside the `ink_box(request)` a
-typeset handle asks. The default provider is the daemon's `measure` once K9 wires a
-layout request into it (C3 AD9, last bullet); until then, and in unit tests, a
-provider of recorded answers (`RecordedLayout`) stands in.
+typeset handle asks. The daemon provider projects the static tree
+onto the build's own wire for the layout_boxes job. A provider of recorded
+answers (`RecordedLayout`) can stand in for unit tests.
 
 **The question** (`LayoutRequest`) is a tree in the build's terms, so the answer is the
 build's own: node 0 is the root container (the outermost flex or grid above the item),
@@ -407,6 +407,8 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
         c, above = stack.pop()
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))
+            if h is not None and h.__dict__.get("_external_tex"):
+                h._check_page()
             if h is not None and h._centring_pending():
                 h._hand_over()  # as the hand-over will: centred on its ink, where the stage measures it
         a = _mul(above, _affine(c))
@@ -453,6 +455,10 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         nodes.append(n)
         out.append(None)  # its place, before its subtree
         item = None if parent is None else _item(n, isinstance(container, Grid))
+        if isinstance(n, Equation):
+            h = typeset_handles().get(id(n))
+            if h is not None and h.__dict__.get("_external_tex"):
+                h._check_page()  # a locked page may settle deferred size options
         linear = None if parent is None else measured_linear(n, refuse=True)
         if linear == _IDENTITY:
             linear = None
@@ -534,7 +540,13 @@ def layout_request(container) -> LayoutRequest:
     return _describe(chain(container)[-1])[0]
 
 
-# The last answer per root container: (provider, request, boxes). A tree asks again when
+class LayoutResult(NamedTuple):
+    boxes: tuple
+    # Node-local ink for text that the layout re-set, keyed by request slot.
+    text_ink: dict[int, tuple[float, float, float, float]]
+
+
+# The last answer per root container: (provider, request, result). A tree asks again when
 # its request differs (a member added or removed, an item's geometry edited) or the
 # provider changed. Held beside the handle, so neither a copy nor a pickle carries it.
 _SOLVED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -544,26 +556,48 @@ def solve(container, subject: str) -> dict[int, LayoutBox]:
     """The solved box of every node in `container`'s layout tree, by `id` of the core node,
     asked of the measure provider once per state of the tree. `subject` names what is read,
     for the message when there is no provider to ask."""
+    nodes, result = _solved(container, subject)
+    return {id(n): b for n, b in zip(nodes, result.boxes, strict=True)}
+
+
+def placed_ink(text):
+    """The first-baseline-local ink of text set again at its slot width.
+    Never overwrite its intrinsic ink: a different layout may undo the wrap."""
+    parent = owner_of(text)
+    if not is_container(parent):
+        return None
+    from .reach import width_reaches
+    if width_reaches(text) is None:
+        return None
+    nodes, result = _solved(parent, f"the ink of {label(text.node)}")
+    return result.text_ink.get(nodes.index(text.node))
+
+
+def _solved(container, subject):
     root = chain(container)[-1]
     request, nodes = _describe(root)
     try:
         provider = measure_provider()
     except MeasureProviderUnset:  # neither set nor registered: the refusal names the layout question
         provider = None
+    # A turned path's rest AABB alone is lossy. The daemon needs, and
+    # caches against, the actual wire with every contributing control.
+    prepare = getattr(provider, "_prepare_layout", None)
+    if prepare is not None:
+        request = prepare(request, nodes)
     cached = _SOLVED.get(root)
     if cached is not None and cached[0] is provider and cached[1] == request:
-        boxes = cached[2]
-    else:
-        boxes = _ask(provider, request, root, subject)
-        _SOLVED[root] = (provider, request, boxes)
-    return {id(n): b for n, b in zip(nodes, boxes, strict=True)}
+        return nodes, cached[2]
+    result = _ask(provider, request, root, subject)
+    _SOLVED[root] = (provider, request, result)
+    return nodes, result
 
 
-def _ask(provider, request: LayoutRequest, root, subject: str) -> tuple[LayoutBox, ...]:
+def _ask(provider, request, root, subject: str) -> LayoutResult:
     where = (f"reading {subject} asks the layout measurement of the finished container {label(root.node)} (a layout "
              "container: the build places its items), and ")
-    to_set = ("palladion.mobject.set_measure_provider(provider) (the daemon's measure once K9 wires a layout request "
-              "into it; palladion.layout.measure.RecordedLayout in tests)")
+    to_set = ("palladion.mobject.set_measure_provider(provider) (the daemon provider, or "
+              "palladion.layout.measure.RecordedLayout in tests)")
     if provider is None:
         raise TypeError(where + f"no measure provider is set: set one with {to_set} that answers "
                         "layout_boxes(request)")
@@ -571,11 +605,14 @@ def _ask(provider, request: LayoutRequest, root, subject: str) -> tuple[LayoutBo
     if not callable(ask):
         raise TypeError(where + f"the measure provider {type(provider).__name__} does not answer "
                         f"layout_boxes(request): set one that does with {to_set}")
-    answer = [LayoutBox(*(float(v) for v in b)) for b in ask(request)]
+    raw = ask(request)
+    if not isinstance(raw, LayoutResult):
+        raw = LayoutResult(raw, {})  # an ordinary boxes-only provider
+    answer = [LayoutBox(*(float(v) for v in b)) for b in raw.boxes]
     if len(answer) != len(request.nodes):
         raise ValueError(f"{label(root.node)}: the layout of {len(request.nodes)} nodes was answered with "
                          f"{len(answer)} box{'es' if len(answer) != 1 else ''}")
-    return tuple(answer)
+    return LayoutResult(tuple(answer), raw.text_ink)
 
 
 class RecordedLayout(RecordedBoxes):

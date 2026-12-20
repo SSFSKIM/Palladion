@@ -414,9 +414,12 @@ class Typeset(VectorFamily, Mobject):
     def _has_own_points(self) -> bool:
         return True
 
+    def _placement_ink(self):
+        return self._ink_box()
+
     def _point_groups(self, anchors: bool) -> list:
         refuse_bent_read(self)
-        x0, y0, x1, y1 = self._ink_box()
+        x0, y0, x1, y1 = self._placement_ink()
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         f = self._typeset_frame()
         self._refuse_turned(f.M)

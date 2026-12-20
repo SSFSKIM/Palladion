@@ -364,7 +364,8 @@ std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool o
 // counterfactual, and solved in one counted call; the boxes written; the travels and their
 // warnings (layout_state.h); the re-set texts' results; then avoidance (layout_avoid.h), which runs
 // also where the package has no container.
-bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
+bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d, LayoutMeasurement* measurement) {
+  S::LayoutBoxT* measure_root = measurement ? &measurement->root : nullptr;
   const S::ScenePackage& pkg = build.view();
   bool avoids = false;  // whether a node states avoid
   const std::optional<layout::Index> index = layout::make_index(pkg, &avoids);
@@ -1288,6 +1289,16 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       ok = false;
     }
     if (!finite) continue;
+    if (measure_root && t.real && t.root == measure_root->node) {
+      // A root is centred on its own origin, with the same first-baseline convention
+      // as a nested container. Capture its solved size, not the union of its items.
+      const PldTsLayoutBox& b = r.boxes[0];
+      const double x = double(b.width) / 2, y = double(b.height) / 2;
+      measure_root->min = std::make_unique<S::Vec2>(-x, -y);
+      measure_root->max = std::make_unique<S::Vec2>(x, y);
+      measure_root->origin = std::make_unique<S::Vec2>(0, 0);
+      measure_root->baseline = std::isnan(b.baseline) ? -y : y - double(b.baseline);
+    }
     origin_of[q].resize(dr.size());
     for (std::size_t k = 1; k < dr.size(); ++k) {
       if (!dr[k].written) continue;
@@ -1455,6 +1466,13 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   for (const std::uint32_t i : reset)
     rewrites.push_back({i, setting[i] == layout::Setting::Leaf ? arena.r : alone.r, content[i], units[i]});
   if (!detail::rewrite_typeset_results(build, rewrites, d)) return false;
+  if (measurement) {
+    for (const std::uint32_t i : reset) {
+      const auto& ink = content[i]->ink;
+      const double u = units[i];
+      measurement->text_ink.push_back({i, u * ink[0], u * ink[1], u * ink[2], u * ink[3]});
+    }
+  }
   return build.laid_out = layout::layout_avoid(build, d, avoids);  // after every container (layout_avoid.h)
 }
 
