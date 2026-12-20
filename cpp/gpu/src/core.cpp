@@ -402,6 +402,12 @@ struct TicketAccess {
     static uint64_t frame(const RoomTicket& t) { return t.frame_; }
     static uint64_t bytes(const RoomTicket& t) { return t.bytes_; }
     static uint64_t frameGen(const RoomTicket& t) { return t.frameGen_; }
+    // A device refusal no fresh make caused (a placed texture in an arena the frame holds, a pass's memory at its
+    // open): its request adds no charge, so a registration judges it on none (DeviceImpl::nowFor's `fits`).
+    static bool noMake(const RoomTicket& t) { return t.noMake_; }
+    static void markNoMake(Refusal& r) {
+        if (r.state_ == Refusal::State::Wait) r.ticket_.noMake_ = true;
+    }
     // Lineage (gpu.h): an admission's or a creation's gated entry, and what its retry presents.
     static Lineage lineage(uint64_t device, const void* root, uint64_t shape, uint64_t returnGen, uint64_t credits) {
         Lineage l;
@@ -1028,6 +1034,7 @@ struct RoomSample {
     needplan::Token token;
     BudgetImpl* budget = nullptr;
     uint64_t bytes = 0, frameGen = 0;
+    bool noMake = false;  // TA::noMake: judged on no new charge
 };
 
 struct Kept {
@@ -1818,6 +1825,7 @@ public:
         uint64_t bytes = 0;
         uint64_t frame = 0;
         uint64_t frameGen = 0;  // a placement's: its frame's local generation at the refusal, plus one (0: none)
+        bool noMake = false;    // TA::noMake: judged on no new charge
         std::function<void()> fn;
     };
     std::vector<Waiter> waiters_;
@@ -1921,19 +1929,18 @@ public:
     // E6 (gpu.h, "Room"): nothing held, idle, being made or on its way to its free on the device, but `ownEntries`
     // frees of the caller's own rollback (R2) and, for a placement, what `ownFrame` holds for itself (G2).
     bool nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const;
-    // Now, for a waiter's token (needplan::wakes).
-    needplan::Now nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame) const;
-    // Whether a request of `bytes` (its frame's reservation once it is placed) under `b` can ever be served, judged on
-    // its new charge, what it adds to what frame `f` holds: a lowered limit revokes nothing held, so a request that adds
-    // nothing (a pass's memory, a placed texture in an arena the frame holds) stays possible however low the limit goes,
-    // and one that adds some is possible only where its whole reservation fits every limit on its chain. A ticket's
-    // registration (nowFor's `fits`) and the composer's issue of one (Composer::ticketed) judge it alike.
-    static bool possible(const BudgetImpl* b, uint64_t bytes, const FrameImpl* f);
+    // Now, for a waiter's token (needplan::wakes). `fits` judges the request's new charge against the limits now: none
+    // for a refusal no fresh make caused (`noMake`: a placed texture in an arena the frame holds, a pass's memory),
+    // since a lowered limit revokes nothing held; for every other request its whole `bytes`, so a ticket a cut made
+    // impossible is called at once and its retry, deciding against the state then, answers Never.
+    needplan::Now nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame,
+                         bool noMake) const;
     // needplan's predicate; and for a placement's ticket, a usable change of its frame's own room since the refusal (a
     // slot come back, the last readback hold dropped; not the recording's own unwind), or its frame gone.
-    bool wakes(const Waiter& w) const { return wakesOf(w.token, w.budget, w.bytes, w.frame, w.frameGen); }
-    bool wakesOf(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame, uint64_t frameGen) const {
-        if (needplan::wakes(t, nowFor(t, budget, bytes, frame))) return true;
+    bool wakes(const Waiter& w) const { return wakesOf(w.token, w.budget, w.bytes, w.frame, w.frameGen, w.noMake); }
+    bool wakesOf(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame, uint64_t frameGen,
+                 bool noMake) const {
+        if (needplan::wakes(t, nowFor(t, budget, bytes, frame, noMake))) return true;
         if (!frameGen) return false;
         const FrameImpl* f = ticketedFrame(frame);
         return !f || frameGenOf(*f) + 1 != frameGen;
@@ -2033,8 +2040,10 @@ public:
         const uint64_t key = withoutMakerKey(f, request);
         if (const Refusal s = standingWithoutMaker(f, key)) return s;
         const bool exposed = recordWithoutMaker(f, key);
-        return deviceWait(needplan::Entry{false, exposed ? pressureState_.cohort : needplan::kNoCohort}, atCommit(b), b,
-                          bytes, f);
+        Refusal r = deviceWait(needplan::Entry{false, exposed ? pressureState_.cohort : needplan::kNoCohort},
+                               atCommit(b), b, bytes, f);
+        TA::markNoMake(r);  // placed in an arena the frame holds: no new charge
+        return r;
     }
     // Its parts. Its lineage's key, recorded as the frame's request (record-time memory: no fresh chunk).
     uint64_t withoutMakerKey(FrameImpl* f, uint64_t request) {
@@ -2791,23 +2800,15 @@ public:
 private:
     static CallAnswer device(DeviceImpl& d, const DeviceImpl::Call& c);
     static CallAnswer cut(DeviceImpl& d, const DeviceImpl::Call& c);
-    // A ticket is issued only where its wake can come: a waiting `r` for frame `f` whose request can never be served
-    // (DeviceImpl::possible, as registration judges it) answers Never instead.
-    static Refusal ticketed(Refusal r, const FrameImpl* f);
     // The report's slot ("slot 'x': "), when the make was for one of the recording's slots.
     static std::string slotOf(const DeviceImpl::CallFacts& x);
 };
 
 Refusal Composer::own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, const FrameImpl* f) {
     assert(c.facts.sample_.frame() == f && "a placement outside its frame's call");
+    (void)f;
     if (c.met != DeviceImpl::Call::Met::None && a.waits()) return {};  // 2 or 3: the exit answers
-    return d.placementAnswer(ticketed(a, f), c.facts.sample_);
-}
-
-Refusal Composer::ticketed(Refusal r, const FrameImpl* f) {
-    if (!r.waits()) return r;
-    const BudgetImpl* b = static_cast<const BudgetImpl*>(TA::scope(r.ticket()));
-    return DeviceImpl::possible(b, TA::bytes(r.ticket()), f) ? r : TA::never();
+    return d.placementAnswer(a, c.facts.sample_);
 }
 
 CallAnswer Composer::exit(DeviceImpl& d, const DeviceImpl::Call& c, bool published) {
@@ -2831,18 +2832,10 @@ CallAnswer Composer::device(DeviceImpl& d, const DeviceImpl::Call& c) {
     // Its report first, while nothing is recorded, and only a recording's (a stream region carries none): nothing
     // fallible of the composer's runs once placementAnswer has recorded the frame's wait, so a throw cannot leave the
     // frame counted as waiting with no answer given.
-    // A request a limit lowered since can never serve answers Never instead of a ticket (ticketed): the device's
-    // refusal itself is never Never.
-    const bool possible = DeviceImpl::possible(m.budget, m.bytes, m.frame);
     std::string why;
-    if (x.rec_) {
+    if (x.rec_)
         why = slotOf(x) + "the device refused " + std::to_string(m.chunk) + " bytes of " + memKindName(m.kind) +
               ": physical memory, which no growth answers (budget '" + m.budget->name() + "')";
-        if (!possible)
-            why += "; " + DeviceImpl::tooLarge("its frame's reservation of " + std::to_string(m.bytes) + " bytes",
-                                               m.budget, m.bytes);
-    }
-    if (!possible) return CallAnswer(TA::never(), RefusalKind::Physical, std::move(why));
     // On the maker's commit, never Never itself (Never is the standing refusal's, on a retry that made no entry),
     // answered as a placement's: its frame's room as the retry found it, its frame's wait, and a stall that tells its
     // waiters (stalledWith: a growth circle's one end is judgeStall's).
@@ -2905,7 +2898,8 @@ CallAnswer Composer::passOpen(DeviceImpl& d, const RecordingImpl& r, std::string
         // A recovery completed since the commit outranks a renewed exposure (e4's ruling): that recovery is an event
         // the refusal did not see, so its ticket is called as it registers, not left for the new one's completion.
         const uint64_t cohort = recovered ? base.cohort : exposed ? d.pressureState_.cohort : needplan::kNoCohort;
-        a = ticketed(d.deviceWait(needplan::Entry{false, cohort}, at, b, f->reserved_, f), f);
+        a = d.deviceWait(needplan::Entry{false, cohort}, at, b, f->reserved_, f);
+        TA::markNoMake(a);  // memory outside the frame's arenas, made by no chunk of its own: no new charge
     }
     // Memory outside the frame's arenas: no frame generation, so the recording's own teardown, which returns its slots
     // to the frame, does not call it (a retry refused again would wake itself as it is dropped).
@@ -3095,7 +3089,7 @@ FrameSample FrameCall::sample() const { return f_ ? FrameSample(f_, f_->seq_, f_
 void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk) {
     const RoomTicket& t = r.ticket();
     const RoomSample rec{TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
-                         TA::frameGen(t)};
+                         TA::frameGen(t), TA::noMake(t)};
     const uint64_t need = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
     nameFrame(f);  // may allocate: before the record changes
     waitFlipped(f, book_.refused(f, rec, need, deficit, yield, chunk ? *chunk : f.reqChunk_));
@@ -3132,7 +3126,7 @@ DeviceImpl::StallFact DeviceImpl::stallFact(const FrameImpl& f) const {
     }
     s.kind = w.kind == FrameImpl::Wait::Kind::Deficit ? StallFact::Kind::Deficit : StallFact::Kind::Placement;
     const RoomSample& r = w.rec;
-    s.woken = wakesOf(r.token, r.budget, r.bytes, f.seq_, r.frameGen);
+    s.woken = wakesOf(r.token, r.budget, r.bytes, f.seq_, r.frameGen, r.noMake);
     s.obstacle = r.token.obstacle, s.cohort = r.token.cohort, s.need = w.need, s.chunk = w.chunk;
     s.lineageHeld = w.chunk.key && frameHeld(f, w.chunk.key);
     return s;
@@ -3313,11 +3307,8 @@ bool DeviceImpl::nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const
     return retired_.size() + freesInProgress_ <= ownEntries;
 }
 
-bool DeviceImpl::possible(const BudgetImpl* b, uint64_t bytes, const FrameImpl* f) {
-    return (f && !f->released_ && bytes <= f->reserved_) || b->everFits(bytes);
-}
-
-needplan::Now DeviceImpl::nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame) const {
+needplan::Now DeviceImpl::nowFor(const needplan::Token& t, BudgetImpl* budget, uint64_t bytes, uint64_t frame,
+                                  bool noMake) const {
     needplan::Now n;
     const BudgetImpl* root = budget->root();
     n.marks = root->marksLocked(), n.credits = root->creditsLocked();
@@ -3329,7 +3320,7 @@ needplan::Now DeviceImpl::nowFor(const needplan::Token& t, BudgetImpl* budget, u
         n.frameGone = !f || f->released_;
     }
     if (t.obstacle == needplan::Obstacle::Device) n.nothingBack = nothingBack(0, f);
-    n.fits = possible(budget, bytes, f);
+    n.fits = budget->everFits(noMake ? 0 : bytes);
     return n;
 }
 
@@ -3339,7 +3330,7 @@ bool DeviceImpl::registerTicket(const RoomTicket& t, std::function<void()> fn) {
     w.token = TA::token(t);
     // A budget of this device (the ticket names this device): every budget lives as long as its device.
     w.budget = static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t)));
-    w.bytes = TA::bytes(t), w.frame = TA::frame(t), w.frameGen = TA::frameGen(t);
+    w.bytes = TA::bytes(t), w.frame = TA::frame(t), w.frameGen = TA::frameGen(t), w.noMake = TA::noMake(t);
     if (w.token.obstacle == needplan::Obstacle::Frame && !ticketedFrame(w.frame)) return false;  // its frame is gone
     w.fn = std::move(fn);
     // Judged now, against the state now: an event between the refusal and this call is not missed (late registration).

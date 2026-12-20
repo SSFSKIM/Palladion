@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal:Room.APassRefusedAfterItsOpenIsAnsweredAsTheRecordingsCommitFoundTheDevice:Room.ADeviceExitBesideTheGrowthCircleItsMakerKeptOpenIsNoSecondEnd:FramePool.ARecordingTheKeptDeviceRefusalAnswersIsRefusedAsTheDevicesRefusal:Room.APassRefusedAfterADrainSinceItsCommitIsNotAnsweredNever:Room.ARefusedPassesOwnTeardownDoesNotCallItsTicket:Room.AnOwnEventTheRetryMeetsStandsOverTheDevicesRefusalMetFirst:Room.AKeptMakesWaitIsJudgedOnItsOwnChunkNotTheFramesLaterRequest:Room.APassRefusedAfterAGatedDrainOutsideARecoveryIsNotAnsweredNever:Room.APassRefusedAfterARecoveryWithNoFreeIsNotAnsweredNever:Room.APassRefusedAfterARecoveryAndANewMakerSinceItsCommitIsCalledAsItRegisters:Room.ARefusalThatAddsNoChargeWaitsForAReturnUnderABudgetCutBelowItsReservation:FramePool.AKeptRefusalWhoseRequestNeedsExactlyItsBudgetGetsATicketNotNever:Room.NoMakerRefusalsAreNotCalledByASpeculativeDrainTheyDidNotSee:Room.AGatedMakersRefusalIsNotCalledByItsOwnSpeculativeDrain
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal:Room.APassRefusedAfterItsOpenIsAnsweredAsTheRecordingsCommitFoundTheDevice:Room.ADeviceExitBesideTheGrowthCircleItsMakerKeptOpenIsNoSecondEnd:FramePool.ARecordingTheKeptDeviceRefusalAnswersIsRefusedAsTheDevicesRefusal:Room.APassRefusedAfterADrainSinceItsCommitIsNotAnsweredNever:Room.ARefusedPassesOwnTeardownDoesNotCallItsTicket:Room.AnOwnEventTheRetryMeetsStandsOverTheDevicesRefusalMetFirst:Room.AKeptMakesWaitIsJudgedOnItsOwnChunkNotTheFramesLaterRequest:Room.APassRefusedAfterAGatedDrainOutsideARecoveryIsNotAnsweredNever:Room.APassRefusedAfterARecoveryWithNoFreeIsNotAnsweredNever:Room.APassRefusedAfterARecoveryAndANewMakerSinceItsCommitIsCalledAsItRegisters:Room.ARefusalThatAddsNoChargeWaitsForAReturnUnderABudgetCutBelowItsReservation:FramePool.AKeptRefusalWhoseRequestNeedsExactlyItsBudgetWaitsForAReturn:Room.AKeptRefusalWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere:Room.AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImpossible:Room.AReleasedFramesPassRefusedAfterARecoveryIsATicketAndItsRetryReportsTheRelease:Room.ADeviceRefusalACutMadeImpossibleIsCalledAtOnceAndItsRetryAnswersNever:Room.NoMakerRefusalsAreNotCalledByASpeculativeDrainTheyDidNotSee:Room.AGatedMakersRefusalIsNotCalledByItsOwnSpeculativeDrain
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -8556,26 +8556,6 @@ TEST(Room, ARefusalThatAddsNoChargeWaitsForAReturnUnderABudgetCutBelowItsReserva
     }
 }
 
-// A kept device refusal whose request needs exactly the most room its budget could ever give still gets a ticket, not
-// Never (the seventh read, F5: a ticket only where its wake can come, the bound included). F holds 1 MiB of scratch
-// under a 1.5 MiB frame root, and the device holds no more; F's 512 KiB stream region needs the whole 1.5 MiB, and the
-// device refuses its make.
-TEST(FramePool, AKeptRefusalWhoseRequestNeedsExactlyItsBudgetGetsATicketNotNever) {
-    DeviceOptions o;
-    o.budgets.frame = 1 * MiB + 512 * KiB;
-    Fixture f(DeviceClass::VulkanCore, o);
-    auto F = f.admit(1 * MiB);
-    ASSERT_TRUE(F);
-    f.t->capMemory(f.t->liveBytes());
-    const Frame::StreamAnswer a = F->stream(1, 512 * KiB);
-    ASSERT_TRUE(a.bytes.empty());
-    EXPECT_FALSE(a.refused.never()) << "a request its budget can just hold was answered Never";
-    EXPECT_TRUE(a.refused.waits());
-    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Device);
-    EXPECT_EQ(a.refused.bytes(), 1 * MiB + 512 * KiB);
-    F->release();
-}
-
 // Two refused no-maker frames are not called by a speculative drain neither of them saw (e4's ruling on the seventh
 // read's Q1; gpu.h, "Room": the device's obstacle). The exception wakes a refusal its call made no chunk for only for
 // speculative bytes outstanding where it observed the device; widened to any speculative free, frames whose refusals
@@ -8655,6 +8635,234 @@ TEST(Room, AGatedMakersRefusalIsNotCalledByItsOwnSpeculativeDrain) {
     holder.reset();  // a real return
     f.d().reclaim();
     EXPECT_EQ(calls, 1) << "the return did not call it";
+}
+
+// A kept device refusal whose request needs exactly the most room its budget could ever give is not called as it
+// registers (the seventh read's F5 boundary, restated for the eighth read's shape: a registration judges a fresh make
+// on its whole request, and one equal to the limit still fits). A persistent range keeps something able to come back;
+// a refused allocation gates the device. F holds 1 MiB of scratch under a 1.5 MiB frame root, and the device holds no
+// more; F's 512 KiB stream region needs the whole 1.5 MiB, and the device refuses its make. Its ticket waits, and the
+// range's release calls it.
+TEST(FramePool, AKeptRefusalWhoseRequestNeedsExactlyItsBudgetWaitsForAReturn) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& rb = f.d().residentBudget();
+    auto holder = f.d().allocate(rb, 8 * KiB, "holder");  // persistent: E6 stays false
+    ASSERT_EQ(holder->state(), RangeState::Allocated);
+    auto F = f.admit(1 * MiB);
+    ASSERT_TRUE(F);
+    f.t->refuseAllocationsAfter(0);
+    EXPECT_EQ(f.d().allocate(rb, 8 * KiB, "refused")->state(), RangeState::Refused);  // the device gated
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    ASSERT_TRUE(detail::pressureView(f.d()).gated);
+    f.t->capMemory(f.t->liveBytes());
+    const Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.bytes.empty());
+    EXPECT_FALSE(a.refused.never()) << "a request its budget can just hold was answered Never";
+    ASSERT_TRUE(a.refused.waits());
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Device);
+    EXPECT_EQ(a.refused.bytes(), 1 * MiB + 512 * KiB);
+    int calls = 0;
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls, 0) << "a request its budget can just hold was called as it registered";
+    holder.reset();  // a real return: published memory released and acknowledged (E2)
+    f.d().reclaim();
+    EXPECT_EQ(calls, 1) << "the return did not call it";
+    F->release();
+}
+
+// A kept device refusal is not answered Never from the frame's room as its make found it (the eighth read, finding 1;
+// gpu.h, Refusal: Never is answered only from a check against the state at the moment of the answer). F holds 1 MiB of
+// scratch and 1 MiB of stream under a 3 MiB frame root, its scratch all held by a live recording. F's 512 KiB scratch
+// slot needs a fresh chunk, and the device refuses its make. Held at its exit, the live recording is dropped (its
+// scratch comes back to F's arena) and the root is cut to F's reservation, below what the make's request needed. The
+// answer is a ticket, called as it registers (that request no longer fits), and its retry places the slot in the
+// scratch that came back.
+TEST(Room, AKeptRefusalWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto& core = detail::coreOf(f.d());
+    auto F = f.admit(1 * MiB, 1 * MiB);
+    ASSERT_TRUE(F);
+    Builder lb;
+    lb.compute({{lb.scratch(1 * MiB), W, kStageCompute}});
+    const PassGraph whole = lb.build();
+    auto live = f.d().record(F, whole);  // F's scratch arena, whole
+    ASSERT_EQ(live->state(), RecordingState::Recording) << live->refusal();
+    Builder b;
+    b.compute({{b.scratch(512 * KiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.t->capMemory(f.t->liveBytes());
+    core.armPark(detail::Core::ParkPoint::Exiting);
+    std::shared_ptr<Recording> r;
+    std::thread t([&] { r = f.d().record(F, g); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Exiting, 5000);
+    if (parked) {
+        live.reset();                // its scratch comes back to F's arena
+        fb.setLimit(F->reserved());  // below the make's request; nothing held is revoked
+    }
+    core.releasePark(detail::Core::ParkPoint::Exiting);
+    t.join();
+    ASSERT_TRUE(parked) << "the slot's call did not reach its exit";
+    ASSERT_TRUE(r);
+    ASSERT_EQ(r->state(), RecordingState::Refused);
+    const Refusal answer = r->refused();
+    EXPECT_FALSE(answer.never()) << "answered Never from the room its make found: " << r->refusal();
+    ASSERT_TRUE(answer.waits()) << r->refusal();
+    EXPECT_EQ(answer.obstacle(), RoomObstacle::Device);
+    int calls = 0;
+    ASSERT_TRUE(fb.whenRoom(answer.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls, 1) << "a request the cut made impossible was not called as it registered";
+    auto again = f.d().record(F, g);  // the device still capped: only the scratch that came back can place it
+    EXPECT_EQ(again->state(), RecordingState::Recording)
+        << "its retry was not placed in the scratch that came back: " << again->refusal();
+    again.reset(), r.reset();
+    F->release();
+}
+
+// A device refusal of a fresh make is judged on its whole request, though its frame's reservation holds it (the
+// eighth read, finding 2: a request within its frame's reservation still needs fresh memory, which a cut can make
+// impossible). A persistent range keeps something able to come back; a refused allocation gates the device. F holds
+// 1 MiB of scratch under a 3 MiB frame root; the device refuses its 512 KiB stream region's gated make, and F then
+// grows its reservation to that region's request. The root is cut to 1 MiB, below the request (nothing held is
+// revoked). Its ticket is called as it registers after the cut, or by the cut when registered before it, and its
+// retry answers Never: it does not sleep.
+TEST(Room, AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImpossible) {
+    for (const bool registeredFirst : {false, true}) {
+        SCOPED_TRACE(registeredFirst ? "registered before the cut" : "registered after the cut");
+        DeviceOptions o;
+        o.budgets.frame = 3 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& fb = f.d().frameBudget();
+        Budget& rb = f.d().residentBudget();
+        auto holder = f.d().allocate(rb, 8 * KiB, "holder");  // persistent: E6 stays false
+        ASSERT_EQ(holder->state(), RangeState::Allocated);
+        auto F = f.admit(1 * MiB);
+        ASSERT_TRUE(F);
+        f.t->refuseAllocationsAfter(0);
+        EXPECT_EQ(f.d().allocate(rb, 8 * KiB, "refused")->state(), RangeState::Refused);  // the device gated
+        f.t->refuseAllocationsAfter(~uint64_t(0));
+        ASSERT_TRUE(detail::pressureView(f.d()).gated);
+        f.t->capMemory(f.t->liveBytes());
+        const Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+        ASSERT_TRUE(a.bytes.empty());
+        ASSERT_TRUE(a.refused.waits());
+        ASSERT_EQ(a.refused.obstacle(), RoomObstacle::Device);
+        ASSERT_GT(a.refused.bytes(), F->reserved());
+        ASSERT_EQ(F->grow(kWholeFrame, a.refused.bytes() - F->reserved(), {}), Grow::Granted);
+        ASSERT_EQ(F->reserved(), a.refused.bytes()) << "the region's request is not its frame's grown reservation";
+        int calls = 0;
+        if (registeredFirst) {
+            ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+            EXPECT_EQ(calls, 0) << "called before the cut";
+        }
+        fb.setLimit(1 * MiB);  // below the request
+        if (!registeredFirst) ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+        EXPECT_EQ(calls, 1) << "a fresh make the cut made impossible sleeps";
+        const Frame::StreamAnswer retry = F->stream(1, 512 * KiB);
+        EXPECT_TRUE(retry.bytes.empty());
+        EXPECT_TRUE(retry.refused.never()) << "its retry did not answer Never";
+        F->release();
+    }
+}
+
+// A released frame's pass refused after its open is not answered Never while its live recording still holds the
+// frame's memory (the eighth read, finding 3). F holds an 8 KiB texture arena, where its recording places a texture.
+// Since the recording's commit, a maker refused on its first make completes a recovery; F is released (its recording
+// still holds the 8 KiB) and its budget is cut to 4 KiB. Then the pass's open is refused for memory. Its answer is a
+// ticket, not Never with "nothing the device holds can come back": the recovery since the commit calls it as it
+// registers, and its retry reports the release.
+TEST(Room, AReleasedFramesPassRefusedAfterARecoveryIsATicketAndItsRetryReportsTheRelease) {
+    Fixture f;
+    Budget& fb = f.d().frameBudget();
+    Budget& rb = f.d().residentBudget();
+    auto frame = f.admit(0, 0, 0, 8 * KiB);
+    ASSERT_TRUE(frame);
+    Builder b;
+    const uint32_t t = b.texture(kTexStorage, Format::RGBA8Unorm, 16, 16);
+    b.compute({{t, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.d().record(frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    const detail::PressureView before = detail::pressureView(f.d());
+    f.t->refuseAllocationsAfter(0);
+    EXPECT_EQ(f.d().allocate(rb, 8 * KiB, "refused")->state(), RangeState::Refused);  // its recovery completes
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    ASSERT_NE(detail::pressureView(f.d()).cohort, before.cohort) << "no recovery completed";
+    frame->release();  // its recording still holds the 8 KiB
+    fb.setLimit(4 * KiB);
+    f.t->refusePassOpensAfter(0);
+    EXPECT_FALSE(r->list(0)->compute(0));
+    f.t->refusePassOpensAfter(~uint64_t(0));
+    ASSERT_EQ(r->state(), RecordingState::Refused);
+    const Refusal answer = r->refused();
+    EXPECT_FALSE(answer.never()) << r->refusal();
+    EXPECT_EQ(r->refusal().find("nothing the device holds can come back"), std::string::npos) << r->refusal();
+    ASSERT_TRUE(answer.waits()) << r->refusal();
+    EXPECT_EQ(answer.obstacle(), RoomObstacle::Device);
+    int calls = 0;
+    ASSERT_TRUE(fb.whenRoom(answer.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls, 1) << "the recovery since its commit did not call it as it registered";
+    auto again = f.d().record(frame, g);
+    EXPECT_EQ(again->state(), RecordingState::Refused);
+    EXPECT_EQ(again->refusal(), "the frame is released");
+    again.reset(), r.reset();
+}
+
+// A device refusal a cut then made impossible is a ticket called as it registers, and Never comes from its retry,
+// deciding against the state then (e4's ruling on the eighth read: deviceAnswer and the kept placement answer alike;
+// gpu.h, Refusal). A persistent range keeps something able to come back; a refused allocation gates the device, which
+// is capped at what it holds. An admission of 1 MiB of scratch (deviceAnswer), or F's 512 KiB stream region beside its
+// 1 MiB of scratch (the kept placement), is refused by the device; the frame root is then cut below the request.
+TEST(Room, ADeviceRefusalACutMadeImpossibleIsCalledAtOnceAndItsRetryAnswersNever) {
+    for (const bool admission : {true, false}) {
+        SCOPED_TRACE(admission ? "an admission (deviceAnswer)" : "a kept placement");
+        DeviceOptions o;
+        o.budgets.frame = 3 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& fb = f.d().frameBudget();
+        Budget& rb = f.d().residentBudget();
+        auto holder = f.d().allocate(rb, 8 * KiB, "holder");  // persistent: E6 stays false
+        ASSERT_EQ(holder->state(), RangeState::Allocated);
+        std::shared_ptr<Frame> F = admission ? nullptr : f.admit(1 * MiB);
+        ASSERT_TRUE(admission || F);
+        f.t->refuseAllocationsAfter(0);
+        EXPECT_EQ(f.d().allocate(rb, 8 * KiB, "refused")->state(), RangeState::Refused);  // the device gated
+        f.t->refuseAllocationsAfter(~uint64_t(0));
+        f.t->capMemory(f.t->liveBytes());
+        Reservation req;
+        req.scratch = 1 * MiB;
+        Refusal refused;
+        if (admission) {
+            const Admission a = f.d().admit(fb, req);
+            ASSERT_FALSE(a.frame);
+            refused = a.refused;
+        } else {
+            const Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+            ASSERT_TRUE(a.bytes.empty());
+            refused = a.refused;
+        }
+        ASSERT_TRUE(refused.waits());
+        EXPECT_EQ(refused.obstacle(), RoomObstacle::Device);
+        fb.setLimit(admission ? 512 * KiB : 1 * MiB);  // below the request; nothing held is revoked
+        int calls = 0;
+        ASSERT_TRUE(fb.whenRoom(refused.ticket(), [&] { ++calls; }));
+        EXPECT_EQ(calls, 1) << "a request the cut made impossible was not called as it registered";
+        if (admission) {
+            req.retryOf = refused.lineage();
+            const Admission retry = f.d().admit(fb, req);
+            EXPECT_FALSE(retry.frame);
+            EXPECT_TRUE(retry.refused.never()) << retry.what;
+        } else {
+            const Frame::StreamAnswer retry = F->stream(1, 512 * KiB);
+            EXPECT_TRUE(retry.bytes.empty());
+            EXPECT_TRUE(retry.refused.never()) << "its retry did not answer Never";
+            F->release();
+        }
+    }
 }
 
 // A told refusal recorded beside a frame's registered growth waits on when the growth is served (D1; the told edge of

@@ -406,7 +406,10 @@ enum class RoomObstacle : uint8_t {
 // Frame::stream) also carries its frame's number and usable-local-change generation (moved by a slot coming back or the
 // last readback hold dropped; not by the recording's own unwind), so its own frame's room coming back calls it too,
 // judged at registration as well. A refusal for the device's own memory outside the frame's arenas (a pass's attachment
-// view at open) is a Device ticket that carries no frame generation: the frame's local room cannot answer it.
+// view at open) is a Device ticket that carries no frame generation: the frame's local room cannot answer it. A device
+// refusal no fresh make caused (a placed texture in an arena the frame holds, a pass's memory) is marked so: its request
+// adds no charge, so a lowered limit, which revokes nothing held, never makes it impossible; every other ticket's
+// request is its whole bytes.
 // Budget::whenRoom resolves them under the device's lock, which it takes anyway: another device's ticket, or a frame's
 // whose frame is gone, is refused there (false), keeping nothing. A frame is found by number in a table only a refusal
 // that names the frame adds it to, and that only such a frame's destruction takes it out of (a flag it reads), so no
@@ -423,7 +426,8 @@ public:
     //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
     //  - a placement (record, Frame::stream, a readback hold): the reservation its frame needs with the placement made
     //    (the frame's reservation, plus what the new chunk, or the readback chunk's rest, adds beyond it); a device
-    //    refusal at record time no fresh make caused (a placed texture, a pass's memory), the frame's reservation;
+    //    refusal at record time no fresh make caused (a placed texture, a pass's memory), the frame's reservation,
+    //    which a registration judges as no new charge;
     //  - a Frame ticket: 0 (the frame's own room, which its caller grows).
     uint64_t bytes() const { return bytes_; }
 
@@ -436,6 +440,7 @@ private:
     uint64_t sample_[3] = {};      // marks; or return generation, credits, cohort; or return generation; or frame's
     uint64_t bytes_ = 0;           // the request, for a lowered limit that makes it impossible
     uint64_t frameGen_ = 0;        // a placement's (not a Frame ticket's): its frame's usable-local-change generation
+    bool noMake_ = false;          // a device refusal no fresh make caused: judged on no new charge
 };
 
 // A request's lineage at the gate (Release, "Room"): what a refusal of an admission or a creation hands back
@@ -797,7 +802,7 @@ struct SurfaceAnswer {
 //    (a commit, a placement's reservation, a growth granted, a free started): it returns none.
 //  - the device (Device: the device refused a make after the call's reservation): on a non-speculative return (memory
 //    that was published, released and acknowledged), a credit under its root (since the call's commit), a lowered limit
-//    that makes it impossible, nothing left on the device that can come back (nothing held, idle, being made or on its
+//    that makes it impossible (never one whose call made no chunk: it adds no charge), nothing left on the device that can come back (nothing held, idle, being made or on its
 //    way to its free), or once, for a call that reserved while the device was not under pressure, when the device's
 //    recovery completes (below). Never on the release of memory a refused or undone call made and never published
 //    (speculative): two calls that a device giving nothing more refuses end in never (each on the retry that presents
