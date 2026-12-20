@@ -109,7 +109,10 @@ Hash draw2_list_hash(std::string_view domain, std::size_t records, const RecordE
   const std::size_t leaves = leaf4_count(records);
   std::vector<Hash> q(leaves);
   for (std::size_t l = 0; l < leaves; ++l) q[l] = leaf4(records, l, encode);
-  return list2_hash(domain, leaves, [&](std::size_t i) -> const Hash& { return q[i]; }, preimage);
+  std::vector<Hash> groups(leaf_groups(leaves));
+  for (std::size_t g = 0; g < groups.size(); ++g)
+    groups[g] = leaf_group_hash(std::span<const Hash>(q).subspan(g * kLeafGroup, std::min(kLeafGroup, leaves - g * kLeafGroup)));
+  return list_root(domain, leaves, groups, preimage);
 }
 
 Leaf4Hasher::Leaf4Hasher(Route route) : route_(route), degree_(std::max<std::size_t>(1, blake3_simd_degree())) {
