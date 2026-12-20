@@ -1,0 +1,10 @@
+linkControl point=93 first=103 second=82 capInk=0.000244141 capOpen=0.000244141
+link records=9216 packedB=147456 cuts=288 probes=1536 planes=12 indexB=528 codesB=576 planesB=144 extraB=1252 literalWithAddressB=4612 retainedB=149672
+link records=9216 packedB=147456 cuts=288 probes=1536 planes=12 indexB=528 codesB=576 planesB=144 extraB=1252 literalWithAddressB=4612 retainedB=149672
+link records=9216 packedB=147456 cuts=288 probes=1536 planes=12 indexB=528 codesB=576 planesB=144 extraB=1252 literalWithAddressB=4612 retainedB=149672
+link records=9216 packedB=147456 cuts=288 probes=1536 planes=12 indexB=528 codesB=576 planesB=144 extraB=1252 literalWithAddressB=4612 retainedB=149672
+link records=9216 packedB=147456 cuts=346 probes=1946 planes=12 indexB=1104 codesB=692 planesB=144 extraB=1944 literalWithAddressB=5540 retainedB=150440
+link records=9216 packedB=147456 cuts=346 probes=1946 planes=12 indexB=1104 codesB=692 planesB=144 extraB=1944 literalWithAddressB=5540 retainedB=150440
+link records=9216 packedB=147456 cuts=346 probes=1946 planes=12 indexB=1104 codesB=692 planesB=144 extraB=1944 literalWithAddressB=5540 retainedB=150440
+link records=9216 packedB=147456 cuts=346 probes=1946 planes=12 indexB=1104 codesB=692 planesB=144 extraB=1944 literalWithAddressB=5540 retainedB=150440
+PASS bridge records=73728 cuts=2536 endpoints=321
