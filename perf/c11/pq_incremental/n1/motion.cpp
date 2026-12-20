@@ -62,18 +62,19 @@ struct Key {
 struct Part {
   StripBuffer words;
   std::vector<U> ordinal;
-  Counts touch{};
   size_t bytes() const { return payload(words)+cap(ordinal); }
 };
 struct Mobile {
   std::array<Part,steps> poses;
   std::vector<U> labels;
-  Counts previous{};
+  Counts previous{}, flipped{};
+  std::array<bool,rows> need{};
 };
 
 struct Temp {
   Scratch s;
   RowOut row;
+  std::array<uint8_t,cols> edges;
   size_t bytes() const {
     return sizeof(*this)+cap(s.pieces)+cap(s.ranges)+cap(s.deltas)+cap(s.pt)+cap(s.tiles)
          +cap(s.spans)+cap(s.counts)+nested(s.wt_cmds)
@@ -116,10 +117,49 @@ void emit(MotionEngine& e,U y,Temp& tmp,StripBuffer& b,Price& w) {
   w.coverage+=row.data.size();
 }
 
+// Fold each mobile row into the two exposure bitsets immediately. Raw
+// overlap counts expire with the row, even for edges that emitted no
+// commands. A newly complex cell needs an alternate iff it was a
+// singleton on the static track (two mobile edges alone need none).
+struct Discovery {
+  Counts& fixed;
+  Counts& current;
+  Mobile& live;
+  void collect(const Temp& tmp,U y,U k,Price& w) const {
+    const auto bit=uint8_t(1u<<k);
+    for (const auto& entry:tmp.row.entries) {
+      ++w.span_headers;
+      for (U i=0;i<entry.count;++i) {
+        const U word=tmp.row.cmds[2*(entry.start+i)];
+        ++w.span_words;
+        for (U x=(word>>4)&63;x<=((word>>10)&63);x+=4) {
+          current[y*cols+16*entry.wt+x/4]|=bit;
+          ++w.marks;
+        }
+      }
+    }
+    for (U x=0;x<cols;++x) {
+      ++w.edge_visits;
+      if (!tmp.edges[x]) continue;
+      const U id=y*cols+x;
+      w.silent+=!(current[id]&bit);
+      current[id]|=bit;
+      if (fixed[id]>=2 || tmp.s.counts[x]<2) continue;
+      live.flipped[id]|=bit;
+      ++w.flips;
+      if (fixed[id]==1) {
+        live.need[y]=true;
+        ++w.switched;
+      }
+    }
+  }
+};
+
 // The stock preparer assigns compact ranks after removing inactive and
 // empty paths. Supply only those draws and tag ranks by source ordinal.
 void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t> track,
-                bool moving,Part& part,std::span<const uint8_t> base,Price& w) {
+                Part& part,Discovery rec,Price& w,U k=steps) {
+  const bool moving=k!=steps;
   DisplayList list{int(width),int(height),{}};
   const auto n=std::count(track.begin(),track.end(),uint8_t(moving));
   w.partition_slots+=2*track.size(); // count, then select by membership
@@ -138,8 +178,6 @@ void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t
   e.W=e.WA=width;
   e.H=e.HA=height;
   e.set_pattern(standard_pattern());
-  e.contact=part.touch;
-  e.base=base;
   layout(part.words,w);
   e.prepare(list,part.words);
   if (part.words.paints.size()!=part.ordinal.size()) throw std::logic_error("paint rank");
@@ -152,9 +190,16 @@ void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t
   }
   Temp tmp;
   for (U y=0;y<rows;++y) if (!e.row_items[y].empty()) {
+    auto fixed=std::span<uint8_t>(rec.fixed).subspan(y*cols,cols);
+    if (moving) {
+      e.contact=tmp.edges;
+      e.base=fixed;
+    } else e.contact=fixed;
     emit(e,y,tmp,part.words,w);
-    if (moving) ++w.mobile;
-    else ++w.stationary;
+    if (moving) {
+      ++w.mobile;
+      rec.collect(tmp,y,k,w);
+    } else ++w.stationary;
   }
   e.contact={};
   e.base={};
@@ -162,24 +207,6 @@ void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t
       (moving ? sizeof(e)+geometry(e) : 0));
 }
 
-// Mark entire spans, including interiors with no edges. A missing
-// command is not evidence of no contact: sweep's earlier count wins.
-void mark(const Part& part,unsigned k,Counts& current,Price& w) {
-  const U bit=1u<<k;
-  const auto& b=part.words;
-  for (size_t t=0;t<wides*rows;++t) {
-    ++w.span_headers;
-    const auto* h=b.tiles.data()+4*t;
-    for (U i=0;i<h[1];++i) {
-      const U word=b.commands[2*(h[0]+i)];
-      ++w.span_words;
-      for (U x=(word>>4)&63;x<=((word>>10)&63);x+=4) {
-        current[t*16+x/4]|=uint8_t(bit);
-        ++w.marks;
-      }
-    }
-  }
-}
 } // namespace
 
 struct State {
@@ -189,7 +216,7 @@ struct State {
   Part fixed;
   StripBuffer alternate;
   std::array<bool,rows> repaired{};
-  Counts current{};
+  Counts background{},current{};
   std::unique_ptr<Mobile> live;
   explicit State(ThreadPool& pool):scenery(pool) {}
 
@@ -231,22 +258,7 @@ struct State {
   }
 
   bool discover(Price& w) {
-    std::array<bool,rows> need{};
     for (U id=0;id<cells;++id) {
-      const auto a=fixed.touch[id];
-      for (U k=0;k<steps;++k) {
-        ++w.edge_visits;
-        const auto b=live->poses[k].touch[id];
-        if (!b) continue;
-        const auto bit=uint8_t(1u<<k);
-        w.silent+=!(current[id]&bit);
-        current[id]|=bit;
-        w.flips+=a<2 && a+b>=2;
-        if (a==1) {
-          need[id/cols]=true;
-          ++w.switched;
-        }
-      }
       ++w.union_tests;
       const bool old=live->previous[id], now=current[id]!=0;
       w.old_cells+=old;
@@ -257,7 +269,7 @@ struct State {
     // A deliberately conservative refusal. Charge discovery already
     // spent; don't build or hold a second full-frame coverage program.
     if (w.dirty>cells/2) return false;
-    for (U y=0;y<rows;++y) if (need[y]) repair(y,w);
+    for (U y=0;y<rows;++y) if (live->need[y]) repair(y,w);
     return true;
   }
 };
@@ -266,15 +278,16 @@ Cell Exposure::cell(U k,U id) const {
   if (!state || k>=steps || id>=cells) throw std::out_of_range("track cell");
   const auto& fixed=state->fixed;
   const auto& pose=state->live->poses[k];
-  const auto a=fixed.touch[id], b=pose.touch[id];
-  const bool complex=a+b>=2;
+  const auto a=state->background[id];
+  const bool flip=state->live->flipped[id]&(1u<<k);
+  const bool complex=a>=2 || flip;
   // A singleton static edge might now use Mask64, even if the mover
   // emitted nothing. Locally complex edges and untouched gaps already
   // have the correct representation. Do not redirect a whole wide tile.
-  const bool promote=a==1 && b!=0;
+  const bool promote=a==1 && flip;
   if (promote && !state->repaired[id/cols]) throw std::logic_error("missing static repair");
   const auto* art=promote ? &state->alternate : &fixed.words;
-  return {complex,complex && a<2,{Stream{art,fixed.ordinal},Stream{&pose.words,pose.ordinal}}};
+  return {complex,flip,{Stream{art,fixed.ordinal},Stream{&pose.words,pose.ordinal}}};
 }
 
 Producer::Producer(ThreadPool& p):pool(p) {}
@@ -313,17 +326,17 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
     for (const auto& key:s->key)
       if (!key.matches(d.draws[key.slot],work)) return reject(Route::Mismatch);
 
-  if (work.cold) build_part(s->scenery,frame[0],moving,false,s->fixed,{},work);
   s->live=std::make_unique<Mobile>();
   auto& live=*s->live;
+  const Discovery rec{s->background,s->current,live};
+  if (work.cold) build_part(s->scenery,frame[0],moving,s->fixed,rec,work);
   live.labels.reserve(moving.size());
   for (const auto& d:frame[0].draws) live.labels.push_back(d.entity);
   for (U i=0;i<cells;++i) live.previous[i]=s->current[i]!=0;
   s->current.fill(0);
   for (U k=0;k<steps;++k) {
     MotionEngine engine(pool);
-    build_part(engine,frame[k],moving,true,live.poses[k],s->fixed.touch,work);
-    mark(live.poses[k],k,s->current,work);
+    build_part(engine,frame[k],moving,live.poses[k],rec,work,k);
   }
   if (!s->discover(work)) return reject(Route::Broad);
   s->price(work);
