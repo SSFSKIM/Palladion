@@ -108,8 +108,7 @@ struct Reversible {
       ++live;
       ++c.map_writes;
       auto& saved=pool.at(slot-1);
-      // Negative control: incorrectly take the overlay as its own underlay.
-      saved=row;
+      for (Word i=0;i<16;++i) saved[i]=canvas[index(id,i)];
       ++c.saved;
     }
     put(id,row);
