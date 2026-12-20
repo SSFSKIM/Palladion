@@ -206,8 +206,8 @@ TEST_F(MathPackage, GatherRefusesMixedAndExternal) {
 }
 
 // Setup includes unpruned seed, hot refresh and proof scratch, excluding
-// stock geometry construction. A full opening Overlay or command-sized
-// Proof array each alone exceeds this bound on the pinned package.
+// stock geometry construction. A second hot candidate array plus the
+// 32-page float batch exceeds this bound even at identical lane counts.
 TEST_F(MathPackage, GatherBoundedOpening) {
   ThreadPool pool(1);
   Gather g(pool,paths(opened));
@@ -219,10 +219,11 @@ TEST_F(MathPackage, GatherBoundedOpening) {
     ASSERT_TRUE(oracle.build(*description,0));
     const auto& cost=g.cost();
     EXPECT_GT(cost.setup_bytes,0u);
-    EXPECT_LT(cost.setup_bytes,128u<<10);
+    EXPECT_LT(cost.setup_bytes,64u<<10);
     EXPECT_EQ(cost.opening_sites,oracle.last().resolved);
     EXPECT_EQ(g.seed(),oracle.last().seed);
     EXPECT_TRUE(std::ranges::equal(g.changed(),oracle.changed()));
+    EXPECT_TRUE(std::ranges::equal(g.edits(),oracle.opening_changes()));
     const auto expected=oracle.pin();
     EXPECT_TRUE(g.opening().raw==expected->raw);
     EXPECT_TRUE(g.opening().owners==expected->owners);
