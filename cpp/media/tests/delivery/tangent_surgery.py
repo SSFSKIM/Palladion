@@ -4,6 +4,8 @@ ninja -C build/release pq-tangent-frames palladiond
 tools/env python3 -Bu cpp/media/tests/delivery/tangent_surgery.py
 With tangent_sparse.h and target pq-tangent-borrow add --borrow; only
 the repair changes. Keep the dense CLI donor and full fresh reference.
+Alternatively --bank uses an independent packet per distinct missing
+key in the repair. Compare pixels and clock, measure packet differences.
 Warm release libraries, pinned FFmpeg and sibling tangent_plan.py + n1_canvas.py.
 No GPU, cache, publication, audio, persistent packages, movies or raw dumps.
 """
@@ -60,7 +62,7 @@ def encode(exe, root, pair, phase, lo, hi, dst):
     return pixels
 
 
-def probe(path, count):
+def probe(path, count, independent=()):
     check_extent(path)
     p = sp.run([PROBE, "-v", "error", "-threads", "1", "-show_packets", "-show_streams",
                 "-show_format", "-show_data_hash", "sha256", "-of", "json", path],
@@ -88,7 +90,8 @@ def probe(path, count):
              (path.name, i, row))
         packets.append((row["data_hash"], int(row["size"]), row["flags"], row["duration"]))
     resets = [i for i, row in enumerate(packets) if "K" in row[2]]
-    need(resets == list(range(0, count, GOP)), (path.name, "not G12", resets))
+    expected = sorted(set(range(0, count, GOP)).union(independent))
+    need(resets == expected, (path.name, "reset schedule", resets))
     print(path.name, "packets", count, "payload_B", payload(packets), "closed_B", path.stat().st_size)
     return config, packets, resets
 
@@ -149,7 +152,41 @@ def borrow(binary, root, pair, lo, hi, arm):
            input=keys.encode("ascii"), check=True, timeout=120)
 
 
-def run(exe, root, pair, borrowed=None):
+def encode_bank(binary, root, pair, a, b, before, after, resets):
+    entry = pair["after"]
+    pkg = root/"after/scene.pldn"
+    need(file_hash(pkg) == entry["package_sha256"], "changed bank input")
+    wanted = set(after[a:b])
+    chosen = {}
+    for i in resets:
+        if before[i] in wanted:
+            chosen.setdefault(before[i], i)
+    selection = ["-"] * COUNT
+    for key, i in chosen.items():
+        selection[i] = key
+    submitted = len(wanted)-len(chosen)
+    need(0 < submitted < b-a and len(wanted) <= 32, "no bank opportunity or over budget")
+    request = "".join(key+"\n" for key in selection + after[a:b])
+    reply = sp.check_output([binary, pkg, entry["package_hash"], str(LO+a), str(LO+b),
+                             root/"repair.mkv", "bank", root/"donor.mkv"],
+                            input=request.encode("ascii"), timeout=120)
+    need(reply == f"bank_submitted={submitted}\n".encode(), ("wrong actual submissions", reply))
+    print("BANK dirty", b-a, "donor reset keys", len(chosen), "actual submissions", submitted,
+          "saved_codec_in_B", SIZE*(b-a-submitted))
+    return chosen
+
+
+def check_bank(keys, chosen, original, body):
+    # Every replay (including the first use of a donor reset) must
+    # preserve the actual packet. Equal-key counts alone aren't enough.
+    known = {k: original[i][:3] for k, i in chosen.items()}
+    for key, row in zip(keys, body, strict=True):
+        if known.setdefault(key, row[:3]) != row[:3]:
+            return False
+    return True
+
+
+def run(exe, root, pair, borrowed=None, bank=False):
     print("PAIR_SHA256", plan.digest(plan.pack(pair)))
     before, after = plan.cpu_keys(pair)
     print("key_changes", changes(before, after), "new_distinct", len(set(after)-set(before)))
@@ -164,7 +201,10 @@ def run(exe, root, pair, borrowed=None):
     lo, hi = dirty[0][0], dirty[-1][1]
     need(LO < lo < hi < HI and sum(b-a for a, b in dirty) == hi-lo, "need one interior span")
     a, b = lo-LO, hi-LO
-    if borrowed:
+    if bank:
+        chosen = encode_bank(borrowed, root, pair, a, b, before, after, resets)
+        repair = None
+    elif borrowed:
         need(hi-lo == 60, "expected one 60-position repair")
         borrow(borrowed, root, pair, lo, hi, "repair")
         repair = None  # collect only from the sealed movie below
@@ -185,12 +225,35 @@ def run(exe, root, pair, borrowed=None):
     for name, n in counts.items():
         if name == "donor":
             continue
-        cfg, packets[name], _ = probe(root/(name+".mkv"), n)
+        extra = {"repair": range(b-a), "joined": range(a,b)}.get(name, ()) if bank else ()
+        cfg, packets[name], _ = probe(root/(name+".mkv"), n, extra)
         need(cfg == profile, (name, "incompatible stream"))
     head, stale, tail = (packets[f"part-{j:03d}"] for j in range(3))
     need(head + stale + tail == old, "split changed packets")
     need(head + packets["repair"] + tail == packets["joined"], "join changed packets")
-    need(packets["joined"] == packets["fresh"], "fresh packet mismatch")
+    if bank:
+        keys, body = after[a:b], packets["repair"]
+        need(check_bank(keys, chosen, old, body), "wrong key replay")
+        seen = set(chosen)
+        hits = []
+        for i, key in enumerate(keys):
+            if key in seen:
+                hits.append(i)
+            seen.add(key)
+        swap = next(((x,y) for x in hits for y in hits if x < y and body[x][0] != body[y][0]), None)
+        need(swap, "no distinct replays for the order negative")
+        x, y = swap
+        wrong = body.copy()
+        wrong[x], wrong[y] = wrong[y], wrong[x]
+        need(not check_bank(keys, chosen, old, wrong), "accepted same-multiset replay swap")
+        print("REFUSED replay swap at", lo+x, lo+y)
+        ref = packets["fresh"]
+        need(head == ref[:a] and tail == ref[b:], "packet change outside bank")
+        print("BANK vs fresh G12 changed_packets", len(changes(packets["joined"], ref)),
+              "repair_payload_delta_B", payload(body)-payload(ref[a:b]),
+              "full_file_delta_B", (root/"joined.mkv").stat().st_size-(root/"fresh.mkv").stat().st_size)
+    else:
+        need(packets["joined"] == packets["fresh"], "fresh packet mismatch")
 
     expected = dict(donor=original, repair=fresh[a:b], fresh=fresh, joined=fresh)
     expected.update({"part-000": original[:a], "part-001": original[a:b], "part-002": original[b:]})
@@ -213,7 +276,7 @@ def run(exe, root, pair, borrowed=None):
     print("VERIFY probed", sum(counts.values()), "decoded", sum(counts.values()),
           "RGBA_B", SIZE*sum(counts.values()))
     print("PASS two packages; CPU Hybrid64 one step; isolated stretches, clock, ordered FFV1 and pixels")
-    if borrowed:
+    if borrowed and not bank:
         # Separate from the measured candidate. Retain the backing of an
         # actual submitted picture through later mutations; poison reset
         # pixels and test row padding. A fresh G12 begins at this same cut.
@@ -229,13 +292,15 @@ def run(exe, root, pair, borrowed=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=REPO/"build/release")
-    parser.add_argument("--borrow", action="store_true")
+    arms = parser.add_mutually_exclusive_group()
+    arms.add_argument("--borrow", action="store_true")
+    arms.add_argument("--bank", action="store_true")
     args = parser.parse_args()
     need(sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1, "one pinned Linux CPU required")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
     binary = args.build_dir.resolve()/"bin/pq-tangent-frames"
     need(binary.is_file(), "build pq-tangent-frames first")
-    borrowed = binary.with_name("pq-tangent-borrow") if args.borrow else None
+    borrowed = binary.with_name("pq-tangent-borrow") if args.borrow or args.bank else None
     need(not borrowed or borrowed.is_file(), "build pq-tangent-borrow with the painter header first")
-    plan.capture(args.build_dir, lambda root, pair: run(binary, root, pair, borrowed))
+    plan.capture(args.build_dir, lambda root, pair: run(binary, root, pair, borrowed, args.bank))

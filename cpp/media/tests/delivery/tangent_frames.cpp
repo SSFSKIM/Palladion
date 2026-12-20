@@ -54,7 +54,9 @@ int main(int argc, char** argv) {
   ir::Diagnostics diag;
   try {
 #ifdef PQ_TANGENT_BORROW
-    need(argc == 7, "expected package hash begin end output repair|control");
+    const bool bank = argc == 8 && std::string_view(argv[6]) == "bank";
+    need(bank || (argc == 7 && std::string_view(argv[6]) != "bank"),
+         "expected package hash begin end output repair|control|bank [donor]");
 #else
     need(argc == 5, "expected package hash begin end");
 #endif
@@ -78,6 +80,7 @@ int main(int argc, char** argv) {
 #ifdef PQ_TANGENT_BORROW
     tangent_borrow::Writer writer;
     writer.open(argv[5], argv[6], hi-lo);
+    if (bank) writer.seed(argv[7]);
     uint64_t inline_paths = 0, resources = 0, strokes = 0;
 #else
     t::Overlay image;
@@ -106,7 +109,8 @@ int main(int argc, char** argv) {
 #ifdef PQ_TANGENT_BORROW
       std::string expected;
       need(bool(std::getline(std::cin, expected)) && expected == ir::frame_key(snap).hex(), "wrong key");
-      if (writer.reusable(expected,bg)) {
+      if (bank && writer.replay(frame-lo, expected)) continue;
+      if (!bank && writer.reusable(expected,bg)) {
         writer.submit(frame-lo, expected, nullptr, bg);
         continue;
       }
