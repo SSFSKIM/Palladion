@@ -77,3 +77,7 @@ Score only strict, operator-attested collections, low resolution first:
 ```sh
 tools/env python3 -B -m perf.c11.cube_transfer "$COLLECTED_1080" "$COLLECTED_2160"
 ```
+
+Keep the [compact receipts](../README.md#archiving-a-measured-revision)
+separate by extent. The score's observation digests identify them in
+1080p then 2160p order.
