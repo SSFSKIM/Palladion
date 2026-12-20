@@ -6,11 +6,13 @@ import math
 from fractions import Fraction
 from types import MappingProxyType
 
+import numpy as np
+
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.geometry import Polygon
 from palladion.geometry._space import times
-from palladion.mobject import as_point
+from palladion.mobject import VMobject, as_point
 from palladion.mobject.values import fold
 from palladion.tex.matrix import KeyedGroup
 from palladion.theme.colors import color as parse_color
@@ -75,6 +77,35 @@ def _unit(u, v):
     return a / safe, b / safe, peak * norm
 
 
+def _samples(x_range, y_range):
+    xs, ys = _axis(x_range, "x_range"), _axis(y_range, "y_range")
+    if xs[2] * ys[2] > 65536:
+        raise ValueError("VectorField exceeds 65536 sites; increase x_range or y_range step")
+    return _grid(xs, "x_range"), _grid(ys, "y_range"), float(min(xs[1], ys[1]))
+
+
+def _outline(func, point, spacing, length_func):
+    p = as_point(point)
+    x, y, z = p
+    u, v, w = as_point(func(p), "VectorField result")
+    if varies((z, w)) or z != 0 or w != 0:
+        raise ValueError("VectorField is planar; point and vector must have z=0")
+    ux, uy, length = _unit(u, v)
+    if length_func is None:
+        size = .45 * spacing * fold(X.tanh(length))
+    else:
+        size = fold(length_func(length))
+    dx, dy = fold(ux*size), fold(uy*size)
+
+    def at(along, across):
+        return (x + along*dx - across*dy, y + along*dy + across*dx, 0.)
+
+    # Start at the centre of the tail; vertex 4 is the tip.
+    vertices = [(x, y, 0.), at(0., -.052), at(.65, -.052), at(.65, -.19),
+                at(1., 0.), at(.65, .19), at(.65, .052), at(0., .052)]
+    return vertices, length
+
+
 class _MovingArrow(MovingRegion):
     def get_end(self):
         return self._vertex(4)
@@ -105,17 +136,13 @@ class ArrowVectorField(KeyedGroup):
     def __init__(self, func, *, x_range=(-6, 6), y_range=(-3, 3), length_func=None,
                  color=None, colors=("#408cd4", "#ffce70"), magnitude_range=(0., 2.), key=None):
         super().__init__(key=key)
-        xs, ys = _axis(x_range, "x_range"), _axis(y_range, "y_range")
-        if xs[2] * ys[2] > 65536:
-            raise ValueError("VectorField exceeds 65536 draws; increase x_range or y_range step")
+        xs, ys, self.spacing = _samples(x_range, y_range)
         self.func = func
         self.length_func = length_func
-        self.spacing = float(min(xs[1], ys[1]))
         self.colors = tuple(map(parse_color, (color,) if color is not None else colors))
         self.low, self.high = map(float, magnitude_range)
         if not self.colors or not (math.isfinite(self.low) and math.isfinite(self.high) and self.low < self.high):
             raise ValueError("VectorField needs at least one color and an increasing finite magnitude_range")
-        xs, ys = _grid(xs, "x_range"), _grid(ys, "y_range")
         self._arrows = {(x, y): self.get_vector((x, y), key=self.child_key(f"at.{x},{y}"))
                         for y in ys for x in xs}
         self.add(*self._arrows.values())
@@ -134,6 +161,32 @@ class ArrowVectorField(KeyedGroup):
         """Scale the physical field before applying the display length and colour map."""
         return lambda p: times(as_point(func(p)), scalar)
 
+    @staticmethod
+    def silhouette(func, *, color, x_range=(-6, 6), y_range=(-3, 3), key=None):
+        """One path for a static, single-colour background, using default lengths.
+
+        Unlike a field with individual marks, this path has one paint,
+        one transform and no independently editable arrows.
+        """
+        xs, ys, spacing = _samples(x_range, y_range)
+        outlines = []
+        for y in ys:
+            for x in xs:
+                vertices, length = _outline(func, (x, y), spacing, None)
+                if varies(length):
+                    raise ValueError("silhouette requires a static field; use VectorField for live arrows")
+                if length:
+                    outlines.append(vertices)
+        path = VMobject(key=key, fill_opacity=1., stroke_width=0., color=color)
+        if outlines:
+            # Construct all closed subpaths together; appending to a long
+            # path once per site makes building a dense field quadratic.
+            points = np.asarray(outlines)
+            a = points.reshape(-1, 3)
+            b = np.roll(points, -1, axis=1).reshape(-1, 3)
+            path.set_anchors_and_handles(a, (2*a + b)/3, (a + 2*b)/3, b)
+        return path
+
     def _paint(self, magnitude):
         rgb = self.colors[0]
         if len(self.colors) == 1:
@@ -145,24 +198,7 @@ class ArrowVectorField(KeyedGroup):
         return tuple(map(fold, rgb))
 
     def get_vector(self, point, *, key=None):
-        p = as_point(point)
-        x, y, z = p
-        u, v, w = as_point(self.func(p), "VectorField result")
-        if varies((z, w)) or z != 0 or w != 0:
-            raise ValueError("VectorField is planar; point and vector must have z=0")
-        ux, uy, length = _unit(u, v)
-        if self.length_func is None:
-            size = .45 * self.spacing * fold(X.tanh(length))
-        else:
-            size = fold(self.length_func(length))
-        dx, dy = fold(ux*size), fold(uy*size)
-
-        def at(along, across):
-            return (x + along*dx - across*dy, y + along*dy + across*dx, 0.)
-
-        # Start at the centre of the tail; vertex 4 is the tip.
-        vertices = [(x, y, 0.), at(0., -.052), at(.65, -.052), at(.65, -.19),
-                    at(1., 0.), at(.65, .19), at(.65, .052), at(0., .052)]
+        vertices, length = _outline(self.func, point, self.spacing, self.length_func)
         style = dict(stroke_width=0., fill_opacity=1., key=key)
         mark = _MovingArrow(vertices, **style) if varies(vertices) else _StaticArrow(*vertices, **style)
         mark.node.fill_color = self._paint(length)

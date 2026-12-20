@@ -141,3 +141,21 @@ def test_placed_mark_reports_tail_and_tip_not_the_path_seam(dynamic):
     np.testing.assert_allclose(arrow.get_start(), (3., 2., 0.))
     if not dynamic:
         np.testing.assert_allclose(arrow.get_end(), (4., 2., 0.))
+
+
+def test_one_static_silhouette_has_all_the_same_arrow_outlines():
+    def spin(p):
+        return (-p[1], p[0])
+
+    spec = dict(x_range=(-2, 2, .5), y_range=(-1, 1), color=P.BLUE)
+    field = P.VectorField(spin, **spec)
+    path = P.VectorField.silhouette(spin, **spec)
+    assert path.get_fill_color() == P.BLUE
+    np.testing.assert_allclose(path.points, np.vstack([a.points for a in field if a.node.visible]), atol=1e-12)
+    assert len(path.get_subpaths()) == 26
+
+
+def test_a_moving_field_is_not_silently_frozen_by_packing_it():
+    speed = P.ValueTracker(1.)
+    with pytest.raises(ValueError, match="static"):
+        P.VectorField.silhouette(lambda p: (speed.value, 0), color=P.BLUE)
