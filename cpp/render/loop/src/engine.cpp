@@ -9,6 +9,19 @@
 namespace palladion::render::loop {
 
 namespace {
+// S1: a pool task returns even on a refusal. Blocking here can consume the
+// last worker needed for a room event; name the defect in every build.
+thread_local bool inPoolTask = false;
+struct PoolTaskScope {
+  PoolTaskScope() { inPoolTask = true; }
+  ~PoolTaskScope() { inPoolTask = false; }
+};
+void requireNonWorker(const char* site) {
+  if (!inPoolTask) return;
+  std::fprintf(stderr, "frame loop: a pool task must not block (%s)\n", site);
+  std::abort();
+}
+
 // #455 form B compatibility boundary. Replace the two forwarding calls with their OnRefusal overloads
 // when N2 exposes the option on record and N3 forwards it to every Frame::stream in prepare. Until then
 // this layer has no Yield and only the model can exercise the form-B stall guarantee.
@@ -451,6 +464,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options)
           post(t);
         }
         l.lock();
+        requireNonWorker("load sampler");
         sCv_.wait_for(l, period, [&] { return sStop_; });
       }
     });
@@ -465,6 +479,7 @@ void Engine::sampleLoad(double oneMinute) {
 }
 
 Engine::~Engine() {
+  requireNonWorker("engine teardown joins");
   {
     std::lock_guard l(sM_);
     sStop_ = true;
@@ -558,6 +573,7 @@ void Engine::cancel(JobId job) {
 }
 
 bool Engine::wait(JobId job, std::chrono::milliseconds bound) {
+  requireNonWorker("Engine::wait");
   {
     std::lock_guard l(eM_);
     if (refused_.count(job)) return true;
@@ -567,6 +583,7 @@ bool Engine::wait(JobId job, std::chrono::milliseconds bound) {
 }
 
 bool Engine::settle(std::chrono::milliseconds bound) {
+  requireNonWorker("Engine::settle");
   const auto until = std::chrono::steady_clock::now() + bound;
   // Two passes in a row: a step dispatched between one pass's reads is seen by the next.
   for (int quiet = 0;;) {
@@ -754,6 +771,7 @@ void Engine::schedulerLoop() {
     bool drained = false;
     {
       std::unique_lock l(in.m);
+      requireNonWorker("scheduler inbox");
       in.cv.wait(l, [&] { return in.closed || !in.q.empty(); });
       if (in.closed) return;
       e = std::move(in.q.front());
@@ -810,6 +828,7 @@ void Engine::poolLoop() {
     Effect e;
     {
       std::unique_lock l(pM_);
+      requireNonWorker("pool queue");
       pCv_.wait(l, [&] { return poolStop_ || !pq_.empty(); });
       if (poolStop_) return;
       std::size_t i = 0;
@@ -832,6 +851,7 @@ void Engine::streamLoop(StreamRt* s) {
     Effect e;
     {
       std::unique_lock l(s->m);
+      requireNonWorker("stream queue");
       s->cv.wait(l, [&] { return s->stop || !s->q.empty(); });
       if (s->stop) return;
       e = std::move(s->q.front());
@@ -1326,6 +1346,7 @@ void Engine::execSched(const Effect& e) {
 // ---- Pool-lane effects --------------------------------------------------------------------------------------------
 
 void Engine::execPool(const Effect& e) {
+  PoolTaskScope scope;
   switch (e.kind) {
     case Effect::Kind::Describe: {
       std::shared_ptr<JobSource> src;
@@ -1408,6 +1429,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   }
   // The attempt's effect lease (held until this answers) keeps its runtime: the reclaim drops only gone attempts.
   Resolver* resolver = nullptr;
+  std::vector<std::shared_ptr<const graph::Instance>> retired;
   std::shared_ptr<const graph::Instance> prev;
   std::shared_ptr<const Described> desc;
   std::vector<graph::UnitOutcome> outcomes;
@@ -1456,6 +1478,10 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       desc = a.described;
       ctx = a.ctx;
       estimate = jobs_.at(a.job)->job.estimateNs;
+      // Fresh resolution follows the prior lease's answer and has no
+      // admitted frames. Its old reads must end BEFORE asking for a new
+      // generation, not only if that ask succeeds. graph::retry needs them.
+      if (!retry && options_.core.mutation != Mutation::KeepOldRead) retired.swap(a.rounds);
       if (retry && !a.rounds.empty()) {
         prev = a.rounds.back();
         const std::uint32_t r = std::uint32_t(a.rounds.size() - 1);
@@ -1475,6 +1501,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       }
     }
   }
+  retired.clear();  // release handles outside the runtime lock
   if (missing) {
     if (!dead(e.att)) d.text = "the description of position " + std::to_string(e.pos) + " is gone";
     post(d);

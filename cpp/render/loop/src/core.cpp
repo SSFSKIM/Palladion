@@ -62,6 +62,16 @@ const char* name(Mutation m) {
     case Mutation::EvictPinned: return "evict-pinned";
     case Mutation::RetryAfterEligible: return "retry-after-eligible";
     case Mutation::PinUntilCommit: return "pin-until-commit";
+    case Mutation::BlockedResolver: return "blocked-resolver";
+    case Mutation::DestroyResolving: return "destroy-resolving";
+    case Mutation::UnpinResolving: return "unpin-resolving";
+    case Mutation::KeepOldRead: return "keep-old-read";
+    case Mutation::OvertakeAdmission: return "overtake-admission";
+    case Mutation::ReplaceSharedGeneration: return "replace-shared-generation";
+    case Mutation::WarmRolesOnly: return "warm-roles-only";
+    case Mutation::EqualProductFinal: return "equal-product-final";
+    case Mutation::ReplayWarmAgain: return "replay-warm-again";
+    case Mutation::ClaimExactReplay: return "claim-exact-replay";
     case Mutation::KeepPartialClaims: return "keep-partial-claims";
     case Mutation::RetakePartialClaims: return "retake-partial-claims";
     case Mutation::PlacementEvictionOnly: return "placement-eviction-only";
@@ -204,7 +214,7 @@ const char* name(Cause c) {
     case Cause::RecordTooLarge: return "record-too-large";
     case Cause::HolderEnds: return "holder-ends";
     case Cause::LoansEnd: return "loans-end";
-    case Cause::PoolLoanCycle: return "pool-loan-cycle";
+
     case Cause::Superseded: return "superseded";
   }
   return "?";
@@ -579,6 +589,8 @@ std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
 // Eligible has finished all its readers and trust checks. Only the output waits for commit;
 // keeping source pins too can block the head that must commit before this position.
 bool Core::needsInstance(AttemptId id) const {
+  if (config_.mutation == Mutation::DestroyResolving)
+    if (const Attempt* a = attempt(id); a && a->reresolve && a->leases) return false;
   const Phase p = phase(id);
   if (p == Phase::Gone) return false;
   return config_.mutation == Mutation::PinUntilCommit || p < Phase::Eligible || p == Phase::Draining;
@@ -1225,7 +1237,8 @@ void Core::onInstantiated(const Event& e) {
     // M2 “An instance’s finality”: only the direct derived root is a hard
     // limit. A temporary reduction, if introduced, must wait as WhileLive does.
     if (e.obstacle == Obstacle::Root && e.value &&
-        (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld)) {
+        (e.productHeld > e.productLimit || e.value > e.productLimit - e.productHeld ||
+         (config_.mutation == Mutation::EqualProductFinal && e.value == e.productLimit - e.productHeld))) {
       const std::string why = "the loop judged the instance final: a product of " + std::to_string(e.value) +
           " bytes beside " + std::to_string(e.productHeld) + " required product bytes for position " +
           std::to_string(a->pos) + " of job " + std::to_string(a->job) + " exceeds the derived root limit of " +
@@ -1289,6 +1302,9 @@ void Core::onInstantiated(const Event& e) {
     }
   }
   const bool isRetry = !a->rounds.empty();
+  auto& pos = streams_[a->stream].positions[a->pos];
+  if (!isRetry && pos.exactReplay)
+    for (const Unit& u : r.units) pos.noLoanUnits.insert(unitRole(u));
   {
     std::uint64_t forecast = 0;
     for (const Unit& u : r.units) forecast += u.spec.bytes;
@@ -1621,6 +1637,10 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   if (residents && config_.mutation == Mutation::ResidentsCanReturn) return;
   // Only a lone frame without permanent holdings can get the layer's own nothing-back verdict.
   if (!joint && !residents && !room.pinnedProducts) return;
+  // Between attempts an unpinned hit can be evicted. The cold replay must
+  // admit even a newly required producer without loans: it gets one cold turn.
+  if (!w.cold && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
+    streams_[w.stream].positions[w.pos].exactReplay = true;
   if (joint && !coldWithoutLoans(w)) {
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
@@ -2106,31 +2126,10 @@ void Core::markNoLoan(Attempt& a, std::optional<std::uint32_t> refused) {
 
 // The pool fallback with no one else to revoke: the winner's own partial set is what holds the pool (a larger idle
 // chunk lent to one of its units, which the reclaim cannot free while lent). Restore the whole partial set,
-// reclaim and replay without loans. The legacy pool alone needs a cap: it can lend the identical chunk forever.
-// With no-loan admission a second unwind proves nothing: a different sibling or an outstanding free can block it.
+// reclaim and replay without loans. Another refusal is not evidence of impossibility.
 void Core::selfUnwind(Attempt& w) {
   Position& p = streams_[w.stream].positions[w.pos];
   if (p.bindWait) return;
-  if (!config_.noLoanAdmission && p.selfUnwinds >= 2) {
-    // Unwound twice without recording: the layer's loan returns (an idle chunk its floor keeps is lent again), which
-    // the loop cannot break; a named failure, not a cycle (the layer's row: a pressure trim or an exact-size retry).
-    cause(w, Cause::PoolLoanCycle);
-    tally_.job(w.job, &JobCounts::poolLoanCycles);
-    // What the core knows of the case; the lent chunk's size and the pool's idle floor are the layer's, which gpu.h
-    // does not report yet (Frame::reserved() is the request), so the text says so rather than guess them.
-    std::uint64_t need = 0;
-    if (!w.rounds.empty())
-      for (const Unit& x : w.rounds.back().units)
-        if (!x.admitted) need += x.spec.bytes;
-    failJob(jobs_.at(w.job), Failure::Impossible,
-            "pool-loan-cycle: position " + std::to_string(w.pos) + " of stream " + std::to_string(streams_[w.stream].index) +
-                " of job " + std::to_string(w.job) + ": its frames holding " + std::to_string(heldBy(w)) +
-                " bytes charged keep a sibling needing " + std::to_string(need) +
-                " bytes from fitting, again after two unwinds and reclaims (a larger idle chunk lent at the frame "
-                "pool's bound; the lent chunk's size and the idle floor are not reported by the layer)");
-    return;
-  }
-  if (!config_.noLoanAdmission) ++p.selfUnwinds;
   tally_.add(&CoreCounters::selfUnwinds);
   tally_.job(w.job, &JobCounts::selfUnwinds);
   p.unwindWait = true;
@@ -2548,10 +2547,10 @@ void Core::onRecorded(const Event& e) {
       if (config_.mutation == Mutation::CountFinal && isWinner(*a) && frames_.size() == 1) {
         // Restore the old judgement exactly here: release, wait for our own reclaim, readmit once,
         // then end by name even though an asynchronous free may still be pending.
-        if (p.selfUnwinds) {
+        if (p.countedReplay) {
           failJob(jobs_.at(a->job), Failure::Impossible, "a recording refused again after one cold readmission");
         } else {
-          p.selfUnwinds = 1;
+          p.countedReplay = true;
           selfUnwind(*a);
         }
         break;
@@ -3796,7 +3795,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       u.onChild = x.flag;
-      x.noLoan = lp.noLoanUnits.count(unitRole(u)) > 0;
+      x.noLoan = lp.noLoanUnits.count(unitRole(u)) > 0 && config_.mutation != Mutation::ClaimExactReplay;
       if (x.noLoan) {
         tally_.add(&CoreCounters::noLoanAdmits);
         tally_.job(a.job, &JobCounts::noLoanAdmits);
@@ -3923,8 +3922,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     // The whole round recorded, the refused unit with it: the position's bind markers end.
     Position& p = streams_[a.stream].positions[a.pos];
     p.refused = 0;
-    p.selfUnwinds = 0;
+    p.countedReplay = false;
     p.noLoanUnits.clear();
+    p.exactReplay = false;
     p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
     return true;
@@ -4146,7 +4146,7 @@ void Core::startAttempts() {
     bool cold = false;
     for (const auto& [k, r] : attRecords_)
       if (r.job == jid && r.stream == st.index && r.pos == p) cold = true;  // a re-admission is cold
-    a.cold = cold || pos.learned > 0;
+    a.cold = (cold || pos.learned > 0) && config_.mutation != Mutation::ReplayWarmAgain;
     attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
@@ -4472,7 +4472,9 @@ void Core::pump() {
     for (const auto& [id, a] : attempts_)
       for (const Round& r : a.rounds)
         for (const Unit& u : r.units) waiting |= u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone;
-    for (const auto& [req, p] : pending_) waiting |= p.roomWait && config_.mutation != Mutation::ReclaimForLiveOnly;
+    for (const auto& [req, p] : pending_)
+      waiting |= p.roomWait && config_.mutation != Mutation::ReclaimForLiveOnly &&
+                 !(p.kind == Effect::Kind::Record && config_.mutation == Mutation::BindAloneNoReclaim);
     for (const auto& [rid, r] : ranges_) waiting |= r.waiting;
     waiting |= winnerRoomWait() || !bindWaiting_.empty();  // a refused bind's room condition included
     if (waiting) maybeReclaim();
@@ -4709,13 +4711,14 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
         std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.unwindWait) << 36 |
-        std::uint64_t(p.selfUnwinds) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
+        std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
     for (const Position& p : st.positions) {
       h(std::uint64_t(p.lostToWinner) ^ 0x10570000ull);
       h(p.bindWait);
       h(p.refused);
       h(p.returning);
       for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
+      if (p.exactReplay) h(0x105a0000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
     }
     for (auto s : st.surfaces) h(std::uint64_t(s));

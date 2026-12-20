@@ -143,6 +143,16 @@ enum class Mutation : std::uint8_t {
   EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
   RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  BlockedResolver,          // wait on the winner from an outstanding resolver                 -> return
+  DestroyResolving,         // retire an instance while its resolver lease is still out          -> lease
+  UnpinResolving,           // drop a passed generation still held by that worker               -> product
+  KeepOldRead,              // retain the old instance until a fresh resolution succeeds        -> return
+  OvertakeAdmission,        // a non-winner admitted before the synchronous retry answers       -> return
+  ReplaceSharedGeneration,  // another generation taken instead of serving the waiting claim    -> return
+  WarmRolesOnly,            // newly required cold producer still permitted to borrow            -> device finality
+  EqualProductFinal,        // call an exact fit impossible                                     -> return
+  ReplayWarmAgain,          // reset the mode instead of escalating                             -> return
+  ClaimExactReplay,         // report exact replay but allow the layer to lend                  -> return
   KeepPartialClaims,        // pressure evicts only trusted products, not partial producers    -> return
   RetakePartialClaims,      // a revoked resolver outruns the winning retry                     -> return
   PlacementEvictionOnly,    // no owner pressure for a derived-product wait                      -> progress
@@ -212,7 +222,7 @@ struct JobCounts {
   std::uint64_t revoked = 0;          // its attempts revoked (S4)
   std::uint64_t poolFallbacks = 0;    // its winner's waits the pool-bound fallback ended by revoking other holders
   std::uint64_t selfUnwinds = 0;      // its winner's partial set the pool-bound fallback unwound (the only holder)
-  std::uint64_t poolLoanCycles = 0;   // positions failed by name as pool-loan-cycle (0 or 1: the job then ends)
+
   std::uint64_t bindParks = 0;        // its attempts parked behind a refused bind ahead of them (S4's winner's room)
   std::uint64_t parkUnwinds = 0;      // attempts unwound cold because they held frames where a park holds nothing (parked
                                       // behind a refused bind, or a master round above the edit reserve's limit)
@@ -595,7 +605,7 @@ enum class Cause : std::uint8_t {
   RecordTooLarge,  // a cold placement refused for good
   HolderEnds,      // a placement answered OwnEvent(AHolderEnds): its scope stalled, this frame ended
   LoansEnd,        // a placement answered OwnEvent(LoansEnd): redone without loans
-  PoolLoanCycle,   // the winner's own frames kept from fitting by a larger pool chunk lent to one of them, again
+
 };
 const char* name(Source);
 const char* name(End);
@@ -674,8 +684,7 @@ struct Config {
   // The layer's reclaim thread (DeviceOptions::reclaimThread). Without one, the core asks Device::reclaim() when an
   // admission waits and no frame of the device is in flight (gpu.h, Budget "Release").
   bool reclaimThread = true;
-  // The engine enables #455's Reservation::noLoan. The legacy pool model cannot replay without loans
-  // and retains the two-unwind cap instead.
+  // Enabled by the engine and every pooled model. A plain budget has no loans.
   bool noLoanAdmission = false;
   // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
   // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
@@ -887,7 +896,7 @@ class Core {
     AttemptId returning = 0;  // a Device victim until its last effect lease and frame have returned
     AttemptId refused = 0;   // original order until the replay is served or independently ended
     bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
-    std::uint8_t selfUnwinds = 0;  // self-unwinds since it last recorded a round (bounded: the layer's loan cycle)
+    bool countedReplay = false;  // the CountFinal mutant's single cold replay
     // A refused bind's wait woken by a reclaim that freed something (reclaimWoke), then refused again: the reclaim may
     // have freed only its own returned chunk, so this wait ends on another holder's return, not on a reclaim
     // (reclaimDeaf); a reclaim that frees nothing still reaches the pool fallback.
@@ -902,6 +911,7 @@ class Core {
     // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
     // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
     std::set<std::uint64_t> noLoanUnits;
+    bool exactReplay = false;  // fresh Device replay, including any newly required producer
   };
   struct Stream {
     JobId job = 0;

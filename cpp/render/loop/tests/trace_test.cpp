@@ -868,6 +868,24 @@ TEST(TraceLoop, DeviceRefusalEndsByName) {
   }
 }
 
+TEST(TraceLoopDeathTest, PoolTaskCannotWait) {
+  EXPECT_DEATH({
+    class BlockingSource final : public JobSource {
+     public:
+      explicit BlockingSource(Engine& e) : engine(e) {}
+      std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t) override {
+        engine.wait(kJob, 1ms);
+        return {};
+      }
+      Engine& engine;
+    };
+    Rig r;
+    r.source = std::make_shared<BlockingSource>(*r.engine);
+    r.start(1, 1);
+    r.engine->wait(kJob, 2s);
+  }, "pool task must not block");
+}
+
 // Measure the real components (including texture alignment) in the trace graph.
 // Either generation fits alone, their union fits exactly, but one quantum less
 // must fail by the owner's name rather than sleep on the other generation.

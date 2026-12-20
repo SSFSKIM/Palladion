@@ -110,13 +110,8 @@ struct WorldConfig {
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
   // A growth that would wait refused inside grow, before it returns (the circle rule's synchronous refusal: gpu.h, grow).
   std::uint32_t syncGrowRefusals = 0;
-  // The frame pool (gpu.h, Budget "Release"): a finished frame's chunk stays idle at its size, counted against the
-  // limit; an admission takes an idle chunk at least its size, else a new one while the limit allows, else waits. Only
-  // the reclaim step frees idle chunks: the layer's reclaim thread at once when an admission waits for memory it could
-  // free (core.reclaimThread), else Device::reclaim() when the core calls it.
-  bool poolChunks = false;
-  // The pool's third form (#455; gpu.h "Release", "Needs"), in place of the second (poolChunks, lendsLargerChunk and
-  // idleFloor are the second's and are off under it). Chunks of a kind and a size class; a frame's chunks held apart
+  // No pool in credit-only worlds. The physical model is #455 ("Release", "Needs").
+  // Chunks of a kind and a size class; a frame's chunks held apart
   // from what its budget is charged (a growth's grant is a charge, its chunk is taken at placement; a frame returns the
   // chunks it holds). An admission takes, per part, an exact idle chunk (same kind and class), else fresh memory under
   // the root's bound, else (not Effect::noLoan) the smallest larger idle chunk of the kind, lent; all or nothing. A
@@ -128,7 +123,8 @@ struct WorldConfig {
   // an action; else Device::reclaim). Room waiters the pool can now serve are called each as its own action (service
   // in no order). Not modelled, conservatively (fewer frees make the loop's case harder, and the model does not claim
   // the layer has none): the idle point's trim past its floor, and the frees the device's own refusals cause.
-  enum class PoolForm : std::uint8_t { Second, Third } poolForm = PoolForm::Second;
+  bool pooled = false;
+  bool idlePoint = false;  // each reclaim reaches an idle point; a chunk exceeds the 16 MiB floor
   // Form B: Yield never starts a wait. The one winner's retry can Wait; if a second holder waits on
   // the same credit the layer answers AHolderEnds. Every model placement checks that never happens.
   // The device form: frame chunks, resident allocation and staging, products and an asynchronous free share
@@ -148,13 +144,6 @@ struct WorldConfig {
   // a new chunk, so the gate entry for the view is not held until the next call.
   enum class PassOpen : std::uint8_t { None, Once, Always, MakeOnRetry } passOpen = PassOpen::None;
   std::vector<Part> initialIdle;  // the third form: idle chunks at the start, least recently used first
-  // The layer at its pool's bound lends a frame an idle chunk larger than it asked for and charges the budget only what
-  // it asked (reserved() is the request): the pool holds more than the budget, and the core's view of free bytes is
-  // above what the pool can give (the second review's pre-existing finding; point 2's fallback).
-  bool lendsLargerChunk = false;
-  // The layer's idle floor (framepool::kFloorBytes, 16 MiB): a reclaim at an idle point (no admission waiting) keeps
-  // idle chunks up to it; under pressure it frees them all. 0: every reclaim frees every idle chunk.
-  std::uint64_t idleFloor = 0;
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
@@ -192,6 +181,7 @@ struct Action {
     Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
     DeviceLost,  // the layer's watchdog (WorldConfig::watchdog): a submission withheld past its deadline ends lost
     ExpireReserve,  // the linger timer fires once nothing else can end the wait
+    EvictProduct,  // optional store eviction after the last reader
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -216,7 +206,7 @@ struct Witness {
                 editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
-                reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, poolLoanCycles = 0, recordTooLarge = 0,
+                reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, recordTooLarge = 0,
                 bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0, revokedForEdit = 0, coverDeferrals = 0, coverEndsRoom = 0, coverEndsNeed = 0,
                 coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0, displacedUnwinds = 0, lossesAtBind = 0, lostReadmitsRevoked = 0, coverStalePasses = 0, staleRecorded = 0, staleRevoked = 0, staleWaited = 0, staleOther = 0, coverExclusionPasses = 0, coverLostAsksTogether = 0,
                 // The pool's third form
@@ -290,12 +280,9 @@ class World {
   struct Frame {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
-    std::uint64_t chunk = 0;  // the pool chunk it holds, when larger than what the budget was charged
-    // The arenas a carried retry's growth placed beside it (the layer's allocBlock: a chunk each, returned to the pool
-    // separately when the frame goes), and what the budget was charged for them.
-    std::vector<std::uint64_t> arenas;
-    std::uint64_t arenasCharged = 0;
     bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
+    bool noLoan = false;
+    Core::PositionKey position{};
     bool master = false;      // a master job's: charged to the master class's child budget too
     bool window = false;      // a growth's dry run was taken and its record has not come
     bool returned = false;    // a recording of it ended inside that window (a range came back)
@@ -393,6 +380,7 @@ class World {
     bool ownersKnown = false;  // the core has processed that submission (its jobs stop there, S7)
   };
   struct Inst {  // what the world instantiated for an attempt's round
+    bool cold = false;
     std::vector<std::optional<Key>> publishes;
     std::vector<UnitPlan> plans;
     std::vector<std::int32_t> continues;
@@ -426,7 +414,6 @@ class World {
   bool waitingForRetryAnswer = false;  // the first retry after the model saw the revoked range return
   std::uint64_t pendingDevice = 0;  // non-speculative free completing independently of reclaim
   std::uint64_t frameUsed = 0;
-  std::multiset<std::uint64_t> idleChunks;  // the frame pool's idle chunks, by size (poolChunks)
   // The third form: idle chunks, least recently used first; chunks whose free has started; open needs; room waiters'
   // retries; waiters the layer calls now (each its own action).
   std::vector<Part> idle3, freeing;
@@ -494,6 +481,31 @@ class World {
   Witness witness_;
 
  private:
+  // S4 oracle. A scoped frontier is represented by forgetting a served signature:
+  // absolute counts would distinguish equivalent states and hide cycles.
+  enum Scope : std::uint8_t { FrameRoot, MasterChild, Derived, Device };
+  struct Ticket {
+    AttemptId att;
+    NeedKey key;  // scope, position, role (not the transient attempt or request)
+    FrameId frame;
+    std::uint64_t bytes;
+    bool child;
+    bool growth;
+    std::uint64_t generation;
+  };
+  std::map<Req, Ticket> tickets;
+  std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
+  void acquisition(const Core&, const Effect&, std::optional<std::pair<Key, std::uint64_t>> product = {});
+  void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
+  std::map<NeedKey, unsigned> frontier;
+  void moved(Scope scope, const Core::PositionKey* from = nullptr);
+  bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
+  bool workerRuns(const Core&, const Effect&) const;
+  void observeWait(const Core&, const Event&);
+  unsigned mode(const Ticket&) const;
+  bool enabled(const Core&, const Ticket&, bool judging) const;
+  std::string returnCheck(const Core&) const;
+  std::string finalError(const Core&, const Ticket&) const;
   void post(Event e);
   void absorb(std::vector<Effect>& out);
   void execSched(Core& core, const Effect& e, bool earlyRoom);
@@ -512,15 +524,10 @@ class World {
   std::uint64_t copyEstimate(Req c) const;
   void residentReturned();
   bool liveAnything() const;
-  std::uint64_t idleBytes() const;
-  std::uint64_t lentExtra() const;  // what lent chunks hold beyond their frames' charges
   std::uint64_t masterUsed() const;
   std::string coverCheck(const Core& core) const;  // S4's cover sufficiency, after a core step
   bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)
   std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
-  bool freeIdle();  // the reclaim step's idle trim: whether it freed anything
-  // The third form.
-  bool third() const { return cfg.poolForm == WorldConfig::PoolForm::Third; }
   std::vector<Part> partsOf(AttemptId att, std::uint32_t unit, std::uint64_t bytes) const;
   std::uint64_t held3() const;  // held bytes: idle, freeing and every frame's chunks
   // An admission's dry run: per part, the chunk it takes and the idle index it comes from (-1: fresh); nothing when a
