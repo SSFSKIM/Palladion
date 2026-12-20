@@ -438,6 +438,39 @@ the seven masks coincide and a grouped consumer can retain the data.
 The grouping is conditional, not a measured second implementation.
 Keep exact change detection for the current writer.
 
+### What can be held under moving ink?
+
+**Hold the individual view samples, not their average or the previous
+overlay's weighted result.** Two [CPU controls](../../../cpp/render/regions/tests/grid_test.cpp#L527)
+use display-referred red only (no scene weight or tone curve).
+They test a possible shortcut, not an error in the
+[current shader](../../../shaders/regions/compose.slang#L95).
+
+1. A black half-opacity panel crosses from the left half of a pixel
+   to the right halfway through eight poses. Real Tier 0 records and
+   opening pick, constructed four-sample view edge. The edge has two
+   white samples and two black. Moving it with the panel, holding it,
+   or moving it in opposition gives the **same** summary red, 0.5,
+   on every pose. Yet total transmission is 3 and the white samples
+   supply either 1 or 2 of it. Reweighting per run gives **117, 140
+   and 160** respectively (darkest to brightest). Each moving case
+   fetched two immutable sample sets, the held one just one; changing
+   the panel still changed the weights used on the held set.
+2. Even when all four point alphas equal 0.5, the half-rounded
+   [summary](../../../shaders/tier1/tier1_list.slang#L75) is unsafe.
+   Take three samples of 1432 × 2⁻¹⁹ and one of 1433 × 2⁻¹⁹.
+   Through uniform half-opacity black, the red after compositing
+   is 1432.25 × 2⁻²⁰. Rounding the mean to half first gives
+   1432 × 2⁻²⁰. Both use linear sRGB branches but straddle code 4.5.
+
+The summary control at `c2eb2c452` gave 140 for all three orientations
+and 4 instead of 5 in the rounding case. At `fd1962b6b` both
+`CompactGrid.MovingHalfPanelOverMovingDisplayEdge` and
+`CompactGrid.UniformTransmissionStillNeedsUnroundedSamples` passed.
+These are constructed display-edge witnesses, not measured view
+reuse rates or native GPU results. The overlay-only delivery proof
+above does not cover a changing view.
+
 ### Resource association
 
 The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)
