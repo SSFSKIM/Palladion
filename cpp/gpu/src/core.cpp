@@ -2162,13 +2162,14 @@ public:
         // The request the call's last fresh reservation is for (takeChunk), kept from the reservation on for a cut:
         // a cut's retry hands it to the exit (armCut), the placement not replayed, so no later branch of a placement
         // intercepts it; nothing else reads it, so an exit with no cut to answer keeps its own answer. `kind`, `chunk`:
-        // the chunk the reservation was for.
+        // the chunk the reservation was for; `slot`, a recording's slot it was for (record(): its refusal names it).
         struct Kept {
             BudgetImpl* budget = nullptr;
             uint64_t bytes = 0;
             FrameImpl* frame = nullptr;
             MemKind kind = MemKind::Scratch;
             uint64_t chunk = 0;
+            uint32_t slot = UINT32_MAX;
         } kept;
         // The frame whose lineage this call's attempt ends unless the device refuses it (takeChunk): the one its gated
         // entry recorded (frameEntered: it holds only once the device has refused the entry), or the earlier one of the
@@ -6044,10 +6045,16 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse("the frame is released");
         } else if (tlCall && tlCall->met == Call::Met::Cut) {
             // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's
-            // exit answers the cut for the request its reservation kept (armCut).
+            // exit answers the cut for the request its reservation kept (armCut). A memory refusal, physical (no growth
+            // answers it) and uncounted, as a slot's refused chunk is: the caller broke no rule.
             armCut(*tlCall);
-            refuse("the frame pool's limit (" + std::to_string(tlCall->budget->root()->limit()) +
-                   " bytes) was lowered below what it holds before a new chunk was made for the recording");
+            const Call::Kept& k = tlCall->kept;
+            r->refusalKind_ = RefusalKind::Physical;
+            refuse((k.slot < g.slots.size() ? "slot " + r->slotName(k.slot) + ": " : std::string()) +
+                       "the frame pool's limit (" + std::to_string(k.budget->root()->limit()) +
+                       " bytes) was lowered below what it holds before a new " + memKindName(k.kind) + " chunk of " +
+                       std::to_string(k.chunk) + " bytes was made (budget '" + k.budget->name() + "')",
+                   false);
         } else {
             // Its next call ends a refusal's waiting (a refusal in this hold restarts it), never a registered growth's.
             beginCall(*r->frame);
@@ -6229,7 +6236,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         std::string w;
                         AllocFail fail = AllocFail::None;
                         sb.block = fr.allocBlock(pl.kind, pl.bytes, w, pl.align, need, &fail, &answer);
-                        if (!sb.block && need && *need) break;  // made outside the lock: the recording is retried
+                        if (!sb.block && need && *need) {  // made outside the lock: the recording is retried
+                            if (tlCall) tlCall->kept.slot = s;  // the slot a cut of the make is reported against
+                            break;
+                        }
                         if (!sb.block) {
                             why = "slot " + r->slotName(s) + ": " + w + " (budget '" + fr.budget_->name() + "')";
                             memoryRefused = fail == AllocFail::Reservation || fail == AllocFail::Credit ||
