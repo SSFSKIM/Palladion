@@ -441,6 +441,7 @@ private:
     uint64_t bytes_ = 0;           // the request, for a lowered limit that makes it impossible
     uint64_t frameGen_ = 0;        // a placement's (not a Frame ticket's): its frame's usable-local-change generation
     bool noMake_ = false;          // a device refusal no fresh make caused: judged on no new charge
+    uint64_t serial_ = 0;          // the refusal that recorded its frame's wait: only it wakes that record (0: none)
 };
 
 // A request's lineage at the gate (Release, "Room"): what a refusal of an admission or a creation hands back

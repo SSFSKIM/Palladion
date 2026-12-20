@@ -309,9 +309,9 @@ class FrameSample;
 class FrameCall {
 public:
     FrameCall(DeviceImpl& d, FrameImpl* f);  // under d's lock
-    // The refusal this call has just recorded is answered as no wait (Recording::holdReadback, ReadsInHook): it ends as
-    // the call's start ended the one before.
-    void noWait();
+    // The refusal this call has just recorded, `serial` (TA::serial of its ticket), is answered as no wait
+    // (Recording::holdReadback, ReadsInHook): it ends as the call's start ended the one before.
+    void noWait(uint64_t serial);
     // The frame's room as this call's hold found it: what a placement's ticket carries (TA::placement).
     FrameSample sample() const;
     FrameCall(const FrameCall&) = delete;
@@ -407,6 +407,12 @@ struct TicketAccess {
     static bool noMake(const RoomTicket& t) { return t.noMake_; }
     static void markNoMake(Refusal& r) {
         if (r.state_ == Refusal::State::Wait) r.ticket_.noMake_ = true;
+    }
+    // The serial of the refusal that recorded its frame's wait (DeviceImpl::placementAnswer), 0 for none: a wake of the
+    // ticket acts on that record alone.
+    static uint64_t serial(const RoomTicket& t) { return t.serial_; }
+    static void issue(Refusal& r, uint64_t serial) {
+        if (r.state_ == Refusal::State::Wait) r.ticket_.serial_ = serial;
     }
     // Lineage (gpu.h): an admission's or a creation's gated entry, and what its retry presents.
     static Lineage lineage(uint64_t device, const void* root, uint64_t shape, uint64_t returnGen, uint64_t credits) {
@@ -1035,6 +1041,7 @@ struct RoomSample {
     BudgetImpl* budget = nullptr;
     uint64_t bytes = 0, frameGen = 0;
     bool noMake = false;  // TA::noMake: judged on no new charge
+    uint64_t serial = 0;  // TA::serial: the refusal this record is
 };
 
 struct Kept {
@@ -1307,7 +1314,10 @@ public:
     };
     // The record is private to WaitRecord, whose one friend is WaitBook (the six transitions); every other site, the
     // frame's own members included, reads it through the const accessor wait(), so a write anywhere else does not
-    // compile, a whole replacement (a copy or a move into it) included.
+    // compile, a whole replacement (a copy or a move into it) included. Every record carries the serial issued when its
+    // refusal was made (DeviceImpl::placementAnswer; its ticket carries the same), and a ticket's wake or an answer's
+    // withdrawal acts only on the record whose serial it holds: nothing is matched by generation and bytes alone (the
+    // frame's own call, and its end, end whatever it waits on).
     class WaitRecord {
     public:
         WaitRecord() = default;
@@ -1826,6 +1836,7 @@ public:
         uint64_t frame = 0;
         uint64_t frameGen = 0;  // a placement's: its frame's local generation at the refusal, plus one (0: none)
         bool noMake = false;    // TA::noMake: judged on no new charge
+        uint64_t serial = 0;    // TA::serial: the frame's wait record its wake ends (0: none)
         std::function<void()> fn;
     };
     std::vector<Waiter> waiters_;
@@ -1844,6 +1855,7 @@ public:
     // Form S (gpu.h, "Room"): the readback holds alive (a stall's other holders). Frames waiting by the one definition
     // (the stall judgement's fast path: fewer than two, no stall) are book_.count().
     uint64_t readbackHolds_ = 0;
+    uint64_t refusalSerial_ = 0;  // the last serial a recorded refusal was issued (placementAnswer)
     // The frame wait transitions (gpu.h, "Stalls"): WaitBook's, the one writer of a frame's wait record, of the
     // registered growths and of the count of waiting frames (book_), with the device's part: a frame that starts
     // waiting is named, and a change of waiting is marked (a pass judges the stall). Under the lock.
@@ -1853,18 +1865,23 @@ public:
     //    form's (none yet: always false).
     //  - told: a stall's report reached it (AHolderEnds, or a call at the stall's edge): it waits on until its call.
     //  - woke: a runnable wake of waiter `w`'s ticket ends the frame's waiting only when it is the wait the frame is in:
-    //    its token and frame generation are the record's, and no growth of the frame is registered (whose grant or
-    //    refusal ends it). A stale ticket's wake (a refusal the frame has moved past) says nothing about it.
+    //    its serial is the record's (WaitRecord), and no growth of the frame is registered (whose grant or refusal ends
+    //    it). A stale ticket's wake (a refusal the frame has moved past) says nothing about it.
     //  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
     //  - ended: its end (release): it waits no more.
+    //  - withdraw: an answer that is not given (a throw after its refusal was recorded, or a refusal its call
+    //    consumes as no wait) takes back the record whose serial it issued, if the frame still waits on it; a later
+    //    record stays.
 private:
     friend class FrameCall;
     void beginCall(FrameImpl& f);
 
 public:
-    // `chunk`: the request's fresh chunk (a kept make's, taken at the make); null, the frame's current request's.
+    // `chunk`: the request's fresh chunk (a kept make's, taken at the make); null, the frame's current request's. `r`
+    // carries the serial placementAnswer issued it (TA::issue), which the record keeps.
     void refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk = nullptr);
     void told(FrameImpl& f);
+    void withdraw(FrameImpl& f, uint64_t serial);
     void woke(const Waiter& w);
     void growth(FrameImpl& f, bool on);
     void ended(FrameImpl& f);
@@ -3039,12 +3056,15 @@ Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local,
     FrameImpl& f = *s.frame();
     const needplan::Obstacle o = TA::token(r.ticket()).obstacle;
     if (o == needplan::Obstacle::Frame) {  // a frame-local deficit: its caller grows the frame (never AHolderEnds)
+        TA::issue(r, ++refusalSerial_);  // the record's identity, which its ticket carries
         refused(f, r, true, false, chunk);
         return r;
     }
     nameFrame(f);
     if (local) TA::placement(r, s);
     if (o == needplan::Obstacle::Gate) return r;  // the gate is a maker in flight: no waiting
+    const uint64_t serial = ++refusalSerial_;
+    TA::issue(r, serial);  // the record's identity, which its ticket carries
     refused(f, r, false, false, chunk);
     // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told. The
     // judgement allocates: should it throw, the wait just recorded goes with the answer that is not given.
@@ -3052,7 +3072,7 @@ Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local,
     try {
         stalled = stalledWith(f);
     } catch (...) {
-        beginCall(f);
+        withdraw(f, serial);
         throw;
     }
     if (stalled) {
@@ -3076,8 +3096,8 @@ FrameCall::FrameCall(DeviceImpl& d, FrameImpl* f) : d_(d), f_(f && f->dev_ == &d
     if (f_) d_.beginCall(*f_);
 }
 
-void FrameCall::noWait() {
-    if (f_) d_.beginCall(*f_);
+void FrameCall::noWait(uint64_t serial) {
+    if (f_) d_.withdraw(*f_, serial);
 }
 
 FrameSample FrameCall::sample() const { return f_ ? FrameSample(f_, f_->seq_, f_->gen_) : FrameSample(); }
@@ -3085,7 +3105,7 @@ FrameSample FrameCall::sample() const { return f_ ? FrameSample(f_, f_->seq_, f_
 void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield, const FrameImpl::WaitChunk* chunk) {
     const RoomTicket& t = r.ticket();
     const RoomSample rec{TA::token(t), static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t))), TA::bytes(t),
-                         TA::frameGen(t), TA::noMake(t)};
+                         TA::frameGen(t), TA::noMake(t), TA::serial(t)};
     const uint64_t need = deficit ? f.deficitNeed_ : TA::bytes(t) > f.reserved_ ? TA::bytes(t) - f.reserved_ : 0;
     nameFrame(f);  // may allocate: before the record changes
     waitFlipped(f, book_.refused(f, rec, need, deficit, yield, chunk ? *chunk : f.reqChunk_));
@@ -3093,20 +3113,18 @@ void DeviceImpl::refused(FrameImpl& f, const Refusal& r, bool deficit, bool yiel
 
 void DeviceImpl::told(FrameImpl& f) { book_.told(f); }
 
+void DeviceImpl::withdraw(FrameImpl& f, uint64_t serial) {
+    const FrameImpl::Wait& w = f.wait();
+    if (!serial || w.kind == FrameImpl::Wait::Kind::None || w.rec.serial != serial) return;
+    waitFlipped(f, book_.beginCall(f));  // the frame's state as before that refusal's record: none (its call began)
+}
+
 void DeviceImpl::woke(const Waiter& w) {
     FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr;
     if (!f || !f->wait().waits() || f->wait().growthRegistered) return;
-    // It ends the frame's wait only when its ticket is the record's: every input of the wake predicate equal (wakesOf:
-    // the token, the budget, the bytes, the frame generation, whether it adds no charge; the frame is `f` itself), so
-    // the record's own ticket would be runnable now as well. A stale ticket of the same frame whose inputs differ (an
-    // earlier refusal's, with other bytes or a fresh make) wakes its own waiter and leaves the newer record waiting.
-    const needplan::Token& a = w.token;
-    const RoomSample& r = f->wait().rec;
-    const needplan::Token& b = r.token;
-    const bool same = a.obstacle == b.obstacle && a.marks == b.marks && a.returnGen == b.returnGen &&
-                      a.credits == b.credits && a.cohort == b.cohort && a.frameGen == b.frameGen;
-    if (same && w.budget == r.budget && w.bytes == r.bytes && w.frameGen == r.frameGen && w.noMake == r.noMake)
-        waitFlipped(*f, book_.woke(*f));
+    // It ends the frame's wait only when its ticket is the record's own, by the refusal's serial (WaitRecord): a stale
+    // ticket of the same frame wakes its own waiter and leaves a newer record waiting, whatever samples they share.
+    if (w.serial && w.serial == f->wait().rec.serial) waitFlipped(*f, book_.woke(*f));
 }
 
 void DeviceImpl::growth(FrameImpl& f, bool on) {
@@ -3333,6 +3351,7 @@ bool DeviceImpl::registerTicket(const RoomTicket& t, std::function<void()> fn) {
     // A budget of this device (the ticket names this device): every budget lives as long as its device.
     w.budget = static_cast<BudgetImpl*>(const_cast<void*>(TA::scope(t)));
     w.bytes = TA::bytes(t), w.frame = TA::frame(t), w.frameGen = TA::frameGen(t), w.noMake = TA::noMake(t);
+    w.serial = TA::serial(t);
     if (w.token.obstacle == needplan::Obstacle::Frame && !ticketedFrame(w.frame)) return false;  // its frame is gone
     w.fn = std::move(fn);
     // Judged now, against the state now: an event between the refusal and this call is not missed (late registration).
@@ -4336,17 +4355,21 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
     {
         DeviceLock l(dev->m_);
         // Whether this refusal's own answer recorded its frame's wait, in this hold: a waiting answer, or a stall's
-        // AHolderEnds, which records the wait told (placementAnswer). Only this call's composer sets it, never an
-        // earlier refusal of the recording (`refused_` keeps that one), so the rollback below takes back this record
-        // alone.
-        bool recorded = false;
+        // AHolderEnds, which records the wait told (placementAnswer). Only this call's composer sets it, to the
+        // serial that record was issued, never an earlier refusal of the recording (`refused_` keeps that one), so the
+        // rollback below takes back this record alone.
+        uint64_t recorded = 0;  // its serial (WaitRecord); 0: none
         if (state() != RecordingState::Refused && refusalKind_ == RefusalKind::None) {
             refusalKind_ = kind;
             // The device refused memory no fresh make asked for (a pass's attachment view): a Device ticket.
             if (kind == RefusalKind::Physical && frame && live()) {
+                const uint64_t before = dev->refusalSerial_;
                 CallAnswer a = Composer::passOpen(*dev, *this, std::move(why));
                 refused_ = a.refused(), refusalShortfall_ = a.shortfall();
-                recorded = refused_.waits() || refused_.action() == Refusal::Action::AHolderEnds;
+                // The serial its answer's record was issued, if it recorded one (a wait, or AHolderEnds told).
+                if ((refused_.waits() || refused_.action() == Refusal::Action::AHolderEnds) &&
+                    dev->refusalSerial_ != before)
+                    recorded = dev->refusalSerial_;
                 why = a.takeWhy();
             }
         }
@@ -4357,10 +4380,7 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
             if (counted) refuse(std::move(why), d, rule);
             else refuseMemory(std::move(why), d);
         } catch (...) {
-            if (recorded) {
-                const FrameCall end(*dev, frame.get());
-                (void)end;
-            }
+            if (recorded) dev->withdraw(*frame, recorded);  // that record alone, if the frame still waits on it
             throw;
         }
     }
@@ -4628,7 +4648,7 @@ Recording::ReadbackAnswer RecordingImpl::holdReadback(uint32_t slot) {
                 out.refused = r;
                 return out;
             }
-            fc.noWait();  // consumed: the caller reads in its hook (not a wait)
+            fc.noWait(TA::serial(r.ticket()));  // consumed: the caller reads in its hook (not a wait)
             out.refused = TA::ownEvent(Refusal::Action::ReadsInHook);
             return out;
         }
