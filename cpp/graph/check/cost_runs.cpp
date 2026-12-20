@@ -99,14 +99,15 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
           // Its span (gpu_span_ns) includes the next unit's admission: a sample whose admission waited is void.
           std::uint32_t voided = 0;
           Outcome failed;
-          failed.error = "every retake of the sample waited for an admission";
+          failed.error = "every retake of the sample waited for room";
+          // A failed execution returns its own error at once; only a successful one that waited is re-taken.
           Outcome out = unwaitedSample<Outcome>(
               [&](std::uint64_t& waits) {
                 Outcome o = execute(&l == &ls[0] ? reference : ex, r);
                 waits = o.room_waits;
                 return o;
               },
-              failed, voided);
+              [](const Outcome& o) { return o.error.empty(); }, failed, voided);
           if (voided) std::printf("graph-cost runs %s: %u timed sample(s) voided (an admission waited), re-taken\n",
                                   r.name.c_str(), voided);
           ASSERT_EQ(out.error, "") << r.name;

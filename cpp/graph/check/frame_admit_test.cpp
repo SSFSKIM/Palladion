@@ -6,6 +6,7 @@
 #include <string>
 
 #include "frame_admit.h"
+#include "palladion/graph/check/keep_awake.h"
 #include "palladion/graph/instance.h"
 #include "palladion/gpu/trace.h"
 
@@ -102,6 +103,7 @@ TEST(RoomWait, ATimedSampleThatWaitedIsVoidedAndRetaken) {
   first.frame->release();
   first.frame.reset();
   std::uint32_t taken = 0, voided = 0;
+  const std::function<bool(const double&)> ok = [](const double& x) { return x >= 0; };
   const double ns = unwaitedSample<double>(
       [&](std::uint64_t& waits) {
         Admitted a = admitWaiting(d, d.frameBudget(), of(0, 16 * MiB, 0, 16 * MiB), "the timed frame");
@@ -109,14 +111,33 @@ TEST(RoomWait, ATimedSampleThatWaitedIsVoidedAndRetaken) {
         if (a.frame) a.frame->release();
         return double(100 + ++taken);  // the sample's figure: which take it was
       },
-      -1, voided);
+      ok, -1, voided);
   EXPECT_EQ(voided, 1u);
   EXPECT_EQ(taken, 2u);
   EXPECT_EQ(ns, 102.0) << "the waited sample was used";
   // Every take waiting: no figure at all, never a waited one.
   std::uint32_t all = 0;
-  EXPECT_EQ(unwaitedSample<double>([](std::uint64_t& waits) { return waits = 1, 7.0; }, -1, all), -1.0);
+  EXPECT_EQ(unwaitedSample<double>([](std::uint64_t& waits) { return waits = 1, 7.0; }, ok, -1, all), -1.0);
   EXPECT_EQ(all, 4u);
+}
+
+// A sample that failed after waiting is no sample to re-take: it returns at once with its own error, and nothing is
+// voided (a retake would hide the failure behind a later success).
+TEST(RoomWait, AFailedSampleThatWaitedReturnsItsOwnErrorAtOnce) {
+  struct S {
+    double ns = 0;
+    std::string error;
+  };
+  std::uint32_t takes = 0, voided = 0;
+  const S s = unwaitedSample<S>(
+      [&](std::uint64_t& waits) {
+        waits = 1;
+        return ++takes == 1 ? S{0, "the first take failed"} : S{5, ""};
+      },
+      [](const S& x) { return x.error.empty(); }, S{-1, "exhausted"}, voided);
+  EXPECT_EQ(s.error, "the first take failed");
+  EXPECT_EQ(takes, 1u);
+  EXPECT_EQ(voided, 0u);
 }
 
 // One compute pass writing a 256 KiB scratch slot, then a 256 KiB readback slot: on a frame lent a larger idle scratch
@@ -358,6 +379,149 @@ TEST(RoomWait, AStreamRegionsLoansEndInPrepareIsRedoneWithoutLoans) {
   EXPECT_LE(frame->held(), frame->reserved()) << "the readmitted frame holds a loan";
   frame->release();
   EXPECT_EQ(takeRoomWaits(d).loan_redos, 1u);
+}
+
+// A readmission refused after a LoansEnd (here a Never: a reservation larger than the budget) fails by name with its
+// refusal, and leaves the caller the ended frame (released), never a null one: the caller's cleanup runs on it.
+TEST(RoomWait, AFailedReadmissionReportsItsRefusalAndLeavesTheEndedFrame) {
+  auto td = device(2 * MiB);
+  gpu::Device& d = td->device();
+  std::shared_ptr<gpu::Frame> frame = lentFrame(d, false);
+  ASSERT_TRUE(frame);
+  const gpu::Frame* const first = frame.get();
+  const Readmit again{&d.frameBudget(), of(4 * MiB, 0, 0, 0), nullptr, {}};
+  const gpu::PassGraph g = loanGraph();
+  Recorded r = recordWaiting(d, frame, g, {}, {}, "the lent frame", &again);
+  EXPECT_FALSE(r.rec);
+  EXPECT_EQ(r.redos, 1u);
+  EXPECT_NE(r.error.find("the lent frame: the frame ended for its loans (OwnEvent(LoansEnd) at the graph's placement) "
+                         "was not readmitted: "),
+            std::string::npos)
+      << r.error;
+  EXPECT_NE(r.error.find("was refused for good"), std::string::npos) << r.error;
+  ASSERT_TRUE(frame) << "the caller was left a null frame";
+  EXPECT_EQ(frame.get(), first);
+  frame->release();  // the caller's cleanup: releasing the ended frame again changes nothing
+  frame.reset();
+}
+
+// A budget whose every wait is answered at once, as a synchronous whenRoom callback is: the loop of wait and retry
+// never blocks, and only the deadline ends it.
+class AtOnce final : public gpu::Budget {
+ public:
+  const std::string& name() const override { return name_; }
+  std::uint64_t limit() const override { return 1; }
+  std::uint64_t used() const override { return 1; }
+  void setLimit(std::uint64_t) override {}
+  gpu::Budget* child(std::string, std::uint64_t) override { return nullptr; }
+  bool whenRoom(const gpu::RoomTicket&, std::function<void()> fn) override {
+    fn();
+    return true;
+  }
+
+ private:
+  std::string name_ = "at once";
+};
+
+// The cap is absolute: a ticket answered at once, again and again, still fails at the cap with the timeout's figures,
+// and never retries past it.
+TEST(RoomWait, ATicketAnsweredAtOnceForeverStillFailsAtTheCap) {
+  auto td = device(32 * MiB);
+  gpu::Device& d = td->device();
+  AtOnce b;
+  RoomWait w(d, "the retry loop", std::chrono::milliseconds(100));
+  const auto t0 = clock::now();
+  std::string e;
+  std::uint64_t retries = 0;
+  while (e.empty() && ms_since(t0) < 5000) e = w.onTicket(b, {}, "a request", nullptr), ++retries;
+  EXPECT_NE(e.find("the retry loop was not served within 100 ms: a request"), std::string::npos)
+      << "no failure after " << retries << " retries in " << ms_since(t0) << " ms: " << e;
+  EXPECT_LT(ms_since(t0), 1000.0) << "it retried past the cap";
+  EXPECT_GE(w.rounds(), 2u);
+}
+
+// The no-loan state rides with the frame through every stage: a frame readmitted without loans at its preparation
+// is marked so, and a LoansEnd on a frame so marked is a contract violation at record, never a second redo, though a
+// readmission is offered there. (A frame admitted without loans cannot meet LoansEnd; a lent frame marked stands in
+// for the broken layer.)
+TEST(RoomWait, ALoansEndAtRecordAfterOneAtPrepareIsAContractViolation) {
+  {
+    auto td = device(2 * MiB);
+    gpu::Device& d = td->device();
+    std::shared_ptr<gpu::Frame> frame = lentFrame(d, false);
+    ASSERT_TRUE(frame);
+    EXPECT_FALSE(admittedWithoutLoans(frame));
+    {
+      gpu::PassGraph g;
+      gpu::SlotDecl scratch;
+      scratch.memory = gpu::Memory::Scratch, scratch.bytes = 256 * 1024, scratch.key = 1, scratch.kept = true;
+      g.slots = {scratch};
+      g.uses = {{0, gpu::Access::Write, gpu::kStageCompute}};
+      gpu::PassDecl pass;
+      pass.kind = gpu::PassKind::Compute, pass.firstUse = 0, pass.useCount = 1;
+      g.passes = {pass};
+      g.lists = {{0, 1}};
+      g.segments = {{0, 1}};
+      Recorded r = recordWaiting(d, frame, g, {}, {}, "the kept slot", nullptr);
+      ASSERT_TRUE(r.rec) << r.error;
+      gpu::List* l = r.rec->list(0);
+      ASSERT_TRUE(l);
+      gpu::PassEncoder* e = l->compute(0);
+      ASSERT_TRUE(e);
+      e->end();
+      ASSERT_TRUE(l->end());
+      const gpu::SegmentRef ref{r.rec, 0};
+      ASSERT_NE(d.submit({&ref, 1}), 0u);
+      td->completeAll();
+    }
+    const Instance inst = streamInstance(7, 512 * 1024);
+    InstanceContext ctx;
+    const PrepareUnit unit{&inst, 0, &ctx};
+    const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), &unit, {}};
+    const Prepared p = prepareWaiting(d, frame, unit, "the unit", &again);
+    ASSERT_TRUE(p.prepared) << p.error;
+    ASSERT_EQ(p.redos, 1u);
+    EXPECT_TRUE(admittedWithoutLoans(frame)) << "the readmitted frame does not carry its no-loan state";
+    frame->release();
+  }
+  auto td = device(2 * MiB);
+  gpu::Device& d = td->device();
+  std::shared_ptr<gpu::Frame> frame = lentFrame(d, false);
+  ASSERT_TRUE(frame);
+  markAdmittedWithoutLoans(frame);
+  const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), nullptr, {}};
+  const gpu::PassGraph g = loanGraph();
+  Recorded r = recordWaiting(d, frame, g, {}, {}, "the unit", &again);
+  EXPECT_FALSE(r.rec);
+  EXPECT_EQ(r.redos, 0u) << "a second redo ran";
+  EXPECT_NE(r.error.find("the unit: CONTRACT VIOLATION: the graph's placement was answered OwnEvent(LoansEnd) on a "
+                         "frame admitted without loans"),
+            std::string::npos)
+      << r.error;
+  frame->release();
+}
+
+// The keep-awake filler's admission that waited for room is counted to its timing caller (filler_wall_ns's `waits`),
+// so its wall sample is voided, never a median's.
+TEST(RoomWait, TheFillersWaitsReachItsTimingCaller) {
+  gpu::DeviceOptions o;
+  o.budgets.frame = 512 * 1024;
+  o.reclaimIdleMs = 600'000;
+  auto td = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile, o);
+  gpu::Device& d = td->device();
+  (void)takeRoomWaits(d);
+  Admitted first = admitWaiting(d, d.frameBudget(), of(0, 0, 512 * 1024, 0), "the readback frame");
+  ASSERT_TRUE(first.frame) << first.error;
+  first.frame->release();  // an idle readback chunk at the pool's bound: the filler's scratch waits for its free
+  first.frame.reset();
+  gpu::trace::TraceDevice* t = td.get();
+  KeepAwake awake(d, [t] { t->completeAll(); });
+  ASSERT_GT(awake.rounds(), 0u);
+  std::string error;
+  std::uint64_t waits = 0;
+  awake.filler_wall_ns(error, &waits);
+  EXPECT_EQ(error, "");
+  EXPECT_GE(waits, 1u) << "the filler's wait was not counted to its caller";
 }
 
 }  // namespace

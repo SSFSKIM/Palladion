@@ -52,7 +52,7 @@ pld_graph_test(pld_graph_frame_pool_test SOURCES frame_pool_test.cpp DEPS pld_gr
 # The wait for room (frame_admit.h) on the trace device: a held frame, idle buildup, a Never, a voided timed sample,
 # a LoansEnd redo, a frame without loans, a contract violation, an outstanding wait, a starved wait, and a unit's
 # stream region (graph::prepare) that waits, and that meets its frame's loan.
-pld_graph_test(pld_graph_frame_admit_test SOURCES frame_admit_test.cpp DEPS pld_graph pld_gpu_trace)
+pld_graph_test(pld_graph_frame_admit_test SOURCES frame_admit_test.cpp DEPS pld_graph pld_graph_calibrate pld_gpu_trace)
 # ... and every device open, admission, record, growth and preparation under cpp/graph/check comes through it (a source
 # scan).
 add_test(NAME pld_graph_check_opens_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/check_opens.sh")

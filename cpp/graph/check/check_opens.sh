@@ -31,15 +31,17 @@ allow=(
   'library_from_data.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'
 )
 s='[[:space:]]*'
-tokens="testkit${s}::${s}(open|options|admit|derivedEqualsOracle|poisonRuns|hazardProof)([^A-Za-z0-9_]|$)|PLD_GPU_OPEN([^A-Za-z0-9_]|$)"
-# An admission, a record or a growth, by any device or frame: only the helper (frame_admit.h) asks, so every Wait waits
-# for room.
-tokens+="|(\\.|->)${s}admit([^A-Za-z0-9_]|$)|(\\.|->)${s}(record|grow)${s}\\("  # (`record` is also a field: calls only)
+# Two rule sets. `opens`: what reaches a device another way than graph_open.h, which alone may name them. `waits`: an
+# admission, a record, a growth or a unit's preparation, which only the helper (frame_admit.h) asks, so every Wait waits
+# for room; graph_open.h is held to these like every other source.
+opens="testkit${s}::${s}(open|options|derivedEqualsOracle|poisonRuns|hazardProof)([^A-Za-z0-9_]|$)|PLD_GPU_OPEN([^A-Za-z0-9_]|$)"
+opens+="|(^|[^A-Za-z0-9_])Device${s}::${s}create([^A-Za-z0-9_]|$)|TraceDevice${s}::${s}running([^A-Za-z0-9_]|$)"
+opens+="|MTLCreateSystemDefaultDevice|using${s}namespace[^;]*testkit"
+opens+="|namespace${s}([A-Za-z_][A-Za-z0-9_]*)${s}=[^;]*testkit"
+waits="testkit${s}::${s}admit([^A-Za-z0-9_]|$)"
+waits+="|(\\.|->)${s}admit([^A-Za-z0-9_]|$)|(\\.|->)${s}(record|grow)${s}\\("  # (`record` is also a field: calls only)
 # A unit's preparation (graph::prepare, a free function, qualified or not; not a member's `.prepare(`).
-tokens+="|(^|[^A-Za-z0-9_.>])prepare${s}\\("
-tokens+="|(^|[^A-Za-z0-9_])Device${s}::${s}create([^A-Za-z0-9_]|$)|TraceDevice${s}::${s}running([^A-Za-z0-9_]|$)"
-tokens+="|MTLCreateSystemDefaultDevice|using${s}namespace[^;]*testkit"
-tokens+="|namespace${s}([A-Za-z_][A-Za-z0-9_]*)${s}=[^;]*testkit"
+waits+="|(^|[^A-Za-z0-9_.>])prepare${s}\\("
 fail() { echo "check_opens: $*"; exit 1; }
 [ -d "$dir" ] || fail "no directory $dir"
 [ -f "$dir/CMakeLists.txt" ] || fail "no CMakeLists.txt in $dir"
@@ -60,7 +62,8 @@ count=()
 for i in "${!allow[@]}"; do count[$i]=0; done
 bad=0
 for f in "${files[@]}"; do
-  [ "$f" = graph_open.h ] && continue
+  tokens="$opens|$waits"
+  [ "$f" = graph_open.h ] && tokens="$waits"
   n=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -72,11 +75,15 @@ for f in "${files[@]}"; do
     for i in "${!allow[@]}"; do
       if [ "$key" = "${allow[$i]}" ]; then ok=1; count[$i]=$((count[i] + 1)); fi
     done
-    [ -n "$ok" ] || { echo "check_opens: $f:$n reaches a device outside graph_open.h: $t"; bad=1; }
+    if [ -z "$ok" ]; then
+      bad=1
+      if [[ "$line" =~ $waits ]]; then echo "check_opens: $f:$n asks for room outside frame_admit.h's helper: $t"
+      else echo "check_opens: $f:$n reaches a device outside graph_open.h: $t"; fi
+    fi
   done < "$dir/$f" || fail "could not read $f"
 done
 for i in "${!allow[@]}"; do
   [ "${count[$i]}" = 1 ] || { echo "check_opens: the exception matches ${count[$i]} lines, not exactly one: ${allow[$i]}"; bad=1; }
 done
-[ "$bad" = 0 ] && echo "check_opens: ${#files[@]} sources, every device opened through graph_open.h (${#allow[@]} named exceptions)"
+[ "$bad" = 0 ] && echo "check_opens: ${#files[@]} sources, every device opened through graph_open.h and every room request through frame_admit.h (${#allow[@]} named exceptions)"
 exit "$bad"

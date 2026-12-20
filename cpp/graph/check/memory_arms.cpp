@@ -268,6 +268,7 @@ Ran run(gpu::Device& d, const Kernels& k, const Plan& p, const std::function<voi
     return out;
   }
   Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), p.arm + " (" + p.form + ")");
+  out.waits += adm.waits;
   if (!adm.frame) {
     out.error = adm.error;
     return out;
@@ -275,6 +276,7 @@ Ran run(gpu::Device& d, const Kernels& k, const Plan& p, const std::function<voi
   std::shared_ptr<gpu::Frame> f = adm.frame;
   const Readmit again{&d.frameBudget(), d.need(g), nullptr, {}};
   Recorded recorded = recordWaiting(d, f, g, {}, {}, p.arm + " (" + p.form + ")", &again);
+  out.waits += recorded.waits;
   if (!recorded.rec) {
     out.error = recorded.error;
     if (f) f->release();

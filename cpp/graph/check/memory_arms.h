@@ -114,6 +114,7 @@ struct Ran {
   std::vector<std::vector<std::uint8_t>> outputs;
   std::uint64_t digest = 0;  // the form's: FNV-1a over its first output's bytes (form_digest)
   std::string error;
+  std::uint64_t waits = 0;  // the rounds its admission and record waited for room: a timed sample that waited is void
 };
 std::uint64_t digest_of(const std::vector<std::uint8_t>&);
 /// A form's digest: its first output's. `why` names the first later output that differs from the first (the
