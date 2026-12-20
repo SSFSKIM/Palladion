@@ -1,0 +1,94 @@
+verified illustration 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd [60, 1] 360
+verified linearity 7d7744f4d408154ea8b22b540babb08a02e0096a8e6f6b93a89186e7d848be01 [30, 1] 2394
+c6e81e4b74c3b9ccaac791c93b6756fd711132302dd63c2920092dfadbfd6d82  film200
+sectorCap exponent=4 z=0.001953125 result=1.00000035762787,5.96046447753906e-07,1.02818036751273e-06 result=1,0,1.98682149621376e-08 result=1,0,9.99200722162641e-16 result=1,0,0
+sectorCap exponent=12 z=2.98023223876953e-08 result=1.00006103515625,0.0001220703125,0.000101706632828269 result=1,0,1.98682149621376e-08 result=0.999999999999829,0,2.27373675443232e-13 result=1,0,0
+sectorCap exponent=20 z=4.54747350886464e-13 result=1.0234375,0,0.0447758015115463 result=1,0,1.98682149621376e-08 result=0.999999999912689,0,8.73114913702011e-11 result=1,0,0
+sectorCap exponent=23 z=7.105427357601e-15 result=1,0,0.25000003973643 result=1,0,3.9736429813253e-08 result=1.00000000023283,1.16415321826935e-10,1.0089328261742e-09 result=1,0,0
+sectorCap exponent=24 z=1.77635683940025e-15 result=1,0,0.333333293596903 result=0,0,-1 result=1.00000000162981,1.62981450557709e-09,2.79396772384644e-09 result=1,0,0
+sectorCap exponent=25 z=4.44089209850063e-16 result=0,0,-1 result=0,0,-1 result=0.999999997206032,0,2.17308593342125e-09 result=1,0,0
+sectorCap exponent=28 z=6.93889390390723e-18 result=0,0,-1 result=0,0,-1 result=0.999999970197678,0,6.20881734914036e-09 result=1,0,0
+sectorCap exponent=36 z=1.05879118406788e-22 result=0,0,-1 result=0,0,-1 result=0.999998092651367,0,7.62938968057458e-06 result=1,0,0
+sectorCap exponent=47 z=2.52435489670724e-29 result=0,0,-1 result=0,0,-1 result=0.9921875,0,0.0039215686274533 result=1,0,0
+sectorSet caps
+sectorScore fan32 sites=9 invalid=9 suspect=4 badZ=4 negative=4 offPixel=3 extra=4 extraPeak=9.1552734375e-05 missing=4 missingPeak=1 relativeZ=1 validOver1e-8=0 validL1=0,0 worst=0,0
+sectorWork fan32 edges=27 flat=12 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=15 pairs=45 sideTests=720 crossings=120 triangles=90 scratch=64
+sectorScore sectors32 sites=9 invalid=5 suspect=4 badZ=5 negative=0 offPixel=0 extra=0 extraPeak=0 missing=5 missingPeak=1 relativeZ=1 validOver1e-8=4 validL1=0,7.9472859626506e-08 worst=23,0
+sectorWork sectors32 edges=27 flat=12 wedges=10 scans=30 sorts=77 spans=20 crossed=0 negativeLevels=0 emitted=8 pairs=24 sideTests=320 crossings=0 triangles=16 scratch=248
+sectorScore fan64 sites=9 invalid=9 suspect=0 badZ=0 negative=15 offPixel=3 extra=2 extraPeak=1.62981450557709e-09 missing=0 missingPeak=0 relativeZ=0.0078125 validOver1e-8=0 validL1=0,0 worst=0,0
+sectorWork fan64 edges=27 flat=0 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=27 pairs=81 sideTests=1296 crossings=216 triangles=162 scratch=128
+sectorScore sectors64 sites=9 invalid=0 suspect=0 badZ=0 negative=0 offPixel=0 extra=0 extraPeak=0 missing=0 missingPeak=0 relativeZ=0 validOver1e-8=0 validL1=0,0 worst=0,0
+sectorWork sectors64 edges=27 flat=0 wedges=18 scans=54 sorts=135 spans=36 crossed=0 negativeLevels=0 emitted=18 pairs=54 sideTests=720 crossings=0 triangles=36 scratch=496
+filmAudit sampled=16200 kept=528 legacy=2052 zero=123810 uniform=131732 line=2667 complex=989 uncertain=2 missing=0 zeroConflict=0 cells=307921 partition=4.44089209850063e-16 transmissionL1=2.15375044931639e-16 relative=8.13198953972806e-14
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+sectorPair first=200
+sectorSet replay
+sectorScore fan32 sites=984 invalid=13 suspect=0 badZ=0 negative=11 offPixel=3 extra=25 extraPeak=1.00000003440422 missing=5 missingPeak=7.84069561169523e-14 relativeZ=1.00000006880844 validOver1e-8=925 validL1=2.60218649322134e-07,9.61698955026513e-07 worst=90,479
+sectorWork fan32 edges=3557 flat=0 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=3557 pairs=4857 sideTests=74143 crossings=3403 triangles=8563 scratch=128
+sectorScore sectors32 sites=984 invalid=3 suspect=0 badZ=0 negative=3 offPixel=0 extra=16 extraPeak=1.00000014218098 missing=6 missingPeak=7.84069561169523e-14 relativeZ=1.00000028436197 validOver1e-8=930 validL1=1.00000000926206,1.44297512022579 worst=1745,557
+sectorWork sectors32 edges=3557 flat=0 wedges=3064 scans=11372 sorts=19748 spans=4559 crossed=0 negativeLevels=0 emitted=3124 pairs=4271 sideTests=64249 crossings=2582 triangles=7359 scratch=496
+sectorScore fan64 sites=984 invalid=8 suspect=0 badZ=0 negative=8 offPixel=1 extra=75 extraPeak=1.10563228340354e-12 missing=2 missingPeak=7.84069561169523e-14 relativeZ=1.46484412235603e-14 validOver1e-8=0 validL1=7.25332574881165e-12,6.68367234361743e-12 worst=496,977
+sectorWork fan64 edges=3557 flat=0 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=3557 pairs=4857 sideTests=74589 crossings=3720 triangles=8881 scratch=256
+sectorScore sectors64 sites=984 invalid=1 suspect=0 badZ=0 negative=1 offPixel=0 extra=66 extraPeak=1.10558482127306e-12 missing=2 missingPeak=7.84069561169523e-14 relativeZ=1.45152735760734e-14 validOver1e-8=0 validL1=7.25277868632009e-12,6.68339993569606e-12 worst=496,977
+sectorWork sectors64 edges=3557 flat=0 wedges=3064 scans=11372 sorts=19748 spans=4559 crossed=0 negativeLevels=0 emitted=3124 pairs=4271 sideTests=64553 crossings=2805 triangles=7580 scratch=992
+rankDirectory sites=5824 rectSlots=32271525 buildSiteVisits=17472 rowInit=17280 nextInit=17296 rows=16850 nonempty=5042 words=13093 tileCells=132011 tileLookups=384904 tileEmpty=139725 scatter=5824 peakDirectory=37168 peakTile=33396 peakEvents=27928
+rankSpan possibleRows=8941776 visitedRows=2612379 disjointRows=2388374 spatialSpans=148380 spatialLength=15385517 empty=122818 rankCalls=302584 rankPopcounts=146624 prefixPopcounts=13093
+sparseDiscovery poses=16 sites=5824 slots=5824 boxes=177746 planeTests=0 leafTests=226279 setups=110373 rows=224005 gates=881155 spans=25562 spanLength=26128 expiry=4026 peakActive=41 peakQueueBytes=98492
+sparseCanonical nodeDots=1066476 faceDots=2036511 projects=404025 divisions=1613972 slabMiss=532 faceMiss=115906 spanTests=148513 disjoint=133
+sparseProof localSetups=26128 tests=26128 depthTests=17299 uniform=4862 sky=149 unresolved=962 unresolvedSingle=28 owners=7672 tiny=222 minimumMass=6.65909537571331e-30 peakRawBytes=10240
+sparseVisibility sort=27027 pairs=40686 polygonTests=70477 vertexTests=312043 splits=20348 pieces=3108 peakFaceBytes=14528 allFanVertices=179648 negative=1.87653825029506e-17 loss=2.77555756156289e-16
+sparseCut constant=3289 cut=2535 squareFormula=2101 polygonTests=1328 vertexTests=9196 straddle=781 intersections=1562 in=3042 out=7476 both=2846 peakOutputBytes=115704
+polygonDiscovery scans=8448 visible=5824 hard=984 proved=839 single=841 multiple=143 sourcePieces=482 turns=3811 retriangulated=4 fanTests=10 emitted=1325 vertices=5267 skyPieces=29 tinyOwners=32 maxPieces=13 maxVertices=6 peakMap=6144 peakCells=106952 peakPolygons=10176 negative=0 negativeMass=0 flat=2 signDiff=0 signMass=0
+polygonAuditOnly pieces=1325 fans=2617 areaL1=1.31838984174237e-16 firstL1=2.24271454543363e-16
+fieldRef sites=984 unknown=0 zero=0 implicit=0 regions=4091 pairs=5853 sideTests=91120 fans=10002 skyParts=113 minPositiveZ=0.00406072062132789 squareGap=2.22044604925031e-16 sourceGap=1.50990331349021e-14 relativeZ=1.46484412235601e-14 partitionL1=3.33066907387547e-16,2.30303176160761e-16
+fieldCompare whole=0 reduced=0 wholeL1=0,0 rawL1=0,0 normalizedL1=0,0 relativeZ=0
+motionOracle poses=16 scans=1661312 frustumSurvivors=797113 sheets=797113 bins=39331 peakBins=2498 tests=6368 replacements=2254 fragments=1395 peakFragments=11 fans=0 areaLoss=0 skippedArea=1.9009524853359e-13 laneChecks=0 idDifferences=0 depthGap=0
+light fieldHigh calls=120024 sky=2712 baseShades=117312 direct=92748 metal=23928 editControlShades=0 editDirect=0 reusableHits=117312 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fieldLow calls=30006 sky=678 baseShades=29328 direct=23187 metal=5982 editControlShades=0 editDirect=0 reusableHits=29328 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+PASS sector
+ce0e6f7b92e9f04e48a1d0621dad5d1ebc14faaacef46cf6b43cf77e67866818  film535
+sectorCap exponent=4 z=0.001953125 result=1.00000035762787,5.96046447753906e-07,1.02818036751273e-06 result=1,0,1.98682149621376e-08 result=1,0,9.99200722162641e-16 result=1,0,0
+sectorCap exponent=12 z=2.98023223876953e-08 result=1.00006103515625,0.0001220703125,0.000101706632828269 result=1,0,1.98682149621376e-08 result=0.999999999999829,0,2.27373675443232e-13 result=1,0,0
+sectorCap exponent=20 z=4.54747350886464e-13 result=1.0234375,0,0.0447758015115463 result=1,0,1.98682149621376e-08 result=0.999999999912689,0,8.73114913702011e-11 result=1,0,0
+sectorCap exponent=23 z=7.105427357601e-15 result=1,0,0.25000003973643 result=1,0,3.9736429813253e-08 result=1.00000000023283,1.16415321826935e-10,1.0089328261742e-09 result=1,0,0
+sectorCap exponent=24 z=1.77635683940025e-15 result=1,0,0.333333293596903 result=0,0,-1 result=1.00000000162981,1.62981450557709e-09,2.79396772384644e-09 result=1,0,0
+sectorCap exponent=25 z=4.44089209850063e-16 result=0,0,-1 result=0,0,-1 result=0.999999997206032,0,2.17308593342125e-09 result=1,0,0
+sectorCap exponent=28 z=6.93889390390723e-18 result=0,0,-1 result=0,0,-1 result=0.999999970197678,0,6.20881734914036e-09 result=1,0,0
+sectorCap exponent=36 z=1.05879118406788e-22 result=0,0,-1 result=0,0,-1 result=0.999998092651367,0,7.62938968057458e-06 result=1,0,0
+sectorCap exponent=47 z=2.52435489670724e-29 result=0,0,-1 result=0,0,-1 result=0.9921875,0,0.0039215686274533 result=1,0,0
+sectorSet caps
+sectorScore fan32 sites=9 invalid=9 suspect=4 badZ=4 negative=4 offPixel=3 extra=4 extraPeak=9.1552734375e-05 missing=4 missingPeak=1 relativeZ=1 validOver1e-8=0 validL1=0,0 worst=0,0
+sectorWork fan32 edges=27 flat=12 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=15 pairs=45 sideTests=720 crossings=120 triangles=90 scratch=64
+sectorScore sectors32 sites=9 invalid=5 suspect=4 badZ=5 negative=0 offPixel=0 extra=0 extraPeak=0 missing=5 missingPeak=1 relativeZ=1 validOver1e-8=4 validL1=0,7.9472859626506e-08 worst=23,0
+sectorWork sectors32 edges=27 flat=12 wedges=10 scans=30 sorts=77 spans=20 crossed=0 negativeLevels=0 emitted=8 pairs=24 sideTests=320 crossings=0 triangles=16 scratch=248
+sectorScore fan64 sites=9 invalid=9 suspect=0 badZ=0 negative=15 offPixel=3 extra=2 extraPeak=1.62981450557709e-09 missing=0 missingPeak=0 relativeZ=0.0078125 validOver1e-8=0 validL1=0,0 worst=0,0
+sectorWork fan64 edges=27 flat=0 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=27 pairs=81 sideTests=1296 crossings=216 triangles=162 scratch=128
+sectorScore sectors64 sites=9 invalid=0 suspect=0 badZ=0 negative=0 offPixel=0 extra=0 extraPeak=0 missing=0 missingPeak=0 relativeZ=0 validOver1e-8=0 validL1=0,0 worst=0,0
+sectorWork sectors64 edges=27 flat=0 wedges=18 scans=54 sorts=135 spans=36 crossed=0 negativeLevels=0 emitted=18 pairs=54 sideTests=720 crossings=0 triangles=36 scratch=496
+filmAudit sampled=16200 kept=593 legacy=1860 zero=3681 uniform=253569 line=1870 complex=80 uncertain=0 missing=0 zeroConflict=0 cells=261618 partition=2.22044604925031e-16 transmissionL1=1.97657676098184e-16 relative=6.53263056492741e-14
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+sectorPair first=535
+sectorSet replay
+sectorScore fan32 sites=80 invalid=1 suspect=0 badZ=0 negative=2 offPixel=0 extra=4 extraPeak=4.12801604197112e-08 missing=2 missingPeak=8.14257688186261e-14 relativeZ=3.38309944165768e-07 validOver1e-8=73 validL1=2.06687588111922e-07,5.57171041859483e-07 worst=1103,479
+sectorWork fan32 edges=376 flat=0 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=376 pairs=514 sideTests=7915 crossings=402 triangles=934 scratch=128
+sectorScore sectors32 sites=80 invalid=0 suspect=0 badZ=0 negative=0 offPixel=0 extra=1 extraPeak=4.12801604197112e-08 missing=2 missingPeak=8.14257688186261e-14 relativeZ=2.11219843316001e-07 validOver1e-8=73 validL1=1.35085234175686e-07,2.63726964266908e-07 worst=520,838
+sectorWork sectors32 edges=376 flat=0 wedges=334 scans=1874 sorts=2991 spans=560 crossed=0 negativeLevels=0 emitted=336 pairs=457 sideTests=6611 crossings=195 triangles=762 scratch=456
+sectorScore fan64 sites=80 invalid=2 suspect=0 badZ=0 negative=3 offPixel=0 extra=5 extraPeak=3.36014729660135e-13 missing=1 missingPeak=8.14257688186261e-14 relativeZ=9.63424392849498e-16 validOver1e-8=0 validL1=6.72016789169035e-13,6.3556907716053e-13 worst=296,883
+sectorWork fan64 edges=376 flat=0 wedges=0 scans=0 sorts=0 spans=0 crossed=0 negativeLevels=0 emitted=376 pairs=514 sideTests=7974 crossings=434 triangles=967 scratch=256
+sectorScore sectors64 sites=80 invalid=0 suspect=0 badZ=0 negative=0 offPixel=0 extra=3 extraPeak=3.36051308957672e-13 missing=1 missingPeak=8.14257688186261e-14 relativeZ=1.10105644897086e-15 validOver1e-8=0 validL1=6.72317046434921e-13,6.35902144067917e-13 worst=296,883
+sectorWork sectors64 edges=376 flat=0 wedges=334 scans=1874 sorts=2991 spans=560 crossed=0 negativeLevels=0 emitted=336 pairs=457 sideTests=6630 crossings=206 triangles=773 scratch=912
+rankDirectory sites=8288 rectSlots=32824143 buildSiteVisits=24864 rowInit=17280 nextInit=17296 rows=17168 nonempty=6236 words=19444 tileCells=133584 tileLookups=369501 tileEmpty=135021 scatter=8288 peakDirectory=41176 peakTile=33396 peakEvents=53520
+rankSpan possibleRows=8461646 visitedRows=3539811 disjointRows=3088141 spatialSpans=407863 spatialLength=16393312 empty=371612 rankCalls=824014 rankPopcounts=634828 prefixPopcounts=19444
+sparseDiscovery poses=16 sites=8288 slots=8288 boxes=166938 planeTests=0 leafTests=211812 setups=107487 rows=451670 gates=2116271 spans=36251 spanLength=39219 expiry=12087 peakActive=28 peakQueueBytes=128092
+sparseCanonical nodeDots=1001628 faceDots=1906308 projects=378750 divisions=1510924 slabMiss=1019 faceMiss=104309 spanTests=408030 disjoint=167
+sparseProof localSetups=39219 tests=39219 depthTests=27337 uniform=6776 sky=463 unresolved=1512 unresolvedSingle=13 owners=11137 tiny=366 minimumMass=6.19379070114935e-31 peakRawBytes=5120
+sparseVisibility sort=36394 pairs=53834 polygonTests=88912 vertexTests=406201 splits=27690 pieces=4903 peakFaceBytes=8000 allFanVertices=251960 negative=1.09020797351014e-17 loss=4.44089209850063e-16
+sparseCut constant=6473 cut=1815 squareFormula=1470 polygonTests=1199 vertexTests=8435 straddle=736 intersections=1472 in=2296 out=11003 both=2162 peakOutputBytes=133768
+polygonDiscovery scans=9488 visible=8288 hard=80 proved=67 single=68 multiple=12 sourcePieces=41 turns=324 retriangulated=1 fanTests=2 emitted=108 vertices=430 skyPieces=0 tinyOwners=2 maxPieces=6 maxVertices=5 peakMap=12288 peakCells=132552 peakPolygons=1440 negative=0 negativeMass=0 flat=1 signDiff=0 signMass=0
+polygonAuditOnly pieces=108 fans=214 areaL1=7.21299376563872e-17 firstL1=1.46570581192884e-16
+fieldRef sites=80 unknown=0 zero=0 implicit=0 regions=544 pairs=850 sideTests=12386 fans=1276 skyParts=0 minPositiveZ=0.00506802662220414 squareGap=2.22044604925031e-16 sourceGap=1.11022302462516e-15 relativeZ=1.10105644897085e-15 partitionL1=2.22044604925031e-16,2.22044604925031e-16
+fieldCompare whole=0 reduced=0 wholeL1=0,0 rawL1=0,0 normalizedL1=0,0 relativeZ=0
+motionOracle poses=16 scans=1661312 frustumSurvivors=795245 sheets=795245 bins=44944 peakBins=2836 tests=517 replacements=254 fragments=124 peakFragments=8 fans=0 areaLoss=0 skippedArea=1.10570254307499e-14 laneChecks=0 idDifferences=0 depthGap=0
+light fieldHigh calls=15312 sky=0 baseShades=15312 direct=13152 metal=3672 editControlShades=0 editDirect=0 reusableHits=15312 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fieldLow calls=3828 sky=0 baseShades=3828 direct=3288 metal=918 editControlShades=0 editDirect=0 reusableHits=3828 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+PASS sector
