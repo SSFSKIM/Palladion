@@ -43,3 +43,21 @@ def test_delayed_padding_does_not_snap_the_attachment(reverse, pld_ir, tmp_path)
         assert np.max(np.linalg.norm(np.diff(box, axis=0), axis=1)) > .8
     assert np.max(np.linalg.norm(np.diff(attached, axis=0), axis=1)) < .35
     np.testing.assert_allclose(attached[60] - attached[30], P.UP, atol=1e-6)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_selected_sibling_guides_a_member_retiring_from_another_group(reverse, pld_ir, tmp_path):
+    a, b, d = [P.Square().shift(x * P.RIGHT) for x in (4, 6, -4)]
+    g = P.VGroup(a, b)
+    selection = P.VGroup(d, b) if reverse else P.VGroup(b, d)
+    label = P.Dot(key="label").move_to(selection.attachment.get_center())
+    s = P.Scene(fps=10)
+    s.add(g, d, label)
+    s.timeline = P.Sequential(P.Transform(g, P.VGroup(P.Square().shift(4 * P.RIGHT)), rate_func=linear),
+                              P.Wait(.2))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in range(11):
+        t = f / 10
+        points = ev.points("label", f)
+        expected = -4. + .5 * (10. - 2. * t) * (1. - t)
+        np.testing.assert_allclose((points.max(0) + points.min(0)) / 2, expected * P.RIGHT, atol=1e-6)

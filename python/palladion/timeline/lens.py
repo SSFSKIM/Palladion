@@ -432,8 +432,19 @@ class Lens:
                 if authored:
                     if id(h) in carriers:
                         current = edge(h.node), True
+                    # An independent selection has no alignment of its
+                    # own. Retiring children should converge on the live
+                    # bounds of its survivors, regardless of list order.
+                    fading = []
                     for child in h._geometry_children():
-                        current = union(current, branch(child, True))
+                        child_box = branch(child, True)
+                        if attachment and child_box[1] is not True:
+                            fading.append(child)
+                        else:
+                            current = union(current, child_box)
+                    fallback = current[0] if current[1] is True else guide
+                    for child in fading:
+                        current = union(current, branch(child, True, fallback))
                 for index, version in enumerate(self._versions.get(id(h), ())):
                     if not version.drawings:
                         continue
@@ -443,7 +454,7 @@ class Lens:
                     # stable sibling, not the coordinate system's origin.
                     reference = guide
                     if attachment:
-                        reference = next((p.node for p in version.drawings
+                        reference = next((edge(p.node) for p in version.drawings
                                           if not p.faded_source and not p.faded_target), guide)
                     if pair is not None:
                         progress = pair.node.read("morph_progress")
@@ -451,7 +462,7 @@ class Lens:
                         if reference is not None and pair.faded_source != pair.faded_target:
                             weight = progress if pair.faded_source else 1. - progress
                             weight = X.maximum(0., X.minimum(1., weight))
-                            bound = edge(reference) * (1. - weight) + bound * weight
+                            bound = reference * (1. - weight) + bound * weight
                         drawn = bound, pair.contributes(progress)
                     for child in version.displayed:
                         drawn = union(drawn, branch(child, False, reference))
