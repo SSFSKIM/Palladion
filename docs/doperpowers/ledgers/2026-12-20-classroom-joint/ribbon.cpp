@@ -43,8 +43,16 @@
 #ifdef PQ_RUN_PROOF
 #include "runproof.h"
 #endif
+#ifdef PQ_OPEN_PLAN
+#include "openplan.h"
+#endif
 
 namespace room::chain {
+#ifdef PQ_OPEN_PLAN
+using Plans=openplan::Cache;
+#else
+using Plans=ribbon::Tape;
+#endif
 #ifdef PQ_RUN_PROOF
 using Replay=ribbon::RunTrial;
 #else
@@ -133,7 +141,7 @@ inline size_t temporary(const Pair& src){
     return bytes;
 }
 
-// Only this object plus one immutable Tape cross edit boundaries.
+// Only this object plus immutable geometry plans cross edit boundaries.
 // No old image, decoded address vector, prior delta or visible polygons.
 struct Resident {
     int first=-1;
@@ -145,15 +153,19 @@ struct Resident {
     size_t bytes()const{
         return sizeof(*this)+source.bytes()-sizeof(source)+image.bytes()-sizeof(image);
     }
-    void seal(const char* label,const ribbon::Tape& tape)const{
+    void seal(const char* label,const Plans& tape)const{
         source.report(label);image.print(label);
         cout<<"compactSealed stage="<<label<<" sourceBytes="<<source.bytes()
             <<" pictureBytes="<<image.bytes()<<" compactBytes="<<bytes()
-            <<" tapeBytes="<<tape.bytes()<<" totalBytes="<<bytes()+tape.bytes()<<std::endl;
+            <<" tapeBytes="<<static_cast<const ribbon::Tape&>(tape).bytes()
+#ifdef PQ_OPEN_PLAN
+            <<" openingBytes="<<tape.bytes()-static_cast<const ribbon::Tape&>(tape).bytes()
+#endif
+            <<" totalBytes="<<bytes()+tape.bytes()<<std::endl;
     }
 };
 
-inline void publish(const World& w,const ribbon::Tape& tape,const char* label,
+inline void publish(const World& w,const Plans& tape,const char* label,
                     Resident& state,const Pair& batch,
                     Audit& audit,bool cold){
     const auto n=batch.sites.size();
@@ -170,7 +182,11 @@ inline void publish(const World& w,const ribbon::Tape& tape,const char* label,
         <<" deltaIndexBytes="<<(cold?0:audit.maskBytes())<<std::endl;
     Replay replay(tape);
     Work work;work.trial=&replay;
+#ifdef PQ_OPEN_PLAN
+    openplan::Refill openings(tape);
+#else
     rv::Refill openings;
+#endif
     play(w,batch,cold?nullptr:&audit.masks,work,[&](size_t i,int f,Pixel p,uint32_t owner,Frame out){
         size_t slot=cold?i:audit.index[i];
         Pick old{};
@@ -181,13 +197,13 @@ inline void publish(const World& w,const ribbon::Tape& tape,const char* label,
     work.print(label);openings.print(label,work.frames);
 }
 
-inline void start(const World& w,const ribbon::Tape& tape,Resident& state,Audit& audit){
+inline void start(const World& w,const Plans& tape,Resident& state,Audit& audit){
     vector<pqbeam::Site> sites;sites.reserve(state.source.size());
     for(size_t i=0;i<state.source.size();++i)sites.push_back(state.source.at(i));
     const Pair batch(std::move(sites),state.first);
     publish(w,tape,"A",state,batch,audit,true);
 }
-inline void update(const World& w,const ribbon::Tape& tape,Resident& state,
+inline void update(const World& w,const Plans& tape,Resident& state,
                    Audit& audit,const char* path,const char* label){
     auto delta=state.source.apply(path);
     const Pair batch(std::move(delta.changed),state.first);
@@ -300,11 +316,14 @@ int main(int argc,char** argv)try{
 #endif
     room::revision::checkControls();
     room::revision::refillControls();
+#ifdef PQ_OPEN_PLAN
+    room::openplan::controls();
+#endif
     room::revision::lightControls();
     pqbeam::storeControls();
     room::chain::checkControls();
     const room::World w(std::cin);
-    const room::ribbon::Tape tape(w); // no Screen, masks or fresh input
+    const room::chain::Plans tape(w); // no Screen, masks or fresh input
     room::chain::Audit a,b,c;
     room::chain::Resident state(argv[1]);
     room::chain::start(w,tape,state,a);
@@ -314,6 +333,9 @@ int main(int argc,char** argv)try{
     const room::chain::Resident savedB(state); // deep copy for audit only
     room::chain::update(w,tape,state,c,argv[3],"C");
     state.seal("C",tape);
+#ifdef PQ_OPEN_PLAN
+    tape.verify(w);
+#endif
     std::cout<<"compactAuditOnly snapshotB="<<savedB.bytes()
              <<" masksB="<<b.maskBytes()<<" masksC="<<c.maskBytes()<<std::endl;
     room::chain::verify(w,argv[1],argv[4],argv[5],savedB,state,a,b,c);
@@ -322,7 +344,9 @@ int main(int argc,char** argv)try{
     room::check(getrusage(RUSAGE_SELF,&usage)==0&&usage.ru_maxrss>0,"missing ribbon peak RSS");
     std::cout<<"ribbonMemory softASBytes="<<limit.rlim_cur<<" peakRSSBytes="<<1024L*usage.ru_maxrss<<'\n';
 #endif
-#ifdef PQ_RUN_PROOF
+#ifdef PQ_OPEN_PLAN
+    std::cout<<"PASS openplan sites="<<state.source.size()<<" revisions=2\n";
+#elif defined(PQ_RUN_PROOF)
     std::cout<<"PASS runproof sites="<<state.source.size()<<" revisions=2\n";
 #else
     std::cout<<"PASS ribbon sites="<<state.source.size()<<" revisions=2\n";
