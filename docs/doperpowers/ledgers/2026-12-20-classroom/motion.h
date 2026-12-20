@@ -181,7 +181,7 @@ struct Window {
         ++cost.poses;
         // Keep the projected coordinates relative to a fixed principal
         // point, so changing slice bounds changes only the broad phase.
-        const double ox=left-.5*c.width,oy=top-.5*c.height;
+        const double ox=left-c.cx,oy=top-.5*c.height;
         auto camera=[&](V a){
             V v=a-c.eye;double z=dot(v,c.forward);
             return V{c.focal*dot(v,c.right),-c.focal*dot(v,c.up),z};

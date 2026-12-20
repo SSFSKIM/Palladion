@@ -121,8 +121,8 @@ struct Cone {
     Cone(const Camera& c,Pixel p){
         origin=c.ray(p.first,p.second);
         dx=c.right/c.focal;dy=-c.up/c.focal;
-        side={c.right+c.forward*((960-p.first)/c.focal),
-              -c.right+c.forward*((p.first+1-960)/c.focal),
+        side={c.right+c.forward*((c.cx-p.first)/c.focal),
+              -c.right+c.forward*((p.first+1-c.cx)/c.focal),
               -c.up+c.forward*((540-p.second)/c.focal),
               c.up+c.forward*((p.second+1-540)/c.focal)};
     }

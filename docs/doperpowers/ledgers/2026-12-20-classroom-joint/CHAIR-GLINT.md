@@ -1,6 +1,6 @@
-# Proposed stress view: look along a lit chair-leg facet
+# Stress view: look along a lit chair-leg facet
 
-**Design only, frozen before a render.** The previous [window](QUALITY.md)
+**Design frozen before a render** in `7a3f3b53b`. The previous [window](QUALITY.md)
 never shaded metal. Keep *all* Screen inputs and the contiguous aperture
 fixed. Aim the existing light's mirror direction at a real narrow metal
 facet, with a near silhouette and deeper backdrop in the same pixel.
@@ -102,3 +102,54 @@ All−fine lighting **at matched support**. They separate the effects
 of a missing boundary from a centroid approximation. Keep the
 actual RGB crops and compare ordered revisions, neighbour gradients,
 temporal jumps and their rounded counterparts.
+
+## Reading the opt-in test
+
+Only `quality` and `centroid` in `7545a66ca` use
+`-DPLD_CHAIR_GLINT`. Use the original commands and a separate empty
+crop directory. Their shared [admission](chair-glint.h) compares
+both opening poses with all shutter poses. At each opening it tests
+the ray to P against the BVH and projected sheets, the four ordered
+picks against direct rays and the sheet envelope, and per-owner
+areas and first moments against ranked visibility. A farther owner
+must be actual geometry, not sky. Its nearest possible axial depth
+over the entire square must exceed both facet planes' farthest
+possible depth by more than 1 cm. This sufficient test can miss
+real gaps; it cannot mistake a shared diagonal for one.
+
+`glintScreen` checks the preselected nonopaque Boundary masks;
+`glintStep` prints such steps for the 3×3 around P and the second
+pixel. In `glintBoundary`, area and share pairs are 45550 then
+45551, summed across those steps **over the whole crop**. Area is
+geometric; share divides each transmitted owner mass by that
+step's own Z. The raw field has no common scale across steps.
+`positiveRail` counts any positive transmitted rail mass; other
+coincidence counts use 1e−9 on area or normalized share for
+diagnostics only. That threshold does not gate either estimator
+or the full-crop scores. The two depth cohorts distinguish physical
+overlap before ink from simultaneous transmission behind ink.
+
+## Decision: keep boundary-conditioned backdrop integration
+
+Receipt `bcf29f06d:docs/doperpowers/ledgers/2026-12-20-classroom-joint/glint.counts`.
+Both openings hit 45550 at axial .528552 m. The two rail triangles
+held 56.52% of (926,421); 22.09% belonged to 46888 at about 1.078 m.
+The ordered lanes selected 45550, 45548, 46888 and 45551. Of 8,466
+nonopaque Boundary steps, 284 had the rail and a deeper surface,
+247 still transmitted both. C-200 at the anchor itself changed **no**
+display code despite eight cuts; one row above, the red difference
+was .482 codes. At B-201 (926,398), the first cut shifted the deeper
+share from .223 to .652. The rounded B jump changed there.
+
+Whole−All changed 32 endpoint pixels and **31 of 48,600 frame
+differences** (A/B/C: 12/6/13), up to two rounded levels, versus
+none in the original view. B's largest connected jump discrepancy
+ran five pixels down column 926. These are localized differences,
+not a perceptual threshold. Keep All for the timing comparison.
+
+Separately, All−Fine changed 26 rounded endpoint pixels but no
+rounded jumps. **Strict support failed at B** (primary 4 steps,
+raw 5); the six-step union had zero post-add code bound. Only the
+bounded-output comparison passed, not exact owner equivalence.
+Neither result measures a moving glint: this view held the camera
+fixed, and the two-layer clock pairing was not a synchronized sweep.

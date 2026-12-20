@@ -303,17 +303,18 @@ struct Canonical {
         double lo=std::max(nearZ,a.lo.z-pad),hi=std::min(farZ,a.hi.z+pad);
         if(lo>hi){++slabMiss;return {};}
         divisions+=4;
-        auto lower=[&](double v,int mid){
+        auto lower=[&](double v,double mid,double extent){
             v-=pad;
             double p=mid+c.focal*v/(v<0?lo:hi);
-            return int(std::ceil(std::clamp(p,0.,2.*mid)))-1;
+            return int(std::ceil(std::clamp(p,0.,extent)))-1;
         };
-        auto upper=[&](double v,int mid){
+        auto upper=[&](double v,double mid,double extent){
             v+=pad;
             double p=mid+c.focal*v/(v>0?lo:hi);
-            return int(std::floor(std::clamp(p,0.,2.*mid)))+1;
+            return int(std::floor(std::clamp(p,0.,extent)))+1;
         };
-        return {lower(a.lo.x,960),upper(a.hi.x,960),lower(a.lo.y,540),upper(a.hi.y,540)};
+        return {lower(a.lo.x,c.cx,c.width),upper(a.hi.x,c.cx,c.width),
+                lower(a.lo.y,540,c.height),upper(a.hi.y,540,c.height)};
     }
     Rect node(const Box& box,const Camera& c){
         auto support=[&](V n){
