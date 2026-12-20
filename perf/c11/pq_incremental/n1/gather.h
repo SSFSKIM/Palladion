@@ -1,5 +1,5 @@
-// Standalone eight-step N1 control. Only step zero calls Probe::build.
-// Subsequent views borrow one immutable program and independent palettes.
+// Standalone eight-step N1 control. Opening batches use the private
+// resolver; later views borrow one program and independent palettes.
 #pragma once
 #include <opening.h>
 
@@ -11,7 +11,7 @@ class Gather {
     size_t program_bytes=0, anchor_bytes=0, retained_bytes=0;
     size_t palette_bytes=0, mask_bytes=0, staged_bytes=0;
     size_t temporary_bytes=0, setup_bytes=0;
-    size_t nominations=0, nominated_union=0;
+    size_t nominations=0, nominated_union=0, opening_sites=0;
   };
   Gather(render::tier0::ThreadPool&,render::tier0::PathResource);
 
@@ -27,6 +27,7 @@ class Gather {
   std::span<const uint8_t> changed() const;
 
  private:
+  bool advance(const scene::FrameDescription&);
   Probe probe;
   std::optional<retained::View> last_pose;
   std::vector<render::tier0::Paint> staged; // k1..6; k7 uses Producer's live binding

@@ -54,6 +54,7 @@ TEST_F(MathPackage, GatherBoundedOpening) {
     const auto& cost=g.cost();
     EXPECT_GT(cost.setup_bytes,0u);
     EXPECT_LT(cost.setup_bytes,128u<<10);
+    EXPECT_EQ(cost.opening_sites,oracle.last().resolved);
     EXPECT_EQ(g.seed(),oracle.last().seed);
     EXPECT_TRUE(std::ranges::equal(g.changed(),oracle.changed()));
     const auto expected=oracle.pin();
