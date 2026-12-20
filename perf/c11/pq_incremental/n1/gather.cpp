@@ -132,6 +132,87 @@ void nominate(const auto& a,const std::array<retained::View,K>& palette,
   });
 }
 
+namespace opening_pixel {
+using namespace render::tier0;
+#include "gather-state.inc"
+constexpr size_t reset_bytes=sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::sc);
+
+// Only admitted dense k0 bindings reach this path. Tag the private
+// opening palette at seed, not the producer's live binding. On hot hits
+// finish checking the entire guard before rebinding any rank.
+size_t direct(auto& a,const retained::View& current,bool seed,std::vector<uint8_t>& changed,
+              std::vector<U>& edits,Gather::Cost& cost) {
+  auto fb=current;
+  if (seed) {
+    for (U i=0;i<a.paints.size();++i) a.paints[i].entity=i+1;
+    fb.paints=a.paints;
+  } else {
+    a.compiled=a.compiled && std::ranges::equal(a.paints,current.paints,prior::compatible);
+    edits.assign(a.raw.size(),0);
+    scatter<1>(a,{a.compiled},[&](U page,unsigned,U mask){ edits.at(page)|=mask; },[&](U i) {
+      auto& old=a.paints[i];
+      const auto& next=current.paints[i];
+      if (std::memcmp(old.color,next.color,sizeof(Paint::color))) {
+        old=next; // also replace fixed colour, opaque flag and label
+        cost.opening_paint_writes+=sizeof(Paint);
+        return 1u;
+      }
+      if (old.entity!=next.entity) {
+        old.entity=next.entity;
+        cost.opening_paint_writes+=sizeof(U);
+      }
+      return 0u;
+    });
+  }
+
+  int sb[4];
+  for (int k=0;k<4;++k) sb[k]=int((fb.sample_bits>>(8*k))&255);
+  for (U t=0;t<fb.columns.size();++t) {
+    if (!fb.columns[t]) continue;
+    const U* h=fb.tiles.data()+4*t;
+    const U first=h[0],count=h[1],dbase=h[2],complex4=h[3];
+    for (U m=fb.columns[t];m;m&=m-1) {
+      const U d=a.page(t,m&-m);
+      // Each page has a unique ordinal. Once gathered in a register,
+      // its candidate word can be replaced by the exact difference.
+      const U candidates=seed ? UINT32_MAX : edits[d];
+      if (!candidates) continue;
+      ++cost.opening_pages;
+      cost.opening_sites+=std::popcount(candidates);
+      U exact=0;
+      for (U bits_left=candidates;bits_left;bits_left&=bits_left-1) {
+        const U i=std::countr_zero(bits_left);
+        const int lx=8*std::countr_zero(m)+int(i%8), ly=int(i/8);
+        Pixel s;
+#include "gather-pixel.inc"
+        Record value;
+        for (U channel=0;channel<4;++channel) {
+          value[channel]=std::bit_cast<uint16_t>(_Float16(acc[channel]));
+          value[4+channel]=std::bit_cast<uint16_t>(_Float16(1.f-s.t[channel]));
+        }
+        if (seed) a.owners[32*d+i]=s.entity;
+        else {
+          if (value==a.raw[d][i]) continue;
+          exact|=1u<<i;
+        }
+        a.raw[d][i]=value;
+      }
+      if (!seed) {
+        edits[d]=exact;
+        if (exact) changed[t]|=uint8_t(m&-m);
+      }
+    }
+  }
+  if (seed) {
+    for (size_t i=0;i<a.paints.size();++i) a.paints[i].entity=current.paints[i].entity;
+    cost.opening_paint_writes=2*sizeof(U)*a.paints.size(); // tag + restore
+  }
+  // Named scratch, not a stack-frame estimate. Stock per-command
+  // arithmetic and allocator metadata excluded on both paths.
+  return sizeof(fb)+sizeof(sb)+sizeof(Pixel)+4*sizeof(float)+sizeof(Record);
+}
+}  // namespace opening_pixel
+
 struct Batch {
   std::array<U,32> pages, ordinals, masks;
   Overlay image;
@@ -145,7 +226,7 @@ struct Batch {
 // A seed must tag every lane, not just proof survivors. No reader exists
 // while the anchor is being written, so its own palette can hold the tags.
 size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
-               std::vector<uint8_t>& changed,std::vector<U>& edits,size_t& sites) {
+               std::vector<uint8_t>& changed,std::vector<U>& edits,Gather::Cost& cost) {
   std::vector<std::array<U,1>> touched;
   if (seed) {
     for (U i=0;i<a.paints.size();++i) a.paints[i].entity=i+1;
@@ -158,6 +239,7 @@ size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
   }
   Batch b;
   auto flush=[&] {
+    ++cost.opening_calls;
     resolve_pages(v,std::span(b.pages).first(b.size),pool,b.image,std::span(b.masks).first(b.size));
     for (size_t j=0;j<b.size;++j) {
       const U d=b.ordinals[j], page=b.pages[j];
@@ -180,19 +262,24 @@ size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
       const U d=a.page(t,m&-m);
       const U mask=seed ? UINT32_MAX : touched.at(d)[0];
       if (!mask) continue;
-      sites+=std::popcount(mask);
+      ++cost.opening_pages;
+      cost.opening_sites+=std::popcount(mask);
       b.pages[b.size]=8*t+std::countr_zero(m);
       b.ordinals[b.size]=d;
       b.masks[b.size++]=mask;
       if (b.size==b.pages.size()) flush();
     }
   if (b.size) flush();
+  cost.opening_clear=cost.opening_pages*32*36;
+  cost.opening_planes=cost.opening_sites*36;
+  cost.opening_read=cost.opening_sites*(seed ? 36 : 32);
+  cost.opening_paint_writes=a.paints.size()*(sizeof(Paint)+(seed ? sizeof(U) : 0));
   return b.bytes(pool)+touched.capacity()*sizeof(touched.front());
 }
 }  // namespace
 
-Gather::Gather(ThreadPool& pool,PathResource paths,Lookup mode)
-    : probe(pool,std::move(paths)),lookup(mode) {}
+Gather::Gather(ThreadPool& pool,PathResource paths,Lookup mode,Refresh opening_mode)
+    : probe(pool,std::move(paths)),lookup(mode),refresh_mode(opening_mode) {}
 
 const Surface& Gather::opening() const {
   if (!last_pose) throw std::logic_error("unpaired exposure");
@@ -247,10 +334,16 @@ bool Gather::advance(const scene::FrameDescription& f) {
     work.setup_bytes=a->starts.size()*sizeof(U); // layout cursor
   }
   std::ranges::fill(probe.different,0);
-  work.setup_bytes=std::max(work.setup_bytes,
-      refresh(*a,v,seed,probe.pool,probe.different,probe.edits,work.opening_sites));
-  if (!std::ranges::equal(a->paints,v.paints,prior::compatible)) a->compiled=false;
-  std::ranges::copy(v.paints,a->paints.begin()); // unconditionally rebind labels
+  if (refresh_mode==Refresh::Inline) {
+    work.setup_bytes=std::max(work.setup_bytes,
+        opening_pixel::direct(*a,v,seed,probe.different,probe.edits,work));
+  } else {
+    work.setup_bytes=std::max(work.setup_bytes,
+        refresh(*a,v,seed,probe.pool,probe.different,probe.edits,work));
+    if (!std::ranges::equal(a->paints,v.paints,prior::compatible)) a->compiled=false;
+    std::ranges::copy(v.paints,a->paints.begin());
+  }
+  work.opening_resets=work.opening_sites*opening_pixel::reset_bytes;
   if (!a->compiled && std::ranges::all_of(v.paints,[](const Paint& p){return prior::compatible(p,p);}))
     work.setup_bytes=std::max(work.setup_bytes,compile_white(*a,v));
   work.fetches=cost.fetches;
