@@ -1,0 +1,38 @@
+// One-shot, validated authored exposure; not a path validator.
+// FrameSnapshot storage and resource byte spans may expire after open.
+#pragma once
+#include "motion_band.h"
+#include "palladion/curve/stroke.h"
+#include "palladion/render/tier0/overlay.h"
+
+namespace palladion::pq::motion {
+// Original local path, actual path-to-pixel transform and device style.
+// -2: ineligible, -1: outside all strip rows, else first possible row.
+int stroke_row(const curve::Path&,const curve::Affine&,const curve::StrokeStyle&);
+
+struct GateCost {
+  size_t strokes=0,eligible=0,culled=0,expanded=0,points=0,controls=0;
+  size_t retained_bytes=0,temporary_bytes=0,rescheduled=0,fetches=0;
+  size_t recipes=0,reads=0;
+};
+std::ostream& operator<<(std::ostream&,const GateCost&);
+
+class Gate {
+  render::tier0::OverlayLists lists;
+  Frame frame;
+  std::vector<uint32_t> opening;
+  GateCost work;
+  bool used=false,ready=false;
+ public:
+  bool open(const schema::FrameSnapshot&,const render::tier0::PathResource&);
+  BandCost roll(render::tier0::ThreadPool&,const std::function<void(const Band&)>&,
+                BandProof=BandProof::Wide);
+  const GateCost& cost() const { return work; }
+  std::span<const uint32_t> labels() const { return opening; }
+  // Draws expose original slot order and labels. Deferred strokes point
+  // to local centrelines: not suitable for standalone strip building.
+  std::span<const render::tier0::Draw> draws(size_t k) const { return frame.at(k).draws; }
+  int first_row(size_t k,size_t i) const;
+  bool eligible(size_t k,size_t i) const { return first_row(k,i)!=-2; }
+};
+} // namespace palladion::pq::motion
