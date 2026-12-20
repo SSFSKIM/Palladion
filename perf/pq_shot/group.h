@@ -43,7 +43,7 @@ struct Counts {
     size_t attempts=0, fallback=0, posts=0, max_posts=0, column_updates=0;
     size_t binds=0, uses=0, decode_lanes=0, visits=0;
     size_t mask_pairs=0, mask_uses=0, holes=0;
-    size_t slot_reads=0, slot_uses=0, row_checks=0;
+    size_t slot_reads=0, slot_uses=0, row_checks=0, slot_bytes=0, row_tests=0;
   } packet;
 };
 
@@ -163,7 +163,7 @@ constexpr size_t zero_arrays=sizeof(Pixel::fm)+sizeof(Pixel::fc)+sizeof(Pixel::s
 } // namespace scalar
 using scalar::DirectLanes;
 using scalar::Temporal;
-using Ordinal=Temporal; // falsifier: substitute the existing pointer packet
+using scalar::Ordinal;
 
 // Precondition: one successful Gather::build, consumed once, in order.
 // On bypass the caller revokes history; on error discard the submission.
@@ -182,10 +182,13 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   }
   r.history_bytes=sizeof(History)+history.later.capacity()*sizeof(U);
   Scratch scratch;
+  constexpr bool packet=std::is_same_v<Raster,Temporal> || std::is_same_v<Raster,Ordinal>;
   Raster raster=[&]() -> Raster {
-    if constexpr (std::is_same_v<Raster,Temporal>) {
+    if constexpr (packet) {
       r.view_binds=7;
-      return Temporal(g);
+      r.packet.slot_bytes=Raster::limit*sizeof(typename Raster::Post);
+      if constexpr (std::is_same_v<Raster,Ordinal> && Ordinal::supports_offsets) r.packet.row_tests=49;
+      return Raster(g);
     }
     else return {};
   }();
@@ -211,7 +214,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
       }
       U previous=0, later=0;
       bool handled=false;
-      if constexpr (std::is_same_v<Raster,Temporal>) {
+      if constexpr (packet) {
         // One ordered stream per nominated lane, not seven page buffers.
         // Observer diagnostics follow this order; the colour sink only
         // consumes page() and never sees a partial submission.
@@ -293,7 +296,7 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
                   (r.overlay_calls ? sizeof(uint64_t)*size_t(pool.size()) : 0);
   // Charge the entire bank even when a lane uses fewer than seven
   // poses. Slots and borrowed views are already inside sizeof(Raster).
-  if constexpr (std::is_same_v<Raster,Temporal>)
+  if constexpr (packet)
     r.scratch_bytes+=7*sizeof(scalar::Pixel)+8*sizeof(U)+4*sizeof(int)+2*sizeof(U);
   history.valid=true;
   return r;
@@ -307,7 +310,7 @@ inline size_t stage_peak(const auto& cost) {
 inline void lookup_cost(std::ostream& out,const auto& c,const Counts& r) {
   if constexpr (requires { c.schedule_bytes; c.nomination_bytes; c.base_bytes; c.lookup_bytes; })
     out<<" lookup_operands_B="<<c.schedule_bytes+c.nomination_bytes+
-        c.base_bytes*r.view_binds+c.lookup_bytes*r.paints;
+        c.base_bytes*r.view_binds+c.lookup_bytes*r.paints+sizeof(uint16_t)*r.packet.slot_reads;
 }
 
 inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
@@ -320,7 +323,7 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
   // one read per nominated spatial lane. Include rejected prefixes.
   const size_t list_io=sizeof(U)*(8*p.attempts+2*p.column_updates+p.decode_lanes);
   const size_t post_io=8*(p.posts+p.visits);
-  const size_t ptr_io=sizeof(const render::tier0::Paint*)*(p.binds+p.uses);
+  const size_t ptr_io=p.binds ? sizeof(const render::tier0::Paint*)*(p.binds+p.uses) : 0;
   // One local MASK pair write, one decode and one pair per complex
   // application. Count distinct words per use, not repeated operands.
   const size_t pair_io=8*(2*p.mask_pairs+p.mask_uses);
@@ -339,11 +342,13 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
      <<" packets="<<p.attempts<<" fallback="<<p.fallback<<" posts="<<p.posts
      <<" max_posts="<<p.max_posts<<" decode_lanes="<<p.decode_lanes<<" visits="<<p.visits
      <<" view_binds="<<r.view_binds<<" bindings="<<p.binds<<" applications="<<p.uses
+     <<" row_tests="<<p.row_tests<<" row_mask_reads="<<p.row_checks
+     <<" slot_reads="<<p.slot_reads<<" slot_uses="<<p.slot_uses
      <<" packet_holes="<<p.holes<<" role_tests="<<7*(p.posts+p.decode_lanes)
      <<" local_list_IO_B="<<list_io<<" local_post_IO_B="<<post_io<<" local_ptr_IO_B="<<ptr_io
-     <<" local_mask_IO_B="<<pair_io<<" packet_local_IO_B="<<list_io+post_io+ptr_io+pair_io
+     <<" local_mask_IO_B="<<pair_io<<" packet_local_IO_B="<<list_io+post_io+ptr_io+pair_io+p.row_checks
      <<" packet_state_B="<<7*sizeof(scalar::Pixel)<<" packet_views_B="<<sizeof(Temporal::Views)
-     <<" packet_slots_B="<<Temporal::limit*sizeof(Temporal::Post)
+     <<" packet_slots_B="<<p.slot_bytes
      <<" local_zero_arrays_B="<<scalar::zero_arrays*r.scalar_calls
      <<" local_raw_B="<<sizeof(Raw)*r.scalar_calls<<" overflows="<<r.overflows
      <<" raw_transition_write_B="<<sizeof(Raw)*r.run_writes
