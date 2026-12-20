@@ -152,3 +152,23 @@ payloads, clocks, profile and pixels matched the separate fresh
 600-picture encode. The verification pass probed and decoded 2,424
 pictures including isolated cuts and the stale negative; that work
 is not the revision cost.
+
+## Discover a repair interval from two authored packages
+
+[Private CPU build and offline replay](2026-12-20-tangent-plan.counts)
+at `5cdf1d3c1`. In a fresh private TMPDIR with matching SDK, daemon
+and pld-ir, run [tangent_plan.py](../../../cpp/media/tests/delivery/tangent_plan.py)
+as `capture "$TMPDIR/pair.json"`, then `replay` on that file with
+the emitted digest. Two uncached 30 Hz builds of the translated
+tangent lesson, changing one emphasis scale 1.05 → 1.15. The
+[1800,2040) one-step CPU rows matched in forward and reverse order
+in each version. Between versions 47 positions changed, with
+24 distinct new keys.
+
+If **both** movies have independently restartable units aligned
+every twelve pictures, the minimum repair interval is [1872,1932),
+60 of 240. Substituting the original first dirty unit fails at
+1878. Offset one version's interior starts by one and no internal
+common cut remains: repair all 240. This proves planning on
+actual CPU keys only. Neither reset schedule was observed here;
+no device keys, encoded output or reusable bytes certified.

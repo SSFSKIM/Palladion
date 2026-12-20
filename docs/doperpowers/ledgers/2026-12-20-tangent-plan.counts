@@ -1,0 +1,8 @@
+# 5cdf1d3c1 private Linux CPU pair capture + digest-checked offline replay
+PAIR_SHA256 bad9838d1fc6d434f5001e4a4d6cefa8652e60c2375b57f20b9d8de9173b47d9
+before package 9a73cd32b0ba594c26691881873fdf4adb9b61176ae10122b8c9104e9764be20 ordered CPU SHA256 33a56c4e55a3f0a57db4375b034f0af63ecf070adb7b4f1585f4ba6009d983a5
+after package d69948fcc6abc5249525c3af301287865f05caafa9466ee25ad807d905dbbb3e ordered CPU SHA256 ce483af3b9dd9a543a8496016cc4e61d49228d8acc6298810336ba3281135513
+domain CPU frame keys ONLY window 1800 2040 steps 1 changed 47 new_distinct 24
+HYPOTHETICAL G12 spans [(1800, 1872, 'keep'), (1872, 1932, 'repair'), (1932, 2040, 'keep')] units 20 conditional_keep 180 conditional_repair 60 REFUSED stale unit (1872, 1884) first mismatch 1878
+DISJOINT interior starts spans [(1800, 2040, 'repair')] units 1 conditional_keep 0 conditional_repair 240 REFUSED stale unit (1800, 2040) first mismatch 1878
+PASS stale-unit control. Certified reuse 0: no verified donor/profile, reset closure, isolated or joined decode. No device keys/epoch/preset.
