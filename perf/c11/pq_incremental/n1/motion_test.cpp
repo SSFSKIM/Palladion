@@ -71,7 +71,8 @@ struct Art {
 
 struct MotionTrial {
   ThreadPool pool{1};
-  Producer producer{pool};
+  Producer producer;
+  explicit MotionTrial(Producer::Repair mode=Producer::Repair::ResidentRows):producer(pool,mode) {}
   Witness check;
   auto visit(const char* name,const Art& a,Route route) {
     const bool accepted=producer.build(a.frame,a.moving);
@@ -193,7 +194,7 @@ TEST(Motion,PanAndBroadRefuseAndInvalidate) {
 }
 
 TEST(Motion,NoIdleRepairDonor) {
-  MotionTrial r;
+  MotionTrial r(Producer::Repair::OnDemand);
   for (unsigned pose:{0u,1u,13u,0u,99u}) {
     Art a;
     a.paint(pose,pose==99);
@@ -202,10 +203,16 @@ TEST(Motion,NoIdleRepairDonor) {
     EXPECT_EQ(w.buckets,0u);
     EXPECT_EQ(w.standby,0u);
     EXPECT_LT(w.segments,c.fresh_segments);
-    if (pose==99) EXPECT_EQ(w.repairs,0u);
-    else EXPECT_GT(w.switched,0u);
+    if (pose==99) {
+      EXPECT_EQ(w.repairs,0u);
+      EXPECT_EQ(w.mask_bytes,0u);
+    } else {
+      EXPECT_GT(w.switched,0u);
+      EXPECT_GT(w.selected,0u);
+      EXPECT_LT(w.selected,a.moving.size()/2);
+    }
   }
-  MotionTrial hidden;
+  MotionTrial hidden(Producer::Repair::OnDemand);
   for (bool thin:{false,true}) {
     Art a;
     a.hidden(thin);

@@ -16,8 +16,15 @@ function(pq_motion_target)
   string(REPLACE "double now_ms()" "[[maybe_unused]] double now_ms()" sweep "${sweep}")
   string(REPLACE "struct StripBuilder::Impl {" "struct MotionEngine {
     std::span<uint8_t> contact;
+    std::span<uint16_t> owner;
     std::span<const uint8_t> base;" sweep "${sweep}")
   string(REPLACE "explicit Impl(" "explicit MotionEngine(" sweep "${sweep}")
+  # Owner is read only when the participation count is exactly one.
+  set(bump "if (s.counts[size_t(x)] < 255) ++s.counts[size_t(x)];")
+  string(REPLACE "${bump}" "{
+    if (!owner.empty()) owner[size_t(R)*s.counts.size()+x]=uint16_t(items[size_t(i)].paint);
+    ${bump}
+  }" sweep "${sweep}")
   # Save local participation before any winding culls. Condition the
   # dynamic sweep on the static draws, never on their emitted commands.
   string(REPLACE "// pass 2: sweep and emit, in paint order"
