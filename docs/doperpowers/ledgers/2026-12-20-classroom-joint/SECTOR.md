@@ -81,3 +81,48 @@ is recorded, not evidence of a permissible approximation.
   and first moments, not owner centroid error. No automatic
   fallback. A PASS confirms controls and cohort, **not** that
   every arithmetic choice worked.
+
+## One correction: reject ambiguous owner masks before clipping
+
+The original `ab358b0e1` run (`c6546681d:docs/doperpowers/ledgers/2026-12-20-classroom-joint/sector.counts`)
+had 14 invalid fan32, 10 fan64, three sectors32 and one sectors64
+step across both replays. The **valid** sectors32 maximum normalized
+mass L1 was 1.00000001 at (1745,557): it passed positivity and
+centroid checks. Those checks never required conservation against
+the input strips. The signed f32 path also generated a spurious
+mass near the size of the entire transmitted pixel.
+
+If a positive 3D polygon rounds to a point, each of its clipping
+inequalities becomes 0 ≥ 0. It admits another copy of *everything*,
+not a tiny fraction. The synthetic control puts a 2⁻⁶⁰ owner near
+(.5,.5) under fully opaque ink, with transmission only at x ≥ .75.
+All four of that owner's vertices round together at binary32.
+
+Amendment `d65371cc9` keeps the four comparators and adds one
+adaptive sector estimate. Preflight each consecutive turn of each
+binary32 mask: a determinant not greater than four float epsilons
+times the L1 lengths of the two local vectors sends the whole step
+straight to binary64. This scale accounts for uncertainty in
+unit-square coordinates. It does not delete a small owner or prove
+all later intersections well conditioned.
+
+For this positive-strip arm only, do not accumulate impossible
+negative fan triangles from clipping convex polygons. Record every
+such triangle and its total magnitude relative to the uncut strip
+mass. Independently sum the areas of all emitted strips. Retry the
+original inputs in binary64 if physically invalid or suspect,
+including when relative mass imbalance plus omitted magnitude
+exceeds 8e−6. This is a routing heuristic, not a quality tolerance.
+An unresolved binary64 fault remains visible. `sectorGuard` counts
+turn tests, early promotions and late retries. Charge **both**
+`attempt32` and `attempt64` work rows; the latter includes the
+early promotions and the reruns. Binary64 requires retention of
+the original inputs. This is not an all-float device path.
+
+The witness address selects extra **reporting only**. `sectorMask`
+gives per-piece areas and coordinates but per-face normalized
+transmission (repeated for disconnected pieces of that face).
+`sectorDisplay` compares base RGB for both eight-step exposures:
+original and adaptive sectors on hard steps, unchanged area or
+one-line centroid on the others, versus the high projected field.
+The same packed records determine maximal runs in all three.
