@@ -29,6 +29,7 @@
 #include "calibrate_filter.h"
 #include "stamp_gaps.h"
 #include "graph_open.h"
+#include "take.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -96,27 +97,27 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
       for (std::uint32_t round = 0; round < kRounds; ++round)
         for (Lowering& l : ls) {
           const check::Run r = run_of(ch, "cost.runs." + ch.name + "." + l.name, w, h, l.tuning);
-          // Its span (gpu_span_ns) includes the next unit's admission: a sample whose admission waited is void.
-          std::uint32_t voided = 0;
-          Outcome failed;
-          failed.error = "every retake of the sample waited for room";
-          // A failed execution returns its own error at once; only a successful one that waited is re-taken.
-          Outcome out = unwaitedSample<Outcome>(
-              [&](std::uint64_t& waits) {
-                Outcome o = execute(&l == &ls[0] ? reference : ex, r);
-                waits = o.room_waits;
-                return o;
-              },
-              [](const Outcome& o) { return o.error.empty(); }, failed, voided);
-          if (voided) std::printf("graph-cost runs %s: %u timed sample(s) voided (an admission waited), re-taken\n",
-                                  r.name.c_str(), voided);
-          ASSERT_EQ(out.error, "") << r.name;
+          // One timed sample (take.h): its span (gpu_span_ns) includes the next unit's admission, so one that waited for
+          // room is void and re-taken; one that failed, or ran no segment, or left one without a GPU interval, fails
+          // by name at once and enters no figure.
+          const Taken<Outcome> taken = take<Outcome>(r.name, [&](std::uint64_t& waits) {
+            Outcome o = execute(&l == &ls[0] ? reference : ex, r);
+            waits = o.room_waits;
+            if (!o.error.empty()) return Measured<Outcome>::failed(r.name + ": " + o.error);
+            if (!o.segments_run) return Measured<Outcome>::failed(r.name + ": no segment ran");
+            if (o.segments_timed != o.segments_run)
+              return Measured<Outcome>::failed(r.name + ": " + std::to_string(o.segments_run - o.segments_timed) +
+                                               " submitted segment(s) without a GPU interval");
+            return Measured<Outcome>::ok(std::move(o));
+          });
+          if (taken.voided)
+            std::printf("graph-cost runs %s: %u timed sample(s) voided (its frames waited for room), re-taken\n",
+                        r.name.c_str(), taken.voided);
+          ASSERT_TRUE(taken.value) << taken.error;
+          Outcome out = *taken.value;
           if (&l == &ls[0]) {
             EXPECT_TRUE(out.runs.empty() && !out.time_cuts) << r.name << ": the whole lowering was cut";
           }
-          ASSERT_GT(out.segments_run, 0u) << r.name;
-          ASSERT_EQ(out.segments_timed, out.segments_run)
-              << r.name << ": " << out.segments_run - out.segments_timed << " submitted segment(s) without a GPU interval";
           l.gpu.push_back(out.gpu_ns);
           l.span.push_back(out.gpu_span_ns);
           l.record.push_back(out.record_ms);

@@ -28,7 +28,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/instance.h"
@@ -175,10 +177,16 @@ class RoomWait {
   // A LoansEnd redo (recordWaiting): one round, under the same cap.
   void redo() { ++redos_, ++rounds_; }
 
-  // "" while the call's absolute deadline (its start plus the cap) is ahead, else its timeout: checked before every
-  // retry, whether or not what it waited on is ready, so no retry runs past the cap.
-  std::string late(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused) const {
-    return clock::now() < t0_ + cap_ ? std::string() : timeout(b, r, refused);
+  // The one gate every layer call of the helper passes (an admission, a record, a growth, a unit's stream regions, a
+  // whenRoom, the reclaim step, a readmitted frame's stream data, and an ended frame's release before its
+  // readmission): the call's absolute deadline (its start plus the cap) is checked BEFORE the layer is called, whatever
+  // answered before it, so no call reaches the layer past the cap and no retry loop outlives it. "" with `call` made,
+  // or the timeout (with `request`, the latest refusal's figures and the pool's) with nothing called.
+  template <class Call>
+  std::string step(gpu::Budget& b, const std::string& request, Call&& call) {
+    if (clock::now() >= t0_ + cap_) return timeout(b, last_, request);
+    std::forward<Call>(call)();
+    return {};
   }
 
   // The cap's failure: the pool's figures, and the arm's other frames where it holds some (a wait they starve).
@@ -196,8 +204,15 @@ class RoomWait {
   // `frame` is the frame whose placement waits (null for an admission).
   std::string onTicket(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused,
                        const std::shared_ptr<gpu::Frame>& frame = nullptr) {
+    last_ = r;
     auto s = pend(frame, refused);
-    if (!b.whenRoom(r.ticket(), [s] { s->fire(true, {}); })) {
+    bool registered = false;
+    if (std::string e = step(b, refused, [&] { registered = b.whenRoom(r.ticket(), [s] { s->fire(true, {}); }); });
+        !e.empty()) {
+      s->settle();
+      return e;
+    }
+    if (!registered) {
       s->settle();
       return failure(b, r, refused, "was refused with a ticket its budget does not wait on (a harness defect)");
     }
@@ -211,9 +226,14 @@ class RoomWait {
     gpu::Budget& b = d_.frameBudget();
     const std::string asked = "a growth of " + std::to_string(bytes) + " bytes";
     auto s = pend(frame, asked);
-    const gpu::Grow g = grow([s](bool granted, const std::string& why) { s->fire(granted, why); });
+    gpu::Grow g = gpu::Grow::Refused;
+    const auto fire = [s](bool granted, const std::string& why) { s->fire(granted, why); };
+    if (std::string e = step(b, asked, [&] { g = grow(fire); }); !e.empty()) {
+      s->settle();
+      return e;
+    }
     if (g != gpu::Grow::Waiting) s->settle();
-    if (g == gpu::Grow::Granted) return late(b, {}, asked);
+    if (g == gpu::Grow::Granted) return {};
     if (g == gpu::Grow::Refused) return failure(b, {}, asked, "was refused at once (larger than its budget can ever hold)");
     if (std::string e = block(b, {}, asked, s); !e.empty()) return e;
     if (!s->granted)
@@ -285,23 +305,25 @@ class RoomWait {
       //  - a round progressed only when freed() > 0: the non-speculative bytes whose release this step completed.
       //    Speculative bytes, deferred frees and pressure only just started are not progress, so a loop of refuse,
       //    make and free never looks like it. Either way the wait stays on the event, under the same cap.
-      const gpu::Reclaimed rc = d_.reclaim();
+      std::optional<gpu::Reclaimed> reclaimed;
+      if (std::string e = step(b, refused, [&] { reclaimed = d_.reclaim(); }); !e.empty()) return e;
+      const gpu::Reclaimed& rc = *reclaimed;
       if (!rc.allowed) return failure(b, r, refused, "could not run the reclaim step (refused on a frame-path thread: a harness defect)");
       if (rc.freed() > 0) ++freed_rounds_;
     }
     std::unique_lock<std::mutex> l(s->m);
     const bool set = s->cv.wait_until(l, t0_ + cap_, [&] { return s->set; });
     l.unlock();
-    // A predicate wait answers "set" past the deadline too (an event called before the wait began, at once): the
-    // deadline is checked on its own, so no event that keeps answering at once retries past the cap.
-    if (!set) return timeout(b, r, refused);
-    return late(b, r, refused);
+    // A predicate wait answers "set" past the deadline too (an event called before the wait began, at once): what the
+    // caller calls next passes the gate (step), so no event that keeps answering at once retries past the cap.
+    return set ? std::string() : timeout(b, r, refused);
   }
 
   gpu::Device& d_;
   std::string what_;
   std::chrono::milliseconds cap_;
   HeldOthers others_;
+  gpu::Refusal last_;  // the latest refusal waited on: a timeout's figures
   clock::time_point t0_;
   std::uint64_t rounds_ = 0, redos_ = 0, freed_rounds_ = 0;
 };
@@ -328,8 +350,16 @@ inline bool admittedWithoutLoans(const std::shared_ptr<gpu::Frame>& f) {
 // The one admission (check_opens.sh's single exception): admits `r` on `b`, waiting while the answer is a Wait and
 // retrying with the latest refusal's lineage, until a frame or a Never. Null with `error` otherwise.
 inline std::shared_ptr<gpu::Frame> admitWith(RoomWait& w, gpu::Budget& b, gpu::Reservation r, std::string& error) {
+  const std::string asked = "a frame of " + std::to_string(r.total()) + " bytes";
   for (;;) {
-    gpu::Admission a = w.device().admit(b, r);
+    gpu::Admission a;
+    if (std::string e = w.step(b, asked, [&] {
+          a = w.device().admit(b, r);
+        });
+        !e.empty()) {
+      error = e;
+      return nullptr;
+    }
     if (a.frame) {
       if (r.noLoan) markAdmittedWithoutLoans(a.frame);
       return std::move(a.frame);
@@ -403,12 +433,17 @@ inline std::string redoWithoutLoans(RoomWait& w, std::shared_ptr<gpu::Frame>& fr
     return w.what() + ": CONTRACT VIOLATION: the frame readmitted without loans (Reservation::noLoan) met "
            "OwnEvent(LoansEnd) again at " + where + ", which a redo without loans does not meet (gpu.h, "
            "Refusal::Action::LoansEnd): " + text;
-  if (std::string e = w.late(*readmit->budget, {}, where + ", answered OwnEvent(LoansEnd)"); !e.empty()) return e;
-  w.redo();
-  // The ended frame is released, and stays the caller's until its readmission is served: a readmission refused (a
-  // Never, the cap) leaves the caller the ended frame, never a null one (releasing it again changes nothing).
-  std::shared_ptr<gpu::Frame> ended = std::move(frame);
-  ended->release();
+  // The ended frame is released through the gate, and stays the caller's until its readmission is served: past the
+  // deadline it is not released at all, and a readmission refused (a Never, the cap) leaves the caller the ended
+  // frame, never a null one (releasing it again changes nothing).
+  std::shared_ptr<gpu::Frame> ended;
+  if (std::string e = w.step(*readmit->budget, where + ", answered OwnEvent(LoansEnd)", [&] {
+        w.redo();
+        ended = std::move(frame);
+        ended->release();
+      });
+      !e.empty())
+    return e;
   gpu::Reservation again = readmit->reservation;
   again.noLoan = true;
   again.retryOf = {};
@@ -419,7 +454,8 @@ inline std::string redoWithoutLoans(RoomWait& w, std::shared_ptr<gpu::Frame>& fr
     return w.what() + ": the frame ended for its loans (OwnEvent(LoansEnd) at " + where + ") was not readmitted: " + e;
   }
   if (readmit->unit) return prepareWith(w, frame, *readmit->unit, readmit);
-  if (readmit->stream) readmit->stream(*frame);
+  if (readmit->stream)
+    return w.step(*readmit->budget, "the readmitted frame's stream data", [&] { readmit->stream(*frame); });
   return {};
 }
 
@@ -438,7 +474,13 @@ inline std::string prepareWith(RoomWait& w, std::shared_ptr<gpu::Frame>& frame, 
   for (;;) {
     std::string e;
     PrepareRefusal pr;
-    if (graph::prepare(*p.instance, p.unit, *frame, *p.ctx, &e, PrepareOptions{&pr})) return {};
+    bool prepared = false;
+    if (std::string gate = w.step(w.device().frameBudget(), "the unit's stream regions", [&] {
+          prepared = graph::prepare(*p.instance, p.unit, *frame, *p.ctx, &e, PrepareOptions{&pr});
+        });
+        !gate.empty())
+      return gate;
+    if (prepared) return {};
     const gpu::Refusal& r = pr.refusal;
     const std::string region = "the stream region of " + std::to_string(pr.bytes) + " bytes (key " +
                                std::to_string(pr.key) + ")";
@@ -514,7 +556,11 @@ inline Recorded recordWaiting(gpu::Device& d, std::shared_ptr<gpu::Frame>& frame
   };
   if (std::string e = w.busy(frame.get()); !e.empty()) return done(e);
   for (;;) {
-    out.rec = d.record(frame, g, bindings, labels);
+    if (std::string e = w.step(d.frameBudget(), "the graph's placement", [&] {
+          out.rec = d.record(frame, g, bindings, labels);
+        });
+        !e.empty())
+      return done(e);
     if (out.rec->state() == gpu::RecordingState::Recording) return done({});
     const gpu::Refusal r = out.rec->refused();
     const std::string text = out.rec->refusal();
@@ -523,7 +569,9 @@ inline Recorded recordWaiting(gpu::Device& d, std::shared_ptr<gpu::Frame>& frame
       case gpu::Refusal::State::Wait: {
         std::string e;
         if (r.obstacle() == gpu::RoomObstacle::Frame) {
-          e = w.onGrow(frame, frame->shortfall(g), [&](auto fire) { return frame->grow(g, std::move(fire)); });
+          std::uint64_t ask = 0;
+          e = w.step(d.frameBudget(), "the graph's shortfall", [&] { ask = frame->shortfall(g); });
+          if (e.empty()) e = w.onGrow(frame, ask, [&](auto fire) { return frame->grow(g, std::move(fire)); });
         } else {
           e = w.onTicket(d.frameBudget(), r, "the graph's placement: " + text, frame);
         }
@@ -566,24 +614,6 @@ inline Grown growWaiting(gpu::Device& d, const std::shared_ptr<gpu::Frame>& fram
   out.granted = out.error.empty();
   out.waits = w.rounds();
   return out;
-}
-
-// A timed sample whose admission or placement waited is void: `take` runs the sample and says how many rounds it
-// waited. A sample that failed (`ok` false) is returned at once, with its own error, waited or not; a successful one
-// that waited is discarded and re-taken, at most `retakes` times, and never averaged in. `voided` counts the discarded
-// ones (printed beside the timing). After the last retake a successful sample that still waited is void too, and the
-// result is `exhausted`, whose error names that.
-template <class Sample>
-Sample unwaitedSample(const std::function<Sample(std::uint64_t& waits)>& take, const std::function<bool(const Sample&)>& ok,
-                      Sample exhausted, std::uint32_t& voided, std::uint32_t retakes = 3) {
-  voided = 0;
-  for (std::uint32_t i = 0; i <= retakes; ++i) {
-    std::uint64_t waits = 0;
-    Sample s = take(waits);
-    if (!ok(s) || !waits) return s;
-    ++voided;
-  }
-  return exhausted;
 }
 
 }  // namespace palladion::graph::check
