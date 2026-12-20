@@ -2,6 +2,7 @@
 // donor, not a shared cell. Lifetime = one exposure; published words live
 // for one strip row of that exposure.
 #include "motion_band.h"
+#include "motion_cut.h"
 #include "motion_gate.h"
 #include "coverage.h"
 
@@ -110,7 +111,7 @@ struct Pose {
     }
   }
 
-  void prepare(const DisplayList& source,BandCost& w,GatePass gate) {
+  void prepare(const DisplayList& source,BandCost& w,GatePass gate,bool tag=true) {
     b.width=width; b.height=4;
     b.tiles_x=wides; b.tiles_y=1; b.wide_w=64;
     b.tiles.resize(4*wides);
@@ -128,7 +129,7 @@ struct Pose {
     for (U i=0;i<source.draws.size();++i) {
       const auto& draw=source.draws[i];
       if (draw.color[3]==0 || draw.path->empty()) continue;
-      b.paints.at(ordinal.size()).entity=i+1;
+      if (tag) b.paints.at(ordinal.size()).entity=i+1;
       ordinal.push_back(i);
     }
     if (ordinal.size()!=e.n_items) throw std::logic_error("active ordinal mismatch");
@@ -605,6 +606,45 @@ BandCost run(const Frame& frame,ThreadPool& pool,const std::function<void(const 
   return w;
 }
 } // namespace
+
+cut::Cost cut::scan(const DisplayList& frame,ThreadPool& pool,
+                    const std::function<void(const Row&)>& consume) {
+  Cost c;
+  if (frame.width!=int(width) || frame.height!=int(height) || frame.draws.size()>kMaxPaints)
+    return c;
+  Pose pose(pool);
+  BandCost w;
+  Scratch s;
+  RowOut out;
+  pose.prepare(frame,w,{},false);
+  for (U y=0;y<rows;++y) {
+    pose.enter(y,w,{});
+    pose.emit(y,s,out,w,BandProof::Wide);
+    consume({y,pose.b,{}});
+    size_t scratch=sizeof(s)+sizeof(out)+cap(s.pieces)+cap(s.ranges)+cap(s.deltas)+cap(s.pt)+
+        cap(s.tiles)+cap(s.spans)+cap(s.counts)+cap(s.wt_cmds)+cap(out.entries)+cap(out.cmds)+cap(out.data);
+    for (const auto& list:s.wt_cmds) scratch+=cap(list);
+    const size_t common=pose.descriptor_bytes()+pose.row_bytes()+pose.live+scratch;
+    c.peak_bytes=std::max(c.peak_bytes,common);
+    pose.leave(y,w);
+  }
+  c.segments=w.segments;
+  c.pieces=w.pieces;
+  c.draw_rows=w.sweeps;
+  c.accepted=true;
+  return c;
+}
+
+std::ostream& cut::operator<<(std::ostream& o,const Cost& c) {
+  return o<<"accepted="<<c.accepted<<" candidates="<<c.candidates<<" eligible="<<c.eligible
+    <<" overlap="<<c.overlap<<" multiple="<<c.multiple<<" endpoint="<<c.endpoint
+    <<" grazing="<<c.grazing<<" winding="<<c.winding<<" uncertain="<<c.uncertain
+    <<" pieces="<<c.pieces<<" segments="<<c.segments<<" draw_rows="<<c.draw_rows
+    <<" links="<<c.links<<" contacts="<<c.contacts<<" crossings="<<c.crossings
+    <<" side_tests="<<c.side_tests<<" gap_tiles="<<c.gap_tiles<<" tiles="<<c.tiles
+    <<" provisional="<<c.provisional<<" relocated="<<c.relocated<<" payload_B="<<c.payload_bytes
+    <<" peak_B="<<c.peak_bytes<<" extra_peak_B="<<c.extra_peak_bytes;
+}
 
 BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume,
               BandProof proof) {
