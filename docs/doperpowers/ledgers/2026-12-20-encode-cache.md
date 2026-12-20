@@ -117,3 +117,38 @@ positions, not 235. Neither count transfers to hardware HEVC.
 A maximum keyframe interval is not an aligned closed random access
 schedule, and independent rate control can change quality at a join.
 No production movie identity, approval or reuse has been installed.
+
+## Real 1080p retime: only two histories need a fresh encode
+
+[Writer and closed-file evidence](2026-12-20-window-surgery.counts)
+at `feeb9a864`, using the earlier **lane sender**, not the newer
+grouped fold. This private FFV1 study uses the synthetic 2,337-path
+package and its actual eight-step exposures. Hold source 58 through
+position 64, then play 60,62,64,66,68 and resume identity at 70.
+The untouched file disagreed at **11 pictures (59–69) but 13 packets
+(59–71)**. Reusing a packet just because its decoded picture looks
+unchanged would have missed the extra history.
+
+Rebuild [48,72) independently. At the observed 12-picture reset
+interval the other 576 packets survive. The revised encode submitted
+24 pictures (199,065,600 B of codec input vs 4,976,640,000 B),
+including 21 partial updates. The split still copied all 600 packets,
+discarding the old 24; joining copied 37,660,065 B of donor payload
+and 1,574,537 B of replacements. No measured wall-time benefit.
+This relies on independent lossless stretches and a matched profile;
+no HEVC, arbitrary timing, audio, production cache or container-byte
+identity claim.
+
+Reproduction in fresh private scratch with the normal pinned package,
+installed CLI and one thread. Run `MathPackage.StreamOnly` once with
+`PLD_STREAM_ONLY=1 PLD_WINDOW=1`, once with
+`PLD_STREAM_ONLY=1 PLD_REPAIR=1`, logging each separately. Set flags
+per command. Run `python3 -I cpp/media/tests/delivery/window_surgery.py
+assemble "$TMPDIR"` before generating any new reference. Only after
+CLOSED run `MathPackage.UnprunedWindow` with
+`PLD_WINDOW=1 PLD_FRESH_RETIME=1`. Run the same script with `verify`,
+the scratch path and the three logs in that order. All ordered
+payloads, clocks, profile and pixels matched the separate fresh
+600-picture encode. The verification pass probed and decoded 2,424
+pictures including isolated cuts and the stale negative; that work
+is not the revision cost.

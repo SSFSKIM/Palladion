@@ -1,0 +1,43 @@
+# feeb9a86493a81fd7ad2e093c930795de5723b71 Linux FFV1, closed remux before fresh reference
+pages=914135 restored=9 wire=46479264 reads=0 map_copy=162000 swizzle=38460200 restore=1152 init=8294400 cow=0 cow_bytes=0 canvas_writes=46755752 pipe=0 codec_in=4976640000
+delivery_count=600 partial=580 handoff=46479264
+anchor_B=4387512 program_B=6032092 compared_B=828742672 patches_B=621446856 peak_patch_capacity_B=1949696
+stream sites=64020993 loads=55841302 inherited=13299706 builds=11 fetches=25207 closed=39244948
+repair local=0 dst=48 source=48
+repair local=1 dst=49 source=49
+repair local=2 dst=50 source=50
+repair local=3 dst=51 source=51
+repair local=4 dst=52 source=52
+repair local=5 dst=53 source=53
+repair local=6 dst=54 source=54
+repair local=7 dst=55 source=55
+repair local=8 dst=56 source=56
+repair local=9 dst=57 source=57
+repair local=10 dst=58 source=58
+repair local=11 dst=59 source=58
+repair local=12 dst=60 source=58
+repair local=13 dst=61 source=58
+repair local=14 dst=62 source=58
+repair local=15 dst=63 source=58
+repair local=16 dst=64 source=58
+repair local=17 dst=65 source=60
+repair local=18 dst=66 source=62
+repair local=19 dst=67 source=64
+repair local=20 dst=68 source=66
+repair local=21 dst=69 source=68
+repair local=22 dst=70 source=70
+repair local=23 dst=71 source=71
+pages=40119 restored=0 wire=3325704 reads=0 map_copy=24300 swizzle=3045444 restore=0 init=8294400 cow=0 cow_bytes=0 canvas_writes=11339844 pipe=0 codec_in=199065600
+delivery_count=24 partial=21 handoff=3325704
+anchor_B=4387512 program_B=6032092 compared_B=27303168 patches_B=20082696 peak_patch_capacity_B=1949696
+stream sites=3108944 loads=2940700 inherited=2002316 builds=2 fetches=4624 closed=1575362
+CLOSED before fresh, joined bytes and file sha256: 39241792 cb9551310b093e0518bff5736803ecc5eb0ab57161cb8e65b3bb57f377847606
+pages=3730809 restored=9 wire=482403552 reads=0 map_copy=4851900 swizzle=477543552 restore=1152 init=8294400 cow=0 cow_bytes=0 canvas_writes=485839104 pipe=0 codec_in=4976640000
+unpruned sites=955076928
+Writer logs: 600 original, 24 repair, 600 verification submissions; local/dst/source PASS
+REFUSED exact untreated middle pixels (local) at [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+REFUSED exact untreated movie pixels at [59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69]
+REFUSED exact untreated packet order at [59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]
+REMUX split 600 payload_B 39237758 including discarded 24 then join 600 retained 576 payload_B 37660065 replacement 24 payload_B 1574537
+VERIFY probed packets 2424 decoded pictures 2424 decoded_RGBA_B 20105625600
+PASS W-math FFV1 600: G12, isolated stretches, exact clock, profile, ordered packets and RGBA
