@@ -955,7 +955,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         # An earlier run's manifest goes before the author's body runs: the materializer
         # spends from that file, so it is only ever this run's (`_requests` writes it).
         (out / "requests.json").unlink(missing_ok=True)
-        with _builder_diagnostics(runner):
+        from palladion.core.invocation import building
+        with building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
                 store = scene.selected_blob_store
