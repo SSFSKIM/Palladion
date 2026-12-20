@@ -1,6 +1,8 @@
 """What a play puts on the scene at its begin, as the pinned release does it
 (`Scene.add_mobjects_from_animations`, an introducer's `_setup_scene`), drawn by the
-scene-list model's arm, the default since C3 `AD17`'s stage C. One test per release fact
+historical scene-list replay (`listpresence.MODEL`, asked for explicitly: the default clock's
+native presence draws only what is declared on, so the release's implicit adds are not its
+obligation; `NATIVE` lists the shapes whose release frames need none). One test per release fact
 (the lift's L1–L6), each shape built by the engine and read at every frame against
 `release_adds_manim.json` (`release_adds_manim.py`, run by the pinned Manim; these tests
 never import it): the drawn keyed leaves in paint order at every frame, and every drawn
@@ -33,6 +35,7 @@ import pytest
 
 import palladion as P
 from palladion import timeline as TL
+from palladion.timeline import listpresence as LP
 
 RECORD = json.loads((Path(__file__).with_name("release_adds_manim.json")).read_text())
 FPS = 10
@@ -115,7 +118,7 @@ class FramesDiffer(AssertionError):
 
 # each sub-frame shape's known difference from the release (`test_the_short_plays_outcomes`): what
 # its strict xfail must raise, so that no other failure satisfies it
-SHORT_RAISES = {"no_frame_remover": ValueError, "replaced_then_short": BuildRefused,
+SHORT_RAISES = {"no_frame_remover": ValueError, "replaced_then_short": FramesDiffer,
                 "short_after_parallel": FramesDiffer, "short_then_remover": FramesDiffer}
 
 
@@ -126,10 +129,17 @@ def _parity(names):
             if n in SHORT else n for n in names]
 
 
+# shapes whose release frames rest on no implicit add, lift or foreground re-add: what is on
+# stays in place, explicit introductions, and group shapes the replay stops on (the tree's).
+# Native presence draws these as the release does.
+NATIVE = ["on_already", "intro_on", "unequal_introductions", "short_introduction_and_remover", "nested_parallel",
+          "seq_in_parallel", "seq_in_parallel_later"]
+
+
 # the known difference of a sub-frame shape that builds (its strict xfail's): the short remover's
 # subject missing from every release frame that draws it, the tree's built frames otherwise the
 # release's
-SHORT_MISSING = {"short_after_parallel": "z", "short_then_remover": "z"}
+SHORT_MISSING = {"short_after_parallel": "z", "short_then_remover": "z", "replaced_then_short": "z"}
 
 
 def _known_missing(name: str, gone: str) -> list:
@@ -138,11 +148,11 @@ def _known_missing(name: str, gone: str) -> list:
             for f, d, _ in release(name) if any(k == gone and o != 0.0 for k, o in d)]
 
 
-def no_differences(pld_ir, name: str, **kw) -> None:
+def no_differences(pld_ir, name: str, *, arm, **kw) -> None:
     """Raises `FramesDiffer` where the built frames leave the release's; for a `SHORT_MISSING`
     shape, only with exactly its known difference (any other is a plain AssertionError, which
     its strict xfail does not take)."""
-    wrong = differences(pld_ir, name, **kw)
+    wrong = differences(pld_ir, name, arm=arm, **kw)
     if not wrong:
         return
     if name in SHORT_MISSING:
@@ -193,13 +203,24 @@ def release(name: str) -> list[tuple[int, list, object]]:
     return out + [(start, by_play["after"][0][1], "after")]
 
 
-def built(pld_ir, s, frames) -> dict:
+class _OnArm:
+    """`scene` as `pld_ir.build` takes it, its wire drawn by `arm` (`Scene._to_wire`)."""
+
+    def __init__(self, scene, arm) -> None:
+        self.scene, self.arm = scene, arm
+
+    def to_wire(self) -> bytes:
+        return self.scene._to_wire(self.arm)
+
+
+def built(pld_ir, s, frames, arm=None) -> dict:
     """Each frame's drawn keyed leaves in paint order, each with its stroke opacity (its
-    paint's alpha times the draw's opacity), from the built package."""
+    paint's alpha times the draw's opacity), from the built package of `s` drawn by `arm`
+    (None: the scene's default for its clock)."""
     def f32(x: str) -> float:
         return struct.unpack(">f", bytes.fromhex(x[4:]))[0]
 
-    b = pld_ir.build(s)
+    b = pld_ir.build(s if arm is None else _OnArm(s, arm))
     if b.returncode != 0:
         raise BuildRefused(b.stderr)
     pkg = str(pld_ir.tmp / "scene.pldn")
@@ -220,14 +241,14 @@ def built(pld_ir, s, frames) -> dict:
     return out
 
 
-def differences(pld_ir, name: str, **kw) -> list:
-    """Where the built frames leave the release's: a frame whose drawn leaves or their order
+def differences(pld_ir, name: str, *, arm, **kw) -> list:
+    """Where the frames built on `arm` (None: the default) leave the release's: a frame whose drawn leaves or their order
     differ, and a drawn leaf's stroke opacity off by more than 0.002 at the first, middle or
     last frame of a play. A leaf at opacity 0 draws nothing and is left out on both sides
     (the release keeps a faded-in leaf's first frame and a lagged member past its fade on
     its lists at 0; the engine draws neither)."""
     want = release(name)
-    got = built(pld_ir, scene(name, **kw), [f for f, _, _ in want])
+    got = built(pld_ir, scene(name, **kw), [f for f, _, _ in want], arm)
     plays: dict = {}  # each play's frames, by the record's play index (adjacent plays share no mark)
     for f, _, k in want:
         plays.setdefault(k, []).append(f)
@@ -246,44 +267,44 @@ def differences(pld_ir, name: str, **kw) -> list:
 
 @pytest.mark.parametrize("fact", sorted(FACTS))
 def test_each_release_fact_draws_the_releases_frames(fact, pld_ir, needs_solver) -> None:
-    """Every shape of the fact, on the default (the scene-list model's arm, solved route)."""
-    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n))}
+    """Every shape of the fact, on the historical replay's arm (solved route)."""
+    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n, arm=LP.MODEL))}
     assert not wrong, wrong
 
 
 @pytest.mark.parametrize("name", ["first", "succession"])
 def test_the_solved_route_draws_the_releases_frames(name, pld_ir, needs_solver) -> None:
-    assert not differences(pld_ir, name)
+    assert not differences(pld_ir, name, arm=LP.MODEL)
 
 
 @pytest.mark.parametrize("name", ["first", "succession"])
 def test_the_windows_route_draws_the_releases_frames(name, pld_ir, windows_route) -> None:
-    assert not differences(pld_ir, name)
+    assert not differences(pld_ir, name, arm=LP.MODEL)
 
 
 @pytest.mark.parametrize("fact", sorted(FACTS))
 def test_manims_frame_clock_draws_the_releases_frames(fact, pld_ir) -> None:
-    """Under `frame_clock="manim"` the model's arm draws too (C3 AD17 stage C leaves the option
-    on it: its two-arm ratchet moves no case from a match), every shape of every fact."""
-    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n, frame_clock="manim"))}
+    """Under `frame_clock="manim"` the default is still the replay's arm (C3 AD17 stage C leaves
+    the option on it: its two-arm ratchet moves no case from a match), every shape of every fact."""
+    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n, arm=None, frame_clock="manim"))}
     assert not wrong, wrong
 
 
 @pytest.mark.parametrize("name", _parity(["member_removed_then_owner", "no_frame_remover"]))
 def test_the_third_reads_kinds_draw_the_releases_frames(name, pld_ir, needs_solver, remove_class) -> None:
-    no_differences(pld_ir, name, remove=remove_class)
+    no_differences(pld_ir, name, arm=LP.MODEL, remove=remove_class)
 
 
 @pytest.mark.parametrize("name", _parity(REPROS))
 def test_a_high_reads_repros_build_and_draw_the_releases_frames(name, pld_ir, needs_solver) -> None:
-    """A high read's repros on the default (the scene-list model's arm), each against its
+    """A high read's repros on the historical replay's arm, each against its
     pinned release run: a remover shorter than a frame after a Parallel, after a remover of
     the same object, and after a clean-up's introduction (`SHORT`: the tree's, as on trunk);
     one play's
     animations of unequal run times (one begin in Manim's two phases, `scenelist._CoBegin`);
     a fade's copy beside an introduction (in its source's slot); a replacement in the
     foreground (Manim's `list_update`)."""
-    no_differences(pld_ir, name)
+    no_differences(pld_ir, name, arm=LP.MODEL)
 
 
 @pytest.mark.parametrize("name", ["seq_in_parallel", "seq_in_parallel_later"])
@@ -296,7 +317,7 @@ def test_a_sequential_nested_in_a_parallel_draws_the_releases_frames(name, pld_i
     from .test_listpresence import _stop_of
 
     assert "nested in a Parallel" in (_stop_of(scene(name)) or "")
-    assert not differences(pld_ir, name)
+    assert not differences(pld_ir, name, arm=LP.MODEL)
 
 
 def test_a_parallel_nested_in_a_parallel_draws_the_releases_frames(pld_ir, needs_solver) -> None:
@@ -308,21 +329,25 @@ def test_a_parallel_nested_in_a_parallel_draws_the_releases_frames(pld_ir, needs
     from .test_listpresence import _stop_of
 
     assert "nested in a Parallel" in (_stop_of(scene("nested_parallel")) or "")
-    assert not differences(pld_ir, "nested_parallel")
+    assert not differences(pld_ir, "nested_parallel", arm=LP.MODEL)
 
 
 def test_the_short_plays_outcomes(pld_ir, needs_solver) -> None:
-    """The four sub-frame shapes' outcomes (C3's ruling D: the tree's, as on trunk), pinned on
-    their own before their strict xfails: `no_frame_remover` refuses in Python (its Indicate's
-    subject never on screen, which the model would have brought on, L1); `replaced_then_short`
-    builds its wire and `pld-ir build` refuses it (AMBIGUOUS_PREDECESSOR); the other two build."""
-    with pytest.raises(ValueError, match="Indicate acts on Circle 'x', which is never on screen"):
-        scene("no_frame_remover").to_wire()
-    b = pld_ir.build(scene("replaced_then_short"))
-    assert b.returncode != 0 and "AMBIGUOUS_PREDECESSOR" in b.stdout + b.stderr, (b.returncode, b.stderr)
-    for name in ("short_after_parallel", "short_then_remover"):
-        b = pld_ir.build(scene(name), name)
-        assert b.returncode == 0, (name, b.stderr)
+    """The four sub-frame shapes' outcomes (C3's ruling D: the tree's, as on trunk), on the
+    replay's arm and natively, pinned on their own before their strict xfails: `no_frame_remover`
+    refuses in Python (its Indicate's subject never on screen, which the model would have brought
+    on, L1); the other three build (the tree coalesces `replaced_then_short`'s visibility, so its
+    wire no longer meets AMBIGUOUS_PREDECESSOR), and the native frames differ from the release's
+    by exactly the known sub-frame difference (`SHORT_MISSING`)."""
+    for arm in (LP.MODEL, None):
+        with pytest.raises(ValueError, match="Indicate acts on Circle 'x', which is never on screen"):
+            scene("no_frame_remover")._to_wire(arm)
+    for name in ("short_after_parallel", "short_then_remover", "replaced_then_short"):
+        for arm in (LP.MODEL, None):
+            b = pld_ir.build(_OnArm(scene(name), arm), name)
+            assert b.returncode == 0, (name, arm, b.stderr)
+        known = _known_missing(name, SHORT_MISSING[name])
+        assert known and differences(pld_ir, name, arm=None) == known, name
 
 
 @pytest.mark.parametrize("name", list(SHORT_MISSING))
@@ -337,21 +362,20 @@ def test_a_short_shapes_xfail_takes_only_its_known_difference(name, monkeypatch)
     assert known  # the release draws the short remover's subject on at least its one frame
     monkeypatch.setattr(module, "differences", lambda pld_ir, n, **kw: list(known))
     with pytest.raises(FramesDiffer):
-        no_differences(None, name)
+        no_differences(None, name, arm=LP.MODEL)
     monkeypatch.setattr(module, "differences", lambda pld_ir, n, **kw: [*known, (99, "drawn", ["bys"], ["bys", "x"])])
     with pytest.raises(AssertionError) as e:
-        no_differences(None, name)
+        no_differences(None, name, arm=LP.MODEL)
     assert not isinstance(e.value, FramesDiffer)
 
 
 @pytest.mark.parametrize("name", SHORT)
 def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
-    """A remover shorter than a frame is outside the model's proved set (C3's ruling D): the
-    model stops on it and the scene is the tree's compile byte for byte (AD17 binding 2), a
-    refusal of the tree's included (`no_frame_remover`'s Indicate of an object never on screen,
-    which the model would have brought on, L1)."""
-    from palladion.timeline import listpresence as LP
-
+    """A remover shorter than a frame is outside the model's proved set (C3's ruling D): on the
+    replay's arm the model stops on it and the scene is the tree's compile byte for byte (AD17
+    binding 2), a refusal of the tree's included (`no_frame_remover`'s Indicate of an object never
+    on screen, which the model would have brought on, L1). The native default never runs the
+    replay and gives the same outcome."""
     def outcome(arm):
         try:
             return scene(name)._to_wire(arm)
@@ -362,8 +386,20 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
     real = LP._verdicts
     try:
         LP._verdicts = lambda c, w=None: stops.append(v := real(c, w)) or v
-        default = outcome(None)
+        native = outcome(None)
+        assert stops == [], stops  # the native default never runs the replay
+        replay = outcome(LP.MODEL)
     finally:
         LP._verdicts = real
     assert len(stops) == 1 and "authored duration is under one frame" in (stops[0].stop or ""), stops
-    assert default == outcome(LP.TREE)
+    assert replay == outcome(LP.TREE)
+    assert native == replay
+
+
+@pytest.mark.parametrize("name", NATIVE)
+def test_the_native_default_draws_the_releases_frames_where_nothing_is_added_implicitly(name, pld_ir,
+                                                                                        needs_solver) -> None:
+    """The shapes whose release frames need no implicit add (`NATIVE`), on the default clock's
+    native presence: what is on stays in place, introductions come on in their play's order, and
+    the group shapes the replay stops on are drawn as the release draws them."""
+    assert not differences(pld_ir, name, arm=None)

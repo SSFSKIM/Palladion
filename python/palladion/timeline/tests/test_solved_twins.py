@@ -278,24 +278,26 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
 # gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
 # draws its record, and the windows route differs as listdiff_windows.json lists.
-# The solve also orders gen0079 and own0890, but neither may use the
-# replay's picture: it would change an effect's order or a replacement's owner.
-NEWLY_DECIDED = {"gen0352", "own0120", "own0348", "own0577", "own0863"}
-
-
-@pytest.mark.parametrize("case, reason", [
-    ("gen0079", "a collection effect would introduce or reorder drawings"),
-    ("own0890", "the list replay places a replacement in a different slot from its owner"),
-])
-def test_solving_order_does_not_grant_implicit_placement_or_ownership(case, reason, needs_solver):
-    assert _verdicts(LD.cases()[case]).stop == "the model stops: " + reason
+NEWLY_DECIDED = {"gen0079", "gen0352", "own0120", "own0348", "own0577", "own0863", "own0890"}
+# Decided cases whose model's-arm wire the engine rejects on the solved route (as
+# `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
+# steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
+PROVISIONAL_SOLVED: dict = {
+    # built since its TransformFromCopy of a source never on screen no longer refuses: the engine
+    # rejects the model's arm with PROPERTY_CONFLICT, `Indicate(x2)` beside an Indicate of a group
+    # holding x2 (base_outcomes' note). ("scale",) is that note's reading, not checked against the
+    # engine (no test reads this list's properties). Two writers of one property in a play show
+    # the last listed inside their windows (AD18), so the rejection is an over-refusal: it comes off
+    # this list with the PROPERTY_CONFLICT admission work
+    "own0065": (("scale",), "two Indicates of one node at once, its own and its group's"),
+}
 
 
 def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):
     from palladion.timeline.presence import NeverOnScreen
 
     with pytest.raises(NeverOnScreen, match="x1"):
-        LD.scene_of(LD.cases()["own0065"])._to_wire(A.MODEL)
+        LD.scene_of(LD.cases()["own0065"]).to_wire()
 
 
 @pytest.fixture(scope="module")
@@ -325,7 +327,7 @@ def test_every_case_the_solve_decides_builds_and_draws_manims_record(decided_by_
     """test_every_case_the_model_decides_builds_and_draws_manims_record's solved twin: every
     recorded case the model decides on the solved route draws the pinned Manim's record at
     every boundary on the model's arm and builds (but where the provisional order writer
-    cannot build it, `PROVISIONAL`, or the tree's arm is rejected
+    cannot build it, `PROVISIONAL` and `PROVISIONAL_SOLVED`, or the tree's arm is rejected
     too); the cases it newly decides are exactly `NEWLY_DECIDED`, and none it decided is lost."""
     solved, windows = decided_by_route
     assert solved - windows == NEWLY_DECIDED and windows <= solved
@@ -344,7 +346,8 @@ def test_every_case_the_solve_decides_builds_and_draws_manims_record(decided_by_
     wrong = {}
     for n in sorted(solved):
         got = LD.reading(cases[n], build, A.MODEL)
-        if got is None or got == {"rejected": True} and (n in PROVISIONAL or tree_rejected(n)):
+        if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in PROVISIONAL_SOLVED
+                                                         or tree_rejected(n)):
             continue
         wrong[n] = got
     assert wrong == {}

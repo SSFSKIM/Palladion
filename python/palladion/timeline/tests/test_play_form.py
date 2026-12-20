@@ -292,6 +292,7 @@ def test_a_scene_that_played_and_was_dropped_answers_no_later_scenes_reads(fake)
 
     first = Scene(fps=10)
     sq = Square()
+    first.add(sq)
     first.play(sq.animate.shift(RIGHT))
     with warnings.catch_warnings(record=True) as got:
         warnings.simplefilter("always")
@@ -324,6 +325,7 @@ def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once
     new scene's line; handing the first over before making the next (the remedy) names nothing."""
     first = Scene(fps=10)
     sq = Square()
+    first.add(sq)
     first.play(sq.animate.shift(RIGHT))
     with warnings.catch_warnings(record=True) as got:
         warnings.simplefilter("always")
@@ -338,6 +340,7 @@ def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once
 
     first = Scene(fps=10)  # the remedy as worded: hand the first over before making the next
     sq = Square()
+    first.add(sq)
     first.play(sq.animate.shift(RIGHT))
     first.to_wire()
     with warnings.catch_warnings(record=True) as got:
@@ -427,6 +430,7 @@ def test_a_construct_that_raises_lets_its_script_go_and_is_refused_for_export_wh
 
         def construct(self):
             sq = Square()
+            self.add(sq)
             self.play(sq.animate.shift(RIGHT))
             if type(self).fail:
                 raise RuntimeError("a fault in the body")
@@ -492,6 +496,7 @@ def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_f
 def test_serializing_a_play_score_ends_authoring_before_a_stale_pose_can_enter_it():
     s = Scene(fps=10)
     a = Square()
+    s.add(a)
     s.play(a.animate.shift(2 * RIGHT))
     wire = s.to_wire()
     # Hand-over has released this scene's read context. A copy now sees
@@ -507,10 +512,12 @@ def test_serializing_a_play_score_ends_authoring_before_a_stale_pose_can_enter_i
 def test_resuming_a_dropped_score_does_not_take_the_other_scripts_reads():
     first = Scene(fps=10)
     a = Square()
+    first.add(a)
     first.play(a.animate.shift(RIGHT))
     with pytest.warns(ScriptDroppedWarning):
         second = Scene(fps=10)
     b = Circle()
+    second.add(b)
     second.play(b.animate.shift(UP))
     _refused(lambda: first.play(FadeIn(a.copy())), "PLAY_SCRIPT_ENDED", "another scene")
     np.testing.assert_allclose(b.get_center(), UP, atol=1e-8)
@@ -524,7 +531,7 @@ def test_resuming_a_dropped_score_does_not_take_the_other_scripts_reads():
 def test_a_played_tree_cannot_be_extended_or_replaced_behind_the_scripts_back(pld_ir, end, target):
     s, a = Scene(fps=10), Square()
     inner = AnimationGroup(a.animate.shift(RIGHT))
-    g = Sequential(inner)
+    g = Sequential(FadeIn(a), inner)
     alias = g.items
     s.play(g)
     root = s.timeline
@@ -559,6 +566,7 @@ def test_a_played_tree_cannot_be_extended_or_replaced_behind_the_scripts_back(pl
 
 def test_a_played_chain_cannot_record_a_new_operand_after_hand_over():
     s, a = Scene(), Square()
+    s.add(a)
     anim = a.animate.shift(RIGHT)
     record = anim.move_to
     s.play(anim)
@@ -573,6 +581,7 @@ def test_played_wrapper_cannot_replace_or_retime_the_recorded_cut(edit):
     from palladion import ChangeSpeed
 
     s, a = Scene(), Square()
+    s.add(a)
     wrapped = ChangeSpeed(a.animate.shift(RIGHT), {0: 1})
     s.play(wrapped)
     wire = s.to_wire()

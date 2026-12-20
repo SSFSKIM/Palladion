@@ -20,6 +20,7 @@ def reset_reads():
 def test_an_independent_copy_is_taken_at_the_played_pose(pld_ir, clone):
     original = Square()
     scene = Scene(fps=10)
+    scene.add(original)
     scene.play(original.animate.shift(2 * RIGHT))
     other = clone(original)
     assert other.node is not original.node
