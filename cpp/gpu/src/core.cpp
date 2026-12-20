@@ -1833,8 +1833,10 @@ public:
         return !f || frameGenOf(*f) + 1 != frameGen;
     }
     static uint64_t frameGenOf(const FrameImpl& f);
-    // A placement's refusal (FrameImpl::allocBlock, the call's exit): its ticket names the frame and samples its room.
+    // A placement's refusal (FrameImpl::allocBlock, the call's exit): its ticket names the frame and samples its room,
+    // as of `gen` (the frame's local generation in the hold that decided the refusal: the call's exit is built later).
     Refusal placementAnswer(Refusal r, FrameImpl& f);
+    Refusal placementAnswer(Refusal r, FrameImpl& f, uint64_t gen);
     // Budget::whenRoom, under the lock: false (keeping nothing) for another device's ticket or a Frame ticket whose
     // frame is gone; else judged now (a late registration sees what it missed) and called at once, or kept.
     bool registerTicket(const RoomTicket& t, std::function<void()> fn);
@@ -2159,6 +2161,9 @@ public:
         BudgetImpl* budget = nullptr;
         uint64_t bytes = 0;
         FrameImpl* frame = nullptr;
+        // The frame's local generation in the retry's hold that armed the exit (arm): the exit's ticket samples it, so a
+        // slot coming back or a release before the exit's hold calls it (gpu.h, RoomTicket).
+        uint64_t frameGen = 0;
         // The request the call's last fresh reservation is for (takeChunk), kept from the reservation on for a cut:
         // a cut's retry hands it to the exit (armCut), the placement not replayed, so no later branch of a placement
         // intercepts it; nothing else reads it, so an exit with no cut to answer keeps its own answer. `kind`, `chunk`:
@@ -2187,8 +2192,13 @@ public:
         assert(c.met == Call::Met::Cut && c.kept.budget && "a cut met with no fresh reservation kept");
         armKept(c);
     }
-    // The exit answers what makeChunk met for the request the reservation kept.
-    static void armKept(Call& c) { c.budget = c.kept.budget, c.bytes = c.kept.bytes, c.frame = c.kept.frame; }
+    // The exit answers what makeChunk met for request (`b`, `bytes`, `f`), its frame's room sampled in this hold (the
+    // retry's, under the lock).
+    static void arm(Call& c, BudgetImpl* b, uint64_t bytes, FrameImpl* f) {
+        c.budget = b, c.bytes = bytes, c.frame = f, c.frameGen = f ? f->gen_ : 0;
+    }
+    // ... for the request the reservation kept.
+    static void armKept(Call& c) { arm(c, c.kept.budget, c.kept.bytes, c.kept.frame); }
     // The exit hold of a placement call: an untaken reservation given back, its unused claims retired as speculative
     // (idle when the call published), needplan::leave counting them, and the answer to what makeChunk met (none when it
     // met nothing). `published`: the call's result holds what it placed.
@@ -2254,13 +2264,13 @@ public:
                                                     : TA::never();
             if (c.frame && r.waits()) {
                 nameFrame(*c.frame);
-                TA::placement(r, c.frame->seq_, c.frame->gen_);
+                TA::placement(r, c.frame->seq_, c.frameGen);
             }
             return r;
         }
         if (c.met != Call::Met::Device) return {};
         const Refusal r = deviceWait(c.entry, c.at, c.budget, c.bytes, c.frame);  // never Never itself
-        return c.frame ? placementAnswer(r, *c.frame) : r;
+        return c.frame ? placementAnswer(r, *c.frame, c.frameGen) : r;
     }
     // A call that may make chunks for its retries (record, Frame::stream): its claims and its maker, left at its end
     // (finish on a return; the destructor on an exceptional exit, as undone).
@@ -2277,6 +2287,7 @@ public:
         Refusal finish(bool published) {
             tlClaims = prevClaims_, tlCall = prevCall_;
             finished_ = true;
+            d_->parkAt(ParkPoint::Exiting);  // testing: the retry done, the exit's hold not yet taken
             return d_->exitCall(call_, mine_, published);
         }
         const Call& state() const { return call_; }
@@ -2487,7 +2498,7 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven) &&
+             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven || p == ParkPoint::Exiting) &&
             k.parked)
             return;
         k.parked = true;
@@ -2567,7 +2578,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[13];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::Exiting) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -2745,7 +2756,9 @@ void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
     f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
 }
 
-Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f) {
+Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f) { return placementAnswer(r, f, f.gen_); }
+
+Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f, uint64_t gen) {
     if (!r.waits()) return r;
     const needplan::Obstacle o = TA::token(r.ticket()).obstacle;
     if (o == needplan::Obstacle::Frame) {  // a frame-local deficit: its caller grows the frame (never AHolderEnds)
@@ -2753,7 +2766,7 @@ Refusal DeviceImpl::placementAnswer(Refusal r, FrameImpl& f) {
         return r;
     }
     nameFrame(f);
-    TA::placement(r, f.seq_, f.gen_);
+    TA::placement(r, f.seq_, gen);
     if (o == needplan::Obstacle::Gate) return r;  // the gate is a maker in flight: no waiting
     refused(f, r, false, false);
     // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told.
@@ -3291,7 +3304,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                         if (took.ownMaker) {
                             a = dev_->deviceWait(took.entry, took.at, budget_, needs, this);  // never Never itself
                         } else if (call) {  // its exit hold answers, once the call has left
-                            call->budget = budget_, call->bytes = needs, call->frame = this;
+                            DeviceImpl::arm(*call, budget_, needs, this);
                         }
                         break;
                     }
