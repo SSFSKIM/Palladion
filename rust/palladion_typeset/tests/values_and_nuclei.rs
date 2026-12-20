@@ -113,10 +113,10 @@ fn a_kern_is_a_space_of_its_length() {
         t[1].x - t[0].x
     };
     assert!(near(gap(r"\text{a\kern1em b}"), 1.5, 0.003));
-    // (against the same text without the kern: the library scales one design size of
-    // Latin Modern where LaTeX loads cmr12 and cmr17, so the advance of a differs)
+    // (against the same text without the kern; \Large is cmr12 at 14.4pt, whose em, its
+    // quad, is 14.09983pt: LaTeX's b is 2.11498 em after the a, 0.70499 em without the kern)
     let large = gap(r"\text{\Large ab}");
-    assert!(near(gap(r"\text{\Large a\kern1em b}") - large, 1.44, 0.003));
+    assert!(near(gap(r"\text{\Large a\kern1em b}") - large, 1.40999, 0.003));
     assert!(near(gap(r"\text{\Large a\kern10pt b}") - large, 1.0, 0.003));
     assert!(near(gap(r"\text{\parbox{3cm}{a\kern1em b}}"), 1.5, 0.003));
     // a kern with no length the library reads is refused, not drawn as text

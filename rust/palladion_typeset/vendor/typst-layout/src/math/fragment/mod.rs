@@ -10,13 +10,28 @@ use typst_library::introspection::Tag;
 use typst_library::layout::{Abs, Corner, Em, Frame, FrameItem, Point, Size};
 use typst_library::math::MathSize;
 use typst_library::math::ir::MathProperties;
-use typst_library::text::{FontInstance, TextElem};
+use typst_library::text::{FontInstance, TextElem, TextItem};
 use typst_library::visualize::{FixedStroke, Paint};
 use unicode_math_class::MathClass;
 
 use self::glyph::kern_at_height;
 use super::MathContext;
 use crate::modifiers::{FrameModifiers, FrameModify};
+
+/// Palladion: a glyph's Computer Modern character as TeX sets it (`crate::TexChar`), in
+/// absolute lengths: its TFM width, italic correction, height and depth, its reference
+/// point in the fragment's frame (`x` from the left, `y` down from the top) and its font's
+/// x-height.
+#[derive(Debug, Clone, Copy)]
+pub struct TexCharAt {
+    pub width: Abs,
+    pub italic: Abs,
+    pub height: Abs,
+    pub depth: Abs,
+    pub x: Abs,
+    pub y: Abs,
+    pub x_height: Option<Abs>,
+}
 
 #[derive(Debug, Clone)]
 pub enum MathFragment {
@@ -124,6 +139,68 @@ impl MathFragment {
             Self::Frame(fragment) => Some(fragment.font_size),
             _ => None,
         }
+    }
+
+    /// Palladion: the Computer Modern character a glyph fragment is drawn as, None for any
+    /// other fragment (`GlyphFragment::tex_char`).
+    pub fn tex_char(&self) -> Option<TexCharAt> {
+        match self {
+            Self::Glyph(glyph) => glyph.tex_char(),
+            _ => None,
+        }
+    }
+
+    /// Palladion: what rule 12 reads of an accent's base beyond its box (tex.web §738,
+    /// §741), when TeX sets the base as one character (a glyph, or a styled letter,
+    /// `is_tex_char`): the character's skew, its kern with the skew character of its
+    /// font; and the italic correction TeX's box of the character holds and the
+    /// fragment's width lacks (a styled letter's face has no MATH table to add it). Zero
+    /// for any other fragment, as TeX skews no accent over a box.
+    pub fn tex_accent_base(&self) -> (Abs, Abs) {
+        /// The text items of a frame, its groups' included.
+        fn frame_texts(frame: &Frame) -> Box<dyn Iterator<Item = &TextItem> + '_> {
+            Box::new(frame.items().flat_map(|(_, item)| -> Box<dyn Iterator<Item = &TextItem> + '_> {
+                match item {
+                    FrameItem::Text(text) => Box::new(std::iter::once(text)),
+                    FrameItem::Group(group) => frame_texts(&group.frame),
+                    _ => Box::new(std::iter::empty()),
+                }
+            }))
+        }
+        /// The skew and the lacking italic correction of a text item's first glyph.
+        fn of(text: &TextItem) -> Option<(Abs, Abs)> {
+            let g = text.glyphs.first()?;
+            let c = crate::TEX_GLYPH_CHAR.get()?(&text.font, g.id)?;
+            // the advance is the width rounded to the face's units, with the italic
+            // correction where the face's MATH table adds it
+            let lacking = if c.italic > 0.0 {
+                (c.width + c.italic - g.x_advance.get()).clamp(0.0, c.italic)
+            } else {
+                0.0
+            };
+            Some((Em::new(c.skew).at(text.size), Em::new(lacking).at(text.size)))
+        }
+        fn find(frame: &Frame) -> Option<(Abs, Abs)> {
+            frame.items().find_map(|(_, item)| match item {
+                FrameItem::Text(text) => of(text),
+                FrameItem::Group(group) => find(&group.frame),
+                _ => None,
+            })
+        }
+        match self {
+            Self::Glyph(glyph) if glyph.item.glyphs.len() == 1 => of(&glyph.item),
+            // an accented letter is an accent noad's box in TeX, and a number's digits
+            // are several characters
+            // a glyph with space beside it (`{p\,}`) is a list of two items, a box in TeX
+            Self::Frame(fragment) if fragment.is_tex_char() && !fragment.number && !fragment.is_accented() => {
+                find(&fragment.frame).filter(|_| {
+                    let advance: Abs = frame_texts(&fragment.frame).map(|t| t.width()).sum();
+                    (fragment.frame.width() - advance).abs() < Em::new(0.01).at(fragment.font_size)
+                })
+            }
+            _ => None,
+        }
+        .unwrap_or_default()
     }
 
     pub fn is_text_like(&self) -> bool {
@@ -256,6 +333,11 @@ impl FrameFragment {
 
     pub fn with_base_descent(self, base_descent: Abs) -> Self {
         Self { base_descent, ..self }
+    }
+
+    /// Palladion: the fragment's frame (`make_ord` reads a nucleus's glyph from it).
+    pub(crate) fn frame(&self) -> &Frame {
+        &self.frame
     }
 
     pub fn with_italics_correction(self, italics_correction: Abs) -> Self {

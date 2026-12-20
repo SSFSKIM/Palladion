@@ -3574,15 +3574,16 @@ class Compiler(PresenceMixin):
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
+        # A compile result, not an edit to a played animation's parameters.
         for it in self.items:
             if isinstance(it, Animation):
-                it.during = None
+                vars(it)["during"] = None
         for a, iv in self.leaves:
-            a.during = iv
+            vars(a)["during"] = iv
         for *_, a, iv in self.remapped:
-            a.during = iv
+            vars(a)["during"] = iv
         for a, iv in self.member_clips:
-            a.during = iv
+            vars(a)["during"] = iv
 
     def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> None:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,

@@ -6,6 +6,7 @@ refused, naming the play that does it there, which builds as worded."""
 
 from __future__ import annotations
 
+import copy
 import sys
 import warnings
 
@@ -486,3 +487,168 @@ def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_f
     s.play(FadeOut(a, b, run_time=0))
     s.wait(0.5)
     _built(pld_ir, s)
+
+
+def test_serializing_a_play_score_ends_authoring_before_a_stale_pose_can_enter_it():
+    s = Scene(fps=10)
+    a = Square()
+    s.play(a.animate.shift(2 * RIGHT))
+    wire = s.to_wire()
+    # Hand-over has released this scene's read context. A copy now sees
+    # the base rather than the cut. Never put it back into the same score.
+    fade = FadeIn(a.copy())
+    duration = fade.length
+    _refused(lambda: s.play(fade, run_time=3), "PLAY_SCRIPT_ENDED", "play", "to_wire")
+    assert fade.length == duration
+    _refused(lambda: s.wait(), "PLAY_SCRIPT_ENDED", "wait")
+    assert s.to_wire() == wire
+
+
+def test_resuming_a_dropped_score_does_not_take_the_other_scripts_reads():
+    first = Scene(fps=10)
+    a = Square()
+    first.play(a.animate.shift(RIGHT))
+    with pytest.warns(ScriptDroppedWarning):
+        second = Scene(fps=10)
+    b = Circle()
+    second.play(b.animate.shift(UP))
+    _refused(lambda: first.play(FadeIn(a.copy())), "PLAY_SCRIPT_ENDED", "another scene")
+    np.testing.assert_allclose(b.get_center(), UP, atol=1e-8)
+    second.wait()
+    second.to_wire()
+    first.to_wire()
+
+
+@pytest.mark.parametrize("end", ["handed-over", "dropped"])
+@pytest.mark.parametrize("target", ["add", "alias", "root", "rebind", "animation-group"])
+def test_a_played_tree_cannot_be_extended_or_replaced_behind_the_scripts_back(pld_ir, end, target):
+    s, a = Scene(fps=10), Square()
+    inner = AnimationGroup(a.animate.shift(RIGHT))
+    g = Sequential(inner)
+    alias = g.items
+    s.play(g)
+    root = s.timeline
+    if end == "handed-over":
+        wire = s.to_wire()
+    else:
+        with pytest.warns(ScriptDroppedWarning):
+            Scene()
+    stale = FadeIn(a.copy())
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT"):
+        if target == "add":
+            g.add(stale)
+        elif target == "alias":
+            alias[:] = [stale]
+        elif target == "root":
+            root.items[0] = stale
+        elif target == "rebind":
+            g.items = [stale]
+        else:
+            inner.animations[0] = stale
+    _built(pld_ir, s)
+    if end == "handed-over":
+        assert s.to_wire() == wire
+
+    # The same syntax is an editable value in an explicit tree, including a
+    # copy of a group already played in another scene.
+    other = Scene(fps=10)
+    other.timeline = g.copy()
+    other.timeline.add(Wait(.2))
+    _built(pld_ir, other)
+
+
+def test_a_played_chain_cannot_record_a_new_operand_after_hand_over():
+    s, a = Scene(), Square()
+    anim = a.animate.shift(RIGHT)
+    record = anim.move_to
+    s.play(anim)
+    wire = s.to_wire()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT"):
+        record(a.copy())
+    assert s.to_wire() == wire
+
+
+@pytest.mark.parametrize("edit", ["held", "rate", "anchor"])
+def test_played_wrapper_cannot_replace_or_retime_the_recorded_cut(edit):
+    from palladion import ChangeSpeed
+
+    s, a = Scene(), Square()
+    wrapped = ChangeSpeed(a.animate.shift(RIGHT), {0: 1})
+    s.play(wrapped)
+    wire = s.to_wire()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        if edit == "held":
+            wrapped.anim = FadeIn(a.copy())
+        elif edit == "rate":
+            wrapped.set_rate_func(lambda p: 0)
+        else:
+            wrapped.at(1)
+    assert s.to_wire() == wire
+
+
+@pytest.mark.parametrize("edit", ["replace", "delete"])
+def test_a_played_turn_keeps_the_pose_used_for_copies(pld_ir, tmp_path, edit):
+    from palladion import ORIGIN, Rotate
+    from palladion.animation.tests.golden import Evaluated
+
+    s, a = Scene(fps=10), Square(key="a").shift(RIGHT)
+    s.add(a)
+    turn = Rotate(a, angle=np.pi / 2, about_point=ORIGIN)
+    s.play(turn)
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        if edit == "replace":
+            turn.angle = np.pi
+        else:
+            del turn.angle
+    pose = copy.deepcopy(a).get_center()
+    np.testing.assert_allclose(pose, UP, atol=1e-9)
+    s.wait(.1)
+    points = Evaluated(pld_ir.exe, s, tmp_path).points("a", 10)
+    np.testing.assert_allclose((points.max(axis=0) + points.min(axis=0)) / 2, pose, atol=1e-9)
+
+
+@pytest.mark.parametrize("method", ["move_to", "scale"])
+def test_a_played_camera_chain_cannot_record_again_after_hand_over(method):
+    s, a = Scene(), Square()
+    s.add(a)
+    pan = s.camera.frame.animate.shift(RIGHT)
+    record = getattr(pan, method)
+    s.play(a.animate.shift(UP))
+    s.play(pan)
+
+    def export():  # keep the camera's source location the same across exports
+        return s.to_wire()
+
+    wire = export()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        record(a if method == "move_to" else 2)
+    assert export() == wire
+
+
+@pytest.mark.parametrize("clone", [copy.copy, copy.deepcopy])
+def test_copying_a_played_score_list_detaches_the_list_not_its_aliases(clone):
+    s = Scene()
+    s.wait(.5)
+    items = s.timeline.items
+    detached = clone(items)
+    assert detached[0].run_time == .5
+    detached.clear()
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        items.clear()
+    assert len(s.timeline.items) == 1
+    s.to_wire()
+
+
+def test_play_preflights_every_argument_before_overriding_any():
+    from palladion.rate import smooth
+
+    s = Scene()
+    played = Wait()
+    s.play(played)
+    fresh = AnimationGroup(Wait())
+    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+        s.play(fresh, played, run_time=3, rate_func=smooth)
+    # Under the Manim clock the group must still inherit its members' duration.
+    assert (fresh.run_time, fresh.rate_func, fresh._run_time_given) == (1, linear, False)
+    s.play(fresh)
+    s.to_wire()
