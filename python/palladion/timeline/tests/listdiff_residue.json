@@ -46,10 +46,9 @@
  },
  "gen0025": {
   "presence": 1,
-  "order": 1,
+  "order": 0,
   "causes": [
-   "SDK draws",
-   "order: held once"
+   "SDK draws"
   ]
  },
  "gen0027": {
@@ -1610,13 +1609,6 @@
  },
  "own0342": {
   "refused": "NotImplementedError"
- },
- "own0343": {
-  "presence": 0,
-  "order": 1,
-  "causes": [
-   "order: held several"
-  ]
  },
  "own0344": {
   "refused": "NotImplementedError"
