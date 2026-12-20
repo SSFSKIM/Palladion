@@ -236,5 +236,27 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_GT(joint.adjacent+joint.returned,0u);
   EXPECT_EQ(joint.streams,producer.representatives);
   EXPECT_EQ(temporal.streams,producer.representatives);
+  // Separate roll: admission, geometry and discovery are paid anew.
+  // The predecessor schedule can only miss interrupted returns. Stock
+  // still verifies the independently replayed halves and the packet.
+  Cost adjacent;
+  next=0;
+  const auto local=roll(f,pool,[&](const Band& band) {
+    check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
+    consume<true,true>(band,f,truth,bg,adjacent);
+    ++next;
+  },BandProof::Adjacent);
+  ASSERT_TRUE(local.accepted);
+  ASSERT_EQ(next,rows);
+  adjacent.report(position,"adjacent",labels);
+  EXPECT_EQ(adjacent.streams,local.representatives);
+  EXPECT_EQ(adjacent.streams,joint.streams+joint.returned);
+  EXPECT_EQ(adjacent.adjacent,joint.adjacent);
+  EXPECT_EQ(adjacent.saves+adjacent.reads+adjacent.returned,0u);
+  EXPECT_EQ(adjacent.equal,joint.equal);
+  EXPECT_LT(adjacent.scratch_bytes,joint.scratch_bytes);
+  EXPECT_GE(adjacent.sites,joint.sites);
+  EXPECT_LE(adjacent.sites,joint.sites+16*joint.returned);
+  EXPECT_EQ(adjacent.sites+15*adjacent.one_pose+16*adjacent.adjacent,steps*pixels);
 }
 } // namespace palladion::pq::motion
