@@ -87,7 +87,9 @@ quiet vs local transitions; its lowest overlap is 91.4% at 1125.
 ## Extending the check beyond these four
 
 Attempted every development port in the earlier [hold audit](../holds.jsonl)
-without changing its script. [Eleven of twelve built](controls.json),
+as checked in at `729068e66`. Two inputs have changed since that audit:
+`physics` and `recap` use the [Noto Serif revisions](../../screen30/noto/README.md).
+The reference movies are unchanged. [Eleven of twelve built](controls.json),
 18,494 positions. The missing one, `flask` (1,520 positions), failed
 at build: the pressure gauge's DecimalNumber follows an unanimated
 tracker and the SDK generated an invalid constant glyph choice of −1.
