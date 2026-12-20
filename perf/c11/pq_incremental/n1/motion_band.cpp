@@ -36,6 +36,12 @@ struct GatePass {
   }
   curve::Path outline(size_t i) const { return gate->outline(k,i); }
   void reschedule() const { ++gate->work.rescheduled; }
+  void count(size_t slots,size_t bytes,size_t io) const {
+    if (!gate) return;
+    gate->work.item_slots+=slots;
+    gate->work.item_bytes+=bytes;
+    gate->work.slot_io+=io;
+  }
 };
 namespace {
 using namespace render::tier0;
@@ -543,6 +549,10 @@ BandCost run(const Frame& frame,ThreadPool& pool,const std::function<void(const 
   }
   if (proof==BandProof::Terminal) w.peak_bytes+=sizeof(std::array<U,steps>);
   if (proof==BandProof::Wide) w.peak_bytes+=2*sizeof(Reverse);
+  for (U k=0;k<steps;++k) {
+    const auto& items=window.poses[k]->e.items;
+    GatePass{gate,k}.count(items.size(),cap(items),0);
+  }
   w.accepted=true;
   return w;
 }
