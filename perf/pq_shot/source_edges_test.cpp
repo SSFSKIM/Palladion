@@ -42,7 +42,7 @@ F at(const std::vector<Edge>& edges,F x,F y) {
   };
   F t=0;
   for (const auto& e:edges)
-    t+=F(e.weight)*(ray({},e.a)+ray(e.a,e.b)+ray(e.b,{}));
+    t+=F(e.weight)*(ray({},e.a)+ray(e.a,e.b)-ray({},e.b));
   return t;
 }
 auto loop(std::initializer_list<palladion::curve::Point> ps) {
