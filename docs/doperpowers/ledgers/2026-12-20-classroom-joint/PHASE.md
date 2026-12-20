@@ -88,8 +88,10 @@ to its origin; `e818b67e0` additionally requires the absolute origin.
 **Shift both colour clocks together.** On the constant black
 background, eight left→centered instants took jump RMS from 10.319
 to 1.547 continuous 8-bit code values. On white, 6.252 to .656.
-Neither rule caught every brief mark: both sets individually had
-constant colour at 30 exposures where the 128-tick census varied.
+Neither rule caught every brief mark: left sampling missed 73
+exposures with some temporal variation, midpoint sampling missed 85,
+and both missed the same 30. This is a constancy test, not a measure
+of the amount of missed light.
 The finite reference has a mean time half a fine tick before the
 physical center. Offset 7/16 beats 8/16 on the black control (1.355
 vs 1.547); this is not an argument to hard-code a scene-dependent
