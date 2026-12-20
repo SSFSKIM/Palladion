@@ -23,6 +23,9 @@ until there is native whole-file evidence.
 
 ## Which evidence applies?
 
+* **Every picture misses.** [Persistent wing recolour](../../../../docs/doperpowers/ledgers/2026-12-20-ink-regions.md)
+  separates discovery and retained backing from the bytes a spatial
+  intermediate rewrites and what a full playback must still read.
 * **Cross-package edit.** [Tangent planner](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#tangent-finding-the-units-before-any-edit-pixels-exist)
   checks scheduled units against ordered frame keys. The subsequent
   [60-position repair](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#tangent-checking-the-proposed-cut-on-a-private-cpu-rendition)
