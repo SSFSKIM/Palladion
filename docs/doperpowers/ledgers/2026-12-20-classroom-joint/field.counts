@@ -1,0 +1,378 @@
+verified illustration 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd [60, 1] 360
+verified linearity 7d7744f4d408154ea8b22b540babb08a02e0096a8e6f6b93a89186e7d848be01 [30, 1] 2394
+filmReduce first=200 steps=259200 faces=307921 vertices=1231638 trials=5837 side_tests=44832 arrangement_failed=0 invalid=0 unsure=2 three_levels=0 nonseparable=989 representation=0 zero_conflict=0 zero_partial=0 ever_partial_sites=135 never_partial_sites=128
+filmClass first=200 set=all zero=123810 uniform=131732 line=2667 complex=989 uncertain=2
+filmClass first=200 set=certified zero=0 uniform=0 line=2052 complex=0 uncertain=0
+filmClass first=200 set=unknown_partial zero=0 uniform=119 line=546 complex=976 uncertain=2
+filmClass first=200 set=unknown_opaque zero=123810 uniform=0 line=41 complex=7 uncertain=0
+filmClass first=200 set=unknown_clear zero=0 uniform=131613 line=28 complex=6 uncertain=0
+filmClass first=200 set=multi_draw zero=88137 uniform=0 line=601 complex=159 uncertain=0
+filmClass first=200 set=multi_leg zero=8436 uniform=0 line=601 complex=989 uncertain=2
+filmClass first=200 set=with_interior zero=123801 uniform=119 line=0 complex=0 uncertain=0
+filmClass first=200 set=interior_one_leg zero=11402 uniform=0 line=0 complex=0 uncertain=0
+filmClass first=200 set=multi_draw_or_leg_unknown_partial zero=0 uniform=0 line=536 complex=976 uncertain=2
+filmClass first=200 set=never_certified zero=121961 uniform=130005 line=579 complex=319 uncertain=0
+filmClass first=200 set=uncertified_in_ever zero=1849 uniform=1727 line=36 complex=670 uncertain=2
+filmClass first=200 set=never_partial zero=0 uniform=64 line=520 complex=312 uncertain=0
+filmClass first=200 set=retained_partial zero=0 uniform=55 line=26 complex=664 uncertain=2
+filmGeometry first=200 sites=16200 steps=259200 peak_cells=46 missing=0 area_firsts_defect=2.1684043449710089e-19 legacy_gap=1.4657058119288413e-16 sum_T=133507.86501666175 sum_xT=66747.473508777965 sum_yT=66743.630643686037
+filmExport first=200 bytes=34697500
+filmReduce first=535 steps=259200 faces=261618 vertices=1046464 trials=2532 side_tests=20197 arrangement_failed=0 invalid=0 unsure=0 three_levels=0 nonseparable=80 representation=0 zero_conflict=0 zero_partial=0 ever_partial_sites=55 never_partial_sites=20
+filmClass first=535 set=all zero=3681 uniform=253569 line=1870 complex=80 uncertain=0
+filmClass first=535 set=certified zero=0 uniform=0 line=1860 complex=0 uncertain=0
+filmClass first=535 set=unknown_partial zero=0 uniform=0 line=10 complex=80 uncertain=0
+filmClass first=535 set=unknown_opaque zero=3681 uniform=0 line=0 complex=0 uncertain=0
+filmClass first=535 set=unknown_clear zero=0 uniform=253569 line=0 complex=0 uncertain=0
+filmClass first=535 set=multi_draw zero=73 uniform=0 line=0 complex=5 uncertain=0
+filmClass first=535 set=multi_leg zero=20 uniform=0 line=6 complex=80 uncertain=0
+filmClass first=535 set=with_interior zero=3681 uniform=0 line=0 complex=0 uncertain=0
+filmClass first=535 set=interior_one_leg zero=45 uniform=0 line=0 complex=0 uncertain=0
+filmClass first=535 set=multi_draw_or_leg_unknown_partial zero=0 uniform=0 line=6 complex=80 uncertain=0
+filmClass first=535 set=never_certified zero=2584 uniform=247427 line=1 complex=20 uncertain=0
+filmClass first=535 set=uncertified_in_ever zero=1097 uniform=6142 line=9 complex=60 uncertain=0
+filmClass first=535 set=never_partial zero=0 uniform=0 line=1 complex=20 uncertain=0
+filmClass first=535 set=retained_partial zero=0 uniform=0 line=9 complex=60 uncertain=0
+filmGeometry first=535 sites=16200 steps=259200 peak_cells=11 missing=0 area_firsts_defect=1.0842021724855044e-19 legacy_gap=1.3799183150309258e-16 sum_T=254571.04915488516 sum_xT=127283.54950196897 sum_yT=127285.99806087159
+filmExport first=535 bytes=30968364
+c6e81e4b74c3b9ccaac791c93b6756fd711132302dd63c2920092dfadbfd6d82  film200
+pickControls tinyArea=7.105427357601e-15 keptByArea=0 tinyWinner=0 edgeWinner=0 gapWinner=1 vertex=1 slab=1 sky=1
+inkControl nonconsecutivePeak=18.514288661507 sliverPoint=0.5 sliverArea=0 streamBytes=176
+canonicalControls oldWedgeMismatch=1 narrowWideHoles=bitwise tiny=7.105427357601e-15
+sparseControls strictUniform=1 tinyNoLane=7.105427357601e-15 in=3.5527136788005e-15 out=3.5527136788005e-15 capChecks=5
+jointRamp whole=.5 open=0.625 translucent=0.553571428571428 skySceneWeight=0.857142857142857
+fieldRefControl tiny=7.105427357601e-15 crossing=0.375 skyFraction=0.333333333333333
+filmAudit sampled=16200 kept=528 legacy=2052 zero=123810 uniform=131732 line=2667 complex=989 uncertain=2 missing=0 zeroConflict=0 cells=307921 partition=4.44089209850063e-16 transmissionL1=2.15375044931639e-16 relative=8.13198953972806e-14
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+fieldPair screen=200,201 classroom=59,60 retained=528 bandHeight=96 auditBundleBytes=5168 runBytes=176
+fieldClass zero n=2485 certified=0 uncertifiedPartial=0 previousPartial=0 neverPartial=0 previousPartialMixed=0 neverPartialMixed=0 opaque=2485 clear=0 known=2485 zeroConflict=0 unknownVisible=0 comparableSteps=0 mixed=0 unseen=0 peakWholeWeight=0 peakReducedWeight=0 peakPackedGap=0
+fieldClass uniform n=2305 certified=0 uncertifiedPartial=119 previousPartial=55 neverPartial=64 previousPartialMixed=19 neverPartialMixed=15 opaque=0 clear=2186 known=2305 zeroConflict=0 unknownVisible=0 comparableSteps=2305 mixed=370 unseen=162 peakWholeWeight=1.83644766060809e-13 peakReducedWeight=1.83644766060809e-13 peakPackedGap=0.000214815139770563
+fieldClass line n=2667 certified=2052 uncertifiedPartial=546 previousPartial=26 neverPartial=520 previousPartialMixed=2 neverPartialMixed=87 opaque=132 clear=127 known=2667 zeroConflict=0 unknownVisible=0 comparableSteps=2535 mixed=421 unseen=167 peakWholeWeight=0.527938533169479 peakReducedWeight=2.48412401759879e-13 peakPackedGap=0.0374478523317934
+fieldClass complex n=989 certified=0 uncertifiedPartial=976 previousPartial=664 neverPartial=312 previousPartialMixed=107 neverPartialMixed=33 opaque=7 clear=6 known=989 zeroConflict=0 unknownVisible=0 comparableSteps=982 mixed=141 unseen=68 peakWholeWeight=5.10702591327572e-15 peakReducedWeight=5.10702591327572e-15 peakPackedGap=0.0337786287376464
+fieldClass uncertain n=2 certified=0 uncertifiedPartial=2 previousPartial=2 neverPartial=0 previousPartialMixed=2 neverPartialMixed=0 opaque=0 clear=0 known=2 zeroConflict=0 unknownVisible=0 comparableSteps=2 mixed=2 unseen=0 peakWholeWeight=4.44089209850063e-16 peakReducedWeight=4.44089209850063e-16 peakPackedGap=0.0130626987623857
+fieldSummary sites=528 previouslySelected=396 never=132 steps=8448 certified=2052 opaque=2624 zeroConflict=0 unknownVisible=0 validFrames=1056 invalidFrames=0 bands=192 peakNormalizedZGap=1.54321000422897e-14 transitions=3375 sameKeyKindChange=195 sameKeyOwnerChange=0 batchGap=1.56319401867222e-13
+picks poses=2 sites=1056 queries=4224 sky=114 spanNodes=1086 boxes=84134 slabAxes=84134 faces=198574 rangeTests=24454210 signDots=137597382 rejected=8503710 emitted=3822680 inside=654 laneTests=30582228 depthHits=15488 leafChecks=5427 leafRejected=0 writes=5580 depthTies=0 edgeHits=0 peakScratch=126720 peakOutput=33792
+picksBvhControl rays=4224 boxes=2496704 tests=594294
+fieldRef sites=8448 unknown=0 zero=2485 implicit=0 regions=15198 pairs=23468 sideTests=366296 fans=42839 skyParts=511 minPositiveZ=3.20316161813751e-07 squareGap=2.22044604925031e-16 sourceGap=1.64313007644523e-14 relativeZ=1.54321000422897e-14 partitionL1=3.46944695195361e-16,3.10515502199848e-16
+fieldCompare whole=11648 reduced=4840 wholeL1=1.07283071315578e-11,1.27424737428328e-11 rawL1=1.07283071315578e-11,1.27426125207108e-11 normalizedL1=1.07283071315578e-11,1.27426125207108e-11 relativeZ=2.91144861965965e-14
+motionOracle poses=16 scans=1661312 frustumSurvivors=797113 sheets=797113 bins=39331 peakBins=2498 tests=72348 replacements=22581 fragments=13500 peakFragments=36 fans=0 areaLoss=0 skippedArea=2.05120226600108e-12 laneChecks=0 idDifferences=0 depthGap=0
+light fieldHigh calls=514068 sky=12108 baseShades=501960 direct=400416 metal=124452 editControlShades=0 editDirect=0 reusableHits=501960 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fieldLow calls=128517 sky=3027 baseShades=125490 direct=100104 metal=31113 editControlShades=0 editDirect=0 reusableHits=125490 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fullCenterAudit calls=7054 sky=163 baseShades=6891 direct=5384 metal=1496 editControlShades=0 editDirect=0 reusableHits=6891 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fieldDiscovery whole scans=8448 requests=5824 peakCompactBytes=2560
+sparseDiscovery poses=192 sites=5824 slots=27450458 boxes=863540 planeTests=0 leafTests=1191088 setups=922859 rows=15755199 gates=74822490 spans=14324627 spanLength=143309584 expiry=143238142 peakActive=169 peakQueueBytes=4569464
+sparseCanonical nodeDots=5181240 faceDots=10719792 projects=2054628 divisions=8199744 slabMiss=4692 faceMiss=268229 spanTests=14454643 disjoint=130016
+sparseProof localSetups=26128 tests=26128 depthTests=16618 uniform=4862 sky=149 unresolved=962 unresolvedSingle=28 owners=7672 tiny=222 minimumMass=6.65909537571331e-30 peakRawBytes=10240
+sparseVisibility sort=30131 pairs=40686 polygonTests=70477 vertexTests=312043 splits=20348 pieces=3108 peakFaceBytes=14528 allFanVertices=173355 negative=1.83324972399153e-17 loss=2.77555756156289e-16
+sparseCut constant=5824 cut=0 squareFormula=0 polygonTests=0 vertexTests=0 straddle=0 intersections=0 in=0 out=7672 both=0 peakOutputBytes=13552
+fieldDiscovery reduced scans=8448 requests=5824 peakCompactBytes=2560
+sparseDiscovery poses=192 sites=5824 slots=27450458 boxes=863540 planeTests=0 leafTests=1191088 setups=922859 rows=15755199 gates=74822490 spans=14324627 spanLength=143309584 expiry=143238142 peakActive=169 peakQueueBytes=4569464
+sparseCanonical nodeDots=5181240 faceDots=10719792 projects=2054628 divisions=8199744 slabMiss=4692 faceMiss=268229 spanTests=14454643 disjoint=130016
+sparseProof localSetups=26128 tests=26128 depthTests=16618 uniform=4862 sky=149 unresolved=962 unresolvedSingle=28 owners=7672 tiny=222 minimumMass=6.65909537571331e-30 peakRawBytes=10240
+sparseVisibility sort=30131 pairs=40686 polygonTests=70477 vertexTests=312043 splits=20348 pieces=3108 peakFaceBytes=14528 allFanVertices=179648 negative=1.87653825029506e-17 loss=2.77555756156289e-16
+sparseCut constant=3289 cut=2535 squareFormula=2101 polygonTests=1328 vertexTests=9196 straddle=781 intersections=1562 in=3042 out=7476 both=2846 peakOutputBytes=14272
+fieldPaid point4 pointSteps=5824 fallback=612 wholeSteps=0 weightedSteps=0 parts=0 rays=23296 boxes=13724884 tests=3251202
+light point4 calls=23296 sky=612 baseShades=22684 direct=18169 metal=4268 editControlShades=0 editDirect=0 reusableHits=22684 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fieldPaid whole pointSteps=0 fallback=0 wholeSteps=5824 weightedSteps=0 parts=0 rays=0 boxes=0 tests=0
+light whole calls=7672 sky=169 baseShades=7503 direct=5852 metal=1733 editControlShades=0 editDirect=0 reusableHits=7503 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fieldPaid reduced pointSteps=0 fallback=0 wholeSteps=3289 weightedSteps=2535 parts=3139 rays=0 boxes=0 tests=0
+light reduced calls=7476 sky=163 baseShades=7313 direct=5711 metal=1673 editControlShades=0 editDirect=0 reusableHits=7313 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+inkRuns point4 pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns whole pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=120 baseViews=3541 editViews=3541 points=0 fallback=0 sliver=0
+inkRuns reduced pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns oldHigh pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns reducedHigh pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns fullCenter pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns low pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns high pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns offline pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+fieldGroup complexJump total=186 valid=186 zeroConflict=0 unknown=0
+fieldScore complexJump point4 n=186 base=20.0949651965357/2.18999847806219@102,506/1 coral=20.0949651965357/2.18999847806219@102,506/1 effect=0/0@0,0/0 different=16,16,0 lost=0 false=0
+fieldScore complexJump whole n=186 base=5.35231083885736/0.894026989134773@1785,703/0 coral=5.35231083885736/0.894026989134773@1785,703/0 effect=0/0@0,0/0 different=12,12,0 lost=0 false=0
+fieldScore complexJump reduced n=186 base=2.1272469434026/0.511266719090202@835,299/0 coral=2.1272469434026/0.511266719090202@835,299/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore complexJump oldHigh n=186 base=2.8491779539389/0.607529012502283@321,308/0 coral=2.8491779539389/0.607529012502283@321,308/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore complexJump reducedHigh n=186 base=2.12724468321519/0.511266727520763@835,299/0 coral=2.12724468321519/0.511266727520763@835,299/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore complexJump fullCenter n=186 base=9.33008632722559e-11/4.41816460750033e-06@297,873/0 coral=9.33008632722559e-11/4.41816460750033e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore complexJump low n=186 base=1.20944392699689e-21/1.94120275409659e-11@297,873/0 coral=1.20944392699689e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup constantJump total=15 valid=15 zeroConflict=0 unknown=0
+fieldScore constantJump point4 n=15 base=0.000136677338163293/0.00722450128355945@1366,626/0 coral=0.000136677338163293/0.00722450128355945@1366,626/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump whole n=15 base=2.04359631185804e-16/5.75190028939687e-09@1360,614/0 coral=2.04359631185804e-16/5.75190028939687e-09@1360,614/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump reduced n=15 base=2.04359631185804e-16/5.75190028939687e-09@1360,614/0 coral=2.04359631185804e-16/5.75190028939687e-09@1360,614/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump oldHigh n=15 base=4.44286461820474e-27/4.2632564145606e-14@1808,816/0 coral=4.44286461820474e-27/4.2632564145606e-14@1808,816/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump reducedHigh n=15 base=4.44286461820474e-27/4.2632564145606e-14@1808,816/0 coral=4.44286461820474e-27/4.2632564145606e-14@1808,816/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump fullCenter n=15 base=2.0436006867226e-16/5.75190028939687e-09@1360,614/0 coral=2.0436006867226e-16/5.75190028939687e-09@1360,614/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump low n=15 base=2.05987359571311e-26/8.5265128291212e-14@1360,614/0 coral=2.05987359571311e-26/8.5265128291212e-14@1360,614/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup jump total=528 valid=528 zeroConflict=0 unknown=0
+fieldScore jump point4 n=528 base=84.5241897124007/3.86946682476339@1202,304/5 coral=84.5241897124007/3.86946682476339@1202,304/5 effect=0/0@0,0/0 different=47,47,0 lost=0 false=0
+fieldScore jump whole n=528 base=35.9037422537282/1.92752315170179@117,222/3 coral=35.9037422537282/1.92752315170179@117,222/3 effect=0/0@0,0/0 different=28,28,0 lost=0 false=0
+fieldScore jump reduced n=528 base=5.38062659502204/1.15965443234828@980,309/0 coral=5.38062659502204/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore jump oldHigh n=528 base=9.62139746094542/1.15965444438322@980,309/0 coral=9.62139746094542/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=13,13,0 lost=0 false=0
+fieldScore jump reducedHigh n=528 base=5.38062442630461/1.15965444438322@980,309/0 coral=5.38062442630461/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore jump fullCenter n=528 base=4.9609616719824e-10/1.01298395236427e-05@99,719/0 coral=4.9609616719824e-10/1.01298395236427e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore jump low n=528 base=4.5307629460089e-21/3.01270119962282e-11@344,751/0 coral=4.5307629460089e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup left total=528 valid=528 zeroConflict=0 unknown=0
+fieldScore left point4 n=528 base=25.9729051000365/1.40739629903118@1767,302/0 coral=25.9729051000365/1.40739629903118@1767,302/0 effect=0/0@0,0/0 different=34,34,0 lost=0 false=0
+fieldScore left whole n=528 base=33.6145385405833/2.96544431827655@117,222/2 coral=33.6145385405833/2.96544431827655@117,222/2 effect=0/0@0,0/0 different=19,19,0 lost=0 false=0
+fieldScore left reduced n=528 base=5.12631095168575/1.23770870044743@980,309/0 coral=5.12631095168575/1.23770870044743@980,309/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore left oldHigh n=528 base=6.69836467406728/1.23770869960828@980,309/0 coral=6.69836467406728/1.23770869960828@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore left reducedHigh n=528 base=5.12631111899289/1.23770869960828@980,309/0 coral=5.12631111899289/1.23770869960828@980,309/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore left fullCenter n=528 base=3.48182458591908e-10/1.01397548348814e-05@99,719/0 coral=3.48182458591908e-10/1.01397548348814e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore left low n=528 base=3.04027435896462e-21/3.02406988339499e-11@344,751/0 coral=3.04027435896462e-21/3.02406988339499e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup mixedJump total=196 valid=196 zeroConflict=0 unknown=0
+fieldScore mixedJump point4 n=196 base=84.524189655057/3.86946682476339@1202,304/5 coral=84.524189655057/3.86946682476339@1202,304/5 effect=0/0@0,0/0 different=47,47,0 lost=0 false=0
+fieldScore mixedJump whole n=196 base=35.9037415404599/1.92752315170179@117,222/3 coral=35.9037415404599/1.92752315170179@117,222/3 effect=0/0@0,0/0 different=28,28,0 lost=0 false=0
+fieldScore mixedJump reduced n=196 base=5.38062642511203/1.15965443234828@980,309/0 coral=5.38062642511203/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore mixedJump oldHigh n=196 base=9.62139728994184/1.15965444438322@980,309/0 coral=9.62139728994184/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=13,13,0 lost=0 false=0
+fieldScore mixedJump reducedHigh n=196 base=5.38062425732522/1.15965444438322@980,309/0 coral=5.38062425732522/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore mixedJump fullCenter n=196 base=4.92039289290227e-10/1.01298395236427e-05@99,719/0 coral=4.92039289290227e-10/1.01298395236427e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore mixedJump low n=196 base=4.44718487490561e-21/3.01270119962282e-11@344,751/0 coral=4.44718487490561e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup neverComplexJump total=58 valid=58 zeroConflict=0 unknown=0
+fieldScore neverComplexJump point4 n=58 base=11.4795049084569/2.18999847806219@102,506/1 coral=11.4795049084569/2.18999847806219@102,506/1 effect=0/0@0,0/0 different=4,4,0 lost=0 false=0
+fieldScore neverComplexJump whole n=58 base=0.882095410387041/0.607529012861846@321,308/0 coral=0.882095410387041/0.607529012861846@321,308/0 effect=0/0@0,0/0 different=2,2,0 lost=0 false=0
+fieldScore neverComplexJump reduced n=58 base=0.118574130506499/0.235575110345764@109,803/0 coral=0.118574130506499/0.235575110345764@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore neverComplexJump oldHigh n=58 base=0.882095140927968/0.607529012502283@321,308/0 coral=0.882095140927968/0.607529012502283@321,308/0 effect=0/0@0,0/0 different=2,2,0 lost=0 false=0
+fieldScore neverComplexJump reducedHigh n=58 base=0.118574152634447/0.235575136086055@109,803/0 coral=0.118574152634447/0.235575136086055@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore neverComplexJump fullCenter n=58 base=1.90211090257413e-12/9.04938644907816e-07@102,506/0 coral=1.90211090257413e-12/9.04938644907816e-07@102,506/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverComplexJump low n=58 base=3.93885191952817e-23/4.2490455598454e-12@102,506/0 coral=3.93885191952817e-23/4.2490455598454e-12@102,506/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup neverJump total=132 valid=132 zeroConflict=0 unknown=0
+fieldScore neverJump point4 n=132 base=19.710032546673/2.18999847806219@102,506/1 coral=19.710032546673/2.18999847806219@102,506/1 effect=0/0@0,0/0 different=10,10,0 lost=0 false=0
+fieldScore neverJump whole n=132 base=4.40093959363581/1.04021914257206@1841,491/0 coral=4.40093959363581/1.04021914257206@1841,491/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore neverJump reduced n=132 base=0.118574130865576/0.235575110345764@109,803/0 coral=0.118574130865576/0.235575110345764@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore neverJump oldHigh n=132 base=4.40093479911084/1.04021913643322@1841,491/0 coral=4.40093479911084/1.04021913643322@1841,491/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore neverJump reducedHigh n=132 base=0.118574152634447/0.235575136086055@109,803/0 coral=0.118574152634447/0.235575136086055@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore neverJump fullCenter n=132 base=3.60978459692837e-10/1.01298395236427e-05@99,719/0 coral=3.60978459692837e-10/1.01298395236427e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverJump low n=132 base=9.83079166905796e-22/1.86162196769146e-11@85,709/0 coral=9.83079166905796e-22/1.86162196769146e-11@85,709/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup neverPartialJump total=128 valid=128 zeroConflict=0 unknown=0
+fieldScore neverPartialJump point4 n=128 base=19.710032546673/2.18999847806219@102,506/1 coral=19.710032546673/2.18999847806219@102,506/1 effect=0/0@0,0/0 different=10,10,0 lost=0 false=0
+fieldScore neverPartialJump whole n=128 base=4.40093959363581/1.04021914257206@1841,491/0 coral=4.40093959363581/1.04021914257206@1841,491/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore neverPartialJump reduced n=128 base=0.118574130865576/0.235575110345764@109,803/0 coral=0.118574130865576/0.235575110345764@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore neverPartialJump oldHigh n=128 base=4.40093479911084/1.04021913643322@1841,491/0 coral=4.40093479911084/1.04021913643322@1841,491/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore neverPartialJump reducedHigh n=128 base=0.118574152634447/0.235575136086055@109,803/0 coral=0.118574152634447/0.235575136086055@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore neverPartialJump fullCenter n=128 base=3.60978459692391e-10/1.01298395236427e-05@99,719/0 coral=3.60978459692391e-10/1.01298395236427e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverPartialJump low n=128 base=9.83075935731528e-22/1.86162196769146e-11@85,709/0 coral=9.83075935731528e-22/1.86162196769146e-11@85,709/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup newLineJump total=101 valid=101 zeroConflict=0 unknown=0
+fieldScore newLineJump point4 n=101 base=21.3565024603739/2.18999847806219@102,506/1 coral=21.3565024603739/2.18999847806219@102,506/1 effect=0/0@0,0/0 different=12,12,0 lost=0 false=0
+fieldScore newLineJump whole n=101 base=6.27451821943171/1.04021914257206@1841,491/0 coral=6.27451821943171/1.04021914257206@1841,491/0 effect=0/0@0,0/0 different=6,6,0 lost=0 false=0
+fieldScore newLineJump reduced n=101 base=0.792858890583518/0.511266719090202@835,299/0 coral=0.792858890583518/0.511266719090202@835,299/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore newLineJump oldHigh n=101 base=5.03363190430084/1.04021913643322@1841,491/0 coral=5.03363190430084/1.04021913643322@1841,491/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore newLineJump reducedHigh n=101 base=0.792858869660032/0.511266727520763@835,299/0 coral=0.792858869660032/0.511266727520763@835,299/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore newLineJump fullCenter n=101 base=3.61031918747435e-10/1.01298395236427e-05@99,719/0 coral=3.61031918747435e-10/1.01298395236427e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore newLineJump low n=101 base=1.02970319405441e-21/1.86162196769146e-11@85,709/0 coral=1.02970319405441e-21/1.86162196769146e-11@85,709/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup previousComplexJump total=128 valid=128 zeroConflict=0 unknown=0
+fieldScore previousComplexJump point4 n=128 base=8.61546028807883/1.08255846782112@8,477/0 coral=8.61546028807883/1.08255846782112@8,477/0 effect=0/0@0,0/0 different=12,12,0 lost=0 false=0
+fieldScore previousComplexJump whole n=128 base=4.47021542847031/0.894026989134773@1785,703/0 coral=4.47021542847031/0.894026989134773@1785,703/0 effect=0/0@0,0/0 different=10,10,0 lost=0 false=0
+fieldScore previousComplexJump reduced n=128 base=2.0086728128961/0.511266719090202@835,299/0 coral=2.0086728128961/0.511266719090202@835,299/0 effect=0/0@0,0/0 different=7,7,0 lost=0 false=0
+fieldScore previousComplexJump oldHigh n=128 base=1.96708281301094/0.497516091938479@835,299/0 coral=1.96708281301094/0.497516091938479@835,299/0 effect=0/0@0,0/0 different=7,7,0 lost=0 false=0
+fieldScore previousComplexJump reducedHigh n=128 base=2.00867053058074/0.511266727520763@835,299/0 coral=2.00867053058074/0.511266727520763@835,299/0 effect=0/0@0,0/0 different=7,7,0 lost=0 false=0
+fieldScore previousComplexJump fullCenter n=128 base=9.13987523696817e-11/4.41816460750033e-06@297,873/0 coral=9.13987523696817e-11/4.41816460750033e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore previousComplexJump low n=128 base=1.17005540780161e-21/1.94120275409659e-11@297,873/0 coral=1.17005540780161e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup previousJump total=396 valid=396 zeroConflict=0 unknown=0
+fieldScore previousJump point4 n=396 base=64.8141571657276/3.86946682476339@1202,304/4 coral=64.8141571657276/3.86946682476339@1202,304/4 effect=0/0@0,0/0 different=37,37,0 lost=0 false=0
+fieldScore previousJump whole n=396 base=31.5028026600924/1.92752315170179@117,222/3 coral=31.5028026600924/1.92752315170179@117,222/3 effect=0/0@0,0/0 different=23,23,0 lost=0 false=0
+fieldScore previousJump reduced n=396 base=5.26205246415647/1.15965443234828@980,309/0 coral=5.26205246415647/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore previousJump oldHigh n=396 base=5.22046266183458/1.15965444438322@980,309/0 coral=5.22046266183458/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore previousJump reducedHigh n=396 base=5.26205027367016/1.15965444438322@980,309/0 coral=5.26205027367016/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore previousJump fullCenter n=396 base=1.35117707505404e-10/4.41816460750033e-06@297,873/0 coral=1.35117707505404e-10/4.41816460750033e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore previousJump low n=396 base=3.5476837791031e-21/3.01270119962282e-11@344,751/0 coral=3.5476837791031e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup previousPartialJump total=135 valid=135 zeroConflict=0 unknown=0
+fieldScore previousPartialJump point4 n=135 base=11.5758498002357/1.08255846782112@8,477/0 coral=11.5758498002357/1.08255846782112@8,477/0 effect=0/0@0,0/0 different=15,15,0 lost=0 false=0
+fieldScore previousPartialJump whole n=135 base=13.5206059003314/1.75114191386018@980,309/1 coral=13.5206059003314/1.75114191386018@980,309/1 effect=0/0@0,0/0 different=12,12,0 lost=0 false=0
+fieldScore previousPartialJump reduced n=135 base=5.26205246411289/1.15965443234828@980,309/0 coral=5.26205246411289/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore previousPartialJump oldHigh n=135 base=5.22046266183458/1.15965444438322@980,309/0 coral=5.22046266183458/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore previousPartialJump reducedHigh n=135 base=5.26205027367016/1.15965444438322@980,309/0 coral=5.26205027367016/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+fieldScore previousPartialJump fullCenter n=135 base=9.15259359738719e-11/4.41816460750033e-06@297,873/0 coral=9.15259359738719e-11/4.41816460750033e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore previousPartialJump low n=135 base=1.2175086350467e-21/1.94120275409659e-11@297,873/0 coral=1.2175086350467e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup reducibleJump total=326 valid=326 zeroConflict=0 unknown=0
+fieldScore reducibleJump point4 n=326 base=62.8409975396546/3.86946682476339@1202,304/4 coral=62.8409975396546/3.86946682476339@1202,304/4 effect=0/0@0,0/0 different=30,30,0 lost=0 false=0
+fieldScore reducibleJump whole n=326 base=22.4868291966826/1.92752315170179@117,222/2 coral=22.4868291966826/1.92752315170179@117,222/2 effect=0/0@0,0/0 different=15,15,0 lost=0 false=0
+fieldScore reducibleJump reduced n=326 base=4.02794763516277e-10/1.01298482491075e-05@99,719/0 coral=4.02794763516277e-10/1.01298482491075e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump oldHigh n=326 base=3.51883976391709/1.04021913643322@1841,491/0 coral=3.51883976391709/1.04021913643322@1841,491/0 effect=0/0@0,0/0 different=3,3,0 lost=0 false=0
+fieldScore reducibleJump reducedHigh n=326 base=5.25318254004776e-25/1.27897692436818e-13@936,253/0 coral=5.25318254004776e-25/1.27897692436818e-13@936,253/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump fullCenter n=326 base=4.02794422564872e-10/1.01298395236427e-05@99,719/0 coral=4.02794422564872e-10/1.01298395236427e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump low n=326 base=3.32129438130821e-21/3.01270119962282e-11@344,751/0 coral=3.32129438130821e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup right total=528 valid=528 zeroConflict=0 unknown=0
+fieldScore right point4 n=528 base=51.8628377710576/3.20050646521723@1202,304/3 coral=51.8628377710576/3.20050646521723@1202,304/3 effect=0/0@0,0/0 different=24,24,0 lost=0 false=0
+fieldScore right whole n=528 base=14.8034245651606/1.33815445231974@1914,432/1 coral=14.8034245651606/1.33815445231974@1914,432/1 effect=0/0@0,0/0 different=13,13,0 lost=0 false=0
+fieldScore right reduced n=528 base=1.30321530939195/0.611767611128258@835,299/0 coral=1.30321530939195/0.611767611128258@835,299/0 effect=0/0@0,0/0 different=4,4,0 lost=0 false=0
+fieldScore right oldHigh n=528 base=5.4446119126612/1.2783649224632@1841,491/0 coral=5.4446119126612/1.2783649224632@1841,491/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore right reducedHigh n=528 base=1.30321524567032/0.611767628327058@835,299/0 coral=1.30321524567032/0.611767628327058@835,299/0 effect=0/0@0,0/0 different=4,4,0 lost=0 false=0
+fieldScore right fullCenter n=528 base=2.92492799196235e-10/8.68805508957848e-06@449,741/0 coral=2.92492799196235e-10/8.68805508957848e-06@449,741/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore right low n=528 base=1.59186122708946e-21/1.82467374543194e-11@85,709/0 coral=1.59186122708946e-21/1.82467374543194e-11@85,709/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup uncertainJump total=1 valid=1 zeroConflict=0 unknown=0
+fieldScore uncertainJump point4 n=1 base=1.58809029887217/0.744131124819802@980,309/0 coral=1.58809029887217/0.744131124819802@980,309/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore uncertainJump whole n=1 base=8.06460221818826/1.75114191386018@980,309/1 coral=8.06460221818826/1.75114191386018@980,309/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore uncertainJump reduced n=1 base=3.25337965121665/1.15965443234828@980,309/0 coral=3.25337965121665/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore uncertainJump oldHigh n=1 base=3.25337974308942/1.15965444438322@980,309/0 coral=3.25337974308942/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore uncertainJump reducedHigh n=1 base=3.25337974308942/1.15965444438322@980,309/0 coral=3.25337974308942/1.15965444438322@980,309/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore uncertainJump fullCenter n=1 base=6.77001044271739e-16/1.77012395852216e-08@980,309/0 coral=6.77001044271739e-16/1.77012395852216e-08@980,309/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore uncertainJump low n=1 base=4.03896783473158e-27/5.6843418860808e-14@980,309/0 coral=4.03896783473158e-27/5.6843418860808e-14@980,309/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldWitness p=99,719 0,0,0,0,0,0,162 0,192,224,224,0,0,103 point4=-19,-17,-16/-19,-17,-16 whole=-19,-17,-16/-19,-17,-16 reduced=-19,-17,-16/-19,-17,-16 oldHigh=-19,-17,-16/-19,-17,-16 reducedHigh=-19,-17,-16/-19,-17,-16 fullCenter=-19,-17,-16/-19,-17,-16 high=-19,-17,-16/-19,-17,-16
+fieldWitness p=117,222 252,0,252,0,0,0,248 255,0,255,0,0,0,1 point4=-55,-16,7/-55,-16,7 whole=-53,-16,7/-53,-16,7 reduced=-53,-15,9/-53,-15,9 oldHigh=-53,-15,9/-53,-15,9 reducedHigh=-53,-15,9/-53,-15,9 fullCenter=-53,-15,9/-53,-15,9 high=-53,-15,9/-53,-15,9
+fieldWitness p=980,309 64,128,64,0,0,128,192 0,1,0,0,0,1,255 point4=-101,-85,-31/-101,-85,-31 whole=-99,-83,-29/-99,-83,-29 reduced=-99,-84,-30/-99,-84,-30 oldHigh=-99,-84,-30/-99,-84,-30 reducedHigh=-99,-84,-30/-99,-84,-30 fullCenter=-100,-85,-31/-100,-85,-31 high=-100,-85,-31/-100,-85,-31
+fieldWitness p=1202,304 0,0,0,0,0,0,255 192,0,192,0,0,0,31 point4=6,-3,-25/6,-3,-25 whole=8,0,-21/8,0,-21 reduced=8,0,-21/8,0,-21 oldHigh=8,0,-21/8,0,-21 reducedHigh=8,0,-21/8,0,-21 fullCenter=8,0,-21/8,0,-21 high=8,0,-21/8,0,-21
+PASS field first=200 sites=528 steps=16
+ce0e6f7b92e9f04e48a1d0621dad5d1ebc14faaacef46cf6b43cf77e67866818  film535
+pickControls tinyArea=7.105427357601e-15 keptByArea=0 tinyWinner=0 edgeWinner=0 gapWinner=1 vertex=1 slab=1 sky=1
+inkControl nonconsecutivePeak=18.514288661507 sliverPoint=0.5 sliverArea=0 streamBytes=176
+canonicalControls oldWedgeMismatch=1 narrowWideHoles=bitwise tiny=7.105427357601e-15
+sparseControls strictUniform=1 tinyNoLane=7.105427357601e-15 in=3.5527136788005e-15 out=3.5527136788005e-15 capChecks=5
+jointRamp whole=.5 open=0.625 translucent=0.553571428571428 skySceneWeight=0.857142857142857
+fieldRefControl tiny=7.105427357601e-15 crossing=0.375 skyFraction=0.333333333333333
+filmAudit sampled=16200 kept=593 legacy=1860 zero=3681 uniform=253569 line=1870 complex=80 uncertain=0 missing=0 zeroConflict=0 cells=261618 partition=2.22044604925031e-16 transmissionL1=1.97657676098184e-16 relative=6.53263056492741e-14
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+fieldPair screen=535,536 classroom=59,60 retained=593 bandHeight=96 auditBundleBytes=5168 runBytes=176
+fieldClass zero n=1145 certified=0 uncertifiedPartial=0 previousPartial=0 neverPartial=0 previousPartialMixed=0 neverPartialMixed=0 opaque=1145 clear=0 known=1145 zeroConflict=0 unknownVisible=0 comparableSteps=0 mixed=0 unseen=0 peakWholeWeight=0 peakReducedWeight=0 peakPackedGap=0
+fieldClass uniform n=6393 certified=0 uncertifiedPartial=0 previousPartial=0 neverPartial=0 previousPartialMixed=0 neverPartialMixed=0 opaque=0 clear=6393 known=6393 zeroConflict=0 unknownVisible=0 comparableSteps=6393 mixed=1143 unseen=507 peakWholeWeight=3.40727446257461e-13 peakReducedWeight=3.40727446257461e-13 peakPackedGap=1.33226762955019e-14
+fieldClass line n=1870 certified=1860 uncertifiedPartial=10 previousPartial=9 neverPartial=1 previousPartialMixed=1 neverPartialMixed=1 opaque=55 clear=34 known=1870 zeroConflict=0 unknownVisible=0 comparableSteps=1815 mixed=344 unseen=137 peakWholeWeight=0.039252872294415 peakReducedWeight=2.88657986402541e-15 peakPackedGap=0.0347174729817203
+fieldClass complex n=80 certified=0 uncertifiedPartial=80 previousPartial=60 neverPartial=20 previousPartialMixed=9 neverPartialMixed=3 opaque=0 clear=0 known=80 zeroConflict=0 unknownVisible=0 comparableSteps=80 mixed=12 unseen=6 peakWholeWeight=3.77475828372553e-15 peakReducedWeight=3.77475828372553e-15 peakPackedGap=0.0169628421701998
+fieldClass uncertain n=0 certified=0 uncertifiedPartial=0 previousPartial=0 neverPartial=0 previousPartialMixed=0 neverPartialMixed=0 opaque=0 clear=0 known=0 zeroConflict=0 unknownVisible=0 comparableSteps=0 mixed=0 unseen=0 peakWholeWeight=0 peakReducedWeight=0 peakPackedGap=0
+fieldSummary sites=593 previouslySelected=573 never=20 steps=9488 certified=1860 opaque=1200 zeroConflict=0 unknownVisible=0 validFrames=1186 invalidFrames=0 bands=192 peakNormalizedZGap=1.77635683940025e-14 transitions=2173 sameKeyKindChange=44 sameKeyOwnerChange=1 batchGap=8.5265128291212e-14
+picks poses=2 sites=1186 queries=4744 sky=260 spanNodes=1346 boxes=84134 slabAxes=84134 faces=198574 rangeTests=19841618 signDots=110379664 rejected=7905935 emitted=2114159 inside=1008 laneTests=16913256 depthHits=18244 leafChecks=5717 leafRejected=0 writes=5880 depthTies=0 edgeHits=0 peakScratch=142320 peakOutput=37952
+picksBvhControl rays=4744 boxes=2670356 tests=640753
+fieldRef sites=9488 unknown=0 zero=1145 implicit=0 regions=11839 pairs=18413 sideTests=287649 fans=35040 skyParts=555 minPositiveZ=2.01981562108489e-08 squareGap=2.22044604925031e-16 sourceGap=1.77635683940025e-14 relativeZ=1.51028134080399e-13 partitionL1=3.33066907387547e-16,3.54005561843673e-16
+fieldCompare whole=16576 reduced=8208 wholeL1=1.38159453143062e-12,1.21448684442527e-12 rawL1=1.38162402172971e-12,1.21451460000088e-12 normalizedL1=8.73167152078253e-12,4.92860284881442e-12 relativeZ=1.51028134080422e-13
+motionOracle poses=16 scans=1661312 frustumSurvivors=795245 sheets=795245 bins=44944 peakBins=2836 tests=74980 replacements=24540 fragments=14467 peakFragments=24 fans=0 areaLoss=0 skippedArea=2.04192838449163e-12 laneChecks=0 idDifferences=0 depthGap=0
+light fieldHigh calls=420480 sky=13260 baseShades=407220 direct=297828 metal=169920 editControlShades=0 editDirect=0 reusableHits=407220 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fieldLow calls=105120 sky=3315 baseShades=101805 direct=74457 metal=42480 editControlShades=0 editDirect=0 reusableHits=101805 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fullCenterAudit calls=10302 sky=510 baseShades=9792 direct=6841 metal=3789 editControlShades=0 editDirect=0 reusableHits=9792 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fieldDiscovery whole scans=9488 requests=8288 peakCompactBytes=4608
+sparseDiscovery poses=192 sites=8288 slots=18270989 boxes=835806 planeTests=0 leafTests=1314621 setups=1129763 rows=10334518 gates=47550052 spans=8887058 spanLength=102056832 expiry=101968835 peakActive=169 peakQueueBytes=4529664
+sparseCanonical nodeDots=5014836 faceDots=11831589 projects=2150427 divisions=8581952 slabMiss=4939 faceMiss=184826 spanTests=9059576 disjoint=172518
+sparseProof localSetups=39219 tests=39219 depthTests=25919 uniform=6776 sky=463 unresolved=1512 unresolvedSingle=13 owners=11137 tiny=366 minimumMass=6.19379070114935e-31 peakRawBytes=5120
+sparseVisibility sort=40207 pairs=53834 polygonTests=88912 vertexTests=406201 splits=27690 pieces=4903 peakFaceBytes=8000 allFanVertices=246052 negative=1.02039322987116e-17 loss=4.44089209850063e-16
+sparseCut constant=8288 cut=0 squareFormula=0 polygonTests=0 vertexTests=0 straddle=0 intersections=0 in=0 out=11137 both=0 peakOutputBytes=22848
+fieldDiscovery reduced scans=9488 requests=8288 peakCompactBytes=4608
+sparseDiscovery poses=192 sites=8288 slots=18270989 boxes=835806 planeTests=0 leafTests=1314621 setups=1129763 rows=10334518 gates=47550052 spans=8887058 spanLength=102056832 expiry=101968835 peakActive=169 peakQueueBytes=4529664
+sparseCanonical nodeDots=5014836 faceDots=11831589 projects=2150427 divisions=8581952 slabMiss=4939 faceMiss=184826 spanTests=9059576 disjoint=172518
+sparseProof localSetups=39219 tests=39219 depthTests=25919 uniform=6776 sky=463 unresolved=1512 unresolvedSingle=13 owners=11137 tiny=366 minimumMass=6.19379070114935e-31 peakRawBytes=5120
+sparseVisibility sort=40207 pairs=53834 polygonTests=88912 vertexTests=406201 splits=27690 pieces=4903 peakFaceBytes=8000 allFanVertices=251960 negative=1.09020797351014e-17 loss=4.44089209850063e-16
+sparseCut constant=6473 cut=1815 squareFormula=1470 polygonTests=1199 vertexTests=8435 straddle=736 intersections=1472 in=2296 out=11003 both=2162 peakOutputBytes=24928
+fieldPaid point4 pointSteps=8288 fallback=444 wholeSteps=0 weightedSteps=0 parts=0 rays=33152 boxes=18940528 tests=4537528
+light point4 calls=33152 sky=1929 baseShades=31223 direct=22363 metal=10139 editControlShades=0 editDirect=0 reusableHits=31223 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fieldPaid whole pointSteps=0 fallback=0 wholeSteps=8288 weightedSteps=0 parts=0 rays=0 boxes=0 tests=0
+light whole calls=11137 sky=511 baseShades=10626 direct=7371 metal=4348 editControlShades=0 editDirect=0 reusableHits=10626 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fieldPaid reduced pointSteps=0 fallback=0 wholeSteps=6473 weightedSteps=1815 parts=2343 rays=0 boxes=0 tests=0
+light reduced calls=11003 sky=510 baseShades=10493 direct=7279 metal=4260 editControlShades=0 editDirect=0 reusableHits=10493 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+inkRuns point4 pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=122 baseViews=2903 editViews=2903 points=0 fallback=0 sliver=0
+inkRuns whole pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns reduced pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns oldHigh pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns reducedHigh pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns fullCenter pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns low pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns high pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns offline pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+fieldGroup complexJump total=70 valid=70 zeroConflict=0 unknown=0
+fieldScore complexJump point4 n=70 base=110.818797727103/7.49780481701461@1263,312/1 coral=110.818797727103/7.49780481701461@1263,312/1 effect=0/0@0,0/0 different=13,13,0 lost=0 false=0
+fieldScore complexJump whole n=70 base=55.7902321967829/4.80750162155843@1263,312/1 coral=55.7902321967829/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=3,3,0 lost=0 false=0
+fieldScore complexJump reduced n=70 base=14.9040544698602/2.55279663695518@1263,312/1 coral=14.9040544698602/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore complexJump oldHigh n=70 base=14.9040555560321/2.55279664324149@1263,312/1 coral=14.9040555560321/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore complexJump reducedHigh n=70 base=14.9040554907877/2.55279664324149@1263,312/1 coral=14.9040554907877/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore complexJump fullCenter n=70 base=3.84000175605131e-11/3.05639547093506e-06@297,873/0 coral=3.84000175605131e-11/3.05639547093506e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore complexJump low n=70 base=1.26563763209763e-21/1.38697942020372e-11@999,568/0 coral=1.26563763209763e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup constantJump total=3 valid=3 zeroConflict=0 unknown=0
+fieldScore constantJump point4 n=3 base=0.0531149533410466/0.192428512149291@75,858/0 coral=0.0531149533410466/0.192428512149291@75,858/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore constantJump whole n=3 base=3.25423775629034e-11/3.88397768347204e-06@75,858/0 coral=3.25423775629034e-11/3.88397768347204e-06@75,858/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump reduced n=3 base=3.25423775629034e-11/3.88397768347204e-06@75,858/0 coral=3.25423775629034e-11/3.88397768347204e-06@75,858/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump oldHigh n=3 base=4.8467614016779e-27/2.8421709430404e-14@66,851/0 coral=4.8467614016779e-27/2.8421709430404e-14@66,851/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump reducedHigh n=3 base=4.8467614016779e-27/2.8421709430404e-14@66,851/0 coral=4.8467614016779e-27/2.8421709430404e-14@66,851/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump fullCenter n=3 base=3.25423501112644e-11/3.88397569395238e-06@75,858/0 coral=3.25423501112644e-11/3.88397569395238e-06@75,858/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore constantJump low n=3 base=1.6882885549178e-25/2.55795384873636e-13@75,858/0 coral=1.6882885549178e-25/2.55795384873636e-13@75,858/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup jump total=593 valid=593 zeroConflict=0 unknown=0
+fieldScore jump point4 n=593 base=234.032267951635/7.49780481701461@1263,312/13 coral=234.032267951635/7.49780481701461@1263,312/13 effect=0/0@0,0/0 different=116,116,0 lost=0 false=0
+fieldScore jump whole n=593 base=58.949638152371/4.80750162155843@1263,312/1 coral=58.949638152371/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=15,15,0 lost=0 false=0
+fieldScore jump reduced n=593 base=14.9040544794307/2.55279663695518@1263,312/1 coral=14.9040544794307/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore jump oldHigh n=593 base=14.9042376349122/2.55279664324149@1263,312/1 coral=14.9042376349122/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore jump reducedHigh n=593 base=14.9040554907877/2.55279664324149@1263,312/1 coral=14.9040554907877/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore jump fullCenter n=593 base=9.60893668344279e-09/3.44281434365712e-05@190,584/0 coral=9.60893668344279e-09/3.44281434365712e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore jump low n=593 base=4.08683802482109e-20/1.01351815828821e-10@180,582/0 coral=4.08683802482109e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup left total=593 valid=593 zeroConflict=0 unknown=0
+fieldScore left point4 n=593 base=59.7375335890113/2.73648957781819@202,474/3 coral=59.7375335890113/2.73648957781819@202,474/3 effect=0/0@0,0/0 different=61,61,0 lost=0 false=0
+fieldScore left whole n=593 base=1.82015117561353/0.849165801221261@133,876/0 coral=1.82015117561353/0.849165801221261@133,876/0 effect=0/0@0,0/0 different=6,6,0 lost=0 false=0
+fieldScore left reduced n=593 base=9.77312788317277e-07/0.000593388763036273@610,794/0 coral=9.77312788317277e-07/0.000593388763036273@610,794/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore left oldHigh n=593 base=9.66041850340811e-07/0.000591510591732458@610,794/0 coral=9.66041850340811e-07/0.000591510591732458@610,794/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore left reducedHigh n=593 base=9.59620401802477e-07/0.000591510591732458@610,794/0 coral=9.59620401802477e-07/0.000591510591732458@610,794/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore left fullCenter n=593 base=1.13974753150744e-08/3.44281434649929e-05@190,584/0 coral=1.13974753150744e-08/3.44281434649929e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore left low n=593 base=3.96042857037745e-20/1.09110942503321e-10@180,582/0 coral=3.96042857037745e-20/1.09110942503321e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup mixedJump total=311 valid=311 zeroConflict=0 unknown=0
+fieldScore mixedJump point4 n=311 base=234.032267885862/7.49780481701461@1263,312/13 coral=234.032267885862/7.49780481701461@1263,312/13 effect=0/0@0,0/0 different=116,116,0 lost=0 false=0
+fieldScore mixedJump whole n=311 base=58.9496380185975/4.80750162155843@1263,312/1 coral=58.9496380185975/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=15,15,0 lost=0 false=0
+fieldScore mixedJump reduced n=311 base=14.9040544558098/2.55279663695518@1263,312/1 coral=14.9040544558098/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore mixedJump oldHigh n=311 base=14.9042376113322/2.55279664324149@1263,312/1 coral=14.9042376113322/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore mixedJump reducedHigh n=311 base=14.9040554672574/2.55279664324149@1263,312/1 coral=14.9040554672574/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore mixedJump fullCenter n=311 base=9.6046053095053e-09/3.44281434365712e-05@190,584/0 coral=9.6046053095053e-09/3.44281434365712e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore mixedJump low n=311 base=4.0865468152402e-20/1.01351815828821e-10@180,582/0 coral=4.0865468152402e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup neverComplexJump total=19 valid=19 zeroConflict=0 unknown=0
+fieldScore neverComplexJump point4 n=19 base=2.98758995179203/1.00221281445403@247,403/0 coral=2.98758995179203/1.00221281445403@247,403/0 effect=0/0@0,0/0 different=4,4,0 lost=0 false=0
+fieldScore neverComplexJump whole n=19 base=0.00269948319569675/0.0295827501046233@188,882/0 coral=0.00269948319569675/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverComplexJump reduced n=19 base=0.00269948319569675/0.0295827501046233@188,882/0 coral=0.00269948319569675/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverComplexJump oldHigh n=19 base=0.00269945502235898/0.0295825305662163@188,882/0 coral=0.00269945502235898/0.0295825305662163@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverComplexJump reducedHigh n=19 base=0.00269945502235898/0.0295825305662163@188,882/0 coral=0.00269945502235898/0.0295825305662163@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverComplexJump fullCenter n=19 base=6.4736809424007e-12/1.15227356900505e-06@465,856/0 coral=6.4736809424007e-12/1.15227356900505e-06@465,856/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverComplexJump low n=19 base=1.44752568228945e-23/1.96109795069788e-12@465,856/0 coral=1.44752568228945e-23/1.96109795069788e-12@465,856/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup neverJump total=20 valid=20 zeroConflict=0 unknown=0
+fieldScore neverJump point4 n=20 base=3.58829787740256/1.00221281445403@247,403/0 coral=3.58829787740256/1.00221281445403@247,403/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore neverJump whole n=20 base=0.00278043668989655/0.0295827501046233@188,882/0 coral=0.00278043668989655/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverJump reduced n=20 base=0.00269948321194787/0.0295827501046233@188,882/0 coral=0.00269948321194787/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverJump oldHigh n=20 base=0.00278033721788527/0.0295825305662163@188,882/0 coral=0.00278033721788527/0.0295825305662163@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverJump reducedHigh n=20 base=0.00269945502235898/0.0295825305662163@188,882/0 coral=0.00269945502235898/0.0295825305662163@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverJump fullCenter n=20 base=2.2724795177649e-11/2.64217834455849e-06@79,868/0 coral=2.2724795177649e-11/2.64217834455849e-06@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverJump low n=20 base=1.57799646025479e-22/7.70228325563949e-12@79,868/0 coral=1.57799646025479e-22/7.70228325563949e-12@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup neverPartialJump total=20 valid=20 zeroConflict=0 unknown=0
+fieldScore neverPartialJump point4 n=20 base=3.58829787740256/1.00221281445403@247,403/0 coral=3.58829787740256/1.00221281445403@247,403/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+fieldScore neverPartialJump whole n=20 base=0.00278043668989655/0.0295827501046233@188,882/0 coral=0.00278043668989655/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverPartialJump reduced n=20 base=0.00269948321194787/0.0295827501046233@188,882/0 coral=0.00269948321194787/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverPartialJump oldHigh n=20 base=0.00278033721788527/0.0295825305662163@188,882/0 coral=0.00278033721788527/0.0295825305662163@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverPartialJump reducedHigh n=20 base=0.00269945502235898/0.0295825305662163@188,882/0 coral=0.00269945502235898/0.0295825305662163@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverPartialJump fullCenter n=20 base=2.2724795177649e-11/2.64217834455849e-06@79,868/0 coral=2.2724795177649e-11/2.64217834455849e-06@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore neverPartialJump low n=20 base=1.57799646025479e-22/7.70228325563949e-12@79,868/0 coral=1.57799646025479e-22/7.70228325563949e-12@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup newLineJump total=9 valid=9 zeroConflict=0 unknown=0
+fieldScore newLineJump point4 n=9 base=1.0307509409173/0.607137681398314@79,868/0 coral=1.0307509409173/0.607137681398314@79,868/0 effect=0/0@0,0/0 different=2,2,0 lost=0 false=0
+fieldScore newLineJump whole n=9 base=0.173520684669948/0.344753677105274@145,900/0 coral=0.173520684669948/0.344753677105274@145,900/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore newLineJump reduced n=9 base=2.37145060787842e-10/7.94144813198727e-06@406,807/0 coral=2.37145060787842e-10/7.94144813198727e-06@406,807/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore newLineJump oldHigh n=9 base=0.000182144345580299/0.00722069384293889@145,900/0 coral=0.000182144345580299/0.00722069384293889@145,900/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore newLineJump reducedHigh n=9 base=2.21103631543759e-10/7.96699353600161e-06@406,807/0 coral=2.21103631543759e-10/7.96699353600161e-06@406,807/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore newLineJump fullCenter n=9 base=1.68708713675094e-11/2.64217834455849e-06@79,868/0 coral=1.68708713675094e-11/2.64217834455849e-06@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore newLineJump low n=9 base=5.29792824520484e-22/1.38697942020372e-11@999,568/0 coral=5.29792824520484e-22/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup previousComplexJump total=51 valid=51 zeroConflict=0 unknown=0
+fieldScore previousComplexJump point4 n=51 base=107.831207775311/7.49780481701461@1263,312/1 coral=107.831207775311/7.49780481701461@1263,312/1 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore previousComplexJump whole n=51 base=55.7875327135872/4.80750162155843@1263,312/1 coral=55.7875327135872/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=3,3,0 lost=0 false=0
+fieldScore previousComplexJump reduced n=51 base=14.9013549866645/2.55279663695518@1263,312/1 coral=14.9013549866645/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousComplexJump oldHigh n=51 base=14.9013561010097/2.55279664324149@1263,312/1 coral=14.9013561010097/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousComplexJump reducedHigh n=51 base=14.9013560357654/2.55279664324149@1263,312/1 coral=14.9013560357654/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousComplexJump fullCenter n=51 base=3.19263366181124e-11/3.05639547093506e-06@297,873/0 coral=3.19263366181124e-11/3.05639547093506e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore previousComplexJump low n=51 base=1.25116237527474e-21/1.38697942020372e-11@999,568/0 coral=1.25116237527474e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup previousJump total=573 valid=573 zeroConflict=0 unknown=0
+fieldScore previousJump point4 n=573 base=230.443970074233/7.49780481701461@1263,312/13 coral=230.443970074233/7.49780481701461@1263,312/13 effect=0/0@0,0/0 different=111,111,0 lost=0 false=0
+fieldScore previousJump whole n=573 base=58.9468577156811/4.80750162155843@1263,312/1 coral=58.9468577156811/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=15,15,0 lost=0 false=0
+fieldScore previousJump reduced n=573 base=14.9013549962188/2.55279663695518@1263,312/1 coral=14.9013549962188/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousJump oldHigh n=573 base=14.9014572976943/2.55279664324149@1263,312/1 coral=14.9014572976943/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousJump reducedHigh n=573 base=14.9013560357654/2.55279664324149@1263,312/1 coral=14.9013560357654/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousJump fullCenter n=573 base=9.58621188826514e-09/3.44281434365712e-05@190,584/0 coral=9.58621188826514e-09/3.44281434365712e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore previousJump low n=573 base=4.07105806021854e-20/1.01351815828821e-10@180,582/0 coral=4.07105806021854e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup previousPartialJump total=55 valid=55 zeroConflict=0 unknown=0
+fieldScore previousPartialJump point4 n=55 base=107.986569165507/7.49780481701461@1263,312/1 coral=107.986569165507/7.49780481701461@1263,312/1 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore previousPartialJump whole n=55 base=55.951472117293/4.80750162155843@1263,312/1 coral=55.951472117293/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=3,3,0 lost=0 false=0
+fieldScore previousPartialJump reduced n=55 base=14.9013549866645/2.55279663695518@1263,312/1 coral=14.9013549866645/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousPartialJump oldHigh n=55 base=14.9014572976943/2.55279664324149@1263,312/1 coral=14.9014572976943/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousPartialJump reducedHigh n=55 base=14.9013560357654/2.55279664324149@1263,312/1 coral=14.9013560357654/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore previousPartialJump fullCenter n=55 base=3.19263391105862e-11/3.05639547093506e-06@297,873/0 coral=3.19263391105862e-11/3.05639547093506e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore previousPartialJump low n=55 base=1.25117630971377e-21/1.38697942020372e-11@999,568/0 coral=1.25117630971377e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup reducibleJump total=520 valid=520 zeroConflict=0 unknown=0
+fieldScore reducibleJump point4 n=520 base=123.160355271191/3.5744118270415@202,474/12 coral=123.160355271191/3.5744118270415@202,474/12 effect=0/0@0,0/0 different=102,102,0 lost=0 false=0
+fieldScore reducibleJump whole n=520 base=3.15940595555559/0.849172681809449@133,876/0 coral=3.15940595555559/0.849172681809449@133,876/0 effect=0/0@0,0/0 different=12,12,0 lost=0 false=0
+fieldScore reducibleJump reduced n=520 base=9.53799551567154e-09/3.4428143550258e-05@190,584/0 coral=9.53799551567154e-09/3.4428143550258e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump oldHigh n=520 base=0.000182078880133322/0.00722069384293889@145,900/0 coral=0.000182078880133322/0.00722069384293889@145,900/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump reducedHigh n=520 base=1.27106317759003e-24/8.5265128291212e-14@27,879/0 coral=1.27106317759003e-24/8.5265128291212e-14@27,879/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump fullCenter n=520 base=9.537994315771e-09/3.44281434365712e-05@190,584/0 coral=9.537994315771e-09/3.44281434365712e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore reducibleJump low n=520 base=3.96025737872577e-20/1.01351815828821e-10@180,582/0 coral=3.96025737872577e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldGroup right total=593 valid=593 zeroConflict=0 unknown=0
+fieldScore right point4 n=593 base=167.215179527629/7.49780481701461@1263,312/4 coral=167.215179527629/7.49780481701461@1263,312/4 effect=0/0@0,0/0 different=73,73,0 lost=0 false=0
+fieldScore right whole n=593 base=57.1361189084795/4.80750162155843@1263,312/1 coral=57.1361189084795/4.80750162155843@1263,312/1 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+fieldScore right reduced n=593 base=14.9040534173127/2.55279663695518@1263,312/1 coral=14.9040534173127/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore right oldHigh n=593 base=14.904236675716/2.55279664324149@1263,312/1 coral=14.904236675716/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore right reducedHigh n=593 base=14.9040545311591/2.55279664324149@1263,312/1 coral=14.9040545311591/2.55279664324149@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+fieldScore right fullCenter n=593 base=4.13819669190037e-09/2.45512581500407e-05@180,582/0 coral=4.13819669190037e-09/2.45512581500407e-05@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldScore right low n=593 base=5.88049139617644e-21/4.35989022662397e-11@251,885/0 coral=5.88049139617644e-21/4.35989022662397e-11@251,885/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+fieldWitness p=190,584 0,0,0,0,0,0,164 16,0,16,0,0,0,74 point4=-68,-58,-49/-68,-58,-49 whole=-68,-58,-49/-68,-58,-49 reduced=-68,-58,-49/-68,-58,-49 oldHigh=-68,-58,-49/-68,-58,-49 reducedHigh=-68,-58,-49/-68,-58,-49 fullCenter=-68,-58,-49/-68,-58,-49 high=-68,-58,-49/-68,-58,-49
+fieldWitness p=1263,312 0,0,0,0,0,0,0 27,4,26,0,4,0,254 point4=-89,-56,32/-89,-56,32 whole=-79,-46,43/-79,-46,43 reduced=-81,-48,41/-81,-48,41 oldHigh=-81,-48,41/-81,-48,41 reducedHigh=-81,-48,41/-81,-48,41 fullCenter=-84,-51,40/-84,-51,40 high=-84,-51,40/-84,-51,40
+PASS field first=535 sites=593 steps=16
