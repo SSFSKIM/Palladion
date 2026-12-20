@@ -1,5 +1,10 @@
 # C11 math: reference shots to port
 
+**[Full development motion census](motion.md).** Across all 632 movies,
+the unfiltered chapter draw missed total length by 1.05% but broad motion
+by 46.55%. Keep that draw and add a separately weighted ten movies; this
+does not confer coverage of engine timings.
+
 [manifest.json](manifest.json) freezes **14 whole Manim scenes from 14 chapters**,
 not Palladion workloads or timing results. The draw covers 7 development shots
 (328.3 s) and 7 holdouts (268.5 s). Keep the narration pauses, ordinary edits
