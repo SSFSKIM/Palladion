@@ -143,19 +143,22 @@ def _cold(eq, site, reason):
 
 def page(eq):
     found = vars(eq.node).get("_tex_page")
-    if found is None:
-        scope = invocation.build_scope.get()
-        script = scope[1] if scope else invocation.scene_script()
-        if script is not None:
-            store = _store(scope) if scope else BlobStore.default()
-            bind([eq], script, store, compile_missing=False, site=call_site())
-            found = eq.node._tex_page
-        else:
+    scope = invocation.build_scope.get()
+    if scope is not None:
+        # The equation need never reach hand-over: its width alone may size a
+        # different object. Check it in this build even if a copy brought ink.
+        root = scope.blob_root or scope.scene.blob_store.root
+        if found is None or scope.tex_pages.get(eq.node) != root.absolute():
+            bind_scene(scope.scene, [eq], compile_missing=False, site=call_site())
+    elif found is None:
+        script = invocation.scene_script()
+        if script is None:
             raise _cold(eq, call_site(), "no scene lock selected")
-    return found
+        bind([eq], script, BlobStore.default(), compile_missing=False, site=call_site())
+    return eq.node._tex_page
 
 
-def bind(equations, script, store, *, compile_missing, site=None):
+def bind(equations, script, store, *, compile_missing, site=None, scope=None):
     if not equations:
         return
     eq = equations[0]
@@ -189,6 +192,8 @@ def bind(equations, script, store, *, compile_missing, site=None):
                 raise DiagnosticError("TYPESET_INVALID", "the locked external equation changed after measurement; "
                                       "rebuild the scene from its source", *eq.node.site)
             eq.node._tex_page = read(data, tuple(groups.items()))
+            if scope is not None:
+                scope.tex_pages[eq.node] = store.root.absolute()
             eq._finish_external()
     except MaterializerError as error:
         if error.code == PROJECT_NOT_FOUND:
@@ -200,39 +205,45 @@ def bind(equations, script, store, *, compile_missing, site=None):
         raise DiagnosticError("TYPESET_INVALID", f"external TeX: {error}", *(site or eq.node.site)) from error
 
 
-def _store(scope):
-    scene, _, root = scope
-    return BlobStore(Path(root)) if root is not None else scene.blob_store
+def prepare(scene, handles, *, for_build):
+    from palladion.mobject.membership import owner_of
 
-
-def prepare(scene, handles):
-    equations, seen = {}, set()
+    equations, seen = [], set()
     stack = handles[::-1]
     while stack:
         m = stack.pop()
         if id(m) in seen:
             continue
         seen.add(id(m))
+        # Like scene._emitted, include the whole subtree emitted above a
+        # timeline-only member, even siblings the timeline never names.
+        owner = owner_of(m) if getattr(m, "node", None) is not None else None
+        if owner is not None:
+            stack.append(owner)
+        if vars(m).get("_external_tex"):
+            equations.append(m)
         # A lazy selection already names the equation. Asking for its
         # placed members here would need the very page we are collecting.
-        eq = vars(m).get("_equation", m)
-        if getattr(eq, "_external_tex", False):
-            equations[id(eq)] = eq
-        if eq is m:
-            stack.extend(m._placed_members()[::-1])
-    if not equations:
-        return
-    bind_scene(scene, list(equations.values()))
+        if (eq := vars(m).get("_equation")) is not None:
+            stack.append(eq)
+            if vars(m).get("_lazy"):
+                continue
+        stack.extend(m._placed_members()[::-1])
+    if equations:
+        bind_scene(scene, equations, compile_missing=for_build)
 
 
-def bind_scene(scene, equations, *, explicit=False):
+def bind_scene(scene, equations, *, compile_missing, site=None):
     scope = invocation.build_scope.get()
+    if scope is not None and scope.scene is not scene:
+        scope = None
     lock, store = scene._lock_sources()
-    building = scope is not None and scope[0] is scene
-    if building:
-        own = scope[1].with_suffix(".lock")
+    if scope is not None and scope.script is not None:
+        own = scope.script.with_suffix(".lock")
         if (scene._explicit_lock or scene._lock_read) and own.resolve() != lock.resolve():
             raise DiagnosticError("PROJECT_MISMATCH", f"scene.lock_dir is {lock}, not {own}", *call_site())
-        lock, store = own, _store(scope)
-    bind(equations, lock.with_suffix(".py"), store, compile_missing=building or explicit)
+        lock = own
+    if scope is not None and scope.blob_root is not None:
+        store = BlobStore(scope.blob_root)
+    bind(equations, lock.with_suffix(".py"), store, compile_missing=compile_missing, site=site, scope=scope)
     scene._lock_sources_read(lock, store)

@@ -314,6 +314,15 @@ class SingleStringMathTex(GlyphTypeset):
             return tuple(v * self.node.style.font_size for v in page(self).structure.ink)
         return super()._ink_box()
 
+    def _member_groups(self, member, groups):
+        # Declared glyphs carry their own ink. Once centered, neither they
+        # nor a whole-equation width need _ink_box again.
+        if self.__dict__.get("_external_tex") and self._glyphs is not None:
+            from .external import page
+
+            page(self)
+        return super()._member_groups(member, groups)
+
     def _ask_structure(self):
         if self.__dict__.get("_external_tex"):
             from .external import page

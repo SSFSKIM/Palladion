@@ -29,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import scene_script
+from palladion.core.invocation import build_scope, building, scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
@@ -627,11 +627,12 @@ class Scene:
 
     def materialize_tex(self, *equations) -> None:
         """Bind external equations in this scene before reading their concrete sizes."""
+        _guard_score("Scene.materialize_tex")
         from palladion.tex.external import bind_scene
 
         if not all(vars(eq).get("_external_tex") for eq in equations):
             raise TypeError('materialize_tex takes external equations (engine="tex")')
-        bind_scene(self, equations, explicit=True)
+        bind_scene(self, equations, compile_missing=True)
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -763,8 +764,13 @@ class Scene:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
         (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
+        Only the build materializes missing external TeX at hand-over.
         This ends the active play script. Serializing again is fine; append
         all plays and waits before the first hand-over."""
+        if for_build and ((scope := build_scope.get()) is None or scope.scene is not self):
+            # A direct wire build has no runner to select the scene during construct.
+            with building(self):
+                return self._to_wire(for_build=True)
         return self._to_wire(for_build=for_build)
 
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
@@ -806,7 +812,7 @@ class Scene:
         adopted: list = []
         compiling = COMPILE.set(object())  # a matching transform's shape maps: once per compile
         try:
-            self._hand_over(adopted)
+            self._hand_over(adopted, for_build=for_build)
             with emitting():
                 out = wire(self, arm, for_build=for_build)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
@@ -921,7 +927,7 @@ class Scene:
                 self._sync_root()
         return errors
 
-    def _hand_over(self, adopted: list | None = None) -> None:
+    def _hand_over(self, adopted: list | None = None, *, for_build: bool = False) -> None:
         """Declares the members every item of the timeline needs (`Item._members_needed`),
         settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
@@ -937,7 +943,7 @@ class Scene:
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare
 
-                prepare(self, [*self._handles, *self._timeline_handles()])
+                prepare(self, [*self._handles, *self._timeline_handles()], for_build=for_build)
             on_scene = frozenset(id(h) for h in reachable(list(self._handles)))
             for item in self._timeline_items():
                 adopt = getattr(item, "_adopt", None)
