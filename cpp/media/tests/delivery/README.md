@@ -5,6 +5,10 @@ not how many cells can be skipped before paying for an encoder. These
 are isolated studies, not a production sink,
 C11 policy, hardware speedup or general-purpose bitstream parser.
 
+**Moving illustration:** [first trajectory revision](../../../../docs/doperpowers/ledgers/2026-12-21-lift-rows.md)
+tests a shared old/new footprint over eight poses before choosing the
+rows to rebuild. Its lossless regions are not a finished video.
+
 **First export of N1 math:** the [borrowed-page comparison](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md)
 matched the ordinary FFV1 CLI's packets and closed decode on 15 frames
 without a dense pipe. The [600-frame window](../../../../docs/doperpowers/ledgers/2026-12-20-n1-delivery.md#ten-seconds-of-sequential-output-measured-not-extrapolated)
