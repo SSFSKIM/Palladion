@@ -655,6 +655,39 @@ TEST_F(MathPackage, ExternalOpeningRevokesPairing) {
 }
 
 #ifdef PLD_LINKED_TRIAL
+// Output positions stay consecutive; authored times deliberately do not.
+// The short opening at every multiple of 60 forces a full scatter even
+// if the canvas still has exactly the previous support.
+constexpr std::array<U,15> edit_reel{1,2,2,59,60,61,62,599,540,539,0,1,120,121,14};
+
+TEST_F(MathPackage, EditReelReference) {
+  if (!std::getenv("PLD_EDIT_REEL")) GTEST_SKIP() << "requires private output directory";
+  const auto root = std::filesystem::temp_directory_path();
+  ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
+  std::ofstream file(root/"edit.rgba", std::ios::binary | std::ios::noreplace);
+  ASSERT_TRUE(file);
+  ThreadPool cpu(1);
+  StripBuilder builder(cpu);
+  for (const U frame : edit_reel) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    OverlayLists lists;
+    ASSERT_NO_FATAL_FAILURE(oracle(frame, lists));
+    Pair pair;
+    for (U k = 0; k < steps; ++k) {
+      StripBuffer strips;
+      builder.build(lists.steps.at(k), {}, strips);
+      pair.oracle[k] = raster(strips, cpu, false);
+    }
+    std::vector<U> pixels(width*height);
+    for (U p = 0; p < pixels.size(); ++p) pixels[p] = finish(pair.fresh(p), 0, {}).rgba;
+    file.write(reinterpret_cast<const char*>(pixels.data()), std::streamsize(pixels.size()*sizeof(U)));
+    ASSERT_TRUE(file);
+  }
+  file.close();
+  ASSERT_TRUE(file);
+}
+
 // Isolate the candidate process from the verifier. The verifier runs
 // afterwards, consuming only the closed file and a separately pinned
 // fresh decode commitment, never a producer-controlled expected value.
