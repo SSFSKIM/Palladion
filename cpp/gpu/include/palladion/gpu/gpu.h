@@ -954,11 +954,12 @@ struct SurfaceAnswer {
 // (Growth), the oldest frame's first: a younger growth that would fit registers and waits behind an older one on a
 // chain they share. A request held behind growths is stuck while any growth it waits behind is, directly or through
 // older ones: their refusing nodes are its stall obstacles beside its own (one rule, needplan::behindGrowths, which
-// the layer and its model both run). When every frame that
-// holds memory in a stalled scope waits to grow (Stalls, above), none can release, so the youngest registered growth is
-// refused: done(false) here means "end this frame", the caller's obligation (end it or otherwise release it; a caller
-// that calls again instead waits on its deficit and meets the rule again), unlike a refusal for size (a lowered limit,
-// whose retry is answered Never). The rule repeats until one frame can proceed.
+// the layer and its model both run). Who in a stalled scope is reported is Stalls' rule (above): an eligible parked
+// yielding holder is told EndThisFrame first, and only where none is, and every waiting frame the report counts waits
+// to grow, is the youngest such registered growth refused (a parked yielding frame holding nothing under a closed
+// obstacle counts in neither). done(false) here means "end this frame", the caller's obligation (end it or otherwise
+// release it; a caller that calls again instead waits on its deficit and meets the rule again), unlike a refusal for
+// size (a lowered limit, whose retry is answered Never). The rule repeats until one frame can proceed.
 //
 // What Metal cannot promise: commit:count: returns nothing, and a refusal for memory arrives in the commit's feedback
 // (MTL4CommandQueueErrorOutOfMemory, MTL4CommandQueue.h), so "no admitted frame fails at submission" is held by the
