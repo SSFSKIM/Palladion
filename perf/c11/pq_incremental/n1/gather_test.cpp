@@ -13,16 +13,43 @@ using render::tier0::ThreadPool;
 TEST_F(MathPackage, GatherDirectLookup) {
   ThreadPool pool(1);
   Gather g(pool,paths(opened));
+  Gather blocks(pool,paths(opened),Gather::Lookup::Blocks);
   for (unsigned frame:{1u,2u,14u,599u}) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
     ASSERT_TRUE(g.build(*description));
+    ASSERT_TRUE(blocks.build(*description));
+    ASSERT_TRUE(std::ranges::equal(g.masks(),blocks.masks()));
     const auto& c=g.cost();
+    const auto& b=blocks.cost();
     ASSERT_FALSE(c.dense);
     const size_t n=g.opening().paints.size();
     EXPECT_LE(c.index_bytes,2*n); // no seven independent dense columns here
-    for (unsigned k=1;k<=7;++k)
-      EXPECT_TRUE(g.view(k).blocks.empty())<<"still reads a block per paint at "<<k;
+    for (unsigned k=1;k<=7;++k) {
+      const auto x=g.view(k), y=blocks.view(k);
+      ASSERT_TRUE(x.blocks.empty());
+      ASSERT_FALSE(y.blocks.empty());
+      for (size_t i=0;i<n;++i)
+        if (x.paint(i)!=y.paint(i)) FAIL()<<"offset mismatch "<<k<<':'<<i;
+    }
+    // One pose bind per nonempty page-step in the scalar control.
+    // A hoisted caller substitutes its own actual binds and lookups.
+    size_t binds=0;
+    for (const auto& page:g.masks()) for (auto m:page) binds+=m!=0;
+    auto fixed=[&](const auto& cost) {
+      return cost.schedule_bytes+cost.nomination_bytes+binds*cost.base_bytes;
+    };
+    ASSERT_LT(c.lookup_bytes,b.lookup_bytes);
+    const auto cross=fixed(c)<fixed(b) ? 0 :
+        (fixed(c)-fixed(b))/(b.lookup_bytes-c.lookup_bytes)+1;
+    std::cout<<"rank_map frame="<<frame<<" binds="<<binds<<" rows="<<c.rows
+             <<" blocks_schedule_B="<<b.schedule_bytes<<" direct_schedule_B="<<c.schedule_bytes
+             <<" blocks_nominate_B="<<b.nomination_bytes<<" direct_nominate_B="<<c.nomination_bytes
+             <<" blocks_local_B="<<b.local_bytes<<" direct_local_B="<<c.local_bytes
+             <<" blocks_stage_peak_B="<<b.stage_peak_bytes<<" direct_stage_peak_B="<<c.stage_peak_bytes
+             <<" blocks_fixed_B="<<fixed(b)<<" direct_fixed_B="<<fixed(c)
+             <<" blocks_per_lookup="<<b.lookup_bytes<<" direct_per_lookup="<<c.lookup_bytes
+             <<" first_win_refs="<<cross<<'\n';
   }
 }
 
@@ -45,6 +72,7 @@ TEST(GatherControl, OffsetRowsAreNotCounts) {
   }
   const auto frame=b.finish();
   ASSERT_TRUE(g.build(*frame));
+  EXPECT_EQ(g.cost().rows,7u);
   retained::Producer oracle(pool,input.paths());
   for (unsigned k:{7u,2u,4u,1u,5u,3u,6u}) {
     const auto v=g.view(k);
