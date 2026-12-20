@@ -138,25 +138,25 @@ def _built(project, scene, target, pld_ir, *, layouts=0):
 
 
 @needs_daemon
-@pytest.mark.parametrize("write", [False, True])
-def test_real_package_on_a_host_without_tex(project, write, runtime, pld_ir, monkeypatch):
+@pytest.mark.parametrize("mode", ["static", "select", "write"])
+def test_real_package_on_a_host_without_tex(project, mode, runtime, pld_ir, monkeypatch):
+    from palladion.layout import Flex
+
     lock_sample(project)
     monkeypatch.setattr(tex_lock, "find_tools", lambda *a: pytest.fail("asked for TeX"))
     scene = P.Scene(fps=30)
     eq = equation()
-    if write:
-        scene.timeline = P.Write(eq)
-    else:
-        from palladion.layout import Flex
-        scene.add(Flex(eq, P.Square(side_length=1, key="after")))
-        scene.timeline = P.Wait(.2)
-    dump, _ = _built(project, scene, "ink", pld_ir, layouts=int(not write))
-    if not write:
-        path = project[0].parent / "ink" / "equation.pldn"
-        nodes = json.loads(subprocess.check_output([pld_ir.exe, "evaluate", str(path), "--frames", "0:1"]))["nodes"]
-        world_x = {n["key"]: float.fromhex(nodes[str(n["id"])]["world"][12])
-                   for n in dump["composition"]["nodes"] if n.get("key")}
-        assert world_x["after"] - .5 == pytest.approx(world_x["eq"] + eq.ink_box()[2], abs=1e-5)
+    if mode == "select":
+        assert len(eq[0]) == 6
+    scene.add(Flex(eq, P.Square(side_length=1, key="after")))
+    scene.timeline = P.Write(eq) if mode == "write" else P.Wait(.2)
+    dump, _ = _built(project, scene, "ink", pld_ir, layouts=1)
+    path = project[0].parent / "ink" / "equation.pldn"
+    nodes = json.loads(subprocess.check_output([pld_ir.exe, "evaluate", str(path), "--frames", "0:1"]))["nodes"]
+    world_x = {n["key"]: float.fromhex(nodes[str(n["id"])]["world"][12])
+               for n in dump["composition"]["nodes"] if n.get("key")}
+    # Even an unrevealed equation must reserve the full width of the ink.
+    assert world_x["after"] - .5 == pytest.approx(world_x["eq"] + eq.ink_box()[2], abs=1e-5)
     assert not any(c["content"]["type"] == "StepClip"
                    for t in dump["composition"].get("tracks", []) for c in t["clips"])
 

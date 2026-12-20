@@ -112,7 +112,7 @@ class Page:
             index = self.indices[(*node.source_range, node.ordinal)]
             shapes = (self.outlines[index],)
         elif any(isinstance(child, Glyph) for child in equation.children):
-            shapes = ()  # children now draw the ink
+            return None  # a group: measure the children that now draw the ink
         else:
             shapes = self.outlines
         scale = equation.style.font_size / _BP_PER_EM

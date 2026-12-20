@@ -829,6 +829,9 @@ class _Emitter:
         equation = n.parent if isinstance(n, N.Glyph) else n
         if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
             n = page.path(equation, n)
+            if n is None:
+                fb.GroupStart(b)
+                return fb.NodeKind.Group, fb.GroupEnd(b)
         if isinstance(n, N.Path):
             data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
                                                           (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
