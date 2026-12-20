@@ -192,6 +192,50 @@ TEST_F(MathPackage, IdentityOcclusionAndReturn) {
   ASSERT_FALSE(limited.build(*make(),0));
   ASSERT_EQ(limited.last().bytes,0u);
 }
+
+TEST_F(MathPackage, WhiteBarrier) {
+  boundary::Inputs inputs;
+  ThreadPool pool(1);
+  Probe probe(pool,inputs.paths());
+  auto back=inputs.draw(3), front=back;
+  auto make=[&] {
+    scene::View v;
+    v.frame_size={1920,1080};
+    v.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+    scene::DescriptionBuilder b;
+    b.view(v);
+    b.overlay_step({back,front});
+    return b.finish();
+  };
+  front.opacity=.25f;
+  front.entity=17;
+  ASSERT_TRUE(probe.build(*make(),0));
+  const auto white=probe.record(3,3);
+  front.opacity=.75f;
+  front.entity=0;
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_GT(probe.last().postings,0u);
+  ASSERT_EQ(probe.last().candidates,0u) << "white over white was replayed";
+  ASSERT_EQ(probe.record(3,3),white);
+  ASSERT_EQ(probe.pick(3,3),0u);
+  back.opacity=.5f; // Old full-cover witness is no longer opaque.
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_GT(probe.last().changed,0u);
+  ASSERT_NE(probe.record(3,3),white);
+  front.opacity=1.f;
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_EQ(probe.record(3,3),white);
+  back.opacity=.125f;
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_EQ(probe.last().candidates,0u) << "unchanged opaque suffix was replayed";
+  back.opacity=1.f;
+  front.opacity=.5f;
+  ASSERT_TRUE(probe.build(*make(),0));
+  front.color={0,1,0,1}; // Same alpha; the white-stack argument no longer holds.
+  ASSERT_TRUE(probe.build(*make(),0));
+  ASSERT_GT(probe.last().changed,0u);
+  ASSERT_NE(probe.record(3,3),white);
+}
 }  // namespace
 }  // namespace palladion::pq::opening
 
