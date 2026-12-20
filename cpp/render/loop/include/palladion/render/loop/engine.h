@@ -176,6 +176,11 @@ class Engine {
   std::size_t learnedShapes();
 
  private:
+  friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
+  // and the check's result (a schedule that puts a core event between the check and the answer). Set before the first
+  // job is added.
+  std::function<void(std::uint32_t, AttemptId, CommitResult)> onCommitChecked_;
   class Resolver;
   class Capacities;
   struct UnitTrack;
