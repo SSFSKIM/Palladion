@@ -12,8 +12,9 @@
 namespace palladion::gpu::roomcalls {
 
 // A closed credit scope. Units of 256 KiB (8 KiB for the inherited-obstacle cases). Two admitted frames
-// (A older than B), sometimes C outside that child or as successor after B ends. Each makes up to five calls. There is at most one maker, split at its reserve
-// or the driver's refusal. No idle match, loan, readback or speculative free here: the other family covers those.
+// (A older than B), sometimes C outside that child or as successor after B ends. Up to five requests
+// each. At most one maker, split at its reserve or the driver's refusal.
+// No idle match, loan, readback or speculative free here: the other family covers those.
 // Keep concurrent calls on a frame separate from its outstanding growth, its current refusal and all old tickets.
 // Event numbers, not frame numbers or equal samples, identify calls, callbacks and refusal records.
 constexpr int kSteps = 16, kOwners = 3;
@@ -42,6 +43,7 @@ struct Event {
 struct Program {
     std::string name;
     int limit = 8, rootOnly = -1;  // a waiter outside the child, inheriting its obstacle through growth order
+    int rootLimit = 64;
     uint64_t unit = 256 * 1024;
     bool child = true, record = false, capped = false, textures = false;
     std::array<int, kOwners> initial{4, 4, -1};  // -1 absent
@@ -182,6 +184,7 @@ inline std::vector<Program> programs() {
         p.then(Stream, 1, 1, true);
         p.then(Register, 1, 3);
         p.then(Stream, 1, 1);
+        p.then(Stream, 2, 1, true);  // distinguish even a spurious call of C from a wrong end instruction
         p.then(Release, 1);
         p.then(Release, 2);
         p.then(Release, 0);
@@ -200,6 +203,33 @@ inline std::vector<Program> programs() {
         p.then(Stream, 2, 1, true);  // C was woken for room, not told EndThisFrame
         p.then(Release, 1);
         p.then(Release, 2);
+        p.then(Release, 0);
+        out.push_back(p);
+    }
+    {
+        // Y8 with *direct* grows: no preceding Frame ticket. C keeps the full root open.
+        // Cutting just the child closes a circle; no later wake is due to judge it.
+        Program p("Y8 direct grows");
+        p.rootLimit = p.limit = 12;
+        p.initial[2] = 4, p.rootOnly = 2;
+        p.add(GrowBytes, 0, 1);
+        p.add(GrowBytes, 1, 1);
+        p.then(Cut, 0, 8);
+        p.then(Release, 1);
+        p.then(Release, 0);
+        p.then(Release, 2);
+        out.push_back(p);
+    }
+    {
+        // First a Normal refusal, then a gated one and its held retry. Alternating sizes
+        // makes two more fresh arrivals, not two retries of the standing refusal.
+        Program p("gated recoveries");
+        p.limit = 12, p.capped = true;
+        for (int n : {1, 1, 1, 2, 1}) {
+            p.then(Stream, 0, n);
+            p.then(Register, 0, int(p.steps.size()) - 1);
+        }
+        p.then(Release, 1);
         p.then(Release, 0);
         out.push_back(p);
     }
@@ -233,13 +263,23 @@ inline std::vector<Program> programs() {
 enum Callback { Quiet, Called, GrantedLater = 10, RefusedLater = 100 };
 struct Observation {
     Reply reply = Ok;
-    std::array<Callback, kSteps> callbacks{};
+    std::array<Callback, kSteps> callbacks{};  // cumulative required deliveries
+    unsigned gatedMakes = 0;  // attempts in the capped multi-size program, not calls held at the gate
+    unsigned registered = 0;  // successful subscriptions only (event ids, not owners)
+    // The first modeled room event or report makes delivery mandatory. A live subscription may
+    // already have fired spuriously on either side (gpu.h, whenRoom). No second call is allowed;
+    // an early call on one side does not excuse a missing delivery on the other at that deadline.
+    bool accepts(int id, int delivered) const {
+        if (callbacks[id] == Quiet && (registered & bit(id))) return delivered == 0 || delivered == Called;
+        return delivered == callbacks[id];
+    }
     int used = 0;
 };
 struct Ticket {
     Reply kind = Ok;
     int subscription = -1;
     bool ready = false;
+    bool gated = false;  // sampled at commit; only Normal calls are owed recovery
 };
 struct Holder {
     int credit = -1, growth = -1, refusal = -1;
@@ -249,13 +289,16 @@ struct State {
     std::array<Holder, kOwners> frames{};
     std::array<Ticket, kSteps> tickets{};
     int limit = 0, maker = -1;
-    // Mutants: 64 count a dormant Yield; 65 remove activation at registration; 66 choose among
+    // Mutants: 2 extra recovery for a gated refusal, 19 omit the cut's judgement;
+    // 64 count a dormant Yield; 65 remove activation at registration; 66 choose among
     // all waiters; 67 leave the victim's growth registered; 68 lose the sticky answer; 69 activate
     // a stale registration; 70 retain a pass lineage through a served fresh make; 71 count an
     // inheriting non-holder as eligible; 72 require an ordinary holder for the parked-holder rule;
     // 75 exclude the non-holder as a recipient but still count it against a growth circle.
     int mutation = 0, rootOnly = -1;
     bool occupied = false, fresh = false, lineage = false;
+    bool gated = false;
+    int heldSize = 0;  // one stream key, last gated refusal's size
     Observation answer;
     std::string failure;
 
@@ -319,7 +362,7 @@ struct State {
     bool circle() const {
         for (int i = 0; i < kOwners; ++i) {
             const auto& f = frames[i];
-            if (i == rootOnly && f.parked && mutation != 75) continue;
+            if (i == rootOnly && (f.refusal < 0 || (f.parked && mutation != 75))) continue;
             if (f.credit > 0 && f.growth < 0) return false;
         }
         return true;
@@ -375,11 +418,11 @@ struct State {
             notify(p, i);
         }
     }
-    void pass(const Program& p) {
+    void pass(const Program& p, Op trigger) {
         for (int i = 0; i < kOwners; ++i) {
             const int g = frames[i].growth;
             if (g < 0) continue;
-            if (charged() + p.steps[g].size > limit) break;
+            if (charged() + p.steps[g].size > limit || used() + p.steps[g].size > p.rootLimit) break;
             complete(p, i, true);
         }
         wake(p);
@@ -390,7 +433,7 @@ struct State {
                 failure = "stall report counts an unparked yielding holder";
         }
         const auto previous = frames;
-        report(p);
+        if (!(mutation == 19 && trigger == Cut)) report(p);
         int victims = 0, refused = 0;
         bool broadcast = false;
         for (int i = 0; i < kOwners; ++i) {
@@ -425,6 +468,7 @@ struct State {
                 f.parked = true;
             }
             t.subscription = id;
+            answer.registered |= bit(id);
             return Ok;
         }
         if (op == Admit) {
@@ -457,6 +501,9 @@ struct State {
         if (op == Release) {
             if (f.growth >= 0) complete(p, i, false);
             mark(p, i, true);
+            if (f.credit > 0)
+                for (Ticket& t : tickets)
+                    if (t.kind == WaitDevice) t.ready = true;
             f.credit = -1;
             return Ok;
         }
@@ -476,7 +523,7 @@ struct State {
         }
         if (op == GrowBytes) {
             if (f.growth >= 0 || f.credit + n > limit) return Refused;
-            if (growing() || charged() + n > limit) {
+            if (growing() || charged() + n > limit || used() + n > p.rootLimit) {
                 f.growth = id;
                 return Waiting;
             }
@@ -490,6 +537,16 @@ struct State {
             return WaitFrame;
         }
         if (f.credit + n > limit) return Never;
+        if (p.capped && op == Stream) {
+            const bool enters = !gated || heldSize != n;
+            if (gated && enters) heldSize = n, ++answer.gatedMakes;
+            // 2 gives a refused gated make its own recovery. A held retry makes nothing;
+            // its lineage suppresses that extra call only for this same shape.
+            tickets[id] = {WaitDevice, -1, !gated || (enters && mutation == 2), gated};
+            f.refusal = id;
+            gated = true;
+            return WaitDevice;
+        }
         if (charged() + n <= limit && !growing()) {
             f.credit += n;
             return Ok;
@@ -511,14 +568,14 @@ struct History {
     std::vector<Observation> observed;
 };
 struct Result {
-    uint64_t states = 0, transitions = 0, schedules = 0;
+    uint64_t states = 0, transitions = 0, schedules = 0, extraCalls = 0;
     std::string failure;
 };
 template <class Visit>
 Result explore(const Program& p, Visit visit, int mutation = 0) {
     Result r;
     History h;
-    if (p.steps.size() > kSteps) return {0, 0, 0, "too many steps"};
+    if (p.steps.size() > kSteps) return {0, 0, 0, 0, "too many steps"};
     auto walk = [&](auto& self, unsigned done, const State& s) -> void {
         ++r.states;
         if (!s.failure.empty() && r.failure.empty()) r.failure = p.name + ": " + s.failure;
@@ -547,7 +604,11 @@ Result explore(const Program& p, Visit visit, int mutation = 0) {
                 next.failure = "reported holder lost EndThisFrame";
             if (e.op == Pass && next.answer.reply != (s.fresh ? Never : WaitDevice))
                 next.failure = "a served fresh make failed to clear the pass lineage";
-            next.pass(p);
+            next.pass(p, e.op);
+            // A spurious call is allowed by the API. Count it here as a difference in this protocol,
+            // not a liveness failure: in the capped pair only the Normal refusal is owed recovery.
+            if (e.op == Register && s.tickets[e.size].gated && next.answer.callbacks[j] == Called)
+                ++r.extraCalls;
             // The parked owners cannot execute another step until a ticket fires. Do not let a future
             // scripted release serve as a witness to progress on a path blocked here.
             int sleepers = 0;

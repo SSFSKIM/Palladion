@@ -210,19 +210,20 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // 62 a placement undone by a cut answers Never from its saved charge (D14); 63 a Frame ticket ignores its
 // frame generation (T63); 73 ignore the first growth at an all-deficit stall; 74 ignore such a growth after
 // an owner ends at a deferral, leaving the remaining group silent. The call family's mutations are beside its transitions in room_calls.h.
-// Redundancies and retired arms. 2 is redundant since its cohort's recovery left
-// the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
+// Redundancies and retired arms. 2 preserves single-request liveness: the drain end's extra call meets a
+// held-back retry. The call family distinguishes its extra calls when a different size replaces the lineage;
+// those would be spurious (allowed) wakes, not a liveness failure. 8 and 10 are retired by ruling: the
 // own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
 // the refusal, which was sound until the device loan rule moved to the standing refusal: it answers never to a frame
 // still holding its loan (S12); 8 alters only that judgement (a Normal-cohort loser's retry enters the gate, so the
 // standing refusal never meets one).
 // 17 is necessary: a hold can drop while a speculative free is pending, leaving only its acknowledgement
 // to close the stall (E17s). That acknowledgement marks every root but is no E2, hence no Device wake.
-// 19 is redundant in these worlds. A raise removes obstacles. A cut moves the frame generation of every
+// 19 is redundant in single-request worlds. A raise removes obstacles. A cut moves the frame generation of every
 // affected waiter, including the Frame ticket behind every registered growth here (Y8). The growth still
 // counts as waiting, but that ticket enables a retry, whose hold judges again. A direct grow need not have a
-// ticket: production must judge the cut itself. 15 is necessary: registering behind an older growth can
-// itself close a circle by inheritance.
+// ticket: the call family turns 19 red on the child cut with two such grows. 15 is necessary:
+// registering behind an older growth can itself close a circle by inheritance.
 // 47 removes E3 from the lineage, not the ticket. A credit alone returns no physical memory. Any bytes it
 // returns either go to their free (E2 on acknowledgement), or go idle and are reused or retired by the due
 // pressure step (E2). This includes a loan's whole chunk; a frame ending after giving it back can return
@@ -2896,7 +2897,7 @@ std::vector<Named> namedWorlds() {
     // which another loop's frame under the sibling fills and keeps open. The child's cut to 2 refuses both there too, a
     // scope only they hold: a circle the cut closes. Each growth here came from its deficit's Frame ticket, which the
     // cut wakes (its frame's room changed), so its retry's own answer reaches it even with the cut unjudged (19: green).
-    // A growth registered by a direct grow holds no ticket: production's cut judges that one at once.
+    // Its companion in room_calls.h uses direct grows: no ticket, the cut must judge at once (19 red).
     {
         Spec a = plc(1, 1, 0, 1), b = plc(1, 1, 0, 1);
         a.root = b.root = kC1;
@@ -3756,6 +3757,8 @@ TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
         results.push_back(runCalls());
     } else if (mode == "named") {
         results.push_back(runNamed(threads));
+        // Include the call controls under mutation: 2 and 19 need more than a single request.
+        if (gMutBase) results.push_back(runCalls());
     } else if (mode.rfind("world:", 0) == 0) {  // one named world under the fourth form (and the mutation), whole
         for (const Named& n : namedWorlds())
             if (n.w.name.rfind(mode.substr(6), 0) == 0) {
@@ -3846,6 +3849,7 @@ TEST(RoomDifferential, ByteFamily) {
                     if (op == rc::Register) registration = id;
                     rc::Observation a;
                     a.used = s.used[kF], a.reply = reply;
+                    if (registration >= 0) a.registered |= rc::bit(registration);
                     if (registration >= 0 && s.o[other].t.st == Called) a.callbacks[registration] = rc::Called;
                     if (!h.observed.empty() && registration >= 0 && h.observed.back().callbacks[registration])
                         a.callbacks[registration] = rc::Called;

@@ -80,10 +80,13 @@ struct Driver {
     Reply finished = Invalid;
     Refusal pending;
     bool freshPassChunk = false;
+    // Driver mutant 76: hide a real wake. A tolerant comparison must still catch its loss.
+    bool dropWake = false;
 
     explicit Driver(const Program& program) : p(program) {
+        if (const char* mut = std::getenv("PALLADION_ROOM_DIFFERENTIAL_MUT")) dropWake = std::atoi(mut) == 76;
         DeviceOptions o;
-        o.budgets.frame = p.unit * (p.child ? 64 : p.limit);
+        o.budgets.frame = p.unit * (p.child ? p.rootLimit : p.limit);
         o.reclaimThread = false;
         trace = trace::TraceDevice::create(DeviceClass::VulkanCore, o);
         Budget& root = trace->device().frameBudget();
@@ -131,9 +134,12 @@ struct Driver {
             case Admit: return admit(i, n) ? Ok : Invalid;
             case Release: f->release(); return Ok;
             case Cut: budget->setLimit(p.unit * n); return Ok;
-            case Register:
-                return budget->whenRoom(refusals[n].ticket(), [this, id] { callbacks[id] += Called; })
-                           ? Ok : NotRegistered;
+            case Register: {
+                const bool accepted = budget->whenRoom(refusals[n].ticket(), [this, id] {
+                    if (!dropWake) callbacks[id] += Called;
+                });
+                return accepted ? Ok : NotRegistered;
+            }
             case GrowBytes: {
                 const auto g = f->grow(kWholeFrame, p.unit * n, [this, id](bool granted, const std::string&) {
                     callbacks[id] += granted ? GrantedLater : RefusedLater;
@@ -199,10 +205,13 @@ void replay(const Program& p, const History& h) {
         const Reply got = d.drive(id);
         ASSERT_EQ(expected.reply, got) << p.name << " step " << k << " " << name(p.steps[id].op)
                                        << ": expected " << name(expected.reply) << ", got " << name(got);
-        for (int j : h.order)
-            ASSERT_EQ(int(expected.callbacks[j]), d.callbacks[j].load())
+        for (int j : h.order) {
+            const int delivered = d.callbacks[j].load();
+            ASSERT_TRUE(expected.accepts(j, delivered))
                 << p.name << " step " << k << " callback for " << name(p.steps[j].op) << char('A' + p.steps[j].owner)
-                << ": expected " << int(expected.callbacks[j]) << ", got " << d.callbacks[j].load();
+                << ": expected " << int(expected.callbacks[j]) << ", got " << delivered
+                << (expected.callbacks[j] == Called && !delivered ? " (missed required wake)" : "");
+        }
         ASSERT_EQ(p.unit * expected.used, d.trace->device().frameBudget().used())
             << p.name << " step " << k << " budget after " << name(p.steps[id].op);
     }
@@ -221,6 +230,32 @@ void sample(const std::string& prefix) {
         ASSERT_TRUE(r.failure.empty()) << r.failure;
     }
     ASSERT_GT(coverage, 0);
+}
+TEST(RoomDifferential, DirectGrowsAtChildCut) { sample("Y8 direct"); }
+TEST(RoomDifferential, GatedRecoveries) {
+    // Exercise the optional side of whenRoom too: the extra calls mutation 2 makes are observable
+    // (the model's policy control), but not a breach. Compare both schedules against the same obligations.
+    for (const Program& p : programs()) {
+        if (p.name != "gated recoveries") continue;
+        const Result r = explore(p, [&](const History& required, uint64_t) {
+            replay(p, required);
+            auto extra = explore(p, [&](const History& early, uint64_t) {
+                ASSERT_EQ(required.order, early.order);
+                for (size_t k = 0; k < early.order.size(); ++k) {
+                    ASSERT_EQ(early.observed[k].gatedMakes, required.observed[k].gatedMakes);
+                    for (int j : early.order)
+                        ASSERT_TRUE(required.observed[k].accepts(j, early.observed[k].callbacks[j]));
+                }
+            }, 2);
+            ASSERT_TRUE(extra.failure.empty()) << extra.failure;
+            EXPECT_GT(extra.extraCalls, 0u);
+            std::printf("[room-diff] mutation 2: %llu extra calls, %u gated makes in both histories\n",
+                        (unsigned long long)extra.extraCalls, required.observed.back().gatedMakes);
+        });
+        EXPECT_TRUE(r.failure.empty()) << r.failure;
+        return;
+    }
+    FAIL() << "no gated recovery schedule";
 }
 TEST(RoomDifferential, InheritedCircle) { sample("inherited circle"); }
 TEST(RoomDifferential, InheritedObstacle) { sample("inherited obstacle"); }
