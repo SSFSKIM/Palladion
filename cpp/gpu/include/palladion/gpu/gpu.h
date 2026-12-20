@@ -861,9 +861,9 @@ struct SurfaceAnswer {
 // OwnEvent(LoansEnd); Never is judged only over a redo without loans.
 // Never has this one judgement: no refusal answers Never itself, the device's included (it waits, or answers
 // AHolderEnds); Never may come on a retry, and only to a retry carrying its lineage. A caller that always
-// arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. A retry carrying its
-// lineage gets the same answers whether it registered its ticket or not (a retry before its ticket is called, while a
-// release it needs is pending, answers Wait, not Never).
+// arrives fresh (presents no lineage) gets Wait by its own acts; a Wait is not a promise of room. Registration
+// changes neither a retry's lineage nor its eligibility at the gate. Parking can change its answer: a yielding
+// holder told to end gets EndThisFrame where a retry without parking could have waited.
 // The lineage. A gated entry is its lineage's only once the device has refused it. A frame keeps its own in the layer:
 // its lineage record, independent of waiting, keyed by the request (operation, stream key and exact bytes or the
 // placements' descriptors, the fresh part's kind and size). A different request is an arrival. A call whose makes the
@@ -896,14 +896,20 @@ struct SurfaceAnswer {
 // obstacle until that wake has come, and the recovery's own pass judges what remains. A frame stays in a stall while
 // one of its obstacles is closed with a partner holding there. After any pass of the layer's decision (the end of
 // every hold that changed what a waiter could wait on), a stalled scope is reported:
-//  - With parked yielding frames, only the youngest of those by admission is told to end, even with a younger Wait
-//    frame in the group. Its ticket is called once and it stops waiting. Its registered growth, if any, is refused
+//  - A parked yielding frame holding nothing under any closed obstacle of the group can inherit one from a growth.
+//    It counts toward formation but not toward the report or the growth circle below.
+//  - Of the parked yielding frames holding memory under a closed obstacle, only the youngest by admission is told
+//    to end, even with a younger Wait frame in the group. Its ticket is called once and it stops waiting.
+//    Its registered growth, if any, is refused
 //    in the same pass (done(false), naming EndThisFrame). Its next record, stream or holdReadback answers
 //    OwnEvent(EndThisFrame). A frame told EndThisFrame stays told until its release, whatever its calls' modes.
 //    No Wait frame in that group is told AHolderEnds by this pass.
 //  - Otherwise, where every waiting frame waits to grow, the youngest registered growth is refused (Frame::grow's
 //    done(false), "end this frame"). In every other group each waiting placement's ticket is called once and its next
 //    call answers OwnEvent(AHolderEnds), its growths staying registered.
+// A stalled group always has a holder to report to. Every closed obstacle has a holder there: a parked yielding
+// holder is eligible, an ordinary waiter falls under AHolderEnds or the growth rule, and a non-waiting holder
+// would leave it open. A frame-local deficit has its report on the grow it owes.
 // The events that can form a stall no refusal's own answer reports, so that a pass must:
 //  - a yielding holder parking on its refusal;
 //  - a maker's exit;
@@ -1012,8 +1018,9 @@ public:
     // Asks for `bytes` more of the frame's reservation, for the slot or stream region under `key` (CPU-built stream
     // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting, or Refused at once
     // (larger than the budget could ever hold, or a frame told EndThisFrame). A Waiting growth's `done(granted, why)`
-    // is called once, outside every lock of the layer's, by the thread whose call served or refused it: the
-    // completion thread when completed work ends another frame and frees its room; a thread that releases another
+    // is called once, outside every lock of the layer's, on whichever thread's hold decides it. Examples: another
+    // holder's whenRoom thread when it parks and closes a stall; the completion thread when completed work
+    // ends another frame and frees its room; a thread that releases another
     // frame with nothing in flight, and so grants it (or refuses it, as below); or the grower's own thread,
     // synchronously, before grow() returns Waiting, when the wait would close a circle of frames waiting on each other
     // and the youngest's growth is refused. So `done` may run before grow() returns, on any of those threads. A refusal
@@ -1507,7 +1514,8 @@ class ReadbackHold;
 // - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
 //   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
 //   memory comes back as frames finish and the reclaim step frees idle chunks.
-// - Other: anything else (a rule broken, a stream slot whose growth was refused, a product refused, a stop).
+// - Other: anything else (a rule broken, a stream slot whose growth was refused, a product refused, a stop,
+//   a frame told EndThisFrame).
 // None while it is not Refused.
 enum class RefusalKind : uint8_t { None, Placement, Physical, Other };
 class Recording {
@@ -1523,8 +1531,8 @@ public:
     virtual std::string refusal() const = 0;
     // Refused: why, by kind (RefusalKind); None otherwise.
     virtual RefusalKind refusalKind() const = 0;
-    // Refused: Wait (a memory refusal: its ticket's obstacle is the one the placement met, Frame for a local deficit
-    // that a grow answers) or Never (refusalKind() Other, or memory the device can never give); None otherwise.
+    // Refused: Other answers Never, except OwnEvent(EndThisFrame) on a frame told to end. A memory refusal answers
+    // as a placement (Refusal), its ticket's obstacle Frame for a local deficit that a grow answers. None otherwise.
     virtual Refusal refused() const = 0;
     // RefusalKind::Placement: the graph's shortfall at the refusal, what one grow for it asks; 0 for any other kind.
     virtual uint64_t refusalShortfall() const = 0;

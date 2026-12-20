@@ -14130,5 +14130,132 @@ TEST(Yield, AFreshMakeLeavesItsLineageButNoWaitAndALocalDeficitStillNeedsGrowth)
     a->release();
 }
 
+// C waits behind A's growth on a child it holds nothing under. Only B can open that child. C's ticket is
+// called when A leaves growth order, not at the report to B.
+TEST(Yield, AnInheritedObstacleDoesNotMakeAnOutsideFrameAVictim) {
+    int bCalls = 0, cCalls = 0, grants = 0;
+    DeviceOptions o;
+    o.budgets.frame = 128 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& root = f.d().frameBudget();
+    auto* child = root.child("child", 64 * KiB);
+    Reservation r;
+    r.scratch = 32 * KiB;
+    auto a = f.d().admit(*child, r).frame, b = f.d().admit(*child, r).frame, c = f.admit(32 * KiB);
+    ASSERT_TRUE(a && b && c);
+    ASSERT_EQ(a->grow(1, 8 * KiB, [&](bool granted, const auto&) { grants += granted; }), Grow::Waiting);
+    const auto outside = c->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_EQ(outside.obstacle(), RoomObstacle::Growth);
+    ASSERT_TRUE(root.whenRoom(outside.ticket(), [&] { ++cCalls; }));
+    const auto inside = b->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(inside.waits());
+    ASSERT_TRUE(root.whenRoom(inside.ticket(), [&] { ++bCalls; }));
+    EXPECT_EQ(bCalls, 1);
+    EXPECT_EQ(cCalls, 0) << "the same stall picked a second victim outside its closed child";
+    EXPECT_EQ(b->stream(1, 8 * KiB).refused.action(), Refusal::Action::EndThisFrame);
+    b->release();
+    EXPECT_EQ(grants, 1);
+    EXPECT_EQ(cCalls, 1);
+    EXPECT_FALSE(c->stream(1, 8 * KiB).bytes.empty());
+    a->release();
+    c->release();
+}
+
+// An outside parked frame is neither a recipient of the report nor a vote against the growth circle. With an
+// ordinary placement inside instead of B's growth, that placement still gets AHolderEnds.
+TEST(Yield, AnOutsideParkedFrameLeavesTheHoldersOwnReportIntact) {
+    for (bool growth : {true, false}) {
+        SCOPED_TRACE(growth);
+        int cCalls = 0, grants = 0, refusals = 0;
+        DeviceOptions o;
+        o.budgets.frame = 128 * KiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto& root = f.d().frameBudget();
+        auto* child = root.child("child", 64 * KiB);
+        Reservation r;
+        r.scratch = 32 * KiB;
+        auto a = f.d().admit(*child, r).frame, b = f.d().admit(*child, r).frame, c = f.admit(32 * KiB);
+        ASSERT_TRUE(a && b && c);
+        ASSERT_EQ(a->grow(1, 8 * KiB, [&](bool granted, const auto&) { grants += granted; }), Grow::Waiting);
+        const auto outside = c->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+        ASSERT_EQ(outside.obstacle(), RoomObstacle::Growth);
+        ASSERT_TRUE(root.whenRoom(outside.ticket(), [&] { ++cCalls; }));
+        if (growth) {
+            ASSERT_EQ(b->grow(1, 8 * KiB, [&](bool granted, const auto&) { refusals += !granted; }), Grow::Waiting);
+            EXPECT_EQ(refusals, 1) << "C hid the growth circle";
+            EXPECT_EQ(cCalls, 1);  // B left growth order
+            EXPECT_TRUE(c->stream(1, 8 * KiB, OnRefusal::Yield).refused.waits()) << "C was told to end";
+        } else {
+            EXPECT_EQ(b->stream(1, 8 * KiB).refused.action(), Refusal::Action::AHolderEnds);
+            EXPECT_EQ(cCalls, 0);
+        }
+        b->release();
+        EXPECT_EQ(grants, 1);
+        EXPECT_EQ(cCalls, 1);
+        EXPECT_FALSE(c->stream(1, 8 * KiB).bytes.empty());
+        a->release();
+        c->release();
+    }
+}
+
+TEST(Yield, AReportedTicketCallsAgainAtRegistrationAndTheFramesReadbackHoldIsRefused) {
+    int calls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(0, 0, 32 * KiB);
+    ASSERT_TRUE(a && b);
+    Builder g;
+    const uint32_t rb = g.readback(256);
+    g.fill(rb);
+    auto r = f.record(b, g.build());
+    ASSERT_EQ(r->state(), RecordingState::Recording);
+    auto& root = f.d().frameBudget();
+    const auto y = b->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(y.waits());
+    ASSERT_TRUE(root.whenRoom(y.ticket(), [&] { ++calls; }));
+    ASSERT_TRUE(a->stream(1, 8 * KiB).refused.waits());
+    ASSERT_EQ(calls, 1);
+    ASSERT_TRUE(root.whenRoom(y.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls, 2) << "a reported ticket parked again";
+    EXPECT_FALSE(detail::frameWaitView(*b).waiting);
+    Refusal answer;
+    r->onSegment([&](SegmentEvent&) { answer = r->holdReadback(rb).refused; });
+    f.submitAll(r);
+    f.t->completeAll();
+    EXPECT_EQ(answer.action(), Refusal::Action::EndThisFrame);
+    b->release();
+    a->release();
+    EXPECT_EQ(calls, 2);
+}
+
+// No growths. The empty frame waits on Device but owns no charge there. Only A and B hold the root closed.
+TEST(Yield, AParkedEmptyFrameIsNeverAVictim) {
+    int emptyCalls = 0, calls = 0;
+    Fixture f;
+    auto a = f.admit(32 * KiB), b = f.admit(32 * KiB), empty = f.admit(0);
+    ASSERT_TRUE(a && b && empty);
+    ASSERT_EQ(empty->reserved(), 0u);
+    Builder g;
+    g.compute({});
+    auto r = f.d().record(empty, g.build(), {}, {}, OnRefusal::Yield);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    f.t->refusePassOpensAfter(0);
+    ASSERT_FALSE(r->list(0)->compute(0));
+    ASSERT_EQ(r->refused().obstacle(), RoomObstacle::Device);
+    auto& root = f.d().frameBudget();
+    ASSERT_TRUE(root.whenRoom(r->refused().ticket(), [&] { ++emptyCalls; }));
+    const auto parked = b->stream(1, 8 * KiB, OnRefusal::Yield).refused;
+    ASSERT_TRUE(parked.waits());
+    ASSERT_TRUE(root.whenRoom(parked.ticket(), [&] { ++calls; }));
+    ASSERT_TRUE(a->stream(1, 8 * KiB).refused.waits());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(emptyCalls, 0);
+    EXPECT_EQ(b->stream(1, 8 * KiB).refused.action(), Refusal::Action::EndThisFrame);
+    b->release();
+    EXPECT_EQ(emptyCalls, 1);
+    EXPECT_EQ(empty->stream(1, 8 * KiB).refused.obstacle(), RoomObstacle::Frame);
+    empty->release();
+    a->release();
+}
+
 }  // namespace
 }  // namespace palladion::gpu
