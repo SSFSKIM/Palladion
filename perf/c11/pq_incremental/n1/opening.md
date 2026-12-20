@@ -145,3 +145,32 @@ bypasses. Later masks refer to this exposure's opening. The fixture
 also checks hidden input changes, label zero, a fixed-zero paint
 that still owns the point, return to opening, omitted opening and
 zero budget. No timing or inclusion claim before those checks.
+
+## Pricing a split after step three
+
+Each `batches` line describes one visit, including the repeated
+frame 1. Omit opening from both counts. If any later pose needs the
+ordinary fallback, report unavailable, never zero. For each original
+8×4 page let bit k−1 mean candidate at step k (1 through 7). The
+test accumulates these bits outside the timed call, directly from
+the page numbers passed to resolve, not from the changed outputs.
+
+* Q sums candidate pages over seven steps, D sums exact differing
+  pages. These are page-step counts; the test checks D against the
+  dense oracle and requires each difference to have its candidate bit.
+* I counts distinct pages with at least one candidate in **both**
+  k1–3 and k4–7. R counts those I pages missing at least one k4–7
+  candidate, once per page regardless of the number of holes.
+* With the opening read common, materializing later records costs
+  512 × min(2Q, Q+2D) B choosing the cheaper of two policies after
+  the fact: store and read every candidate, or compare each against
+  opening and store/read just differences. D isn't known for free.
+  A 3+4 fused comparison charges at most 512 × (4I+R) B for a 32 B
+  state per pixel written and read across batches, plus at most one
+  opening reload per overlap page with a hole. This excludes common
+  work, command reads, metadata, spills and synchronization.
+
+Every complete overlap has ≥5 candidates and a partial one ≥2, so
+Q ≥ 5I−3R. When 4R ≤ I, the fused bound is already ≤ Q pages of
+traffic even before charging D. This is a byte comparison, not an
+execution result or a kernel selection policy.
