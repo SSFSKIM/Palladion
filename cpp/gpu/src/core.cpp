@@ -2806,7 +2806,7 @@ public:
     // The retry's own refusal `a`, in the hold that met it for frame `f` (FrameImpl::allocBlock, record's placed
     // texture): answered there as a placement's (the same-hold rule), unless a fact the exit composes outranks it (the
     // call met the device or a cut, and `a` waits): then nothing is answered or recorded here.
-    static Refusal own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, const FrameImpl* f);
+    static Refusal own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, FrameImpl* f);
     // The call's exit hold, after it has left as a maker (DeviceImpl::exitCall). `published`: it placed.
     static CallAnswer exit(DeviceImpl& d, const DeviceImpl::Call& c, bool published);
     // A pass's memory refusal after its open (RecordingImpl::refuseOnRecorder; `why`, the driver's): the device refused
@@ -2821,10 +2821,14 @@ private:
     static std::string slotOf(const DeviceImpl::CallFacts& x);
 };
 
-Refusal Composer::own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, const FrameImpl* f) {
+Refusal Composer::own(DeviceImpl& d, const DeviceImpl::Call& c, const Refusal& a, FrameImpl* f) {
     assert(c.facts.sample_.frame() == f && "a placement outside its frame's call");
-    (void)f;
-    if (c.met != DeviceImpl::Call::Met::None && a.waits()) return {};  // 2 or 3: the exit answers
+    if (c.met != DeviceImpl::Call::Met::None && a.waits()) {  // 2 or 3: the exit answers
+        // Its ticket will carry this retry's sample of the frame's room: the frame is named in this hold, so a cut
+        // before the exit changes its room (DeviceImpl::limitLowered walks the named frames) and calls that ticket.
+        if (f) d.nameFrame(*f);
+        return {};
+    }
     return d.placementAnswer(a, c.facts.sample_);
 }
 

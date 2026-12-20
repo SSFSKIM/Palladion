@@ -894,8 +894,10 @@ struct SurfaceAnswer {
 //    that refuses such growths under a node only they hold closes a circle at the cut, and the cut's pass judges it.
 // The events that cannot (each stall they could form is reported by a refusal's own answer or a later pass):
 //  - a ticket's registration: waiting starts at the refusal;
-//  - a limit cut for every other waiter: it moves the room of every frame under the cut budget, which their tickets
-//    sample, so their retries' own answers judge;
+//  - a limit cut for every other waiter: it moves the room of every frame under the cut budget that a ticket names or
+//    whose call's retry has decided an answer its exit will give, which a placement's ticket samples (a placed
+//    texture's included), so the cut calls it and its retry's own answer judges; a pass's refusal at its open carries
+//    no frame generation (fix 5), so the cut does not call it, and it is answered at its own retry;
 //  - a limit raise: a credit under its root, which only removes obstacles.
 // The caller's contract for AHolderEnds is the action's (Refusal::Action::AHolderEnds), and it rests on fairness: a
 // frame or a readback hold that holds memory and is not waiting is eventually ended or dropped by its holder without
