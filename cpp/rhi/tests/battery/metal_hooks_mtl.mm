@@ -5,6 +5,12 @@
 namespace battery::metal_hooks {
 
 size_t commandBuffersHeld(Device& d) { return metal::test::commandBuffersHeld(d); }
+AllocatorRule allocatorRule(Device& d) {
+    const auto r = metal::test::allocatorRule(d);
+    return {r.on, r.pooledWithLive, r.takenWithLive, r.waited, r.waiting};
+}
+bool holdCommandBuffers(Device& d, bool on) { return metal::test::holdCommandBuffers(d, on); }
+bool poolAllocatorBeforeItsCommandBuffers(Device& d) { return metal::test::poolAllocatorBeforeItsCommandBuffers(d); }
 std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) { return metal::test::pieceTimes(d, s); }
 double committedAt(Device& d, SubmitSerial s) { return metal::test::committedAt(d, s); }
 uint32_t commitsReported(Device& d, SubmitSerial s) { return metal::test::commitsReported(d, s); }

@@ -2,6 +2,21 @@
 
 from __future__ import annotations
 
+from palladion import expr as X
+
+
+def placement(key, routes, phase):
+    result = None
+    for i, paths in enumerate(routes):
+        table = paths.get(key)
+        if table is None:
+            pose = (0., 0., 0.)
+        else:
+            layout = X.SampledTable(i, i + 1, table)
+            pose = tuple(X.sampled(layout, phase, j) for j in range(layout.dims))
+        result = pose if result is None else tuple(X.where(phase >= i, a, b) for a, b in zip(pose, result))
+    return result
+
 
 def route(start, finish):
     """Map each key to uniform (row, label lane, visibility) knots.

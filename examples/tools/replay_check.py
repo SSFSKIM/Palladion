@@ -449,6 +449,32 @@ def rendered_counts(stdout: str) -> dict | None:
     return dict(zip(("rendered", "frames", "reused", "cached"), map(int, m.groups()))) if m else None
 
 
+def compact_sheet(png: bytes) -> bytes:
+    """Repack only the daemon's single-IDAT sheets (cpp/daemon/jobs/src/png.cpp).
+
+    The daemon uses stored blocks for fast output. At 4.8 MB per sheet those
+    alone fill the replay artifact budget after 13 scenes. Preserve the header
+    and filtered scanlines verbatim. Keep unfamiliar or broken evidence as-is.
+    """
+    header = 8 + 12 + 13  # PNG signature and IHDR chunk
+    if not png.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or png[header+4:header+8] != b"IDAT":
+        return png
+    size = int.from_bytes(png[header:header+4], "big")
+    end = header + 8 + size
+    if len(png) != end + 4 + 12 or png[end+8:end+12] != b"IEND":
+        return png
+    if zlib.crc32(png[header+4:end]) != int.from_bytes(png[end:end+4], "big"):
+        return png
+    try:
+        packed = zlib.compress(zlib.decompress(png[header+8:end]), level=3)
+    except zlib.error:
+        return png
+    if len(packed) >= size:
+        return png
+    chunk = b"IDAT" + packed
+    return png[:header] + len(packed).to_bytes(4, "big") + chunk + zlib.crc32(chunk).to_bytes(4, "big") + png[end+4:]
+
+
 def keep(scratch: Path, dest: Path, result: dict) -> None:
     """Copies to `dest` what a reader of `result` needs from `scratch`: each pass's KEPT files
     (never a raw frame) and, when a frame differed, that one pair, under differing/."""
@@ -457,7 +483,11 @@ def keep(scratch: Path, dest: Path, result: dict) -> None:
             continue
         for f in sorted({f for pattern in KEPT for f in (scratch / part).glob(pattern) if f.is_file()}):
             (dest / part).mkdir(parents=True, exist_ok=True)
-            shutil.copy(f, dest / part / f.name)
+            target = dest / part / f.name
+            if f.name.endswith(".sheet.png"):
+                target.write_bytes(compact_sheet(f.read_bytes()))
+            else:
+                shutil.copy(f, target)
     if d := result.get("first_differing"):
         (dest / "differing").mkdir(parents=True, exist_ok=True)
         for part in ("run", "replay"):

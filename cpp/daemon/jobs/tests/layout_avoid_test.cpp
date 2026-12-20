@@ -354,6 +354,59 @@ TEST(LayoutAvoid, AnObstacleThatCrossesBetweenFramesIsSeen) {
   }
 }
 
+// A shear peaks inside the first frame. A label to the right must move down for that
+// frame and can return at the re-choice. For a smaller shear it can stay there throughout.
+TEST(LayoutAvoid, TrackerDrivenExpressionVerticesBlockOnlyTheSweptCandidates) {
+  using V = S::PathVerb;
+  for (double amount : {0.25, 2.0}) {
+    et::Package p;
+    S::NodeKindUnion kind;
+    kind.Set(S::TrackerT{});
+    const auto tracker = p.add(std::move(kind), 0, "Tracker");
+    const auto sweep = p.frames(1), move = p.frames(4);
+    p.t().root = p.seq({sweep, p.frames(1), move, p.frames(2)});
+    p.tween(tracker, P::Value, sweep, et::constant({0, 0}), et::constant({1, 0}));
+    const ev::E zero = p.b.constant(0), one = p.b.constant(1);
+    const ev::E dx = amount * ev::sin(std::numbers::pi * read(p, tracker, S::ReadChannel::Property, 0, P::Value));
+    const auto panel = p.expr_path(0, et::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}),
+                                   {-one, -one, zero, -one, dx, one, dx - 1.0, one});
+    filled(p, panel);
+    const XY right{1, 0}, below{1, -2};
+    const auto label = square(p, 0.2);
+    avoid(p, label, {right, below}, {panel});
+    rechoice(p, label, move);
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    if (amount > 1)
+      expect_origins(*x, label, {{0, below}, {6, right}});
+    else
+      expect_origins(*x, label, {{0, right}});  // a re-choice that stays put writes no new row
+  }
+}
+
+// The outer lines hold the points box still. The middle line jumps over the origin; the
+// sweep blocks that candidate, but only the candidate on the right line has a witnessed hit.
+TEST(LayoutAvoid, AJumpAcrossACandidateIsNotAWitnessedCollision) {
+  using V = S::PathVerb;
+  et::Package p;
+  p.t().root = p.seq({p.frames(120)});
+  const ev::E one = p.b.constant(1), four = p.b.constant(4);
+  const ev::E x = ev::select(ev::lt(p.b.time(), one), p.b.constant(-2), p.b.constant(2));
+  const auto lines = p.expr_path(0, et::path_verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}),
+                                 {-four, -one, -four, one, x, -one, x, one, four, -one, four, one});
+  p.base(lines, P::FillOpacity, et::constant({0}));
+  p.base(lines, P::StrokeWidth, et::constant({0.04}));
+  const auto label = square(p, 0.2);
+  avoid(p, label, {{0, 0}, {4, 0}}, {lines});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0, 0): the build could not separate it from ")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (4, 0): ExprPath (node 1, scene.py:11) is in the way at frame 0")) << m[0];
+}
+
 // ------------------------------------------------------------------ 3. a filled obstacle
 
 // UR lies inside a square of half-size 2 about (0.5, 0.5), meeting none of its edges: filled, it is

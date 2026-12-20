@@ -23,7 +23,7 @@ fix = "Materialize the external TeX the build lists first, or pass the read itse
 [BASE_EDIT_AFTER_TIMELINE]
 severity = "error"
 summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
-fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form."
+fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form; a change the message names another form for (visibility, z-order, avoidance) takes that form."
 
 [READ_ONLY_HANDLE]
 severity = "error"
