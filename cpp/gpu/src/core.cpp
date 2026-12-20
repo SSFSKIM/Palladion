@@ -1557,7 +1557,7 @@ thread_local Serial tlSubmitting = 0;  // the submission this thread is handing 
 //    `yield`: the second form's (none yet: always false).
 //  - told: a stall's report reached it (AHolderEnds, or a call at the stall's edge): it waits on until its call.
 //  - woke: the runnable wake of the wait it is in ends it (DeviceImpl::woke matches the ticket).
-//  - growth: its growth registered (`on`), or served, refused or released.
+//  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
 //  - ended: its end (release, or its last handle dropped): it waits no more.
 class WaitBook {
 public:
@@ -1617,8 +1617,9 @@ inline bool WaitBook::growth(FrameImpl& f, bool on) {
     const bool was = w.waits();
     if (on) growths_.emplace(f.seq_, &f);  // first, the one step that can throw: nothing else has changed yet
     else growths_.erase(f.seq_);
+    // Its end ends only its own membership: a refusal recorded beside it waits on (its ticket woke with the frame's
+    // room, roomChanged; a told one counts until the frame's call, D1).
     w.growthRegistered = on;
-    if (!on) w.kind = FrameImpl::Wait::Kind::None, w.told = false;
     return counted(f, was);
 }
 
@@ -1741,7 +1742,7 @@ public:
     //  - woke: a runnable wake of waiter `w`'s ticket ends the frame's waiting only when it is the wait the frame is in:
     //    its token and frame generation are the record's, and no growth of the frame is registered (whose grant or
     //    refusal ends it). A stale ticket's wake (a refusal the frame has moved past) says nothing about it.
-    //  - growth: its growth registered (`on`), or served, refused or released, which ends every wait of the frame.
+    //  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
     //  - ended: its end (release): it waits no more.
     void beginCall(FrameImpl& f);
     void refused(FrameImpl& f, const Refusal& r, bool deficit, bool yield);
