@@ -62,8 +62,8 @@ struct Program {
 class Lanes {
   lane_detail::Cost cost;
  public:
-  template<class Assembly>
-  size_t add(History& h,unsigned f,unsigned j,const palladion::render::tier0::DisplayList& list,
+  template<class Sink,class Assembly>
+  size_t add(Sink& h,unsigned f,unsigned j,const palladion::render::tier0::DisplayList& list,
              std::span<const uint32_t> dirty,const palladion::render::tier0::StripBuffer& fb,
              const Assembly& assembly) {
     const auto before=cost.calls;

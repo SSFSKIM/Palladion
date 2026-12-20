@@ -34,6 +34,7 @@
 #define PQ_BEAM_LANES 1
 #endif
 #include "perf/c11/pq_incremental/n1/beam_patch.h"
+#include "perf/pq_shot/beam_stream.h"
 #include "perf/pq_shot/beam_history_test.h"
 
 namespace {
@@ -63,7 +64,7 @@ constexpr int X0=896,X1=1076,Y0=344,Y1=434;
 static_assert((X1-X0)*(Y1-Y0)==16200 && X0>=0 && Y0>=0 && X1<=int(W) && Y1<=int(H));
 
 // Area check and departure/arrival split directly from the two support
-// masks. Keep all dirty strips in the trial, including off-window costs.
+// masks. These are always full-scene marks, even for clipped preparation.
 size_t crop_area(U pos,const Bands& old,const Bands& current) {
   size_t counts[4]{},tiles=0,bands=0;
   for (int y=Y0/4;y<=(Y1-1)/4;++y) {
@@ -96,6 +97,7 @@ struct Bill {
   size_t snapshots=0, hashes=0, hash_inputs=0, support_hash=0, box_reads=0, points=0, probes=0;
   size_t changed=0, moved=0, overlaps=0, fetch=0, gathered=0, draws=0, strokes=0, expanded=0;
   size_t prior=0, current=0, departure=0, arrival=0, tiles=0, rows=0, swept=0;
+  size_t work_tiles=0, work_rows=0, skipped_mobile=0;
   size_t segments=0, headers=0, clears=0, bucketed=0, visits=0, emitted=0, emitted_B=0;
   size_t commands=0, strips=0, sites=0, transfers=0, sites_sent=0, merge=0;
   size_t workspace=0, patch_peak=0, resolve_peak=0, proof_peak=0, scratch_peak=0;
@@ -283,9 +285,23 @@ void mark(Bands& rows,U packed,Bill& b) {
     rows.at(y)|=mask(packed);
   }
 }
-bool hits(const Bands& rows,U packed,Bill& b) {
+// Only restrict the work list. Never crop a contour (lateral winding)
+// or narrow the permanent support. Partial tiles use the normal sampler.
+constexpr U first_row=Y0/4,end_row=(Y1+3)/4;
+constexpr U panel_columns=(1u<<((X1+63)/64))-(1u<<(X0/64));
+bool reaches_panel(U packed) {
+  const U start=(packed>>12)&1023,end=packed>>22;
+  return (mask(packed)&panel_columns) && std::max(start,first_row)<std::min(end,end_row);
+}
+bool hits(const Bands& rows,U packed,Bill& b,bool clip) {
   const U columns=mask(packed);
-  for (U y=(packed>>12)&1023;y<(packed>>22);++y) {
+  U start=(packed>>12)&1023,end=packed>>22;
+  if (clip) {
+    if (!(columns&panel_columns)) return false;
+    start=std::max(start,first_row);
+    end=std::min(end,end_row);
+  }
+  for (U y=start;y<end;++y) {
     ++b.probes;
     if (rows.at(y)&columns) return true;
   }
@@ -356,8 +372,9 @@ struct Hop {
   }
 };
 
-void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witness,
-           const char* expected,Bands& both,Hop* hop,size_t* crop_count) {
+template<class History>
+void local(const Input& in,t::ThreadPool& pool,History& h,Witness& witness,
+           const char* expected,Bands& both,Hop* hop,size_t* crop_count,bool clip) {
   Bill& b=in.b;
   Pixels proof((sizeof(Header)+in.header.count*sizeof(Slot))/4);
   witness.transfer(proof,b);
@@ -396,6 +413,7 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
   // One common set of sites across the exposure, never a class or
   // final-pixel decision. Include every old and new moving footprint.
   std::array<t::OverlayLists,S> mobile;
+  std::vector<uint8_t> keep(clip ? S*moved.size() : 0);
   Bands prior{},after{};
   for (U k=0;k<S;++k) {
     in.expand(k,moved,mobile[k]);
@@ -404,6 +422,9 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
       mark(prior,box(moved[v],k),b);
       const U packed=in.bounds(mobile[k].steps.front().draws.at(v));
       mark(after,packed,b);
+      // A current moved box participates in the union by construction.
+      // Its intersection with that union in the panel is just box ∩ panel.
+      if (clip) keep[k*moved.size()+v]=reaches_panel(packed);
       // Each old box was marked before the update. Overlap lookup
       // below reads only unchanged slots.
       if (hop && hop->file.write)
@@ -416,27 +437,37 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
   }
   if (crop_count) *crop_count=crop_area(in.header.pos,prior,after);
   Pixels dirty;
-  U bands=0;
+  U bands=0,full_rows=0,full_tiles=0;
+  // Retain the unmodified union for the address audit. Reuse the old
+  // mask storage after charging both old and new marks on each row.
+  Bands& work=prior;
   for (U y=0;y<ny;++y) {
     both[y]=prior[y]|after[y];
     b.prior+=std::popcount(prior[y]);
     b.current+=std::popcount(after[y]);
     b.departure+=std::popcount(prior[y]&~after[y]);
     b.arrival+=std::popcount(after[y]&~prior[y]);
-    bands+=both[y]!=0;
-    for (U bits=both[y];bits;bits&=bits-1) {
+    full_rows+=both[y]!=0;
+    full_tiles+=std::popcount(both[y]);
+    work[y]=both[y];
+    if (clip) work[y]=(y>=first_row && y<end_row) ? both[y]&panel_columns : 0;
+    bands+=work[y]!=0;
+    for (U bits=work[y];bits;bits&=bits-1) {
       const U x=std::countr_zero(bits);
       dirty.push_back(y*nx+x);
     }
   }
-  if (dirty.empty()) { h.empty(f); return; }
-  need(bands<ny && dirty.size()<=nx*ny/2,"unbounded revision");
-  b.rows+=bands;
-  b.tiles+=dirty.size();
+  need(full_rows<ny && full_tiles<=nx*ny/2,"unbounded revision");
+  b.rows+=full_rows;
+  b.tiles+=full_tiles;
+  b.work_rows+=bands;
+  b.work_tiles+=dirty.size();
   b.proof_peak=std::max(b.proof_peak,capacity(proof)+capacity(moved)+capacity(changed)+
-                        capacity(dirty)+2*sizeof(Bands));
+                        capacity(dirty)+capacity(keep)+2*sizeof(Bands));
   std::cout<<"footprint position="<<before.pos<<" changed_ordinals="<<moved.size()
-           <<" union_rows="<<bands<<" union_tiles="<<dirty.size()<<'\n';
+           <<" union_rows="<<full_rows<<" union_tiles="<<full_tiles
+           <<" work_rows="<<bands<<" work_tiles="<<dirty.size()<<'\n';
+  if (dirty.empty()) { h.empty(f); return; }
 
 
   t::Overlay image;
@@ -444,7 +475,7 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
   for (U k=0;k<S;++k) {
     Pixels still;
     for (U i=0;i<before.count;++i)
-      if (!changed[i] && hits(both,box(i,k),b)) still.push_back(i);
+      if (!changed[i] && hits(work,box(i,k),b,clip)) still.push_back(i);
     b.overlaps+=still.size();
     t::OverlayLists stationary;
     in.expand(k,still,stationary);
@@ -453,9 +484,12 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
     selected.draws.reserve(moved.size()+still.size());
     size_t a=0,d=0;
     while (a<moved.size() || d<still.size()) {
-      if (d==still.size() || (a<moved.size() && moved[a]<still[d]))
-        selected.draws.push_back(mobile[k].steps.front().draws.at(a++));
-      else selected.draws.push_back(stationary.steps.front().draws.at(d++));
+      if (d==still.size() || (a<moved.size() && moved[a]<still[d])) {
+        if (!clip || keep[k*moved.size()+a])
+          selected.draws.push_back(mobile[k].steps.front().draws.at(a));
+        else ++b.skipped_mobile;
+        ++a;
+      } else selected.draws.push_back(stationary.steps.front().draws.at(d++));
     }
     l::Rows cost;
     const auto patch=assembler.assemble(selected,dirty,cost);
@@ -486,7 +520,8 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
 
 // Check every ordered address, independently of History's tile index.
 // Selection uses no record predicates, donor or fresh output.
-void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows,bool crop) {
+template<class Sites>
+void verify_sites(const Sites& sites,const Bands* rows,bool crop) {
   if (crop) {
     size_t i=0;
     for (int x=X0;x<X1;++x) for (int y=Y0;y<Y1;++y) {
@@ -510,9 +545,11 @@ void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows,bool 
     need(sites[i].x==keys[i].first && sites[i].y==keys[i].second,"address order");
 }
 
-void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool crop) {
+void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool crop,bool clip,bool stream) {
   const bool cold=mode=="COLD",chain=mode=="PATCH1" || mode=="PATCH2";
   const bool patch=chain || mode=="PATCH";
+  need(!clip || (crop && chain),"clip requires a window patch");
+  need(!stream || clip,"stream requires a clipped window patch");
   need(cold || patch || mode=="FRESH" || mode=="FRESH1" || mode=="FRESH2","mode");
   const auto* dir=std::getenv("PLD_CUT_EXPORT");
   need(dir && *dir,"missing PLD_CUT_EXPORT");
@@ -521,11 +558,20 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool c
   Bill b;
   t::ThreadPool pool(1);
   using Grid=pqbeam::History::Grid;
-  pqbeam::History h(crop ? Grid::Window : Grid::Strata);
+  std::unique_ptr<pqbeam::History> h;
+  std::unique_ptr<pqbeam::StreamHistory> tapes;
+  if (stream) tapes=std::make_unique<pqbeam::StreamHistory>(Grid::Window,path.c_str());
+  else h=std::make_unique<pqbeam::History>(crop ? Grid::Window : Grid::Strata);
   if (crop) std::cout<<"beamGrid window x="<<X0<<':'<<X1<<" y="<<Y0<<':'<<Y1
                      <<" order=x,y sites="<<(X1-X0)*(Y1-Y0)<<'\n';
   std::array<size_t,N> count{};
   std::array<Bands,N> damage{};
+  auto audit=[&](U j,const auto& sites) {
+    verify_sites(sites,&damage[j],crop);
+    if (crop) need(count[j]==sites.size(),"intersection area differs from packet");
+    b.sites_sent+=sites.size();
+    std::cout<<"beamPatch frame="<<A+j<<" candidates="<<sites.size()<<'\n';
+  };
   std::unique_ptr<Witness> witness;
   if (cold || patch) witness=std::make_unique<Witness>(cold);
   std::unique_ptr<Hop> hop;
@@ -557,20 +603,24 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool c
       return data;
     },b};
     std::cout<<"beamPosition="<<pos<<" mode="<<mode<<" key="<<key.hex()<<'\n';
-    if (patch) local(in,pool,h,*witness,keys[N+j],damage[j],hop.get(),crop ? &count[j] : nullptr);
-    else dense(in,pool,h,witness.get(),mode=="FRESH1");
+    if (patch) {
+      auto emit=[&](auto& history) {
+        local(in,pool,history,*witness,keys[N+j],damage[j],hop.get(),crop ? &count[j] : nullptr,clip);
+      };
+      if (tapes) {
+        emit(*tapes);
+        // Borrow the current exposure's xy only; no materialised Site
+        // arrays or replay of stock lanes or transmission for this check.
+        audit(j,tapes->addresses(j));
+      } else emit(*h);
+    } else dense(in,pool,*h,witness.get(),mode=="FRESH1");
   }
   if (witness) witness->close(b);
   if (hop) hop->finish();
   if (patch) {
-    const auto& rows=h.sparse();
-    for (U j=0;j<N;++j) {
-      verify_sites(rows[j],&damage[j],crop);
-      if (crop) need(count[j]==rows[j].size(),"intersection area differs from packet");
-      b.sites_sent+=rows[j].size();
-      std::cout<<"beamPatch frame="<<A+j<<" candidates="<<rows[j].size()<<'\n';
-    }
-    size_t expected=S*b.tiles*area;
+    const auto* rows=h ? &h->sparse() : nullptr;
+    if (rows) for (U j=0;j<N;++j) audit(j,(*rows)[j]);
+    size_t expected=S*b.work_tiles*area;
 #ifdef PQ_BEAM_LANES
     if (hop) {
       hop->lanes.report();
@@ -578,11 +628,12 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool c
       need(b.resolve_peak==0,"unexpected float plane");
     }
 #endif
-    need(b.headers==S*b.tiles && b.swept==S*b.rows && b.sites==expected &&
+    need(b.headers==S*b.work_tiles && b.swept==S*b.work_rows && b.sites==expected &&
          b.changed && b.departure && b.arrival && b.sites_sent>0,"missing union repair");
-    pqbeam::patch(path.c_str(),rows);
+    if (tapes) tapes->finish();
+    else pqbeam::patch(path.c_str(),*rows);
   } else {
-    const auto& all=h.complete();
+    const auto& all=h->complete();
     verify_sites(all,nullptr,crop);
     b.sites_sent=N*all.size();
     pqbeam::save(path.c_str(),A,all);
@@ -598,6 +649,8 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool c
     <<" expanded_draws="<<b.draws<<" strokes="<<b.strokes<<" expanded_B="<<b.expanded
     <<" old_tiles="<<b.prior<<" new_tiles="<<b.current<<" old_only="<<b.departure
     <<" new_only="<<b.arrival<<" union_tiles="<<b.tiles<<" union_rows="<<b.rows
+    <<" clipped="<<int(clip)<<" work_tiles="<<b.work_tiles<<" work_rows="<<b.work_rows
+    <<" skipped_mobile="<<b.skipped_mobile<<" streamed="<<int(stream)
     <<" processed_rows="<<(patch ? b.swept : N*S*ny)
     <<" selected_bucketed_draw_rows="<<b.bucketed<<" selected_swept_draw_rows="<<b.visits
     <<" emitted_commands="<<b.emitted<<" emitted_cmd_data_B="<<b.emitted_B
@@ -614,12 +667,20 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys,bool c
 int main(int argc,char** argv) try {
   const bool crop=argc>1 && std::string_view(argv[1])=="--crop";
   if (crop) { --argc; ++argv; }
+  const bool clip=crop && argc>1 && std::string_view(argv[1])=="--clip";
+  if (clip) { --argc; ++argv; }
+  const bool stream=clip && argc>1 && std::string_view(argv[1])=="--stream";
+  if (stream) { --argc; ++argv; }
   if (argc==2 && std::string_view(argv[1])=="controls") {
     pqbeam::historyControls();
     std::cout<<"PASS historyControls\n";
     if (crop) {
       pqbeam::windowControls();
       std::cout<<"PASS windowControls\n";
+    }
+    if (stream) {
+      pqbeam::streamControls();
+      std::cout<<"PASS streamControls\n";
     }
 #ifdef PQ_BEAM_LANES
     pqbeam::laneControls();
@@ -637,7 +698,7 @@ int main(int argc,char** argv) try {
   need(pkg && pkg->built() && pkg->package_hash.hex()==argv[3],"wrong package");
   auto eval=palladion::eval::SceneEvaluator::create(*pkg,diag);
   need(eval && eval->duration()==360 && eval->grid().num()==60*eval->grid().den(),"wrong clock");
-  trial(argv[1],*eval,argv+4,crop);
+  trial(argv[1],*eval,argv+4,crop,clip,stream);
   return 0;
 } catch (const WrongPredecessor&) {
   std::cout<<"REFUSED wrong predecessor\n";
