@@ -644,8 +644,10 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   ::testing::internal::CaptureStdout();
   calibrate_filter_arm(ex_, cfg);
   const std::string bounded = ::testing::internal::GetCapturedStdout();
-  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended at "), std::string::npos) << bounded.substr(0, 2000);
-  EXPECT_NE(bounded.find(" ms, past the 0 ms bound) after 1 rounds"), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended with "), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find(" ms of the budget used, past the 0 ms bound) after 1 rounds, budget used "), std::string::npos)
+      << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find("including waits and retakes (not a timing;"), std::string::npos) << bounded.substr(0, 2000);
   ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
   for (const SweepPoint& p : r.points) {
     EXPECT_EQ(p.refusal, "") << p.shape;
