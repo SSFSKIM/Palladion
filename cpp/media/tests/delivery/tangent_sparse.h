@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace tangent_sparse {
@@ -36,7 +37,13 @@ class Painter {
   std::vector<uint64_t> prior;
 
  public:
-  void paint(const StripBuffer& fb, const RGB& bg, uint8_t* data, int stride, bool reset) {
+  explicit Painter(size_t = 0) {}
+  bool reusable(std::string_view,const RGB&) const { return false; }
+  void revisit(std::string_view,const RGB&,uint8_t*,int) {
+    throw std::logic_error("no reversal available");
+  }
+  void paint(const StripBuffer& fb, const RGB& bg, uint8_t* data, int stride, bool reset,
+             std::string_view = {}) {
     static_assert(std::endian::native==std::endian::little);
     if (!data || fb.wide_w!=64 || fb.width<=0 || fb.height<=0 ||
         fb.width!=64*fb.tiles_x || fb.height!=4*fb.tiles_y || stride<4*fb.width ||
