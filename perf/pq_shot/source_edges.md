@@ -217,3 +217,26 @@ full stock programs (35,859,959 segments, 11,819,784 commands), tested
 transmission. The borrowed slab peaked at 78,120 B, excluding strip,
 geometry and transport storage. These are diagnostic costs. The
 128-pose input must not select or supply the eight-pose workload.
+
+## Standalone eight: separate the opening pick
+
+**Do not pick from the first midpoint.** [Each eight-pose arm](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/eight.counts)
+matched all 23,040 independently clocked display records and 2,880
+opening labels after sealing. The first midpoint instead lost 20 screen
+hits, added two and changed 25 other owners. The opening is a separate
+keyed, zero-colour-weight query; the left-edge control can use slot zero.
+
+[OpeningLabels](beam_opening.h) walks the real opening list front to
+back. One stock piece changes a suffix of sample-zero winding counts
+on its half-open row. Use the stock near/far rounded threshold and
+strict comparison, not a geometric tie heuristic. A positive-alpha
+hit retires the lane even for entity zero. This needs no opening strip
+commands, colour resolve or transmission fans.
+
+The two openings sent 261 B for 11,520 B of labels. Only five draws
+needed flattening (599 segments, 1,647 pieces), **but all 4,434 draws
+were already expanded**, including 2,368 strokes. The reverse walk
+examined 247,842 controls. This is not cheap scene evaluation by
+itself, nor proof that the same reject rate holds for another panel.
+The sixteen display poses still built full stock strips and flattened
+35,472 draws again for transmission.
