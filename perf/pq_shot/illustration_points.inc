@@ -124,11 +124,11 @@ struct PointAudit {
       const double v=side(e,{tap.x,tap.y});
       const double distance=std::abs(v)/length;
       close|=distance<=1./1024;
+      direct_vs_stock+=p.direct!=actual; // arithmetic comparison needs no geometric tie rule
       if (!v) { ++ties; continue; }
       direct_total+=p.direct!=(v>0);
-      direct_vs_stock+=p.direct!=actual;
-      if ((v>0)==actual) continue;
       rounded_hits+=p.on_grid;
+      if ((v>0)==actual) continue;
       dispute=true;
       rounded_outside+=v>0;
       ++conflicts;

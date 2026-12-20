@@ -170,9 +170,13 @@ questions on the same emitted stream, without filtering it:
   `make_pieces`, apply the near/far evaluation and strict column test,
   then interpret the result with the original ink orientation. Compare
   with the actual command bit (or implicit FILL/absence) and packed
-  alpha. `rounded_ties` counts non-ties landing exactly on the stock
-  threshold. `direct_vs_stock` asks whether always evaluating in double
-  **before** narrowing to float would give the same point bit.
+  alpha. `float_ties` counts all hits on the stock threshold;
+  `rounded_hits` excludes exact geometric ties. The historical
+  `rounded_ties` field counts only the subset of `rounded_hits` where
+  stock disagrees with geometry. `direct_vs_stock` counts bit changes
+  from always evaluating in double **before** narrowing to float, even
+  on exact geometric ties. `all_direct_drift` compares that alternative
+  to geometry and therefore excludes exact ties.
 * How expensive would stronger admission be? `disputes` counts pixels,
   not taps. `if_proximity_drop` counts cuts with a tap within 1/1024 px
   of the line; this is a measured heuristic, not a certified error bound.

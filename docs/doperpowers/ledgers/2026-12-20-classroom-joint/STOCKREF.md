@@ -62,6 +62,8 @@ not a rigorous spatial error bound. The oracle counts all supplied
 sites, including ones hidden by packed opaque paint, separately from
 candidate work. `stockRefControl` tests an oblique triangle, vertical
 and horizontal edges, a 2⁻⁴⁷ cap, mixed sky and zero transmission.
-`stockRef` counts requested sites, geometric cuts, actual cell splits,
-whole and side comparisons and peak errors. The following projection
-and lighting bills charge the shared depth work and both quadratures.
+`stockRef` counts requested sites, geometric cuts, cell clip attempts,
+whole and side comparisons and peak errors. `splits` counts every cell
+submitted to clipping at a certified step, even when one side is empty.
+The following projection and lighting bills charge the shared depth work
+and both quadratures.
