@@ -880,6 +880,10 @@ TEST_F(MathPackage, StreamOnly) {
         image.mask[t] |= prior[t] | later[t];
     }
     ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u, patch));
+    if (edited && position && frame==edit_reel[position-1]) {
+      EXPECT_TRUE(image.pages.empty()) << "a duplicate must send no replacement pixels";
+      EXPECT_EQ(image.counts.loads,0u) << "duplicate refolded";
+    }
     ASSERT_TRUE(image.full_rgba.empty());
     ASSERT_EQ(image.counts.full, 0u);
     const auto& c = image.counts;
@@ -908,12 +912,13 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_EQ(total.prepared, window ? 11u : edited ? 5u : 2u);
   EXPECT_EQ(total.fetches, window ? 25207u : edited ? 2337u+4*2287u : 4624u);
   EXPECT_EQ(partial, window ? 580u : edited ? 6u : 13u);
-  if (!window) EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
+  const size_t page_wire=window ? 121869280u : edited ? 8411036u : 4097692u;
+  EXPECT_LT(handoff,page_wire) << "still sending every lane of a changed page";
   if (!edited && !window) {
     EXPECT_LT(total.compared, 87066624u) << "compared all 32 opening records per candidate";
     EXPECT_LT(total.sites, 6857664u) << "replayed every lane of every candidate page";
     EXPECT_LT(total.patches, 66898432u) << "stored whole later pages";
-    EXPECT_LT(total.loads, 6193152u) << "gather reread unchanged lanes";
+    EXPECT_LT(total.loads, 3026977u) << "still folding full pages";
   }
   EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
   std::cout << "delivery_count=" << length << " partial=" << partial << " handoff=" << handoff << '\n';
