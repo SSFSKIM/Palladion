@@ -22,6 +22,8 @@
 
 #include "link.h"
 #include "sparse.h"
+#include "rank.h"
+#include <optional>
 #include "multi.h"
 #include "consume.h"
 #include "checks.h"
@@ -36,6 +38,79 @@ namespace room::recorded {
 constexpr int bandHeight=96;
 static_assert(Camera::width*bandHeight<=200000); // batch_detail::Queue limit
 using Bands=array<vector<size_t>,(Camera::height+bandHeight-1)/bandHeight>;
+
+// Request the full sampled pose once per alternative. The old dispatch
+// still drives all scores; verify ordered geometric records *and* the
+// resulting shader inputs/outputs while its actual 96-row bands are live.
+struct RankPass {
+    jn::Ranked engine;
+    vector<int> lookup;
+    vector<ink::Cut> ordered;
+    long scans=0,requests=0,poses=0,peakCompact=0,checks=0,sitesChecked=0,proved=0;
+    jn::Work audit;
+
+    void prepare(jn::Arm k,const World& w,const Camera& c,const stock::Pair& pair,int f,int j){
+        ++poses;
+        vector<ink::Cut>().swap(ordered);
+        vector<Pixel> keys;
+        vector<md::Line> lines;
+        lookup.clear();
+        for(size_t i=0;i<pair.sites.size();++i){
+            ++scans;
+            auto d=pair.read(i,f,j);
+            bool selected=d.screen.a<1&&(k==Move||d.cut);
+            lookup.push_back(selected?int(keys.size()):-1);
+            if(!selected)continue;
+            keys.push_back(pair.sites[i]);lines.push_back(d.line);
+        }
+        peakCompact=std::max(peakCompact,long(lookup.capacity()*sizeof(int)+
+            keys.capacity()*sizeof(Pixel)+lines.capacity()*sizeof(md::Line)));
+        ordered=engine.solve(w,c,keys,lines);
+        requests+=long(keys.size());
+        check(keys.size()==ordered.size()&&keys.size()==engine.uniform.size(),"rank population");
+    }
+
+    void verify(jn::Arm k,size_t i,const jn::Discovery& old,const jn::Discovery::Map& map,
+                size_t h,const World& w,const Camera& c,Pixel p,const jn::Input& d,
+                const jn::Sample& sample){
+        ++sitesChecked;
+        int r=lookup.at(i);
+        auto* expected=map.get(h);
+        check(bool(expected)==(r>=0),"rank admission");
+        if(!expected)return;
+        bool single=engine.uniform[r];
+        check(single==old.geometry.uniform.at(map.index[h])&&jn::sameCut(ordered[r],*expected),
+              "rank ordered moment or uniform disagreement");
+        ++checks;proved+=single;
+        jn::Sample replay;
+        // As in the paid stock arm, use every certified edge regardless
+        // of the proof. This second shade is verification only.
+        jn::consume(k,w,c,p,d,&ordered[r],false,audit,replay);
+        auto bits=[](double x){return std::bit_cast<std::uint64_t>(x);};
+        auto equal=[&](V a,V b){
+            return bits(a.x)==bits(b.x)&&bits(a.y)==bits(b.y)&&bits(a.z)==bits(b.z);
+        };
+        auto& a=sample.v[k];auto& b=replay.v[k];
+        check(equal(a.base,b.base)&&equal(a.edit,b.edit)&&bits(a.target)==bits(b.target)&&
+              bits(a.gain)==bits(b.gain)&&bits(a.alpha)==bits(b.alpha)&&
+              bits(sample.transmission[k])==bits(replay.transmission[k]),"rank light mismatch");
+    }
+
+    void print(jn::Arm k,const jn::Discovery& old)const{
+        check(poses==16&&sitesChecked==scans&&scans==old.scans&&requests==old.requests&&
+              checks==requests&&proved==engine.bill.work.proof&&
+              engine.bill.work.owners==old.geometry.work.owners&&
+              audit.rays.rays==0&&audit.weighted+audit.whole==checks,"rank control accounting");
+        cout<<"stockRank "<<jn::names[k]<<" poses="<<poses<<" scans="<<scans
+            <<" requests="<<requests<<" peakCompactBytes="<<peakCompact<<'\n';
+        engine.print();
+        cout<<"rankAuditOnly "<<jn::names[k]<<" sites="<<sitesChecked<<" bitwise="<<checks
+            <<" uniform="<<proved<<" mixedOrUncertain="<<checks-proved
+            <<" controlShades="<<audit.light.calls<<" inputs="<<audit.inputs<<'\n';
+    }
+};
+struct RankComparison {RankPass patch,move;};
+
 
 struct Bill {
     picks::Bill picks;
@@ -205,13 +280,17 @@ inline void audit(Stream& stream,Bill& bill,int j,const jn::Input& d,double expo
 }
 
 inline vector<Picture> frame(const World& w,const stock::Pair& pair,const md::Window& win,
-                             const Bands& bands,int f,Bill& bill){
+                             const Bands& bands,int f,Bill& bill,std::optional<RankComparison>& rank){
     const auto n=win.sites.size();
     check(bill.picks.solve(w,Camera(59+f),win.sites).size()==n,"stock opening picks");
     vector<Stream> streams(n);
     for(int j=0;j<8;++j){
         auto node=timing::node(timing::Mid,j);
         Camera c(59+f+double(node.ticks)/timing::length);
+        if(rank){
+            rank->patch.prepare(Patch,w,c,pair,f,j);
+            rank->move.prepare(Move,w,c,pair,f,j);
+        }
         auto bins=win.project(w,c,bill.ref.geometry);
         for(const auto& band:bands)if(!band.empty()){
             ++bill.bands;
@@ -236,6 +315,10 @@ inline vector<Picture> frame(const World& w,const stock::Pair& pair,const md::Wi
                         jn::consume(k,w,c,p,d,cut,false,bill.work[k],sample);
                     };
                     take(Point,nullptr);take(Patch,patch);take(Area,area);take(Move,move);
+                    if(rank){
+                        rank->patch.verify(Patch,i,bill.sparse,sparse,h,w,c,p,d,sample);
+                        rank->move.verify(Move,i,bill.fused,fused,h,w,c,p,d,sample);
+                    }
                     auto ref=bill.ref.solve(w,c,p,bins[i],d.line,d.opacity,d.cut);
                     audit(streams[i],bill,j,d,pair.area(i,f,j),ref,patch,area,move,sample);
                     streams[i].add(j,d,pair.owner(i,f,j),sample,bill);
@@ -253,7 +336,7 @@ inline vector<Picture> frame(const World& w,const stock::Pair& pair,const md::Wi
     return result;
 }
 
-inline void run(const World& w,const stock::Pair& pair){
+inline void run(const World& w,const stock::Pair& pair,bool checkRank){
     md::Window win{Set(pair.sites.begin(),pair.sites.end())};
     check(win.sites==pair.sites,"stock sites must be unique x,y ordered");
     Bands bands;
@@ -263,10 +346,17 @@ inline void run(const World& w,const stock::Pair& pair){
         <<" bandHeight="<<bandHeight<<" streamBytes="<<sizeof(ink::Runs)
         <<" decodedRowBytes="<<sizeof(jn::Input)<<std::endl;
     Bill bill;
-    auto a=frame(w,pair,win,bands,0,bill);
-    auto b=frame(w,pair,win,bands,1,bill);
+    std::optional<RankComparison> rank;
+    if(checkRank)rank.emplace();
+    auto a=frame(w,pair,win,bands,0,bill,rank);
+    auto b=frame(w,pair,win,bands,1,bill,rank);
     bill.print(long(win.sites.size()));
     compare(win.sites,a,b);
+    if(rank){
+        rank->patch.print(Patch,bill.sparse);
+        rank->move.print(Move,bill.fused);
+        cout<<"PASS rank first="<<pair.first<<" strategies=patch,move steps=16\n";
+    }
 }
 } // namespace room::recorded
 
@@ -274,7 +364,9 @@ int main(int argc,char** argv)try{
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     std::cout<<std::setprecision(15);
-    room::check(argc==2,"expected one stock pair file");
+    bool rank=argc==3&&std::string(argv[2])=="--rank";
+    room::check(argc==2||rank,"expected stock pair file [--rank]");
+    if(rank)room::joint::rankControls();
     room::motion_detail::controls(room::motion_detail::fixture);
     room::picks::controls();
     room::ink::controls();
@@ -285,7 +377,7 @@ int main(int argc,char** argv)try{
     room::recorded::streamControl();
     const room::stock::Pair pair(argv[1]);
     const room::World w(std::cin);
-    room::recorded::run(w,pair);
+    room::recorded::run(w,pair,rank);
     std::cout<<"PASS stock first="<<pair.first<<" sites="<<pair.sites.size()<<" steps=16\n";
 }catch(const std::exception& e){
     std::cerr<<"FAIL classroom stock: "<<e.what()<<'\n';
