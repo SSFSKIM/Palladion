@@ -11,8 +11,8 @@ function(pq_gather)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/opening.h" "${src}/opening.cpp")
   file(SHA256 "${src}/opening.h" api)
   file(SHA256 "${src}/opening.cpp" impl)
-  if(NOT api STREQUAL "b8cc1bd456b35eebe7428bbbdf380f9bb8d0f49ebac8754bde22cd73f69cee6e" OR
-     NOT impl STREQUAL "504fbd7e0559c09ff095e6be00a69534cda56f15054e66484f93a73dc481f95f")
+  if(NOT api STREQUAL "85fdf83465ea7c64c7321f2a2e4cd43d2521eb04f224a092ced354b82dc66097" OR
+     NOT impl STREQUAL "48d28e550801d4699887eb571754023d43db11d2e8eb66ca15a2197d0a8d3aa3")
     message(FATAL_ERROR "Review the gather adapter against the new opening probe")
   endif()
   file(READ "${src}/opening.h" header)

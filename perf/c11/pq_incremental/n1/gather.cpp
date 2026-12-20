@@ -97,12 +97,13 @@ struct Batch {
 // A seed must tag every lane, not just proof survivors. No reader exists
 // while the anchor is being written, so its own palette can hold the tags.
 size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
-               std::vector<uint8_t>& changed,size_t& sites) {
+               std::vector<uint8_t>& changed,std::vector<U>& edits,size_t& sites) {
   std::vector<std::array<U,1>> touched;
   if (seed) {
     for (U i=0;i<a.paints.size();++i) a.paints[i].entity=i+1;
     v.paints=a.paints;
   } else {
+    edits.assign(a.raw.size(),0);
     touched.resize(a.raw.size());
     const bool guarded=a.compiled && std::ranges::equal(a.paints,v.paints,prior::compatible);
     nominate<1>(a,{v},{guarded},touched);
@@ -118,6 +119,7 @@ size_t refresh(auto& a,retained::View v,bool seed,ThreadPool& pool,
         if (seed) a.owners[32*d+i]=b.image.entity[32*j+i];
         else {
           if (value==a.raw[d][i]) continue;
+          edits[d]|=1u<<i;
           changed[page/8]|=uint8_t(1u<<(page%8));
         }
         a.raw[d][i]=value;
@@ -170,6 +172,7 @@ std::span<const uint8_t> Gather::changed() const {
 // Move the donor out until refresh finishes: a throw cannot leave a
 // partly rewritten opening eligible for another hot hit.
 bool Gather::advance(const scene::FrameDescription& f) {
+  if (probe.anchor.use_count()>1) throw std::logic_error("opening still in use");
   auto a=std::move(probe.anchor);
   const auto v=probe.producer.build(f,0);
   const auto& cost=probe.program_cost();
@@ -186,12 +189,14 @@ bool Gather::advance(const scene::FrameDescription& f) {
   }
   std::ranges::fill(probe.different,0);
   work.setup_bytes=std::max(work.setup_bytes,
-      refresh(*a,v,seed,probe.pool,probe.different,work.opening_sites));
+      refresh(*a,v,seed,probe.pool,probe.different,probe.edits,work.opening_sites));
   if (!std::ranges::equal(a->paints,v.paints,prior::compatible)) a->compiled=false;
   std::ranges::copy(v.paints,a->paints.begin()); // unconditionally rebind labels
   if (!a->compiled && std::ranges::all_of(v.paints,[](const Paint& p){return prior::compatible(p,p);}))
     work.setup_bytes=std::max(work.setup_bytes,compile_white(*a,v));
-  work.setup_bytes+=probe.different.capacity();
+  work.fetches=cost.fetches;
+  work.builds=cost.result!=retained::Result::Hit;
+  work.setup_bytes+=probe.different.capacity()+probe.edits.capacity()*sizeof(U);
   work.program_bytes=cost.retained_bytes;
   work.anchor_bytes=a->bytes();
   work.retained_bytes=work.program_bytes+work.anchor_bytes;
@@ -279,6 +284,13 @@ bool Gather::build(const scene::FrameDescription& f,bool external) {
   std::vector<Masks>().swap(lanes);
   std::vector<retained::View::Block>().swap(directory);
   std::vector<Paint>().swap(staged);
+  // Release the fallback cursor before a new exposure. A mixed
+  // opening may have left an ordinary view borrowing the producer.
+  probe.ordinary.reset();
+  probe.patch.reset();
+  probe.skip_opening();
+  std::vector<U>().swap(probe.selected);
+  std::vector<U>().swap(probe.edits);
   if (external || !same_program(f)) return false;
   if (!advance(f)) return false;
   if (!consecutive) {
@@ -295,7 +307,7 @@ bool Gather::build(const scene::FrameDescription& f,bool external) {
   }
   work.mask_bytes=sizeof(Masks)*lanes.capacity();
   work.staged_bytes=work.index_bytes+work.recycled_bytes+work.spill_bytes+sizeof(Masks)*lanes.size();
-  work.temporary_bytes=probe.different.capacity()+work.palette_bytes+work.mask_bytes;
+  work.temporary_bytes=probe.different.capacity()+probe.edits.capacity()*sizeof(U)+work.palette_bytes+work.mask_bytes;
   return true;
 }
 }  // namespace palladion::pq::opening
