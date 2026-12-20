@@ -308,6 +308,42 @@ and independent decode of the closed sequential file to the original
 fresh digest. The repeated request and seeks are not part of the
 15-frame totals.
 
+### Discontinuous requests, continuous video
+
+The [edit reel](2026-12-20-edit-reel.counts) asks for source frames
+1, 2, 2, 59, 60, 61, 62, 599, 540, 539, 0, 1, 120, 121, 14.
+The encoder sees positions 0–14. A seek is safe here because the
+producer compares against the last **submitted** exposure, not a
+guess about a predecessor on the source timeline. Only one serial
+producer/receiver pair exists in this test. A dropped canvas, retry,
+interleaved command stream or changed view needs a new proof.
+
+At `fb6890e0c` the sequential candidate failed against the edited
+reference at output 0, (879,125), red 11 instead of 12. At
+`fec918283`, run `MathPackage.StreamOnly` in fresh private scratch with
+`PLD_EDIT_REEL=1` in addition to the previous settings. **After close**,
+unset `PLD_STREAM_ONLY` and run `MathPackage.EditReelReference` with
+the same package. The reference uses all eight dense CPU rasters
+and no page selection. The original 124,416,000-byte reference digest
+matched. From that scratch directory, using the installed FFmpeg
+and the release region test directory as `region`:
+
+```sh
+"$PALLADION_INSTALL/bin/ffmpeg" -v error -nostdin -n -filter_threads 1 \
+  -f rawvideo -pix_fmt rgba -s 1920x1080 -framerate 60/1 -threads 1 \
+  -color_primaries bt709 -color_trc iec61966-2-1 -i edit.rgba \
+  -c:v ffv1 -threads 1 -level 3 -pix_fmt bgra \
+  -color_primaries bt709 -color_trc iec61966-2-1 -f matroska cli.mkv
+"$region/n1_check" --check stream.mkv edit.rgba cli.mkv
+```
+
+Nine full supports and six patches, five restorations, 8,411,036 B
+handoff. Five preparations including four short bypasses. Both files
+decoded exactly, with equal configuration, tags, progressive order,
+sample aspect, timestamps, packet flags and 984,699 B of packet payload.
+The containers differed by 35 B. A repeated source frame still emits
+its own encoded picture.
+
 ### Resource association
 
 The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)
