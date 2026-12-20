@@ -623,6 +623,22 @@ TEST_F(MathPackage, OpeningReplay) {
   }
 }
 
+TEST_F(MathPackage, ExternalOpeningRevokesPairing) {
+  ThreadPool cpu(1);
+  pq::opening::Probe producer(cpu, paths(opened));
+  ASSERT_NO_FATAL_FAILURE(describe(1));
+  ASSERT_TRUE(producer.build(*description, 0));
+  ASSERT_NO_FATAL_FAILURE(describe(2));
+  const FrameContext plan(description, settings(width, height), {}, {}, {}, true,
+                          OverlaySource::Tier0WidthNeutral, bounds.get());
+  OverlayLists fresh;
+  ASSERT_NO_FATAL_FAILURE(oracle(2, fresh));
+  Pair pair;
+  pair.bg = {};
+  ASSERT_NO_FATAL_FAILURE(pair.build(plan, fresh, 0, nullptr, 0, &producer));
+  ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+}
+
 #ifdef PLD_LINKED_TRIAL
 // Isolate the candidate process from the verifier. The verifier runs
 // afterwards, consuming only the closed file and a separately pinned
@@ -639,6 +655,7 @@ TEST_F(MathPackage, StreamOnly) {
   pq::opening::Probe producer(cpu, paths(opened));
   const auto s = settings(width, height);
   Counts total;
+  size_t handoff = 0;
   for (U frame = 0; frame < 15; ++frame) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
@@ -664,6 +681,7 @@ TEST_F(MathPackage, StreamOnly) {
               << " inherited=" << c.inherited << " compared_B=" << c.compared
               << " patch_B=" << c.patches << " reserved_B=" << c.patch_capacity << '\n';
     ASSERT_FALSE(independent);
+    handoff += image.mask.size() + image.pages.size()*sizeof(U);
     n1_push(writer.get(), frame, image.mask.data(), image.mask.size(),
             image.pages.data(), image.pages.size() * sizeof(U));
     total.sites += image.counts.sites;
@@ -673,6 +691,7 @@ TEST_F(MathPackage, StreamOnly) {
   n1_close(writer.release());
   EXPECT_EQ(total.prepared, 2u);
   EXPECT_EQ(total.fetches, 4624u);
+  EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
   EXPECT_LT(total.sites, 18299712u);
   EXPECT_LT(total.loads, 18299712u);
   EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
