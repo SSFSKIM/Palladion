@@ -22,28 +22,40 @@ size_t payload(const curve::Path& p) { return storage(p.points())+storage(p.verb
 // square corner or miter would not have that guarantee. Limit device
 // magnitudes and allow an extra whole pixel for arithmetic/float
 // storage. The authoritative strip contact is still computed from
-// the actual outline. Never infer invisibility from x or winding.
+// the actual outline.
 int earliest(const curve::Path& path,const curve::Affine& px,const curve::StrokeStyle& style,
-             size_t& tested) {
+             size_t& tested,size_t& side) {
   if (style.cap!=curve::Cap::Round || style.join!=curve::Join::Round ||
       !(style.width>0 && style.width<=256) || path.points().empty()) return -2;
-  double lo=65536,hi=-65536;
+  double lo=65536,hi=-65536,left=65536,right=-65536;
   for (const auto p:path.points()) {
     const auto q=px.apply(p);
     ++tested;
     if (!(std::abs(q.x)<=65536 && std::abs(q.y)<=65536)) return -2;
     lo=std::min(lo,double(q.y));
     hi=std::max(hi,double(q.y));
+    left=std::min(left,double(q.x));
+    right=std::max(right,double(q.x));
   }
   const double reach=0.5*style.width+1;
   if (hi+reach<0 || lo-reach>=height) return -1;
+  // The guard also exceeds make_pieces' 0.01px x expansion. Entirely
+  // right: no tiles touched, sweep ignores every piece. Entirely left:
+  // all deltas apply at x=0, and every stroke contour is closed. For
+  // each half-open sample row the signed crossings therefore sum to
+  // zero. Hybrid64's empty-tile gap reads integer Wm, not float Wa.
+  // This argument would fail for a single leg of a crossing contour.
+  if (right+reach<0 || left-reach>=width) {
+    ++side;
+    return -1;
+  }
   return int(std::max(0.0,lo-reach))/4;
 }
 }
 
 int stroke_row(const curve::Path& path,const curve::Affine& px,const curve::StrokeStyle& style) {
-  size_t tested=0;
-  return earliest(path,px,style,tested);
+  size_t tested=0,side=0;
+  return earliest(path,px,style,tested,side);
 }
 
 int Gate::first_row(size_t k,size_t i) const {
@@ -54,7 +66,7 @@ int Gate::first_row(size_t k,size_t i) const {
 bool Gate::defer(size_t k,size_t i,const curve::Path& local,const curve::Affine& px,
                  const curve::Affine& scene,const curve::StrokeStyle& style) {
   ++work.strokes;
-  const int row=earliest(local,px,style,work.controls);
+  const int row=earliest(local,px,style,work.controls,work.side_culled);
   if (row==-2) return false;
   ++work.eligible;
   if (row<0) {
