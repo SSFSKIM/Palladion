@@ -6,3 +6,7 @@ target_compile_options(pq-motion-test PRIVATE -Wall -Wextra -fno-fast-math -ffp-
 if(COMMAND pq_motion_producer)
   include("${CMAKE_CURRENT_LIST_DIR}/illustration.cmake")
 endif()
+
+if(TARGET n1_borrow)
+  target_sources(pq-motion-test PRIVATE "${delivery}/tangent_sparse_test.cpp")
+endif()
