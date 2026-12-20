@@ -40,19 +40,27 @@
 #include "compact-light.h"
 #include "compact-check.h"
 #include "ribbon.h"
+#ifdef PQ_RUN_PROOF
+#include "runproof.h"
+#endif
 
 namespace room::chain {
+#ifdef PQ_RUN_PROOF
+using Replay=ribbon::RunTrial;
+#else
+using Replay=ribbon::Trial;
+#endif
 struct Work {
-    ribbon::Trial* replay=nullptr;
+    Replay* trial=nullptr;
     boundary::Geometry geometry;
     bt::Cost cost;
     long frames=0,opaque=0,peakBatch=0;
     void print(const char* stage)const{
-        long visible=replay?replay->select.sites:geometry.visible;
+        long visible=trial?trial->replay.bill.query.geometry.pixels:geometry.visible;
         check(frames*8==cost.runs.steps&&visible+opaque==frames*8,"compact render bill");
         cout<<"compactColour stage="<<stage<<" frames="<<frames<<" poses="<<8*frames
             <<" opaque="<<opaque<<" peakBatchBytes="<<peakBatch<<'\n';
-        if(replay)replay->print(stage,frames*8);
+        if(trial)trial->print(stage,frames*8);
         else geometry.print();
         cost.print(bt::All,8*frames-opaque,frames);
     }
@@ -90,8 +98,8 @@ void play(const World& w,const Pair& src,const vector<uint16_t>* masks,Work& wor
                 check(!rows[k].cut&&rows[k].screen.a>=0&&rows[k].screen.a<=1,"bad compact input");
                 hard[k]=rows[k].screen.a<1&&src.step(i,f,j).type==rv::Type::Boundary;
             }
-            auto cells=work.replay?work.replay->solve(w,c,8*f+j,sites,rows,hard)
-                                  :work.geometry.solve(w,c,sites,rows,hard);
+            auto cells=work.trial?work.trial->solve(w,c,8*f+j,sites,rows,hard)
+                                 :work.geometry.solve(w,c,sites,rows,hard);
             check(cells.size()==local.size(),"compact discovery population");
             for(size_t k=0;k<local.size();++k){
                 size_t i=local[k];
@@ -160,8 +168,8 @@ inline void publish(const World& w,const ribbon::Tape& tape,const char* label,
         check(batch.sites[i]==ribbon::address(cold?i:audit.index[i]),"not the fixed preview");
     cout<<"compactInput stage="<<label<<" sites="<<n<<" transientSourceBytes="<<temporary(batch)
         <<" deltaIndexBytes="<<(cold?0:audit.maskBytes())<<std::endl;
-    ribbon::Trial replay(tape);
-    Work work;work.replay=&replay;
+    Replay replay(tape);
+    Work work;work.trial=&replay;
     rv::Refill openings;
     play(w,batch,cold?nullptr:&audit.masks,work,[&](size_t i,int f,Pixel p,uint32_t owner,Frame out){
         size_t slot=cold?i:audit.index[i];
@@ -287,6 +295,9 @@ int main(int argc,char** argv)try{
     room::joint::rankControls();
     room::boundary::polygonControls();
     room::ribbon::controls();
+#ifdef PQ_RUN_PROOF
+    room::ribbon::runControls();
+#endif
     room::revision::checkControls();
     room::revision::refillControls();
     room::revision::lightControls();
@@ -311,7 +322,11 @@ int main(int argc,char** argv)try{
     room::check(getrusage(RUSAGE_SELF,&usage)==0&&usage.ru_maxrss>0,"missing ribbon peak RSS");
     std::cout<<"ribbonMemory softASBytes="<<limit.rlim_cur<<" peakRSSBytes="<<1024L*usage.ru_maxrss<<'\n';
 #endif
+#ifdef PQ_RUN_PROOF
+    std::cout<<"PASS runproof sites="<<state.source.size()<<" revisions=2\n";
+#else
     std::cout<<"PASS ribbon sites="<<state.source.size()<<" revisions=2\n";
+#endif
 }catch(const std::exception& e){
     std::cerr<<"FAIL classroom ribbon: "<<e.what()<<'\n';
     return 1;
