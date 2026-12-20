@@ -25,6 +25,9 @@ TEST_F(MathPackage, GatherDirectLookup) {
     ASSERT_FALSE(c.dense);
     const size_t n=g.opening().paints.size();
     EXPECT_LE(c.index_bytes,2*n); // no seven independent dense columns here
+    EXPECT_LE(c.mask_bytes,sizeof(uint32_t)*g.opening().raw.size());
+    EXPECT_EQ(c.nominations,b.nominations);
+    EXPECT_EQ(c.nominated_union,b.nominated_union);
     for (unsigned k=1;k<=7;++k) {
       const auto x=g.view(k), y=blocks.view(k);
       ASSERT_TRUE(x.blocks.empty());
@@ -51,6 +54,27 @@ TEST_F(MathPackage, GatherDirectLookup) {
              <<" blocks_per_lookup="<<b.lookup_bytes<<" direct_per_lookup="<<c.lookup_bytes
              <<" first_win_refs="<<cross<<'\n';
   }
+}
+
+// Every later pose edits the same rank, and every white guard passes.
+// Only the fifth actually changes a colour, so the lane masks differ.
+TEST(GatherControl, PaintRowsDoNotProveMaskRows) {
+  boundary::Inputs input;
+  ThreadPool pool(1);
+  Gather g(pool,input.paths());
+  scene::DescriptionBuilder b;
+  b.view(*input.frame(0,false,1)->view);
+  for (unsigned k=0;k<8;++k) {
+    auto p=input.draw(3);
+    p.opacity=k==5 ? .75f : .5f;
+    p.entity=k;
+    b.overlay_step({p});
+  }
+  ASSERT_TRUE(g.build(*b.finish()));
+  ASSERT_EQ(g.cost().rows,1u);
+  ASSERT_EQ(g.cost().nominations,64u);
+  for (const auto& page:g.masks())
+    for (unsigned k=1;k<=7;++k) EXPECT_EQ(page[k-1],k==5 ? UINT32_MAX : 0u);
 }
 
 // Equal edit counts are not equal supports. Rotate label-only edits
