@@ -14,6 +14,19 @@ struct Work {
   size_t bytes=0, pages=0, ranks=0, postings=0, candidates=0, changed=0;
 };
 
+// Same ordering as the tight grid. Only the opening owns labels; a
+// missing page in a patch inherits that opening, never a previous patch.
+struct Surface {
+  std::vector<uint32_t> address; // (first compact page << 8) | columns
+  std::vector<Page> raw;
+  std::vector<uint32_t> owners;
+  std::vector<render::tier0::Paint> paints;
+  uint32_t pick(size_t pixel) const {
+    const auto rank=owners.at(pixel);
+    return rank ? paints.at(rank-1).entity : 0;
+  }
+};
+
 class Probe {
  public:
   // Additional retained index and anchor bytes, separate from the program.
@@ -29,6 +42,10 @@ class Probe {
   const retained::View& fallback() const { return ordinary.value(); }
   void skip_opening() { paired=false; }
   const Work& last() const { return work; }
+  const retained::Cost& program_cost() const { return producer.last(); }
+  // Pin a successful result across later poses (including replacement).
+  // Serial consumer: release before asking for another opening.
+  std::shared_ptr<const Surface> pin() const;
   Record record(unsigned x,unsigned y) const;
   uint32_t pick(unsigned x,unsigned y) const; // opening only
   // k>0 vs current opening; hot k=0 vs previous retained opening.
@@ -42,13 +59,12 @@ class Probe {
   render::tier0::ThreadPool& pool;
   retained::Producer producer;
   const size_t limit;
-  std::unique_ptr<Anchor> anchor;
+  std::shared_ptr<Anchor> anchor;
   std::optional<retained::View> ordinary;
   bool paired=false;
   Work work;
   std::vector<uint32_t> selected;
   std::vector<uint8_t> different;
-  std::vector<uint32_t> delta_base;
-  std::vector<Page> delta;
+  std::shared_ptr<Surface> patch;
 };
 }  // namespace palladion::pq::opening

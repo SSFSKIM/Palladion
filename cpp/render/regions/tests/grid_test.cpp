@@ -15,7 +15,7 @@
 
 #include "cubic_lift.h"
 #include "no_view_fold.h"
-#include "retained.h"
+#include "opening.h"
 #ifdef PLD_LINKED_TRIAL
 #include "n1_borrow.h"
 #endif
@@ -105,10 +105,14 @@ struct Grid {
   std::vector<U> address;
   Image image;
   bool tight = false;
+  std::shared_ptr<const pq::opening::Surface> surface{};
 
+  const std::vector<U>& directory() const {
+    return surface ? surface->address : address;
+  }
   U index(U x, U y) const {
-    if (address.empty()) return y*width + x;
-    U entry = address.at(y/4*cols + x/64);
+    if (directory().empty()) return y*width + x;
+    U entry = directory().at(y/4*cols + x/64);
     const U bit = 1u << ((x%64)/8);
     if (!(entry & bit)) return missing;
     if (tight) {
@@ -182,6 +186,7 @@ Grid produce(auto s, ThreadPool& pool, const FrameContext& plan, U k) {
 struct Counts {
   U prepared = 0;
   size_t fetches = 0, materialized = 0, retained = 0;
+  size_t anchor = 0, compared = 0, patches = 0, patch_capacity = 0, inherited = 0;
   std::uint64_t sites = 0, loads = 0, directory = 0, full = 0, blank = 0;
 };
 
@@ -196,23 +201,53 @@ struct Pair {
   std::vector<U> pages;
   RGB bg{0x1p-10f, .125f, .25f};
 
-  // One demanded compact production, with no full-list or oracle input.
-  void compact(const FrameContext& plan, pq::retained::Producer& producer, ThreadPool& pool, U k) {
-    const auto view = producer.build(*plan.description, k);
-    const auto& cost = producer.last();
+  void account(const pq::retained::Cost& cost) {
     if (cost.result == pq::retained::Result::Hit) {
       ASSERT_EQ(cost.fetches, 0u);
     } else ++counts.prepared;
     counts.fetches += cost.fetches;
     counts.retained = std::max(counts.retained, cost.retained_bytes);
     counts.materialized += cost.output_bytes;
+  }
+
+  // One demanded compact production, with no full-list or oracle input.
+  void compact(const FrameContext& plan, pq::retained::Producer& producer, ThreadPool& pool, U k) {
+    const auto view = producer.build(*plan.description, k);
+    ASSERT_NO_FATAL_FAILURE(account(producer.last()));
     grid[k] = produce(view, pool, plan, k);
     counts.sites += grid[k].image.raw.size();
     counts.directory += grid[k].address.size()*sizeof(U);
   }
 
+  void compact(const FrameContext& plan, pq::opening::Probe& probe, ThreadPool& pool, U k) {
+    const bool served = probe.build(*plan.description, k);
+    ASSERT_NO_FATAL_FAILURE(account(probe.program_cost()));
+    const auto& work = probe.last();
+    counts.anchor = std::max(counts.anchor, work.bytes);
+    if (!served) {
+      // Already prepared. Missing columns here mean blank, NOT opening.
+      grid[k] = produce(probe.fallback(), pool, plan, k);
+      counts.sites += grid[k].image.raw.size();
+    } else {
+      auto& g = grid[k];
+      g.cols = (plan.width()+63)/64;
+      g.width = plan.width();
+      g.tight = true;
+      g.surface = probe.pin();
+      counts.sites += 32*work.candidates;
+      if (!work.seed) counts.compared += work.candidates*sizeof(pq::opening::Page);
+      if (k) {
+        ASSERT_TRUE(grid[0].surface);
+        counts.patches += g.surface->raw.size()*sizeof(pq::opening::Page);
+        counts.patch_capacity += g.surface->raw.capacity()*sizeof(pq::opening::Page);
+      }
+    }
+    counts.directory += grid[k].directory().size()*sizeof(U);
+  }
+
+  template<class Producer = pq::retained::Producer>
   void build(const FrameContext& plan, const OverlayLists& lists, U unprepared = missing,
-             const perf::pdl::File* file = nullptr, U first = 0, pq::retained::Producer* producer = nullptr) {
+             const perf::pdl::File* file = nullptr, U first = 0, Producer* producer = nullptr) {
     ThreadPool pool(1);
     StripBuilder builder(pool);
     for (U k = 0; k < 8; ++k) {
@@ -249,9 +284,21 @@ struct Pair {
     pick = 0;
     for (U k = 0; k < (held ? 1u : 8u); ++k) {
       const U index = grid[k].index(x,y);
-      if (index == missing) continue;
-      records[k] = grid[k].image.raw.at(index);
-      if (!k) pick = grid[k].image.ids.at(index);
+      const auto& surface = grid[k].surface;
+      if (index == missing) {
+        if (k && surface) {
+          records[k] = records[0];
+          ++counts.inherited;
+        }
+        continue;
+      }
+      if (surface) {
+        records[k] = surface->raw.at(index/32)[index%32];
+        if (!k) pick = surface->pick(index);
+      } else {
+        records[k] = grid[k].image.raw.at(index);
+        if (!k) pick = grid[k].image.ids.at(index);
+      }
       ++counts.loads;
     }
     if (held) records.fill(records[0]);
@@ -276,8 +323,8 @@ struct Pair {
     size_t pixels = 0;
     for (U t = 0; t < mask.size(); ++t) {
       for (U k = 0; k < 8; ++k) {
-        if (!grid[k].address.empty()) {
-          mask[t] |= std::uint8_t(grid[k].address[t] & 255);
+        if (!grid[k].directory().empty()) {
+          mask[t] |= std::uint8_t(grid[k].directory()[t] & 255);
           continue;
         }
         for (U bit = 0; bit < 8; ++bit) {
@@ -549,10 +596,10 @@ using pq::MathPackage;
 // words, RGBA and live labels to a separately opened dense evaluator.
 TEST_F(MathPackage, OpeningReplay) {
   ThreadPool cpu(1);
-  pq::retained::Producer producer(cpu, paths(opened));
+  pq::opening::Probe producer(cpu, paths(opened));
   const auto s = settings(width, height);
   U previous = missing;
-  for (U frame : {0u, 1u, 1u, 60u, 599u, 1u}) {
+  for (U frame : {0u, 1u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 60u, 599u, 1u}) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
     const FrameContext plan(description, s, {}, {}, {}, true, OverlaySource::Tier0WidthNeutral, bounds.get());
@@ -562,7 +609,13 @@ TEST_F(MathPackage, OpeningReplay) {
     pair.bg = {};
     ASSERT_NO_FATAL_FAILURE(pair.build(plan, fresh, missing, nullptr, 0, &producer));
     ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+    if (frame == 0) {
+      ASSERT_TRUE(pair.grid[0].surface);
+      ASSERT_FALSE(pair.grid[1].surface);
+    }
+    if (frame == 60) ASSERT_FALSE(pair.grid[0].surface);
     if (previous == frame) {
+      EXPECT_GT(pair.counts.inherited, 0u);
       ASSERT_LT(pair.counts.sites, 1220192u) << "replayed the entire tight atlas on an identical exposure";
       ASSERT_LT(pair.counts.loads, 1220192u) << "gather reread every later record";
     }
@@ -583,7 +636,7 @@ TEST_F(MathPackage, StreamOnly) {
   const auto path = root / "stream.mkv";
   std::unique_ptr<N1Writer, decltype(&n1_abandon)> writer(n1_open(path.c_str()), n1_abandon);
   ThreadPool cpu(1);
-  pq::retained::Producer producer(cpu, paths(opened));
+  pq::opening::Probe producer(cpu, paths(opened));
   const auto s = settings(width, height);
   Counts total;
   for (U frame = 0; frame < 15; ++frame) {
@@ -599,7 +652,17 @@ TEST_F(MathPackage, StreamOnly) {
     ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u));
     ASSERT_TRUE(image.full_rgba.empty());
     ASSERT_EQ(image.counts.full, 0u);
-    ASSERT_EQ(image.counts.sites, image.counts.loads);
+    const auto& c = image.counts;
+    total.loads += c.loads;
+    total.inherited += c.inherited;
+    total.anchor = std::max(total.anchor, c.anchor);
+    total.retained = std::max(total.retained, c.retained);
+    total.compared += c.compared;
+    total.patches += c.patches;
+    total.patch_capacity = std::max(total.patch_capacity, c.patch_capacity);
+    std::cout << "opening frame=" << frame << " sites=" << c.sites << " loads=" << c.loads
+              << " inherited=" << c.inherited << " compared_B=" << c.compared
+              << " patch_B=" << c.patches << " reserved_B=" << c.patch_capacity << '\n';
     ASSERT_FALSE(independent);
     n1_push(writer.get(), frame, image.mask.data(), image.mask.size(),
             image.pages.data(), image.pages.size() * sizeof(U));
@@ -610,7 +673,14 @@ TEST_F(MathPackage, StreamOnly) {
   n1_close(writer.release());
   EXPECT_EQ(total.prepared, 2u);
   EXPECT_EQ(total.fetches, 4624u);
-  std::cout << "stream sites=" << total.sites << " builds=" << total.prepared
+  EXPECT_LT(total.sites, 18299712u);
+  EXPECT_LT(total.loads, 18299712u);
+  EXPECT_LE(total.anchor, pq::opening::Probe::default_limit);
+  std::cout << "anchor_B=" << total.anchor << " program_B=" << total.retained
+            << " compared_B=" << total.compared << " patches_B=" << total.patches
+            << " peak_patch_capacity_B=" << total.patch_capacity << '\n';
+  std::cout << "stream sites=" << total.sites << " loads=" << total.loads
+            << " inherited=" << total.inherited << " builds=" << total.prepared
             << " fetches=" << total.fetches << " closed=" << std::filesystem::file_size(path) << '\n';
 }
 #endif

@@ -6,15 +6,23 @@
 #include <stdexcept>
 #include <utility>
 
-namespace palladion::pq::opening { using namespace render::tier0; }
-#include "pq-opening-resolve.inc"
-
 namespace palladion::pq::opening {
+using namespace render::tier0;
 namespace {
 using U=uint32_t;
 constexpr size_t headers=30*270;
 constexpr U absent=UINT32_MAX;
 static_assert(sizeof(Record)==16 && sizeof(Page)==512);
+
+void resolve_pages(retained::View v,std::span<const U> pages,ThreadPool& pool,Overlay& image) {
+  if (pages.empty()) return; // an empty span means unrestricted in the mirror
+  v.pages=pages;
+  v.width=v.wide_w=8;
+  v.tiles_x=1;
+  v.tiles_y=int(pages.size());
+  v.height=kTileRows*v.tiles_y;
+  retained::resolve(v,pool,image);
+}
 
 U tile(unsigned x,unsigned y) { return y/4*30+x/64; }
 U lane(unsigned x,unsigned y) { return y%4*8+x%8; }
@@ -58,12 +66,8 @@ void spans(const retained::View& s,F visit) {
 }
 }  // namespace
 
-struct Probe::Anchor {
+struct Probe::Anchor : Surface {
   std::vector<U> starts, posts; // rank -> (header number << 8) | columns
-  std::vector<U> address;       // (first compact page << 8) | columns
-  std::vector<Paint> paints;
-  std::vector<Page> raw;
-  std::vector<U> owners;        // 0 = none, otherwise rank + 1
 
   size_t bytes() const {
     return sizeof(Anchor)+sizeof(U)*(starts.capacity()+posts.capacity()+address.capacity()+owners.capacity())
@@ -112,15 +116,22 @@ struct Probe::Anchor {
 };
 
 Probe::Probe(ThreadPool& p, PathResource paths,size_t bound)
-    : pool(p),producer(p,std::move(paths)),limit(bound),different(headers),delta_base(headers) {}
+    : pool(p),producer(p,std::move(paths)),limit(bound),different(headers) {}
 Probe::~Probe()=default;
+
+std::shared_ptr<const Surface> Probe::pin() const {
+  if (ordinary || !paired || !anchor) throw std::logic_error("no paired surface");
+  if (patch) return patch;
+  return anchor;
+}
 
 bool Probe::build(const scene::FrameDescription& f,size_t k) {
   ordinary.reset();
   work={};
   std::fill(different.begin(),different.end(),0);
   std::vector<U>().swap(selected);
-  std::vector<Page>().swap(delta);
+  patch.reset();
+  if (!k && anchor.use_count()>1) throw std::logic_error("opening still in use");
   if (!k) paired=false;
   const auto v=producer.build(f,k);
   const auto disposition=producer.last().result;
@@ -132,7 +143,7 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
   auto fallback_here=[&] { ordinary.emplace(v); return false; };
   if (v.temporary || (k && !paired)) return fallback_here();
   if (!anchor) {
-    auto fresh=std::make_unique<Anchor>();
+    auto fresh=std::make_shared<Anchor>();
     if (!fresh->init(v,pool,limit)) return fallback_here();
     anchor=std::move(fresh);
     work.seed=paired=true;
@@ -142,6 +153,10 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
   }
 
   auto& a=*anchor;
+  if (k) {
+    patch=std::make_shared<Surface>();
+    patch->address.resize(headers);
+  }
   work.pages=a.raw.size();
   std::vector<uint8_t> mask(headers);
   for (size_t i=0;i<v.paints.size();++i) {
@@ -166,10 +181,13 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
       auto page=pack_page(image,j);
       if (page==base) continue;
       ++work.changed;
-      if (!different[t]) delta_base[t]=U(delta.size());
       different[t]|=uint8_t(b);
-      if (k) delta.push_back(page);
-      else base=page; // only opening advances the retained records
+      if (k) {
+        auto& entry=patch->address[t];
+        if (!entry) entry=U(patch->raw.size())<<8;
+        entry|=b;
+        patch->raw.push_back(page);
+      } else base=page; // only opening advances the retained records
     }
   }
   if (!k) {
@@ -181,9 +199,10 @@ bool Probe::build(const scene::FrameDescription& f,size_t k) {
 
 Record Probe::record(unsigned x,unsigned y) const {
   const U t=tile(x,y),b=bit(x);
-  if (!delta.empty()) {
-    const U d=index(delta_base[t],different[t],b);
-    if (d!=absent) return delta[d][lane(x,y)];
+  if (patch) {
+    const auto entry=patch->address[t];
+    const U d=index(entry>>8,entry&255,b);
+    if (d!=absent) return patch->raw[d][lane(x,y)];
   }
   const U p=anchor->page(t,b);
   return p==absent ? Record{} : anchor->raw[p][lane(x,y)];
@@ -192,7 +211,6 @@ Record Probe::record(unsigned x,unsigned y) const {
 U Probe::pick(unsigned x,unsigned y) const {
   const U p=anchor->page(tile(x,y),bit(x));
   if (p==absent) return 0;
-  const U rank=anchor->owners[32*p+lane(x,y)];
-  return rank ? anchor->paints[rank-1].entity : 0;
+  return anchor->pick(32*p+lane(x,y));
 }
 }  // namespace palladion::pq::opening

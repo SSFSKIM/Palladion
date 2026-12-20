@@ -48,5 +48,5 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PALLADION_INSTALL_BIN AND EXISTS "${PA
 endif()
 
 include("${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1/retained.cmake")
-target_link_libraries(pld_motion_composite_test PRIVATE pq-retained)
 include("${CMAKE_SOURCE_DIR}/perf/c11/pq_incremental/n1/opening.cmake")
+target_link_libraries(pld_motion_composite_test PRIVATE pq-opening)
