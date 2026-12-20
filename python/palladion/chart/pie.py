@@ -14,6 +14,7 @@ from .phase import COLORS, PhasedChart, track
 
 
 def _normalize(row):
+    row = {k: float(x) for k, x in row.items()}
     if not all(math.isfinite(x) and x >= 0 for x in row.values()):
         raise ValueError("a pie needs finite, nonnegative parts")
     peak = max(row.values(), default=0.)

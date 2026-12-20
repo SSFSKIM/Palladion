@@ -142,10 +142,14 @@ class _Cartesian(PhasedChart):
         self.x_ticks, self.x_tick_labels, self._verticals = self._axis([x for x, _ in samples], width, height, False)
         self.y_ticks, self.y_tick_labels, _ = self._axis([y for _, y in samples], width, height, True)
 
-        def position(x, y):
-            return (width * ((x - self.x_ticks[0]) / (self.x_ticks[-1] - self.x_ticks[0]) - .5),
-                    height * ((y - self.y_ticks[0]) / (self.y_ticks[-1] - self.y_ticks[0]) - .5))
+        # Interpolate in plot height, not around a possibly huge raw
+        # offset. Keep x in data units until after the knot union so a
+        # narrow interval cannot collapse before taking its fraction.
+        def level_of(y):
+            return height * ((y - self.y_ticks[0]) / (self.y_ticks[-1] - self.y_ticks[0]) - .5)
 
+        stages = [{k: tuple((x, level_of(y)) for x, y in row) for k, row in stage.items()}
+                  for stage in stages]
         self.labels = {k: Text(k, font_size=28, color="#efefef", key=self.child_key(f"label.{k}")) for k in keys}
         series = {k: _align([stage.get(k) for stage in stages]) for k in keys}
         # One label layout per observation, not per transition: even
@@ -155,7 +159,7 @@ class _Cartesian(PhasedChart):
         targets = {}
         for k in keys:
             indices = [i for i, row in enumerate(stages) if k in row]
-            heights = [position(*stages[i][k][-1])[1] for i in indices]
+            heights = [stages[i][k][-1][1] for i in indices]
             targets[k] = np.interp(range(len(stages)), indices, heights)
         t = self.phase.value
         paths, passing = _label_paths(targets, self.labels, height, t)
@@ -173,7 +177,8 @@ class _Cartesian(PhasedChart):
             color = COLORS[i]
             vertices = []
             for column in zip(*series[k], strict=True):
-                xs, ys = zip(*(position(*pt) for pt in column))
+                xs, ys = zip(*column)
+                xs = [width * ((x - self.x_ticks[0]) / (self.x_ticks[-1] - self.x_ticks[0]) - .5) for x in xs]
                 vertices.append((track(xs, edge), track(ys, edge), 0.))
             x, y, _ = vertices[-1]
             label = self.labels[k]
