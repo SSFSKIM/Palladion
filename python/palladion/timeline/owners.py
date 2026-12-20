@@ -411,9 +411,14 @@ def refuse(compiler) -> None:
                         id(m) in replaced for m in _members_now(h)), at_start)
                     if hit is not None:
                         root, role, path, owner = hit
+                        attempt = getattr(owners.stopped, "attempt", None)
+                        if attempt is not None and any(w.source is attempt.source for w in owners.scene_list.writes):
+                            why = ("two replacements name the same source. Use a Sequential and reintroduce the "
+                                   "source before replacing it again, or replace the first result instead.")
+                        else:
+                            why = "an earlier play stopped the replacement order. Name the current members explicitly."
                         raise OwnerRefused(
-                            f"{_lead(item, root, role, path, owner)}, whose slots cannot be resolved at {kind}: "
-                            "an earlier play stopped the replacement order. Name the current members explicitly.",
+                            f"{_lead(item, root, role, path, owner)}, whose slots cannot be resolved at {kind}: {why}",
                             item=item, site=item.site, owner=owner, members=(), kind="unresolved", root=root, path=path)
                 continue
 

@@ -87,17 +87,15 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
 
 
 def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver) -> None:
-    """own0843 now reaches the opacity conflict directly. Playing the fade first
-    builds; moving it later exposes the owner's changed membership instead.
-    Writing that membership out as the next diagnostic suggests must work too."""
+    """Two branches try to replace x1 at the same cut. Playing the branch
+    that brings x1 back first resolves it; the opposite order exposes a
+    changed collection whose new membership can be named explicitly."""
     name = "own0843"
     source = B.sources()[name]["source"]
     err, _ = _run(monkeypatch, name, source)
+    assert isinstance(err, O.OwnerRefused) and err.kind == "unresolved"
+    assert "same source" in str(err) and "Sequential" in str(err), str(err)
     assert _recorded(err) == MOVED[name]
-    assert isinstance(err, NotImplementedError) and str(err) == (
-        "ReplacementTransform at <own0843>:16: FadeIn changes its source's opacity while it plays; a morph's "
-        "opacity changing during it is not supported yet. Fade before the morph, or fade the result after it"), \
-        f"{type(err).__name__}: {err}"
 
     pair = "Parallel(i_a4, i_a5)"
     assert _run(monkeypatch, name, source.replace(pair, "i_a4, i_a5"))[0] is None

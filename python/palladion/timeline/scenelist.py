@@ -242,6 +242,7 @@ class SceneList:
         begin, made once at the first of them, `_CoBegin`)."""
         self._guarded = guard
         self._plans: dict = {}
+        self._guard_index: dict = {}  # `_guard`'s per play (`_GuardIndex`), built at its first guard
         # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
         # (a replay) see what earlier ones marked
         self._pads, self._reversed = getattr(self, "_pads", {}), getattr(self, "_reversed", {})
@@ -919,7 +920,9 @@ def hand_over(node) -> None:
     """Mark every `Succession` in the plays of `node` (a `Play`, `Seq` or `Par`) that is not
     itself a remover as `handed`: the default clock's hand-offs, where presence ends each
     member at its own end (`presence.PresenceMixin._walk_presence`). A remover Succession
-    keeps Manim's clean-up at the group's end, as presence does."""
+    keeps Manim's clean-up at the group's end, as presence does. Every play is marked
+    `handed` too: on one solved frame, what ends there is released in every branch before
+    anything that starts there reads the lists (`_Order`)."""
     def mark(a) -> None:
         if isinstance(a, Succession) and not a.is_remover() and not getattr(a.item, "remover", False):
             a.handed = True
@@ -927,6 +930,7 @@ def hand_over(node) -> None:
             mark(m)
 
     if isinstance(node, Play):
+        node.handed = True
         for a in node.animations:
             mark(a)
     elif isinstance(node, (Seq, Par)):
@@ -1080,7 +1084,11 @@ class _CoBegin:
 
 
 class Play:
-    """One `Scene.play` of `animations`; `item` is what it stands for, for messages."""
+    """One `Scene.play` of `animations`; `item` is what it stands for, for messages.
+    `handed` (`hand_over`, the default clock): its clean-ups and a handed Succession's
+    member releases on a frame are applied before any start on that frame (`_Order`)."""
+
+    handed = False
 
     def __init__(self, *animations, item=None):
         if not animations:
@@ -1194,6 +1202,9 @@ def _solved_windows(node, t, solved: dict):
                 else:
                     j, _, succession, k = ev.data
                     members = succession.animations
+                    # a handed member's release stands with the set-up it precedes (`_events`), on
+                    # that set-up's frame: the windows, and any contradiction, are the unsplit
+                    # step's, which presence reads too
                     if k < len(members):  # a member's set-up: its own solved start
                         got = solved.get(id(getattr(members[k], "item", None)))
                         got = None if got is None else got[0]
@@ -1240,7 +1251,9 @@ class Contradicted:
             _, _, succession, k = ev.data
             return f"member {k + 1}'s set-up" if k < len(succession.animations) else "a Succession's finish"
 
-        listed = ", ".join(f"{what(ev)} {frames(lo, hi)}" for ev, lo, hi in events)
+        # a handed release before its set-up is one step of the play's, as presence names it
+        listed = ", ".join(f"{what(ev)} {frames(lo, hi)}" for ev, lo, hi in events
+                           if not (ev.kind == "release" and ev.data[3] < len(ev.data[2].animations)))
         self.text = (f"the build's solve places the events of the play of {_label(play)} out of the play's own order "
                      f"(in that order, on frames: {listed})")
 
@@ -1280,7 +1293,7 @@ class _Plan:
 
 @dataclass(eq=False)
 class _Event:
-    kind: str  # "begin", "frame", "end"
+    kind: str  # "begin", "frame", "end"; "release": a handed Succession's member k - 1 finished and cleaned up
     play: Play
     node: object  # the Play's description node
     data: object = None  # ("frame": the activations, in order)
@@ -1347,11 +1360,60 @@ def _events(node, fps, parents: dict, parent=None):
     """`node`'s events as a tree of lists (a Play's: begin, its frame set-ups, end)."""
     parents[id(node)] = parent
     if isinstance(node, Play):
-        return [_Event("begin", node, node)] + [_Event("frame", node, node, f) for f in node._framed(fps)[0]] + \
-            [_Event("end", node, node)]
+        steps: list = []
+        for f in node._framed(fps)[0]:
+            succession, k = f[2], f[3]
+            if succession.handed:  # the finished member's release, then (if any) the next one's set-up
+                steps.append(_Event("release", node, node, f))
+                if k < len(succession.animations):
+                    steps.append(_Event("frame", node, node, f))
+            else:
+                steps.append(_Event("frame", node, node, f))
+        return [_Event("begin", node, node), *_releases_first(node, steps), _Event("end", node, node)]
     if isinstance(node, (Seq, Par)):
         return [_events(c, fps, parents, node) for c in node.children]
     raise TypeError(f"a timeline description holds Play, Seq and Par, not {type(node).__name__}")
+
+
+def _releases_first(play: Play, steps: list) -> list:
+    """A play's Succession steps (`_events`), with the native contract applied inside the
+    play as `_one_frame` applies it across plays: on each of Manim's frames after the
+    first, every handed member's release that no set-up on that frame comes before in its
+    own Succession (or in a member holding it) is taken first, so a member set up on that
+    frame in one Succession of the play reads the lists after another Succession's member
+    ended there was cleaned up. Every other step keeps Manim's order."""
+    if sum(1 for e in steps if e.kind == "release") < 2 and not any(e.kind == "frame" for e in steps):
+        return steps
+    parent = {id(m): g for g in _all_animations(play.animations) for m in getattr(g, "animations", ())}
+
+    def under(x, held) -> bool:  # `x` is `held` or below it
+        while x is not held and id(x) in parent:
+            x = parent[id(x)]
+        return x is held
+
+    out: list = []
+    i = 0
+    while i < len(steps):
+        j = steps[i].data[0]
+        group = []
+        while i < len(steps) and steps[i].data[0] == j:
+            group.append(steps[i])
+            i += 1
+        if j == 0 or len(group) < 2:
+            out += group
+            continue
+        set_up: list = []  # (succession, the member set up) so far on this frame
+        free, rest = [], []
+        for e in group:
+            _, _, succession, k = e.data
+            if e.kind == "release" and not any(succession is g or under(succession, m) for g, m in set_up):
+                free.append(e)
+                continue
+            rest.append(e)
+            if e.kind == "frame" and k < len(succession.animations):
+                set_up.append((succession, succession.animations[k]))
+        out += free + rest
+    return out
 
 
 class _Order:
@@ -1484,8 +1546,11 @@ class _Order:
                 for e, lo, hi in evs:
                     if lo == hi:
                         frames.setdefault(lo, []).append(e)
+                handed = any(e.play.handed for e, _, _ in evs)
                 for same in frames.values():
                     same.sort(key=lambda e: ranked[id(e)])
+                    if handed:  # the native contract: releases first (`_one_frame`)
+                        same[:] = _one_frame(same, preds)
                     for a, b in zip(same, same[1:]):
                         edge(a, b)
                 if sum(1 for c, tc in zip(node.children, t, strict=True) if linear(c, tc)) > 1:
@@ -1547,7 +1612,13 @@ def _solved_edges(evs: list, preds: dict, edge) -> None:
     number."""
     ranked = {id(e): k for k, e in enumerate(_topological([e for e, _, _ in evs], preds))}
     exact = sorted(((lo, ranked[id(e)], e) for e, lo, hi in evs if lo == hi), key=lambda x: x[:2])
-    for (_, _, a), (_, _, b) in zip(exact, exact[1:]):
+    chain = [e for _, _, e in exact]
+    if any(e.play.handed for e, _, _ in evs):  # the native contract (`_one_frame`), frame by frame
+        frames: dict = {}
+        for lo, _, e in exact:
+            frames.setdefault(lo, []).append(e)
+        chain = [e for _, same in sorted(frames.items()) for e in _one_frame(same, preds)]
+    for a, b in zip(chain, chain[1:]):
         edge(a, b)
     wide = [(e, lo, hi) for e, lo, hi in evs if lo != hi]
     for w, lo_w, hi_w in wide:
@@ -1558,6 +1629,30 @@ def _solved_edges(evs: list, preds: dict, edge) -> None:
                 edge(e, w)
             elif hi_w < lo:
                 edge(w, e)
+
+
+def _one_frame(same: list, preds: dict) -> list:
+    """The native contract's order of the events a solved (or timed) `Par` puts on one frame
+    (`same`, in an order the edges so far agree with; plays marked `handed`): every
+    *release* (a play's end or a handed Succession member's release with no start on this
+    frame before it in its own play: what ended a clip that began earlier) before every
+    other event there, in every branch, so a start on the frame reads the lists after every
+    hand-off on it; each part keeps the given order. The releases are closed under the
+    edges' predecessors (a predecessor that is not one is a start or follows one), so the
+    order still agrees with every edge. Two events of one part stay in the order given, as
+    every pair of events on one frame did before: what the solve leaves simultaneous is
+    judged by the conflict checks that already read that order (`listpresence`'s stop of a
+    begin taken before an end), not reordered here."""
+    on = {id(e) for e in same}
+    begun: set = set()  # a start, or after one, on this frame in its own play
+    for e in same:
+        for p in preds.get(id(e), ()):
+            if id(p) in on and (p.kind in ("begin", "frame") or id(p) in begun):
+                begun.add(id(e))
+                break
+    released = [e for e in same if e.kind in ("end", "release") and id(e) not in begun]
+    gone = {id(e) for e in released}
+    return released + [e for e in same if id(e) not in gone]
 
 
 def _topological(events: list, preds: dict) -> list:
@@ -1638,13 +1733,21 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
             scene._doing = (a, "start")
             a._setup_scene(scene)
             a.begin(scene, plan)
-    elif ev.kind == "frame":
+    elif ev.kind == "release":  # a handed Succession's active member finishes and is cleaned up
         _, _, succession, k = ev.data
-        scene._doing = (succession, "set-up")
-        # Manim's `next_animation`: the active member finishes, the next (if any) is set up.
+        scene._doing = (succession, "clean-up")
         active = plan.active.get(id(succession), 0)
         succession.animations[active].finish(scene, plan)
         _handed_off(succession, active, scene)
+        if k == len(succession.animations):
+            plan.active[id(succession)] = k
+    elif ev.kind == "frame":
+        _, _, succession, k = ev.data
+        scene._doing = (succession, "set-up")
+        # Manim's `next_animation`: the active member finishes, the next (if any) is set up
+        # (a handed Succession's member finished at its own release).
+        if not succession.handed:
+            succession.animations[plan.active.get(id(succession), 0)].finish(scene, plan)
         if k < len(succession.animations):
             _activate(succession, k, scene, plan)
         else:
@@ -1702,16 +1805,32 @@ def _never_edits(b) -> bool:
         type(b) in (Animation, Transform)
 
 
-def _handed_path(a, parent: dict) -> list:
-    """`(id(succession), k)` for each handed Succession above `a` (`hand_over`), innermost
-    first: the member `a` falls under."""
-    out, p = [], a
-    while id(p) in parent:
-        g = parent[id(p)]
-        if isinstance(g, Succession) and g.handed:
-            out.append((id(g), next(k for k, m in enumerate(g.animations) if m is p)))
-        p = g
-    return out
+class _GuardIndex:
+    """`_guard`'s view of one play, built once per run (the play's animations and the
+    handed marks do not change while it runs): `anims` (every animation, in order),
+    `parent`, `paths` (per animation, `(id(succession), k)` for each handed Succession above
+    it, innermost first: the member it falls under) and `at` (the alignments guarded at each
+    set-up: None at the play's begin, else the handed Succession's id and member index)."""
+
+    def __init__(self, play: Play):
+        self.anims = list(_all_animations(play.animations))
+        self.parent: dict = {}
+        index: dict = {}
+        for g in self.anims:
+            for k, m in enumerate(getattr(g, "animations", ())):
+                self.parent[id(m)], index[id(m)] = g, k
+        self.paths: dict = {}
+        self.at: dict = {}
+        aligns = (Transform, ReplacementTransform, TransformFromCopy, FadeTransformPieces, FadeTransform)
+        for a in self.anims:  # a group before its members (`_all_animations`), so a path extends its group's
+            g = self.parent.get(id(a))
+            path = () if g is None else self.paths[id(g)]
+            if isinstance(g, Succession) and g.handed:
+                path = ((id(g), index[id(a)]), *path)
+            self.paths[id(a)] = path
+            if type(a) in aligns:
+                late = next(((g, k) for g, k in path if k > 0), None)  # the set-up it is guarded at
+                self.at.setdefault(late, []).append(a)
 
 
 def _guard(play: Play, scene: SceneList, at: tuple | None = None) -> None:
@@ -1739,18 +1858,18 @@ def _guard(play: Play, scene: SceneList, at: tuple | None = None) -> None:
     an animation in another of its members does not meet it."""
     if not getattr(scene, "_guarded", False):
         return
-    anims = list(_all_animations(play.animations))
-    parent = {id(m): g for g in anims for m in getattr(g, "animations", ())}
-    paths = {id(a): _handed_path(a, parent) for a in anims}
-
-    def apart(a, b) -> bool:  # in different members of one handed Succession
+    cache = scene.__dict__.setdefault("_guard_index", {})
+    index = cache.get(id(play))
+    if index is None or index[0] is not play:
+        index = cache[id(play)] = (play, _GuardIndex(play))
+    index = index[1]
+    anims, parent, paths = index.anims, index.parent, index.paths
+    for a in index.at.get(at, ()):
         mine = dict(paths[id(a)])
-        return any(g in mine and mine[g] != k for g, k in paths[id(b)])
 
-    for a in anims:
-        late = next(((g, k) for g, k in paths[id(a)] if k > 0), None)  # the set-up it is guarded at
-        if late != at:
-            continue
+        def apart(b) -> bool:  # in a different member of one handed Succession than `a`
+            return any(g in mine and mine[g] != k for g, k in paths[id(b)])
+
         if type(a) in (Transform, ReplacementTransform, TransformFromCopy):  # a TransformFromCopy's mobject is its target
             held, other, pieces = a.mobject, a.target_mobject, False
             named = (other, held) if type(a) is TransformFromCopy else (held, other)
@@ -1764,7 +1883,7 @@ def _guard(play: Play, scene: SceneList, at: tuple | None = None) -> None:
             p = parent[id(p)]
             up.add(id(p))
         sides = scene.family(held) | scene.family(other)
-        met = any(id(b) not in up and not _never_edits(b) and not apart(a, b) and
+        met = any(id(b) not in up and not _never_edits(b) and not apart(b) and
                   any(sides & scene.family(h) for h in b._handles() if h is not None) for b in anims)
         if met or not _EXACT_ALIGNMENT or id(play) in getattr(scene, "_open", ()):
             sides_ = [held] if _EXACT_ALIGNMENT and type(a) in _holds() else [held, other]
@@ -1961,6 +2080,7 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
                 if raised is None:
                     raised = ManimRaises(f"{_label(ev.play)}: in Manim this play raises: {e}")
                     raised.construct, raised.event = None, ev
+                    raised.attempt = attempt
                 continue
             per_event += [()] * (len(order.events) - len(per_event))
             out = Unmodelled(f"{_label(ev.play)}: {e}")
@@ -2106,7 +2226,7 @@ def _check_open_groups(order: _Order, inv: dict, skipped: int = 0) -> None:
                                  "TransformMatchingShapes' groups depend on shape matching, which this model does "
                                  "not port)")
                 out.construct, out.event, out.possible = a, ev, True
-                out.cause = (doing, {"begin": "start", "end": "clean-up"}.get(ev.kind, "set-up of a member"))
+                out.cause = (doing, {"begin": "start", "end": "clean-up", "release": "clean-up of a member"}.get(ev.kind, "set-up of a member"))
                 out.meet, out.foreground, out.entries, out.fg_ids = None, [], [], set()
                 out.play, out.origins = b.play, []
                 raise out
@@ -2193,8 +2313,13 @@ def _inert(ev: _Event) -> bool:
     introduces nothing. A play's begin may always add its animations' mobjects."""
     if ev.kind == "begin":
         return False
+    if ev.kind == "release":
+        member = ev.data[2].animations[ev.data[3] - 1]
+        return not (_cleans_up(member, False) or _finishes(member))
     if ev.kind == "frame":
         _, _, succession, k = ev.data
+        if succession.handed:  # the set-up alone (its member finished at its release), judged as unsplit
+            return k == len(succession.animations) or not _sets_up(succession.animations[k])
         return not _finishes(succession.animations[k - 1]) and (
             k == len(succession.animations) or not _sets_up(succession.animations[k]))
     return not any(_cleans_up(a, False) or _finishes(a) for a in ev.play.animations)
@@ -2205,6 +2330,10 @@ def _edited(ev: _Event) -> list:
     member's set-up can add (every animation's subject in the play, and
     TransformMatchingShapes' groups, which its begin binds), and what an end's finishes
     and clean-ups can add, remove or replace (`_cleaned`)."""
+    if ev.kind == "release":
+        member = ev.data[2].animations[ev.data[3] - 1]
+        return _cleaned(member, False) + \
+            ([m.mobject for m in _all_animations(member.animations)] if _finishes(member) else [])
     anims = list(_all_animations(ev.play.animations))
     if ev.kind != "end":
         return [x for a in anims for x in (a._handles() if isinstance(a, TransformMatchingShapes) else [a.mobject])]

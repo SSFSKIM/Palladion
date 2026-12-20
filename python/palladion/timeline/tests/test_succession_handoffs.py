@@ -99,3 +99,33 @@ def test_only_the_default_clocks_plain_succession_hands_the_replacement_over_ear
         assert held.members == (t, r)
     else:
         assert held is None
+
+
+def _beside(order, form):
+    """`g = VGroup(a, c)`; beside `ReplacementTransform(a, b)` then Wait(1), a shift of `g`
+    that begins at 1 s: both as Successions, the shift pinned there, or both as native
+    Sequentials."""
+    a = P.Square(key="a")
+    c = P.Triangle(key="c").shift(P.LEFT * 3)
+    b = P.Circle(key="b").shift(P.RIGHT * 2)
+    g = P.VGroup(a, c)
+    group = TL.Sequential if form == "sequential" else P.Succession
+    shift = g.animate.shift(P.UP).at(1) if form == "pinned" else group(TL.Wait(1), g.animate.shift(P.UP))
+    replace = group(P.ReplacementTransform(a, b), TL.Wait(1))
+    branches = (shift, replace) if order == "shift_first" else (replace, shift)
+    return _scene(TL.Sequential(TL.Parallel(*branches), TL.Wait(0.5)), g)
+
+
+@pytest.mark.parametrize("form", ["succession", "pinned", "sequential"])
+@pytest.mark.parametrize("order", ["shift_first", "replace_first"])
+def test_a_replacement_ending_beside_a_shift_starting_on_its_frame_is_handed_over_first(pld_ir, tmp_path, order,
+                                                                                        form):
+    """The replacement's end and the shift's start fall on one frame in two branches: every
+    branch's ending clean-up is applied before any start reads `g`, in either branch order,
+    so the shift moves b and c and not the replaced (hidden) a."""
+    ev = Evaluated(pld_ir.exe, _beside(order, form), tmp_path, name=f"{order}_{form}")
+    end = len(ev.frames) - 1
+    assert not ev.visible("a", end)
+    assert _box(ev, "b", end)[:2] == pytest.approx([2, 1])
+    assert _box(ev, "c", end)[1] == pytest.approx(_box(ev, "c", 0)[1] + 1)
+    assert _box(ev, "a", end)[1] == pytest.approx(_box(ev, "a", 0)[1])  # the replaced a is not moved
