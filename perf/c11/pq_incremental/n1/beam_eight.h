@@ -217,7 +217,7 @@ public:
     }
     uint32_t label(size_t i,int f)const{
         frame(f);demand(i<detail::count);
-        return at(i,f,0).owner; // negative: substitute first colour owner
+        return midpoint()?labels[f*detail::count+i]:at(i,f,0).owner;
     }
     size_t bytes()const{return held;}
 };
