@@ -1,9 +1,33 @@
 # One retained Resource program, independent of step role
 
 [Interface](retained.h) · [implementation](retained.cpp) ·
-[seek and compact controls](retained_test.cpp). **Source only.**
-The [earlier results](README.md#coordinated-cpu-results) cover the
-exposure-local arms and a signature census, not this producer.
+[seek and compact controls](retained_test.cpp). The original two
+controls **passed on 4bbdb371f** (same retained source as 03d129b61).
+The [earlier results](README.md#coordinated-cpu-results) cover only
+the exposure-local arms and a signature census.
+
+## Seek result
+
+Coordinated CPU report :328. Both original Retained tests passed.
+On that pin the *separate* grid test was still red at eight builds
+instead of two. The timings below are individual producer calls,
+not grid or frame times; no local rerun. Positions are frame:step.
+
+| Position | Result | Resource fetches | Retained B | Materialized B | µs |
+|---|---|---:|---:|---:|---:|
+| 0:0 | Install | 2,287 | 5,904,044 | 5,657,864 | 226260 |
+| 0:1 | Install | 2,337 | 6,032,092 | 5,785,112 | 227479 |
+| 599:0 | Hit | 0 | 6,032,092 | 112,176 | 54.75 |
+| 120:0 | Shorter | 2,287 | 6,032,092 | 5,658,040 | 204695 |
+| 60:0 | Shorter | 2,287 | 6,032,092 | 5,656,464 | 200217 |
+| 1:7 | Hit | 0 | 6,032,092 | 112,176 | 48.81 |
+| 0:0 | Shorter | 2,287 | 6,032,092 | 5,657,864 | 198785 |
+| 60:1 | Hit | 0 | 6,032,092 | 112,176 | 49.1 |
+| 1:0 | Hit | 0 | 6,032,092 | 112,176 | 49.69 |
+
+The 120:0 and 60:0 lists have equal lengths and fetch counts but
+different program sizes. Keeping the donor is useful here; treating
+the two short programs as interchangeable would not be safe.
 
 ## Grid integration
 
@@ -62,6 +86,8 @@ after a partial prefix match on a failed request.
   Oversize (3): same bypass regardless of length. An equal length is
   **never** itself admission. Each bypass owns its transient output
   through the view. The donor never points at current descriptions.
+  Failed (4): no result, no output bytes. Report actual fetch attempts
+  and the intact donor's capacity even on input or resource errors.
 * The configurable limit defaults to 8 MiB. It covers one entry's
   object and dynamic vector capacities: keys, rank map, columns,
   all program arrays, positions and the separate current palette.
@@ -86,7 +112,7 @@ cmake --build --preset release --target pq-retained-test -j1
 build/release/bin/pq-retained-test --gtest_filter='Retained.*'
 ```
 
-Require both tests. The nonmonotone seek sequence covers promotion,
+Require all tests. The nonmonotone seek sequence covers promotion,
 two different short openings, returning to a previous opening,
 and a program first seen later in the shutter becoming opening.
 Compare with a second package open's uncached evaluator snapshot,
@@ -96,5 +122,10 @@ independently and compare each selected compact page to the original
 pixel rows. Synthetic edits of actual Resource draws check duplicate
 labels, tiny positive alpha, zero suppression, reorder, frame size,
 short and empty bypasses, failed lookup recovery and zero capacity.
-A separate integrated test still has to verify the plan-specific
-pruning, final fold and opening picks. No GPU or speed claim.
+The two additional boundary controls exercise a completely empty
+resource beside 65,535 move-only draws and one visible paint at
+rank 65,535, true overflow by one more nonempty occurrence, and
+failure reporting. Use the same tests on the red and fix pins;
+the original two-test receipt does not cover these cases.
+A separate integrated test verifies plan-specific pruning, final
+fold and opening picks. No GPU or speed claim.

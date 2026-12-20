@@ -1,7 +1,7 @@
 # N1 Resource fills: keep the strip program, not the old paints
 
 [Cross-frame resident slot and grid interface](retained.md): separate
-source-only follow-up to the measured per-exposure comparison below.
+seek controls and measurements beyond the per-exposure comparison below.
 
 **Test final-program sharing first.** A positive opacity change can
 alter every pixel, the opaque flag, all four sample transmittances
@@ -147,7 +147,12 @@ cmake --build --preset release --target pq-resource -j1
 build/release/bin/pq-resource --gtest_filter='ResourceFills.*'
 ```
 
-Require both tests to run and pass. First take a visible real
+Require all enabled tests to run and pass. The paint-limit control
+compares 65,536 nonempty occurrences plus an empty path against
+stock and checks genuine overflow on all policies. The incidence
+signature alone cannot see empty paths or enforce the paint limit.
+The original two-test result predates this additional control.
+For the occurrence control take a visible real
 resource and test duplicate insertion, a deliberately stale bank,
 ID zero overwrite, tiny positive alpha rounding to fixed zero,
 zero suppression between raw ranks, opaque/translucent exchange,
