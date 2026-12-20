@@ -29,6 +29,10 @@
 #include "palladion/render/tier0/resolve.h"
 #include "geometry_local.h"
 #include "perf/pq_shot/beam_history.h"
+#if __has_include("perf/pq_shot/beam_lanes.h")
+#include "perf/pq_shot/beam_lanes.h"
+#define PQ_BEAM_LANES 1
+#endif
 #include "perf/c11/pq_incremental/n1/beam_patch.h"
 #include "perf/pq_shot/beam_history_test.h"
 
@@ -76,9 +80,10 @@ struct Bill {
 struct Witness {
   std::fstream stream;
   bool write;
-  explicit Witness(bool seed) : write(seed) {
-    if (write) need(!std::filesystem::exists("support.bin"),"existing support");
-    stream.open("support.bin",std::ios::binary | (write ? std::ios::out : std::ios::in));
+  const char* file;
+  explicit Witness(bool seed,const char* path="support.bin") : write(seed),file(path) {
+    if (write) need(!std::filesystem::exists(file),"existing support");
+    stream.open(file,std::ios::binary | (write ? std::ios::out : std::ios::in));
     need(bool(stream),"open support");
   }
   void transfer(Pixels& words,Bill& b) {
@@ -109,7 +114,7 @@ struct Witness {
     if (!write) need(stream.peek()==EOF && !stream.bad(),"support trailing data");
     stream.clear();
     stream.close();
-    need(bool(stream) && std::filesystem::file_size("support.bin")==b.transfers,"support length");
+    need(bool(stream) && std::filesystem::file_size(file)==b.transfers,"support length");
   }
 };
 
@@ -192,7 +197,7 @@ struct Input {
 };
 
 
-void resolve(const t::StripBuffer& s,t::ThreadPool& pool,t::Overlay& image,Bill& b) {
+void charge(const t::StripBuffer& s,Bill& b) {
   need(!s.stats.gap_violations && s.wide_w==64,"invalid stock strips");
   b.segments+=s.stats.segments;
   b.headers+=s.tiles.size()/4;
@@ -200,19 +205,27 @@ void resolve(const t::StripBuffer& s,t::ThreadPool& pool,t::Overlay& image,Bill&
   b.strips+=4*(s.tiles.size()+s.commands.size()+s.data.size()+s.simple.size()+s.complex.size())+
             s.paints.size()*sizeof(t::Paint);
   b.patch_peak=std::max(b.patch_peak,strip_capacity(s));
+}
+void resolve(const t::StripBuffer& s,t::ThreadPool& pool,t::Overlay& image,Bill& b) {
+  charge(s,b);
   t::resolve(s,pool,image);
   b.sites+=image.entity.size();
   b.resolve_peak=std::max(b.resolve_peak,capacity(image.rgba)+capacity(image.alpha_at)+capacity(image.entity));
 }
 
-void dense(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness* seed) {
+void audit_support(const Pixels& words,U pos) {
+  auto digest=ir::blake3({reinterpret_cast<const uint8_t*>(words.data()),words.size()*4});
+  std::cout<<"supportB position="<<pos<<" digest="<<digest.hex()<<'\n';
+}
+
+void dense(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness* seed,bool audit) {
   t::OverlayLists lists;
   t::overlay_lists(in.snap,W,H,in.fetch,t::kFlattenTolerance,lists);
   need(lists.steps.size()==S,"dense poses");
   in.charge(lists);
   for (U k=0;k<S;++k)
     for (U i=0;i<in.header.count;++i) in.b.strokes+=in.draw(k,i).stroke()!=nullptr;
-  if (seed) {
+  if (seed || audit) {
     Pixels words((sizeof(Header)+in.header.count*sizeof(Slot))/4);
     auto* dst=reinterpret_cast<uint8_t*>(words.data());
     std::memcpy(dst,&in.header,sizeof(Header));
@@ -221,7 +234,8 @@ void dense(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness* seed)
       for (U k=0;k<S;++k) slot.box[k]=in.bounds(lists.steps[k].draws.at(i));
       std::memcpy(dst+sizeof(Header)+sizeof(slot)*i,&slot,sizeof(slot));
     }
-    seed->transfer(words,in.b);
+    if (seed) seed->transfer(words,in.b);
+    else audit_support(words,in.header.pos); // independent FRESH1, never read prior support
     in.b.proof_peak=std::max(in.b.proof_peak,capacity(words));
   }
   t::StripBuilder builder(pool);
@@ -252,18 +266,88 @@ bool hits(const Bands& rows,U packed,Bill& b) {
   return false;
 }
 
+// A remains immutable. PATCH1 records just B's changed slots, with an
+// exact A key and B header. PATCH2 overlays them on A in place before
+// comparing C. Neither patch reads decoded source records or dense B.
+struct WrongPredecessor {};
+struct Hop {
+  Witness file;
+  Bill cost{};
+  size_t audit=0, changed=0, peak=0;
+#ifdef PQ_BEAM_LANES
+  pqbeam::Lanes lanes;
+#endif
+  explicit Hop(bool first):file(first,"hop.bin") {}
+
+  void next(Pixels& proof,const Header& a,Header& b,const Pixels& moved) {
+    U n=U(moved.size());
+    if (file.write) file.stream.write(reinterpret_cast<const char*>(&n),4);
+    else file.stream.read(reinterpret_cast<char*>(&n),4);
+    need(file.stream && n<=a.count,"hop count");
+    cost.transfers+=4;
+    changed+=n;
+    constexpr size_t prefix=sizeof(ir::Hash)+sizeof(Header),stride=4+sizeof(Slot);
+    Pixels words((prefix+n*stride)/4);
+    peak=std::max(peak,capacity(words));
+    auto* data=reinterpret_cast<uint8_t*>(words.data());
+    auto* base=reinterpret_cast<uint8_t*>(proof.data());
+    if (file.write) {
+      std::memcpy(data,a.key.bytes.data(),32);
+      std::memcpy(data+32,&b,sizeof(b));
+    } else {
+      file.transfer(words,cost);
+      need(!std::memcmp(data,a.key.bytes.data(),32),"wrong A for hop");
+      std::memcpy(static_cast<void*>(&b),data+32,sizeof(b));
+    }
+    need(b.pos==a.pos && b.count==a.count && b.key!=a.key &&
+         b.view==a.view && b.tier1==a.tier1,"hop context");
+    std::memcpy(base,&b,sizeof(b));
+    U last=0;
+    for (U v=0;v<n;++v) {
+      auto* record=data+prefix+v*stride;
+      U id;
+      if (file.write) {
+        id=moved[v];
+        std::memcpy(record,&id,4);
+      } else std::memcpy(&id,record,4);
+      need(id<a.count && (!v || id>last),"hop slot");
+      last=id;
+      auto* slot=base+sizeof(Header)+id*sizeof(Slot);
+      if (file.write) std::memcpy(record+4,slot,sizeof(Slot));
+      else std::memcpy(slot,record+4,sizeof(Slot));
+    }
+    if (file.write) file.transfer(words,cost);
+    audit_support(proof,b.pos);
+    audit+=proof.size()*4;
+  }
+
+  void finish() {
+    file.close(cost);
+    std::cout<<"beamHop mode="<<(file.write ? "produce" : "read")
+      <<" replaced_slots="<<changed<<" raw_B="<<cost.support_hash+N*4
+      <<" file_B="<<cost.transfers<<" record_peak_B="<<peak
+      <<" compressed_scratch_peak_B="<<cost.scratch_peak<<" audit_hash_B="<<audit<<'\n';
+  }
+};
+
 void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witness,
-           const char* expected,Bands& both) {
+           const char* expected,Bands& both,Hop* hop) {
   Bill& b=in.b;
   Pixels proof((sizeof(Header)+in.header.count*sizeof(Slot))/4);
   witness.transfer(proof,b);
   const U f=in.header.pos-A;
   Header before{};
   std::memcpy(static_cast<void*>(&before),proof.data(),sizeof(before));
-  need(before.pos==in.header.pos && before.count==in.header.count && before.key.hex()==expected &&
+  if (hop && !hop->file.write) {
+    Header a=before;
+    need(a.count==in.header.count,"unexpected A size");
+    hop->next(proof,a,before,{});
+  }
+  if (before.key.hex()!=expected) throw WrongPredecessor{};
+  need(before.pos==in.header.pos && before.count==in.header.count &&
        before.key!=in.header.key && before.view==in.header.view && before.tier1==in.header.tier1,
        "source, view or track shape mismatch");
-  const auto* bytes=reinterpret_cast<const uint8_t*>(proof.data())+sizeof(Header);
+  auto* bytes=reinterpret_cast<uint8_t*>(proof.data())+sizeof(Header);
   auto box=[&](U i,U k) {
     U packed;
     std::memcpy(&packed,bytes+i*sizeof(Slot)+offsetof(Slot,box)+4*k,4);
@@ -277,6 +361,7 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
     if (std::memcmp(current.bytes.data(),bytes+i*sizeof(Slot),32)) {
       moved.push_back(i);
       changed[i]=1;
+      if (hop && hop->file.write) std::memcpy(bytes+i*sizeof(Slot),current.bytes.data(),32);
     }
   }
   need(moved.size()<before.count,"not a local revision");
@@ -291,8 +376,17 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
     b.moved+=moved.size();
     for (U v=0;v<moved.size();++v) {
       mark(prior,box(moved[v],k),b);
-      mark(after,in.bounds(mobile[k].steps.front().draws.at(v)),b);
+      const U packed=in.bounds(mobile[k].steps.front().draws.at(v));
+      mark(after,packed,b);
+      // Each old box was marked before the update. Overlap lookup
+      // below reads only unchanged slots.
+      if (hop && hop->file.write)
+        std::memcpy(bytes+moved[v]*sizeof(Slot)+offsetof(Slot,box)+4*k,&packed,4);
     }
+  }
+  if (hop && hop->file.write) {
+    Header next=in.header;
+    hop->next(proof,before,next,moved);
   }
   Pixels dirty;
   U bands=0;
@@ -348,6 +442,13 @@ void local(const Input& in,t::ThreadPool& pool,pqbeam::History& h,Witness& witne
     b.emitted+=cost.emitted;
     b.emitted_B+=cost.emitted_bytes;
     b.merge+=selected.draws.size()*sizeof(t::Draw);
+#ifdef PQ_BEAM_LANES
+    if (hop) {
+      charge(patch,b);
+      b.sites+=hop->lanes.add(h,f,k,selected,dirty,patch,assembler);
+      continue;
+    }
+#endif
     resolve(patch,pool,image,b);
     need(image.width==64 && image.entity.size()==dirty.size()*area,"packed overlay");
     // Synchronous borrow: both path owners and all original flattened
@@ -373,8 +474,9 @@ void verify_sites(const std::vector<pqbeam::Site>& sites,const Bands* rows) {
 }
 
 void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
-  const bool cold=mode=="COLD",patch=mode=="PATCH";
-  need(cold || patch || mode=="FRESH","mode");
+  const bool cold=mode=="COLD",chain=mode=="PATCH1" || mode=="PATCH2";
+  const bool patch=chain || mode=="PATCH";
+  need(cold || patch || mode=="FRESH" || mode=="FRESH1" || mode=="FRESH2","mode");
   const auto* dir=std::getenv("PLD_CUT_EXPORT");
   need(dir && *dir,"missing PLD_CUT_EXPORT");
   const auto path=std::filesystem::path(dir)/mode;
@@ -385,6 +487,8 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
   std::array<Bands,N> damage{};
   std::unique_ptr<Witness> witness;
   if (cold || patch) witness=std::make_unique<Witness>(cold);
+  std::unique_ptr<Hop> hop;
+  if (chain) hop=std::make_unique<Hop>(mode=="PATCH1");
   for (U j=0;j<N;++j) {
     const U pos=A+j;
     ir::Diagnostics diag;
@@ -412,10 +516,11 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
       return data;
     },b};
     std::cout<<"beamPosition="<<pos<<" mode="<<mode<<" key="<<key.hex()<<'\n';
-    if (patch) local(in,pool,h,*witness,keys[N+j],damage[j]);
-    else dense(in,pool,h,witness.get());
+    if (patch) local(in,pool,h,*witness,keys[N+j],damage[j],hop.get());
+    else dense(in,pool,h,witness.get(),mode=="FRESH1");
   }
   if (witness) witness->close(b);
+  if (hop) hop->finish();
   if (patch) {
     const auto& rows=h.sparse();
     for (U j=0;j<N;++j) {
@@ -423,7 +528,15 @@ void trial(const std::string& mode,eval::SceneEvaluator& eval,char** keys) {
       b.sites_sent+=rows[j].size();
       std::cout<<"beamPatch frame="<<A+j<<" candidates="<<rows[j].size()<<'\n';
     }
-    need(b.headers==S*b.tiles && b.swept==S*b.rows && b.sites==S*b.tiles*area &&
+    size_t expected=S*b.tiles*area;
+#ifdef PQ_BEAM_LANES
+    if (hop) {
+      hop->lanes.report();
+      expected=S*b.sites_sent;
+      need(b.resolve_peak==0,"unexpected float plane");
+    }
+#endif
+    need(b.headers==S*b.tiles && b.swept==S*b.rows && b.sites==expected &&
          b.changed && b.departure && b.arrival && b.sites_sent>0,"missing union repair");
     pqbeam::patch(path.c_str(),rows);
   } else {
@@ -460,9 +573,13 @@ int main(int argc,char** argv) try {
   if (argc==2 && std::string_view(argv[1])=="controls") {
     pqbeam::historyControls();
     std::cout<<"PASS historyControls\n";
+#ifdef PQ_BEAM_LANES
+    pqbeam::laneControls();
+    std::cout<<"PASS laneControls\n";
+#endif
     return 0;
   }
-  need(argc>1 && argc==int(4+N+(std::string_view(argv[1])=="PATCH" ? N : 0)),
+  need(argc>1 && argc==int(4+N+(std::string_view(argv[1]).starts_with("PATCH") ? N : 0)),
        "mode package hash keys [source keys]");
   std::string error;
   auto bytes=palladion::ir::read_file(argv[2],error);
@@ -474,6 +591,9 @@ int main(int argc,char** argv) try {
   need(eval && eval->duration()==360 && eval->grid().num()==60*eval->grid().den(),"wrong clock");
   trial(argv[1],*eval,argv+4);
   return 0;
+} catch (const WrongPredecessor&) {
+  std::cout<<"REFUSED wrong predecessor\n";
+  return 3;
 } catch (const std::exception& e) {
   std::cerr<<"beam_revision: "<<e.what()<<'\n';
   return 1;
