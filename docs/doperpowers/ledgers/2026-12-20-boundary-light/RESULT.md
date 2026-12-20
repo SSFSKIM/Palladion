@@ -18,6 +18,10 @@ coordinator's eng1 Linux run, C++20 -O2 -Wall -Wextra -Wpedantic
 `c4d71058b2da57cbc41cd55761ffcec8d027c955:docs/doperpowers/ledgers/2026-12-20-boundary-light.counts`.
 Same poses throughout. The earlier `91ac35e04` sphere coverage
 study, recorded separately at `76cce79c6`, is not an RGB run.
+For the joint geometry, see
+`6949fff17:cpp/render/view3d/tests/placement/silhouette/axis-result.md`.
+Its plane equations explain both extremes below at the existing
+poses, independently of the measured colours.
 
 ## Matched comparisons
 
@@ -78,9 +82,12 @@ cost of the unchanged path are not known from this.
   panel, f51 (652,1048), occurs in this subset. A draw-only mask
   would keep the same coverage throughout. This subset accounts
   for 45.36% of the 1920 squared-error gain, **not** additive to
-  the missing-light fraction. This statement is
-  about the sampled poses. At 320 just **one** site qualifies;
-  do not extrapolate that subset.
+  the missing-light fraction. At that worst pixel the geometric
+  analysis gives .077488 R15 lit-top mass while **every fixed
+  lane misses the top throughout the shutter**. No temporal
+  reweighting of those rays alone can supply the colour. At
+  320 just one internal-only site qualifies; do not extrapolate
+  that subset.
 * **Unanimous lanes do not certify a constant region.** Of
   14,008 mixed guarded pixel-poses at 1920, 6,846 had four
   matching region labels. The 4,783 pixel-frames with at least
@@ -104,8 +111,12 @@ within 1e−6). One improves 7,253 and worsens 1,727. At 320 fill
 improves 317 and worsens 11, worst loss .06707. At 1920 f52
 (694,996) fill is **4.03415 codes worse** than fixed in peak
 error; one loses 4.08901. The fill loss also occurs in strict
-reuse and in the internal-only subset. No policy should promise
-non-regression at every pixel.
+reuse and in the internal-only subset. Only the opening R15
+pose sees the top: its true area is .698583 but two of four
+lanes hit it. The geometry bounds continuous top mass by
+.03182–.03198, closer to the fixed .03333 than to the
+area-weighted .04657. No policy should promise non-regression
+at every pixel.
 
 There is a direct check for cancellation using only the recorded
 numbers. Call the clipped R15, fill, fixed and dense colours
