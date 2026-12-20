@@ -1,5 +1,6 @@
 // CPU-only paired probe. Every dense traversal is on the test/oracle side.
 #include "opening.h"
+#include "prior.h"
 #include "paint_boundary.h"
 #include "w_math.h"
 
@@ -7,6 +8,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstring>
 #include <vector>
 
 namespace palladion::pq::opening {
@@ -53,18 +55,20 @@ TEST_F(MathPackage, PinnedOpening) {
   Probe probe(pool,paths(opened));
   StripBuilder stock(pool);
   StripBuffer strips;
-  Overlay image;
+  Overlay image, reference_open;
   std::vector<Record> opening(size_t(width)*height);
   size_t warm=0, reraster=0, changed=0, support=0;
   // Frame zero changes program after opening. No partial opening may be
   // seeded from a later step. Seek through a shorter bypass then return.
   size_t visit=0;
+  const std::array<size_t,7> expected_d{0,9507,9436,9384,0,9013,9507};
   for (unsigned frame : {0u,1u,2u,14u,60u,599u,1u}) {
     ASSERT_NO_FATAL_FAILURE(describe(frame));
     OverlayLists fresh;
     ASSERT_NO_FATAL_FAILURE(oracle(frame,fresh));
     std::vector<uint8_t> roles(8100*8);
     size_t q=0, d=0, oracle_d=0, later=0;
+    size_t q0=0, live=0, suffix=0, unrounded=0, guarded=0;
     for (unsigned k=0;k<steps;++k) {
       SCOPED_TRACE(frame);
       SCOPED_TRACE(k);
@@ -82,20 +86,41 @@ TEST_F(MathPackage, PinnedOpening) {
         continue;
       }
       ASSERT_LE(w.bytes,Probe::default_limit);
-      std::vector<uint8_t> exact(8100);
+      std::vector<uint8_t> exact(8100), raw(8100);
       for (U p=0;p<width*height;++p) {
         const U x=p%width, y=p/width;
         const auto r=pack(image,p);
         if (probe.record(x,y)!=r) FAIL()<<"raw mismatch "<<x<<','<<y;
         if (!k && probe.pick(x,y)!=image.entity[p]) FAIL()<<"pick mismatch "<<x<<','<<y;
         if (!w.seed && opening[p]!=r) exact[(y/4)*30+x/64]|=uint8_t(1u<<((x/8)%8));
+        if (!w.seed && (std::memcmp(&image.rgba[4*p],&reference_open.rgba[4*p],4*sizeof(float)) ||
+                        std::memcmp(&image.alpha_at[4*p],&reference_open.alpha_at[4*p],4*sizeof(float))))
+          raw[(y/4)*30+x/64]|=uint8_t(1u<<((x/8)%8));
         if (!k) opening[p]=r;
       }
+      if (!k) std::swap(reference_open,image);
       if (!w.seed) {
         ASSERT_TRUE(std::ranges::equal(exact,probe.changed()));
-        ASSERT_LE(w.changed,w.candidates);
+        ASSERT_LE(w.candidates,w.suffix);
+        ASSERT_LE(w.suffix,w.live);
+        ASSERT_LE(w.live,w.original);
+        size_t float_pages=0;
+        auto missing=raw;
+        for (auto page:probe.candidate_pages()) missing[page/8]&=uint8_t(~(1u<<(page%8)));
+        for (size_t t=0;t<raw.size();++t) {
+          ASSERT_EQ(missing[t],0)<<"pre-half omission at header "<<t;
+          ASSERT_EQ(exact[t]&~raw[t],0);
+          float_pages+=std::popcount(raw[t]);
+        }
+        ASSERT_LE(w.changed,float_pages);
+        ASSERT_LE(float_pages,w.candidates);
         if (k) {
           ++later;
+          guarded+=w.guarded;
+          q0+=w.original;
+          live+=w.live;
+          suffix+=w.suffix;
+          unrounded+=float_pages;
           q+=w.candidates;
           d+=w.changed;
           for (auto page:probe.candidate_pages()) roles.at(page)|=uint8_t(1u<<(k-1));
@@ -112,6 +137,8 @@ TEST_F(MathPackage, PinnedOpening) {
       }
       std::cout<<"frame="<<frame<<" k="<<k<<" seed="<<w.seed<<" retained_B="<<w.bytes
                <<" support="<<w.pages<<" ranks="<<w.ranks<<" postings="<<w.postings
+               <<" guarded="<<w.guarded<<" compiled="<<w.compiled<<" posted="<<w.original
+               <<" live="<<w.live<<" suffix="<<w.suffix
                <<" raster="<<w.candidates<<" different="<<w.changed<<" us="<<us<<'\n';
     }
     std::cout<<"batches visit="<<visit++<<" frame="<<frame<<" later="<<later;
@@ -122,6 +149,11 @@ TEST_F(MathPackage, PinnedOpening) {
     const auto cost=overlap(roles);
     ASSERT_EQ(cost.q,q);
     ASSERT_EQ(oracle_d,d);
+    ASSERT_EQ(q0,frame==599 ? 24542u : 25123u);
+    ASSERT_EQ(d,expected_d.at(visit-1));
+    std::cout<<" guarded="<<guarded<<" Q0="<<q0<<" empty="<<q0-live
+             <<" behind="<<live-suffix<<" over_white="<<suffix-q
+             <<" other_equal="<<q-unrounded<<" half_only="<<unrounded-d;
     std::cout<<" Q="<<q<<" D="<<d<<" I="<<cost.i<<" R="<<cost.r
              <<" materialized_B="<<sizeof(Page)*std::min(2*q,q+2*d)
              <<" fused_bound_B="<<sizeof(Page)*(4*cost.i+cost.r)<<'\n';
@@ -191,6 +223,45 @@ TEST_F(MathPackage, IdentityOcclusionAndReturn) {
   Probe limited(pool,inputs.paths(),0);
   ASSERT_FALSE(limited.build(*make(),0));
   ASSERT_EQ(limited.last().bytes,0u);
+}
+
+TEST_F(MathPackage, PartialBarriers) {
+  StripBuffer b;
+  b.tiles={0,3,0,1};
+  b.paints.resize(3);
+  b.paints[0].flags=b.paints[1].flags=kPaintOpaque;
+  b.commands={command_word(kOpMask,0,0,0),0, command_word(kOpMask,0,0,1),8,
+              command_word(kOpFill,0,0,2),0};
+  for (unsigned half=0;half<2;++half) for (int y=0;y<4;++y) {
+    b.data.push_back(half ? 0 : UINT32_MAX);
+    b.data.push_back(half ? UINT32_MAX : 0);
+  }
+  std::array<uint8_t,1> columns{1};
+  const retained::View v{b,b.commands,b.data,b.paints,columns,b.tiles,64,4,64,1,1,0x30201000u,{}};
+  auto proof=prior::compile(v);
+  ASSERT_EQ(proof[2].suffix,1u);
+  ASSERT_EQ(proof[2].white,0u); // opaque masks partition the complex pixel
+  b.tiles[3]=0;
+  ASSERT_EQ(prior::compile(v)[2].white,1u); // same masks only give 3/4 simple area
+  b.tiles[1]=1;
+  b.commands[0]=command_word(kOpAlpha,0,0,2);
+  b.data[0]=0;
+  b.data[1]=1;
+  ASSERT_EQ(prior::compile(v)[0].white,1u); // q8 zero, point bit live
+  b.data[1]=0;
+  ASSERT_EQ(prior::compile(v)[0].live,0u);
+
+  prior::Partition partition;
+  partition.refine(0x5555555555555555ull);
+  partition.refine(0x3333333333333333ull);
+  ASSERT_EQ(partition.n,4u);
+  partition.refine(0x0f0f0f0f0f0f0f0full);
+  ASSERT_GT(partition.n,kFragments);
+  prior::Barrier barrier;
+  barrier.add({1,1,0});
+  ASSERT_TRUE(barrier.needs({1,0,0},false)); // a merge could spread the change
+  barrier.add({prior::all,prior::all,0});
+  ASSERT_FALSE(barrier.needs({1,0,0},false)); // single reset
 }
 
 TEST_F(MathPackage, WhiteBarrier) {
