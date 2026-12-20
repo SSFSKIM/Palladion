@@ -38,7 +38,10 @@ inline void controls(){
     // later counts 5,4,...,4. Only reverting j=1 saves a slot.
     vector<unsigned> used(4,1);
     for(int j=1;j<8;++j)used.insert(used.end(),j==1?5:4,1u<<j);
-    pool::Loss loss{};loss[1]=.8;
+    // j=2 also touches an opening key. Its lower loss makes it
+    // attractive, but it only frees four slots, not five.
+    used[0]|=1u<<2;
+    pool::Loss loss{};loss[1]=.8;loss[2]=.1;
     check(bill.select(used,0,loss,32)==2,"reverted opening or miscounted capacity");
     used.pop_back();
     check(bill.select(used,0,loss,32)==0,"did not spend freed opening shades");
