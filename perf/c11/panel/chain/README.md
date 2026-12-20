@@ -5,7 +5,9 @@ The [unfiltered chapter draw](../population.jsonl) selected
 No feature tag on Gears. **Development, not a holdout.** The movie
 itself informed the clock, geometry and corrections. Count the two
 together as one origin. Don't extrapolate their cost to a chapter or a
-continuous production.
+continuous production. Both now have executable silent ports. See
+[delivery predictions](delivery.md) for why these two test different
+assumptions about performance.
 
 ## A one-frame pause can matter for the rest of a shot
 
@@ -29,6 +31,20 @@ positions from 634 through 1605 change keys. The edit nevertheless
 shares 420 of its 1,340 distinct keys with the original. A match can
 occur at another position; it doesn't imply a cache hit.
 
+## A worked example from the same chapter
+
+[Worked](../../library/worked/source.json) draws the derivative of
+sin(x²), its graph and the envelope ±2x. The native cut preserves all
+21 play starts, including the envelope label at 1443. An elastic
+parallel group had pushed it 132 frames late, even with the same final
+duration. The translation uses a fixed-duration animation group and
+tests the actual solved starts and intermediate draws.
+
+Only 194 positions separate the two durations. Nevertheless the movie
+of Worked has **zero** broad changes against **954** in Gears. Both
+ports preserve that difference. It does not imply that Worked is cheap:
+an equation reveal or line moving against black may affect few pixels.
+
 ## All positions, not just the stills
 
 [CPU movie comparison](../motion_pair.py), Linux x86-64 at engine
@@ -51,11 +67,12 @@ the record. Thin strokes make overlap sensitive to small displacements.
 | Original | Broad in both | Movie only | Port only | Pooled ink overlap |
 |---|---:|---:|---:|---:|
 | [Gears](../../library/gears/motion.json) | 954 | 0 | 0 | 93.96% |
+| [Worked](../../library/worked/motion.json) | 0 | 0 | 0 | 94.44% |
 | [Recap](controls.json) | 27 | 0 | 1 | 34.44% |
 | [Moving listener](controls.json) | 1,094 | 1 | 0 | 84.12% |
 
-The controls are the two old 30 Hz development deliveries **rebuilt**
-on this engine, not new timings or two more sampled movies. Use
+The last two are old 30 Hz development deliveries **rebuilt**
+on this engine, not new timings or more sampled movies. Use
 `recap`, not its native successor. Motion agreement alone would hide
 the poor overlap on recap. At 993 its finished card covers almost
 the same number of pixels (65,075 vs 65,198) but only 31.4% of the
@@ -64,7 +81,29 @@ masks is already at zero shift; translating the whole card cannot
 explain this. For gears the lowest overlap is 76.2% at
 498 during the chain morph. Even the corrected cut disagrees on
 64 quiet vs local transitions. No claim of visual approval, audio,
-throughput or unchanged future packages.
+throughput or unchanged future packages. Worked disagrees on 95
+quiet vs local transitions; its lowest overlap is 91.4% at 1125.
+
+## Extending the check beyond these four
+
+Attempted every development port in the earlier [hold audit](../holds.jsonl)
+without changing its script. [Eleven of twelve built](controls.json),
+18,494 positions. The missing one, `flask` (1,520 positions), failed
+at build: the pressure gauge's DecimalNumber follows an unanimated
+tracker and the SDK generated an invalid constant glyph choice of −1.
+This is an input gap on this build. No replacement scene, and no
+silently substituting a literal for a following number.
+
+Of 2,426 broad changes in the eleven reference movies, 2,419 were
+broad at the same positions in the ports. There were four extras.
+But the moving listener and standing wave supply 2,189 of those 2,426.
+Seven of the eleven match movies in the unfiltered development
+**population**, not the draw. On those seven alone, 226 of 231 broad
+changes match, with two extras; four of the seven have none in either
+version. In `linearity` the port drops below the broad threshold at
+527–528 and 1018–1020 despite 98.91% pooled ink overlap. The high
+pooled ratios in `standing_wave` and `projectile` also do not exclude
+the [known local differences](../../library/README.md).
 
 After the [library setup](../../library/README.md), replay with the
 local reference set (`$REF` contains the chapter directories):
@@ -73,5 +112,6 @@ local reference set (`$REF` contains the chapter directories):
 tools/env cmake --build --preset release --target pld-picture-pairs
 M=source/media/videos/scenes/1080p30
 tools/env python3 -B -m perf.c11.panel.motion_pair "$REF/calcab-u3c01-chain-rule/$M/S02_Gears.mp4" gears
-tools/env python3 -B -m perf.c11.suite --edits gears
+tools/env python3 -B -m perf.c11.panel.motion_pair "$REF/calcab-u3c01-chain-rule/$M/S08_Worked.mp4" worked
+tools/env python3 -B -m perf.c11.suite --edits gears worked
 ```

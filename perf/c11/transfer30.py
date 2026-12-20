@@ -60,12 +60,12 @@ def panel(*, noto=False):
     return _frozen(noto=noto)[0]
 
 
-def _price(observation, predictions, phase):
+def _price(observation, predictions, phase, *, models=("baseline", "alternate", "previous")):
     observed = [observation[k+"_ns"] for k in ("control", "candidate")]
     arms = ["redraw", "write-cache"]
     winner = {"faster": arms[1], "slower": arms[0], "indistinguishable": None}[observation["status"]]
     result = dict(observed_ns=observed, winner=winner, difference_range_ns=observation["difference_range_ns"])
-    for model in ("baseline", "alternate", "previous"):
+    for model in models:
         if model+"_ns" not in predictions:
             continue
         times = predictions[model+"_ns"]
@@ -82,22 +82,29 @@ def score(plan, rows, *, noto=False):
     name = case["workload"]
     targets, shots = _frozen(noto=noto)
     require(name in shots, "shot outside forecast")
+    result = price_shot(plan, rows, shots[name], targets[name], models=("baseline", "alternate", "previous"))
+    return dict(forecast_sha256=NOTO if noto else FROZEN, **result)
+
+
+def price_shot(plan, rows, shot, predictions, *, models):
     # Replay must survive SDK and fixture changes on main. The runner still
     # requires its live input; only this reader uses the pinned CPU catalog.
-    expected = revision._shot_spec(plan["spec"]["host"], shots[name], "master-1080p", verified=True, height=1080)
+    expected = revision._shot_spec(plan["spec"]["host"], shot, "master-1080p", verified=True, height=1080)
     require(evidence.digest(plan) == evidence.digest(evidence.make_plan(expected)), "plan differs from forecast")
-    packages = [shots[name]["cpu"][phase]["package_hash"] for phase in ("first", "edit")]
+    packages = [shot["cpu"][phase]["package_hash"] for phase in ("first", "edit")]
     point = screen._size_point((plan, rows), 1080)
     require(point["identity"]["packages"] == packages, "different built package from forecast")
     require(point["identity"]["device"] == "vulkan NVIDIA L4", "expected NVIDIA L4")
     for row in rows:
+        require(all(f["device"] == point["identity"]["device"] for f in row["files"]), "clip device mismatch")
         require(tuple(map(revision._policy, row["files"])) == revision.POLICIES[row["arm"]],
                 "file counters do not match cache policy")
     pair, = evidence.judge(plan, rows)["comparisons"]
-    return dict(workload=name, forecast_sha256=NOTO if noto else FROZEN,
+    return dict(workload=shot["name"],
                 observations_sha256=point["observations_sha256"],
-                original=_price(pair["first_file"], targets[name], 0),
-                edit=_price(pair, targets[name], 1), both=_price(pair["two_files"], targets[name], None))
+                original=_price(pair["first_file"], predictions, 0, models=models),
+                edit=_price(pair, predictions, 1, models=models),
+                both=_price(pair["two_files"], predictions, None, models=models))
 
 
 if __name__ == "__main__":
