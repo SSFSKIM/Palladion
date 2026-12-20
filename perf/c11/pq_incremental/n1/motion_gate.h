@@ -7,7 +7,8 @@
 
 namespace palladion::pq::motion {
 // Original local path, actual path-to-pixel transform and device style.
-// -2: ineligible, -1: outside all strip rows, else first possible row.
+// -2: ineligible, -1: whole draw outside the Hybrid64 viewport,
+// else first possible row. Not a per-segment visibility predicate.
 int stroke_row(const curve::Path&,const curve::Affine&,const curve::StrokeStyle&);
 
 struct GateCost {
