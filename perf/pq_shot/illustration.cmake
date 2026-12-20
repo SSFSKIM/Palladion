@@ -9,7 +9,9 @@ if(NOT art_sha STREQUAL "629979eacb15f94907436908cf945f162c5805d4727d661991133f0
    OR NOT compose_sha STREQUAL "a5d496cc0546f1ac391e61670f51c9f7e64ef3a476ede2c4a04ea83f9d7d0874")
   message(FATAL_ERROR "Review authored timing, geometry and uploaded background")
 endif()
-add_executable(pq-illustration-test EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/illustration_test.cpp")
+add_executable(pq-illustration-test EXCLUDE_FROM_ALL
+  "${CMAKE_CURRENT_LIST_DIR}/illustration_test.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/illustration_band.cpp")
 pq_motion_producer(pq-illustration-test)
 target_compile_definitions(pq-illustration-test PRIVATE PLD_MOTION_1080=1)
 target_include_directories(pq-illustration-test PRIVATE "${CMAKE_SOURCE_DIR}")
