@@ -93,16 +93,22 @@ void exposure_pair(Subject subject,int start) {
         row[f*8+j]={packed(image,i),image.entity[i],std::nullopt};
       }
       RowCheck audit{program};
+      cut::wire::Encoder tx;
       auto cost=cut::scan(list,pool,[&](const auto& row){
         audit.accept(row);
-        for (const auto& e:row.edges) {
+        size_t i=0;
+        auto address=cut::wire::decode(tx.encode(row.y,row.edges),[&](const Edge& e) {
+          check(i<row.edges.size() && std::bit_cast<std::array<unsigned char,sizeof(Edge)>>(e)==
+                std::bit_cast<std::array<unsigned char,sizeof(Edge)>>(row.edges[i]),"stock wire loss");
+          ++i;
           auto it=out.rows.find({e.x,e.y});
           if (it!=out.rows.end()) it->second[f*8+j].edge=e;
-        }
+        });
+        check(i==row.edges.size() && address==row.y,"stock wire addressing");
       });
       audit.finish(cost);
       geometry(list,audit.evidence);
-      std::cout<<"stockPose frame="<<start+f<<" j="<<j<<' '<<cost<<std::endl;
+      std::cout<<"stockPose frame="<<start+f<<" j="<<j<<" wire_B="<<tx.cost().bytes<<' '<<cost<<std::endl;
     }
   }
   out.emit(start);
