@@ -157,6 +157,7 @@ def device_keys(paths, cpu):
     # Optional replay against actual 'palladion keys' responses. They
     # don't themselves prove which job, file or codec profile produced bytes.
     domain, result = None, []
+    by_frame, by_render = {}, {}
     for path, expected in zip(paths, cpu, strict=True):
         data = load(path.read_bytes())
         current = data["render_epoch"], data["preset_key"]
@@ -166,8 +167,13 @@ def device_keys(paths, cpu):
         for i, row, key in zip(range(LO, HI), data["frames"], expected, strict=True):
             need(type(row["index"]) is int and row["index"] == i and
                  pack(row["frame"]) == pack(dict(v=1, frame=i)), "device position")
-            need(row["frame_key"] == key and hex64(row["render_key"]), "device/CPU key disagreement")
-            keys.append(row["render_key"])
+            render = row["render_key"]
+            need(row["frame_key"] == key and hex64(render), "device/CPU key disagreement")
+            # Within one epoch and preset the relation must be consistent
+            # across BOTH packages. This does not authenticate a transcript.
+            need(by_frame.setdefault(key, render) == render and by_render.setdefault(render, key) == key,
+                 "inconsistent frame/render mapping")
+            keys.append(render)
         result.append(keys)
     print("SUPPLIED device epoch/preset", *domain)
     return result
@@ -207,6 +213,16 @@ def challenge(before, after, starts, label):
     need(changed, "no changed key in the selected window")
     units = propose(before, after, starts)
     audit(before, after, starts, units)
+    # Reconstruct the minimum repair cover independently from individual
+    # mismatches. A planner that marks everything dirty is safe but useless.
+    common = [i for i in starts["before"] if i in starts["after"]] + [HI]
+    expected = set()
+    for i in changed:
+        left = max(k for k in common if k <= i)
+        right = min(k for k in common if k > i)
+        expected.update(range(left, right))
+    actual = {i for lo, hi, op in units if op == "repair" for i in range(lo, hi)}
+    need(actual == expected, "nonminimal repair cover")
     spans = []
     for lo, hi, op in units:
         if spans and spans[-1][2] == op:
