@@ -2,5 +2,6 @@
 
 from .bars import RankedBars
 from .cartesian import LineChart, ScatterPlot
+from .pie import PieChart
 
-__all__ = ["LineChart", "RankedBars", "ScatterPlot"]
+__all__ = ["LineChart", "PieChart", "RankedBars", "ScatterPlot"]

@@ -18,16 +18,12 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.geometry import Dot, Line
-from palladion.mobject import VMobject, ValueTracker
-from palladion.rate import linear
-from palladion.tex.matrix import KeyedGroup
+from palladion.mobject import VMobject
 from palladion.text import Text
 
+from .phase import COLORS, PhasedChart, track
 from .ranks import placement, route
 from .scale import axis
-
-
-_COLORS = ("#338ced", "#e76624", "#b6388a", "#12b176")
 
 
 def _rail(ideals, names, labels, height):
@@ -82,12 +78,6 @@ def _label_paths(targets, labels, height, phase):
     return {k: placement(k, routes, phase) for k in targets}, passing
 
 
-def _track(values, phase):
-    if all(x == values[0] for x in values):
-        return values[0]
-    return X.sampled(X.SampledTable(0, len(values) - 1, values), phase)
-
-
 def _point(pair):
     x, y = map(float, pair)
     if not math.isfinite(x) or not math.isfinite(y):
@@ -102,6 +92,17 @@ def _line(samples):
     return pairs
 
 
+def _refine(row, xs):
+    # Form the dimensionless fraction first: dy / dx can underflow or
+    # overflow even when each axis has a perfectly useful plotting range.
+    segments = iter(zip(row, row[1:]))
+    (x0, y0), (x1, y1) = next(segments)
+    for x in xs:
+        while x > x1:
+            (x0, y0), (x1, y1) = next(segments)
+        yield x, y1 if x == x1 else y0 + ((x - x0) / (x1 - x0)) * (y1 - y0)
+
+
 def _align(rows):
     """Refine the piecewise-linear data at the union of its actual knots.
 
@@ -114,14 +115,14 @@ def _align(rows):
         if len({(row[0][0], row[-1][0]) for row in present}) != 1:
             raise ValueError("a line needs the same x domain across revisions; no implicit extrapolation")
         xs = sorted({x for row in present for x, _ in row})
-        rows = [tuple(zip(xs, np.interp(xs, *zip(*row)))) if row else None for row in rows]
+        rows = [tuple(_refine(row, xs)) if row else None for row in rows]
     if len(rows) == 1:
         return rows
     template = next(row for row in rows if row)
     return [row for a, b in zip(rows, rows[1:]) for row in (a or b or template, b or a or template)]
 
 
-class _Cartesian(KeyedGroup):
+class _Cartesian(PhasedChart):
     ONE_OBJECT = True
 
     def __init__(self, first, *revisions, width=8., height=5., key=None):
@@ -134,11 +135,10 @@ class _Cartesian(KeyedGroup):
         keys = tuple(dict.fromkeys(k for stage in raw for k in stage))
         if not keys or any(not isinstance(k, str) or not k.strip() for k in keys):
             raise ValueError("a chart needs nonempty names")
-        if len(keys) > len(_COLORS):
+        if len(keys) > len(COLORS):
             raise ValueError("show at most four distinct series per panel; split the data into panels")
         stages = [{k: self._parse(v) for k, v in state.items()} for state in raw]
         samples = [pt for state in stages for row in state.values() for pt in row]
-        self.phase = ValueTracker(0., key=self.child_key("phase"))
         self.x_ticks, self.x_tick_labels, self._verticals = self._axis([x for x, _ in samples], width, height, False)
         self.y_ticks, self.y_tick_labels, _ = self._axis([y for _, y in samples], width, height, True)
 
@@ -170,11 +170,11 @@ class _Cartesian(KeyedGroup):
         edge = t + X.minimum(X.maximum(X.floor(t), 0), max(0, len(stages) - 2))
         self.markers, self.lines = {}, {}
         for i, k in enumerate(keys):
-            color = _COLORS[i]
+            color = COLORS[i]
             vertices = []
             for column in zip(*series[k], strict=True):
                 xs, ys = zip(*(position(*pt) for pt in column))
-                vertices.append((_track(xs, edge), _track(ys, edge), 0.))
+                vertices.append((track(xs, edge), track(ys, edge), 0.))
             x, y, _ = vertices[-1]
             label = self.labels[k]
             level, lane = paths[k]
@@ -183,18 +183,23 @@ class _Cartesian(KeyedGroup):
             label.move_to((badge_x + .16 + label.width / 2, level, 0.))
             badge = Dot((badge_x, level, 0.), radius=.058, color=color, key=self.child_key(f"badge.{k}"))
             dot = self.markers[k] = Dot((x, y, 0.), radius=.077, color=color, key=self.child_key(f"mark.{k}"))
-            leader = Line((x, y, 0.), (right + .4, level, 0.), color="#888888", stroke_width=1.3,
+            leader = Line((x, y, 0.), (badge_x - .08, level, 0.), color=color, stroke_width=1.5,
                           key=self.child_key(f"leader.{k}"))
             marks = [leader, dot, badge, label]
             if len(vertices) > 1:
                 line = VMobject(expression_points=True, color=color, stroke_width=4, key=self.child_key(f"line.{k}"))
                 self.lines[k] = line.set_points_as_corners(vertices)
                 marks.insert(0, line)
+            alpha = 1.
             if not all(k in row for row in stages):
-                alpha = _track([float(k in row) for row in stages], t)
+                alpha = track([float(k in row) for row in stages], t)
                 for m in marks:
                     m.node.opacity = alpha
                     m.node.visible = X.where(alpha > 0., 1., 0.)
+            # A passing lead would run straight through the inner name.
+            # Fade it out before the vertical exchange; the two matching
+            # dots remain, and the other lead still identifies its pair.
+            leader.node.opacity = alpha * .58 * (1 - lane)
             self.add(*marks)
 
     def _axis(self, values, width, height, vertical):
@@ -202,7 +207,7 @@ class _Cartesian(KeyedGroup):
         ticks, labels = axis(values, size, lambda i: self.child_key(f"{name}.tick.{i}"), vertical=vertical)
         rules = []
         for i, (tick, label) in enumerate(zip(ticks, labels)):
-            at = size * (i / (len(ticks) - 1) - .5)
+            at = size * ((tick - ticks[0]) / (ticks[-1] - ticks[0]) - .5)
             if vertical:
                 ends = ((-width / 2, at, 0), (width / 2, at, 0))
                 label.move_to((-width / 2 - .18 - label.width / 2, at, 0))
@@ -222,10 +227,6 @@ class _Cartesian(KeyedGroup):
         v = (y - self.y_ticks[0]) / (self.y_ticks[-1] - self.y_ticks[0])
         return np.array([a + u * (b - a) + v * (c - a)
                          for a, b, c in zip(left.get_start(), right.get_start(), left.get_end())])
-
-    def advance(self, *, run_time=1., rate_func=linear):
-        """Play the next observation. Animating phase in reverse retraces the same path."""
-        return self.phase.animate(run_time=run_time, rate_func=rate_func).increment_value(1.)
 
 
 class ScatterPlot(_Cartesian):

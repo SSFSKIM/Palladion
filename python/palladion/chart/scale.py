@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 import math
 
 from palladion.text import Text
@@ -23,10 +24,19 @@ def _ticks(low, high, count):
     return tuple(i * spacing for i in range(first, last + 1))
 
 
-def _format(value, digits):
-    for unit, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "k"), (1., "")):
-        if abs(value) >= unit or not suffix:
-            return f"{value / unit:.{digits}g}{suffix}"
+def _format(value, tolerance):
+    for unit, suffix in ((10**12, "T"), (10**9, "B"), (10**6, "M"), (1000, "k"), (1, "")):
+        if abs(value) >= unit:
+            break
+    # Distinct labels can still misstate a tick by a whole interval at a
+    # suffix boundary. Check the printed decimal, not its rounded float.
+    for digits in (6, 9, 12, 15, 17):
+        number = f"{value / unit:.{digits}g}"
+        if abs(Fraction(number) * unit - Fraction(value)) < tolerance:
+            return number + suffix
+    # Scaling by the suffix itself lost precision. Twenty significant
+    # digits resolve a thousandth of even a single binary64 ulp.
+    return f"{value:.20g}"
 
 
 def axis(values, length, key, *, vertical=False, zero=False):
@@ -44,19 +54,14 @@ def axis(values, length, key, *, vertical=False, zero=False):
         ticks = _ticks(low, high, count)
         if len(ticks) < 2 or any(a >= b for a, b in zip(ticks, ticks[1:])):
             continue
-        for digits in (6, 9, 12, 15, 17):
-            texts = [_format(tick, digits) for tick in ticks]
-            if len(set(texts)) == len(texts):
-                break
-        else:
-            continue
-        gap = length / (len(ticks) - 1)
+        tolerance = .001 * min(b - a for a, b in zip(ticks, ticks[1:]))
+        span = ticks[-1] - ticks[0]
         labels = []
         prev = None
-        for i, text in enumerate(texts):
-            label = Text(text, font_size=26, color="#efefef", key=key(i))
+        for i, tick in enumerate(ticks):
+            label = Text(_format(tick, tolerance), font_size=26, color="#efefef", key=key(i))
             size = label.height if vertical else label.width
-            if prev is not None and .5 * (prev + size) + .08 > gap:
+            if prev is not None and .5 * (prev + size) + .08 > length * ((tick - ticks[i - 1]) / span):
                 break
             labels.append(label)
             prev = size
