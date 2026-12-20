@@ -4,8 +4,8 @@ directory). Its wire on the tree's presence (`listpresence.TREE`, the default be
 byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and, by digest, to
 TRUNK's (the base f5d13d3a0's, retaken when Tex glyphs became LaTeX's Computer Modern outlines
 and when Text's default face became Noto Serif; a package is `pld-ir build` of the wire and the
-blobs it names, so equal wires are equal packages); its default wire (the scene-list model's arm
-since stage C) is compared with the digest stage C took. The digests were taken on linux; a
+blobs it names, so equal wires are equal packages); its explicit model wire is compared with the
+digest stage C took. Native builds use the tree. The digests were taken on linux; a
 platform without its own is compared with the tree-only wire alone. Measuring needs
 `pld-measure` (PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local
 blob store (the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why.
@@ -60,6 +60,9 @@ TRUNK = {
         "vertex_form": "b4848cdb3167648074d9316a89e0594444fc66928c3c7e50ce20af8b914252b1",
         "circle_area": "2e84b02b00279a28adf6e5107f0bac435e6fcecee0b75d019fb43a88d92eda8f",
         "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
+        # The comparison's independent wait and capture add two timing intervals;
+        # all 207 default frames keep their snapshot hashes on both arms.
+        "live_tangent": "6d98253622af723adbf34e552afda7bd5d64573b797f3cfe1fb787582d695fbc",
     },
 }
 
@@ -77,6 +80,8 @@ MODEL = {
         "vertex_form": "d95429da0283f156dd161f7e63d7d5a380172d575c80aa74347b3aa250e34037",  # moved as TRUNK's
         "circle_area": "06c43f13f3a4bf87a3895d9fb984ae11e46f2b5aa30246b7215b2bb03c2bf63d",
         "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
+        # Sequential under Parallel takes the tree arm, dropping redundant PaintRank properties.
+        "live_tangent": "6d98253622af723adbf34e552afda7bd5d64573b797f3cfe1fb787582d695fbc",
     },
 }
 
@@ -123,6 +128,7 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
     except UnboundSpeech as e:
         pytest.skip(f"{name}: its speech is not in the local blob store (ci/blobs/k9.json): {e}")
     tree, only = _wire(_scene(script), LP.TREE), _wire(_scene(script), LP.TREE_ONLY)
+    assert default == only, f"{name}: a historical replay changed the native wire"
     assert tree == only, f"{name}: the model's run changed the tree's wire"
     platform = "linux" if sys.platform.startswith("linux") else sys.platform
     from .base_outcomes import versionless
@@ -132,4 +138,5 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
         assert hashlib.sha256(versionless(tree)).hexdigest() == want, f"{name}: the tree's wire is not trunk's"
     want = MODEL.get(platform, {}).get(name)
     if want is not None:
-        assert hashlib.sha256(versionless(default)).hexdigest() == want, f"{name}: not the model's wire at stage C"
+        model = _wire(_scene(script), LP.MODEL)
+        assert hashlib.sha256(versionless(model)).hexdigest() == want, f"{name}: not the model's wire at stage C"

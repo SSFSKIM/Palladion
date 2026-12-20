@@ -460,6 +460,8 @@ public:
                           // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
         FailTextureView,  // Vulkan: the next view creation, a texture's or a render pass's attachment's, fails as a
                           // driver out of memory would (the texture, or the recording, is refused; not in testkit.h)
+        PoolAllocatorBeforeItsCommandBuffers,  // Metal: the next submission's completion gives each allocator back
+                                               // before its command buffers, the order before the allocator's rule
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.
@@ -500,6 +502,13 @@ public:
     virtual uint64_t removalsHeld() const { return 0; }
     // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
     virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
+    // The command allocator's rule (Metal under validation; testkit.h, AllocatorRule): its counts, and the testing hold
+    // of the command buffers it gives back (false where there is none).
+    struct AllocatorRuleCounts {
+        uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
+    };
+    virtual AllocatorRuleCounts allocatorRule() { return {}; }
+    virtual bool holdCommandBuffers(bool) { return false; }
     // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's
     // pMessageIdName; empty elsewhere): the error's text stays as the driver gave it, its id a field beside it.
     virtual std::vector<std::string> validationErrorIds() const { return {}; }

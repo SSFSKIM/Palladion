@@ -478,5 +478,50 @@ TEST(SceneHashes, APlaceHashesItsFieldsAndNoOther) {
   EXPECT_NE(overlay_step_hash(OverlayHeader{{1, 0, 0, 1, 0, 0}, 1}, list), overlay_step_hash(std::nullopt, list));
 }
 
+// The Encoder hands BLAKE3 its parts in pieces of its own choosing (a buffer, or a long part straight
+// from where it lies): the hash is BLAKE3's over the bytes in order whatever their cut, and every byte
+// reaches the tap. Parts of every length about the buffer's edges, a long span of hashes and a short
+// one, at every offset in the buffer.
+TEST(SceneHashes, AnEncodersHashIsItsBytesWhateverTheirCut) {
+  std::vector<std::uint8_t> data(5 * Encoder::kBuffer + 77);
+  for (std::size_t i = 0; i < data.size(); ++i) data[i] = std::uint8_t(i * 131 + 7);
+  std::vector<Hash> leaves(kLeafGroup + 3);
+  for (std::size_t i = 0; i < leaves.size(); ++i) leaves[i] = ir::blake3(std::span(data).subspan(i % 64, 8));
+  const std::string domain = "palladion.test.cut";
+  const std::size_t K = Encoder::kBuffer;
+  const std::size_t F = K - (8 + domain.size());  // the first part's length that fills the buffer exactly
+  const std::vector<std::vector<std::size_t>> cuts = {
+      {1}, {F - 1}, {F}, {F + 1}, {F - 1, 1}, {F, 1}, {F, K}, {F, K + 1}, {F + 1, K - 1}, {3, 2 * K, 5},
+      {F, 3 * K - 1, 2}, {7, 7, 7, 4 * K}, {5 * K + 77 - 16}};
+  for (const auto& cut : cuts)
+    for (const bool spans : {false, true}) {
+      std::vector<std::uint8_t> tap;
+      Encoder e(domain, &tap);
+      std::size_t at = 0;
+      for (std::size_t n : cut) {
+        n = std::min(n, data.size() - at);
+        e.raw(data.data() + at, n);
+        at += n;
+      }
+      if (spans) e.hashes(leaves).hashes(std::span<const Hash>(leaves).first(3)).hash(leaves[0]);
+      const Hash got = e.done();
+      std::vector<std::uint8_t> want;
+      const std::uint64_t len = domain.size();
+      want.insert(want.end(), reinterpret_cast<const std::uint8_t*>(&len), reinterpret_cast<const std::uint8_t*>(&len) + 8);
+      want.insert(want.end(), domain.begin(), domain.end());
+      want.insert(want.end(), data.begin(), data.begin() + std::ptrdiff_t(at));
+      if (spans) {
+        for (const Hash& h : leaves) want.insert(want.end(), h.bytes.begin(), h.bytes.end());
+        for (std::size_t i = 0; i < 3; ++i) want.insert(want.end(), leaves[i].bytes.begin(), leaves[i].bytes.end());
+        want.insert(want.end(), leaves[0].bytes.begin(), leaves[0].bytes.end());
+      }
+      EXPECT_EQ(tap, want) << "cut " << cut.size() << " spans " << spans;
+      EXPECT_EQ(got, ir::blake3(want)) << "cut " << cut.size() << " spans " << spans;
+    }
+  // A group's hash over a span equals the per-leaf form's.
+  const std::span<const Hash> group = std::span<const Hash>(leaves).first(kLeafGroup);
+  EXPECT_EQ(leaf_group_hash(group), leaf_group_hash(0, group.size(), [&](std::size_t i) -> const Hash& { return group[i]; }));
+}
+
 }  // namespace
 }  // namespace palladion::scene

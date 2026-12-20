@@ -19,6 +19,7 @@
 //! space, or the space Typst omits next to an Inner atom.
 use std::collections::{HashMap, HashSet};
 
+use mitex_parser::spec::{ArgPattern, ArgShape};
 use mitex_parser::syntax::{SyntaxElement as El, SyntaxKind as K, SyntaxNode};
 use typst::utils::default_math_class;
 use unicode_math_class::MathClass;
@@ -219,25 +220,63 @@ fn row_skip(el: &El) -> Option<((u32, u32), f64)> {
     from.filter(|_| !open).map(|a| ((a, a + 1), 0.0))
 }
 
-/// Whether a script's base argument is a braced group that TeX sets as one box: a group
-/// (through groups that hold only a group) that is not empty and not a lone ordinary atom
-/// (TeX unpacks only that, §1186).
-fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
-    let solid = |n: &SyntaxNode| -> Vec<El> {
-        n.children_with_tokens()
-            .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), K::TokenLBrace | K::TokenRBrace))
-            .collect()
+/// A node's children that are neither trivia nor its own braces.
+fn solid(n: &SyntaxNode) -> Vec<El> {
+    n.children_with_tokens()
+        .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), K::TokenLBrace | K::TokenRBrace))
+        .collect()
+}
+
+/// A node's children that emit something: [`solid`] without the argumentless commands
+/// the specification writes as nothing (`\relax`, `\mathstrut`).
+fn atoms_of(n: &SyntaxNode) -> Vec<El> {
+    solid(n).into_iter().filter(|c| !silent(c)).collect()
+}
+
+/// Whether an item is an argumentless command the specification writes as nothing.
+fn silent(el: &El) -> bool {
+    let name = match el {
+        El::Token(t) if t.kind() == K::TokenCommandSym => t.text().trim_start_matches('\\').to_string(),
+        El::Node(n) if n.kind() == K::ItemCmd && !n.children().any(|x| x.kind() == K::ClauseArgument) => cmd_name(n).unwrap_or_default(),
+        _ => return false,
     };
+    crate::spec::spec().get_cmd(&name).is_some_and(|c| {
+        c.alias.as_deref() == Some("") && matches!(c.args, ArgShape::Right { pattern: ArgPattern::None })
+    })
+}
+
+/// Whether a script's base argument is a braced group that TeX sets as one box
+/// ([`boxed_group`]).
+fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
     let [El::Node(g)] = &solid(base)[..] else { return false };
-    if g.kind() != K::ItemCurly {
-        return false;
-    }
-    let mut inner = solid(g);
+    g.kind() == K::ItemCurly && boxed_group(g, sym_char)
+}
+
+/// Whether a math group `{…}` is a box in TeX: a group becomes an ordinary atom whose
+/// nucleus is its list (The TeXbook, ch. 17), which TeX sets as one box, unless the list
+/// is a lone ordinary atom without scripts, which TeX unpacks (§1186). So a group that is
+/// not empty and not that (through groups that hold only a group) is one box.
+fn boxed_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    let mut inner = atoms_of(g);
     while let [El::Node(n)] = &inner[..] {
-        if n.kind() != K::ItemCurly {
-            break;
+        match n.kind() {
+            K::ItemCurly => inner = atoms_of(&n.clone()),
+            K::ItemCmd => match arg_shape(&cmd_name(n).unwrap_or_default()) {
+                // a style or colour declaration and the list it holds (`{\displaystyle =b}`):
+                // a list that is not a lone atom
+                // (unless what it holds is a lone large operator, which a box would set at
+                // its text size: [`lone_large_operator`])
+                Some(ArgShape::Right { pattern: ArgPattern::Greedy } | ArgShape::InfixGreedy) => return !lone_large_operator(g, sym_char),
+                // a postfix command (`\limits`) keeps the class of the atom before it
+                Some(ArgShape::Left1) if lone_large_operator(g, sym_char) => return false,
+                Some(ArgShape::Left1) => {
+                    let Some(a) = n.children().find(|x| x.kind() == K::ClauseArgument) else { break };
+                    inner = atoms_of(&a);
+                }
+                _ => break,
+            },
+            _ => break,
         }
-        inner = solid(&n.clone());
     }
     match &inner[..] {
         [] => false,
@@ -249,6 +288,10 @@ fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> 
                     let Some(n) = one.as_node() else { return false };
                     let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
                     let name = cmd_name(n).unwrap_or_default();
+                    // a decorated relation (`\overset{A}{=}`)
+                    if relation_base(n, &name, sym_char) {
+                        return true;
+                    }
                     cmd_class(&name, if has_args { None } else { sym_char(&name) }) != TC::Ord
                 }
                 K::ItemAttachComponent => true,
@@ -256,11 +299,85 @@ fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> 
                     let name = one.to_string().trim_start_matches('\\').to_string();
                     cmd_class(&name, sym_char(&name)) != TC::Ord
                 }
+                // Inner atoms: `\left…\right`, a delimited matrix
+                K::ItemLR => true,
+                K::ItemEnv => one.as_node().is_some_and(|n| delimited_env(&env_name(n))),
                 _ => one.as_token().is_some(),
             }
         }
         _ => true,
     }
+}
+
+/// Whether a group in a math list is a bare group that TeX sets as one box
+/// ([`boxed_group`]). The braces that are all of an argument are the argument's (a
+/// command's `\frac{a}{b}`, a nucleus's, which [`boxed_nucleus`] decides, a script's
+/// `x^{2}`); a group among other items of an argument (a greedy one, `\displaystyle a{=}b`,
+/// or a nucleus with the run before it) is bare. A group holding a row or column break is
+/// a matrix cell's (`x{\\}x`), which the emitter sets otherwise.
+fn bare_group(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    if let Some(p) = g.parent() {
+        match p.kind() {
+            K::ItemAttachComponent => return false,
+            K::ClauseArgument => {
+                let owner = p.parent();
+                let list = match owner.as_ref().map(|o| (o.kind(), o)) {
+                    // a greedy command's argument and an infix command's sides are lists
+                    // (`\displaystyle{=}`, `{=}\over 2`); its other arguments are not
+                    Some((K::ItemCmd, o)) => {
+                        let name = cmd_name(o).unwrap_or_default();
+                        matches!(arg_shape(&name), Some(ArgShape::InfixGreedy | ArgShape::Right { pattern: ArgPattern::Greedy }))
+                    }
+                    // a nucleus with the run before it (`2{,}5^2`)
+                    _ => p.children_with_tokens().filter(|c| !c.kind().is_trivia()).count() > 1,
+                };
+                if !list {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    // (the parser counts a row break as trivia)
+    let breaks = g.children_with_tokens().any(|c| matches!(c.kind(), K::ItemNewLine | K::TokenAmpersand));
+    !breaks && !lone_large_operator(g, sym_char) && boxed_group(g, sym_char)
+}
+
+/// Whether a group holds only a large operator's symbol (`{\sum}`, `{\int\limits}`).
+/// Typst's `class` on a lone item reclasses the item itself rather than boxing it, and a
+/// symbol that is no longer a large operator is not set at its display size; left in the
+/// list, it keeps that size and is spaced as an operator (TeX: an ordinary box).
+fn lone_large_operator(g: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    let mut inner = atoms_of(g);
+    while let [El::Node(n)] = &inner[..] {
+        match n.kind() {
+            K::ItemCurly => inner = atoms_of(&n.clone()),
+            // a postfix command (`\limits`) holds the atom before it, a declaration
+            // (`\displaystyle`) the list after it
+            K::ItemCmd
+                if matches!(
+                    arg_shape(&cmd_name(n).unwrap_or_default()),
+                    Some(ArgShape::Left1 | ArgShape::Right { pattern: ArgPattern::Greedy })
+                ) =>
+            {
+                let Some(a) = n.children().find(|x| x.kind() == K::ClauseArgument) else { break };
+                inner = atoms_of(&a);
+            }
+            _ => break,
+        }
+    }
+    let name = match &inner[..] {
+        [El::Token(t)] if t.kind() == K::TokenCommandSym => t.text().trim_start_matches('\\').to_string(),
+        [El::Node(n)] if n.kind() == K::ItemCmd && !n.children().any(|x| x.kind() == K::ClauseArgument) => cmd_name(n).unwrap_or_default(),
+        _ => return false,
+    };
+    let ch = sym_char(&name);
+    ch.is_some() && cmd_class(&name, ch) == TC::Op
+}
+
+/// How mitex's specification reads a command's arguments.
+fn arg_shape(name: &str) -> Option<ArgShape> {
+    crate::spec::spec().get_cmd(name).map(|c| c.args.clone())
 }
 
 fn length_em(s: &str) -> f64 {
@@ -303,6 +420,11 @@ pub(crate) struct Decisions {
     /// CST offsets of braced groups that are a script's nucleus and are one box in TeX:
     /// not a lone ordinary atom (TeX unpacks only that, §1186).
     pub boxed_nucleus: HashSet<u32>,
+    /// CST offsets of math groups that are not a command's argument, a script or a
+    /// nucleus (those have their own rules) and are one box in TeX ([`boxed_group`]): an
+    /// ordinary atom to their neighbours whatever their atoms' classes (`1{,}000`,
+    /// `4{:}58`, `a{=}b`).
+    pub boxed_group: HashSet<u32>,
     /// CST offsets of relations that carry a script: TeX sets it to their right (it gives
     /// limits only to `\mathop` atoms), where Typst would set it above.
     pub script_rel: HashSet<u32>,
@@ -967,6 +1089,9 @@ fn collect(
             K::ItemCurly => {
                 atoms.push(Atom::plain(start, TC::Ord));
                 if let Some(n) = c.as_node() {
+                    if bare_group(n, sym_char) {
+                        d.boxed_group.insert(start);
+                    }
                     list(n, style, d, sym_char);
                 }
             }

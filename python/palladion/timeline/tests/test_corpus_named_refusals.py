@@ -162,8 +162,9 @@ def test_a_succession_whose_clock_maps_a_morph_names_the_sequential_which_builds
 
 def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
     from palladion.morph.family import DuplicateMember
+    from palladion.timeline.owners import OwnerRefused
 
-    def case(copies: int):
+    def case(copies: int, *, independent=False):
         s = Scene(fps=30)
         x0, x1, x3 = Square(), Dot(), Square()
         t1, t2, t3, t6, t7, t8, t9 = Dot(), Dot(), Circle(), Square(), Circle(), Star(), Star()
@@ -174,7 +175,11 @@ def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
         t4 = VGroup(VGroup(t6, t7), t8, t9)
         s.add(x3, x1, g2)
         i_a6 = ReplacementTransform(g1, t4)
-        head = (Parallel(ReplacementTransform(x3, t1), LaggedStart(ReplacementTransform(x3, t2))),
+        other = x3
+        if independent:
+            other = x3.copy()
+            s.add(other)
+        head = (Parallel(ReplacementTransform(x3, t1), LaggedStart(ReplacementTransform(other, t2))),
                 FadeTransform(x1, t3))
         if copies < 2:
             s.timeline = Sequential(*head, Parallel(FadeOut(g0, g1), i_a6))
@@ -191,7 +196,13 @@ def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
     s, item = case(1)
     _refused(s.to_wire, DuplicateMember, "MORPH_DUPLICATE_MEMBER",
              r"<Square> is in the family of .* twice \(as its member \[0\]\[0\] and as \[2\]\)", item)
-    case(2)[0].to_wire()
+    # A different ambiguity remains in the prefix: the same square
+    # cannot be replaced twice simultaneously and then addressed as a
+    # member. Use an independent square for the second transform too.
+    with pytest.raises(OwnerRefused, match="slots cannot be resolved") as err:
+        case(2)[0].to_wire()
+    assert err.value.kind == "unresolved"
+    case(2, independent=True)[0].to_wire()
 
 
 def test_a_copy_of_a_shape_never_on_screen_morphs_from_it_and_builds() -> None:

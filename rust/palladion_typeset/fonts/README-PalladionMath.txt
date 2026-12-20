@@ -13,7 +13,7 @@ or later (LPPL-1.3c.txt), together with GUST's request that derived fonts and
 their files be renamed. This derived work is distributed under the same terms.
 
 Changes (the only ones; make_palladion_math.py makes them reproducibly). Each of
-1-7 and 11 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
+1-7, 11 and 12 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
 in, as TeX reads it: a value of its TFM files (read with tftopl) or a parameter of
 its METAFONT sources.
   1. Four constants of the OpenType MATH table are set to the classic TeX values
@@ -174,6 +174,17 @@ its METAFONT sources.
      sans B 57 -> 0 (1/1000 em); PalladionMath-metrics.tsv lists them.
      Their advances already are CHARWD, except \mathsf's capital Greek
      (sans bold glyphs, 7-12% wider than cmss10's), which keep theirs.
+ 12. Six AMS symbols take, as change 6 does for cmr, cmmi and cmsy, the
+     width and italic correction of the TFM TeX loads at each style size:
+     msam10/msbm10 for text and display, msam7/msbm7 for scripts,
+     msam5/msbm5 for second-level scripts. They are \angle (778 -> 722 at
+     10 pt), \rightleftharpoons (1018 -> 1000), \therefore and \because
+     (516 -> 667) of msam and \nmid (388 -> 278) and \hbar (576 -> 540) of
+     msbm (1/1000 em), each outline centred in its new advance; each gets
+     two script variants (msam7's \angle is 831, msam5's 1014), made as
+     change 6 makes them, after change 9's glyphs, so that every earlier
+     glyph keeps its id. PalladionMath-metrics.tsv lists them (families msam
+     and msbm). The other AMS symbols keep New Computer Modern's advances.
 Every other glyph, metric and table is untouched.
 
 This file is not the original New Computer Modern Math and must not be

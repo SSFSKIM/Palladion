@@ -6,6 +6,7 @@ from .fade import FadeTransform, FadeTransformPieces
 from .matching import TransformMatchingShapes
 from .kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
 from .transform import ReplacementTransform, Transform
+from .terms import TransformMatchingTex
 
 __all__ = ["ReplacementTransform", "Transform", "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform",
-           "FadeTransform", "FadeTransformPieces", "TransformMatchingShapes"]
+           "FadeTransform", "FadeTransformPieces", "TransformMatchingShapes", "TransformMatchingTex"]

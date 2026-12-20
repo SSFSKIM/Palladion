@@ -154,7 +154,8 @@ class _Place:
 def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
-    default, is the scene-list model's (C3 AD17 stage C), the tree's where the model stops.
+    default, uses the declared introductions, removals and placements. Only the explicit
+    historical clock retains the scene-list replay.
     `for_build`: the compile refuses where its order needs a solver and none answers
     (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
@@ -170,6 +171,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
             from .view import emit
 
             emit(scene, compiler)
+            if "lens" in compiler.__dict__ and not compiler._manim_clock():
+                compiler.lens.bind_live_boxes()
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
@@ -214,7 +217,11 @@ class Compiler(PresenceMixin):
         from . import listpresence
 
         self.s, self.core = scene, scene.core
-        self.arm = listpresence.MODEL if arm is None else arm  # the default: the model's arm (AD17 stage C)
+        # Never choose the meaning of an earlier edit by whether a replay
+        # recognizes the entire score. Keep that replay for explicit comparisons.
+        if arm is None:
+            arm = listpresence.MODEL if self._manim_clock() else listpresence.TREE_ONLY
+        self.arm = arm
         self.for_build = for_build
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):
@@ -254,9 +261,8 @@ class Compiler(PresenceMixin):
 
     @property
     def owners(self) -> owners.Owners:
-        """Per timeline item, which owners Manim's clean-up has written into by its start and
-        what each holds then (`owners.py`): the timeline as authored, played once through
-        Manim's scene lists. The compile makes it once the solve is read (`compile`, step
+        """Which owners have been edited by each item's start and what they
+        hold then (`owners.py`). The compile makes it once the solve is read (`compile`, step
         4) for `owners.refuse` and the lens; asked of a compiler that has not
         compiled, it is made then, from the tree alone."""
         got = self.__dict__.get("_owners")
@@ -669,6 +675,11 @@ class Compiler(PresenceMixin):
         self._check_tilts()
         self._hooks("_check")
         if "lens" in self.__dict__:
+            # Presence needs authored operands. Resolve holds first, while
+            # builders and nested groups still name their planned subjects;
+            # freeze_unwritten can be the first reader of a held channel.
+            for item, _ in self.suspending:
+                self._expression_holds(item)
             self.lens.restore_operands()
         plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
         self._check_following()
@@ -3429,16 +3440,23 @@ class Compiler(PresenceMixin):
             return False
 
         def box(t) -> bool:
+            # A prebound role can move while its original node stands still.
+            # Include the published drawings before deciding to omit a hold.
+            if "lens" in self.__dict__ and not self._manim_clock():
+                return any(drawing(n, t.frame) for n in self.lens.box_drawings(t))
+            return drawing(t.node, t.frame)
+
+        def drawing(node, frame) -> bool:
             curve = False
-            for m in _subtree(t.node):
+            for m in _subtree(node):
                 if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
                     return True
-                if geometry(m) or world(m, t.frame):
+                if geometry(m) or world(m, frame):
                     return True
                 if has(m, "geometry") and any(c.kind == "warp" for c in m.clips("geometry")) and world(m, None):
                     return True
                 curve = curve or isinstance(m, N.ParametricCurve)
-            m = t.frame if curve else None
+            m = frame if curve else None
             while m is not None:
                 if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
                     return True

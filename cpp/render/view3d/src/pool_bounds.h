@@ -1,5 +1,6 @@
 #pragma once
 #include "palladion/gpu/gpu.h"
+#include "palladion/graph/registry.h"
 #include "tail_pages.h"
 
 namespace palladion::render::view3d {
@@ -10,6 +11,17 @@ struct PoolLimits {
 
   A pixels, slot_bytes, bound_ps, dispatch_limit;
   bool apple;
+  std::array<bool, 4> demanded{};
+
+  static PoolLimits for_view(const graph::SizeContext& c, bool apple) {
+    PoolLimits limits{A(c.width) * c.height, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple};
+    for (unsigned k = 0; k < 4; ++k) limits.demanded[k] = c.demanded(2 + k);
+    return limits;
+  }
+
+  static constexpr A ceiling_ps(bool apple) {
+    return 1000 * graph::hard_dispatch_ns(apple ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore);
+  }
 
   tail::U groups() const { return tail::U(std::min<A>(65535, dispatch_limit ? dispatch_limit : 65535)); }
 
@@ -23,7 +35,13 @@ struct PoolLimits {
   }
 
   tail::Reservation pages(tail::Counts requested) const {
-    return tail::reserve(tail::rates(apple), bound_ps, groups(), requested, apple,
+    const auto rates = tail::rates(apple);
+    // A speculative over-target page would raise the estimate of every
+    // repetition. Only this frame's own demand justifies it on Apple.
+    if (apple)
+      for (unsigned k = 0; k < 4; ++k)
+        if (!demanded[k] && !rates.groups_within(bound_ps, k)) requested[k] = 0;
+    return tail::reserve(rates, bound_ps, groups(), requested, ceiling_ps(apple),
                          tail::U(tail::scratch_words(pixels) / tail::key_words));
   }
 
@@ -53,7 +71,7 @@ struct PoolLimits {
     const auto q = pages(requested);
     A words = tail::scratch_words(pixels);
     for (unsigned k = 0; k < 4; ++k) {
-      if (effective[k + 2] && !q.tickets[k]) return false;
+      if (demanded[k] && effective[k + 2] && !q.tickets[k]) return false;
       words += 2ull * q.tickets[k];
     }
     if (words > UINT32_MAX || q.bands() > UINT32_MAX / 3) return false;
