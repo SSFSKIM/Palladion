@@ -55,7 +55,10 @@ On `palladion-l4-spot2` run 1920×1080 then 3840×2160 on one boot,
 driver and daemon binary. Keep `master-1080p`, one shutter step, and
 hardware HEVC at both actual output sizes. This tests native size,
 not the separate `master-4k` preset. Validate then time each extent
-under its own clean gate pin; pins change the job arguments only.
+under its own clean gate pin: `5d8204039` then `6310e9b0a`. Both
+descend from the frozen forecast at `1799197bf` and change only the
+check and time invocations in `ci/jobs.d/c11.toml`. The scorer checks
+both pins and the order of the measured host's sitting timestamps.
 A preemption invalidates the cross-size comparison. Sequential
 measurements cannot exclude drift between sizes.
 

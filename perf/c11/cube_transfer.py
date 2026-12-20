@@ -9,6 +9,10 @@ from . import evidence, revision, screen, transfer30
 
 ROOT = Path(__file__).with_name("cube4k")
 HOST = "palladion-l4-spot2"
+# Both descend from 1799197bf and change only the two ci/jobs.d/c11.toml
+# job arguments. The daemon hash alone doesn't identify the timed Python.
+PINS = {1080: "5d8204039d5c2f891776150791e2e47f5814fea2",
+        2160: "6310e9b0a35c83ce90124256388a4939bfa996bd"}
 FROZEN = "bd83ea1a5667e2867a8cf86d8b7b020665dc4f6d6a4d1643a5cec26aba7fce82"
 MODELS = ("flat", "area", "illustration")
 ARMS = ("redraw", "write-cache")
@@ -66,6 +70,7 @@ def _point(records, height, shot):
     spec = revision._shot_spec(HOST, shot, "master-1080p", verified=True, height=height)
     require(evidence.digest(plan) == evidence.digest(evidence.make_plan(spec)), "plan differs from forecast")
     point = screen._size_point(records, height)
+    require(point["commit"] == PINS[height], "different runner from the booked pin")
     identity = point["identity"]
     require(identity["packages"] == [shot["cpu"][k]["package_hash"] for k in ("first", "edit")],
             "different package from CPU census")
@@ -82,6 +87,9 @@ def score(mid, high):
     a = _point(mid, 1080, shot)
     b = _point(high, 2160, shot)
     screen._matched(a, b)
+    # revision.run stamps time_ns on the measured host; judge requires one
+    # value across each sitting. Argument order alone doesn't prove run order.
+    require(0 < int(mid[1][0]["sitting"]) < int(high[1][0]["sitting"]), "1080p must precede 4K")
     measured, = evidence.judge(*high)["comparisons"]
 
     def prices(predictions):

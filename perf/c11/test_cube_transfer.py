@@ -25,7 +25,9 @@ def sitting(height):
             clips.append(clip)
         r.update(plan_sha256=evidence.digest(plan), host=spec["host"], driver="test", device="vulkan NVIDIA L4",
                  validated_run=f"v{height}", quiet_run=f"t{height}", hold=f"t{height}", sitting=str(height),
-                 commit=sha(height)[:40], boot=sha("boot"), committed=180, files=clips,
+                 commit=("5d8204039d5c2f891776150791e2e47f5814fea2" if height == 1080
+                         else "6310e9b0a35c83ce90124256388a4939bfa996bd"),
+                 boot=sha("boot"), committed=180, files=clips,
                  first_ns=120 if write else 100, wall_ns=100 if write else 80)
     rows[0]["verified_original"] = dict(driver="test", validation=False, device="vulkan NVIDIA L4",
                                         video=rows[0]["files"][0], file_ns=100, verified_ns=500)
@@ -62,7 +64,8 @@ def test_matched_scale_is_not_the_old_forecast_and_regret_charges_both_files():
 
 
 @pytest.mark.parametrize("change", ["boot", "binary", "epoch", "both_packages", "extent", "policy",
-                                    "driver", "missing", "same_gate", "preset", "device"])
+                                    "driver", "missing", "same_gate", "preset", "device",
+                                    "runner", "reversed", "simultaneous"])
 def test_refuse_a_false_transfer(change):
     mid, high = sitting(1080), sitting(2160)
     if change == "missing":
@@ -79,6 +82,10 @@ def test_refuse_a_false_transfer(change):
             r["files"][1]["readbacks"] = 0
         if change == "same_gate":
             r["validated_run"] = "v1080"
+        if change == "runner":
+            r["commit"] = sha("same daemon, other Python runner")[:40]
+        if change in ("reversed", "simultaneous"):
+            r["sitting"] = "900" if change == "reversed" else "1080"
         if change == "preset":
             r["files"][1]["preset"] = "master-4k"
     for _, rows in (mid, high):
