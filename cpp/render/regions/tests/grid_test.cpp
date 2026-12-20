@@ -816,7 +816,8 @@ TEST_F(MathPackage, StreamOnly) {
   EXPECT_EQ(partial, window ? 580u : edited ? 6u : 13u);
   if (!window) EXPECT_LT(handoff, 12060444u) << "still sent all populated pages";
   if (!edited && !window) {
-    EXPECT_LT(total.sites, 14164128u) << "no exclusion before resolving";
+    EXPECT_LT(total.compared, 87066624u) << "compared all 32 opening records per candidate";
+    EXPECT_LT(total.sites, 6857664u) << "replayed every lane of every candidate page";
     EXPECT_LT(total.patches, 66898432u) << "stored whole later pages";
     EXPECT_LT(total.loads, 6193152u) << "gather reread unchanged lanes";
   }
