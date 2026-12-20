@@ -465,6 +465,7 @@ public:
             case Hook::ThrowSubmission: armThrow = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
+            case Hook::PoolAllocatorBeforeItsCommandBuffers: return false;  // Metal's
         }
         return false;
     }
