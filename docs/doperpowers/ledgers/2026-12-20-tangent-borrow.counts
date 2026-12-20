@@ -1,0 +1,82 @@
+# e234406df direct
+PAIR_SHA256 bad9838d1fc6d434f5001e4a4d6cefa8652e60c2375b57f20b9d8de9173b47d9
+key_changes [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] new_distinct 24
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8351601 fragment_merges=0
+donor.mkv source before submitted 240 pipe_B 1990656000
+donor.mkv packets 240 payload_B 15119154 closed_B 15122394
+DONOR starts + projected edit spans [(1800, 1872, 'keep'), (1872, 1932, 'repair'), (1932, 2040, 'keep')] units 20 conditional_keep 180 conditional_repair 60 REFUSED stale unit (1872, 1884) first mismatch 1878
+frame=1872 background_srgb=0,0,0 linear_half=0,0,0
+sparse headers=486000 spans=130285 sites=3763472 visits=15338976 paint_hits=4171472 covered=2101396 overflows=0 restarts=1 clear_sites=2011232 restore_sites=880 written_B=23102336 history_B=64800 pixel_B=192
+arm=repair submitted=60 reset=1 padded_control=0 cow=0 cow_active_B=0 frame_buf_peak_B=8356352 writer_and_pin_peak_B=8356352 packet_buf_peak_B=70065 painter_object_B=192 process_peak_KiB=212188 raw_pipe_B=0 codec_in_B=497664000 payload_B=3802405 avio_B=3804141
+CPU borrowed [1872,1932) inline=120 resource=2400 strokes=1020
+CLOSED before fresh 3588c8f3001e0934b712c37368788164c1483269a10c8ea8dbf27ca1f32e6ced
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8361436 fragment_merges=0
+fresh.mkv source after submitted 240 pipe_B 1990656000
+repair.mkv packets 60 payload_B 3802405 closed_B 3803629
+part-000.mkv packets 72 payload_B 4533378 closed_B 4534769
+part-001.mkv packets 60 payload_B 3785709 closed_B 3786968
+part-002.mkv packets 108 payload_B 6800067 closed_B 6801855
+joined.mkv packets 240 payload_B 15135850 closed_B 15139090
+fresh.mkv packets 240 payload_B 15135850 closed_B 15139090
+donor.mkv decoded 240 rgba_sha256 1035aa4482850cba4c93dc7242536c296727f6615cf6c16922fb3bfb2af00c34
+repair.mkv decoded 60 rgba_sha256 551bd254ab6cbe461aed91e88c1c048cb5f5c3e03b2e91e0f2b2ce6c2f954f96
+part-000.mkv decoded 72 rgba_sha256 c34069f6fa6ed500ced05a7c256fa1d8a22b01f12328e20cc971ceedcf8d8c88
+part-001.mkv decoded 60 rgba_sha256 7ea47f397d5dbf8b2f169564dcd1c1672c18ae596b440f2439df13dbbafd358d
+part-002.mkv decoded 108 rgba_sha256 95c26e3e2e9621504411be8eb76eefdef59af5c40aead9c291c25a24170ae837
+joined.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+fresh.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+REFUSED untreated pixels [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] packets [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924, 1925, 1926, 1927, 1928, 1929, 1930, 1931] and first dirty unit (1872, 1884)
+REMUX split 240 discard 60 join 240 kept 180 kept_B 11333445 repair_B 3802405
+VERIFY probed 1020 decoded 1020 RGBA_B 8460288000
+PASS two packages; CPU Hybrid64 one step; isolated stretches, clock, ordered FFV1 and pixels
+frame=1872 background_srgb=0,0,0 linear_half=0,0,0
+sparse headers=97200 spans=25907 sites=748608 visits=3048048 paint_hits=830208 covered=417434 overflows=0 restarts=2 clear_sites=4022416 restore_sites=0 written_B=19084096 history_B=64800 pixel_B=192
+arm=control submitted=12 reset=2 padded_control=7 cow=1 cow_active_B=8294400 frame_buf_peak_B=8921088 writer_and_pin_peak_B=17277440 packet_buf_peak_B=69041 painter_object_B=192 process_peak_KiB=220896 raw_pipe_B=0 codec_in_B=99532800 payload_B=755844 avio_B=757052
+CPU borrowed [1872,1884) inline=24 resource=480 strokes=204
+control.mkv packets 12 payload_B 755844 closed_B 756540
+control.mkv decoded 12 rgba_sha256 117ea2b49b5d0ecc46ba23803e31f3176445dcb97e021138d53886bee7016ad5
+PASS additional padded/COW/reset control; submissions, probes, decodes 12 extra decoded RGBA_B 99532800
+# 945141dd7 direct + inverse journal
+PAIR_SHA256 bad9838d1fc6d434f5001e4a4d6cefa8652e60c2375b57f20b9d8de9173b47d9
+key_changes [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] new_distinct 24
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8351601 fragment_merges=0
+donor.mkv source before submitted 240 pipe_B 1990656000
+donor.mkv packets 240 payload_B 15119154 closed_B 15122394
+DONOR starts + projected edit spans [(1800, 1872, 'keep'), (1872, 1932, 'repair'), (1932, 2040, 'keep')] units 20 conditional_keep 180 conditional_repair 60 REFUSED stale unit (1872, 1884) first mismatch 1878
+frame=1872 background_srgb=0,0,0 linear_half=0,0,0
+journal renders=25 holds=11 reversals=24 evictions=0 canvas_read_B=6031872 delta_write_B=10816 delta_read_B=10816 peak_delta_B=10816 reserved_delta_B=1048576 edge_capacity=32
+sparse headers=202500 spans=54363 sites=1570336 visits=6401376 paint_hits=1740336 covered=877115 overflows=0 restarts=1 clear_sites=2011232 restore_sites=0 written_B=8305216 history_B=64800 pixel_B=192
+arm=repair submitted=60 reset=1 padded_control=0 cow=0 cow_active_B=0 frame_buf_peak_B=8356352 writer_and_pin_peak_B=8356352 packet_buf_peak_B=70065 painter_object_B=352 process_peak_KiB=212192 raw_pipe_B=0 codec_in_B=497664000 payload_B=3802405 avio_B=3804141
+CPU borrowed [1872,1932) inline=50 resource=1000 strokes=425
+CLOSED before fresh e2bc80d7b2dcfe14e5882a05a2c742bb96842ccebe859a360d6c2c3ebb2510e2
+frame=1800 background_srgb=0,0,0 linear_half=0,0,0
+CPU [1800,2040) inline=480 resource=9600 strokes=4080 covered=8361436 fragment_merges=0
+fresh.mkv source after submitted 240 pipe_B 1990656000
+repair.mkv packets 60 payload_B 3802405 closed_B 3803629
+part-000.mkv packets 72 payload_B 4533378 closed_B 4534769
+part-001.mkv packets 60 payload_B 3785709 closed_B 3786968
+part-002.mkv packets 108 payload_B 6800067 closed_B 6801855
+joined.mkv packets 240 payload_B 15135850 closed_B 15139090
+fresh.mkv packets 240 payload_B 15135850 closed_B 15139090
+donor.mkv decoded 240 rgba_sha256 1035aa4482850cba4c93dc7242536c296727f6615cf6c16922fb3bfb2af00c34
+repair.mkv decoded 60 rgba_sha256 551bd254ab6cbe461aed91e88c1c048cb5f5c3e03b2e91e0f2b2ce6c2f954f96
+part-000.mkv decoded 72 rgba_sha256 c34069f6fa6ed500ced05a7c256fa1d8a22b01f12328e20cc971ceedcf8d8c88
+part-001.mkv decoded 60 rgba_sha256 7ea47f397d5dbf8b2f169564dcd1c1672c18ae596b440f2439df13dbbafd358d
+part-002.mkv decoded 108 rgba_sha256 95c26e3e2e9621504411be8eb76eefdef59af5c40aead9c291c25a24170ae837
+joined.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+fresh.mkv decoded 240 rgba_sha256 a81b163319a9658ebfff678cd3abf9439123ce10f0ed70cfd33ee3f9199b773e
+REFUSED untreated pixels [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924] packets [1878, 1879, 1880, 1881, 1882, 1883, 1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898, 1899, 1900, 1901, 1902, 1903, 1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911, 1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919, 1920, 1921, 1922, 1923, 1924, 1925, 1926, 1927, 1928, 1929, 1930, 1931] and first dirty unit (1872, 1884)
+REMUX split 240 discard 60 join 240 kept 180 kept_B 11333445 repair_B 3802405
+VERIFY probed 1020 decoded 1020 RGBA_B 8460288000
+PASS two packages; CPU Hybrid64 one step; isolated stretches, clock, ordered FFV1 and pixels
+frame=1872 background_srgb=0,0,0 linear_half=0,0,0
+journal renders=7 holds=5 reversals=0 evictions=0 canvas_read_B=1247936 delta_write_B=1528 delta_read_B=0 peak_delta_B=872 reserved_delta_B=1048576 edge_capacity=4
+sparse headers=56700 spans=15112 sites=436768 visits=1777888 paint_hits=484368 covered=243544 overflows=0 restarts=2 clear_sites=4022416 restore_sites=0 written_B=16589564 history_B=64800 pixel_B=192
+arm=control submitted=12 reset=2 padded_control=7 cow=1 cow_active_B=8294400 frame_buf_peak_B=8921088 writer_and_pin_peak_B=17277440 packet_buf_peak_B=69041 painter_object_B=352 process_peak_KiB=220892 raw_pipe_B=0 codec_in_B=99532800 payload_B=755844 avio_B=757052
+CPU borrowed [1872,1884) inline=14 resource=280 strokes=119
+control.mkv packets 12 payload_B 755844 closed_B 756540
+control.mkv decoded 12 rgba_sha256 117ea2b49b5d0ecc46ba23803e31f3176445dcb97e021138d53886bee7016ad5
+PASS additional padded/COW/reset control; submissions, probes, decodes 12 extra decoded RGBA_B 99532800

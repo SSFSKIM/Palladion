@@ -224,3 +224,44 @@ Compute boundaries from absolute **output** ordinal including
 the end, never by adding rounded local durations. This moves whole
 independent units, not an interior splice, a free cut at any frame
 or a production chunking policy.
+
+## Paint into the 60 repair frames without a dense intermediate
+
+[Two passes](2026-12-20-tangent-borrow.counts) with the same stock
+CLI donor, joins and independent fresh checks above. Also build
+pq-tangent-borrow and run tangent_surgery.py with `--borrow`.
+First use e234406df, then 945141dd7 with PLD_TANGENT_UNDO=1.
+This uses pinned CPU pixel arithmetic, not the production GPU sink.
+
+Use the union of all command spans per 64×4 header. Resolve the
+original program with original 4×4 classification at each supported
+column. Write the four BGRA pixels directly on the writable codec
+surface, including transparent holes. Restore *previous-only*
+columns to backdrop (omitting them failed at 0,0 in 0793d1894).
+Reset on new surface without history or changed backdrop. With
+the inverse journal enabled, first verify each scene snapshot's
+frame key against the plan. Hold an identical picture or undo one
+edge on the exact predecessor key. Mark the restored columns for
+future clearing. A miss goes through normal production; eviction
+discards the chain, never a partial transition.
+
+| 60-frame interval | Dense CLI | Borrow | Borrow + inverse |
+|---|---:|---:|---:|
+| Expanded frames / strokes | 60 / 1,020 | 60 / 1,020 | 25 / 425 |
+| Resolved sites | 124,416,000 | 3,763,472 | 1,570,336 |
+| Final pixel writes, B | 497,664,000 | 23,102,336 | 8,305,216 |
+| Raw pipe bytes per crossing | 497,664,000 | 0 | 0 |
+| Logical codec input, B | 497,664,000 | 497,664,000 | 497,664,000 |
+
+The 11 holds and 24 reversals left only 1,352 changed words
+worth saving. This cost 6,031,872 B of old canvas reads, 10,816 B
+of delta writes and as much again in reads. The prototype reserved
+1 MiB for deltas plus edge metadata and 64,800 B of column history.
+The first full paint already costs 8,294,400 B. The 60 pictures
+still incur all snapshot/key checks, encoder inputs and packet
+writes; the joined FFV1 stream has **identical ordered packets**
+to fresh, not necessarily identical container bytes. All 1,020
+verification pictures matched in each pass. No natural copy on
+write. A further 12 submissions separately checked padded stride,
+a retained frame forcing one 8,294,400 B active copy, poisoned
+reset and exact decode. No timing claim or general cache policy.
