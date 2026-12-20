@@ -15,6 +15,7 @@
 #include <optional>
 
 namespace palladion::pq::motion {
+void verify_band(const Frame&,render::tier0::ThreadPool&,const shutter::Background&,int);
 namespace {
 using namespace render::tier0;
 using shutter::check;
@@ -273,6 +274,20 @@ void transfer(Producer::Repair policy,bool direct=false) {
 TEST(Authored, ResidentRows) { transfer(Producer::Repair::ResidentRows); }
 TEST(Authored, RankUnion) { transfer(Producer::Repair::OnDemand); }
 TEST(Authored, Projected) { transfer(Producer::Repair::OnDemand,true); }
+
+TEST(Authored, Flight) {
+  const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
+  ASSERT_TRUE(path && *path);
+  Illustration input(path);
+  ThreadPool pool(1);
+  for (const int position:{200,274}) {
+    SCOPED_TRACE(position);
+    const auto& f=input.expand(position,nullptr);
+    ASSERT_FALSE(input.collapsed());
+    std::cout<<"flight full_bridge frame="<<position<<input.cost<<std::endl;
+    verify_band(f,pool,input.background(),position);
+  }
+}
 
 } // namespace
 } // namespace palladion::pq::motion
