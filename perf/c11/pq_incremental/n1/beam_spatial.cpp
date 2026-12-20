@@ -314,7 +314,7 @@ Page unpack(View bytes){
             const bool change=mask&(1u<<k);
             if(!p.has(i,k)){demand(!change);continue;}
             const U code=change?U(r[Change].get(2)):0;
-            const U q=change?code>>11:0; // negative: ignore spatial default
+            const U q=change?code>>11:mode;
             const auto c=nbr.get(p,i,k);
             demand(q<3&&c[q]);
             restore(r,fans,*c[q],s.steps[k],code);
