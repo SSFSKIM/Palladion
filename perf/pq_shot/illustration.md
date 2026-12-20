@@ -110,7 +110,7 @@ row's global class, ordered span, paint and payload against tagged stock
 strips, including commands that cannot affect the final picture. The
 same wide receiver verifies the image and picks from the original labels.
 
-The vertical bound targets this precise strip builder, not arbitrary
+The control hull targets this precise strip builder, not arbitrary
 image filters. Include a horizontal tangent at y=0 even when coverage
 is zero: it can change the representation of a neighbouring edge.
 A diagonal square cap and acute miter can both reach farther than
@@ -120,6 +120,15 @@ subpixel boundary contact. A larger filter or different stroker would
 need a fresh reach proof. Price the control scan, expansion, deferred
 inputs, reschedules, live geometry and label table; the extra stock
 strips, eager paths and tagged rerun are verification only.
+
+For horizontal rejection the gate needs the **entire** closed outline
+beyond one side, including the sweep's 0.01 px piece guard. At the left
+edge, all deltas of such an outline apply together at column zero and
+their signed crossings cancel per sample in the Hybrid64 integer winding.
+Dropping only a leg can instead remove a fill across the whole width.
+The mixed probe covers both cases and actual near-edge class changes
+on either side. On real input every rejected outline whose stock hull
+reaches a strip must independently clear a horizontal margin of 0.02 px.
 
 Keep the ordinary broad route unless joint wins after charging discovery,
 source walks, saved values, construction, packet and receiver costs. No
