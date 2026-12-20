@@ -23,6 +23,26 @@
 
 namespace room {
 namespace md=motion_detail;
+// Neither vertex equality, matching winding nor shared material is
+// a prerequisite for a source-plane tie. Distinct planes must not tie.
+void tieControl(){
+    Camera c(59.0625);
+    moments::cone::Cone cone(c,{960,540});
+    Triangle a{{-2,5.578491,-2},{2,5.578491,-2},{.1,5.578491,5},0};
+    Triangle b{{3.938532,5.578491,2.758842},{3.938532,5.578491,2.973681},
+               {-4.194854,5.578491,2.973681},1};
+    auto depth=[&](Triangle t){return joint::sparse_detail::setup(cone,c.eye,t,0).z;};
+    auto da=depth(a);
+    auto same=[&](Triangle t){
+        auto db=depth(t);
+        return da.x==db.x&&da.y==db.y&&da.c==db.c;
+    };
+    check(same(b),"flat coordinate split by triangulation");
+    std::swap(b.b,b.c);
+    check(same(b),"flat coordinate split by winding");
+    b.a.y-=1e-9;b.b.y-=1e-9;b.c.y-=1e-9;
+    check(!same(b)&&depth(b).c>da.c,"unequal depths merged");
+}
 void probe(const World& w){
     md::Window win(film::addresses());
     md::Count bills;
@@ -75,7 +95,9 @@ void probe(const World& w){
         }
     }
     std::cout<<"ownerAudit compared="<<compared<<" different="<<different
-             <<" pairs="<<pairs.size()<<" sky="<<unmapped<<" multi="<<multiple<<'\n';
+             <<" pairs="<<pairs.size()<<" sky="<<unmapped<<" multi="<<multiple<<std::endl;
+    check(compared==259200&&!different,"whole owner mismatch");
+    tieControl();
 }
 }
 int main()try{
