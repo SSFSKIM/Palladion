@@ -26,6 +26,12 @@ inline link::Decoded decode(const Step& r){
             edge,line?r.opacity:0.,line};
 }
 
+inline bool selected(const Step& s){
+    double a=decode(s).screen.a;
+    return s.certified||(a>0&&a<1)||s.kind==Kind::Line||s.kind==Kind::Complex||
+           s.kind==Kind::Uncertain||(s.kind==Kind::Zero&&a<1);
+}
+
 // A correct total mass alone cannot detect two sides exchanged.
 // Integrate |T - reduced T| over the source partition, separately
 // from the projected visibility/lighting comparison.
@@ -76,8 +82,7 @@ struct Audit {
             check(loss<1e-9&&error<1e-10,"area or transmission mismatch");
             check((!d.cut&&!uniform)||z>0,"lost positive transmission");
         }
-        return s.certified||(a>0&&a<1)||d.cut||s.kind==Kind::Complex||
-               s.kind==Kind::Uncertain||conflict;
+        return selected(s);
     }
     void print(size_t retained)const{
         std::cout<<"filmAudit sampled="<<pqfilm::detail::count<<" kept="<<retained
@@ -93,7 +98,7 @@ class Pair {
 public:
     std::vector<Pixel> sites;
     int first=-1;
-    explicit Pair(const char* path){
+    explicit Pair(const char* path,bool retainAll=false){
         namespace io=pqfilm::detail;
         std::ifstream in(path,std::ios::binary);
         uint32_t version=0,n=0;
@@ -107,7 +112,7 @@ public:
             check(key==Pixel{item.x,item.y},"changed film selection");
             bool keep=false;
             for(auto& r:item.steps)keep|=audit.visit(r);
-            if(!keep)continue;
+            if(!keep&&!retainAll)continue;
             histories.push_back(std::move(item.steps));
             sites.push_back(key);
         }
