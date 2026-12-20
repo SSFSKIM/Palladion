@@ -31,9 +31,10 @@ struct View {
 // of the original headers, width=64, tiles_x=1, height=4*tiles_y.
 void resolve(const View&, render::tier0::ThreadPool&, render::tier0::Overlay&);
 
-enum class Result { Installed, Hit, Shorter, Oversize };
+enum class Result { Installed, Hit, Shorter, Oversize, Failed };
 struct Cost {
-  Result result{};
+  // A failed attempt still reports its actual fetches and the intact donor.
+  Result result=Result::Failed;
   size_t fetches=0, retained_bytes=0, output_bytes=0;
 };
 
