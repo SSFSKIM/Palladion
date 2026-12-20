@@ -239,6 +239,10 @@ class Producer : private RowEngine::Impl, private Binding {
     for (size_t i=0; i<ids.size(); ++i) {
       const int id=ids[i];
       if (empty[id]) continue;
+      // prepare() saw only unique misses. Count every nonempty occurrence
+      // here, even a move-only draw which has no row or command.
+      if (paint_sources.size()>=kMaxPaints)
+        throw std::length_error("more than 65536 visible draws in one frame (the strip format's paint index)");
       const auto& item=items[id];
       segments+=item.segs.size();
       for (int r=item.row0; r<=item.row1; ++r) {
@@ -276,7 +280,8 @@ class Producer : private RowEngine::Impl, private Binding {
     result.order.reserve(f.overlay[k]->draws.size());
     for (const auto* d : f.overlay[k]->draws)
       if (active(d)) result.order.push_back(key(*d));
-    if (result.order.size()>kMaxPaints) throw std::length_error("fixture exceeds paint bound");
+    // Geometry admission cannot know which resources are empty. A
+    // signature is not a claim that this many paints would be emitted.
     return result;
   }
 
@@ -313,7 +318,6 @@ class Producer : private RowEngine::Impl, private Binding {
       previous.reserve(raw.size());
       for (const auto* d : raw) {
         if (!active(d)) continue;
-        if (previous.size()>=kMaxPaints) throw std::length_error("fixture exceeds paint bound");
         previous.push_back(key(*d));
         draws.push_back(d);
       }
