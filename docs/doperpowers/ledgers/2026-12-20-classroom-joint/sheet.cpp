@@ -173,7 +173,7 @@ struct State {
             <<" decodedPrior="<<reads<<" completeOpaque="<<opaque
             <<" pending="<<mixed[0].keys.size()+mixed[1].keys.size()
             <<" oldAndNewPages="<<source.held()+now.held()
-            <<" peakTwoSites="<<2*sizeof(Site)+peakPrior+peakNew
+            <<" siteCapacityBound="<<(cold?1:2)*sizeof(Site)+peakPrior+peakNew
             <<" mixedCapacity="<<mixed[0].bytes()+mixed[1].bytes()
             <<" mixedWords="<<mixed[0].words.size()+mixed[1].words.size()
             <<" mixedCuts="<<mixed[0].ranges.size()+mixed[1].ranges.size()
@@ -199,6 +199,8 @@ int main(int argc,char** argv)try{
     std::cin.tie(nullptr);
     cout<<std::setprecision(15);
     room::check(argc==6,"expected COLD SUB1 SUB2 FRESH1 FRESH2");
+    for(int i=1;i<=5;++i)for(int j=1;j<i;++j)
+        room::check(!std::filesystem::equivalent(argv[i],argv[j]),"aliased replacement or reference");
     const room::World w(std::cin);
     Audit a,b,c;
     sheet::State state;
