@@ -84,18 +84,24 @@ inline ColdSample coldSample(const std::string& what, const std::string& error, 
   return {ms, {}};
 }
 
+// What a bracket holds, stated by every caller of the validator (no default chooses): Empty, a bracket with no work
+// inside it by construction (the hand-over and the empty pair), whose interval may be zero; Work, a bracket around
+// work, where a zero-length interval is no measurement.
+enum class BracketKind : std::uint8_t { Empty, Work };
+
 // The one bracket validator: the interval between two timestamps of one recording, judged. Every bracket the harness
 // times (a graph's, a run's, the hand-over and the empty pair, the submission pair's) is read through it inside its
 // take, and each way a bracket can be no measurement is a named error, never a zero, a sentinel or an "unanswered"
-// flag: a stamp missing (not answered), pending (still being checked), the pair reversed, or the bracket zero-length.
-inline Measured<std::uint64_t> stampInterval(const std::string& what, std::optional<std::uint64_t> a,
+// flag: a stamp missing (not answered), pending (still being checked), the pair reversed, or, for a Work bracket, the
+// bracket zero-length. An Empty bracket's zero is its measurement.
+inline Measured<std::uint64_t> stampInterval(const std::string& what, BracketKind kind, std::optional<std::uint64_t> a,
                                              std::optional<std::uint64_t> b, std::uint64_t notYet) {
   if (!a || !b) return Measured<std::uint64_t>::failed(what + ": a timestamp was not answered");
   if (*a == notYet || *b == notYet) return Measured<std::uint64_t>::failed(what + ": a timestamp is still being checked");
   if (*b < *a)
     return Measured<std::uint64_t>::failed(what + ": the timestamps are reversed (" + std::to_string(*a) + ", " +
                                            std::to_string(*b) + ")");
-  if (*b == *a)
+  if (*b == *a && kind == BracketKind::Work)
     return Measured<std::uint64_t>::failed(what + ": the bracket is zero-length (both " + std::to_string(*a) + ")");
   return Measured<std::uint64_t>::ok(*b - *a);
 }
@@ -116,11 +122,11 @@ std::optional<std::uint64_t> readStamp(const Recording& rec, std::uint32_t pass,
 // The bracket of `rec` between its Timestamp passes `a` and `z`, read and judged by stampInterval. A first stamp
 // missing or pending is named without reading the second.
 template <class Recording>
-Measured<std::uint64_t> readBracket(const std::string& what, const Recording& rec, std::uint32_t a, std::uint32_t z,
-                                    std::uint64_t notYet) {
+Measured<std::uint64_t> readBracket(const std::string& what, BracketKind kind, const Recording& rec, std::uint32_t a,
+                                    std::uint32_t z, std::uint64_t notYet) {
   const std::optional<std::uint64_t> begin = readStamp(rec, a, notYet);
-  if (!begin || *begin == notYet) return stampInterval(what, begin, begin, notYet);
-  return stampInterval(what, begin, readStamp(rec, z, notYet), notYet);
+  if (!begin || *begin == notYet) return stampInterval(what, kind, begin, begin, notYet);
+  return stampInterval(what, kind, begin, readStamp(rec, z, notYet), notYet);
 }
 
 }  // namespace palladion::graph::check

@@ -112,7 +112,7 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
     const std::optional<std::uint64_t> began = readStamp(recording, std::uint32_t(p - 1), gpu::kTimestampNotYet);
     const std::optional<std::uint64_t> ended =  // a first stamp missing or pending is judged without reading the second
         began && *began != gpu::kTimestampNotYet ? readStamp(recording, std::uint32_t(p + 1), gpu::kTimestampNotYet) : began;
-    const Measured<std::uint64_t> m = stampInterval(where, began, ended, gpu::kTimestampNotYet);
+    const Measured<std::uint64_t> m = stampInterval(where, BracketKind::Work, began, ended, gpu::kTimestampNotYet);
     if (m.value) d.measured_ns = *m.value;
     if (!d.measured_ns && (!began || !ended)) {
       ++out.unanswered;
@@ -317,8 +317,9 @@ std::vector<std::uint32_t> segment_commits(const Unit& u) {
 namespace {
 
 // One bracket of run_times, read and judged by the shared validator (take.h): an invalid one is a named error.
-Measured<std::uint64_t> bracket(const gpu::Recording& recording, std::uint32_t a, std::uint32_t z, const std::string& at) {
-  return readBracket(at, recording, a, z, gpu::kTimestampNotYet);
+Measured<std::uint64_t> bracket(const gpu::Recording& recording, std::uint32_t a, std::uint32_t z, const std::string& at,
+                                BracketKind kind) {
+  return readBracket(at, kind, recording, a, z, gpu::kTimestampNotYet);
 }
 
 std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > ~std::uint64_t(0) - b ? ~std::uint64_t(0) : a + b; }
@@ -382,9 +383,9 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     r.unit = unit_index;
     if (u.empty_bracket == 2 && a == 0) {
       if (z != 1) return fail(at + ": the hand-over bracket holds passes");
-      // A stamp missing or pending, or the pair reversed or zero-length, refuses the reading by name: no hand-over is
-      // kept from an invalid bracket, and none enters a median as a zero.
-      const Measured<std::uint64_t> h = bracket(recording, a, z, at + " (the hand-over)");
+      // Empty by construction: a stamp missing or pending, or the pair reversed, refuses the reading by name; a zero
+      // is its measurement.
+      const Measured<std::uint64_t> h = bracket(recording, a, z, at + " (the hand-over)", BracketKind::Empty);
       if (!h.value) return fail(h.error);
       out.handover_ns = *h.value;
       continue;
@@ -493,8 +494,10 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         for (std::size_t k = 0; k < names.size(); ++k) r.columns.push_back({names[k], sums[k]});
       }
     }
-    // The empty bracket and every bracket of work alike: an invalid one refuses the reading by name.
-    const Measured<std::uint64_t> m = bracket(recording, a, z, at + " (" + r.label + ")");
+    // An invalid bracket refuses the reading by name; a zero is accepted only on the empty bracket (nothing between its
+    // stamps by construction), never on a bracket of work (a bracket around no dispatch was skipped above).
+    const Measured<std::uint64_t> m =
+        bracket(recording, a, z, at + " (" + r.label + ")", r.empty ? BracketKind::Empty : BracketKind::Work);
     if (!m.value) return fail(m.error);
     r.measured_ns = *m.value;
     std::string l = name + " " + r.label + ": measured " + ns(double(*r.measured_ns));

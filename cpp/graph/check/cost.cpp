@@ -168,7 +168,7 @@ Measured<double> time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const 
   } catch (const gpu::SubmissionFailed& e) {
     return M::failed(std::string("the cost graph's segment failed: ") + e.what());
   }
-  const Measured<std::uint64_t> t = stampInterval("the cost graph", r->timestamp(stamps.front()),
+  const Measured<std::uint64_t> t = stampInterval("the cost graph", BracketKind::Work, r->timestamp(stamps.front()),
                                                   r->timestamp(stamps.back()), gpu::kTimestampNotYet);
   if (!t.value) return M::failed(t.error);
   return M::ok(double(*t.value) / kReps);

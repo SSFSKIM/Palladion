@@ -149,7 +149,8 @@ ChunkTiming time_chunks(const ChunkKernels& k, const ChunkRun& c, const std::str
     }
     t.segment = sites[*open].segment;
     t.open_stamp = std::uint32_t(sites[*open].ordinal);
-    const Measured<std::uint64_t> b = readBracket(name + ": the chunks' bracket", rec, *open, *close, gpu::kTimestampNotYet);
+    const Measured<std::uint64_t> b =
+        readBracket(name + ": the chunks' bracket", BracketKind::Work, rec, *open, *close, gpu::kTimestampNotYet);
     if (b.value) t.bracket_ns = *b.value;
     else t.error = b.error;
   };
