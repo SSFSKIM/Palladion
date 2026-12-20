@@ -207,8 +207,11 @@ class MovingRegion(Mobject):
         """Manim's first point of the polygon, its first vertex: an expression of what the
         region reads, through the node and its owners (a closed polygon ends where it
         starts, so `get_end` is the same point)."""
+        return self._vertex(0)
+
+    def _vertex(self, index):
         member_read(self)
-        return _row(to_scene(self, frame_of(self).map_groups([(self._vertices[:1], _NONE3)])), 0)
+        return _row(to_scene(self, frame_of(self).map_groups([(self._vertices[index:index+1], _NONE3)])), 0)
 
     def get_end(self):
         return self.get_start()

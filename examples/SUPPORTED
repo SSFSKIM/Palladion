@@ -15,3 +15,5 @@ ranked_dice --size 640x360  # C3 N-data: exact dice distributions, crossing labe
 line_pencil --size 640x360  # C3 N-data: incident lines and their moving coefficients
 birthday --size 640x360  # C3 N-data: a partition passes half at 23 birthdays
 one_stroke --size 640x360  # C3 N-data: editing a network, counting odd vertices and tracing Euler trails
+orbit --size 640x360  # C3 V7: one live velocity field, its analytic orbit and a moving sample
+tangent_zoom --size 640x360  # C3 V7: a 1000x view of tan x at the origin and the branches beyond its poles
