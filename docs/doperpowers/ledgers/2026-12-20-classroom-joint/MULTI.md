@@ -93,3 +93,25 @@ peak@pixel, count of rounded errors above one level. The jump is
 the later minus earlier signed error. `peakZ` and `peakTarget`
 are instantaneous transmission and normalized target-mass gaps,
 not final display errors. No speed or stock packing claim.
+
+## Observed, not extrapolated
+
+Joint source `69cbba7d3`, PASS receipt
+`66fd615f4:docs/doperpowers/ledgers/2026-12-20-classroom-joint/canonical.counts`,
+`multiAlias` through `multiScore`. The band alias differed by 1.08249
+continuous codes. For the actual moving geometry there were only
+11 selected sites, 48 dual cuts among 176 site-steps. Four distinct
+plane pairs took 44 builds, 4,960 bytes including indices, 176
+reads and 98 maximal runs over 22 exposures.
+
+The separate estimate saved polygon divisions (1,428 vs 1,525), but
+integrating overlapping single-layer regions plus the whole required
+2,884 fans vs 1,899 disjoint joint fans. That meant 34,608 vs
+22,788 high shades, plus 8,652 vs 5,697 low checks. Savings in
+cuts alone did not carry over to shading work in this implementation.
+Peak transmission and conditional target gaps were .0295043 and
+.00827872. The paired edit jump peaked at .07594 codes
+at (962,500), vs 8.53e−14 for low vs high joint quadrature. No
+rounded jump residual exceeded one level; that does not establish
+byte equality. The real-site effect here is much smaller than the
+synthetic alias and does not estimate a failure rate on other ink.
