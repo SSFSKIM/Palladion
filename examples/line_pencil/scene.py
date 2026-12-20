@@ -1,4 +1,4 @@
-"""One line for every direction through a fixed point. Their coefficients lie on a line."""
+"""The nonvertical lines through one point form a line in coefficient space."""
 import sys
 from pathlib import Path
 
