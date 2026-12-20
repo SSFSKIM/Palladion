@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "cubic_lift.h"
+#include "w_math.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
@@ -165,13 +166,13 @@ struct Pair {
   RGB bg{0x1p-10f, .125f, .25f};
 
   void build(const FrameContext& plan, const OverlayLists& lists, U unprepared = missing,
-             const perf::pdl::File* file = nullptr, U first = 0) {
+             const perf::pdl::File* file = nullptr, U first = 0, const OverlayLists* production = nullptr) {
     ThreadPool pool(1);
     StripBuilder builder(pool);
     for (U k = 0; k < 8; ++k) {
       StripBuffer ref, candidate;
       if (file) builder.build(perf::pdl::frame(*file, first+k, 1.f), {}, ref);
-      else builder.build(lists.steps.at(k), {}, ref);
+      else builder.build((production ? *production : lists).steps.at(k), {}, ref);
       oracle[k] = raster(ref, pool, !k);
       // A hit supplies the actual product, not an empty or newly built
       // section. Don't call the strip builder on that side in this case.
@@ -208,11 +209,11 @@ struct Pair {
     return records;
   }
 
-  void compare(const FrameContext& plan) {
+  void compare(const FrameContext& plan, U blank = 0xff896303u) {
     const U width = plan.width(), height = plan.height();
     const U cols = (width+63)/64, rows = (height+3)/4;
     const Output empty = finish({}, 0, bg);
-    ASSERT_EQ(empty.rgba, 0xff896303u);
+    ASSERT_EQ(empty.rgba, blank);
     full_rgba.resize(width*height);
     mask.resize(rows*cols);
     // No classification from the reference, no "unchanged means blank".
@@ -379,15 +380,16 @@ TEST(CompactGrid, ZeroHeldTransientPointAlphaAndMissingProof) {
   EXPECT_LT(pair.counts.sites, pair.counts.full);
 }
 
-TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
-  const auto* input = std::getenv("PLD_CUBIC_PDL");
-  if (!input) GTEST_SKIP() << "set PLD_CUBIC_PDL for archived playback";
-  auto file = perf::pdl::read(input);
+// The consumer infers the length of each payload from that frame's
+// directory. No population table or previous frame crosses this boundary.
+struct Export {
   Counts total;
   size_t sent = 0;
   std::ofstream fresh_out, grid_out;
   const bool deliver = std::getenv("PLD_GRID_EXPORT") != nullptr;
-  if (deliver) {
+
+  void open() {
+    if (!deliver) return;
     static_assert(std::endian::native == std::endian::little);
     const auto root = std::filesystem::temp_directory_path();
     ASSERT_TRUE(root.filename().string().starts_with("c12-advisor-stream."));
@@ -396,16 +398,12 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
     grid_out.open(root / "grid.pages", std::ios::binary | std::ios::noreplace);
     ASSERT_TRUE(fresh_out && grid_out);
   }
-  for (U first = 0; first < 120; first += 8) {
-    SCOPED_TRACE(first);
-    const FrameContext plan(pq::math_group(file, first), settings(1920,1080), {}, {}, {}, true, source);
-    Pair pair;
-    ASSERT_NO_FATAL_FAILURE(setup(pair, plan, missing, &file, first));
+
+  void append(U first, const Pair& pair) {
     const auto& c = pair.counts;
     std::cout << "first=" << first << " resolved=" << c.sites << " loads=" << c.loads
               << " directory=" << c.directory << " blank=" << c.blank << '\n';
     ASSERT_LT(c.sites, c.full);
-    EXPECT_LT(c.loads, c.sites);
     EXPECT_GT(c.blank, 0u);
     ASSERT_EQ(pair.mask.size(), 8100u);
     ASSERT_EQ(pair.pages.size() + c.blank, 1920u*1080);
@@ -424,15 +422,63 @@ TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
     total.directory += c.directory;
     total.blank += c.blank;
   }
-  if (deliver) {
-    fresh_out.close();
-    grid_out.close();
-    ASSERT_TRUE(fresh_out && grid_out);
+
+  void finish(const char* label) {
+    if (deliver) {
+      fresh_out.close();
+      grid_out.close();
+      ASSERT_TRUE(fresh_out && grid_out);
+    }
+    std::cout << label << ": full=" << total.full << " resolved=" << total.sites << " loads=" << total.loads
+              << " directory=" << total.directory << " blank=" << total.blank << " handoff=" << sent << '\n';
   }
-  EXPECT_EQ(sent, 3898908u);
-  std::cout << "handoff=" << sent << " bytes, including 121500 directory bytes\n";
-  std::cout << "archive: full=" << total.full << " resolved=" << total.sites << " loads=" << total.loads
-            << " directory=" << total.directory << " blank=" << total.blank << '\n';
+};
+
+TEST(CompactGrid, ArchivedResolveThroughOrderedOutput) {
+  const auto* input = std::getenv("PLD_CUBIC_PDL");
+  if (!input) GTEST_SKIP() << "set PLD_CUBIC_PDL for archived playback";
+  auto file = perf::pdl::read(input);
+  Export output;
+  ASSERT_NO_FATAL_FAILURE(output.open());
+  for (U first = 0; first < 120; first += 8) {
+    SCOPED_TRACE(first);
+    const FrameContext plan(pq::math_group(file, first), settings(1920,1080), {}, {}, {}, true, source);
+    Pair pair;
+    ASSERT_NO_FATAL_FAILURE(setup(pair, plan, missing, &file, first));
+    EXPECT_LT(pair.counts.loads, pair.counts.sites);
+    ASSERT_NO_FATAL_FAILURE(output.append(first, pair));
+  }
+  ASSERT_NO_FATAL_FAILURE(output.finish("archive"));
+  EXPECT_EQ(output.sent, 3898908u);
+}
+
+using pq::MathPackage;
+
+// 15 actual frames (a subset of N1's sequential 0:600). Each is made
+// from eight authored instants; no count or colour comes from the PDL.
+TEST_F(MathPackage, FirstFifteenPages) {
+  Export output;
+  ASSERT_NO_FATAL_FAILURE(output.open());
+  const auto s = settings(width, height);
+  for (U frame = 0; frame < 15; ++frame) {
+    SCOPED_TRACE(frame);
+    ASSERT_NO_FATAL_FAILURE(describe(frame));
+    const FrameContext plan(description, s, {}, {}, {}, true, source);
+    ASSERT_TRUE(plan.local()) << "requires package-bound resource support first";
+    OverlayLists candidate, fresh;
+    const auto bytes = scene::to_snapshot(*description);
+    overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()), width, height,
+                  paths(opened), kFlattenTolerance, candidate);
+    ASSERT_EQ(candidate.steps.size(), steps);
+    ASSERT_NO_FATAL_FAILURE(oracle(frame, fresh));
+    Pair pair;
+    pair.bg = {};  // describe() checked the actual view is black and has no 3D inputs
+    ASSERT_NO_FATAL_FAILURE(pair.build(plan, candidate, missing, nullptr, 0, &fresh));
+    ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+    ASSERT_NO_FATAL_FAILURE(output.append(frame, pair));
+  }
+  ASSERT_NO_FATAL_FAILURE(output.finish("w_math 0:15 s8"));
+  EXPECT_LT(output.sent, 15u * width * height * sizeof(U));
 }
 }  // namespace
 }  // namespace palladion::render::regions
