@@ -18,6 +18,12 @@ The first invocation per original took 631–754 ms. Each version produced one p
 
 On this shared host, starting each edit from source without a warm SDK bytecode cache took 1051–1152 ms (row medians). A separate CPython 3.12 import trace put `import palladion` alone at 733 ms from source versus 199–201 ms with warm bytecode. Measure edit latency with the actual authoring process; a change to the native build alone cannot recover most of this time. These are development measurements, not timed C11 results.
 
+## Timing edits and clock migration
+
+On the same Linux build, wrap each original timeline above in a sequence with a preceding wait of 7 frames, then separately 31 frames, at 30 fps. Rebuild and compare the single-step frame keys starting at that offset. All **2,306 of 2,306** positions retained their keys. Each cut grew by exactly the wait and no more.
+
+A clock change is different from a whole-frame shift. In private copies of the eleven C11 library originals with an explicit legacy clock, remove only that selection and the legacy `frozen_frame` wait arguments. Both versions of every shot built and verified, but **all eleven durations changed** (−8 to +8 frames). Of 20,570 old positions, only 9,928 had the same key at the same index in the 20,594 new positions. The small net difference hides more than a shifted origin: formula and row_swap retained every distinct old key, whereas mvt retained only 268 of 1,766. This measures keys, not picture quality or device time. Keep the historical recordings pinned. C11 owns versioning the replacements; check cue windows and sampled trajectories before retiring the explicit clock.
+
 ## Playback and seeking
 
 - The #553 paired run on 16310286f compared all 207 live_tangent frames across Metal and Vulkan: 196 identical and all 207 passing, no isolation. This was before the K3 glyph repertoire update, not a paired result on #587.
