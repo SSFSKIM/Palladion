@@ -1541,13 +1541,21 @@ TEST(RangeExprPath, ATrimOrDashKeepsTheFootprintButCannotFreezeMovingPointsForAB
     s.base(n, P::StrokeWidth, constant({0.25}));
     return n;
   };
-  const auto trim = line(), dash = line();
+  const auto trim = line(), dash = line(), mode_only = line(), empty_track = line();
+  s.pkg->composition->nodes[mode_only]->kind.AsPath2D()->trim_mode = S::TrimMode::ArcLength;
+  s.track(empty_track, P::TrimEnd);
   s.base(trim, P::TrimEnd, constant({0.5}));
   s.pkg->composition->nodes[dash]->kind.AsPath2D()->dash = std::make_unique<S::DashT>();
   Subject t(s);
   ASSERT_TRUE(t.ok());
   const std::int64_t f = s.frame;
   Oracle o(*t.built, *t.e);
+  for (auto n : {mode_only, empty_track}) {
+    ir::Diagnostics d;
+    const auto box = t.r->box(n, 0, 4 * f, d);
+    ASSERT_TRUE(box) << messages(d);
+    EXPECT_TRUE(box->components[3].contains(2) && box->components[3].contains(6));
+  }
   for (auto n : {trim, dash}) {
     ir::Diagnostics d;
     const auto fp = t.r->footprint(n, 0, 4 * f, d);

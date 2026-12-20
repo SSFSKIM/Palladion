@@ -385,6 +385,28 @@ TEST(LayoutAvoid, TrackerDrivenExpressionVerticesBlockOnlyTheSweptCandidates) {
   }
 }
 
+// The outer lines hold the points box still. The middle line jumps over the origin; the
+// sweep blocks that candidate, but only the candidate on the right line has a witnessed hit.
+TEST(LayoutAvoid, AJumpAcrossACandidateIsNotAWitnessedCollision) {
+  using V = S::PathVerb;
+  et::Package p;
+  p.t().root = p.seq({p.frames(120)});
+  const ev::E one = p.b.constant(1), four = p.b.constant(4);
+  const ev::E x = ev::select(ev::lt(p.b.time(), one), p.b.constant(-2), p.b.constant(2));
+  const auto lines = p.expr_path(0, et::path_verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}),
+                                 {-four, -one, -four, one, x, -one, x, one, four, -one, four, one});
+  p.base(lines, P::FillOpacity, et::constant({0}));
+  p.base(lines, P::StrokeWidth, et::constant({0.04}));
+  const auto label = square(p, 0.2);
+  avoid(p, label, {{0, 0}, {4, 0}}, {lines});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0, 0): the build could not separate it from ")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (4, 0): ExprPath (node 1, scene.py:11) is in the way at frame 0")) << m[0];
+}
+
 // ------------------------------------------------------------------ 3. a filled obstacle
 
 // UR lies inside a square of half-size 2 about (0.5, 0.5), meeting none of its edges: filled, it is
