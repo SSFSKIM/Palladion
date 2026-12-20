@@ -1,0 +1,38 @@
+# b56ec138a + 448966de6 Linux C++20 CPU; no timings
+meshTriangles=993444 meshPayload=66704336
+width=320 frame=50 union=307 cuts=2069 pieces=3378 uncut=387
+brute vertices=3998536 triangles=7931072 rows=567090 boxPairs=4007 triangleMatches=3531 vertexBytes=8388608 blocked=27 poseBlocked=216 laneBlind=0 openBlind=0 oldOverlap=0
+fixed rays=9824 tests=88476 firstForeign=761 foreignBeforeBar=334
+packet pass=264 reject=43 invalid=0 false=0 old=108 extra=156 lost=0 declinedR15Clear=16 guardPayload=6355 queries=19 floorCorners=76 draws=182 boxes=498 planePairs=1422 boxReject=332 facesPruned=16255512 firstAmbiguousLeaf=3 facesUnvisitedAfterRefusal=2580784 badDomain=0 clearAtRoots=3
+scalar pass=280 reject=27 invalid=0 false=0 old=108 extra=172 lost=0 declinedR15Clear=0 guardPayload=3899 queries=307 floorCorners=1228 draws=3167 boxes=8979 planePairs=25868 boxReject=5979 facesPruned=285453596 firstAmbiguousLeaf=27 facesUnvisitedAfterRefusal=18901292 badDomain=0 clearAtRoots=42
+width=320 frame=51 union=311 cuts=2139 pieces=3446 uncut=349
+brute vertices=3998536 triangles=7931072 rows=559055 boxPairs=4313 triangleMatches=3849 vertexBytes=8388608 blocked=30 poseBlocked=233 laneBlind=1 openBlind=2 oldOverlap=0
+fixed rays=9952 tests=90380 firstForeign=856 foreignBeforeBar=390
+packet pass=269 reject=42 invalid=0 false=0 old=109 extra=160 lost=0 declinedR15Clear=12 guardPayload=6391 queries=15 floorCorners=60 draws=138 boxes=438 planePairs=1284 boxReject=281 facesPruned=12288528 firstAmbiguousLeaf=3 facesUnvisitedAfterRefusal=2582232 badDomain=0 clearAtRoots=1
+scalar pass=280 reject=31 invalid=0 false=0 old=109 extra=171 lost=0 declinedR15Clear=1 guardPayload=3903 queries=311 floorCorners=1244 draws=3183 boxes=9474 planePairs=27541 boxReject=6233 facesPruned=286997800 firstAmbiguousLeaf=31 facesUnvisitedAfterRefusal=21322624 badDomain=0 clearAtRoots=29
+negative needleHits=0 old=1 swept=0 unknown=0 chordOnlyWrong=1
+width=320 frame=52 union=318 cuts=2151 pieces=3518 uncut=393
+brute vertices=3998536 triangles=7931072 rows=561596 boxPairs=4526 triangleMatches=4030 vertexBytes=8388608 blocked=31 poseBlocked=247 laneBlind=0 openBlind=1 oldOverlap=0
+fixed rays=10176 tests=92248 firstForeign=902 foreignBeforeBar=505
+packet pass=262 reject=56 invalid=0 false=0 old=111 extra=151 lost=0 declinedR15Clear=25 guardPayload=6454 queries=16 floorCorners=64 draws=142 boxes=448 planePairs=1322 boxReject=284 facesPruned=12680396 firstAmbiguousLeaf=4 facesUnvisitedAfterRefusal=3181748 badDomain=0 clearAtRoots=0
+scalar pass=285 reject=33 invalid=0 false=0 old=111 extra=174 lost=0 declinedR15Clear=2 guardPayload=3910 queries=318 floorCorners=1272 draws=3246 boxes=9862 planePairs=28746 boxReject=6438 facesPruned=292731728 firstAmbiguousLeaf=33 facesUnvisitedAfterRefusal=22528384 badDomain=0 clearAtRoots=11
+width=1920 frame=50 union=6721 cuts=14762 pieces=19834 uncut=39006
+brute vertices=3998536 triangles=7931072 rows=1328097 boxPairs=10428 triangleMatches=6020 vertexBytes=8388608 blocked=231 poseBlocked=1772 laneBlind=4 openBlind=18 oldOverlap=0
+fixed rays=215072 tests=1543376 firstForeign=6946 foreignBeforeBar=4525
+packet pass=6436 reject=285 invalid=0 false=0 old=2992 extra=3444 lost=0 declinedR15Clear=54 guardPayload=64081 queries=194 floorCorners=776 draws=1990 boxes=5587 planePairs=16066 boxReject=3730 facesPruned=179204328 firstAmbiguousLeaf=18 facesUnvisitedAfterRefusal=13124168 badDomain=0 clearAtRoots=30
+scalar pass=6490 reject=231 invalid=0 false=0 old=2992 extra=3498 lost=0 declinedR15Clear=0 guardPayload=10313 queries=6721 floorCorners=26884 draws=72163 boxes=177239 planePairs=495356 boxReject=123898 facesPruned=6502922440 firstAmbiguousLeaf=231 facesUnvisitedAfterRefusal=160169424 badDomain=0 clearAtRoots=1264
+width=1920 frame=51 union=6800 cuts=15098 pieces=20278 uncut=39302
+brute vertices=3998536 triangles=7931072 rows=1335711 boxPairs=12411 triangleMatches=7216 vertexBytes=8388608 blocked=290 poseBlocked=2253 laneBlind=2 openBlind=18 oldOverlap=0
+fixed rays=217600 tests=1558028 firstForeign=8874 foreignBeforeBar=5931
+witness packet 652,1048 pass=1 foreignMask=0
+packet pass=6491 reject=309 invalid=0 false=0 old=3019 extra=3472 lost=0 declinedR15Clear=19 guardPayload=64792 queries=190 floorCorners=760 draws=1946 boxes=5656 planePairs=16390 boxReject=3748 facesPruned=175224124 firstAmbiguousLeaf=18 facesUnvisitedAfterRefusal=13138836 badDomain=0 clearAtRoots=21
+witness scalar 652,1048 pass=1 foreignMask=0
+scalar pass=6506 reject=294 invalid=0 false=0 old=3019 extra=3487 lost=0 declinedR15Clear=4 guardPayload=10392 queries=6800 floorCorners=27200 draws=72582 boxes=186563 planePairs=526737 boxReject=128613 facesPruned=6542108884 firstAmbiguousLeaf=294 facesUnvisitedAfterRefusal=199302316 badDomain=0 clearAtRoots=833
+width=1920 frame=52 union=6816 cuts=15421 pieces=20722 uncut=39107
+brute vertices=3998536 triangles=7931072 rows=1347834 boxPairs=13283 triangleMatches=7692 vertexBytes=8388608 blocked=310 poseBlocked=2398 laneBlind=2 openBlind=20 oldOverlap=0
+fixed rays=218112 tests=1551228 firstForeign=9420 foreignBeforeBar=6274
+witness packet 694,996 pass=1 foreignMask=0
+packet pass=6449 reject=367 invalid=0 false=0 old=3050 extra=3399 lost=0 declinedR15Clear=57 guardPayload=64936 queries=197 floorCorners=788 draws=1995 boxes=6133 planePairs=17907 boxReject=3993 facesPruned=179761544 firstAmbiguousLeaf=22 facesUnvisitedAfterRefusal=15541104 badDomain=0 clearAtRoots=9
+witness scalar 694,996 pass=1 foreignMask=0
+scalar pass=6496 reject=320 invalid=0 false=0 old=3050 extra=3446 lost=0 declinedR15Clear=10 guardPayload=10408 queries=6816 floorCorners=27264 draws=72573 boxes=193761 planePairs=550610 boxReject=132044 facesPruned=6541910608 firstAmbiguousLeaf=320 facesUnvisitedAfterRefusal=215362736 badDomain=0 clearAtRoots=369
+PASS pre-depth controls; inspect rejection, work and timings separately
