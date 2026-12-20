@@ -109,6 +109,7 @@ std::vector<src::Pixel> selected(const t::DisplayList& list,const Assembly& asse
 } // namespace history_detail
 
 class History {
+  friend class StreamHistory;
  public:
   enum class Grid { Strata,Window };
  private:
@@ -162,17 +163,19 @@ class History {
     demand(query.size()==size);
     bill.peakIndex=std::max(bill.peakIndex,bytes(query)+bytes(tiles)+sizeof(slot)+sizeof(count));
   }
-  void index(std::vector<Site>& sites) {
-    demand(sites.empty());
+  void order() {
     if (grid==Grid::Strata) std::sort(query.begin(),query.end(),[](auto a,auto b){
       return std::tie(a.x,a.y)<std::tie(b.x,b.y);
     });
+    bill.peakIndex=std::max(bill.peakIndex,history_detail::bytes(query)+history_detail::bytes(tiles));
+  }
+  void index(std::vector<Site>& sites) {
+    demand(sites.empty());
     sites.resize(query.size());
     for (size_t i=0;i<query.size();++i) {
       sites[i].x=query[i].x;
       sites[i].y=query[i].y;
     }
-    bill.peakIndex=std::max(bill.peakIndex,history_detail::bytes(query)+history_detail::bytes(tiles));
   }
   template<class Stock>
   void write(std::vector<Site>& sites,const Stock& image,
@@ -244,6 +247,7 @@ class History {
         const U pos=i*128+offset[i];
         query.push_back({int(pos%W),int(pos/W),pos});
       }
+      order();
       index(all);
     }
     std::vector<src::Address> xy;
@@ -253,9 +257,9 @@ class History {
     write(all,image,src::sample(list,xy,bill.work,src::Fans::ChangesOnly));
   }
 
-  template<class Assembly,class Stock>
-  void local(U f,U j,const List& list,std::span<const U> dirty,const Stock& image,
-             const Assembly& assembly) {
+ private:
+  template<class Stock>
+  void locate(U f,U j,const List& list,std::span<const U> dirty,const Stock& image) {
     using namespace history_detail;
     check(Mode::Local,f,j);
     demand(list.width==W && list.height==H && !dirty.empty() && dirty.size()<=H/4*X &&
@@ -279,9 +283,16 @@ class History {
             query.push_back({int(col*64+dx%64),int(y),i*256+64*r+dx%64});
         }
       }
-      index(patch[f]);
+      order();
     } else demand(std::equal(tiles.begin(),tiles.end(),dirty.begin(),dirty.end()));
-    write(patch[f],image,selected(list,assembly,query,bill));
+  }
+ public:
+  template<class Assembly,class Stock>
+  void local(U f,U j,const List& list,std::span<const U> dirty,const Stock& image,
+             const Assembly& assembly) {
+    locate(f,j,list,dirty,image);
+    if (!j) index(patch[f]);
+    write(patch[f],image,history_detail::selected(list,assembly,query,bill));
   }
   void empty(U f) {
     check(Mode::Local,f,0);
