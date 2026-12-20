@@ -13,7 +13,7 @@ or later (LPPL-1.3c.txt), together with GUST's request that derived fonts and
 their files be renamed. This derived work is distributed under the same terms.
 
 Changes (the only ones; make_palladion_math.py makes them reproducibly). Each of
-1-7 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
+1-7 and 11 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
 in, as TeX reads it: a value of its TFM files (read with tftopl) or a parameter of
 its METAFONT sources.
   1. Four constants of the OpenType MATH table are set to the classic TeX values
@@ -164,6 +164,16 @@ its METAFONT sources.
      names; none of them names the original or its source, which the
      generator checks). The copyright notice (name record 0) and the
      trademark notice (record 7) are unchanged.
+ 11. The italic corrections of the math alphabets' glyphs are their TFM's
+     CHARIC, as change 5 does for the math italic: \mathbf's letters,
+     digits and capital Greek (cmbx10, cmbx7, cmbx5), \boldsymbol's bold
+     math italic (cmmib10, cmmib7, cmmib5), \mathsf's (cmss10; Typst sets
+     its letters at the sans-serif italic code points), \mathtt's (cmtt10)
+     and \mathfrak's (eufm10, eufm7), at each size the font has a variant
+     for. 324 glyphs change, for example bold a 22 -> 0, bold v 0 -> 16,
+     sans B 57 -> 0 (1/1000 em); PalladionMath-metrics.tsv lists them.
+     Their advances already are CHARWD, except \mathsf's capital Greek
+     (sans bold glyphs, 7-12% wider than cmss10's), which keep theirs.
 Every other glyph, metric and table is untouched.
 
 This file is not the original New Computer Modern Math and must not be

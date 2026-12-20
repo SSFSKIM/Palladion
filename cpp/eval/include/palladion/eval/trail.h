@@ -54,6 +54,9 @@ struct TrailClip {
   std::int64_t start = 0, end = 0, step = 0;
   std::uint64_t samples = 0, before = 0;
   const schema::BakedTrackData* data = nullptr;
+  /// Its samples are copied over each frame (bake.h step_copies; a held clip): no head point mixes
+  /// toward the next one, so a shutter step inside frame k draws what frame k's start draws.
+  bool copies = false;
 };
 
 /// What an evaluator holds of a StepTrail node, made once at its creation (prepare_trail).
