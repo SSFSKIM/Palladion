@@ -1,0 +1,64 @@
+// Private CPU interface. Fixed 1920x1080, Hybrid64, width 64, standard samples.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/render/tier0/resolve.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::pq::retained {
+
+// Pass by value. A compact raster changes only tiles and dimensions on its
+// own view. Read paints here, NOT program.paints. columns is unpruned: bit j
+// covers the jth eight columns of the original 64x4 tile, independent of role.
+struct View {
+  const render::tier0::StripBuffer& program;
+  const std::vector<uint32_t>& commands;
+  const std::vector<uint32_t>& data;
+  std::span<const render::tier0::Paint> paints;
+  std::span<const uint8_t> columns;
+  std::span<const uint32_t> tiles;
+  int width, height, wide_w, tiles_x, tiles_y;
+  uint32_t sample_bits;
+  std::shared_ptr<const void> temporary; // owns only a bypass result
+};
+
+// Same CPU resolve body as Tier0. For a compact view, substitute a subset
+// of the original headers, width=64, tiles_x=1, height=4*tiles_y.
+void resolve(const View&, render::tier0::ThreadPool&, render::tier0::Overlay&);
+
+enum class Result { Installed, Hit, Shorter, Oversize };
+struct Cost {
+  Result result{};
+  size_t fetches=0, retained_bytes=0, output_bytes=0;
+};
+
+class Producer {
+ public:
+  static constexpr size_t default_limit=8u<<20;
+
+  // One serial owner with one immutable package resolver. The pool outlives
+  // this instance. No cached description, Draw2, borrowed path or buckets.
+  Producer(render::tier0::ThreadPool&, render::tier0::PathResource, size_t limit=default_limit);
+  ~Producer();
+
+  // Validated Direct Resource fills only. Consume before the next build
+  // (even if that build throws) or producer destruction. No async borrowing.
+  View build(const scene::FrameDescription&, size_t step);
+  const Cost& last() const { return cost; }
+
+ private:
+  struct Entry;
+  bool bind(const scene::OverlayStep&);
+  render::tier0::ThreadPool& pool;
+  render::tier0::PathResource fetch;
+  const size_t limit;
+  std::unique_ptr<const Entry> resident;
+  std::vector<render::tier0::Paint> palette;
+  Cost cost;
+};
+}  // namespace palladion::pq::retained

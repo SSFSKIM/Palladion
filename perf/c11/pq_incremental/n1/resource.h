@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "binding.h"
 #include "coverage.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
@@ -95,22 +96,8 @@ struct WordBank {
   }
 };
 
-struct Signature {
-  struct Key {
-    ir::Hash path;
-    std::array<uint32_t, 6> transform;
-    schema::FillRule rule;
-    auto operator<=>(const Key&) const = default;
-  };
-  scene::Vec2 frame_size;
-  std::vector<Key> order;
-  bool operator==(const Signature&) const = default;
-};
-
-class Producer : private RowEngine::Impl {
-  using Draw2 = scene::Draw2;
+class Producer : private RowEngine::Impl, private Binding {
   using Source = std::vector<const Draw2*>;
-  using Key = Signature::Key;
   static constexpr int width=1920, height=1080, strips=height/kTileRows;
   PathResource fetch;
   Policy policy;
@@ -156,31 +143,6 @@ class Producer : private RowEngine::Impl {
     if (lists.steps.size()!=1 || lists.steps[0].draws.size()!=draws.size())
       throw std::logic_error("resource bridge changed the draw order");
     return lists;
-  }
-
-  // Direct solid paint arithmetic from overlay.cpp, then strips.cpp::prepare.
-  // Re-evaluate the opaque flag, both colour encodings and the current label.
-  static Paint paint(const Draw2& d) {
-    const float a=d.color[3]*d.opacity;
-    Paint p;
-    p.entity=d.entity;
-    p.flags=a==1.f ? kPaintOpaque : 0;
-    for (int j=0; j<4; ++j) {
-      float c=j==3 ? a : d.color[j]*a;
-      p.color[j]=c==0.f ? 0.f : c;
-      p.fixed[j]=to_fixed(p.color[j]);
-    }
-    return p;
-  }
-
-  static bool active(const Draw2* d) {
-    if (!d || d->place!=scene::Place::Direct || d->stroke || d->paint!=scene::PaintKind::Solid ||
-        d->geometry.kind!=scene::GeometryRef::Kind::Resource || d->geometry.path)
-      throw std::invalid_argument("expected Direct Resource fills");
-    return d->color[3]*d->opacity!=0.f;
-  }
-  static Key key(const Draw2& d) {
-    return {d.geometry.hash,std::bit_cast<std::array<uint32_t,6>>(d.transform),d.fill_rule};
   }
 
   // Hits need no temporary key or pointer array. The previous result is no

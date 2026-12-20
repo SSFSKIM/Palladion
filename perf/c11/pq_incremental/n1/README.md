@@ -1,5 +1,8 @@
 # N1 Resource fills: keep the strip program, not the old paints
 
+[Cross-frame resident slot and grid interface](retained.md): separate
+source-only follow-up to the measured per-exposure comparison below.
+
 **Test final-program sharing first.** A positive opacity change can
 alter every pixel, the opaque flag, all four sample transmittances
 and the current label. None of those values enters the coverage
