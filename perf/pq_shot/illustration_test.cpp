@@ -196,7 +196,7 @@ class AuthoredInput {
       cost.points+=path.points().size();
       cost.expanded_bytes+=sizeof(path)+shutter::capacity(path.points())+shutter::capacity(path.verbs());
     }
-    size_t scene_maps=0,round_strokes=0;
+    size_t scene_maps=0,round_strokes=0,butt_miters=0,eligible_miters=0;
     for (size_t k=0;k<lists->steps.size();++k) {
       frame[k]=std::move(lists->steps[k]);
       const auto* source=poses->Get(k)->draws();
@@ -212,11 +212,16 @@ class AuthoredInput {
         const auto* pen=draw->stroke();
         if (!pen) continue;
         round_strokes+=pen->cap()==schema::LineCap::Round && pen->join()==schema::LineJoin::Round;
+        if (pen->cap()==schema::LineCap::Butt && pen->join()==schema::LineJoin::Miter) {
+          ++butt_miters;
+          eligible_miters+=gate && admitted && gate->eligible(k,i);
+        }
         ++cost.strokes;
         cost.stroke_points+=draws[i].path->points().size();
       }
     }
     if (zoom) std::cout<<"linearity frame="<<position<<" maps="<<scene_maps
+                       <<" butt_miters="<<butt_miters<<" eligible_miters="<<eligible_miters
                        <<" round_strokes="<<round_strokes<<" admitted="<<admitted
                        <<" candidate_resource_B="<<projected_resources<<cost<<std::endl;
     else check(cost.strokes && cost.stroke_points,"missing expanded stroke inputs");
