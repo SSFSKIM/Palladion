@@ -112,3 +112,43 @@ measure warrants losing coverage robustness. If only first-order
 drift is consequential, compare the endpoint transfer before
 testing more clocks or introducing a per-pixel adaptive policy.
 Any such quality choice is distinct from existing render keys.
+
+### If spatial sample positions also move
+
+For the separate silhouette candidate
+`76550c869:cpp/render/view3d/tests/placement/silhouette/balanced.cpp`,
+the opening is unchanged. Subsequent shifts in units of 9/256
+pixel are (2,−2), (−3,2), (−1,−1), (1,3), (3,0), (−2,−3),
+(0,1), or the reverse order. Each coordinate sums to zero and
+has zero dot product with the pose index. **Those cancellations
+depend on the weights.** R15 keeps them; R15C would shift the
+mean location by (−.001290,+.000742) pixel in forward order.
+The first-to-last transfer above also disturbs the moments.
+If linear-exact lighting were necessary, the unique adjustment
+keeping the seven shifted masses equal is opening 1/16 and
+15/112 thereafter (mean shifted-node time 8/15). It preserves
+the cancellations at D=17/240. No new run proposed.
+
+One useful exclusion on the [clear lit floor](../2026-12-17-shot-ggx/WINGS.md):
+applying the R15 shifts to actual lane-hit shading there changes
+the unrounded film by **<.001 code** at either resolution.
+Every translated lane remains in its pixel. Write the scene-light
+difference at one lane as its first spatial derivative dotted
+with the shift plus Taylor remainder. The weighted constant
+gradient at shutter midpoint cancels. The same .68 bound used
+in WINGS applies along any unit sensor direction and to the
+mixed derivative with azimuth: V is a rotating normalized ray,
+so the mixed V derivative has length ≤1 (rotate the spatial
+derivative), and each bilinear chain-rule term uses the same
+first and second derivative bounds. In particular the mixed
+second derivative of normalization is bounded by its maximal
+diagonal norm by polarization. The R15 mean absolute time
+offset from the midpoint is <.26, displacement ≤.15 pixel.
+With focal f≥247.27 and shutter angle Θ=π/240 the bound is
+
+    600 × .68 [Θ × .26 × .15/f + .15²/(2 f²)] < .00092.
+
+This excludes neither an integer rounding change nor errors on
+the curved sheets, depth changes, pixel-rate extrapolation or
+any spatial footprint outside the certified region. The shifts
+and R15C were not paired in the measured lighting experiment.
