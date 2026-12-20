@@ -157,3 +157,67 @@ colour outputs the sidecar has 1,857,691 B of headroom before the
 two-version storage advantage vanishes. Any further amortization assumes
 new independent recolours of that same support and equal patch sizes,
 not measured additional revisions.
+
+### What replay bought
+
+Advisor run `6e5030a12`, receipt
+`baa402896:docs/doperpowers/ledgers/2026-12-20-ink-programs.counts`.
+Both SDK rebuilds and all eight dense comparisons passed. The four
+colour files (two indices, two payloads) kept their earlier SHA-256s.
+The retagged program at 199 and old tile 22 at 198 both failed.
+
+* Cold: 754,236 B of program input compressed to 190,677 B plus the
+  176 B directory. Including colour, 2,381,840 B cold and 2,670,236 B
+  for both revisions, 1,666,838 B below whole pictures. Strip capacity
+  peaked at 42,764,592 B; process peak 270,996 KiB. Extraction charged
+  1,758,924 B of source operands beyond the original discovery scan.
+* Repair: 467,523 B of backing reads = 190,853 programs and directory
+  + 5,168 colour index + 271,502 donors. Decode 754,236 B of programs
+  and 1,658,880 B of colour. Reconstruct 1,142,664 B of compact strips,
+  rebind 128 paints, resolve 2,744 cells × 32 pixels × 8 = 702,464
+  pixel-poses, scatter 351,232 B. No path fetch for expansion, display
+  list or full strip build. Same 27 colour submissions and 288,396 B
+  written. Peak 106,624 KiB. No elapsed-time claim.
+* Backing reads exclude package I/O, evaluation, verification and
+  in-memory proof. Repair still hashes 8,421,616 B of snapshots and
+  754,236 B of programs. Discovery's 858,704 B = 70,944 RGB triples
+  plus 461 palette RGBA tuples. Field counts omit pointer/index walks,
+  opacity/stroke/flag checks, normalization stores, temporary maps,
+  copies, allocator traffic and the resolve's repeated operand reads.
+  Separate verifier: 10,336 B directory rereads, 5,340,472 B seals,
+  plus dense controls, rejoin and negative reads.
+* Exact decoded colour is not a complete file. The edited directory
+  borrows 1,914,317 B from the original. Independent tile records are
+  neither row-major pictures nor stock video packets. The whole control
+  was encoded from fresh renders, not spliced from these records. Stock
+  export still owes a full rejoin, four ordered inputs (33,177,600 B),
+  encoding, timestamps, mux and finalization, then file verification.
+
+### Unknown target: promote on first use, not on the cold render
+
+No full-program compression measurement here. Keeping the stock
+167,193,480 B stream would need about **90:1** including indexing to
+fit the 1,857,691 B two-version margin. That is a budget, not a bound
+on a different representation. Don't scale the wing's compression by
+area or count sparse analytic cuts as complete stock coverage.
+
+Keep ordinary colour regions. On an unanticipated edit compare both
+evaluated snapshots by position, pose and original draw ordinal, allowing
+only opaque solid RGB changes. Charge fetching and evaluating the old
+package, or retain a normalized snapshot digest plus exact old RGB by
+slot (851,328 B raw for every draw here, before framing or sharing).
+Never identify a changed draw by shared pigment. Refuse geometry,
+activation, order, view, sample-setting or alpha drift.
+
+On the first eligible miss, pay for one edited geometry pass. At
+`baa402896:perf/c11/pq_incremental/n1/`, use `motion::Gate::roll`:
+each borrowed band exposes eight ordered stock streams and paint-rank
+to draw-ordinal maps at once. Union touched cells **within that row**,
+repair from the new commands, and save only their closed programs before
+the callback expires. Charge gate, classification, rejected work and
+staging. Do not reuse colour-dependent equality decisions after a
+rebind. The `retained::Producer` single-program fill path does not cover
+this moving stroked flight. Keep a bounded promotion only for small
+support; replay later edits against the pinned base when all changed
+slots are covered. Otherwise regenerate or fall back. This is a proposal,
+not a first-edit speed result.
