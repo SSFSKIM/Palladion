@@ -8,7 +8,7 @@ sweep. An insertion can instead change the classification of an
 path or leave a transparent placeholder in a missing draw's slot.
 
 [Private CPU comparison](resource_test.cpp), [producer and host
-pack](resource.h). **Source only; not configured, built or run.**
+pack](resource.h). **Passed on the original comparison pin** (below).
 No changes to the frame pipeline, producer, graph, region tests,
 package or shader. The independent test fixture [w_math.h](w_math.h)
 is blob `607ee97673085e9eb70a4c3933d249a3c9648bfd` from
@@ -16,6 +16,31 @@ is blob `607ee97673085e9eb70a4c3933d249a3c9648bfd` from
 N1 package with eight within-frame shutter instants, not a PDL.
 Use the private ref based on a6591bff1 for comparison; the earlier
 research tree has different scene writer and evaluator sources.
+
+## Coordinated CPU results
+
+Advisor report :323, Release CPU, 926dc2861 plus only the CMake
+include in 3e2b63ccd. Both primary tests passed; the disabled window
+census passed separately. [First-exposure rows](exposure.tsv) are
+transcribed from that report, not a second run here. These results
+do not test a retained cross-frame program or a compact consumer.
+
+* The first two layers of work really differ. On the insertion,
+  Buckets flattened 50 paths (20,864 segments) instead of 2,337
+  (934,040), but still executed 13,190 draw-row visits. Rows rebuilt
+  six rows, 2,372 visits, reusing 10,818. Single diagnostic samples:
+  Program 206,448 µs, Buckets 166,591 µs, Rows 36,579.6 µs.
+* Steps 2–7 were palette-only hits in every arm. Program took
+  65.28–87.64 µs there, with no bridge or flatten work. Its tracked
+  cache was 172,988 B vs 31,563,372 B layered, **excluding** program
+  and builder scratch. Shared bank words 11,221,024 B vs 45,258,640 B
+  dense, with the same 895,008 B of palettes.
+* The separate window saw 4,800 lists and 11,217,100 occurrences.
+  All ten non-full lists were 2,287 draws at step zero of frames
+  0,60,…,540. Exact ordered-key comparisons gave the counts at the
+  end of this document. They measured opportunities, not a functioning
+  cross-frame cache. Prioritize a bounded resident program over
+  keeping buckets to optimize those ten transitions.
 
 ## What to discriminate
 
@@ -105,7 +130,7 @@ the next question is whether enough *demanded* exposures have more
 than one geometry list to retain buckets even temporarily. Count
 that before paying the memory cost on every frame.
 
-## First authorized CPU comparison
+## Reproducing the first comparison
 
 Use only the prebuilt N1 package (SHA-256
 `3ae5f41db69abddc807aaf512f6256a381cca4fd6f3b76e1ea26707d14dcf4e9`;
@@ -151,7 +176,7 @@ matched end-to-end run including the actual consumer and lifetimes.
 
 ## Is the insertion case representative?
 
-**Prediction, not a run.** In the M4 verdict window
+**Predicted and confirmed by the signature census.** In the M4 verdict window
 (`cpp/scene/tools/m4/batch.sh`, frames [0,600)), expect just ten
 non-full lists among 4,800 demands. Test that prediction separately
 with `--gtest_also_run_disabled_tests --gtest_filter=ResourceFills.DISABLED_OrderedWindow`.
