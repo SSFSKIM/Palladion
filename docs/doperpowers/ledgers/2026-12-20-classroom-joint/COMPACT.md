@@ -144,3 +144,25 @@ is an **alternative** for skipping publication of B, not what this
 two-publication run paid. The sparse grid samples a small part of
 a global image; none of these ratios estimates repair density or
 latency in a preview around the moving subject.
+
+## Dense preview: replace source, still repair colour
+
+For a complete 180×90 replacement, **prefer the sheet receiver**.
+Source `a65fd71c9`, receipt `199d5fc2a:docs/doperpowers/ledgers/2026-12-20-classroom-joint/sheet.counts`.
+At B and C, both sheet and compact matched the fresh 259,200 records
+and 32,400 endpoint colours and picks per stage. They replayed the
+same 25,027 and 20,995 endpoints. Sheet retained the incoming packet
+with a body index, resolved all eight words of each fully opaque
+endpoint immediately and queued only the rest for backdrop work.
+
+| Edit | Opaque / queued endpoints | Mixed queue B | Compact decoded batch B | Sealed sheet / compact B |
+|---|---:|---:|---:|---:|
+| B | 21,672 / 3,355 | 999,664 | 13,111,168 | 1,420,292 / 1,591,287 |
+| C | 19,417 / 1,578 | 516,336 | 12,926,328 | 1,398,150 / 1,567,801 |
+
+This saves staging, not shading: both still paid all 3,571 / 2,207
+visible boundary integrals. Queue and batch are capacity totals,
+not process peaks. Old and new source pages coexisted at 1,361,473 /
+1,369,210 B during the scans; the palette, solver scratch and audit
+are separate. No latency claim. Keep indexed patching for incomplete
+coverage: a sparse patch cannot become the next full source by itself.
