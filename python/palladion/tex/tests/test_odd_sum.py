@@ -12,7 +12,7 @@ from palladion.animation.tests.test_transform_typeset_build import daemon, relea
 from palladion.tex import tex_lock
 
 
-@pytest.mark.parametrize("n,size", [(5, 54), (4, 46)])
+@pytest.mark.parametrize("n,size", [(5, 54), (4, 46), (6, 100)])
 def test_the_odd_layers_make_squares_and_the_rule_fits_the_locked_ink(n, size, monkeypatch, release, pld_ir, tmp_path):
     script = Path(__file__).resolve().parents[4] / "examples/odd_sum/scene.py"
     monkeypatch.setattr(tex_lock, "find_tools", lambda *a: pytest.fail("a warm build asked for TeX"))
@@ -44,4 +44,4 @@ def test_the_odd_layers_make_squares_and_the_rule_fits_the_locked_ink(n, size, m
     rule = ev.points("rule", f)
     np.testing.assert_allclose([rule[:, 0].min(), rule[:, 0].max()],
                                [ink[:, 0].min(), ink[:, 0].max()], atol=.01)
-    assert ink[:, 1].min() > rule[:, 1].max()
+    assert ink[:, 1].min() - rule[:, 1].max() >= .23

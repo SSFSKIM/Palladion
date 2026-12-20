@@ -25,7 +25,9 @@ def build(*, n=5, size=54):
     s.materialize_tex(identity)
     identity.move_to((3.1, .65, 0))
     half = float(identity.width) / 2
-    rule = P.Line((3.1-half, -.74, 0), (3.1+half, -.74, 0), color=INK, stroke_width=2, key="rule")
+    # Keep the divider aligned with the sum unless the ink needs more space.
+    y = min(-.74, .65 - float(identity.height) / 2 - .24)
+    rule = P.Line((3.1-half, y, 0), (3.1+half, y, 0), color=INK, stroke_width=2, key="rule")
     s.add(P.Text("Odd numbers build a square", font_size=44, color=INK).move_to(3.34 * P.UP))
 
     # Outline the destination so the first layer already has a scale.
