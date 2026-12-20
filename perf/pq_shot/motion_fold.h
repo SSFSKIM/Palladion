@@ -1,4 +1,4 @@
-// Private Hybrid64 motion witness, one TU. Only the oracle and ordinary
+// Private Hybrid64 motion witness. Only the oracle and ordinary
 // fallback see Frame. Both packet consumers receive immutable streams.
 #pragma once
 #include "motion.h"
@@ -284,6 +284,8 @@ struct Observer {
 #endif
 } // namespace shutter
 
+namespace {
+// The generated scalar resolve and its packet merge are TU-local.
 class Witness {
 #ifndef PLD_MOTION_1080
   shutter::UndoTrial undo;
@@ -378,4 +380,5 @@ class Witness {
     return result;
   }
 };
+} // namespace
 } // namespace palladion::pq::motion
