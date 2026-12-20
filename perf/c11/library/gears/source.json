@@ -1,0 +1,64 @@
+{
+  "project": "calcab-u3c01-chain-rule",
+  "scene": "S02_Gears",
+  "scope": "Whole visual shot from the owner's AP Calculus AB chapter on the chain rule, drawn by the frozen unfiltered development sample (perf/c11/panel/population.jsonl) and written on the SDK's own solved clock. Development, not a holdout; not a clip of the concatenated film.",
+  "script_sha256": "b33e26ae2807e69a8869a08c82c92701cec55a0c615c1d9d38312270a3c09588",
+  "movie_sha256": "0b042585a22dac588bcdce31c7703096a6fad37c7ce599a77643b998c5d17098",
+  "origin": {
+    "directory_in_reference_set": "calcab-u3c01-chain-rule/source/",
+    "chapter": "https://media.opencognita.org/videos/calc-ab/calcab-u3c01-chain-rule.mp4",
+    "producer_revision": "9f70e02",
+    "entry": "scenes.py:92-176",
+    "movie": "media/videos/scenes/1080p30/S02_Gears.mp4",
+    "dependencies": "style.py:18-24,28-81,86-106,124-126,159-166,195-196,230-243; beat.py:20-72,104-105 (the narration clock: each sentence starts at its word fraction of the measured narration after a 0.3 s head pad, and the beat holds to its storyboard length)",
+    "sha256": {
+      "style.py": "1af76a2e42953b0731a992fd840a337637c437da2d6d5cb8d582b6cf8b71694c",
+      "beat.py": "9dac1754e0548ad89a0a0fb23f4201f14c1e568bbb72aa8c6bd9c5560c864518",
+      "ledger.json": "4354ec1fee1b768bfd83da485165300b1474d4260e91d807532b1e141a1d27ba"
+    }
+  },
+  "fps": 30,
+  "frames": 1605,
+  "size": [1920, 1080],
+  "reference_frames": 1606,
+  "reference_stream_seconds": 53.533333,
+  "features": [
+    "21 plays at 13 of the narration's 14 sentence cues, three ordinary waits (0.7, 0.6 and 0.7 s) and a closing hold to the beat's 53.5 s. Each cue is an anchor on the solved clock.",
+    "Indicate of a whole equation, of one part of the title (scale only, in its own colour), of three labels and of two parts of a five-part identity. FadeOut of a five-member row.",
+    "A three-chip chain diagram built by FadeIn with shifts and GrowArrow, braced (GrowFromCenter with a written Tex label), then a Transform into its copy at 0.55 scale in the upper-left corner beside three fades.",
+    "A three-gear train of 50 filled, stroked paths (20, 10 and 5 square teeth, a hub and three spokes each) drawn by Create with lag ratio 1. It turns for the last 32.4 s about fixed axles at 0.75, -1.5 and 3 rad/s. Each part's node angle is an expression of scene time, with no step clip or updater.",
+    "x2 above each mesh, and a brace and x4 under the train, placed from the train as built.",
+    "Leibniz's identity written one factor at a time with waits between, then its two factors pulsed in their role colours."
+  ],
+  "edit": {
+    "change": "\"W1 = 0.75\" to \"W1 = 0.5\" in scene.py",
+    "intent": "Slow the whole train by a third so the small gear's turns can be counted, keeping the 1:2:4 ratio, every cue and label, and the duration.",
+    "predicted": "Positions 0-633 keep their keys, since the train is still being drawn at 633. Positions 634-1604 change. At 634 the train has been turning for 0.7 ms: its start is the cue's time plus 1.1 s, which falls just before that frame.",
+    "observed": "Linux release build with the SDK and engine at 729068e66, one shutter step, through a private build as suite.check makes it. Both versions have 1,605 positions at 30 Hz. 971 contiguous positions change, 634 through 1604; 369 distinct keys are shared and 971 are new. Packages d9f4ada1507b8854 (original) and 9c7a2720212916fd (edit)."
+  },
+  "alignment": {
+    "reference_method": "CPU decode of the scene movie, zero-based frames. Play starts: each play's alpha-0 frame steps by a few codes in the decoded movie, and all 21 agree with a replay of the source's cues on Manim CE's frame clock. Layout: 1080p ink boxes, where any channel exceeds 50, in frames 0, 466, 633 and 1605. Turning: the big gear's spoke phase (mod 120 degrees) from a ring profile between 0.4 and 0.8 of its radius.",
+    "checks": [
+      "Solved clock (test_gears.py): the 21 plays start at frames 9, 99, 132, 200, 240, 309, 333, 420, 471, 601, 641, 772, 912, 1042, 1069, 1096, 1163, 1217, 1280, 1414 and 1447, and the shot ends at 1605. Ten equal the movie's. Six are one frame later than in the movie (199, 239, 308, 332, 470 and 600 there) and five one frame earlier (642, 913, 1043, 1070 and 1097 there). Manim floors its cue waits to whole frames while nothing turns, and rounds them up once the gears' updaters make every wait a play.",
+      "Turning, from pld-ir snapshots (test_gears.py): each gear's 25, 15 and 10 parts share one transform. The axles stay at (-5.0797, -0.75), (-2.9697, -0.75) and (-1.8453, -0.75). The angle equals the rate times the seconds since 21.1326 s at frames 633 (zero), 634, 1000 and 1604.",
+      "CPU stills (pld-overlay-pdl, then pld-tier0 Hybrid64, one thread, 1920x1080, RGB rounded over black), compared at the same moment of the play (port/movie frames 0/0, 36/36, 466/466, 495/494, 616/615, 634/633, 1240/1240 and 1604/1605): whole-frame ink IoU 0.927-0.982 and mean absolute RGB difference 0.08-0.23 codes. The turning train is masked in the last two pairs. All 24 ink boxes in frames 0, 466, 633 and 1605 have every edge within 1 px of the movie's.",
+      "Turning against the movie: the big gear's spoke phase is 0.03 degrees at port frame 634 and 0.02 at movie frame 633. At the last frame it is 69.45 degrees (port 1604) and 46.49 (movie 1605). From 633, 954 of the movie's 972 adjacent pairs show the train moving. It stands still for one frame at the start of each of the 18 plays and waits after the landing (frames 642, 772, 802, 913, 958, 1043, 1070, 1097, 1130, 1163, 1199, 1217, 1259, 1280, 1325, 1414, 1447 and 1480). The port turns on every frame, so by the end it is 17 frame-steps ahead: 24.4 degrees on the big gear and 97 on the small one.",
+      "palladion --lint (CPU): 0 errors and 0 warnings."
+    ]
+  },
+  "deviations": [
+    "Duration: 1,605 positions (53.5 s on the solved clock) against the movie's 1,606. Manim's closing hold is a wait while the gears turn, and it rounds up to a whole frame.",
+    "Play starts: 11 of the 21 are a frame away from the movie's (alignment, above).",
+    "Steady turning: none of the movie's 18 one-frame stalls at play and wait boundaries, where Manim's first time step of each play is zero. The storyboard asks for continuous turning.",
+    "Landing: the turn starts 0.7 ms before frame 634, the first frame after the draw, so the train has turned by 0.0005 rad there. The movie's first landed frame (633) is unturned.",
+    "Axles: each gear turns about the centre of its body. Manim turns each frame about the gear's current box centre, which for the five-tooth gear lies 0.0106 units from its axle. A simulation of that rotation keeps the drift under 0.4 px over the shot.",
+    "The brace under the train and its x4 come from the train as built. The source builds the brace after about 5.5 s of turning; its measured edges are 1 px from the port's.",
+    "Transform(chain, parked) leaves the SDK's morph pieces (park.morph.0-17) drawing the parked diagram for the rest of the shot, instead of the chain's own nodes. They are drawn in the same place.",
+    "Not ported: the producer's layout checks and Beat.tidy, which draw nothing."
+  ],
+  "limitations": [
+    "Silent. The narration only drives the timing. Its cues come from the beat's per-sentence word counts and measured length, as beat.py computes them, so no speech or audio files are needed.",
+    "Validation used CPU evaluation and CPU rasterisation, not the GPU renderer, encoding or pixel parity. --encode goes through the same palladion.run but was not run here. This is not a visual approval or a performance result.",
+    "Ink boxes agree to a pixel. Glyph outlines from the SDK's typesetting are not compared shape by shape."
+  ]
+}
