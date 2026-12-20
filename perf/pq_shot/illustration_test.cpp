@@ -427,6 +427,7 @@ TEST(Authored, Linearity) {
 }
 
 #include "illustration_cut.inc"
+#include "density.inc"
 #include "stock_pair.inc"
 } // namespace
 } // namespace palladion::pq::motion
