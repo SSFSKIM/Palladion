@@ -488,6 +488,8 @@ public:
         OwnEvent,  // refused, and no room event answers it: the event action() names, which the caller observes itself
         Never,     // refused for good: the same request is refused again whatever else happens
     };
+    // An own event the retry meets stands over a wait met earlier in the same call: the caller's act comes first, and
+    // the request it then makes meets the device afresh.
     enum class Action : uint8_t {
         None,
         LastUnbind,       // Product::resize: the last recording that binds the product's old memory is done with it
