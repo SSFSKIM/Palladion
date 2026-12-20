@@ -420,3 +420,47 @@ packed words or owner, or define the shutter run key.
   test. `never_partial` counts the omitted cohort. The original
   747 + 69 unknown partial steps measure only the first population.
   Draw, leg and whole-layer bins overlap and must not be summed.
+
+Receipt `13ec7a1f8`: the bins matched the independent reader by
+kind. Illustration's 747 retained unknown partials became 55 uniform,
+26 lines, 664 complex and 2 uncertain. Its **other** 896 partials
+were 64 uniform, 520 lines and 312 complex. Zoom's retained 69 were
+9 lines and 60 complex; the other 21 were 1 line and 20 complex.
+There were no missing arrangements or zero-transmission conflicts.
+Do not pool these counts with packed-clear geometry.
+
+## Transporting the discontinuities
+
+[The signed boundary packet](wire.h) starts on the **sender** with
+the full field, not with the 3D reference or the retained raw colours.
+This tests the information needed across the seam, not the cost of
+building a field directly from artwork. The decoder has no access to
+the cell partition. Origin, orientation and scale must agree across
+the seam:
+
+1. A CCW cell contributes its transmission on each directed boundary
+   against exterior zero. Group exactly coincident straight supports.
+   Process endpoint events in lexicographic order, exits before entries;
+   the jump on an interval is left transmission minus right transmission.
+   Different subdivisions on opposite sides therefore cancel. Failure
+   to prove coincidence leaves separate contributions, never an averaged
+   coordinate or a snapped seam.
+2. Each term represents a triangle from the pixel origin to the two
+   endpoints. Include the square walls. Only exactly radial edges have
+   zero signed contribution. If endpoints are reversed for canonical
+   orientation, negate the jump too. Multiply by **signed** triangle
+   measure, including for the first moments. A small surviving region
+   opposite the origin can be the difference of much larger terms.
+3. A rounded binary64 subtraction may not preserve both positive
+   transmission levels. Carry its signed residual separately. This
+   preserves the input doubles, not arbitrary real-valued geometry.
+   A four-byte count and two-byte tokens refer to two bounded 16-entry
+   tables and literal binary64 coordinates/magnitudes. Tables reset
+   for every pixel-pose. No association to the preceding step or
+   approximation by point taps is required.
+4. `WireBill` separates the full cell geometry, encoded bytes and
+   decoded fan storage. The sender scans carriers linearly and sorts
+   endpoint events; these are real costs, not a proposed native fast
+   path. The named sender peak excludes allocator overhead, transient
+   growth and sort stack. Pixel/pose dispatch, stock records, creation
+   of the input field and 3D polygon intersection are separate bills.
