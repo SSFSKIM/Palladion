@@ -1,0 +1,28 @@
+include_guard(GLOBAL)
+if(NOT TARGET pq-retained)
+  include("${CMAKE_CURRENT_LIST_DIR}/retained.cmake")
+endif()
+
+# Independent TU: expose the opening's private index to one serial owner.
+# No edit to the baseline, no second program/index and no linkage to pq-opening.
+function(pq_gather)
+  set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/pq-gather")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/opening.h" "${src}/opening.cpp")
+  file(SHA256 "${src}/opening.h" api)
+  file(SHA256 "${src}/opening.cpp" impl)
+  if(NOT api STREQUAL "b8cc1bd456b35eebe7428bbbdf380f9bb8d0f49ebac8754bde22cd73f69cee6e" OR
+     NOT impl STREQUAL "504fbd7e0559c09ff095e6be00a69534cda56f15054e66484f93a73dc481f95f")
+    message(FATAL_ERROR "Review the gather adapter against the new opening probe")
+  endif()
+  file(READ "${src}/opening.h" header)
+  string(REPLACE "class Probe {" "class Probe {\n  friend class Gather;" header "${header}")
+  file(MAKE_DIRECTORY "${out}")
+  file(CONFIGURE OUTPUT "${out}/opening.h" CONTENT "@header@" @ONLY)
+  configure_file("${src}/opening.cpp" "${out}/gather-probe.inc" COPYONLY)
+  add_library(pq-gather STATIC EXCLUDE_FROM_ALL "${src}/gather.cpp")
+  target_include_directories(pq-gather PUBLIC "${out}" "${src}")
+  target_link_libraries(pq-gather PUBLIC pq-retained)
+  target_compile_options(pq-gather PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+endfunction()
+pq_gather()
