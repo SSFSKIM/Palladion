@@ -35,6 +35,7 @@
 #include "time-camera.h"
 #include "../../../../perf/c11/pq_incremental/n1/beam_time.h"
 #include "time-panel.h"
+#include "time-view.h"
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -83,7 +84,7 @@ inline void clockControls(const Reader& src){
 // 128-left pass so even an event missed by the sparse arm is included.
 enum : unsigned { Rail=1,Crossing=2,NotClear=4,Edge=8 };
 struct Frame {
-    quality::Field field=quality::Field(count);
+    quality::Field field=quality::Field(count),single=quality::Field(count);
     vector<unsigned> flags=vector<unsigned>(count);
 };
 using Pair=array<Frame,2>;
@@ -113,6 +114,8 @@ struct Work {
 inline Frame render(const World& w,const Reader& src,const vector<Pixel>& sites,int f,Rule rule){
     Frame out;
     Work work;
+    ink::TimeBill alternative;
+    vector<Singletons> split(count);
     vector<ink::TimeRuns> streams(count,ink::TimeRuns(rule.n));
     vector<joint::Input> rows(count);
     vector<bool> hard(count);
@@ -161,13 +164,18 @@ inline Frame render(const World& w,const Reader& src,const vector<Pixel>& sites,
                 }
             }
             streams[i].add(state,light,work.runs);
+            split[i].add(state,light,alternative);
         }
     }
     for(int i=0;i<count;++i){
         auto value=streams[i].finish(work.runs);
         out.field[i]=quality::make(value.base,streams[i].closedBase);
+        out.single[i]=split[i].output(rule.n);
     }
     work.print(rule,f);
+    check(alternative.runs==count*rule.n&&alternative.views>=work.runs.views,"missing singleton bill");
+    cout<<"singletonWork arm="<<rule.name<<" frame="<<200+f<<" viewsPerColour="<<alternative.views
+        <<" groupedViewsPerColour="<<work.runs.views<<'\n';
     return out;
 }
 
@@ -213,9 +221,45 @@ inline void compare(const array<Pair,Rules>& images,int a,int b){
     }
     describe(label+" jump",jump);
 }
+// Given C = grouped code and S = independent instantaneous views,
+// C(n)-C(64) = (S(n)-S(64)) + [(C(n)-S(n))-(C(64)-S(64))].
+// Evaluate both terms before accumulating SSE; RMS is not additive.
+inline void attribution(const array<Pair,Rules>& images,int a){
+    quality::Score groupedVsSingle[3],singleVsMid[3],interaction[3];
+    for(int i=0;i<count;++i){
+        quality::Signal prevView{},prevSampling{},prevInteraction{};
+        for(int f=0;f<2;++f){
+            auto& x=images[a][f];auto& y=images[M64][f];
+            auto v=x.field[i]-x.single[i];
+            auto sample=x.single[i]-y.single[i];
+            auto changed=v-(y.field[i]-y.single[i]);
+            auto expected=x.field[i]-y.field[i];
+            auto checkSum=expected-sample-changed;
+            check(peak(checkSum.rgb)<1e-10&&peak(checkSum.bytes)==0,"view decomposition");
+            auto p=pixel(i);
+            groupedVsSingle[f].add(p,v);singleVsMid[f].add(p,sample);interaction[f].add(p,changed);
+            if(f){
+                groupedVsSingle[2].add(p,v-prevView);
+                singleVsMid[2].add(p,sample-prevSampling);
+                interaction[2].add(p,changed-prevInteraction);
+            }
+            prevView=v;prevSampling=sample;prevInteraction=changed;
+        }
+    }
+    for(int f=0;f<3;++f){
+        string label=string("viewTerm ")+rules[a].name+" "+(f==2?"jump":std::to_string(200+f));
+        groupedVsSingle[f].print(label+" within");
+        if(a!=M64){
+            singleVsMid[f].print(label+" sampling");
+            interaction[f].print(label+" interaction");
+        }
+    }
+}
+
 inline void run(const World& w,const Reader& src){
     admit(w,src);
     clockControls(src);
+    singletonControls();
     vector<Pixel> sites;
     for(int i=0;i<count;++i)sites.push_back(pixel(i));
     array<Pair,Rules> images;
@@ -227,6 +271,7 @@ inline void run(const World& w,const Reader& src){
     compare(images,Mixed,Left); // move only the backdrop phase
     compare(images,Mixed,Mid);  // move only the Screen phase
     compare(images,Left,Mid);
+    for(int a=0;a<Rules;++a)attribution(images,a);
 }
 } // namespace room::sweep
 
