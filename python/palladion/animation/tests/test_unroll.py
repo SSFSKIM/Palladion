@@ -4,23 +4,34 @@ import json
 import math
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 
 import numpy as np
 import pytest
 
 from palladion.chart.tests.test_pie import area
+from palladion.runner.tests.test_speech import standin
 from palladion_materializer.blobstore import BlobStore
 
 from .test_transform_owned_build import _run
 from .test_transform_typeset_build import daemon, release  # noqa: F401
 
 
-def test_unrolling_does_not_create_or_lose_area_between_the_word_cues(release, pld_ir, tmp_path):
+def test_unrolling_does_not_create_or_lose_area_between_the_word_cues(release, pld_ir, tmp_path, monkeypatch):
     script = Path(__file__).resolve().parents[4] / "examples/circle_area/scene.py"
-    request = json.loads((script.with_suffix(".lock") / "assets/narr/area.json").read_text())
-    if not BlobStore.default().has(request["blob"]):
-        pytest.skip("circle_area speech not present (ci/blobs/c6.json)")
+    asset = "assets/narr/area.json"
+    entry = json.loads((script.with_suffix(".lock") / asset).read_text())
+    if not BlobStore.default().has(entry["blob"]):
+        # The unit workers need no paid audio. Keep the real timing and
+        # the same sample count, rebind only a private copy of this cut.
+        store = BlobStore(tmp_path / "blobs")
+        monkeypatch.setenv("PALLADION_BLOB_ROOT", str(store.root))
+        for name in ("scene.py", "palladion.json", "unroll.py"):
+            shutil.copyfile(script.with_name(name), tmp_path / name)
+        lock = shutil.copytree(script.with_suffix(".lock"), tmp_path / "scene.lock")
+        (lock / asset).write_text(json.dumps(standin(store, entry)))
+        script = tmp_path / "scene.py"
     build = runpy.run_path(str(script.with_name("unroll.py")))["build"]
 
     def cut(name, cue, start, play):

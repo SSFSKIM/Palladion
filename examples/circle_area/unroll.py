@@ -102,6 +102,8 @@ if __name__ == "__main__":
     parser.add_argument("--late", action="store_true")
     parser.add_argument("--play", action="store_true")
     args, flags = parser.parse_known_args()
+    if not runner.main_flags(flags).out:
+        flags.extend(["--out", str(Path(__file__).with_suffix(".out"))])
     sys.argv[1:] = flags  # pre-build text measurement reads the runner flags too
     cut = build(cue="thin" if args.late else "Unroll", play=args.play)
     sys.exit(runner.run(cut, flags, script=SCRIPT))
