@@ -166,26 +166,13 @@ struct Discovery {
   }
 };
 
-// The stock preparer assigns compact ranks after removing inactive and
-// empty paths. Supply only those draws and tag ranks by source ordinal.
-void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t> track,
-                Part& part,Discovery rec,Price& w,U k=steps) {
+// The selected route borrows already tagged sublists. Only the full
+// display-list route needs a second copy to partition and assign tags.
+void generate(MotionEngine& e,const DisplayList& list,Part& part,Discovery rec,Price& w,
+              U k,size_t copied) {
   const bool moving=k!=steps;
-  DisplayList list{int(width),int(height),{}};
-  const auto n=std::count(track.begin(),track.end(),uint8_t(moving));
-  w.partition_slots+=2*track.size(); // count, then select by membership
-  list.draws.reserve(n);
-  part.ordinal.reserve(n);
-  for (U i=0;i<track.size();++i) {
-    const auto& d=input.draws[i];
-    if (track[i]!=moving || d.color[3]==0 || d.path->empty()) continue;
-    list.draws.push_back(d);
-    list.draws.back().entity=i+1;
-    part.ordinal.push_back(i);
-  }
-  w.sublist_bytes+=list.draws.size()*sizeof(Draw);
   ++w.builds;
-  w.flat+=list.draws.size();
+  w.flat+=part.ordinal.size();
   e.W=e.WA=width;
   e.H=e.HA=height;
   e.set_pattern(standard_pattern());
@@ -214,8 +201,29 @@ void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t
   }
   e.contact={};
   e.base={};
-  w.workspace=std::max(w.workspace,tmp.bytes()+cap(list.draws)+
+  w.workspace=std::max(w.workspace,tmp.bytes()+copied+
       (moving ? sizeof(e)+geometry(e) : 0));
+}
+
+// The stock preparer assigns compact ranks after removing inactive and
+// empty paths. Supply only those draws and tag ranks by source ordinal.
+void build_part(MotionEngine& e,const DisplayList& input,std::span<const uint8_t> track,
+                Part& part,Discovery rec,Price& w,U k=steps) {
+  const bool moving=k!=steps;
+  DisplayList list{int(width),int(height),{}};
+  const auto n=std::count(track.begin(),track.end(),uint8_t(moving));
+  w.partition_slots+=2*track.size(); // count, then select by membership
+  list.draws.reserve(n);
+  part.ordinal.reserve(n);
+  for (U i=0;i<track.size();++i) {
+    const auto& d=input.draws[i];
+    if (track[i]!=moving || d.color[3]==0 || d.path->empty()) continue;
+    list.draws.push_back(d);
+    list.draws.back().entity=i+1;
+    part.ordinal.push_back(i);
+  }
+  w.sublist_bytes+=list.draws.size()*sizeof(Draw);
+  generate(e,list,part,rec,w,k,cap(list.draws));
 }
 
 } // namespace
@@ -458,25 +466,72 @@ bool Producer::produce(const Frame& frame,std::span<const uint8_t> moving,bool d
   moving=s->membership;
   std::vector<uint8_t>().swap(found);
 
+  std::vector<U> labels;
+  labels.reserve(moving.size());
+  for (const auto& d:frame[0].draws) labels.push_back(d.entity);
+  return assemble(std::move(s),std::move(labels),[&](MotionEngine& e,Part& p,Discovery rec,U k) {
+    build_part(e,frame[k==steps ? 0 : k],moving,p,rec,work,k);
+  });
+}
+
+void Producer::retire_current() {
+  if (state) state->live.reset();
+  work={};
+}
+
+bool Producer::selected(const DisplayList* fixed,std::span<const DisplayList> poses,
+                        std::span<const uint8_t> moving,std::vector<U> labels) {
+  auto s=std::move(state);
+  work.cold=!s;
+  if (work.cold!=(fixed!=nullptr) || poses.size()!=steps || labels.size()!=moving.size()) return false;
+  work.tracked=poses[0].draws.size();
+  work.partition_slots=moving.size();
+  if (!s) {
+    s=std::make_unique<State>(pool,policy);
+    s->membership.assign(moving.begin(),moving.end());
+    // Resident rows use only the prepared geometry after admission.
+    // On-demand repair needs its own copy of the stationary values.
+    if (policy==Repair::OnDemand) {
+      s->key.reserve(fixed->draws.size());
+      for (const auto& d:fixed->draws)
+        s->key.push_back({d.entity-1,*d.path,d.transform,d.color,d.rule});
+    }
+  } else if (!std::ranges::equal(moving,s->membership)) return false;
+  return assemble(std::move(s),std::move(labels),[&](MotionEngine& e,Part& p,Discovery rec,U k) {
+    const auto& list=k==steps ? *fixed : poses[k];
+    p.ordinal.reserve(list.draws.size());
+    for (const auto& d:list.draws) {
+      ++work.slots;
+      if (d.color[3]!=0 && !d.path->empty()) p.ordinal.push_back(d.entity-1);
+    }
+    generate(e,list,p,rec,work,k,0);
+  });
+}
+
+template<class Build>
+bool Producer::assemble(std::unique_ptr<State> s,std::vector<U> labels,Build build) {
   s->live=std::make_unique<Mobile>();
   auto& live=*s->live;
   const Discovery rec{s->background,s->current,live};
   if (work.cold) {
-    build_part(*s->scenery,frame[0],moving,s->fixed,rec,work);
+    build(*s->scenery,s->fixed,rec,steps);
     if (policy==Repair::OnDemand) {
       work.workspace+=sizeof(*s->scenery)+geometry(*s->scenery);
       s->scenery.reset();
     }
   }
-  live.labels.reserve(moving.size());
-  for (const auto& d:frame[0].draws) live.labels.push_back(d.entity);
+  live.labels=std::move(labels);
   for (U i=0;i<cells;++i) live.previous[i]=s->current[i]!=0;
   s->current.fill(0);
   for (U k=0;k<steps;++k) {
     MotionEngine engine(pool);
-    build_part(engine,frame[k],moving,live.poses[k],rec,work,k);
+    build(engine,live.poses[k],rec,k);
   }
-  if (!s->discover(pool,work)) return reject(Route::Broad);
+  if (!s->discover(pool,work)) {
+    work.route=Route::Broad;
+    s->price(work);
+    return false;
+  }
   s->price(work);
   state=std::move(s);
   work.route=Route::Accepted;
