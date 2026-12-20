@@ -17,6 +17,9 @@ Same three frames 50–52 at both scales. No new poses or runs for this
 analysis. The independent reference clips the original front triangles,
 uses spatial quadrature and M192 time. Its variations are diagnostics,
 not error bounds. All errors here use continuous 0–255 film codes.
+See `001a9e44b:docs/doperpowers/ledgers/2026-12-20-boundary-light/RESULT.md`
+for the companion lighting analysis, including the one-shade replacement
+arm, signed cancellation argument and per-cut scene-light increment.
 
 ## What passed and what was refused
 
@@ -156,7 +159,9 @@ least 4.0158 codes here, without assuming which channel peaks.
 - For `fill` as an **add-on** to fixed shading, an uncut pose has
   one visible region filling the pixel. Its observed four-ray mean
   already has weight one, including the constant dark case. Thus
-  in real arithmetic one may correct only cut poses before film.
+  in real arithmetic one may correct only cut poses before film:
+  for each lit region take the difference of area and lane fraction
+  times the difference of its mean light and the dark constant.
   This does not hold for the `one` arm replacing the lane path.
   It also does not authorize changing reduction order for a fixed
   bitwise preset.
