@@ -405,11 +405,12 @@ enum class RoomObstacle : uint8_t {
 // the return generation; or the frame's generation) with the request's bytes. A placement's ticket (record,
 // Frame::stream) also carries its frame's number and usable-local-change generation (moved by a slot coming back or the
 // last readback hold dropped; not by the recording's own unwind), so its own frame's room coming back calls it too,
-// judged at registration as well. Budget::whenRoom resolves them under the
-// device's lock, which it takes anyway: another device's ticket, or a frame's whose frame is gone, is refused there
-// (false), keeping nothing. A frame is found by number in a table only a refusal that names the frame adds it to,
-// and that only such a frame's destruction takes it out of (a flag it reads), so no lock and no lookup is added to a
-// path that does not wait.
+// judged at registration as well. A refusal for the device's own memory outside the frame's arenas (a pass's attachment
+// view at open) is a Device ticket that carries no frame generation: the frame's local room cannot answer it.
+// Budget::whenRoom resolves them under the device's lock, which it takes anyway: another device's ticket, or a frame's
+// whose frame is gone, is refused there (false), keeping nothing. A frame is found by number in a table only a refusal
+// that names the frame adds it to, and that only such a frame's destruction takes it out of (a flag it reads), so no
+// lock and no lookup is added to a path that does not wait.
 class RoomTicket {
 public:
     RoomTicket() = default;

@@ -1930,7 +1930,9 @@ public:
     static uint64_t frameGenOf(const FrameImpl& f);
     // A placement's refusal (FrameImpl::allocBlock, the call's exit, a pass refused after its open): its ticket names
     // the frame and carries its room as the deciding hold found it (`s`, a FrameCall's sample; never read here).
-    Refusal placementAnswer(Refusal r, const FrameSample& s);
+    // `local` false: a refusal for the device's own memory outside the frame's arenas (a pass's attachment view at its
+    // open), which the frame's local room cannot answer: its ticket carries no frame generation (gpu.h, RoomTicket).
+    Refusal placementAnswer(Refusal r, const FrameSample& s, bool local = true);
     // Budget::whenRoom, under the lock: false (keeping nothing) for another device's ticket or a Frame ticket whose
     // frame is gone; else judged now (a late registration sees what it missed) and called at once, or kept.
     bool registerTicket(const RoomTicket& t, std::function<void()> fn);
@@ -2860,7 +2862,9 @@ CallAnswer Composer::passOpen(DeviceImpl& d, const RecordingImpl& r, std::string
         const uint64_t cohort = exposed ? d.pressureState_.cohort : recovered ? base.cohort : needplan::kNoCohort;
         a = d.deviceWait(needplan::Entry{false, cohort}, at, b, f->reserved_, f);
     }
-    a = d.placementAnswer(a, base.frame);
+    // Memory outside the frame's arenas: no frame generation, so the recording's own teardown, which returns its slots
+    // to the frame, does not call it (a retry refused again would wake itself as it is dropped).
+    a = d.placementAnswer(a, base.frame, false);
     if (a.never()) why += "; " + DeviceImpl::deviceFinal("the pass's memory was");
     if (a.action() == Refusal::Action::LoansEnd) why += "; " + FrameImpl::loansEndText();
     return CallAnswer(a, RefusalKind::Physical, std::move(why));
@@ -2995,7 +2999,7 @@ void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
     f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
 }
 
-Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s) {
+Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s, bool local) {
     if (!r.waits() || !s.frame()) return r;
     FrameImpl& f = *s.frame();
     const needplan::Obstacle o = TA::token(r.ticket()).obstacle;
@@ -3004,7 +3008,7 @@ Refusal DeviceImpl::placementAnswer(Refusal r, const FrameSample& s) {
         return r;
     }
     nameFrame(f);
-    TA::placement(r, s);
+    if (local) TA::placement(r, s);
     if (o == needplan::Obstacle::Gate) return r;  // the gate is a maker in flight: no waiting
     refused(f, r, false, false);
     // Stalled with it counted: a holder must end (gpu.h, Refusal::Action::AHolderEnds). It stays waiting, told.
