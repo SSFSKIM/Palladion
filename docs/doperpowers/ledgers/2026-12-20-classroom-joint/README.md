@@ -52,6 +52,17 @@ form for proved single-owner cuts, even if the centroid shift
 is not used. Patch also pays this work. Unknowns include false
 positives: the solver may find only one owner after subtraction.
 No patch is triggered by a point weight bailout or by an edit.
+Different request rectangles can admit different conservative
+supersets. A rival can defeat a single-owner proof even when its
+aperture is empty. Therefore sparse and fused may choose different
+shades for a **single** owner. Neither may skip any second owner
+found by the other route, the area baseline or the projected
+reference. This checks all retained positive owners, including
+ones below the diagnostic threshold. The projected partition
+itself has a 1e−14 clipping cutoff. The two fixed request layouts
+are part of the experiment: changing batching without changing
+the render identity would require a layout-independent rule.
+
 Charge `jointPaid` rays, BVH work, moment inputs and the associated
 `light` row (calls include sky, baseShades exclude it). Add
 `inkRuns` including original and revised views. These are distinct
@@ -93,15 +104,21 @@ This is not a test of continuous shutter convergence.
   Of visible cuts, `mixed` counts multiple reference owners of
   whole mass >1e−9, `equalIDsMixed` those with all four point IDs
   equal, `unseen` those where any such owner has no point hit.
-  These diagnostics never gate admission. `unresolved` is the
-  conservative routing count. `jointSupport` compares visible-cut
+  These diagnostics never gate admission. `candidateMixed` is
+  the union of multi-owner candidate wholes. `jointRoute` counts
+  actual replacements per route. `sparseOnly` and `fusedOnly`
+  count steps where just that route refused the shortcut;
+  `jointDecision` shows first witnesses. `jointSupport` compares visible-cut
   normalized eraser mass (presence threshold 1e−9) and scene weight.
 - [Scores](report.h) use the [same signed error and byte
   rules](../2026-12-20-classroom-ink/compare.h). Pool SSE and
   divide by 3×total case-pixels before taking the square root.
   `jump` includes the entire crop. `edgeJump` means at least one
-  partial pose; `patchJump` and `unseenJump` mean at least one
-  replacement or missed-owner step respectively at either endpoint.
+  partial pose; `patchJump` and `fusedJump` mean at least one
+  replacement by the corresponding route at either endpoint.
+  `sparseOnlyJump` and `fusedOnlyJump` require a disagreement
+  in the indicated direction in at least one pose. `unseenJump`
+  requires a missed-owner step.
   `overlapJump` retains the **eraser** overlap slice of the original
   study, not the trigger of the method named overlap. Slices overlap.
   Witness masks index the eight poses; RGB triples are rounded edit
@@ -112,10 +129,12 @@ This is not a test of continuous shutter convergence.
 
 ## Reproduction by the coordinator
 
-Use **assembled private pin `1211d6338`**: source from `eb85dc878`
-on `df7d026e4` (including `63112099e` sparse and `3b92c60ea` multi)
-plus the coordinator's `link.h` from `12f244a6d`. The isolated
-consumer pin alone has no encoder. Follow the
+Use assembled pin `6065653b8` (`1211d6338` plus the decision
+audit in `frame.h` and `report.h` from `b3e7c44be`).
+The original integration incorrectly required sparse and fused
+proof decisions to match and stopped at f59. The corrected
+consumer includes `63112099e` sparse and `3b92c60ea` multi; the
+coordinator supplies `link.h` from `12f244a6d`. Follow the
 [ink staging recipe](../2026-12-20-classroom-ink/README.md)
 including the asset archive from `01fd2283d`, adding `"$p-joint"`
 to the source archive. Compile `"$p-joint/study.cpp"` instead with
