@@ -176,10 +176,142 @@ struct Audit {
         check(a<1e-9L&&b<1e-9L,"polygon export changed moments");
     }
 };
+
+// Private work discriminator; this overlay never drives a rendered sample.
+// Cache four planes only for triangles that generated nonempty ranked spans.
+// All aperture math is pixel-local (in particular no translation of the
+// old plane intercept from raster (0,0)). The eager control can use the
+// very same cache: one depth dot + three edge dots for *each* active ID.
+struct Select {
+    struct Plane {
+        V n;
+        double x,y;
+        co::Form local(V ray)const{return {x,y,dot(ray,n)};}
+    };
+    struct Face {int id;Plane z,a,b,c;double nearX,nearY;};
+    struct Depth {int k;co::Form z;};
+    struct Pool {
+        std::vector<Face> faces;
+        std::vector<int> index;
+        std::vector<Depth> active;
+        std::vector<sd::Raw> material;
+        void cache(const Camera& c,const co::Cone& global,const Triangle& t,int id,size_t end){
+            if(end==index.size())return;
+            V n=cross(t.b-t.a,t.c-t.a);
+            double d=dot(t.a-c.eye,n);
+            check(d!=0&&dot2(n)>0,"degenerate ranked plane");
+            auto plane=[&](V p){return Plane{p,dot(global.dx,p),dot(global.dy,p)};};
+            auto edge=[&](V a,V b){return plane(cross(a-c.eye,b-a)*(d>0?1.:-1.));};
+            index.resize(end,int(faces.size()));
+            // Re-evaluate negative slopes to preserve signed zeros on
+            // cancellation (negating the result is not bit equivalent).
+            auto nearPlane=plane(-n/d);
+            faces.push_back({id,plane(n/d),edge(t.a,t.b),edge(t.b,t.c),edge(t.c,t.a),
+                             nearPlane.x,nearPlane.y});
+        }
+    };
+    long planes=0,links=0,sites=0,sky=0,ids=0,opened=0,depthTests=0;
+    long early=0,earlyHard=0,earlyIds=0,escalated=0,failedFull=0,checked=0;
+    long peakPool=0,peakLocal=0;
+
+    // The maximum lower bound among ALL admitted IDs is a proposal,
+    // not a hit. If full it is exactly the candidate certify() would
+    // choose among full IDs. Still require affine dominance everywhere,
+    // including over partial, empty-wedge and grazing competitors.
+    bool solve(Pool& pool,const joint::rank_detail::Grid& q,V ray,bool hard){
+        ++sites;
+        auto& active=pool.active;
+        auto& out=pool.material;
+        active.clear();out.clear();
+        if(q.active.empty()){++sky;earlyHard+=hard;return true;}
+        size_t win=0;
+        auto better=[&](Depth a,Depth b){
+            return a.z.low()==b.z.low()?pool.faces[a.k].id<pool.faces[b.k].id:a.z.low()>b.z.low();
+        };
+        for(int i:q.active){
+            int k=pool.index[i];
+            active.push_back({k,pool.faces[k].z.local(ray)});
+            if(active.size()>1&&better(active.back(),active[win]))win=active.size()-1;
+        }
+        ids+=long(active.size());
+        auto open=[&](Depth h){
+            ++opened;
+            const auto& f=pool.faces[h.k];
+            bool full=true;
+            auto gate=[&](co::Form v,V n,double b=0.){
+                v.c+=b;
+                full&=v.low()>1e-10*(peak(n)+std::abs(b));
+                return v;
+            };
+            auto edge=[&](Plane e){return gate(e.local(ray),e.n);};
+            auto z=h.z;
+            return sd::Raw{f.id,z,{edge(f.a),edge(f.b),edge(f.c),gate(z,f.z.n,-1/farZ),
+                                  gate({f.nearX,f.nearY,-z.c},-f.z.n,1/nearZ)},full};
+        };
+        auto best=open(active[win]);
+        bool ok=best.full;
+        failedFull+=!ok;
+        for(size_t i=0;ok&&i<active.size();++i)if(i!=win){
+            ++depthTests;
+            auto z=active[i].z;
+            double scale=1+std::abs(z.c)+std::abs(z.x)+std::abs(z.y);
+            ok=(best.z-z).low()>1e-10*scale;
+        }
+        if(ok){
+            ++early;earlyHard+=hard;earlyIds+=long(active.size());
+            out.push_back(best);
+        }else{
+            ++escalated;
+            for(size_t i=0;i<active.size();++i)out.push_back(i==win?best:open(active[i]));
+        }
+        return ok;
+    }
+    // After both choices, compare the actual collapsed cut to the fresh
+    // cut, or EVERY ordered input to the unchanged clipper on escalation.
+    void audit(const Pool& pool,bool shortcut,const std::vector<sd::Raw>& fresh,
+               sd::Line line,const Cell& dst){
+        ++checked;
+        if(shortcut){
+            sd::Stats extra;bool proof=false;
+            auto cut=sd::collect(pool.material,line,extra,proof);
+            check(proof&&dst.uniform&&joint::sameCut(cut,dst.cut),"unsafe depth shortcut");
+            return;
+        }
+        auto same=[](co::Form a,co::Form b){
+            auto bits=[](double x){return std::bit_cast<std::uint64_t>(x);};
+            return bits(a.x)==bits(b.x)&&bits(a.y)==bits(b.y)&&bits(a.c)==bits(b.c);
+        };
+        check(fresh.size()==pool.material.size(),"deferred candidate count");
+        for(size_t i=0;i<fresh.size();++i){
+            auto& a=fresh[i];auto& b=pool.material[i];
+            check(a.id==b.id&&a.full==b.full&&same(a.z,b.z),"deferred face changed");
+            for(int j=0;j<5;++j)check(same(a.wall[j],b.wall[j]),"deferred aperture changed");
+        }
+    }
+    void finish(const Pool& p){
+        planes+=long(p.faces.size());links+=long(p.index.size());
+        peakPool=std::max(peakPool,long(p.faces.capacity()*sizeof(Face)+p.index.capacity()*sizeof(int)));
+        peakLocal=std::max(peakLocal,long(p.active.capacity()*sizeof(Depth)+p.material.capacity()*sizeof(sd::Raw)));
+    }
+    void print(long n,long candidates,long spans,long proof,long provedHard)const{
+        check(sites==n&&checked==n&&ids==candidates&&links==spans&&sky+early+escalated==n&&
+              earlyIds-early==ids-opened&&proof>=sky+early&&provedHard>=earlyHard,"escalation bill");
+        std::cout<<"selectCache triangles="<<planes<<" spanLinks="<<links<<" crosses="<<4*planes
+                 <<" normDots="<<planes<<" planeDenDots="<<planes<<" slopeDots="<<10*planes<<" faceBytes="<<sizeof(Face)
+                 <<" peakPoolBytes="<<peakPool<<" peakLocalBytes="<<peakLocal<<'\n';
+        std::cout<<"selectLocal visible="<<sites<<" sky="<<sky<<" depthDots="<<ids
+                 <<" nominations="<<ids-sites+sky<<" affineTests="<<depthTests
+                 <<" earlyNonSky="<<early<<" earlyHardInclSky="<<earlyHard<<" earlyIDs="<<earlyIds
+                 <<" escalate="<<escalated<<" failedFull="<<failedFull<<" missedProof="<<proof-sky-early
+                 <<" eagerApertures="<<ids<<" openedApertures="<<opened<<" eagerEdgeDots="<<3*ids
+                 <<" edgeDots="<<3*opened<<" auditSites="<<checked<<'\n';
+    }
+};
 } // namespace polygon_detail
 
 struct Geometry {
     joint::Ranked dispatch;
+    polygon_detail::Select deferred;
     polygon_detail::Cost cost;
     polygon_detail::Audit audit;
     long scans=0,visible=0,peakMap=0,peakCells=0;
@@ -203,6 +335,7 @@ struct Geometry {
         visible+=long(keys.size());
         peakMap=std::max(peakMap,long(keys.capacity()*sizeof(Pixel)+back.capacity()*sizeof(int)));
         rd::Grid q(keys,dispatch.traffic);
+        polygon_detail::Select::Pool pool;
         auto& bill=dispatch.bill;
         auto& d=bill.query;
         auto& g=d.geometry;
@@ -217,6 +350,7 @@ struct Geometry {
                 ++g.leaves;
                 int id=w.indices[j];
                 rd::emit(c,global,w.triangles[id],id,q,bill);
+                pool.cache(c,global,w.triangles[id],id,q.spans.size());
             }
         };
         visit(visit,0);
@@ -238,6 +372,7 @@ struct Geometry {
                 ++g.pixels;
                 int i=back[slot.site];
                 co::Cone local(c,sites[i]);
+                bool shortcut=deferred.solve(pool,q,local.origin,hard[i]);
                 raw.clear();
                 for(int z:q.active){
                     int id=q.spans[z].id;
@@ -253,10 +388,12 @@ struct Geometry {
                     for(auto& piece:dst.pieces)polyBytes+=long(piece.polygon.capacity()*sizeof(P));
                     audit.compare(dst);
                 }else dst.cut=sd::collect(raw,rows[i].line,s,dst.uniform);
+                deferred.audit(pool,shortcut,raw,rows[i].line,dst);
                 auto& r=dst.cut;
                 storage+=long((r.whole.capacity()+r.in.capacity()+r.out.capacity())*sizeof(moments::Part));
             }
         }
+        deferred.finish(pool);
         d.peakQueue=std::max(d.peakQueue,q.payload());
         s.rawBytes=std::max(s.rawBytes,long(raw.capacity()*sizeof(sd::Raw)));
         s.outBytes=std::max(s.outBytes,storage+polyBytes);
@@ -266,6 +403,8 @@ struct Geometry {
     void print()const{
         dispatch.print();
         auto& b=cost;
+        auto& r=dispatch.bill;
+        deferred.print(visible,r.work.setups,r.query.spans,r.work.proof,b.proved);
         check(visible==dispatch.bill.query.geometry.pixels&&b.emitted==audit.pieces&&
               b.proved<=b.single&&b.single<=b.requests&&b.requests<=visible,"polygon accounting");
         std::cout<<"polygonDiscovery scans="<<scans<<" visible="<<visible<<" hard="<<b.requests
