@@ -192,6 +192,8 @@ FAKE_LATEX = r"""#!/bin/sh
 case "$1" in --version) echo "FakeTeX 1.0"; exit 0;; esac
 for a in "$@"; do f="$a"; done
 if grep -q FAIL "$f"; then echo "! Undefined control sequence." > "${f%.tex}.log"; exit 1; fi
+echo "This is FakeTeX" > "${f%.tex}.log"
+grep -q LOSTCHAR "$f" && echo "Missing character: There is no X in font fake!" >> "${f%.tex}.log"
 pages=1; grep -q TWOPAGES "$f" && pages=2
 "$PYTHON_FOR_FAKE" - "${f%.tex}.dvi" "$pages" <<'EOF'
 import struct, sys
@@ -259,6 +261,25 @@ def test_fake_more_than_one_page_is_refused(lock_dir, store, fake_tools):
     with pytest.raises(TexFailure, match="2 pages"):
         materialize(lock_dir, store, "calculus", "riemann", [req], validate=accept)
     assert read_tex(lock_dir, req, store) is None
+
+
+def test_fake_missing_character_is_refused_and_binds_nothing(lock_dir, store, fake_tools):
+    good, bad = make_request("ok", PREAMBLE, TEMPLATE), make_request("LOSTCHAR", PREAMBLE, TEMPLATE)
+    with pytest.raises(TexFailure, match="Missing character: There is no X in font fake") as e:
+        materialize(lock_dir, store, "calculus", "riemann", [good, bad], validate=accept)
+    assert tex_key(bad) in str(e.value)
+    assert read_tex(lock_dir, good, store) is not None and read_tex(lock_dir, bad, store) is None
+    assert list(fake_tools[1].iterdir()) == []
+
+
+def test_fake_relative_texbin_is_made_absolute_before_the_scratch_chdir(lock_dir, store, fake_tools, monkeypatch):
+    bin_dir, _ = fake_tools
+    monkeypatch.chdir(bin_dir.parent)
+    tools = tex_lock.find_tools(bin_dir.name)
+    assert all(p.is_absolute() and p.parent == bin_dir for p in tools.values())
+    got = materialize(lock_dir, store, "calculus", "riemann", [make_request("a", PREAMBLE, TEMPLATE)],
+                      validate=accept, texbin=bin_dir.name)
+    assert len(got) == 1
 
 
 def test_fake_validate_refusal_binds_nothing(lock_dir, store, fake_tools):
@@ -371,3 +392,29 @@ def test_real_tex_has_no_shell_escape(lock_dir, store, real_tex, tmp_path):
     req = make_request(r"\immediate\write18{touch " + str(marker) + "}x", PREAMBLE, TEMPLATE)
     materialize(lock_dir, store, "calculus", "riemann", [req], validate=accept)
     assert not marker.exists()
+
+
+def test_real_tex_missing_character_partial_output_is_refused(lock_dir, store, real_tex):
+    """latex exits 0 and writes a DVI when a font lacks a character; only the log says so."""
+    lost = make_request(r"{\font\f=cmr10 \f x\char200 y}", PREAMBLE, TEMPLATE)
+    good = make_request("x", PREAMBLE, TEMPLATE)
+    with pytest.raises(TexFailure) as e:
+        materialize(lock_dir, store, "calculus", "riemann", [good, lost], validate=accept)
+    assert "Missing character: There is no" in str(e.value) and tex_key(lost) in str(e.value)
+    assert read_tex(lock_dir, lost, store) is None and read_tex(lock_dir, good, store) is not None
+    assert list(real_tex.iterdir()) == []
+
+
+def test_real_tex_relative_texbin_keeps_the_latex_symlink_name(lock_dir, store, real_tex, tmp_path, monkeypatch):
+    """A relative tool directory still works after the scratch chdir; latex stays a link named latex."""
+    real = tex_lock.find_tools()
+    bin_dir = tmp_path / "rel" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name, path in real.items():
+        (bin_dir / name).symlink_to(path)  # latex -> .../latex (itself a link to pdftex)
+    monkeypatch.chdir(tmp_path / "rel")
+    tools = tex_lock.find_tools("bin")
+    assert tools["latex"] == bin_dir / "latex" and tools["latex"].is_absolute() and tools["latex"].is_symlink()
+    got = materialize(lock_dir, store, "calculus", "riemann", [make_request("x^2", PREAMBLE, TEMPLATE)],
+                      validate=accept, texbin="bin")
+    assert _glyph_uses(next(iter(got.values()))) == 2
