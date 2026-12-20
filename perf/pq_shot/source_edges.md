@@ -169,3 +169,31 @@ overflows and matched dense across 768 pixels. `full_planes_B` counts
 physical traffic. The approximately 128:1 reduction in resolved pixels
 follows from this query grid. It is **not** a whole-preview speedup;
 a dense crop exercises a different locality regime.
+
+## Dense crop: stream the sender, not a second resolve
+
+**Keep the [streaming sender](beam_stream.h) for dense repairs.** The
+[180×90 window](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/window.counts)
+at [896,1076) × [344,434) intersects both edits at every address. After
+clipping dirty work to the panel, 259,200 of 282,624 available lanes
+are requested per patch. The win here is storage, not sparsity.
+
+| Sender bytes, clipped | 35 → 105 | 105 → 70 |
+|---|---:|---:|
+| Decoded histories → streamed staging | 25,551,240 → 1,205,943 | 25,366,400 → 1,132,143 |
+| Pixel array → one live pixel | 5,706,312 → 5,664 | 5,158,936 → 5,728 |
+| BPR1 packet, unchanged | 913,911 | 886,938 |
+
+[Receipt](../../docs/doperpowers/ledgers/2026-12-20-classroom-joint/sheet.counts)
+at `a65fd71c9`: all five files identical, same command, winding and fan
+counts. Group live segments by row in paint order. Stream one pixel at a
+time through seven spatially predicted tapes, keeping fan bits literal.
+The eighth pose completes each block; merge encoded first-exposure
+blocks with the second by address. Empty, one-sided and erased cases
+also matched the original packet writer in controls.
+
+Staging sums reported capacities, including addresses and buffering,
+not process RSS. The index (194,964 B) and transposed row bins (at most
+102,532 B here) are separate. Tape size depends on spatial coherence
+and fan density. Streaming does not shrink the packet: for these complete
+updates the full replacement encoding was smaller. No timing claim.
