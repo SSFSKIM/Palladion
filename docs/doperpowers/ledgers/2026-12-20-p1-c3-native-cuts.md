@@ -18,6 +18,38 @@ The first invocation per original took 631–754 ms. Each version produced one p
 
 On this shared host, starting each edit from source without a warm SDK bytecode cache took 1051–1152 ms (row medians). A separate CPython 3.12 import trace put `import palladion` alone at 733 ms from source versus 199–201 ms with warm bytecode. Measure edit latency with the actual authoring process; a change to the native build alone cannot recover most of this time. These are development measurements, not timed C11 results.
 
+### Where the edit time goes
+
+These Linux development probes share the same release engine and private runtime. Times are medians in milliseconds, not GPU times or official C11 measurements.
+
+**Starting Python.** On b55312b77, just starting a fresh process, importing the SDK, runner and charts and exiting took 262 ms with the default 16 threads, 245 ms with single-threaded numerical libraries (five warm launches). To separate import cost from doing the work, compare launching a script normally with a private Linux experiment: import only the SDK, runner, charts and timeline compiler once in a clean parent, check that it has exactly one thread, then fork a fresh child per invocation. The child reads the current source from disk into a new `__main__`; neither scene code nor client connections run in the parent. Both arms use single-threaded numerical libraries. Importing the parent cost 222 ms once. After warming each arm, take six alternating pairs for each version of the same edits above, timing to process exit. The complete package SHA-256 was identical between arms on every run of each version.
+
+| Script | Original, normal → child | Edit, normal → child |
+|---|---:|---:|
+| live_tangent | 443 → 255 | 446 → 245 |
+| like_terms | 438 → 239 | 438 → 240 |
+| matrix_slot | 384 → 192 | 377 → 183 |
+| ranked_dice | 432 → 234 | 434 → 232 |
+
+This measures the opportunity, **not a shipping runner**. Do not fork the normal multithreaded process. The probe says nothing about macOS safety, edits to the preloaded SDK, arbitrary user import side effects or interactive process management. It doesn't justify changing benchmark launch semantics.
+
+**Measuring and arranging a grid.** Compare b55312b77 with ef14811c0, fresh normal Python processes with warm bytecode, one private daemon and cache. Build an n×n Matrix or Table, 12 pt cells spaced .4 in each direction, and move the first row up .1 between two .1 s waits at 30 fps. Cell strings are either `(i+j) % 3` or `i*n+j` for zero-based indices. Warm each arm once, then alternate order over six pairs. Count client measure calls in both arms, including the two brackets for a matrix. All 12 packages per row had one SHA-256 of the complete file.
+
+| Grid | Measure jobs before → after | Full build wall ms before → after |
+|---|---:|---:|
+| Matrix 3×3, repeated | 11 → 3 | 300.1 → 296.2 |
+| Matrix 3×3, distinct | 11 → 3 | 300.4 → 293.8 |
+| Table 8×8, repeated | 64 → 1 | 428.2 → 388.5 |
+| Table 8×8, distinct | 64 → 1 | 428.6 → 392.3 |
+| Matrix 16×16, repeated | 258 → 3 | 647.4 → 541.3 |
+| Matrix 16×16, distinct | 258 → 6 | 646.3 → 556.2 |
+| Table 16×16, repeated | 256 → 1 | 865.8 → 696.5 |
+| Table 16×16, distinct | 256 → 4 | 852.3 → 708.1 |
+| Matrix 24×24, repeated | 578 → 3 | 1079.8 → 846.9 |
+| Matrix 24×24, distinct | 578 → 11 | 1091.8 → 876.8 |
+
+For small matrices the difference is a few milliseconds. At 24×24, construction including the first-row animation fell from 677.5 to 445.5 ms on repeated data and 686.5 to 474.5 ms on distinct data. Table construction includes a second saving: attaching the dividers by axis rather than copying the entire table for every divider. The daemon already caches content; sharing a job removes round trips even when **no** cells repeat.
+
 ## Timing edits and clock migration
 
 On the same Linux build, wrap each original timeline above in a sequence with a preceding wait of 7 frames, then separately 31 frames, at 30 fps. Rebuild and compare the single-step frame keys starting at that offset. All **2,306 of 2,306** positions retained their keys. Each cut grew by exactly the wait and no more.
