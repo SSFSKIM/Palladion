@@ -39,6 +39,25 @@ size_t geometry(const MotionEngine& e) {
   return bytes;
 }
 
+// Discovery is after expansion. In particular, two stroked draws may
+// both have identity transforms and different device-space paths. A
+// shared Path is a shortcut only within the pinned, immutable input.
+bool same_value(const Draw& a,const Draw& b,Price& cost) {
+  cost.key_bytes+=sizeof(a.transform)+sizeof(a.color)+sizeof(a.rule);
+  if (a.rule!=b.rule || std::memcmp(&a.transform,&b.transform,sizeof(a.transform)) ||
+      std::memcmp(a.color.data(),b.color.data(),sizeof(a.color))) return false;
+  if (a.path==b.path) {
+    ++cost.aliases;
+    return true;
+  }
+  auto same=[&](const auto& x,const auto& y) {
+    if (x.size()!=y.size()) return false;
+    const size_t n=x.size()*sizeof(x.front());
+    cost.path_bytes+=n;
+    return !n || std::memcmp(x.data(),y.data(),n)==0;
+  };
+  return same(a.path->verbs(),b.path->verbs()) && same(a.path->points(),b.path->points());
+}
 struct Key {
   U slot;
   curve::Path path;
@@ -46,16 +65,7 @@ struct Key {
   std::array<float,4> colour;
   FillRule rule;
   bool matches(const Draw& d,Price& cost) const {
-    cost.key_bytes+=sizeof(transform)+sizeof(colour)+sizeof(rule);
-    if (rule!=d.rule || std::memcmp(&transform,&d.transform,sizeof(transform)) ||
-        std::memcmp(colour.data(),d.color.data(),sizeof(colour))) return false;
-    auto same=[&](const auto& x,const auto& y) {
-      if (x.size()!=y.size()) return false;
-      const size_t n=x.size()*sizeof(x.front());
-      cost.path_bytes+=n;
-      return !n || std::memcmp(x.data(),y.data(),n)==0;
-    };
-    return same(path.verbs(),d.path->verbs()) && same(path.points(),d.path->points());
+    return same_value({&path,transform,colour,rule,0},d,cost);
   }
 };
 
@@ -383,7 +393,16 @@ Exposure Producer::exposure() const {
   return {state->live->labels,state->current,state->live->previous,work.cold,state.get()};
 }
 
+void Producer::reset() {
+  state.reset();
+  work={};
+}
+bool Producer::build(const Frame& frame) { return produce(frame,{},true); }
 bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
+  return produce(frame,moving,false);
+}
+
+bool Producer::produce(const Frame& frame,std::span<const uint8_t> moving,bool discover) {
   work={};
   auto s=std::move(state); // a refusal or throw revokes both donor and history
   work.cold=!s;
@@ -393,24 +412,51 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
     return false;
   };
   if (s) s->live.reset();
-  if (moving.empty() || moving.size()>kMaxPaints ||
-      std::ranges::any_of(moving,[](auto b){return b>1;})) return reject(Route::Unsupported);
+  const auto n=frame[0].draws.size();
+  if (!n || n>kMaxPaints || (!discover && (moving.size()!=n ||
+      std::ranges::any_of(moving,[](auto b){return b>1;})))) return reject(Route::Unsupported);
   for (const auto& d:frame) {
-    if (d.width!=int(width) || d.height!=int(height) || d.draws.size()!=moving.size())
+    if (d.width!=int(width) || d.height!=int(height) || d.draws.size()!=n)
       return reject(Route::Unsupported);
     for (const auto& x:d.draws) {
       ++work.slots;
       if (!x.path) return reject(Route::Unsupported);
     }
   }
-  if (std::ranges::all_of(moving,[](auto b){return b!=0;})) return reject(Route::Broad);
+  std::vector<uint8_t> found;
+  if (discover) {
+    if (s && s->membership.size()!=n) return reject(Route::Mismatch);
+    found.resize(n);
+    work.discovery_bytes=cap(found);
+    work.workspace=work.discovery_bytes;
+    for (size_t i=0;i<n;++i) {
+      for (U k=1;k<steps;++k) {
+        ++work.discovery_pairs;
+        if (!same_value(frame[0].draws[i],frame[k].draws[i],work)) {
+          ++work.movers;
+          found[i]=1;
+          break;
+        }
+      }
+      // A held mover is not necessarily back at the original placement.
+      if (s) found[i]|=s->membership[i];
+    }
+    moving=found;
+  }
+  work.tracked=std::count(moving.begin(),moving.end(),uint8_t{1});
+  if (work.tracked==n) return reject(Route::Broad);
   if (!s) {
     s=std::make_unique<State>(pool,policy);
     s->remember(frame[0],moving);
   } else if (!std::ranges::equal(moving,s->membership)) return reject(Route::Mismatch);
-  for (const auto& d:frame)
+  // Discovery already checked all static poses against the opening.
+  // A warm donor also needs that opening compared to the owned key.
+  const U checks=discover ? (work.cold ? 0 : 1) : steps;
+  for (U k=0;k<checks;++k)
     for (const auto& key:s->key)
-      if (!key.matches(d.draws[key.slot],work)) return reject(Route::Mismatch);
+      if (!key.matches(frame[k].draws[key.slot],work)) return reject(Route::Mismatch);
+  moving=s->membership;
+  std::vector<uint8_t>().swap(found);
 
   s->live=std::make_unique<Mobile>();
   auto& live=*s->live;
@@ -439,6 +485,8 @@ bool Producer::build(const Frame& frame,std::span<const uint8_t> moving) {
 
 std::ostream& operator<<(std::ostream& out,const Price& w) {
   return out<<"route="<<int(w.route)<<" cold="<<w.cold<<" slots="<<w.slots
+    <<" movers="<<w.movers<<" tracked="<<w.tracked<<" discover_pairs="<<w.discovery_pairs
+    <<" aliases="<<w.aliases<<" discovery_B="<<w.discovery_bytes
     <<" slot_key_B="<<w.key_bytes<<" path_cmp_B="<<w.path_bytes<<" sublist_B="<<w.sublist_bytes
     <<" partition_slots="<<w.partition_slots
     <<" builds="<<w.builds<<" flat="<<w.flat<<" segments="<<w.segments
