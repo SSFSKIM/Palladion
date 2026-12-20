@@ -294,3 +294,51 @@ overlay once, but not reuse the old **picture** wherever the view changes.
   label selects the view ID at sample zero even under an opaque overlay.
   Rebinding a formerly nonzero label to zero can expose a view ID
   without any geometric motion. Refresh that independently of colour.
+
+The combined CPU witness passed five checks at `b7cc909b2`. For the
+two hot visits, receipt `e23c49497` records 79,491 additional overlay
+sites. An overlay-only update would have left 43,895 stale colour
+and 41,227 stale resolved-pick pixel-visits. The sets may overlap.
+Eight conservative edge/direct repairs are not eight proven errors.
+
+## Borrowing the line before coverage quantization
+
+The [cut stream](motion_cut.h) is independent geometry for a possible
+different estimator, **not** a replacement for I4 or a way to recover
+a line from a packed record. A line may vanish from all emitted
+commands or have the same area and four point tests as another line.
+Consequently identical packed runs, adjacent role maps and point
+owners do not authorize carrying this geometry to a later instant.
+
+The [collector](motion_cut_detail.h) observes each draw at the existing
+sort of the sweep's tile links. The input is the actual flattened
+device path, including the stock expansion of strokes, not the original
+Bezier or an approximate reconstruction through alpha. Each link gives
+a conservative pixel range. For each pixel-row midpoint, start with
+the winding from pieces entirely to the left, add local ray crossings,
+then add a spanning piece to the prefix **only** on its final tile.
+An exact midpoint tie takes a symbolic step in +x, then +y. This is a
+topological side convention, not a change to the stock sample tie rule.
+
+* Require one contacting segment, no endpoint inside the pixel, and
+  a strict straddle of its open square. For a directed segment let
+  positive mean a positive cross product in numerical device coordinates.
+  Counting downward crossings as +1 from the left gives
+  `W_negative = W_positive + 1`. The ray fixes one side's winding.
+  Apply the actual fill rule to both; a nonzero transition from 1 to
+  2 is not a cut. Swap the original endpoints if necessary to put ink
+  on the positive side. Keep the original draw ordinal and premultiplied
+  paint's opacity, not a quantized coverage product.
+* A different active draw covering even the entire square disqualifies
+  it. Claim both conservative contacts and filled interiors, including
+  gaps with no local edges. Revoke provisional cuts covered by later
+  draws before handing out the row. Multiple contacts can be conservative
+  near-misses. A rejected pixel says nothing about which estimator wins.
+* `candidates` counts distinct contacted pixels, not partially opaque
+  pixels. Reasons are exclusive. Charge the left-prefix piece scan,
+  link, contact, ray and gap work as well as provisional writes, later
+  compaction and 28 bytes per delivered record. The extra peak counts
+  the row masks, local winding workspace and vector capacity, not the
+  independent oracle, allocator or transient growth. The stock row and
+  exact oriented endpoints are borrowed for one callback. Any longer
+  dictionary or temporal identity needs its own storage and proof.
