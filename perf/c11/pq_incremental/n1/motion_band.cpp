@@ -120,7 +120,7 @@ struct Pose {
     w.sweeps+=queue.size();
   }
 
-  void emit(U y,Scratch& scratch,RowOut& row,BandCost& w) {
+  void emit(U y,Scratch& scratch,RowOut& row,BandCost& w,BandProof proof) {
     // Reuse both halves of stock row assembly; a vector swap hands
     // ownership to the consumer without a final copy of any payload.
     row.cmds.swap(b.commands);
@@ -145,7 +145,17 @@ struct Pose {
         const auto cmd=b.commands[2*ci];
         ++w.command_reads;
         const U lo=(cmd>>6)&15, hi=(cmd>>12)&15;
-        for (U x=lo;x<=hi;++x) head[16*entry.wt+x]=ci+1;
+        U token=ci+1;
+        if (proof==BandProof::Terminal) {
+          // Zero = empty. Only an opaque fill can replace all earlier
+          // contributions. A later edge invalidates that certificate.
+          token=stop;
+          if (w.common_paints && (cmd&15)==kOpFill) {
+            w.paint_bytes+=sizeof(U);
+            if (b.paints[cmd>>16].flags&kPaintOpaque) token=(cmd>>16)+1;
+          }
+        }
+        for (U x=lo;x<=hi;++x) head[16*entry.wt+x]=token;
         w.head_writes+=hi-lo+1;
       }
     }
@@ -170,6 +180,7 @@ struct Pose {
 // Scan only predecessors intersecting this four-column interval. Heads
 // and positions are local to the current row; no guessed spatial offset.
 U previous(const StripBuffer& b,U ci,U x,BandCost& w) {
+  ++w.previous_headers;
   const U first=b.tiles[4*(x/16)];
   const U local=x%16;
   while (ci>first) {
@@ -180,7 +191,7 @@ U previous(const StripBuffer& b,U ci,U x,BandCost& w) {
   return 0;
 }
 
-bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w) {
+bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w,bool early=false) {
   ++w.probes;
   const U field=4*(x/16)+3;
   w.class_reads+=2;
@@ -224,8 +235,19 @@ bool equivalent(const Pose& a,const Pose& b,U x,BandCost& w) {
       };
       const size_t bytes=4*stride*sizeof(U);
       w.data_offsets+=2;
-      w.coverage_bytes+=2*bytes;
-      if (std::memcmp(start(a.b,i,lhs),start(b.b,j,rhs),bytes)) return false;
+      w.requested_coverage+=2*bytes;
+      const auto *pa=start(a.b,i,lhs), *pb=start(b.b,j,rhs);
+      if (early) {
+        // Charge word pairs through the first mismatch. A hit still
+        // compares all four columns including point bits.
+        for (U n=0;n<4*stride;++n) {
+          w.coverage_bytes+=2*sizeof(U);
+          if (pa[n]!=pb[n]) return false;
+        }
+      } else {
+        w.coverage_bytes+=2*bytes;
+        if (std::memcmp(pa,pb,bytes)) return false;
+      }
     }
     ++w.suffix;
     i=previous(a.b,i-1,x,w);
@@ -258,21 +280,58 @@ struct Window {
     w.row_peak=std::max(w.row_peak,row);
     w.peak_bytes=std::max(w.peak_bytes,fixed+geometry+row);
   }
-  void classify(BandCost& w) {
+  void classify(BandCost& w,BandProof proof) {
+    // Terminal uses no second command walk. Read each head once,
+    // combining its rank with the actual post-contact complexity.
+    std::array<U,steps> tokens;
     for (U x=0;x<cols;++x) {
       auto& rep=roles[x];
       U groups=0;
       for (U k=0;k<steps;++k) {
-        rep[k]=uint8_t(k);
-        for (U j=0;j<k;++j) if (rep[j]==j) {
-          if (equivalent(*poses[k],*poses[j],x,w)) {
-            rep[k]=uint8_t(j);
-            break;
+        uint8_t leader=uint8_t(k);
+        if (proof==BandProof::Terminal) {
+          const auto& p=*poses[k];
+          const U last=p.head[x];
+          const U flag=(p.b.tiles[4*(x/16)+3]>>(x%16))&1;
+          ++w.head_reads;
+          ++w.class_reads;
+          // kMaxPaints may be 65536. Bit 17 is outside rank+1.
+          const U code=last==stop ? stop : last|(flag<<17);
+          tokens[k]=code;
+          ++w.token_writes;
+          if (code!=stop) for (U j=0;j<k;++j) {
+            ++w.probes;
+            ++w.token_reads;
+            if (code==tokens[j]) {
+              leader=uint8_t(j);
+              if (last) ++w.solid;
+              else ++w.empty;
+              break;
+            }
+            ++w.rejected;
           }
-          ++w.rejected;
+        } else if (proof==BandProof::Adjacent) {
+          if (k && equivalent(*poses[k],*poses[k-1],x,w,true)) {
+            leader=rep[k-1];
+            ++w.role_reads;
+          } else if (k) ++w.rejected;
+        } else {
+          for (U j=0;j<k;++j) {
+            ++w.role_reads;
+            if (rep[j]!=j) continue;
+            if (equivalent(*poses[k],*poses[j],x,w,proof==BandProof::ExactWords)) {
+              leader=uint8_t(j);
+              break;
+            }
+            ++w.rejected;
+          }
         }
-        groups+=rep[k]==k;
-        w.repeats+=k>0 && rep[k]!=k && rep[k]!=rep[k-1];
+        rep[k]=leader;
+        groups+=leader==k;
+        if (leader!=k && proof!=BandProof::Adjacent) {
+          ++w.role_reads;
+          w.repeats+=leader!=rep[k-1];
+        }
       }
       w.classes+=groups==1;
       w.representatives+=groups;
@@ -281,7 +340,8 @@ struct Window {
 };
 } // namespace
 
-BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume) {
+BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const Band&)>& consume,
+              BandProof proof) {
   BandCost w;
   for (const auto& list:frame)
     if (list.width!=int(width) || list.height!=int(height) || list.draws.size()>kMaxPaints) return w;
@@ -303,13 +363,14 @@ BandCost roll(const Frame& frame,ThreadPool& pool,const std::function<void(const
     window.band.y=y;
     for (auto& p:window.poses) {
       p->enter(y,w);
-      p->emit(y,window.scratch,window.out,w);
+      p->emit(y,window.scratch,window.out,w,proof);
     }
     window.price(w);
     for (auto& p:window.poses) p->leave(y,w);
-    window.classify(w);
+    window.classify(w,proof);
     consume(window.band);
   }
+  if (proof==BandProof::Terminal) w.peak_bytes+=sizeof(std::array<U,steps>);
   w.accepted=true;
   return w;
 }
@@ -327,6 +388,9 @@ std::ostream& operator<<(std::ostream& out,const BandCost& w) {
     <<" suffix="<<w.suffix<<" rejected="<<w.rejected
     <<" heads_B="<<4*(size_t(cols)*rows*steps+w.head_reads+w.head_writes)
     <<" cmd_read_B="<<4*w.command_reads<<" class_read_B="<<4*w.class_reads
+    <<" token_local_B="<<4*(w.token_reads+w.token_writes)
+    <<" prev_header_B="<<4*w.previous_headers<<" role_read_B="<<w.role_reads
+    <<" cov_requested_B="<<w.requested_coverage<<" proof_B="<<w.proof_bytes()
     <<" paint_check_B="<<w.paint_bytes<<" offsets_B="<<4*w.data_offsets
     <<" cov_compare_B="<<w.coverage_bytes<<" role_B="<<size_t(cols)*rows*steps
     <<" geometry_peak_B="<<w.geometry_peak<<" geometry_all_B="<<w.geometry_total

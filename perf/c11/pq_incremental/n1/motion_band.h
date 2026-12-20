@@ -6,6 +6,7 @@
 
 namespace palladion::pq::motion {
 using Roles=std::array<uint8_t,steps>;
+enum class BandProof { Exact, Terminal, Adjacent, ExactWords };
 struct Band {
   uint32_t y; // FIRST pixel row is 4*y
   std::array<Stream,steps> streams;
@@ -20,7 +21,17 @@ struct BandCost {
   size_t probes=0, classes=0, empty=0, solid=0, equal=0, suffix=0;
   size_t command_reads=0, head_writes=0, paint_bytes=0, coverage_bytes=0;
   size_t head_reads=0, data_offsets=0, class_reads=0, rejected=0, repeats=0;
+  size_t token_reads=0, token_writes=0;
+  size_t requested_coverage=0, previous_headers=0, role_reads=0;
   size_t peak_bytes=0, geometry_peak=0, geometry_total=0, row_peak=0;
+  // Discovery inputs + named array traffic. Excludes the common row
+  // producer, caller's own map read and register temporaries.
+  size_t proof_bytes() const {
+    if (!accepted) return 0;
+    const size_t n=size_t(cols)*rows*steps;
+    return 4*(n+head_reads+head_writes+command_reads+class_reads+data_offsets+
+              previous_headers+token_reads+token_writes)+paint_bytes+coverage_bytes+n+role_reads;
+  }
 };
 std::ostream& operator<<(std::ostream&,const BandCost&);
 
@@ -29,5 +40,5 @@ std::ostream& operator<<(std::ostream&,const BandCost&);
 // valid immutable path data throughout. Unsupported layouts decline
 // before the first callback. On exception, discard the submission.
 BandCost roll(const Frame&,render::tier0::ThreadPool&,
-              const std::function<void(const Band&)>&);
+              const std::function<void(const Band&)>&,BandProof=BandProof::Exact);
 } // namespace palladion::pq::motion
