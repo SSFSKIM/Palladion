@@ -174,6 +174,8 @@ class Illustration {
   }
 };
 
+#include "illustration_patch.inc"
+
 void transfer(Producer::Repair policy,bool direct=false) {
   const auto* path=std::getenv("PLD_MOTION_ILLUSTRATION");
   ASSERT_TRUE(path && *path)<<"supply original C11 illustration scene.pldn";
