@@ -76,3 +76,14 @@ if(TARGET n1_borrow)
   set_target_properties(pq-tangent-borrow PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     BUILD_RPATH "${prefix}/lib")
 endif()
+
+# Standalone CPU intermediate, no sink, daemon protocol or graph changes.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(zstd CONFIG REQUIRED)
+  add_executable(pq-ink-regions EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/ink_regions.cpp")
+  target_include_directories(pq-ink-regions PRIVATE "${CMAKE_SOURCE_DIR}")
+  target_compile_options(pq-ink-regions PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(pq-ink-regions PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve
+    pld_render_tier0 zstd::libzstd_static)
+  set_target_properties(pq-ink-regions PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
