@@ -1,0 +1,50 @@
+verified illustration 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd [60, 1] 360
+verified linearity 7d7744f4d408154ea8b22b540babb08a02e0096a8e6f6b93a89186e7d848be01 [30, 1] 2394
+densityInput first=200 step=0 eligible=16909 saturated=684 requests=16225 wire_B=122478
+densityInput first=535 step=0 eligible=15625 saturated=287 requests=15338 wire_B=53178
+b5f0854ed024b2e1f6ff5efc240bb7b8c25849316cb23909d409e95b966f2dc7  dense200
+canonicalControls oldWedgeMismatch=1 narrowWideHoles=bitwise tiny=7.105427357601e-15
+sparseControls strictUniform=1 tinyNoLane=7.105427357601e-15 in=3.5527136788005e-15 out=3.5527136788005e-15 capChecks=5
+rankControls width=1920 height=1080 sites=6 occupiedRows=2 emptySpan=1
+densityInput first=200 j=0 classroom=59.0625 sites=16225 noStrictStraddle=0 inputBytes=519200
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+densityRanked first=200 passes=1
+rankDirectory sites=16225 rectSlots=2073600 buildSiteVisits=48675 rowInit=1080 nextInit=1081 rows=1080 nonempty=1080 words=26885 tileCells=8349 tileLookups=49301 tileEmpty=10558 scatter=16225 peakDirectory=348544 peakTile=33396 peakEvents=523272
+rankSpan possibleRows=1070930 visitedRows=1070930 disjointRows=607702 spatialSpans=420314 spatialLength=7038990 empty=389778 rankCalls=856853 rankPopcounts=825765 prefixPopcounts=26885
+sparseDiscovery poses=1 sites=16225 slots=16225 boxes=18025 planeTests=0 leafTests=31359 setups=23215 rows=463228 gates=2180710 spans=30536 spanLength=71648 expiry=66982 peakActive=60 peakQueueBytes=905212
+sparseCanonical nodeDots=108150 faceDots=282231 projects=49384 divisions=197204 slabMiss=83 faceMiss=8142 spanTests=420423 disjoint=109
+sparseProof localSetups=71648 tests=71648 depthTests=46372 uniform=13398 sky=298 unresolved=2827 unresolvedSingle=42 owners=21526 tiny=636 minimumMass=6.16297582203915e-33 peakRawBytes=10240
+sparseVisibility sort=79687 pairs=112657 polygonTests=185182 vertexTests=836439 splits=55781 pieces=8973 peakFaceBytes=15680 allFanVertices=533249 negative=4.29543511863573e-16 loss=4.44089209850063e-16
+sparseCut constant=0 cut=16225 squareFormula=13398 polygonTests=8973 vertexTests=62687 straddle=5408 intersections=10816 in=19920 out=20130 both=18524 peakOutputBytes=3791272
+densityBanded first=200 passes=12 height=96 peakBandInputBytes=65824
+sparseDiscovery poses=12 sites=16225 slots=1937928 boxes=73286 planeTests=0 leafTests=117882 setups=99023 rows=1309636 gates=5559158 spans=986086 spanLength=9901852 expiry=9896984 peakActive=168 peakQueueBytes=4620544
+sparseCanonical nodeDots=439716 faceDots=1060938 projects=191168 divisions=762972 slabMiss=425 faceMiss=18857 spanTests=990639 disjoint=4553
+sparseProof localSetups=71648 tests=71648 depthTests=44791 uniform=13398 sky=298 unresolved=2827 unresolvedSingle=42 owners=21526 tiny=636 minimumMass=6.16297582203915e-33 peakRawBytes=10240
+sparseVisibility sort=85201 pairs=112657 polygonTests=185182 vertexTests=836439 splits=55781 pieces=8973 peakFaceBytes=15680 allFanVertices=533249 negative=4.29543511863573e-16 loss=4.44089209850063e-16
+sparseCut constant=0 cut=16225 squareFormula=13398 polygonTests=8973 vertexTests=62687 straddle=5408 intersections=10816 in=19920 out=20130 both=18524 peakOutputBytes=527576
+densityCompare first=200 bitwise=16225 uniform=13398 unresolved=2827 multi=2785 whole=21526 in=19920 out=20130 both=18524 throughRankPeakRSSBytes=21364736
+densityMemory softASBytes=1006632960 peakRSSBytes=28311552 requiredBelowBytes=1073741824
+PASS density first=200 sites=16225
+2d8b938c850f1ccd980b8c151e54445d126da3680804d0cbe7f49158e761d92e  dense535
+canonicalControls oldWedgeMismatch=1 narrowWideHoles=bitwise tiny=7.105427357601e-15
+sparseControls strictUniform=1 tinyNoLane=7.105427357601e-15 in=3.5527136788005e-15 out=3.5527136788005e-15 capChecks=5
+rankControls width=1920 height=1080 sites=6 occupiedRows=2 emptySpan=1
+densityInput first=535 j=0 classroom=59.0625 sites=15338 noStrictStraddle=0 inputBytes=490816
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+densityRanked first=535 passes=1
+rankDirectory sites=15338 rectSlots=2073600 buildSiteVisits=46014 rowInit=1080 nextInit=1081 rows=1080 nonempty=1077 words=15664 tileCells=8349 tileLookups=32699 tileEmpty=9525 scatter=15338 peakDirectory=213892 peakTile=33396 peakEvents=516432
+rankSpan possibleRows=1002412 visitedRows=992980 disjointRows=669716 spatialSpans=300308 spatialLength=5388290 empty=272203 rankCalls=615954 rankPopcounts=583308 prefixPopcounts=15664
+sparseDiscovery poses=1 sites=15338 slots=15338 boxes=13365 planeTests=0 leafTests=19408 setups=12474 rows=323264 gates=1541705 spans=28105 spanLength=100640 expiry=94943 peakActive=90 peakQueueBytes=763720
+sparseCanonical nodeDots=80190 faceDots=174672 projects=32773 divisions=130796 slabMiss=74 faceMiss=6932 spanTests=300325 disjoint=17
+sparseProof localSetups=100640 tests=100640 depthTests=75405 uniform=12371 sky=0 unresolved=2967 unresolvedSingle=33 owners=21013 tiny=728 minimumMass=6.16297582203915e-33 peakRawBytes=20480
+sparseVisibility sort=93413 pairs=136654 polygonTests=277677 vertexTests=1161121 splits=68254 pieces=9906 peakFaceBytes=29376 allFanVertices=643168 negative=2.63223160959278e-16 loss=4.44089209850063e-16
+sparseCut constant=0 cut=15338 squareFormula=12371 polygonTests=9906 vertexTests=70445 straddle=6208 intersections=12416 in=19682 out=19545 both=18214 peakOutputBytes=3694216
+densityBanded first=535 passes=12 height=96 peakBandInputBytes=168416
+sparseDiscovery poses=12 sites=15338 slots=1143000 boxes=55662 planeTests=0 leafTests=88688 setups=75546 rows=822129 gates=3370816 spans=575115 spanLength=6539654 expiry=6533350 peakActive=168 peakQueueBytes=4620544
+sparseCanonical nodeDots=333972 faceDots=798192 projects=144350 divisions=575896 slabMiss=376 faceMiss=13140 spanTests=584126 disjoint=9011
+sparseProof localSetups=100640 tests=100640 depthTests=74495 uniform=12371 sky=0 unresolved=2967 unresolvedSingle=33 owners=21013 tiny=728 minimumMass=6.16297582203915e-33 peakRawBytes=20480
+sparseVisibility sort=98277 pairs=136654 polygonTests=277677 vertexTests=1161121 splits=68254 pieces=9906 peakFaceBytes=29376 allFanVertices=643168 negative=2.63223160959278e-16 loss=4.44089209850063e-16
+sparseCut constant=0 cut=15338 squareFormula=12371 polygonTests=9906 vertexTests=70445 straddle=6208 intersections=12416 in=19682 out=19545 both=18214 peakOutputBytes=1328080
+densityCompare first=535 bitwise=15338 uniform=12371 unresolved=2967 multi=2934 whole=21013 in=19682 out=19545 both=18214 throughRankPeakRSSBytes=21073920
+densityMemory softASBytes=1006632960 peakRSSBytes=28151808 requiredBelowBytes=1073741824
+PASS density first=535 sites=15338
