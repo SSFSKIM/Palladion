@@ -62,7 +62,10 @@ TEST(ScreenEdge, PackedRunIdentity) {
         const auto i=(y-Y)*C+x-X,p=y*W+x;
         Record got{},predicted{};
         const float f=area/4096.f;
-        const float coverage=f;
+        // This fixture is a single edge. Tier 0 encodes area as an
+        // unsigned byte before paint multiplication and half packing.
+        // Sample-position alphas do not use that quantized area.
+        const float coverage=((area*255+2048)/4096)*(1.f/255.f);
         bool covered=true;
         for (int k=0;k<4;++k) {
           const auto lane=t::standard_4x()[k];
@@ -108,7 +111,10 @@ TEST(ScreenEdge, PackedRunIdentity) {
     EXPECT_EQ(ownerErrors,0);
     EXPECT_EQ(wrong,0);
     EXPECT_GT(cut,0);
-    EXPECT_EQ(actualSplits+lost,idealSplits+extra);
+    EXPECT_EQ(lost,0);
+    EXPECT_EQ(extra,0);
+    EXPECT_GT(vanish,0);
+    if (opacity==1) EXPECT_LT(fallback,idealFallback);
   }
 }
 } // namespace
