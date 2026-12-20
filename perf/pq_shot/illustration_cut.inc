@@ -215,6 +215,8 @@ Raw packed(const Overlay& image,U p) {
   return r;
 }
 
+#include "illustration_points.inc"
+
 struct Trial {
   ThreadPool pool{1};
   StripBuilder builder{pool};
@@ -228,11 +230,20 @@ struct Trial {
     builder.build(list,{},program);
     RowCheck rows{program};
     Keys keys;
-    const auto cost=cut::scan(list,pool,[&](const auto& row) {
-      rows.accept(row);
-      if (position>=0) keys.add(row.edges);
-    });
+    ColdCheck tape;
+    cut::Cost cost;
+    {
+      cut::wire::Encoder tx;
+      cost=cut::scan(list,pool,[&](const auto& row) {
+        rows.accept(row);
+        tape.save(tx.encode(row.y,row.edges));
+        if (position>=0) keys.add(row.edges);
+      });
+      check(tx.cost().bytes==tape.bytes.size() && tx.cost().edges==rows.seen,"cut wire accounting");
+      tx.report(position,k,4*(program.commands.size()+program.tiles.size()+program.data.size()));
+    }
     rows.finish(cost);
+    tape.verify(rows.evidence);
     geometry(list,rows.evidence);
     resolve(program,pool,image);
     raw=packed(image,Y*width+X);
@@ -243,6 +254,7 @@ struct Trial {
     // byte rounding (float integration or a MASK). Report the drift;
     // never use it to change an emitted edge or reconstruct its line.
     size_t qdiff=0,pointdiff=0,ties=0,clear=0,full=0,partial=0,covered=0;
+    PointAudit audit(list);
     double worst=0;
     for (size_t p=0;p<shutter::pixels;++p) {
       const float a=image.rgba[4*p+3];
@@ -265,6 +277,7 @@ struct Trial {
         pointdiff+=got[4+j]!=half(a);
       }
       qdiff+=different;
+      audit.visit(e,program,got,different,position,k);
       const float alpha=image.rgba[4*p+3];
       covered+=alpha>0 && alpha<1;
       clear+=alpha==0;
@@ -275,6 +288,7 @@ struct Trial {
       if (e.opacity>=.0001f && image.entity[p]!=(got[4] ? d.entity : 0u))
         fail("stock point owner",e);
     }
+    audit.report(position,k,pointdiff);
     if (position>=0) {
       const size_t unique=keys.unique(0);
       const size_t indices=2*sizeof(U)*cost.eligible;
@@ -326,6 +340,65 @@ struct Fixture {
     p.move_to(point(t)).line_to(point(-t)).line_to({far,Y-t}).line_to({far,Y+t}).close();
   }
 };
+
+TEST(Cut, RoundedPointOwner) {
+  // A real 1080p sample: perturb only the first endpoint, one ulp in
+  // either direction. In exact geometry the opening tap changes sides.
+  // In stock arithmetic both intersections round ONTO the tap before
+  // the strict compare. They have the same owner and packed record.
+  const float at=float(X)+.375f;
+  Trial t;
+  Raw previous{};
+  for (int move:{-1,0,1}) {
+    Fixture f;
+    const float start=std::nextafter(at,at+move);
+    f.draw().move_to({start,Y-1.f}).line_to({at,Y+1.f})
+            .line_to({X-32.f,Y+1.f}).line_to({X-32.f,Y-1.f}).close();
+    t.run(f.list);
+    ASSERT_TRUE(t.target);
+    const double v=side(*t.target,{.375,.125});
+    EXPECT_EQ(int(v>0)-int(v<0),move);
+    EXPECT_EQ(t.pick,73u);
+    EXPECT_EQ(t.raw[4],0x3c00u);
+    if (move!=-1) {
+      EXPECT_EQ(t.raw,previous);
+    }
+    previous=t.raw;
+    const auto replay=point_test(*t.target,standard_4x()[0]);
+    EXPECT_TRUE(replay.ink);
+    EXPECT_TRUE(replay.on_grid);
+  }
+}
+
+TEST(Cut, ConservativeGuardLosesAHairline) {
+  // A one-pixel rule translated a fraction of a pixel, as in a
+  // zooming diagram. Both sides are within the proposed geometric
+  // guard for an entire frame, yet all stock point decisions agree.
+  const float at=float(X)+.375f;
+  const float left=std::nextafter(std::nextafter(at,at+1),at+1);
+  Fixture f;
+  f.draw().move_to({left,-4}).line_to({left+1,-4})
+          .line_to({left+1,height+4.f}).line_to({left,height+4.f}).close();
+  Trial t;
+  const auto cost=t.run(f.list);
+  ASSERT_EQ(cost.eligible,2*height);
+  size_t lost=0,errors=0;
+  for (U y=0;y<height;++y) for (U x:{X,X+1}) {
+    bool close=false;
+    const auto raw=packed(t.image,y*width+x);
+    for (U j=0;j<4;++j) {
+      const double sample=x+double(standard_4x()[j].x);
+      const bool in=left<sample && sample<left+1;
+      close|=std::min(std::abs(sample-left),std::abs(sample-(left+1)))<=1./1024;
+      errors+=in!=bool(raw[4+j]);
+    }
+    lost+=close;
+  }
+  EXPECT_EQ(errors,0u);
+  EXPECT_EQ(lost,cost.eligible);
+  std::cout<<"cut_hairline eligible="<<cost.eligible<<" point_errors="<<errors
+           <<" if_proximity_drop="<<lost<<std::endl;
+}
 
 TEST(Cut, EqualRecordReturn) {
   Trial t;
