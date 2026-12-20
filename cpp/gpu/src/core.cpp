@@ -1864,8 +1864,8 @@ public:
     //  - refused: a placement's refusal `r` (a Wait) it waits on; `deficit`: a frame-local one. `yield`: the second
     //    form's (none yet: always false).
     //  - told: a stall's report reached it (AHolderEnds, or a call at the stall's edge): it waits on until its call.
-    //  - woke: a runnable wake of waiter `w`'s ticket ends the frame's waiting only when it is the wait the frame is in:
-    //    its serial is the record's (WaitRecord), and no growth of the frame is registered (whose grant or refusal ends
+    //  - woke: a runnable wake of waiter `w`'s ticket ends the refusal the frame waits on only when it is that refusal:
+    //    its serial is the record's (WaitRecord). A growth registered beside it waits on (its grant or refusal ends
     //    it). A stale ticket's wake (a refusal the frame has moved past) says nothing about it.
     //  - growth: its growth registered (`on`), or served, refused or released (its own membership only).
     //  - ended: its end (release): it waits no more.
@@ -3127,9 +3127,10 @@ void DeviceImpl::withdraw(FrameImpl& f, uint64_t serial) {
 
 void DeviceImpl::woke(const Waiter& w) {
     FrameImpl* f = w.frame ? ticketedFrame(w.frame) : nullptr;
-    if (!f || !f->wait().waits() || f->wait().growthRegistered) return;
+    if (!f || f->wait().kind == FrameImpl::Wait::Kind::None) return;
     // It ends the frame's wait only when its ticket is the record's own, by the refusal's serial (WaitRecord): a stale
-    // ticket of the same frame wakes its own waiter and leaves a newer record waiting, whatever samples they share.
+    // ticket of the same frame wakes its own waiter and leaves a newer record waiting, whatever samples they share. A
+    // registered growth beside it waits on (WaitBook::woke keeps it and its count).
     if (w.serial && w.serial == f->wait().rec.serial) waitFlipped(*f, book_.woke(*f));
 }
 
