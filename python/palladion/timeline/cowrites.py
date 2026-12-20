@@ -46,6 +46,7 @@ def refuse(message: str) -> NoReturn:
 WRITES = {
     "AnimationBuilder": "whole",  # transform.py:405,442-450 (_MethodAnimation)
     "Transform": "whole",
+    "TransformMatchingTex": "whole",
     "ReplacementTransform": "whole",  # transform.py:296-303
     "TransformFromCopy": "whole",  # transform.py:306-313 (target, backwards)
     "ClockwiseTransform": "whole",  # transform.py:316

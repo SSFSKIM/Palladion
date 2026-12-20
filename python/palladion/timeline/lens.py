@@ -10,6 +10,7 @@ when only one list is edited. Nothing here changes an authored handle.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from palladion.mobject.collection import Group, VGroup
@@ -47,17 +48,18 @@ class Stands:
     members: tuple[Standing, ...]
     nodes: tuple
     via: tuple
+    retired: tuple
 
 
 @dataclass(frozen=True, eq=False)
 class _Version:
     play: object
-    view: Mobject
+    view: Mobject | None
     displayed: tuple[Mobject, ...]
     edits: int
     result: ResultRecord | None
     drawings: tuple[ResultRecord, ...]
-    realigned: bool
+    retired: tuple
 
 
 class _Drawable(Mobject):
@@ -136,12 +138,14 @@ class Lens:
                 return version
         return None
 
-    def give(self, transform, tree, records):
+    def give(self, transform, tree, records, *, positional=True):
         """Publish an aligned tree atomically, in the same preorder as its pairs.
 
         The alignment kernel reuses a handle when pushing or padding. The
         original identity belongs to the first occurrence, never to a copy
         (nor to the pushed drawable beneath its now point-free parent).
+        Only positional alignment makes an index ambiguous on resize;
+        a structural pairing explicitly carries each source role forward.
         """
         if id(transform) in self._published:
             raise RuntimeError(f"{_site(transform)} gave results twice")
@@ -171,9 +175,11 @@ class Lens:
             displayed = tuple(role for role, _, _ in parts)
             children = tuple(child for _, child, _ in parts if child is not None)
             drawings = records[first:count]
-            realigned = copied or any(changed for _, _, changed in parts) or (
-                record is not None and record.faded_target)
-            if record is None:
+            retired = tuple(n for _, _, gone in parts for n in gone)
+            own = record is not None and record.contributes(record.final_progress)
+            if record is not None and not own:
+                retired += (record.node,)
+            if not own:
                 view = _group(old, children)
             else:
                 view = record.handle if record.handle is not None else _Drawable(record.node)
@@ -182,14 +188,14 @@ class Lens:
             origins[id(view)] = (view, origin)
             held = self.compiler.owners.held(transform, origin)
             edits = len(held.edges) if held is not None else 0
-            versions[id(origin)] = _Version(transform, view, displayed, edits, record, drawings, realigned)
-            if not copied:
+            if drawings and not children and not own:
+                view = None
+            versions[id(origin)] = _Version(transform, view, displayed, edits, record, drawings, retired)
+            if positional and not copied:
                 before = members_now(old)
                 if len(children) != len(before):
                     strict.extend(self._origin(k) for k in before)
-            if drawings and not children and (record is None or not record.contributes(record.final_progress)):
-                return origin, None, realigned
-            return origin, view, realigned
+            return origin, view, retired
 
         build(tree)
         if count != len(records):
@@ -211,7 +217,7 @@ class Lens:
                     f"TRANSFORM_MEMBER: {_site(item)} names a member at a level "
                     f"whose alignment changed in {_site(play)}. Use ReplacementTransform "
                     "and name the member of its target.")
-        via, answers, seen = {}, {}, set()
+        via, answers, seen, retired = {}, {}, set(), []
 
         def resolve(h):
             origin = self._origin(h)
@@ -225,6 +231,13 @@ class Lens:
             base = origin if version is None else version.view
             if version is not None:
                 via[id(version.play)] = version.play
+                retired.extend(version.retired)
+            if base is None:
+                # An independent selection can still contain the authored
+                # handle of an arm pruned from the held parent's children.
+                answers[key] = None
+                seen.remove(key)
+                return None
             held = self.compiler.owners.held(item, origin, kind)
             old = tuple(members_now(base))
             children = old
@@ -235,7 +248,7 @@ class Lens:
                         "Name a VGroup of the replacement target and the remaining members instead.")
                 children = held.members
                 via.update((id(e.item), e.item) for e in held.edges)
-            now = tuple(resolve(k) for k in children)
+            now = tuple(v for k in children if (v := resolve(k)) is not None)
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
                 view = base
             elif base.node is None:
@@ -250,14 +263,16 @@ class Lens:
             return view
 
         tree = resolve(root)
+        if tree is None:
+            tree = _group(root, ())
         members = []
         for h in _family(tree):
             version = self._version(item, self._origin(h))
             members.append(Standing(h, h.node, None if version is None else version.result))
-            if version is not None and version.result is not None:
+            if version is not None and version.result is not None and h.node is version.result.node:
                 self._readers.setdefault(id(version.play), set()).add(item)
                 self._permits.add((id(item), id(version.result.node)))
-        return Stands(tree, tuple(members), tuple(tree.family_nodes()), tuple(via.values()))
+        return Stands(tree, tuple(members), tuple(tree.family_nodes()), tuple(via.values()), tuple(dict.fromkeys(retired)))
 
     def leaving(self, item, handle):
         """Remove the whole physical drawing, not just its surviving members.
@@ -267,14 +282,7 @@ class Lens:
         when the drawing goes away.
         """
         stands = self.at(item, handle)
-        nodes = dict.fromkeys(stands.nodes)
-        for member in stands.members:
-            version = self._version(item, self._origin(member.handle))
-            if version is not None and version.realigned:
-                for record in version.drawings:
-                    if not record.contributes(record.final_progress):
-                        nodes[record.node] = None
-        return tuple(nodes)
+        return stands.nodes + stands.retired
 
     def view(self, item, handle, *, kind="start"):
         return self.at(item, handle, kind=kind).tree
@@ -322,17 +330,16 @@ class Lens:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
-            if replay is not None:
-                if changed:
-                    replay(views)
-                return
             if changed:
+                if replay is not None:
+                    replay(views)
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
                 self._bound.append((item, operands, old["mobjects"]))
                 # Stage compile-local views, never author new operands on a played item.
                 vars(item)["mobjects"] = tuple(views.get(id(h), h) for h in old["mobjects"])
                 vars(item).update((k, views[id(v)]) for k, v in operands.items())
-            item._prepare()
+            if replay is None:
+                item._prepare()
 
     def _box_versions(self, role):
         """Every drawing reachable through this list, never through a
@@ -398,7 +405,7 @@ class Lens:
             return {id(h) for h in role._carriers()}
 
         @cache
-        def projection(role, which, component, frame):
+        def projection(role, which, component, frame, attachment):
             # All carrier reads in this reduction share one projection.
             # A role chooses its membership at its own cuts. Each member
             # independently chooses its drawing, including after a cut
@@ -428,22 +435,45 @@ class Lens:
                 return value, True if present is True or other is True else X.logical_or(present, other)
 
             @cache
-            def branch(h, authored):
+            def branch(h, authored, guide=None):
                 current = (0., False)
                 if authored:
                     if id(h) in carriers:
                         current = edge(h.node), True
+                    # An independent selection has no alignment of its
+                    # own. Retiring children should converge on the live
+                    # bounds of its survivors, regardless of list order.
+                    fading = []
                     for child in h._geometry_children():
-                        current = union(current, branch(child, True))
+                        child_box = branch(child, True)
+                        if attachment and child_box[1] is not True:
+                            fading.append(child)
+                        else:
+                            current = union(current, child_box)
+                    fallback = current[0] if current[1] is True else guide
+                    for child in fading:
+                        current = union(current, branch(child, True, fallback))
                 for index, version in enumerate(self._versions.get(id(h), ())):
                     if not version.drawings:
                         continue
                     drawn = (0., False)
                     pair = version.result
+                    # A padded branch grows from the nearest enclosing
+                    # stable sibling, not the coordinate system's origin.
+                    reference = guide
+                    if attachment:
+                        reference = next((edge(p.node) for p in version.drawings
+                                          if not p.faded_source and not p.faded_target), guide)
                     if pair is not None:
-                        drawn = edge(pair.node), pair.contributes(pair.node.read("morph_progress"))
+                        progress = pair.node.read("morph_progress")
+                        bound = edge(pair.node)
+                        if reference is not None and pair.faded_source != pair.faded_target:
+                            weight = progress if pair.faded_source else 1. - progress
+                            weight = X.maximum(0., X.minimum(1., weight))
+                            bound = reference * (1. - weight) + bound * weight
+                        drawn = bound, pair.contributes(progress)
                     for child in version.displayed:
-                        drawn = union(drawn, branch(child, False))
+                        drawn = union(drawn, branch(child, False, reference))
                     if not authored and index == 0:
                         # The parent gates its child's first version, but
                         # not later ones (even if the first was empty).
@@ -461,7 +491,7 @@ class Lens:
             if e.op != X.Op.Read or not isinstance(e.owner, RoleBox):
                 return None
             r = e.owner
-            return projection(r.role, r.channel.removesuffix("_box"), r.component, r.frame)
+            return projection(r.role, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment)
 
         _replace_reads(core.root, leaf)
         if starts:
@@ -575,6 +605,20 @@ class Lens:
                 "then the changed list. This build keeps reading the original list. "
                 "To follow the final members from the start instead, read a fresh Group of those members.")
 
+    @contextmanager
+    def authored_operands(self):
+        """A membership query reads the score, not a partially projected plan."""
+        planned = []
+        try:
+            for item, operands, subjects in reversed(self._bound):
+                state = vars(item)
+                planned.append((state, {k: state[k] for k in (*operands, "mobjects")}))
+                state.update(operands, mobjects=subjects)
+            yield
+        finally:
+            for state, saved in reversed(planned):
+                state.update(saved)
+
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):
             vars(item)["mobjects"] = subjects
@@ -604,21 +648,41 @@ def _operands(item):
 
 
 def _can_prepare(item):
-    return (hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
+    from .composition import AnimationGroup, LaggedStart
+
+    # A plain group's group= is a suspension operand, not a precomputed
+    # family like LaggedStartMap's. Each member prepares its own operands.
+    plain = type(item) in (AnimationGroup, LaggedStart) and item.group is not None
+    return (plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
         item, "_requires_authored_family", False)
+
+
+def can_project_slots(item):
+    # A morph's drawing shell is already a presence operand. Do not
+    # exchange it for new pairs after presence is indexed.
+    from palladion.morph.morphing import Morphing
+
+    return _can_prepare(item) and not isinstance(item, Morphing)
 
 
 def prepare_items(items):
     """A group still prepares its introducers at hand-over. It must not
     silently use a prebuilt shape after its input is transformed."""
+    from palladion.morph.transform import ReplacementTransform
+
     from .animation import Animation
 
+    # A named member stays itself. Only an enclosing collection may
+    # instead address a slot changed by a replacement.
+    replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if touched and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
-            if any(id(m) in touched for h in _operands(item) for m in _family(h)):
+        if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
+            slots = replaced and can_project_slots(item)
+            if any(id(m) in touched or (slots and h is not m and id(m) in replaced)
+                   for h in _operands(item) for m in _family(h)):
                 item._deferred = True
                 if _can_prepare(item):
                     item.__dict__.pop("_prepared", None)

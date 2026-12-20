@@ -172,7 +172,7 @@ class SingleStringMathTex(GlyphTypeset):
                color=WHITE, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None, opacity=None,
                engine="typst", key=None, z_index=0, name=None, sheen_factor=0.0, sheen_direction=None,
                background_stroke_color=None, background_stroke_width=0, background_stroke_opacity=None,
-               svg_default=None, path_string_config=None, use_svg_cache=True):
+               svg_default=None, path_string_config=None, use_svg_cache=True, glyph_trim_mode="proportion"):
         if not font_size > 0:
             raise ValueError("font_size must be greater than 0")
         if tex_template is not None and engine != "tex":
@@ -186,7 +186,8 @@ class SingleStringMathTex(GlyphTypeset):
                       "markers": self._resolution.markers} if self._PARAGRAPH else {})
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
                         key=key, type_name=type(self).__name__, **paragraph)
-        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
+        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
+                                 glyph_trim_mode=glyph_trim_mode)
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
         self.tex_strings = strings
@@ -280,7 +281,8 @@ class SingleStringMathTex(GlyphTypeset):
 
 
 class MathTex(SingleStringMathTex):
-    """Manim's `MathTex`: string arguments are parts (AD10)."""
+    """Each string is a part. Use `glyph_trim_mode="arc_length"` for even
+    travel along each outline during Write; the default counts curves."""
 
     _PARTS = True
 

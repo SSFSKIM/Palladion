@@ -96,6 +96,15 @@ Choose by which handle should refer to the drawing after the morph.
   reads the original node.
 - `ReplacementTransform(a, b)` puts `b` in `a`'s place: later lines name `b`. A
   reference to `a` does not become a reference to `b`.
+- `TransformMatchingTex(a, b)` keeps the equation role just like `Transform`,
+  but pairs equal parts first and uses syntax for remaining glyphs where
+  the provider supplies it. For example, a brace on `a[2].live` in
+  `MathTex("x", "+", "y", "+", "x")` follows the y when the other terms
+  merge. Use `term_pairs=[(0, 4)]` to send the first part to the fifth
+  instead of relying on reading order. Pairs count from zero in the
+  currently displayed and target formulas, not the original Python list.
+  A later rewrite matches the last completed formula. Unmatched glyphs
+  fade in place; an external formula without a syntax tree uses parts only.
 
 Keep the target fixed during a persistent transform. For a glyph inside a typeset
 owner, transform the entire equation or use a replacement for the selected part.
