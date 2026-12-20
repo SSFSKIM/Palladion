@@ -77,3 +77,17 @@ instead. Holding a source texture does not permit writing an encoder
 surface that is still in use. Skipping timestamps or altering the
 codec is not an equivalent control. No scheduling or default change
 is justified by these totals alone.
+
+## What this exercises in the port
+
+Do not use the current hit count as the target for the new loop.
+The N4 [cache policy](../plans/2026-12-14-p1-c12-n4-frame-loop.md#L278)
+explicitly excludes 2D-only frames from automatic reads and writes.
+For a 2D-only revision like this one, compare forced reads against
+no reads to isolate the transport cost, and verify automatic mode
+does not depend on populating the disk cache. Keep adjacent holds
+distinct from disk hits. For a mixed scene eligible for automatic
+reads, measure both paths against the same output and reuse schedule.
+A conversion or codec bottleneck common to both can put the same
+floor under both paths even if drawing and loading have different
+costs. The observed job difference is not a per-frame load price.
