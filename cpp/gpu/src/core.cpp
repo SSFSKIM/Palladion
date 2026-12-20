@@ -3033,8 +3033,8 @@ bool BudgetImpl::whenRoom(const RoomTicket& t, std::function<void()> fn) {
 
 void DeviceImpl::nameFrame(FrameImpl& f) {
     if (f.ticketed_) return;
+    frames_.emplace(f.seq_, &f);  // first, the one step that can throw: a throw leaves the frame unnamed, as it was
     f.ticketed_ = true;
-    frames_.emplace(f.seq_, &f);
 }
 
 uint64_t DeviceImpl::frameGenOf(const FrameImpl& f) { return f.gen_; }
