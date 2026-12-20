@@ -4,8 +4,12 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "frame_admit.h"
+#include "memory_arms.h"
+#include "take.h"
 #include "palladion/graph/check/keep_awake.h"
 #include "palladion/graph/instance.h"
 #include "palladion/gpu/trace.h"
@@ -93,8 +97,8 @@ TEST(RoomWait, ANeverFailsAtOnce) {
       << a.error;
 }
 
-// A timed sample whose admission waited is void and re-taken: the first sample meets the idle buildup and waits, the
-// retake takes the chunks it left and does not.
+// A timed sample whose admission waited is void and re-taken (take.h): the first take meets the idle buildup and
+// waits, the retake takes the chunks it left and does not; and exhaustion is named, with no figure.
 TEST(RoomWait, ATimedSampleThatWaitedIsVoidedAndRetaken) {
   auto td = device(32 * MiB);
   gpu::Device& d = td->device();
@@ -102,42 +106,110 @@ TEST(RoomWait, ATimedSampleThatWaitedIsVoidedAndRetaken) {
   ASSERT_TRUE(first.frame) << first.error;
   first.frame->release();
   first.frame.reset();
-  std::uint32_t taken = 0, voided = 0;
-  const std::function<bool(const double&)> ok = [](const double& x) { return x >= 0; };
-  const double ns = unwaitedSample<double>(
-      [&](std::uint64_t& waits) {
-        Admitted a = admitWaiting(d, d.frameBudget(), of(0, 16 * MiB, 0, 16 * MiB), "the timed frame");
-        waits = a.waits;
-        if (a.frame) a.frame->release();
-        return double(100 + ++taken);  // the sample's figure: which take it was
-      },
-      ok, -1, voided);
-  EXPECT_EQ(voided, 1u);
+  std::uint32_t taken = 0;
+  const Taken<double> t = take<double>("the timed frame", [&](std::uint64_t& waits) {
+    Admitted a = admitWaiting(d, d.frameBudget(), of(0, 16 * MiB, 0, 16 * MiB), "the timed frame");
+    waits = a.waits;
+    if (a.frame) a.frame->release();
+    return Measured<double>::ok(double(100 + ++taken));  // the sample's figure: which take it was
+  });
+  EXPECT_EQ(t.voided, 1u);
   EXPECT_EQ(taken, 2u);
-  EXPECT_EQ(ns, 102.0) << "the waited sample was used";
-  // Every take waiting: no figure at all, never a waited one.
-  std::uint32_t all = 0;
-  EXPECT_EQ(unwaitedSample<double>([](std::uint64_t& waits) { return waits = 1, 7.0; }, ok, -1, all), -1.0);
-  EXPECT_EQ(all, 4u);
+  ASSERT_TRUE(t.value) << t.error;
+  EXPECT_EQ(*t.value, 102.0) << "the waited sample was used";
+}
+
+// Every take waiting: the bound runs out by name, and no figure leaves the take.
+TEST(RoomWait, ExhaustedRetakesAreNamedAndGiveNoFigure) {
+  std::uint32_t takes = 0;
+  const Taken<double> t = take<double>("the sample", [&](std::uint64_t& waits) {
+    waits = 1, ++takes;
+    return Measured<double>::ok(7.0);
+  });
+  EXPECT_FALSE(t.value) << "a waited figure left the take";
+  EXPECT_EQ(takes, 1u + kRetakes);
+  EXPECT_EQ(t.voided, 1u + kRetakes);
+  EXPECT_EQ(t.error, "the sample: every one of its 4 takes waited for room (the bound of 3 retakes ran out)");
 }
 
 // A sample that failed after waiting is no sample to re-take: it returns at once with its own error, and nothing is
 // voided (a retake would hide the failure behind a later success).
 TEST(RoomWait, AFailedSampleThatWaitedReturnsItsOwnErrorAtOnce) {
-  struct S {
-    double ns = 0;
-    std::string error;
-  };
-  std::uint32_t takes = 0, voided = 0;
-  const S s = unwaitedSample<S>(
-      [&](std::uint64_t& waits) {
-        waits = 1;
-        return ++takes == 1 ? S{0, "the first take failed"} : S{5, ""};
-      },
-      [](const S& x) { return x.error.empty(); }, S{-1, "exhausted"}, voided);
-  EXPECT_EQ(s.error, "the first take failed");
+  std::uint32_t takes = 0;
+  const Taken<double> t = take<double>("the sample", [&](std::uint64_t& waits) {
+    waits = 1;
+    return ++takes == 1 ? Measured<double>::failed("the first take failed") : Measured<double>::ok(5);
+  });
+  EXPECT_FALSE(t.value);
+  EXPECT_EQ(t.error, "the first take failed");
   EXPECT_EQ(takes, 1u);
-  EXPECT_EQ(voided, 0u);
+  EXPECT_EQ(t.voided, 0u);
+}
+
+// A graph timing's timestamps are judged inside its take: missing, still being checked or not increasing is a named
+// error, never a -1 or a 0 standing in for a figure; and a take failing so enters no vector.
+TEST(RoomWait, AGraphTimingWithBadTimestampsFailsByNameAndEntersNoVector) {
+  constexpr std::uint64_t kNotYet = ~std::uint64_t(0);
+  EXPECT_EQ(stampInterval("g", std::nullopt, 5, kNotYet).error, "g: a timestamp was not answered");
+  EXPECT_EQ(stampInterval("g", 5, kNotYet, kNotYet).error, "g: a timestamp is still being checked");
+  EXPECT_EQ(stampInterval("g", 9, 9, kNotYet).error, "g: the timestamps do not increase (9, 9)");
+  EXPECT_EQ(stampInterval("g", 9, 4, kNotYet).error, "g: the timestamps do not increase (9, 4)");
+  const Measured<std::uint64_t> good = stampInterval("g", 4, 9, kNotYet);
+  ASSERT_TRUE(good.value) << good.error;
+  EXPECT_EQ(*good.value, 5u);
+  std::vector<double> figures;
+  for (const auto& [a, b] : {std::pair<std::uint64_t, std::uint64_t>{4, 9}, {9, 4}}) {
+    const Taken<double> t = take<double>("g", [&](std::uint64_t&) {
+      const Measured<std::uint64_t> m = stampInterval("g", a, b, kNotYet);
+      return m.value ? Measured<double>::ok(double(*m.value)) : Measured<double>::failed(m.error);
+    });
+    if (t.value) figures.push_back(*t.value);
+    else EXPECT_EQ(t.error, "g: the timestamps do not increase (9, 4)");
+  }
+  EXPECT_EQ(figures, std::vector<double>{5.0}) << "a failed timing entered the vector";
+}
+
+// A memory sample is judged inside its take: no timestamps, or other bytes than the first round's, fails by name at
+// once, even when the take waited, so no retake hides it.
+TEST(RoomWait, AMemoryTakeWithMissingTimestampsFailsByNameAndIsNotRetakenAway) {
+  std::uint32_t takes = 0;
+  const Taken<memory::Ran> t = take<memory::Ran>("graph-cost mad h16", [&](std::uint64_t& waits) {
+    waits = 1;
+    memory::Ran r;
+    r.ns = ++takes == 1 ? -1 : 50;  // the first take has no timestamps; a retake would have
+    return memory::judged(std::move(r), "graph-cost mad h16", std::nullopt);
+  });
+  EXPECT_FALSE(t.value);
+  EXPECT_EQ(t.error, "graph-cost mad h16: no timestamps (no positive interval between them)");
+  EXPECT_EQ(takes, 1u);
+  memory::Ran other;
+  other.ns = 50, other.digest = 2;
+  EXPECT_EQ(memory::judged(other, "m", std::uint64_t(1)).error, "m: a round wrote other bytes than the first");
+  memory::Ran same = other;
+  EXPECT_TRUE(memory::judged(same, "m", std::uint64_t(2)).value);
+}
+
+// An execution's side effect (its hand-over) is committed only from the accepted take: a take that waited for room
+// gives no figure to the median and commits nothing, as calibrate-filter's executions keep it.
+TEST(RoomWait, AWaitedExecutionNeverEntersAMedianAndItsHandoverIsNotCommitted) {
+  struct Execution {
+    double ns = 0;
+    std::uint64_t handover = 0;
+  };
+  std::vector<double> median;
+  std::vector<std::uint64_t> handovers;
+  std::uint32_t takes = 0;
+  const Taken<Execution> t = take<Execution>("calibrate-filter.x", [&](std::uint64_t& waits) {
+    ++takes;
+    waits = takes == 1;  // the first execution's frames waited for room
+    return Measured<Execution>::ok(Execution{takes == 1 ? 999.0 : 10.0, takes == 1 ? 77u : 3u});
+  });
+  ASSERT_TRUE(t.value) << t.error;
+  median.push_back(t.value->ns);
+  handovers.push_back(t.value->handover);
+  EXPECT_EQ(t.voided, 1u);
+  EXPECT_EQ(median, std::vector<double>{10.0}) << "the waited execution entered the median";
+  EXPECT_EQ(handovers, std::vector<std::uint64_t>{3u}) << "the waited execution's hand-over was committed";
 }
 
 // One compute pass writing a 256 KiB scratch slot, then a 256 KiB readback slot: on a frame lent a larger idle scratch
@@ -403,6 +475,43 @@ TEST(RoomWait, AFailedReadmissionReportsItsRefusalAndLeavesTheEndedFrame) {
   EXPECT_EQ(frame.get(), first);
   frame->release();  // the caller's cleanup: releasing the ended frame again changes nothing
   frame.reset();
+}
+
+// A LoansEnd met past the deadline: the release before the readmission passes the gate, so nothing is released or
+// readmitted, the frame stays the caller's as it was, and the timeout is the usual one.
+TEST(RoomWait, AReleaseThatCrossesTheDeadlineStopsBeforeReadmission) {
+  auto td = device(2 * MiB);
+  gpu::Device& d = td->device();
+  std::shared_ptr<gpu::Frame> frame = lentFrame(d, false);
+  ASSERT_TRUE(frame);
+  const gpu::Frame* const first = frame.get();
+  const Readmit again{&d.frameBudget(), of(1 * MiB, 0, 0, 0), nullptr, {}};
+  std::string e;
+  {
+    RoomWait w(d, "the unit", std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    e = redoWithoutLoans(w, frame, &again, "the graph's placement", "its loans");
+    EXPECT_EQ(w.redos(), 0u) << "a redo began past the deadline";
+  }
+  EXPECT_NE(e.find("the unit was not served within 1 ms: the graph's placement, answered OwnEvent(LoansEnd)"),
+            std::string::npos)
+      << e;
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(frame.get(), first) << "the frame was ended or replaced";
+  gpu::PassGraph g;  // one scratch slot, which the frame's lent chunk holds: it records only on a frame not released
+  gpu::SlotDecl scratch;
+  scratch.memory = gpu::Memory::Scratch, scratch.bytes = 256 * 1024, scratch.key = 1;
+  g.slots = {scratch};
+  g.uses = {{0, gpu::Access::Write, gpu::kStageCompute}};
+  gpu::PassDecl pass;
+  pass.kind = gpu::PassKind::Compute, pass.firstUse = 0, pass.useCount = 1;
+  g.passes = {pass};
+  g.lists = {{0, 1}};
+  g.segments = {{0, 1}};
+  Recorded r = recordWaiting(d, frame, g, {}, {}, "the kept frame", nullptr);
+  EXPECT_TRUE(r.rec) << "the frame was released past the deadline: " << r.error;
+  EXPECT_EQ(takeRoomWaits(d).loan_redos, 0u);
+  let_go(r, frame);
 }
 
 // A budget whose every wait is answered at once, as a synchronous whenRoom callback is: the loop of wait and retry

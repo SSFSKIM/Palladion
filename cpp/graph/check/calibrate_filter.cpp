@@ -1,6 +1,7 @@
 // GraphCost.CalibrateFilter's arm (calibrate_filter.h).
 #include "calibrate_filter.h"
 #include "frame_admit.h"
+#include "take.h"
 
 #include <gtest/gtest.h>
 
@@ -158,28 +159,23 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   };
   const auto pairs = [&] {
     for (bool separate : {true, false}) {
-      // An arm whose frames waited for room is void and re-taken (frame_admit.h, unwaitedSample); a failed one fails.
-      struct Taken {
-        SubmissionArm arm;
-        std::string error;
-      };
-      std::uint32_t voided = 0;
-      const Taken taken = unwaitedSample<Taken>(
-          [&](std::uint64_t& waits) {
-            Taken t;
-            t.arm = awake->submission_arm(separate, t.error);
-            waits = t.arm.waits;
-            return t;
-          },
-          [](const Taken& t) { return t.error.empty(); },
-          Taken{{}, "calibrate-filter submission-pair: every retake's frames waited for room"}, voided);
-      if (!taken.error.empty()) {
+      // One take (take.h): an arm whose frames waited for room is void and re-taken; a failed one fails by name.
+      const Taken<SubmissionArm> taken =
+          take<SubmissionArm>("calibrate-filter submission-pair", [&](std::uint64_t& waits) {
+            std::string e;
+            SubmissionArm a = awake->submission_arm(separate, e);
+            waits = a.waits;
+            if (!e.empty()) return Measured<SubmissionArm>::failed(e);
+            return Measured<SubmissionArm>::ok(a);
+          });
+      if (!taken.value) {
         ADD_FAILURE() << taken.error;
         return;
       }
-      if (voided) note(fmt_line("calibrate-filter submission-pair: %u arm(s) voided (their frames waited for room), "
-                                "re-taken", voided));
-      const SubmissionArm& arm = taken.arm;
+      if (taken.voided)
+        note(fmt_line("calibrate-filter submission-pair: %u arm(s) voided (their frames waited for room), re-taken",
+                      taken.voided));
+      const SubmissionArm& arm = *taken.value;
       if (!arm.answered) {
         note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
                       "bracket_sums=unanswered (reported, never fitted)", arm.submissions, double(arm.wall_ns)));
@@ -197,14 +193,20 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   enum class Arm { Sweep, Cold, Preflight };
   const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name,
                             Arm arm = Arm::Sweep) -> std::function<RunExecution()> {
-    return [&, k, c, name, arm]() {
+    // One execution is one take (take.h): every check of its figures is made inside it (the hook's stamps and
+    // commits, its dispatches, the outcome and its structure), and one whose frames waited for room is void and
+    // re-taken. Its hand-over is kept with the take and committed only once the take is accepted, so no voided or
+    // failed execution's figure reaches a median.
+    struct Execution {
       RunExecution x;
+      std::optional<std::uint64_t> handover;
+    };
+    const auto once = [&, k, c, name, arm](std::uint64_t& waits) -> Measured<Execution> {
+      Execution ex;
+      RunExecution& x = ex.x;
       std::string e;
       Run r = chunk_run(*k, c, name, ChunkBrackets::Once, &e);
-      if (!r.build) {
-        x.error = e;
-        return x;
-      }
+      if (!r.build) return Measured<Execution>::failed(e);
       r.empty_bracket = true;
       if (awake && arm != Arm::Cold) r.awake = &*awake;
       r.bracket_only = filter_only;
@@ -219,7 +221,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           static_assert(7 < kCalibrationMaxCommits);
           if (t.commits.size() != 1 || t.commits.front() != 7 || I.units[ui].empty_bracket != 2)
             x.error = name + ": expected the hand-over and seven commits in one measured submission";
-          else if (t.handover_ns) handovers.push_back(*t.handover_ns);
+          else if (t.handover_ns) ex.handover = *t.handover_ns;
           else if (arm != Arm::Preflight) x.error = name + ": unanswered hand-over pair";
         }
         if (out.measured && arm != Arm::Cold) {
@@ -233,9 +235,22 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         }
       };
       const Outcome o = execute(k->exec, r);
+      waits = o.room_waits;
       if (!o.error.empty()) x.error = o.error;
       else if (const std::string s = chunk_structure(o, c); !s.empty()) x.error = s;
-      return x;
+      if (!x.error.empty()) return Measured<Execution>::failed(x.error);
+      return Measured<Execution>::ok(std::move(ex));
+    };
+    return [&, once, name]() {
+      const Taken<Execution> t = take<Execution>(name, once);
+      if (t.voided) note(fmt_line("%s: %u execution(s) voided (their frames waited for room), re-taken", name.c_str(), t.voided));
+      RunExecution x;
+      if (!t.value) {
+        x.error = t.error;
+        return x;
+      }
+      if (t.value->handover) handovers.push_back(*t.value->handover);
+      return t.value->x;
     };
   };
   const auto name_of = [](const std::string& shape, std::uint32_t k, const std::string& pass) {
@@ -364,25 +379,20 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     // Standalone, including recording and release: no CPU timing call separates the paired submits.
     std::vector<std::uint64_t> costs;
     std::string error;
-    // A sample whose filler waited for room is void and re-taken (frame_admit.h, unwaitedSample): no waited sample
-    // reaches the median; a failed one fails at once.
-    struct Wall {
-      std::uint64_t ns = 0;
-      std::string error;
-    };
+    // Each wall sample is one take (take.h): one whose filler waited for room is void and re-taken, so no waited
+    // sample reaches the median; a failed one (an error, no wall time) fails by name at once.
     std::uint32_t voided_walls = 0;
     for (std::size_t i = 0; i < kTimingRepeats && error.empty(); ++i) {
-      std::uint32_t voided = 0;
-      const Wall w = unwaitedSample<Wall>(
-          [&](std::uint64_t& waits) {
-            Wall x;
-            x.ns = awake->filler_wall_ns(x.error, &waits);
-            return x;
-          },
-          [](const Wall& x) { return x.error.empty(); },
-          Wall{0, "calibrate-filter preflight: every retake of a filler wall sample waited for room"}, voided);
-      voided_walls += voided;
-      if (w.error.empty()) costs.push_back(w.ns);
+      const Taken<std::uint64_t> w =
+          take<std::uint64_t>("calibrate-filter preflight filler wall", [&](std::uint64_t& waits) {
+            std::string e;
+            const std::uint64_t ns = awake->filler_wall_ns(e, &waits);
+            if (!e.empty()) return Measured<std::uint64_t>::failed(e);
+            if (!ns) return Measured<std::uint64_t>::failed("calibrate-filter preflight filler wall: no wall time");
+            return Measured<std::uint64_t>::ok(ns);
+          });
+      voided_walls += w.voided;
+      if (w.value) costs.push_back(*w.value);
       else error = w.error;
     }
     if (voided_walls)

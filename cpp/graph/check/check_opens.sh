@@ -20,12 +20,12 @@ allow=(
   # The helper's own test compares it with what testkit asks for; it opens nothing.
   'frame_pool_test.cpp|const gpu::DeviceOptions base = gpu::testkit::options();'
   # The helper's own admission, record and growths: the one place each is asked (frame_admit.h).
-  'frame_admit.h|gpu::Admission a = w.device().admit(b, r);'
+  'frame_admit.h|a = w.device().admit(b, r);'
   'frame_admit.h|out.rec = d.record(frame, g, bindings, labels);'
-  'frame_admit.h|e = w.onGrow(frame, frame->shortfall(g), [&](auto fire) { return frame->grow(g, std::move(fire)); });'
+  'frame_admit.h|if (e.empty()) e = w.onGrow(frame, ask, [&](auto fire) { return frame->grow(g, std::move(fire)); });'
   'frame_admit.h|out.error = w.onGrow(frame, bytes, [&](auto fire) { return frame->grow(key, bytes, std::move(fire)); });'
   'frame_admit.h|err = w.onGrow(frame, pr.bytes, [&](auto fire) { return frame->grow(pr.key, pr.bytes, std::move(fire)); });'
-  'frame_admit.h|if (graph::prepare(*p.instance, p.unit, *frame, *p.ctx, &e, PrepareOptions{&pr})) return {};'
+  'frame_admit.h|prepared = graph::prepare(*p.instance, p.unit, *frame, *p.ctx, &e, PrepareOptions{&pr});'
   # The raw Metal arms' own devices: no Palladion device, so no pool; their tests validate the override instead.
   'text_to_library.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'
   'library_from_data.mm|id<MTLDevice> device = MTLCreateSystemDefaultDevice();'

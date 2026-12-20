@@ -49,7 +49,7 @@ class KeepAwake {
   /// Returns its serial, zero on failure. The caller owns the measured frame, recording and pipelines; `held` names
   /// what it holds in the frame root while the filler is admitted and recorded (the measured frame).
   /// `waits`, when set, gains the rounds the filler's admission and record waited for room (a timed figure that spans
-  /// them is void: frame_admit.h, unwaitedSample).
+  /// them is void: take.h).
   gpu::Serial execute(std::span<const gpu::SegmentRef> measured, HeldOthers held, std::string& error,
                       std::uint64_t* waits = nullptr) const;
 

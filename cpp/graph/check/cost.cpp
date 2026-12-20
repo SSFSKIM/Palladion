@@ -41,6 +41,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -48,6 +49,7 @@
 #include "arms.h"
 #include "kinds.h"
 #include "graph_open.h"
+#include "take.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_control_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -114,28 +116,30 @@ struct Graph {
 /// Records a pass of the graph: the case's own calls. Timestamps and copies are recorded by `time_graph`.
 using Recorder = std::function<void(gpu::List&, std::uint32_t pass, gpu::PassEncoder* e)>;
 
-/// Runs the graph once and gives the nanoseconds between its first and last Timestamp pass, per kernel (over kReps).
-/// A sample whose admission or placement waited for room (a LoansEnd redo included) is void (frame_admit.h,
-/// unwaitedSample): it is re-taken, never used, and the voided count is printed beside the case's timing.
-double time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
-                       const std::function<void(gpu::Frame&)>& stream, std::uint64_t& waits) {
+/// Runs the graph once: the nanoseconds between its first and last Timestamp pass, per kernel (over kReps), judged
+/// (take.h, stampInterval), or why there are none. `waits`: the rounds its admission and placement waited for room.
+Measured<double> time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                                 const std::function<void(gpu::Frame&)>& stream, std::uint64_t& waits) {
+  using M = Measured<double>;
   Admitted adm = admitWaiting(d, d.frameBudget(), d.need(g), "the cost graph");
   waits = adm.waits;
-  if (!adm.frame) {
-    ADD_FAILURE() << adm.error;
-    return -1;
-  }
+  if (!adm.frame) return M::failed(adm.error);
   std::shared_ptr<gpu::Frame> f = adm.frame;
+  std::shared_ptr<gpu::Recording> r;
+  struct LetGo {
+    std::shared_ptr<gpu::Recording>& r;
+    std::shared_ptr<gpu::Frame>& f;
+    ~LetGo() {
+      r.reset();
+      if (f) f->release();
+    }
+  } let_go{r, f};
   if (stream) stream(*f);
   const Readmit again{&d.frameBudget(), d.need(g), nullptr, stream};
   Recorded recorded = recordWaiting(d, f, g, {}, {}, "the cost graph", &again);
   waits += recorded.waits;
-  if (!recorded.rec) {
-    ADD_FAILURE() << recorded.error;
-    if (f) f->release();
-    return -1;
-  }
-  std::shared_ptr<gpu::Recording> r = std::move(recorded.rec);
+  if (!recorded.rec) return M::failed(recorded.error);
+  r = std::move(recorded.rec);
   gpu::List* l = r->list(0);
   std::vector<std::uint32_t> stamps;
   for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
@@ -153,41 +157,35 @@ double time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const Recorder& 
       }
     }
   }
-  EXPECT_TRUE(l->end()) << r->refusal();
+  if (!l->end()) return M::failed("the cost graph's list did not end: " + r->refusal());
+  if (stamps.size() < 2) return M::failed("the cost graph has fewer than two Timestamp passes");
   const gpu::SegmentRef ref{r, 0};
-  double ns = -1;
   // A refused submission has no serial (0): nothing to wait for, and the refusal named.
   const gpu::Serial serial = d.submit({&ref, 1});
-  if (!serial) ADD_FAILURE() << "the cost graph's segment was not submitted: " << r->refusal();
+  if (!serial) return M::failed("the cost graph's segment was not submitted: " + r->refusal());
   try {
-    if (serial) {
-      d.wait(serial);
-      const auto a = r->timestamp(stamps.front()), b = r->timestamp(stamps.back());
-      if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet && *b > *a) ns = double(*b - *a) / kReps;
-    }
+    d.wait(serial);
   } catch (const gpu::SubmissionFailed& e) {
-    ADD_FAILURE() << e.what();
+    return M::failed(std::string("the cost graph's segment failed: ") + e.what());
   }
-  r.reset();
-  f->release();
-  return ns;
+  const Measured<std::uint64_t> t = stampInterval("the cost graph", r->timestamp(stamps.front()),
+                                                  r->timestamp(stamps.back()), gpu::kTimestampNotYet);
+  if (!t.value) return M::failed(t.error);
+  return M::ok(double(*t.value) / kReps);
 }
 
-double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
-                  const std::function<void(gpu::Frame&)>& stream = {}) {
-  std::uint32_t voided = 0;
-  // A failed sample (-1, its failure already added) is returned at once; only a successful one that waited is re-taken.
-  const double ns = unwaitedSample<double>(
-      [&](std::uint64_t& waits) { return time_graph_once(d, g, rec, stream, waits); },
-      [](const double& x) { return x >= 0; }, -1, voided);
-  if (voided > 3)  // unwaitedSample's bound of 3 retakes ran out
-    ADD_FAILURE() << "graph-cost timed sample: every retake waited for room, so the case has no figure";
-  if (voided) {
-    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken%s\n", voided,
-                ns < 0 ? "; every retake waited, so the case has no figure" : "");
+/// One timed sample of the graph (take.h): accepted, or failed by name; a sample that waited for room is void and
+/// re-taken, and the voided count is printed beside the case's timing.
+Taken<double> time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                         const std::function<void(gpu::Frame&)>& stream = {}) {
+  Taken<double> t = take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
+    return time_graph_once(d, g, rec, stream, waits);
+  });
+  if (t.voided) {
+    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken\n", t.voided);
     std::fflush(stdout);
   }
-  return ns;
+  return t;
 }
 
 std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return s ? (n + s - 1) / s : 0; }
@@ -244,13 +242,20 @@ struct Bench {
 /// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel. `bytes_a` and
 /// `bytes_b`, a texel's bytes read plus written by one repetition of each side (from the formats: the case's reads and
 /// writes as its passes declare them), give each side's bytes per repetition and the rate they imply.
-void compare(gpu::Device& d, const char* what, const char* ra, const std::function<double()>& a, const char* rb,
-             const std::function<double()>& b, std::uint32_t w, std::uint32_t h, double bytes_a, double bytes_b,
-             const char* traffic) {
+void compare(gpu::Device& d, const char* what, const char* ra, const std::function<Taken<double>()>& a,
+             const char* rb, const std::function<Taken<double>()>& b, std::uint32_t w, std::uint32_t h, double bytes_a,
+             double bytes_b, const char* traffic) {
+  // Only accepted samples enter the medians: a failed one fails the case by name, and nothing stands in for it.
   std::vector<double> ta, tb;
   for (std::uint32_t i = 0; i < kRounds; ++i) {
-    ta.push_back(a());
-    tb.push_back(b());
+    for (auto [side, take_one, into] : {std::tuple{ra, &a, &ta}, std::tuple{rb, &b, &tb}}) {
+      const Taken<double> t = (*take_one)();
+      if (!t.value) {
+        ADD_FAILURE() << what << " (" << side << "): " << t.error;
+        return;
+      }
+      into->push_back(*t.value);
+    }
   }
   std::sort(ta.begin(), ta.end());
   std::sort(tb.begin(), tb.end());
@@ -266,7 +271,7 @@ void compare(gpu::Device& d, const char* what, const char* ra, const std::functi
 }
 
 /// One kernel reading A and writing an output texture of `fmt`, kReps times, between two timestamps.
-double one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipeline* k, gpu::Format fmt, std::uint32_t w,
+Taken<double> one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipeline* k, gpu::Format fmt, std::uint32_t w,
                   std::uint32_t h, const std::function<std::vector<std::uint8_t>(std::uint64_t in, std::uint64_t out)>& push,
                   std::uint32_t flags = 0) {
   Bench b(w, h);
@@ -372,7 +377,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
         return as_bytes(p);
       }, gpu::kPassNoAddress);
     };
-    const auto in_texture = [&]() -> double {
+    const auto in_texture = [&]() -> Taken<double> {
       // The params texture (2 texels) from a stream slot, then the kernel kReps times.
       Bench b(w, h);
       const std::uint32_t stream = b.g.bytes(32, gpu::Memory::Stream);
@@ -425,7 +430,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
     const std::vector<RecordRange> ranges =
         record_ranges(n, std::min(pp.line_threads(encode), pp.line_threads(fused)), d->facts().limits.maxDispatch[0]);
     ASSERT_FALSE(ranges.empty()) << "no dispatch of " << n << " records (an entry is not one-dimensional)";
-    const auto run = [&](bool separate) -> double {
+    const auto run = [&](bool separate) -> Taken<double> {
       Bench b(w, h);
       const std::uint32_t mid = b.g.texture(gpu::Format::RGBA16Float, w, h);
       const std::uint32_t out = b.g.bytes(std::uint64_t(n) * 16);
