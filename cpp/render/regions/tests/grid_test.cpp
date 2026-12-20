@@ -950,6 +950,11 @@ TEST_F(MathPackage, StreamOnly) {
       // Later comparisons use the in-page opening copy, not a new
       // memory read. Include k0 only when it refreshes an old opening.
       c.compared=(r.nominations+(producer.edits().empty() ? 0 : w.opening_sites))*sizeof(Record);
+      if (first) {
+        // Every emitted pixel compares k0 with the tail donor, even
+        // when only one of the two supports contains that pixel.
+        EXPECT_GE(c.compared,(w.nominations+image.pages.size())*sizeof(Record));
+      }
       ++grouped;
       calls+=r.calls;
       staged+=w.staged_bytes;
