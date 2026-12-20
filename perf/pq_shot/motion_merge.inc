@@ -132,7 +132,7 @@ struct Batch {
     }
   }
 
-  Word draw(const Exposure& e,Word id,Word first,Word schedule,Work& w,Observer& sink) {
+  Word draw(const Exposure& e,Word id,Word first,Word schedule,Work& w,auto& sink) {
     count=0;
     for (Word t=0;t<K;++t) {
       const Word k=first+t;
