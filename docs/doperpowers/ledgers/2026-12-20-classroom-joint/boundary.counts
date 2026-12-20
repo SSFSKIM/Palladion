@@ -1,0 +1,257 @@
+verified illustration 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd [60, 1] 360
+verified linearity 7d7744f4d408154ea8b22b540babb08a02e0096a8e6f6b93a89186e7d848be01 [30, 1] 2394
+directAudit first=200 set=all steps=259200 declined_or_lost=0 points=1539559 point_gap=0 moment_gap=1.860761978528247e-17 relative=1.7524815980053268e-16 reference_cells=307921 reference_vertices=1231638 paint_rows=401625 row_segments=1282240 legs=9766 kept_crossings=20857 whole=123915 pairs=22306 events=8639 atoms=554069 rays=429061 ray_tests=712646 jumps=542737 radial=269132 fans=273605 peak_fans=6 peak_pairs=30 peak_atoms=15 peak_kept_crossings=34
+directAudit first=200 set=hard steps=984 declined_or_lost=0 points=20451 point_gap=0 moment_gap=1.860761978528247e-17 relative=1.7524815980053268e-16 reference_cells=4091 reference_vertices=16360 paint_rows=3213 row_segments=12853 legs=2275 kept_crossings=3900 whole=0 pairs=9997 events=3116 atoms=8122 rays=13269 ray_tests=41601 jumps=5060 radial=1519 fans=3541 peak_fans=6 peak_pairs=30 peak_atoms=15 peak_kept_crossings=14
+directSource first=200 draws=35472 segments=2241206 bin_entries=3368473 box_tests=13428360
+directAudit first=535 set=all steps=259200 declined_or_lost=0 points=1308082 point_gap=0 moment_gap=1.7455654977016621e-17 relative=5.745684575644456e-17 reference_cells=261618 reference_vertices=1046464 paint_rows=362643 row_segments=1178149 legs=2180 kept_crossings=4558 whole=3663 pairs=8825 events=4112 atoms=1028252 rays=376804 ray_tests=632199 jumps=1022200 radial=510159 fans=512041 peak_fans=6 peak_pairs=22 peak_atoms=14 peak_kept_crossings=35
+directAudit first=535 set=hard steps=80 declined_or_lost=0 points=2712 point_gap=0 moment_gap=1.7455654977016621e-17 relative=5.745684575644456e-17 reference_cells=544 reference_vertices=2168 paint_rows=161 row_segments=1105 legs=237 kept_crossings=455 whole=0 pairs=1192 events=327 atoms=741 rays=1102 ray_tests=5662 jumps=455 radial=119 fans=336 peak_fans=6 peak_pairs=22 peak_atoms=14 peak_kept_crossings=22
+directSource first=535 draws=256 segments=28468 bin_entries=131852 box_tests=724200
+c6e81e4b74c3b9ccaac791c93b6756fd711132302dd63c2920092dfadbfd6d82  film200
+pickControls tinyArea=7.105427357601e-15 keptByArea=0 tinyWinner=0 edgeWinner=0 gapWinner=1 vertex=1 slab=1 sky=1
+inkControl nonconsecutivePeak=18.514288661507 sliverPoint=0.5 sliverArea=0 streamBytes=176
+canonicalControls oldWedgeMismatch=1 narrowWideHoles=bitwise tiny=7.105427357601e-15
+sparseControls strictUniform=1 tinyNoLane=7.105427357601e-15 in=3.5527136788005e-15 out=3.5527136788005e-15 capChecks=5
+jointRamp whole=.5 open=0.625 translucent=0.553571428571428 skySceneWeight=0.857142857142857
+fieldRefControl tiny=7.105427357601e-15 crossing=0.375 skyFraction=0.333333333333333
+boundaryControl hole=0.75 directed=0.75 attenuated=0.4375 cap=7.105427357601e-15
+polygonControls sky=1 rearPieces=2 corner=7.105427357601e-15 ordered=1
+filmAudit sampled=16200 kept=528 legacy=2052 zero=123810 uniform=131732 line=2667 complex=989 uncertain=2 missing=0 zeroConflict=0 cells=307921 partition=4.44089209850063e-16 transmissionL1=2.15375044931639e-16 relative=8.13198953972806e-14
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+boundaryPair first=200 classroom=59,60 sites=528 auditBytes=4328 runBytes=176
+boundaryCensus sites=528 records=8448 opaque=2624 hard=984 clearHard=6 uncertainHard=2 uniformProof=839 mixed=143 canonicalChecks=5824 zeroConflict=0 unknownVisible=0 validFrames=1056 invalidFrames=0
+boundaryAudit partsL1=1.41153755350842e-12,1.7901236049056e-12 normalizedL1=7.25290268393325e-12,6.68357971356027e-12 relativeZ=1.45152735760734e-14 batchGap=1.56319401867222e-13 peakDecodedBytes=22784
+boundaryWire calls=984 cells=4091 vertices=16360 zero_cells=1500 radial=2342 carriers=5138 carrier_tests=17779 events=15048 sort_tests=65808 intervals=5166 cancelled=1609 merged=755 corrections=0 edges=3557 refs=2551 literals=4070 table_tests=15531 cells_B=335088 expanded_B=142280 wire_B=43610 max_packet_B=114 nonwins=0 sender_peak_B=3840 decoder_B=416 max_decoded_B=280
+picks poses=2 sites=1056 queries=4224 sky=114 spanNodes=1086 boxes=84134 slabAxes=84134 faces=198574 rangeTests=24454210 signDots=137597382 rejected=8503710 emitted=3822680 inside=654 laneTests=30582228 depthHits=15488 leafChecks=5427 leafRejected=0 writes=5580 depthTies=0 edgeHits=0 peakScratch=126720 peakOutput=33792
+picksBvhControl rays=4224 boxes=2496704 tests=594294
+fieldRef sites=8448 unknown=0 zero=2485 implicit=0 regions=15198 pairs=23468 sideTests=366296 fans=42839 skyParts=511 minPositiveZ=3.20316161813751e-07 squareGap=2.22044604925031e-16 sourceGap=1.64313007644523e-14 relativeZ=1.54321000422897e-14 partitionL1=3.46944695195361e-16,3.10515502199848e-16
+fieldCompare whole=5824 reduced=4840 wholeL1=1.07283071315578e-11,1.27424737428328e-11 rawL1=1.07283071315578e-11,1.27426125207108e-11 normalizedL1=1.07283071315578e-11,1.27426125207108e-11 relativeZ=2.91144861965965e-14
+motionOracle poses=16 scans=1661312 frustumSurvivors=797113 sheets=797113 bins=39331 peakBins=2498 tests=72348 replacements=22581 fragments=13500 peakFragments=36 fans=0 areaLoss=0 skippedArea=2.05120226600108e-12 laneChecks=0 idDifferences=0 depthGap=0
+light fieldHigh calls=514068 sky=12108 baseShades=501960 direct=400416 metal=124452 editControlShades=0 editDirect=0 reusableHits=501960 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fieldLow calls=128517 sky=3027 baseShades=125490 direct=100104 metal=31113 editControlShades=0 editDirect=0 reusableHits=125490 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+boundaryDiscovery reduced bands=192 scans=8448 peakCompactBytes=2560
+sparseDiscovery poses=192 sites=5824 slots=27450458 boxes=863540 planeTests=0 leafTests=1191088 setups=922859 rows=15755199 gates=74822490 spans=14324627 spanLength=143309584 expiry=143238142 peakActive=169 peakQueueBytes=4569464
+sparseCanonical nodeDots=5181240 faceDots=10719792 projects=2054628 divisions=8199744 slabMiss=4692 faceMiss=268229 spanTests=14454643 disjoint=130016
+sparseProof localSetups=26128 tests=26128 depthTests=16618 uniform=4862 sky=149 unresolved=962 unresolvedSingle=28 owners=7672 tiny=222 minimumMass=6.65909537571331e-30 peakRawBytes=10240
+sparseVisibility sort=30131 pairs=40686 polygonTests=70477 vertexTests=312043 splits=20348 pieces=3108 peakFaceBytes=14528 allFanVertices=179648 negative=1.87653825029506e-17 loss=2.77555756156289e-16
+sparseCut constant=3289 cut=2535 squareFormula=2101 polygonTests=1328 vertexTests=9196 straddle=781 intersections=1562 in=3042 out=7476 both=2846 peakOutputBytes=14272
+boundaryDiscovery adapter poses=16
+rankDirectory sites=5824 rectSlots=32271525 buildSiteVisits=17472 rowInit=17280 nextInit=17296 rows=16850 nonempty=5042 words=13093 tileCells=132011 tileLookups=384904 tileEmpty=139725 scatter=5824 peakDirectory=37168 peakTile=33396 peakEvents=27928
+rankSpan possibleRows=8941776 visitedRows=2612379 disjointRows=2388374 spatialSpans=148380 spatialLength=15385517 empty=122818 rankCalls=302584 rankPopcounts=146624 prefixPopcounts=13093
+sparseDiscovery poses=16 sites=5824 slots=5824 boxes=177746 planeTests=0 leafTests=226279 setups=110373 rows=224005 gates=881155 spans=25562 spanLength=26128 expiry=4026 peakActive=41 peakQueueBytes=98492
+sparseCanonical nodeDots=1066476 faceDots=2036511 projects=404025 divisions=1613972 slabMiss=532 faceMiss=115906 spanTests=148513 disjoint=133
+sparseProof localSetups=26128 tests=26128 depthTests=17299 uniform=4862 sky=149 unresolved=962 unresolvedSingle=28 owners=7672 tiny=222 minimumMass=6.65909537571331e-30 peakRawBytes=10240
+sparseVisibility sort=27027 pairs=40686 polygonTests=70477 vertexTests=312043 splits=20348 pieces=3108 peakFaceBytes=14528 allFanVertices=179648 negative=1.87653825029506e-17 loss=2.77555756156289e-16
+sparseCut constant=3289 cut=2535 squareFormula=2101 polygonTests=1328 vertexTests=9196 straddle=781 intersections=1562 in=3042 out=7476 both=2846 peakOutputBytes=115704
+polygonDiscovery scans=8448 visible=5824 hard=984 proved=839 single=841 multiple=143 sourcePieces=482 turns=3811 retriangulated=4 fanTests=10 emitted=1325 vertices=5267 skyPieces=29 tinyOwners=32 maxPieces=13 maxVertices=6 peakMap=6144 peakCells=106952 peakPolygons=10176 negative=0 negativeMass=0 flat=2 signDiff=0 signMass=0
+polygonAuditOnly pieces=1325 fans=2617 areaL1=1.31838984174237e-16 firstL1=2.24271454543363e-16
+boundaryPaid reduced skipped=2624 whole=3289 line=2535 lineParts=3139 repairs=0 signedOwners=0
+light reduced calls=7476 sky=163 baseShades=7313 direct=5711 metal=1673 editControlShades=0 editDirect=0 reusableHits=7313 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+boundaryPaid guarded skipped=2624 whole=3144 line=2535 lineParts=3139 repairs=145 signedOwners=409
+light guarded calls=7452 sky=163 baseShades=7289 direct=5690 metal=1668 editControlShades=0 editDirect=0 reusableHits=7289 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fanIntegral sites=145 edges=540 pieces=486 vertices=1911 squares=2 pairs=2353 radial=0 planes=6570 sideTests=25179 intersections=5274 triangles=2940 retriedPieces=133 widePairs=513 owners=409 scratchBytes=512 minMass=1.04184830477648e-40 maxScaleRatio=1.91966526300495e+40 negative=6 firstRepairs=0 peakRelativeRepair=7.13923141293157e-35
+boundaryPaid all skipped=2624 whole=2305 line=2535 lineParts=3139 repairs=984 signedOwners=1248
+light all calls=7452 sky=163 baseShades=7289 direct=5690 metal=1668 editControlShades=0 editDirect=0 reusableHits=7289 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fanIntegral sites=984 edges=3557 pieces=1325 vertices=5267 squares=841 pairs=5370 radial=0 planes=6570 sideTests=25179 intersections=5274 triangles=5957 retriedPieces=133 widePairs=513 owners=1248 scratchBytes=512 minMass=1.04184830477648e-40 maxScaleRatio=1.91966526300495e+40 negative=6 firstRepairs=0 peakRelativeRepair=7.13923141293157e-35
+inkRuns reduced pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns guarded pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns all pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns low pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns high pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+inkRuns offline pixels=1056 steps=8448 comparisons=7392 runs=4431 clear=444 opaque=770 skyOnly=121 baseViews=3540 editViews=3540 points=0 fallback=0 sliver=0
+boundaryGroup complexJump total=186 valid=186 zeroConflict=0 unknown=0
+boundaryScore complexJump reduced n=186 base=2.1272469434026/0.511266719090202@835,299/0 coral=2.1272469434026/0.511266719090202@835,299/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+boundaryScore complexJump guarded n=186 base=1.50865819672627e-05/0.00247874369077294@934,983/0 coral=1.50865819672627e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore complexJump all n=186 base=9.3300857963506e-11/4.41816415275298e-06@297,873/0 coral=9.3300857963506e-11/4.41816415275298e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore complexJump low n=186 base=1.20944392699689e-21/1.94120275409659e-11@297,873/0 coral=1.20944392699689e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup guardedJump total=57 valid=57 zeroConflict=0 unknown=0
+boundaryScore guardedJump reduced n=57 base=5.38062485606014/1.15965443234828@980,309/0 coral=5.38062485606014/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+boundaryScore guardedJump guarded n=57 base=1.33480228551098e-05/0.00247874369077294@934,983/0 coral=1.33480228551098e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore guardedJump all n=57 base=8.21856538543448e-11/4.41816415275298e-06@297,873/0 coral=8.21856538543448e-11/4.41816415275298e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore guardedJump low n=57 base=1.07342608109444e-21/1.94120275409659e-11@297,873/0 coral=1.07342608109444e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup hardJump total=187 valid=187 zeroConflict=0 unknown=0
+boundaryScore hardJump reduced n=187 base=5.38062659461926/1.15965443234828@980,309/0 coral=5.38062659461926/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+boundaryScore hardJump guarded n=187 base=1.50865819679395e-05/0.00247874369077294@934,983/0 coral=1.50865819679395e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore hardJump all n=187 base=9.33015347954018e-11/4.41816415275298e-06@297,873/0 coral=9.33015347954018e-11/4.41816415275298e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore hardJump low n=187 base=1.20944796596473e-21/1.94120275409659e-11@297,873/0 coral=1.20944796596473e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup jump total=528 valid=528 zeroConflict=0 unknown=0
+boundaryScore jump reduced n=528 base=5.38062659502204/1.15965443234828@980,309/0 coral=5.38062659502204/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+boundaryScore jump guarded n=528 base=1.50869847629074e-05/0.00247874369077294@934,983/0 coral=1.50869847629074e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore jump all n=528 base=4.9609650267131e-10/1.01298482491075e-05@99,719/0 coral=4.9609650267131e-10/1.01298482491075e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore jump low n=528 base=4.5307629460089e-21/3.01270119962282e-11@344,751/0 coral=4.5307629460089e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup left total=528 valid=528 zeroConflict=0 unknown=0
+boundaryScore left reduced n=528 base=5.12631095168575/1.23770870044743@980,309/0 coral=5.12631095168575/1.23770870044743@980,309/0 effect=0/0@0,0/0 different=5,5,0 lost=0 false=0
+boundaryScore left guarded n=528 base=1.53029293461245e-05/0.0024794570605593@934,983/0 coral=1.53029293461245e-05/0.0024794570605593@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore left all n=528 base=3.48182462113194e-10/1.01397554033156e-05@99,719/0 coral=3.48182462113194e-10/1.01397554033156e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore left low n=528 base=3.04027435896462e-21/3.02406988339499e-11@344,751/0 coral=3.04027435896462e-21/3.02406988339499e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup mixedHardJump total=57 valid=57 zeroConflict=0 unknown=0
+boundaryScore mixedHardJump reduced n=57 base=5.38062485606014/1.15965443234828@980,309/0 coral=5.38062485606014/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=9,9,0 lost=0 false=0
+boundaryScore mixedHardJump guarded n=57 base=1.33480228551098e-05/0.00247874369077294@934,983/0 coral=1.33480228551098e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore mixedHardJump all n=57 base=8.21856538543448e-11/4.41816415275298e-06@297,873/0 coral=8.21856538543448e-11/4.41816415275298e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore mixedHardJump low n=57 base=1.07342608109444e-21/1.94120275409659e-11@297,873/0 coral=1.07342608109444e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup neverHardJump total=58 valid=58 zeroConflict=0 unknown=0
+boundaryScore neverHardJump reduced n=58 base=0.118574130506499/0.235575110345764@109,803/0 coral=0.118574130506499/0.235575110345764@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore neverHardJump guarded n=58 base=2.12843733512268e-07/0.000280195502853076@169,953/0 coral=2.12843733512268e-07/0.000280195502853076@169,953/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverHardJump all n=58 base=1.90210415923379e-12/9.04937706991404e-07@102,506/0 coral=1.90210415923379e-12/9.04937706991404e-07@102,506/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverHardJump low n=58 base=3.93885191952817e-23/4.2490455598454e-12@102,506/0 coral=3.93885191952817e-23/4.2490455598454e-12@102,506/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup neverJump total=132 valid=132 zeroConflict=0 unknown=0
+boundaryScore neverJump reduced n=132 base=0.118574130865576/0.235575110345764@109,803/0 coral=0.118574130865576/0.235575110345764@109,803/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore neverJump guarded n=132 base=2.13202810173142e-07/0.000280195502853076@169,953/0 coral=2.13202810173142e-07/0.000280195502853076@169,953/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverJump all n=132 base=3.60978765033308e-10/1.01298482491075e-05@99,719/0 coral=3.60978765033308e-10/1.01298482491075e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverJump low n=132 base=9.83079166905796e-22/1.86162196769146e-11@85,709/0 coral=9.83079166905796e-22/1.86162196769146e-11@85,709/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup noHardJump total=341 valid=341 zeroConflict=0 unknown=0
+boundaryScore noHardJump reduced n=341 base=4.02794967875909e-10/1.01298482491075e-05@99,719/0 coral=4.02794967875909e-10/1.01298482491075e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore noHardJump guarded n=341 base=4.02794967875909e-10/1.01298482491075e-05@99,719/0 coral=4.02794967875909e-10/1.01298482491075e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore noHardJump all n=341 base=4.02794967875909e-10/1.01298482491075e-05@99,719/0 coral=4.02794967875909e-10/1.01298482491075e-05@99,719/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore noHardJump low n=341 base=3.32131498004417e-21/3.01270119962282e-11@344,751/0 coral=3.32131498004417e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup previousHardJump total=129 valid=129 zeroConflict=0 unknown=0
+boundaryScore previousHardJump reduced n=129 base=5.26205246411276/1.15965443234828@980,309/0 coral=5.26205246411276/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+boundaryScore previousHardJump guarded n=129 base=1.48737382344272e-05/0.00247874369077294@934,983/0 coral=1.48737382344272e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousHardJump all n=129 base=9.13994306361679e-11/4.41816415275298e-06@297,873/0 coral=9.13994306361679e-11/4.41816415275298e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousHardJump low n=129 base=1.17005944676945e-21/1.94120275409659e-11@297,873/0 coral=1.17005944676945e-21/1.94120275409659e-11@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup previousJump total=396 valid=396 zeroConflict=0 unknown=0
+boundaryScore previousJump reduced n=396 base=5.26205246415647/1.15965443234828@980,309/0 coral=5.26205246415647/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=8,8,0 lost=0 false=0
+boundaryScore previousJump guarded n=396 base=1.48737819527342e-05/0.00247874369077294@934,983/0 coral=1.48737819527342e-05/0.00247874369077294@934,983/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousJump all n=396 base=1.35117737638003e-10/4.41816415275298e-06@297,873/0 coral=1.35117737638003e-10/4.41816415275298e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousJump low n=396 base=3.5476837791031e-21/3.01270119962282e-11@344,751/0 coral=3.5476837791031e-21/3.01270119962282e-11@344,751/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup right total=528 valid=528 zeroConflict=0 unknown=0
+boundaryScore right reduced n=528 base=1.30321530939195/0.611767611128258@835,299/0 coral=1.30321530939195/0.611767611128258@835,299/0 effect=0/0@0,0/0 different=4,4,0 lost=0 false=0
+boundaryScore right guarded n=528 base=6.41419340156483e-07/0.000361180820277696@458,1059/0 coral=6.41419340156483e-07/0.000361180820277696@458,1059/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore right all n=528 base=2.92492815222791e-10/8.68805517484361e-06@449,741/0 coral=2.92492815222791e-10/8.68805517484361e-06@449,741/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore right low n=528 base=1.59186122708946e-21/1.82467374543194e-11@85,709/0 coral=1.59186122708946e-21/1.82467374543194e-11@85,709/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup singleHardJump total=130 valid=130 zeroConflict=0 unknown=0
+boundaryScore singleHardJump reduced n=130 base=1.73855911282967e-06/0.000898301362894927@1101,1040/0 coral=1.73855911282967e-06/0.000898301362894927@1101,1040/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore singleHardJump guarded n=130 base=1.73855911282967e-06/0.000898301362894927@1101,1040/0 coral=1.73855911282967e-06/0.000898301362894927@1101,1040/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore singleHardJump all n=130 base=1.11158809410569e-11/1.42005285397317e-06@452,606/0 coral=1.11158809410569e-11/1.42005285397317e-06@452,606/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore singleHardJump low n=130 base=1.36021884870291e-22/4.68958205601666e-12@1387,913/0 coral=1.36021884870291e-22/4.68958205601666e-12@1387,913/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup uncertainJump total=1 valid=1 zeroConflict=0 unknown=0
+boundaryScore uncertainJump reduced n=1 base=3.25337965121665/1.15965443234828@980,309/0 coral=3.25337965121665/1.15965443234828@980,309/0 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore uncertainJump guarded n=1 base=6.76831895731943e-16/1.76992784872709e-08@980,309/0 coral=6.76831895731943e-16/1.76992784872709e-08@980,309/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore uncertainJump all n=1 base=6.76831895731943e-16/1.76992784872709e-08@980,309/0 coral=6.76831895731943e-16/1.76992784872709e-08@980,309/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore uncertainJump low n=1 base=4.03896783473158e-27/5.6843418860808e-14@980,309/0 coral=4.03896783473158e-27/5.6843418860808e-14@980,309/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryWitness p=99,719 0,0,162,0,0 0,0,103,0,0 reduced=-19,-17,-16/-19,-17,-16 guarded=-19,-17,-16/-19,-17,-16 all=-19,-17,-16/-19,-17,-16 high=-19,-17,-16/-19,-17,-16
+boundaryWitness p=297,873 0,0,4,0,0 240,16,17,14,0 reduced=-24,-16,-14/-24,-16,-14 guarded=-25,-17,-14/-25,-17,-14 all=-25,-17,-14/-25,-17,-14 high=-25,-17,-14/-25,-17,-14
+boundaryWitness p=934,983 255,128,128,0,0 1,0,128,254,0 reduced=-9,-6,-7/-9,-6,-7 guarded=-9,-6,-7/-9,-6,-7 all=-9,-6,-7/-9,-6,-7 high=-9,-6,-7/-9,-6,-7
+boundaryWitness p=980,309 128,128,192,64,128 1,1,255,0,1 reduced=-99,-84,-30/-99,-84,-30 guarded=-100,-85,-31/-100,-85,-31 all=-100,-85,-31/-100,-85,-31 high=-100,-85,-31/-100,-85,-31
+PASS boundary first=200 sites=528 steps=16
+ce0e6f7b92e9f04e48a1d0621dad5d1ebc14faaacef46cf6b43cf77e67866818  film535
+pickControls tinyArea=7.105427357601e-15 keptByArea=0 tinyWinner=0 edgeWinner=0 gapWinner=1 vertex=1 slab=1 sky=1
+inkControl nonconsecutivePeak=18.514288661507 sliverPoint=0.5 sliverArea=0 streamBytes=176
+canonicalControls oldWedgeMismatch=1 narrowWideHoles=bitwise tiny=7.105427357601e-15
+sparseControls strictUniform=1 tinyNoLane=7.105427357601e-15 in=3.5527136788005e-15 out=3.5527136788005e-15 capChecks=5
+jointRamp whole=.5 open=0.625 translucent=0.553571428571428 skySceneWeight=0.857142857142857
+fieldRefControl tiny=7.105427357601e-15 crossing=0.375 skyFraction=0.333333333333333
+boundaryControl hole=0.75 directed=0.75 attenuated=0.4375 cap=7.105427357601e-15
+polygonControls sky=1 rearPieces=2 corner=7.105427357601e-15 ordered=1
+filmAudit sampled=16200 kept=593 legacy=1860 zero=3681 uniform=253569 line=1870 complex=80 uncertain=0 missing=0 zeroConflict=0 cells=261618 partition=2.22044604925031e-16 transmissionL1=1.97657676098184e-16 relative=6.53263056492741e-14
+room meshes=79 vertices=91591 faces=103832 eraser=23 targetFaces=192 nodes=43823 retainedGeometryBytes=15096416
+boundaryPair first=535 classroom=59,60 sites=593 auditBytes=4328 runBytes=176
+boundaryCensus sites=593 records=9488 opaque=1200 hard=80 clearHard=0 uncertainHard=0 uniformProof=67 mixed=12 canonicalChecks=8288 zeroConflict=0 unknownVisible=0 validFrames=1186 invalidFrames=0
+boundaryAudit partsL1=6.84757806013181e-13,6.1304167873117e-13 normalizedL1=6.72201078278262e-13,6.35430299282452e-13 relativeZ=1.10105644897086e-15 batchGap=8.5265128291212e-14 peakDecodedBytes=16032
+boundaryWire calls=80 cells=544 vertices=2168 zero_cells=265 radial=201 carriers=603 carrier_tests=4929 events=1852 sort_tests=10971 intervals=611 cancelled=235 merged=79 corrections=0 edges=376 refs=295 literals=524 table_tests=2399 cells_B=44032 expanded_B=15040 wire_B=5264 max_packet_B=116 nonwins=0 sender_peak_B=7104 decoder_B=416 max_decoded_B=320
+picks poses=2 sites=1186 queries=4744 sky=260 spanNodes=1346 boxes=84134 slabAxes=84134 faces=198574 rangeTests=19841618 signDots=110379664 rejected=7905935 emitted=2114159 inside=1008 laneTests=16913256 depthHits=18244 leafChecks=5717 leafRejected=0 writes=5880 depthTies=0 edgeHits=0 peakScratch=142320 peakOutput=37952
+picksBvhControl rays=4744 boxes=2670356 tests=640753
+fieldRef sites=9488 unknown=0 zero=1145 implicit=0 regions=11839 pairs=18413 sideTests=287649 fans=35040 skyParts=555 minPositiveZ=2.01981562108489e-08 squareGap=2.22044604925031e-16 sourceGap=1.77635683940025e-14 relativeZ=1.51028134080399e-13 partitionL1=3.33066907387547e-16,3.54005561843673e-16
+fieldCompare whole=8288 reduced=8208 wholeL1=1.38159453143062e-12,1.21448684442527e-12 rawL1=1.38162402172971e-12,1.21451460000088e-12 normalizedL1=8.73167152078253e-12,4.92860284881442e-12 relativeZ=1.51028134080422e-13
+motionOracle poses=16 scans=1661312 frustumSurvivors=795245 sheets=795245 bins=44944 peakBins=2836 tests=74980 replacements=24540 fragments=14467 peakFragments=24 fans=0 areaLoss=0 skippedArea=2.04192838449163e-12 laneChecks=0 idDifferences=0 depthGap=0
+light fieldHigh calls=420480 sky=13260 baseShades=407220 direct=297828 metal=169920 editControlShades=0 editDirect=0 reusableHits=407220 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+light fieldLow calls=105120 sky=3315 baseShades=101805 direct=74457 metal=42480 editControlShades=0 editDirect=0 reusableHits=101805 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+boundaryDiscovery reduced bands=192 scans=9488 peakCompactBytes=4608
+sparseDiscovery poses=192 sites=8288 slots=18270989 boxes=835806 planeTests=0 leafTests=1314621 setups=1129763 rows=10334518 gates=47550052 spans=8887058 spanLength=102056832 expiry=101968835 peakActive=169 peakQueueBytes=4529664
+sparseCanonical nodeDots=5014836 faceDots=11831589 projects=2150427 divisions=8581952 slabMiss=4939 faceMiss=184826 spanTests=9059576 disjoint=172518
+sparseProof localSetups=39219 tests=39219 depthTests=25919 uniform=6776 sky=463 unresolved=1512 unresolvedSingle=13 owners=11137 tiny=366 minimumMass=6.19379070114935e-31 peakRawBytes=5120
+sparseVisibility sort=40207 pairs=53834 polygonTests=88912 vertexTests=406201 splits=27690 pieces=4903 peakFaceBytes=8000 allFanVertices=251960 negative=1.09020797351014e-17 loss=4.44089209850063e-16
+sparseCut constant=6473 cut=1815 squareFormula=1470 polygonTests=1199 vertexTests=8435 straddle=736 intersections=1472 in=2296 out=11003 both=2162 peakOutputBytes=24928
+boundaryDiscovery adapter poses=16
+rankDirectory sites=8288 rectSlots=32824143 buildSiteVisits=24864 rowInit=17280 nextInit=17296 rows=17168 nonempty=6236 words=19444 tileCells=133584 tileLookups=369501 tileEmpty=135021 scatter=8288 peakDirectory=41176 peakTile=33396 peakEvents=53520
+rankSpan possibleRows=8461646 visitedRows=3539811 disjointRows=3088141 spatialSpans=407863 spatialLength=16393312 empty=371612 rankCalls=824014 rankPopcounts=634828 prefixPopcounts=19444
+sparseDiscovery poses=16 sites=8288 slots=8288 boxes=166938 planeTests=0 leafTests=211812 setups=107487 rows=451670 gates=2116271 spans=36251 spanLength=39219 expiry=12087 peakActive=28 peakQueueBytes=128092
+sparseCanonical nodeDots=1001628 faceDots=1906308 projects=378750 divisions=1510924 slabMiss=1019 faceMiss=104309 spanTests=408030 disjoint=167
+sparseProof localSetups=39219 tests=39219 depthTests=27337 uniform=6776 sky=463 unresolved=1512 unresolvedSingle=13 owners=11137 tiny=366 minimumMass=6.19379070114935e-31 peakRawBytes=5120
+sparseVisibility sort=36394 pairs=53834 polygonTests=88912 vertexTests=406201 splits=27690 pieces=4903 peakFaceBytes=8000 allFanVertices=251960 negative=1.09020797351014e-17 loss=4.44089209850063e-16
+sparseCut constant=6473 cut=1815 squareFormula=1470 polygonTests=1199 vertexTests=8435 straddle=736 intersections=1472 in=2296 out=11003 both=2162 peakOutputBytes=133768
+polygonDiscovery scans=9488 visible=8288 hard=80 proved=67 single=68 multiple=12 sourcePieces=41 turns=324 retriangulated=1 fanTests=2 emitted=108 vertices=430 skyPieces=0 tinyOwners=2 maxPieces=6 maxVertices=5 peakMap=12288 peakCells=132552 peakPolygons=1440 negative=0 negativeMass=0 flat=1 signDiff=0 signMass=0
+polygonAuditOnly pieces=108 fans=214 areaL1=7.21299376563872e-17 firstL1=1.46570581192884e-16
+boundaryPaid reduced skipped=1200 whole=6473 line=1815 lineParts=2343 repairs=0 signedOwners=0
+light reduced calls=11003 sky=510 baseShades=10493 direct=7279 metal=4260 editControlShades=0 editDirect=0 reusableHits=10493 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+boundaryPaid guarded skipped=1200 whole=6460 line=1815 lineParts=2343 repairs=13 signedOwners=31
+light guarded calls=10997 sky=510 baseShades=10487 direct=7274 metal=4256 editControlShades=0 editDirect=0 reusableHits=10487 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fanIntegral sites=13 edges=64 pieces=41 vertices=162 squares=1 pairs=271 radial=0 planes=768 sideTests=2944 intersections=774 triangles=385 retriedPieces=14 widePairs=69 owners=31 scratchBytes=512 minMass=3.40419030660175e-37 maxScaleRatio=1.17502243991553e+37 negative=3 firstRepairs=2 peakRelativeRepair=2.08697822093488e-34
+boundaryPaid all skipped=1200 whole=6393 line=1815 lineParts=2343 repairs=80 signedOwners=98
+light all calls=10997 sky=510 baseShades=10487 direct=7274 metal=4256 editControlShades=0 editDirect=0 reusableHits=10487 verifiedPixels=0 targetMass=0 updates=0 responseBytes=0 changedPixels8=0 mismatch8=0 maxHitError=0 maxSceneError=0 maxFilmError=0
+fanIntegral sites=80 edges=376 pieces=108 vertices=430 squares=68 pairs=583 radial=0 planes=768 sideTests=2944 intersections=774 triangles=697 retriedPieces=14 widePairs=69 owners=98 scratchBytes=512 minMass=3.40419030660175e-37 maxScaleRatio=1.17502243991553e+37 negative=3 firstRepairs=2 peakRelativeRepair=2.08697822093488e-34
+inkRuns reduced pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns guarded pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns all pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns low pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns high pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+inkRuns offline pixels=1186 steps=9488 comparisons=8302 runs=3359 clear=1192 opaque=334 skyOnly=121 baseViews=2904 editViews=2904 points=0 fallback=0 sliver=0
+boundaryGroup complexJump total=70 valid=70 zeroConflict=0 unknown=0
+boundaryScore complexJump reduced n=70 base=14.9040544698602/2.55279663695518@1263,312/1 coral=14.9040544698602/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore complexJump guarded n=70 base=1.76478444096855e-06/0.000600154428255451@288,849/0 coral=1.76478444096855e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore complexJump all n=70 base=3.84000124054399e-11/3.05639521513967e-06@297,873/0 coral=3.84000124054399e-11/3.05639521513967e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore complexJump low n=70 base=1.26563763209763e-21/1.38697942020372e-11@999,568/0 coral=1.26563763209763e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup guardedJump total=13 valid=13 zeroConflict=0 unknown=0
+boundaryScore guardedJump reduced n=13 base=14.9040527051836/2.55279663695518@1263,312/1 coral=14.9040527051836/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore guardedJump guarded n=13 base=1.07824888096793e-10/6.82330643542173e-06@729,747/0 coral=1.07824888096793e-10/6.82330643542173e-06@729,747/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore guardedJump all n=13 base=1.56256653036455e-12/6.97306219876737e-07@218,887/0 coral=1.56256653036455e-12/6.97306219876737e-07@218,887/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore guardedJump low n=13 base=1.97282172197114e-22/9.43600753089413e-12@234,888/0 coral=1.97282172197114e-22/9.43600753089413e-12@234,888/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup hardJump total=70 valid=70 zeroConflict=0 unknown=0
+boundaryScore hardJump reduced n=70 base=14.9040544698602/2.55279663695518@1263,312/1 coral=14.9040544698602/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore hardJump guarded n=70 base=1.76478444096855e-06/0.000600154428255451@288,849/0 coral=1.76478444096855e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore hardJump all n=70 base=3.84000124054399e-11/3.05639521513967e-06@297,873/0 coral=3.84000124054399e-11/3.05639521513967e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore hardJump low n=70 base=1.26563763209763e-21/1.38697942020372e-11@999,568/0 coral=1.26563763209763e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup jump total=593 valid=593 zeroConflict=0 unknown=0
+boundaryScore jump reduced n=593 base=14.9040544794307/2.55279663695518@1263,312/1 coral=14.9040544794307/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore jump guarded n=593 base=1.77435497886179e-06/0.000600154428255451@288,849/0 coral=1.77435497886179e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore jump all n=593 base=9.60893790563989e-09/3.4428143550258e-05@190,584/0 coral=9.60893790563989e-09/3.4428143550258e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore jump low n=593 base=4.08683802482109e-20/1.01351815828821e-10@180,582/0 coral=4.08683802482109e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup left total=593 valid=593 zeroConflict=0 unknown=0
+boundaryScore left reduced n=593 base=9.77312788317277e-07/0.000593388763036273@610,794/0 coral=9.77312788317277e-07/0.000593388763036273@610,794/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore left guarded n=593 base=8.5127839670682e-07/0.000593388763036273@610,794/0 coral=8.5127839670682e-07/0.000593388763036273@610,794/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore left all n=593 base=1.13974754192719e-08/3.44281428112936e-05@190,584/0 coral=1.13974754192719e-08/3.44281428112936e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore left low n=593 base=3.96042857037745e-20/1.09110942503321e-10@180,582/0 coral=3.96042857037745e-20/1.09110942503321e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup mixedHardJump total=12 valid=12 zeroConflict=0 unknown=0
+boundaryScore mixedHardJump reduced n=12 base=14.9040527051836/2.55279663695518@1263,312/1 coral=14.9040527051836/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore mixedHardJump guarded n=12 base=1.07822436199091e-10/6.82330643542173e-06@729,747/0 coral=1.07822436199091e-10/6.82330643542173e-06@729,747/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore mixedHardJump all n=12 base=1.56011463266203e-12/6.97306219876737e-07@218,887/0 coral=1.56011463266203e-12/6.97306219876737e-07@218,887/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore mixedHardJump low n=12 base=1.97249052660869e-22/9.43600753089413e-12@234,888/0 coral=1.97249052660869e-22/9.43600753089413e-12@234,888/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup neverHardJump total=19 valid=19 zeroConflict=0 unknown=0
+boundaryScore neverHardJump reduced n=19 base=0.00269948319569675/0.0295827501046233@188,882/0 coral=0.00269948319569675/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverHardJump guarded n=19 base=5.91277633729025e-08/0.000178681463637531@103,890/0 coral=5.91277633729025e-08/0.000178681463637531@103,890/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverHardJump all n=19 base=6.47367877400163e-12/1.15227391006556e-06@465,856/0 coral=6.47367877400163e-12/1.15227391006556e-06@465,856/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverHardJump low n=19 base=1.44752568228945e-23/1.96109795069788e-12@465,856/0 coral=1.44752568228945e-23/1.96109795069788e-12@465,856/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup neverJump total=20 valid=20 zeroConflict=0 unknown=0
+boundaryScore neverJump reduced n=20 base=0.00269948321194787/0.0295827501046233@188,882/0 coral=0.00269948321194787/0.0295827501046233@188,882/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverJump guarded n=20 base=5.9144014492885e-08/0.000178681463637531@103,890/0 coral=5.9144014492885e-08/0.000178681463637531@103,890/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverJump all n=20 base=2.27247987564813e-11/2.64217885614926e-06@79,868/0 coral=2.27247987564813e-11/2.64217885614926e-06@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore neverJump low n=20 base=1.57799646025479e-22/7.70228325563949e-12@79,868/0 coral=1.57799646025479e-22/7.70228325563949e-12@79,868/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup noHardJump total=523 valid=523 zeroConflict=0 unknown=0
+boundaryScore noHardJump reduced n=523 base=9.57053789323444e-09/3.4428143550258e-05@190,584/0 coral=9.57053789323444e-09/3.4428143550258e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore noHardJump guarded n=523 base=9.57053789323444e-09/3.4428143550258e-05@190,584/0 coral=9.57053789323444e-09/3.4428143550258e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore noHardJump all n=523 base=9.57053789323444e-09/3.4428143550258e-05@190,584/0 coral=9.57053789323444e-09/3.4428143550258e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore noHardJump low n=523 base=3.96027426161132e-20/1.01351815828821e-10@180,582/0 coral=3.96027426161132e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup previousHardJump total=51 valid=51 zeroConflict=0 unknown=0
+boundaryScore previousHardJump reduced n=51 base=14.9013549866645/2.55279663695518@1263,312/1 coral=14.9013549866645/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore previousHardJump guarded n=51 base=1.70565667759565e-06/0.000600154428255451@288,849/0 coral=1.70565667759565e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousHardJump all n=51 base=3.19263336314383e-11/3.05639521513967e-06@297,873/0 coral=3.19263336314383e-11/3.05639521513967e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousHardJump low n=51 base=1.25116237527474e-21/1.38697942020372e-11@999,568/0 coral=1.25116237527474e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup previousJump total=573 valid=573 zeroConflict=0 unknown=0
+boundaryScore previousJump reduced n=573 base=14.9013549962188/2.55279663695518@1263,312/1 coral=14.9013549962188/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore previousJump guarded n=573 base=1.7152109643689e-06/0.000600154428255451@288,849/0 coral=1.7152109643689e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousJump all n=573 base=9.5862131068834e-09/3.4428143550258e-05@190,584/0 coral=9.5862131068834e-09/3.4428143550258e-05@190,584/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore previousJump low n=573 base=4.07105806021854e-20/1.01351815828821e-10@180,582/0 coral=4.07105806021854e-20/1.01351815828821e-10@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup right total=593 valid=593 zeroConflict=0 unknown=0
+boundaryScore right reduced n=593 base=14.9040534173127/2.55279663695518@1263,312/1 coral=14.9040534173127/2.55279663695518@1263,312/1 effect=0/0@0,0/0 different=1,1,0 lost=0 false=0
+boundaryScore right guarded n=593 base=9.38327029943912e-07/0.000600175577474715@288,849/0 coral=9.38327029943912e-07/0.000600175577474715@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore right all n=593 base=4.13819700704305e-09/2.45512580931972e-05@180,582/0 coral=4.13819700704305e-09/2.45512580931972e-05@180,582/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore right low n=593 base=5.88049139617644e-21/4.35989022662397e-11@251,885/0 coral=5.88049139617644e-21/4.35989022662397e-11@251,885/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryGroup singleHardJump total=58 valid=58 zeroConflict=0 unknown=0
+boundaryScore singleHardJump reduced n=58 base=1.76467661853235e-06/0.000600154428255451@288,849/0 coral=1.76467661853235e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore singleHardJump guarded n=58 base=1.76467661853235e-06/0.000600154428255451@288,849/0 coral=1.76467661853235e-06/0.000600154428255451@288,849/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore singleHardJump all n=58 base=3.68398977727779e-11/3.05639521513967e-06@297,873/0 coral=3.68398977727779e-11/3.05639521513967e-06@297,873/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryScore singleHardJump low n=58 base=1.06838857943676e-21/1.38697942020372e-11@999,568/0 coral=1.06838857943676e-21/1.38697942020372e-11@999,568/0 effect=0/0@0,0/0 different=0,0,0 lost=0 false=0
+boundaryWitness p=190,584 0,0,164,0,0 0,0,74,16,0 reduced=-68,-58,-49/-68,-58,-49 guarded=-68,-58,-49/-68,-58,-49 all=-68,-58,-49/-68,-58,-49 high=-68,-58,-49/-68,-58,-49
+boundaryWitness p=288,849 0,0,196,255,0 4,0,17,251,0 reduced=-9,3,10/-9,3,10 guarded=-9,3,10/-9,3,10 all=-9,3,10/-9,3,10 high=-9,3,10/-9,3,10
+boundaryWitness p=297,873 8,0,4,0,0 0,0,17,1,0 reduced=-51,-23,24/-51,-23,24 guarded=-51,-23,24/-51,-23,24 all=-51,-23,24/-51,-23,24 high=-51,-23,24/-51,-23,24
+boundaryWitness p=1263,312 0,0,0,0,0 4,4,254,27,0 reduced=-81,-48,41/-81,-48,41 guarded=-84,-51,40/-84,-51,40 all=-84,-51,40/-84,-51,40 high=-84,-51,40/-84,-51,40
+PASS boundary first=535 sites=593 steps=16
