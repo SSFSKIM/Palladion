@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess as sp
 import sys
 
@@ -27,6 +28,10 @@ def require(ok, why):
 
 
 def check(movie):
+    # A decoder can return all 600 frames despite a short index or trailing
+    # bytes. Use the 15-frame checker's finite Segment check even under -I.
+    canvas = runpy.run_path(str(Path(__file__).resolve().with_name("n1_canvas.py")))
+    canvas["check_extent"](movie)
     tools = Path(os.environ["PALLADION_INSTALL"]) / "bin"
     probe = json.loads(sp.check_output([
         tools / "ffprobe", "-v", "error", "-threads", "1", "-of", "json",
