@@ -1,0 +1,10 @@
+frame=16 width=1920 signs=8795 determinants=30 edges=1344 pieces=6768 sites=5424 partial=5424 unanimous=2372 missedPeak=0.1847839322 maxError=7.610578834e-14 byteMax=0.001960428996
+frame=17 width=1920 signs=8799 determinants=10 edges=1344 pieces=6772 sites=5428 partial=5428 unanimous=2387 missedPeak=0.1878665768 maxError=6.75015599e-14 byteMax=0.001960432299
+frame=18 width=1920 signs=8796 determinants=14 edges=1344 pieces=6778 sites=5434 partial=5434 unanimous=2397 missedPeak=0.1823059551 maxError=6.561418076e-14 byteMax=0.001960778434
+frame=30 width=320 signs=8660 determinants=38 edges=1328 pieces=2224 sites=896 partial=896 unanimous=409 missedPeak=0.1751896049 maxError=3.996802889e-15 byteMax=0.001960542014
+frame=31 width=320 signs=8669 determinants=20 edges=1312 pieces=2200 sites=888 partial=888 unanimous=393 missedPeak=0.1733767303 maxError=5.218048216e-15 byteMax=0.001958483638
+frame=32 width=320 signs=8636 determinants=14 edges=1312 pieces=2196 sites=884 partial=884 unanimous=388 missedPeak=0.1793811019 maxError=4.884981308e-15 byteMax=0.00196070016
+frame=50 width=320 signs=8629 determinants=26 edges=1328 pieces=2144 sites=816 partial=816 unanimous=368 missedPeak=0.1868767174 maxError=5.107025913e-15 byteMax=0.001959361375
+frame=51 width=320 signs=8602 determinants=14 edges=1328 pieces=2138 sites=810 partial=810 unanimous=360 missedPeak=0.1809251025 maxError=4.329869796e-15 byteMax=0.001955386225
+frame=52 width=320 signs=8751 determinants=14 edges=1344 pieces=2148 sites=804 partial=804 unanimous=352 missedPeak=0.1822997189 maxError=3.774758284e-15 byteMax=0.001960089469
+boundary controls passed

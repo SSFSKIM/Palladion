@@ -8,11 +8,25 @@ and a specialized way to find those edges on the actual W-3d sphere.
 No claim about shading the resulting pieces.
 
 [Private probe](boundary.cpp) and [controls](boundary_check.h) pinned
-at 91ac35e04. Source-only at preparation. Use the same extraction and
+at 91ac35e04. The coordinator ran this pin under the same serial
+Linux CPU lock and settings as the baseline; [all controls passed](boundary.txt).
+Use the same extraction and
 flags as [the clock comparison](README.md), compiling boundary.cpp
 instead of main.cpp, with no arguments. This compares just the eight
 R15 poses on each of the nine measured frames. It does not repeat the
 dense references or modify the opening pick.
+
+**Keep sparse edge discovery for the next RGB test.** Across 72 poses,
+all 11,984 directed edges matched and 33,368 pieces touched exactly
+the 21,384 partial pixel-poses. Of these **9,426 (44.08%)** had
+unanimous four-ray masks, with errors up to .187867. Area agreed
+with the full-box oracle within 7.62e−14; rounding to UNORM8 cost
+at most .001960779, below the [.005 discriminator](balanced.md).
+This verifies the scalar correction here, not the analytic moment
+extension below. Discovery used 78,337 scalar signs and 180 narrowed
+face tests versus 649,728 face and 974,592 edge tests in the oracle.
+These are different operations; neither the mesh-specific sign
+reduction nor a speedup is assumed on another model.
 
 ## One sum and one minimum per cut pixel
 
