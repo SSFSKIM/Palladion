@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal:Room.APassRefusedAfterItsOpenIsAnsweredAsTheRecordingsCommitFoundTheDevice:Room.ADeviceExitBesideTheGrowthCircleItsMakerKeptOpenIsNoSecondEnd:FramePool.ARecordingTheKeptDeviceRefusalAnswersIsRefusedAsTheDevicesRefusal:Room.APassRefusedAfterADrainSinceItsCommitIsNotAnsweredNever:Room.ARefusedPassesOwnTeardownDoesNotCallItsTicket:Room.AnOwnEventTheRetryMeetsStandsOverTheDevicesRefusalMetFirst:Room.AKeptMakesWaitIsJudgedOnItsOwnChunkNotTheFramesLaterRequest:Room.APassRefusedAfterAGatedDrainOutsideARecoveryIsNotAnsweredNever:Room.APassRefusedAfterARecoveryWithNoFreeIsNotAnsweredNever:Room.APassRefusedAfterARecoveryAndANewMakerSinceItsCommitIsCalledAsItRegisters:Room.ARefusalThatAddsNoChargeWaitsForAReturnUnderABudgetCutBelowItsReservation:FramePool.AKeptRefusalWhoseRequestNeedsExactlyItsBudgetWaitsForAReturn:Room.AKeptRefusalWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere:Room.AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImpossible:Room.AReleasedFramesPassRefusedAfterARecoveryIsATicketAndItsRetryReportsTheRelease:Room.ADeviceRefusalACutMadeImpossibleIsCalledAtOnceAndItsRetryAnswersNever:FramePool.ACutWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere:Room.AStaleTicketsWakeLeavesANewerRefusalWithTheSameSamplesWaiting:Room.ACutBetweenADecidingRetryAndItsExitCallsTheExitsTicket:Room.AStaleTicketsWakeLeavesANewerRefusalWhoseSamplesItSharesAfterACutBeforeItsRetry:Room.ARefusalWokenBesideItsFramesGrowthIsNotCountedOnceTheGrowthIsServed:Room.NoMakerRefusalsAreNotCalledByASpeculativeDrainTheyDidNotSee:Room.AGatedMakersRefusalIsNotCalledByItsOwnSpeculativeDrain
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal:FramePool.AReleasedFramesFinalAnswerStandsAtItsCallsExit:FramePool.APlacementsCutIsAnUncountedPhysicalRefusal:FramePool.ACutPlacementIsAnsweredNotReplayedThoughAnotherCallPlacedItsRegionMeanwhile:FramePool.ADeviceRefusalIsAnsweredForItsRequestThoughTheRetryLacksCredit:Room.ACutsTicketStandsBesideTheGrowthCircleItsExitOpens:Room.AnExitsTicketSamplesItsFramesRoomInTheHoldThatArmedIt:Room.AReadbackHoldAndARuleRefusedRecordAreCallsThatEndTheFramesToldRefusal:Room.APassRefusedAfterItsOpenIsAnsweredAsTheRecordingsCommitFoundTheDevice:Room.ADeviceExitBesideTheGrowthCircleItsMakerKeptOpenIsNoSecondEnd:FramePool.ARecordingTheKeptDeviceRefusalAnswersIsRefusedAsTheDevicesRefusal:Room.APassRefusedAfterADrainSinceItsCommitIsNotAnsweredNever:Room.ARefusedPassesOwnTeardownDoesNotCallItsTicket:Room.AnOwnEventTheRetryMeetsStandsOverTheDevicesRefusalMetFirst:Room.AKeptMakesWaitIsJudgedOnItsOwnChunkNotTheFramesLaterRequest:Room.APassRefusedAfterAGatedDrainOutsideARecoveryIsNotAnsweredNever:Room.APassRefusedAfterARecoveryWithNoFreeIsNotAnsweredNever:Room.APassRefusedAfterARecoveryAndANewMakerSinceItsCommitIsCalledAsItRegisters:Room.ARefusalThatAddsNoChargeWaitsForAReturnUnderABudgetCutBelowItsReservation:FramePool.AKeptRefusalWhoseRequestNeedsExactlyItsBudgetWaitsForAReturn:Room.AKeptRefusalWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere:Room.AFreshMakeWithinItsFramesGrownReservationIsCalledByACutThatMakesItImpossible:Room.AReleasedFramesPassRefusedAfterARecoveryIsATicketAndItsRetryReportsTheRelease:Room.ADeviceRefusalACutMadeImpossibleIsCalledAtOnceAndItsRetryAnswersNever:FramePool.ACutWhoseFramesOwnRoomCameBackIsATicketAndItsRetryPlacesThere:Room.AStaleTicketsWakeLeavesANewerRefusalWithTheSameSamplesWaiting:Room.ACutBetweenADecidingRetryAndItsExitCallsTheExitsTicket:Room.AStaleTicketsWakeLeavesANewerRefusalWhoseSamplesItSharesAfterACutBeforeItsRetry:Room.AWakeOfARefusalWithEveryWakeInputOfTheNewerLeavesTheNewerWaiting:Room.ARefusalWokenBesideItsFramesGrowthIsNotCountedOnceTheGrowthIsServed:Room.NoMakerRefusalsAreNotCalledByASpeculativeDrainTheyDidNotSee:Room.AGatedMakersRefusalIsNotCalledByItsOwnSpeculativeDrain
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -8900,9 +8900,13 @@ TEST(Room, ACutBetweenADecidingRetryAndItsExitCallsTheExitsTicket) {
 // retry samples F after the cut and is refused placing its texture at a new place in F's arena, before its scratch
 // slot's size check; the exit answers the scratch make's refusal: 1.5 MiB, F's room current, no cohort. Then F's
 // recording Y is refused the same texture: the same samples and 1.5 MiB, but no new charge. Y registered waits; X
-// registered is called (only `fits`: its request no longer fits), and its wake leaves Y (only the serial tells them
-// apart). So G, refused the same way, closes the two-holder stall on the device and is told AHolderEnds.
+// registered is called (only `fits`: its request no longer fits), and its wake leaves Y. So G, refused the same way,
+// closes the two-holder stall on the device and is told AHolderEnds. X and Y share every sample but differ in
+// whether they add a charge: a comparison of samples alone (the token and frame generation) cannot tell them apart and
+// turns this red; one of every wake input (6a9209045's) still can. The case where every input matches and only the
+// serial tells two refusals apart is Room.AWakeOfARefusalWithEveryWakeInputOfTheNewerLeavesTheNewerWaiting.
 TEST(Room, AStaleTicketsWakeLeavesANewerRefusalWhoseSamplesItSharesAfterACutBeforeItsRetry) {
+    int xCalls = 0, yCalls = 0;  // before the frames: a waiter a failed check leaves is called as they end
     DeviceOptions o;
     o.budgets.frame = 3 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -8950,7 +8954,6 @@ TEST(Room, AStaleTicketsWakeLeavesANewerRefusalWhoseSamplesItSharesAfterACutBefo
     ASSERT_TRUE(y.waits()) << ry->refusal();
     ASSERT_EQ(y.obstacle(), RoomObstacle::Device);
     EXPECT_EQ(y.bytes(), x.bytes()) << "the two refusals' requests differ";
-    int xCalls = 0, yCalls = 0;
     ASSERT_TRUE(fb.whenRoom(y.ticket(), [&] { ++yCalls; }));
     EXPECT_EQ(yCalls, 0) << "a refusal that adds no charge was called as it registered";
     ASSERT_TRUE(fb.whenRoom(x.ticket(), [&] { ++xCalls; }));
@@ -8966,6 +8969,60 @@ TEST(Room, AStaleTicketsWakeLeavesANewerRefusalWhoseSamplesItSharesAfterACutBefo
     G->release();
 }
 
+// A wake of a refusal whose every wake input is the newer refusal's leaves the newer one waiting (the eleventh read:
+// only the serial tells them apart). Under a 2 MiB frame root F alone holds 1 MiB of textures. Two recordings' passes
+// are refused at their opens, X's (a 16x16 texture) then Y's (32x32), as in
+// APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits: both tickets carry no frame generation, no
+// cohort, F's reservation and no new charge, on the same samples. X alone is registered while nothing else can come
+// back, and is called at once; F still waits on Y. G is admitted with 1 MiB of scratch, so Y, registered now, waits.
+// G's 512 KiB stream region needs credit F holds: F and G each hold and wait, and G is told AHolderEnds. Were F's
+// record ended by X's wake, registering Y would not restore it, G would wait alone and both could sleep.
+TEST(Room, AWakeOfARefusalWithEveryWakeInputOfTheNewerLeavesTheNewerWaiting) {
+    int xCalls = 0, yCalls = 0;  // before the frames: a waiter a failed check leaves is called as they end
+    DeviceOptions o;
+    o.budgets.frame = 2 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto F = f.admit(0, 0, 0, 1 * MiB);
+    ASSERT_TRUE(F);
+    auto graph = [](uint32_t side) {
+        Builder b;
+        const uint32_t t = b.texture(kTexStorage, Format::RGBA8Unorm, side, side);
+        b.compute({{t, W, kStageCompute}});
+        return b.build();
+    };
+    const PassGraph gx = graph(16), gy = graph(32);  // two requests: their placed textures differ
+    auto rx = f.d().record(F, gx);
+    ASSERT_EQ(rx->state(), RecordingState::Recording) << rx->refusal();
+    auto ry = f.d().record(F, gy);
+    ASSERT_EQ(ry->state(), RecordingState::Recording) << ry->refusal();
+    f.t->refusePassOpensAfter(0);
+    EXPECT_FALSE(rx->list(0)->compute(0));
+    EXPECT_FALSE(ry->list(0)->compute(0));
+    f.t->refusePassOpensAfter(~uint64_t(0));
+    ASSERT_EQ(rx->state(), RecordingState::Refused);
+    ASSERT_EQ(ry->state(), RecordingState::Refused);
+    const Refusal x = rx->refused(), y = ry->refused();
+    ASSERT_TRUE(x.waits()) << rx->refusal();
+    ASSERT_TRUE(y.waits()) << ry->refusal();
+    ASSERT_EQ(x.obstacle(), RoomObstacle::Device);
+    ASSERT_EQ(y.obstacle(), RoomObstacle::Device);
+    EXPECT_EQ(y.bytes(), x.bytes()) << "the two refusals' requests differ";
+    ASSERT_TRUE(fb.whenRoom(x.ticket(), [&] { ++xCalls; }));
+    EXPECT_EQ(xCalls, 1) << "X was not called as it registered (nothing else holds memory)";
+    auto G = f.admit(1 * MiB);
+    ASSERT_TRUE(G);
+    ASSERT_TRUE(fb.whenRoom(y.ticket(), [&] { ++yCalls; }));
+    EXPECT_EQ(yCalls, 0) << "Y was called as it registered, though G can give memory back";
+    const Frame::StreamAnswer g = G->stream(1, 512 * KiB);
+    ASSERT_TRUE(g.bytes.empty());
+    EXPECT_EQ(g.refused.action(), Refusal::Action::AHolderEnds)
+        << "F's refusal was ended by X's wake, so G waits alone";
+    rx.reset(), ry.reset();
+    G->release();
+    F->release();
+}
+
 // A refusal whose wake came while its frame's growth was registered does not stay counted once the growth is served
 // (N2's addition to the tenth read: the woke-during-growth false end). Under a 2 MiB frame root an older A is admitted
 // empty and F with 1 MiB of textures. A's 2 MiB growth waits on F; F's 512 KiB growth waits behind A. A small F
@@ -8974,6 +9031,9 @@ TEST(Room, AStaleTicketsWakeLeavesANewerRefusalWhoseSamplesItSharesAfterACutBefo
 // come back for F, and G's 512 KiB stream region needs credit F holds. F's refusal was answered: G is not told
 // AHolderEnds against it.
 TEST(Room, ARefusalWokenBesideItsFramesGrowthIsNotCountedOnceTheGrowthIsServed) {
+    // Before the frames: a growth's callback or a waiter a failed check leaves pending is called as they end.
+    bool aDone = false, fGranted = false;
+    int calls = 0;
     DeviceOptions o;
     o.budgets.frame = 2 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -8981,7 +9041,6 @@ TEST(Room, ARefusalWokenBesideItsFramesGrowthIsNotCountedOnceTheGrowthIsServed) 
     auto A = f.admit(0);
     auto F = f.admit(0, 0, 0, 1 * MiB);
     ASSERT_TRUE(A && F);
-    bool aDone = false, fGranted = false;
     ASSERT_EQ(A->grow(kWholeFrame, 2 * MiB, [&](bool, const std::string&) { aDone = true; }), Grow::Waiting);
     ASSERT_EQ(F->grow(kWholeFrame, 512 * KiB, [&](bool granted, const std::string&) { fGranted = granted; }),
               Grow::Waiting);
@@ -8996,7 +9055,6 @@ TEST(Room, ARefusalWokenBesideItsFramesGrowthIsNotCountedOnceTheGrowthIsServed) 
     ASSERT_EQ(r->state(), RecordingState::Refused);
     const Refusal answer = r->refused();
     ASSERT_TRUE(answer.waits()) << r->refusal();
-    int calls = 0;
     ASSERT_TRUE(fb.whenRoom(answer.ticket(), [&] { ++calls; }));
     ASSERT_EQ(calls, 1) << "F's ticket was not called as it registered (nothing else holds memory)";
     A->release();
