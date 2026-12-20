@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "cubic_lift.h"
+#include "no_view_fold.h"
 #include "w_math.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/tier0/overlay.h"
@@ -340,6 +341,31 @@ TEST(CompactGrid, ZeroHeldTransientPointAlphaAndMissingProof) {
   ASSERT_TRUE(plan.local());
   Pair pair;
   ASSERT_NO_FATAL_FAILURE(setup(pair, plan));
+  const auto read = [&](U k, U p) -> const Record& { return pair.oracle[k].raw.at(p); };
+  const auto fold = no_view_fold::compare(plan, pair.bg, read,
+      [&](U p, const no_view_fold::Sample& got) {
+        const auto ref = finish(pair.fresh(p), pair.oracle[0].ids.at(p), pair.bg);
+        EXPECT_EQ(got.linear, ref.linear);
+        EXPECT_EQ(got.rgba, ref.rgba);
+        if (p == 5*w + 8) {
+          EXPECT_EQ(got.splits, 0x84u); // new runs at 2 and 7
+          EXPECT_EQ(got.linear[0], 0x3ab3070au);
+          EXPECT_EQ(got.rgba & 255u, 4u);
+        }
+      });
+  EXPECT_GT(fold.point_only, 0u);
+  EXPECT_GT(fold.repeats, 0u);
+  EXPECT_GT(fold.serial.padding, 0u);
+  EXPECT_EQ(fold.products, 4u); // left, right, right+flash, opaque
+  EXPECT_EQ(fold.live, 2u);     // right reappears after the flash
+  const U held_pixel = 5*w + 74;
+  ASSERT_EQ(plan.tiles()[74/8], 0u);
+  auto broken = [&](U k, U p) {
+    Record record = read(k, p);
+    if (k == 3 && p == held_pixel) record[4] ^= 1u;
+    return record;
+  };
+  EXPECT_THROW((void)no_view_fold::compare(plan, pair.bg, broken), std::runtime_error);
   U pick;
   auto held = pair.gather(plan, 74, 5, pick);
   EXPECT_EQ(pick, 42u);
@@ -478,6 +504,17 @@ TEST_F(MathPackage, FirstFifteenPages) {
     Pair pair;
     pair.bg = {};  // describe() checked the actual view is black and has no 3D inputs
     ASSERT_NO_FATAL_FAILURE(pair.build(plan, candidate, missing, nullptr, 0, &fresh));
+    // The dense recurrence and both competitors see the same unpruned
+    // Y5 values. Verify the recurrence against the independent run scan
+    // as well as comparing the three arms at every boundary and output.
+    const auto fold = no_view_fold::compare(plan, pair.bg,
+        [&](U k, U p) -> const Record& { return pair.oracle[k].raw.at(p); },
+        [&](U p, const no_view_fold::Sample& got) {
+          const auto ref = finish(pair.fresh(p), pair.oracle[0].ids.at(p), pair.bg);
+          if (got.linear != ref.linear || got.rgba != ref.rgba)
+            throw std::runtime_error("dense recurrence vs scanner at pixel " + std::to_string(p));
+        });
+    std::cout << "fold frame=" << frame << ' ' << fold << '\n';
     ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
     ASSERT_NO_FATAL_FAILURE(output.append(frame, pair));
   }
