@@ -11,6 +11,7 @@
 #include "arms.h"
 #include "kinds.h"
 #include "palladion/graph/check/dispatch_timing.h"
+#include "take.h"
 
 namespace palladion::graph::check {
 
@@ -328,14 +329,37 @@ Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t w
                       const std::string& name) {
   Run r = run_of(ch, name, width, height, {{"band_bytes", 0}});
   r.time_each_dispatch = true;
-  std::vector<DispatchTime> times;
-  r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-    const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
-    EXPECT_EQ(t.error, "") << r.name;
-    times.insert(times.end(), t.dispatches.begin(), t.dispatches.end());
+  // The oracle's execution is one take (take.h): its brackets read through the shared validator inside it, one whose
+  // frames waited for room is void and re-taken (its intervals judge the ceiling), and a failed one is the outcome's
+  // error by name.
+  struct Timed {
+    Outcome o;
+    std::vector<DispatchTime> times;
   };
-  Outcome o = execute(reference, r);
-  if (!o.error.empty()) return o;
+  Taken<Timed> taken = take<Timed>(r.name + " (oracle)", [&](std::uint64_t& waits) {
+    Timed x;
+    std::string error;
+    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
+      if (!t.error.empty() && error.empty()) error = t.error;
+      x.times.insert(x.times.end(), t.dispatches.begin(), t.dispatches.end());
+    };
+    x.o = execute(reference, r);
+    waits = x.o.room_waits;
+    if (!x.o.error.empty()) error = x.o.error;
+    if (!error.empty()) return Measured<Timed>::failed(error);
+    return Measured<Timed>::ok(std::move(x));
+  });
+  if (!taken.value) {
+    Outcome failed;
+    failed.error = taken.error;
+    return failed;
+  }
+  if (taken.voided)
+    std::printf("%s: %u oracle execution(s) voided (their frames waited for room), re-taken\n", r.name.c_str(),
+                taken.voided);
+  Outcome o = std::move(taken.value->o);
+  const std::vector<DispatchTime> times = std::move(taken.value->times);
   EXPECT_TRUE(o.runs.empty()) << r.name << ": the whole-extent oracle lowered " << o.runs.size() << " run(s)";
   EXPECT_EQ(o.time_cuts, 0u) << r.name << ": the whole-extent oracle was cut by the time rule";
   const gpu::Device& d = *reference.device;
@@ -453,27 +477,55 @@ RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, s
     return calibration ? w.implementation == "g.run.filter" : w.implementation.rfind("g.run.", 0) == 0;
   };
   if (calibration) r.awake = calibration->awake;
-  std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
-  for (auto& runs : executions) {
-    RunJudgement failure;
-    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-      const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
-      if (!t.error.empty()) failure.error = t.error;
-      if (calibration) {
+  // Each execution is one take (take.h): run_times reads every bracket through the shared validator inside it, one
+  // whose frames waited for room is void and re-taken, and a failed one fails the chain by name. Its hand-overs and
+  // commits are kept with the take and reach `calibration` only once the take is accepted.
+  struct Execution {
+    std::vector<RunTime> runs;
+    std::vector<std::uint64_t> handovers;
+    std::uint32_t max_commits = 0;
+  };
+  std::vector<std::vector<RunTime>> executions;
+  std::uint32_t voided = 0;
+  for (std::size_t i = 0; i < kTimingWarmups + kTimingRepeats; ++i) {
+    Taken<Execution> t = take<Execution>(r.name + " execution " + std::to_string(i), [&](std::uint64_t& waits) {
+      Execution x;
+      std::string error;
+      r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+        const RunTimes rt = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
+        if (!rt.error.empty() && error.empty()) error = rt.error;
         // run_times refuses every individual submission above kCalibrationMaxCommits before reading it.
-        for (const auto count : t.commits) {
+        for (const auto count : rt.commits) {
           EXPECT_LE(count, kCalibrationMaxCommits) << r.name;
-          calibration->max_commits = std::max(calibration->max_commits, count);
+          x.max_commits = std::max(x.max_commits, count);
         }
-        if (t.handover_ns) calibration->handovers_ns.push_back(*t.handover_ns);
-      }
-      runs.insert(runs.end(), t.runs.begin(), t.runs.end());
-    };
-    const Outcome o = execute(ex, r);
-    if (!o.error.empty()) failure.error = o.error;
-    if (!failure.error.empty()) return failure;
+        if (rt.handover_ns) x.handovers.push_back(*rt.handover_ns);
+        x.runs.insert(x.runs.end(), rt.runs.begin(), rt.runs.end());
+      };
+      const Outcome o = execute(ex, r);
+      waits = o.room_waits;
+      if (!o.error.empty()) error = o.error;
+      if (!error.empty()) return Measured<Execution>::failed(error);
+      return Measured<Execution>::ok(std::move(x));
+    });
+    if (!t.value) {
+      RunJudgement failure;
+      failure.error = t.error;
+      return failure;
+    }
+    voided += t.voided;
+    if (calibration) {
+      calibration->max_commits = std::max(calibration->max_commits, t.value->max_commits);
+      calibration->handovers_ns.insert(calibration->handovers_ns.end(), t.value->handovers.begin(),
+                                       t.value->handovers.end());
+    }
+    executions.push_back(std::move(t.value->runs));
   }
-  return judge_runs(*ex.device, r.name, executions, RunGranularity::Node, options);
+  RunJudgement j = judge_runs(*ex.device, r.name, executions, RunGranularity::Node, options);
+  if (voided)
+    j.lines.push_back(r.name + ": " + std::to_string(voided) +
+                      " execution(s) voided (their frames waited for room), re-taken");
+  return j;
 }
 
 void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
@@ -501,24 +553,44 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
         r.time_each_dispatch = true;
         r.count_dispatches = true;
         r.recorded = std::make_shared<std::vector<std::vector<std::uint32_t>>>();
-        std::vector<std::vector<DispatchTime>> executions(kTimingWarmups + kTimingRepeats);
-        std::size_t e = 0;
-        r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-          const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name, {}, &(*r.recorded)[ui]);
-          EXPECT_EQ(t.error, "");
-          executions[e].insert(executions[e].end(), t.dispatches.begin(), t.dispatches.end());
-        };
-        for (e = 0; e < executions.size(); ++e) {
-          const Outcome o = execute(ex, r);
-          ASSERT_EQ(o.error, "") << r.name;
+        // Each execution is one take (take.h): dispatch_times reads every bracket through the shared validator inside
+        // it, one whose frames waited for room is void and re-taken, and a failed one fails the arm by name.
+        std::vector<std::vector<DispatchTime>> executions;
+        std::uint32_t voided = 0;
+        for (std::size_t e = 0; e < kTimingWarmups + kTimingRepeats; ++e) {
+          Taken<std::vector<DispatchTime>> t = take<std::vector<DispatchTime>>(
+              r.name + " execution " + std::to_string(e), [&](std::uint64_t& waits) {
+                std::vector<DispatchTime> x;
+                std::string error;
+                r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+                  const DispatchTimes dt = dispatch_times(d, I, ui, rec, r.name, {}, &(*r.recorded)[ui]);
+                  if (!dt.error.empty() && error.empty()) error = dt.error;
+                  x.insert(x.end(), dt.dispatches.begin(), dt.dispatches.end());
+                };
+                const Outcome o = execute(ex, r);
+                waits = o.room_waits;
+                if (!o.error.empty()) error = r.name + ": " + o.error;
+                if (!error.empty()) return Measured<std::vector<DispatchTime>>::failed(error);
+                return Measured<std::vector<DispatchTime>>::ok(std::move(x));
+              });
+          if (!t.value) {
+            ADD_FAILURE() << t.error;
+            break;
+          }
+          voided += t.voided;
+          executions.push_back(std::move(*t.value));
         }
-        const DispatchJudgement j = judge_dispatches(*ex.device, r.name, executions);
-        for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
-        EXPECT_EQ(j.error, "");
-        for (const std::string& f : j.bound_failures) ADD_FAILURE() << f;
-        compared += j.compared;
-        unanswered += j.unanswered;
-        bracketed += j.bracketed;
+        if (voided)
+          std::printf("%s: %u execution(s) voided (their frames waited for room), re-taken\n", r.name.c_str(), voided);
+        if (executions.size() == kTimingWarmups + kTimingRepeats) {  // else its take's error failed the arm above
+          const DispatchJudgement j = judge_dispatches(*ex.device, r.name, executions);
+          for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
+          EXPECT_EQ(j.error, "");
+          for (const std::string& f : j.bound_failures) ADD_FAILURE() << f;
+          compared += j.compared;
+          unanswered += j.unanswered;
+          bracketed += j.bracketed;
+        }
       }
       // (a): each stage's chunks as production records them, bracketed once (`timed`) beside the empty pair, in
       // executions of their own; judged against the summed estimates (judge_runs).

@@ -1,5 +1,6 @@
 #include "palladion/graph/check/keep_awake.h"
 #include "frame_admit.h"
+#include "take.h"
 
 #include <algorithm>
 #include <array>
@@ -184,18 +185,24 @@ SubmissionArm KeepAwake::submission_arm(bool separate, std::string& error) const
   const std::array<gpu::SegmentRef, kSegments> refs{{{tiny.rec, 0}, {tiny.rec, 1}}};
   if (!launch(refs, separate, &out.wall_ns, HeldOthers{1, tiny.frame->reserved()}, error, &out.waits)) return out;
   out.submissions = separate ? kSegments : 1;
-  out.answered = true;
+  // Every bracket through the shared validator: the first invalid one is the arm's error, by name, and no sum is
+  // kept (a reported sum never holds a zero standing for an invalid bracket).
+  AwakeSample sums;
   for (std::uint32_t i = 0; i < kSegments; ++i) {
-    const auto add = [&](std::uint32_t a, std::uint32_t b, std::uint64_t& sum) {
-      const auto start = tiny.rec->timestamp(i * kPasses + a), end = tiny.rec->timestamp(i * kPasses + b);
-      if (!start || !end || *end < *start || *start == gpu::kTimestampNotYet || *end == gpu::kTimestampNotYet)
-        out.answered = false;
-      else sum += *end - *start;
+    const auto add = [&](std::uint32_t a, std::uint32_t b, const char* what, std::uint64_t& sum) {
+      if (!error.empty()) return;
+      const Measured<std::uint64_t> m =
+          readBracket(std::string("keep-awake submission pair (") + (separate ? "separate" : "together") +
+                          "): segment " + std::to_string(i) + "'s " + what + " bracket",
+                      *tiny.rec, i * kPasses + a, i * kPasses + b, gpu::kTimestampNotYet);
+      if (!m.value) error = m.error;
+      else sum += *m.value;
     };
-    add(0, 1, out.sums.handover_ns);
-    add(2, 3, out.sums.empty_ns);
-    add(4, 6, out.sums.work_ns);
+    add(0, 1, "hand-over", sums.handover_ns);
+    add(2, 3, "empty", sums.empty_ns);
+    add(4, 6, "work", sums.work_ns);
   }
+  if (error.empty()) out.sums = sums;
   return out;
 }
 

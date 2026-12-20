@@ -122,7 +122,8 @@ struct Arm {
     EXPECT_EQ(stamps.size(), 1u) << head << ": one recording, one submission, so positions count from 0";
     for (std::size_t i = 0; i < rows.size(); ++i) {
       const Row& x = rows[i];
-      // Every bracket answered and nonnegative (dispatch_times gives none for an unanswered or reversed pair).
+      // Every bracket answered and valid (dispatch_times gives none for a stamp missing, pending, or a pair reversed or
+      // zero-length: take.h, stampInterval).
       EXPECT_TRUE(x.t.measured_ns.has_value()) << head << " index " << i << " " << x.t.label << ": no interval";
       CommitGap g;
       if (x.segment < subs.times.size()) {
@@ -135,11 +136,11 @@ struct Arm {
       for (std::uint32_t s = 0; s < x.segment && s < stamps.size(); ++s) rec_stamp += stamps[s];
       const unsigned long long serial = x.segment < subs.serials.size() ? (unsigned long long)subs.serials[x.segment] : 0ull;
       std::printf("stampgaps %s index=%zu serial=%llu commit=%u rec_stamp=%llu kind=%s chunk=%s submission=%u stamp=%u "
-                  "stamp_seq=%llu bracket_ns=%s idle_ns=%s commit_ns=%s validation=%s\n",
+                  "stamp_seq=%llu bracket_ns=%s idle_ns=%s commit_ns=%s validation=%s room_waits=%llu\n",
                   head.c_str(), i, serial, x.open + 1, (unsigned long long)rec_stamp, x.kind.c_str(),
                   x.chunk >= 0 ? std::to_string(x.chunk).c_str() : "na", x.segment, x.open,
                   (unsigned long long)(stamps_before + rec_stamp), opt(x.t.measured_ns).c_str(), opt(g.idle_ns).c_str(),
-                  opt(g.commit_ns).c_str(), validation.c_str());
+                  opt(g.commit_ns).c_str(), validation.c_str(), (unsigned long long)o.room_waits);
     }
     submissions(head, stamps, subs);
   }
@@ -164,10 +165,11 @@ struct Arm {
       char per[32] = "na";
       if (t.bracket_ns) std::snprintf(per, sizeof per, "%.1f", double(*t.bracket_ns) / c.chunks);
       std::printf("stampgaps %s index=na serial=%llu commit=%u rec_stamp=%llu chunks=%u submission=%u stamp=%u stamp_seq=%llu "
-                  "bracket_ns=%s per_chunk_ns=%s idle_ns=%s commit_ns=%s validation=%s\n",
+                  "bracket_ns=%s per_chunk_ns=%s idle_ns=%s commit_ns=%s validation=%s room_waits=%llu\n",
                   head.c_str(), serial, t.open_stamp + 1, (unsigned long long)rec_stamp, c.chunks, t.segment, t.open_stamp,
                   (unsigned long long)(stamps_before + rec_stamp),
-                  opt(t.bracket_ns).c_str(), per, opt(g.idle_ns).c_str(), opt(g.commit_ns).c_str(), validation.c_str());
+                  opt(t.bracket_ns).c_str(), per, opt(g.idle_ns).c_str(), opt(g.commit_ns).c_str(), validation.c_str(),
+                  (unsigned long long)t.outcome.room_waits);
       submissions(head, t.stamps, subs);
     } else {
       for (std::uint32_t n : t.stamps) stamps_before += n;

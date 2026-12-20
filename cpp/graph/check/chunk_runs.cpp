@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "kinds.h"
+#include "take.h"
 #include "palladion/graph/registry.h"
 
 namespace palladion::graph::check {
@@ -101,15 +102,6 @@ std::vector<std::uint32_t> segment_stamps(const Unit& u) {
   return out;
 }
 
-std::optional<std::uint64_t> stamp_ns(const gpu::Recording& rec, std::uint32_t pass) {
-  for (int tries = 0; tries < 200; ++tries) {
-    const std::optional<std::uint64_t> v = rec.timestamp(pass);
-    if (!v || *v != gpu::kTimestampNotYet) return v;
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-  return std::nullopt;
-}
-
 ChunkTiming time_chunks(const ChunkKernels& k, const ChunkRun& c, const std::string& name) {
   ChunkTiming t;
   std::string e;
@@ -157,12 +149,14 @@ ChunkTiming time_chunks(const ChunkKernels& k, const ChunkRun& c, const std::str
     }
     t.segment = sites[*open].segment;
     t.open_stamp = std::uint32_t(sites[*open].ordinal);
-    const std::optional<std::uint64_t> a = stamp_ns(rec, *open), z = stamp_ns(rec, *close);
-    if (a && z && *z >= *a) t.bracket_ns = *z - *a;
+    const Measured<std::uint64_t> b = readBracket(name + ": the chunks' bracket", rec, *open, *close, gpu::kTimestampNotYet);
+    if (b.value) t.bracket_ns = *b.value;
+    else t.error = b.error;
   };
   t.outcome = execute(k.exec, r);
   if (!t.outcome.error.empty()) {
     t.error = t.outcome.error;
+    t.bracket_ns.reset();
     return t;
   }
   if (!seen) t.error = name + ": no unit was waited";
@@ -170,6 +164,7 @@ ChunkTiming time_chunks(const ChunkKernels& k, const ChunkRun& c, const std::str
     const std::string s = chunk_structure(t.outcome, c);
     if (!s.empty()) t.error = name + ": " + s;
   }
+  if (!t.error.empty()) t.bracket_ns.reset();
   return t;
 }
 

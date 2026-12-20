@@ -1,6 +1,8 @@
 // The bound on one dispatch's case (f), one dispatch at a time (palladion/graph/check/dispatch_timing.h).
 #include "palladion/graph/check/dispatch_timing.h"
 
+#include "take.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -69,15 +71,6 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
     out.lines.push_back(std::string(name) + ": the device reports no timestamps; nothing compared");
     return out;
   }
-  // A stamp the device has not answered yet (kTimestampNotYet) is asked again, briefly.
-  const auto stamp = [&](std::uint32_t p) -> std::optional<std::uint64_t> {
-    for (int tries = 0; tries < 200; ++tries) {
-      const std::optional<std::uint64_t> v = recording.timestamp(p);
-      if (!v || *v != gpu::kTimestampNotYet) return v;
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    return std::nullopt;
-  };
   const auto timestamp = [&](std::size_t p) { return p < unit.passes.size() && unit.passes[p].kind == PassSite::Kind::Timestamp; };
   // Each stamp's ordinal in the unit: the instance places them in pairs (2i, 2i + 1), the empty pair first, so a
   // dispatch's own pair is an even stamp right before it and the next stamp right after it. Two stamps of different
@@ -113,11 +106,20 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
       continue;
     }
     d.bracketed = true;
-    const std::optional<std::uint64_t> began = stamp(std::uint32_t(p - 1)), ended = stamp(std::uint32_t(p + 1));
-    if (began && ended && *ended >= *began) d.measured_ns = *ended - *began;
-    if (!d.measured_ns) {
+    // Read and judged by the shared validator (take.h, readStamp and stampInterval). A stamp not answered counts in
+    // `unanswered`, which fails the caller's arm by its count; a stamp still pending after the retries, or the pair
+    // reversed or zero-length, is `error`, by name. Neither gives an interval, so no zero reaches a median.
+    const std::optional<std::uint64_t> began = readStamp(recording, std::uint32_t(p - 1), gpu::kTimestampNotYet);
+    const std::optional<std::uint64_t> ended =  // a first stamp missing or pending is judged without reading the second
+        began && *began != gpu::kTimestampNotYet ? readStamp(recording, std::uint32_t(p + 1), gpu::kTimestampNotYet) : began;
+    const Measured<std::uint64_t> m = stampInterval(where, began, ended, gpu::kTimestampNotYet);
+    if (m.value) d.measured_ns = *m.value;
+    if (!d.measured_ns && (!began || !ended)) {
       ++out.unanswered;
       out.lines.push_back(where + ": no interval (a timestamp not answered)");
+    } else if (!d.measured_ns) {
+      if (out.error.empty()) out.error = m.error;
+      out.lines.push_back(m.error);
     } else {
       out.compared += d.estimate_ps.has_value();
       out.lines.push_back(where + ": " + sample_line(*d.measured_ns, d.estimate_ps, d.provenance, d.bound_ps));
@@ -314,13 +316,9 @@ std::vector<std::uint32_t> segment_commits(const Unit& u) {
 
 namespace {
 
-std::optional<std::uint64_t> read_stamp(const gpu::Recording& recording, std::uint32_t p) {
-  for (int tries = 0; tries < 200; ++tries) {
-    const std::optional<std::uint64_t> v = recording.timestamp(p);
-    if (!v || *v != gpu::kTimestampNotYet) return v;
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-  return std::nullopt;
+// One bracket of run_times, read and judged by the shared validator (take.h): an invalid one is a named error.
+Measured<std::uint64_t> bracket(const gpu::Recording& recording, std::uint32_t a, std::uint32_t z, const std::string& at) {
+  return readBracket(at, recording, a, z, gpu::kTimestampNotYet);
 }
 
 std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > ~std::uint64_t(0) - b ? ~std::uint64_t(0) : a + b; }
@@ -384,11 +382,11 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     r.unit = unit_index;
     if (u.empty_bracket == 2 && a == 0) {
       if (z != 1) return fail(at + ": the hand-over bracket holds passes");
-      const auto start = read_stamp(recording, a), end = read_stamp(recording, z);
-      // A device can complete cleanly without answering a stamp. As for a missing work or empty
-      // stamp, let the caller report the other brackets and distinguish this from a failed execution.
-      if (start && end && *end >= *start) out.handover_ns = *end - *start;
-      else ++out.unanswered;
+      // A stamp missing or pending, or the pair reversed or zero-length, refuses the reading by name: no hand-over is
+      // kept from an invalid bracket, and none enters a median as a zero.
+      const Measured<std::uint64_t> h = bracket(recording, a, z, at + " (the hand-over)");
+      if (!h.value) return fail(h.error);
+      out.handover_ns = *h.value;
       continue;
     }
     const bool empty = u.empty_bracket >= 0 && std::uint32_t(u.empty_bracket) == a;
@@ -495,11 +493,11 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         for (std::size_t k = 0; k < names.size(); ++k) r.columns.push_back({names[k], sums[k]});
       }
     }
-    const std::optional<std::uint64_t> began = read_stamp(recording, a), ended = read_stamp(recording, z);
-    if (began && ended && *ended >= *began) r.measured_ns = *ended - *began;
-    if (!r.measured_ns) ++out.unanswered;
-    std::string l = name + " " + r.label + ": ";
-    l += r.measured_ns ? "measured " + ns(double(*r.measured_ns)) : std::string("no interval (a timestamp not answered)");
+    // The empty bracket and every bracket of work alike: an invalid one refuses the reading by name.
+    const Measured<std::uint64_t> m = bracket(recording, a, z, at + " (" + r.label + ")");
+    if (!m.value) return fail(m.error);
+    r.measured_ns = *m.value;
+    std::string l = name + " " + r.label + ": measured " + ns(double(*r.measured_ns));
     if (!r.empty)
       l += ", " + std::to_string(r.chunks) + " chunk" + (r.chunks == 1 ? "" : "s") + ", estimated sum " +
            ns(double(r.estimate_ps) / 1000.0) + " (" + (r.calibrated ? "calibrated" : "provisional") + ")";

@@ -116,12 +116,17 @@ struct Ran {
   std::vector<std::vector<std::uint8_t>> outputs;
   std::uint64_t digest = 0;  // the form's: FNV-1a over its first output's bytes (form_digest)
   std::string error;
+  /// Its bracket refused by the shared validator (take.h, readBracket: a stamp missing or pending, the pair reversed or
+  /// zero-length), by name; `ns` is then left at -1.
+  std::string interval_error;
   std::uint64_t waits = 0;  // the rounds its admission and record waited for room: a timed sample that waited is void
 };
-/// A timed take of a form's run (take.h, memory_cost): the run, or why it is no sample: its own error, no timestamps
-/// (no positive interval), or, given the first round's `digest`, other bytes than that round wrote. `what` names it.
+/// A timed take of a form's run (take.h, memory_cost): the run, or why it is no sample: its own error, its bracket
+/// refused (by the validator's name), no timestamps (no positive interval), or, given the first round's `digest`, other
+/// bytes than that round wrote. `what` names it.
 inline Measured<Ran> judged(Ran r, const std::string& what, std::optional<std::uint64_t> digest) {
   if (!r.error.empty()) return Measured<Ran>::failed(what + ": " + r.error);
+  if (!r.interval_error.empty()) return Measured<Ran>::failed(what + ": " + r.interval_error);
   if (!(r.ns > 0)) return Measured<Ran>::failed(what + ": no timestamps (no positive interval between them)");
   if (digest && r.digest != *digest) return Measured<Ran>::failed(what + ": a round wrote other bytes than the first");
   return Measured<Ran>::ok(std::move(r));

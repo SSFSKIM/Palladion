@@ -176,11 +176,6 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         note(fmt_line("calibrate-filter submission-pair: %u arm(s) voided (their frames waited for room), re-taken",
                       taken.voided));
       const SubmissionArm& arm = *taken.value;
-      if (!arm.answered) {
-        note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
-                      "bracket_sums=unanswered (reported, never fitted)", arm.submissions, double(arm.wall_ns)));
-        continue;
-      }
       note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
                     "handover_sum_ns=%.0f empty_sum_ns=%.0f work_sum_ns=%.0f (reported, never fitted)",
                     arm.submissions, double(arm.wall_ns), double(arm.sums.handover_ns), double(arm.sums.empty_ns),
@@ -191,8 +186,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   const std::function<bool(const RunTime&)> select =[](const RunTime& r) { return r.implementation == "g.run.filter"; };
   // One execution of a run (its K chunks bracketed once, beside the empty pair), as measure_point calls it.
   enum class Arm { Sweep, Cold, Preflight };
-  const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name,
-                            Arm arm = Arm::Sweep) -> std::function<RunExecution()> {
+  // `idle_ms`: the idle each attempt sleeps before its workload runs (the cold point's), so a retake of a take that
+  // waited for room, which the waited attempt has warmed, is cold again.
+  const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name, Arm arm = Arm::Sweep,
+                            std::uint32_t idle_ms = 0) -> std::function<RunExecution()> {
     // One execution is one take (take.h): every check of its figures is made inside it (the hook's stamps and
     // commits, its dispatches, the outcome and its structure), and one whose frames waited for room is void and
     // re-taken. Its hand-over is kept with the take and committed only once the take is accepted, so no voided or
@@ -201,7 +198,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       RunExecution x;
       std::optional<std::uint64_t> handover;
     };
-    const auto once = [&, k, c, name, arm](std::uint64_t& waits) -> Measured<Execution> {
+    const auto once = [&, k, c, name, arm, idle_ms](std::uint64_t& waits) -> Measured<Execution> {
+      if (idle_ms) std::this_thread::sleep_for(std::chrono::milliseconds(idle_ms));
       Execution ex;
       RunExecution& x = ex.x;
       std::string e;
@@ -222,7 +220,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           if (t.commits.size() != 1 || t.commits.front() != 7 || I.units[ui].empty_bracket != 2)
             x.error = name + ": expected the hand-over and seven commits in one measured submission";
           else if (t.handover_ns) ex.handover = *t.handover_ns;
-          else if (arm != Arm::Preflight) x.error = name + ": unanswered hand-over pair";
+          // run_times names an invalid hand-over bracket itself (t.error); none here is a device that reports no
+          // timestamps, which only the preflight's validation run (Arm::Preflight, under validate_only) may be.
+          else if (arm != Arm::Preflight) x.error = name + ": the device reports no timestamps: no hand-over measured";
         }
         if (out.measured && arm != Arm::Cold) {
           for (const auto& interval : t.runs) {
@@ -347,9 +347,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     const std::string shape = split_name(w, h, radius);
     const ChunkKernels* kk = h % k == 0 ? kernels_for(radius, k) : nullptr;
     if (kk) {
+      // Every attempt of the cold take sleeps its idle first (once_for's idle_ms): a retake after a wait is cold too.
       const std::uint32_t idle = out.measured ? cfg.cold_idle_ms : 0;
-      std::this_thread::sleep_for(std::chrono::milliseconds(idle));
-      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"), Arm::Cold)();
+      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"), Arm::Cold, idle)();
       std::string refusal = x.error;
       std::size_t brackets = 0;
       std::optional<std::uint64_t> first;

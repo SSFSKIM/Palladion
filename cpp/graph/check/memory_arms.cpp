@@ -361,9 +361,9 @@ Ran run(gpu::Device& d, const Kernels& k, const Plan& p, const std::function<voi
   if (complete) complete();
   try {
     d.wait(serial);
-    const auto a = r->timestamp(stamps.front()), b = r->timestamp(stamps.back());
-    if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet && *b > *a)
-      out.ns = double(*b - *a) / p.passes;
+    const Measured<std::uint64_t> m = readBracket("its bracket", *r, stamps.front(), stamps.back(), gpu::kTimestampNotYet);
+    if (m.value) out.ns = double(*m.value) / p.passes;
+    else out.interval_error = m.error;
     {
       std::lock_guard<std::mutex> lk(taken->m);
       if (taken->read) out.outputs = std::move(taken->outputs);

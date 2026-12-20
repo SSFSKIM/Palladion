@@ -321,6 +321,21 @@ TEST(DispatchTiming, DispatchesAreMatchedAcrossRepeatsByTheirKey) {
   EXPECT_FALSE(few.failed());
 }
 
+// A stamp still pending after its retries is an error by the shared validator's name, never counted as unanswered:
+// dispatch_times gives no interval for it, and the first such bracket is `error`.
+TEST(DispatchTiming, APendingStampIsANamedErrorNotAnUnansweredOne) {
+  Ran r(true);
+  ASSERT_TRUE(r.in.instance);
+  r.w.td->timestampChecks(true, false);
+  const DispatchTimes t = dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "held");
+  r.w.td->timestampChecks(false, false);
+  EXPECT_NE(t.error.find(": a timestamp is still being checked"), std::string::npos) << t.error;
+  EXPECT_EQ(t.error.rfind("held ", 0), 0u) << t.error;
+  EXPECT_EQ(t.unanswered, 0u);
+  EXPECT_EQ(t.compared, 0u);
+  for (const DispatchTime& d : t.dispatches) EXPECT_FALSE(d.measured_ns) << d.label;
+}
+
 // A bracket the device did not answer (Vulkan answers 64 stamps a list) is counted apart from the failures, so a caller
 // can fail its arm rather than compare the first dispatches alone; on the trace device, its stamps refused.
 TEST(DispatchTiming, AnUnansweredBracketIsCountedApartFromTheFailures) {
@@ -792,6 +807,28 @@ TEST(RunTiming, HandOverPrecedesBAndConsumesTwoCommits) {
   const auto b = run_times(too_many.device(), *too_many.in.instance, too_many.last(), too_many.recording(), "over");
   EXPECT_NE(b.error.find("14 commits"), std::string::npos) << b.error;
   EXPECT_FALSE(b.handover_ns);
+  EXPECT_TRUE(b.runs.empty());
+}
+
+// An invalid bracket refuses run_times' reading by the shared validator's name (take.h, stampInterval), the bracket
+// named with it: no hand-over is kept, no run is returned, and nothing is counted "unanswered". The device refuses
+// every stamp (missing) for the hand-over; it holds them (pending, after the retries) for the empty bracket.
+TEST(RunTiming, AnInvalidBracketRefusesTheReadingByName) {
+  const auto awake = [](InstanceContext& c) { c.handover_bracket = c.empty_bracket = true; };
+  Ran r(false, false, awake, {{"timed", 1}});
+  ASSERT_TRUE(r.in.instance);
+  r.w.td->timestampChecks(false, true);
+  const RunTimes a = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "awake");
+  r.w.td->timestampChecks(false, false);
+  EXPECT_EQ(a.error, "awake: the bracket of passes 0 to 1 (the hand-over): a timestamp was not answered");
+  EXPECT_FALSE(a.handover_ns);
+  EXPECT_TRUE(a.runs.empty());
+  Ran plain(false, false, [](InstanceContext& c) { c.empty_bracket = true; }, {{"timed", 1}});
+  ASSERT_TRUE(plain.in.instance);
+  plain.w.td->timestampChecks(true, false);
+  const RunTimes b = run_times(plain.device(), *plain.in.instance, plain.last(), plain.recording(), "plain");
+  plain.w.td->timestampChecks(false, false);
+  EXPECT_EQ(b.error, "plain: the bracket of passes 0 to 1 (empty bracket): a timestamp is still being checked");
   EXPECT_TRUE(b.runs.empty());
 }
 

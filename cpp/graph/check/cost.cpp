@@ -683,8 +683,8 @@ std::string dispatched(gpu::Device& d, const std::shared_ptr<const Pipelines>& s
   char line[256];
   std::snprintf(line, sizeof line,
                 "%zu distinct pipelines held, %zu dispatched with no error (%zu by the job's runs, the rest by the "
-                "coverage runs); the first run %.1f ms; digest %016llx",
-                u.distinct, u.by_all, u.by_job, u.first_ms, (unsigned long long)u.digest);
+                "coverage runs); the first run %s; digest %016llx",
+                u.distinct, u.by_all, u.by_job, u.first.text().c_str(), (unsigned long long)u.digest);
   return line;
 }
 

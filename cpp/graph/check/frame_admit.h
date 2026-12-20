@@ -233,12 +233,18 @@ class RoomWait {
       return e;
     }
     if (g != gpu::Grow::Waiting) s->settle();
-    if (g == gpu::Grow::Granted) return {};
+    if (g == gpu::Grow::Granted) return granted(b, asked);
     if (g == gpu::Grow::Refused) return failure(b, {}, asked, "was refused at once (larger than its budget can ever hold)");
     if (std::string e = block(b, {}, asked, s); !e.empty()) return e;
     if (!s->granted)
       return failure(b, {}, asked, "was refused: " + s->why + " (done(false): the frame is to end, never retried)");
-    return {};
+    return granted(b, asked);
+  }
+
+  // A growth's grant, judged against the deadline itself: a standalone growth (growWaiting) has no next call to pass
+  // the gate, so a grant answered past the cap (at once, or by a done fired after it) is the timeout, as the gate's.
+  std::string granted(gpu::Budget& b, const std::string& asked) {
+    return step(b, asked, [] {});
   }
 
   // The figures of a call that failed after waiting, or a defect's: the pool, the refusal's obstacle and bytes, the time
@@ -315,7 +321,8 @@ class RoomWait {
     const bool set = s->cv.wait_until(l, t0_ + cap_, [&] { return s->set; });
     l.unlock();
     // A predicate wait answers "set" past the deadline too (an event called before the wait began, at once): what the
-    // caller calls next passes the gate (step), so no event that keeps answering at once retries past the cap.
+    // caller calls next passes the gate (step), so no event that keeps answering at once retries past the cap; a
+    // growth, which may have no next call, judges its grant itself (granted).
     return set ? std::string() : timeout(b, r, refused);
   }
 
