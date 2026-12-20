@@ -40,6 +40,7 @@ struct Packet {
 struct Cost : Work {
   size_t payload=0, equal=0, detaches=0, adds=0;
   size_t adjacent=0, returned=0, saves=0, reads=0, map_bytes=0;
+  size_t input_bytes() const { return source_bytes()+map_bytes+sizeof(Stream)*streams; }
   void report(int frame,const char* name,size_t labels) const {
     std::cout<<"flight frame="<<frame<<" arm="<<name<<" sites="<<sites
              <<" applications="<<applications<<" folds="<<folds<<" adds="<<adds
@@ -50,7 +51,7 @@ struct Cost : Work {
              <<" map_B="<<map_bytes<<" streams="<<streams<<" scans="<<scans
              <<" hits="<<hits<<" coverage="<<coverage<<" proof_words="<<proof_words
              <<" proof_tests="<<proof_tests<<" proof_builds="<<proof_builds
-             <<" source_B="<<source_bytes()+map_bytes+sizeof(Stream)*streams<<" reset_B="<<resets
+             <<" source_B="<<input_bytes()<<" reset_B="<<resets
              <<" scratch_B="<<scratch_bytes<<" packet_max_B="<<sizeof(Packet)
              <<" receiver_B="<<pixels*sizeof(Received)<<" labels_B="<<labels
              <<" payload_B="<<payload+labels<<" post_equal_B="
@@ -85,28 +86,40 @@ struct History {
   }
 };
 
-template<bool Spatial,bool Temporal>
+template<bool Spatial,bool Temporal,bool Adjacent=false>
 void consume(const Band& band,const Frame& f,const Truth& truth,const Background& bg,Cost& w) {
   // No cached pointer crosses even one roll callback.
   Batch<1,Spatial> batch;
   Run runs[16];
   Word owners[16];
-  [[maybe_unused]] std::conditional_t<Temporal,History,NoProof> history;
+  static_assert(!Adjacent || Temporal);
+  constexpr bool returning=Temporal && !Adjacent;
+  [[maybe_unused]] std::conditional_t<returning,History,NoProof> history;
   Packet packet;
   std::vector<Received> unused;
   Observer oracle{truth,unused,false};
   w.scratch_bytes=sizeof(batch)+sizeof(runs)+sizeof(owners)+sizeof(Stream)+sizeof(Raw)
                   +sizeof(Paint)+4*sizeof(int)+2*sizeof(Word);
-  if constexpr (Temporal) w.scratch_bytes+=sizeof(history);
+  if constexpr (returning) w.scratch_bytes+=sizeof(history);
   for (Word x=0;x<cols;++x) {
     const Word id=band.y*cols+x, left=4*(x%16);
     bool uniform=Spatial;
-    if constexpr (Temporal) history.begin(band.first[x],w);
+    if constexpr (returning) history.begin(band.first[x],w);
+    if constexpr (Adjacent) w.map_bytes+=sizeof(Roles);
     auto verify=[&](Word k) {
       for (Word i=0;i<16;++i) oracle.step(index(id,i),k,runs[uniform ? 0 : i].raw);
     };
     for (Word k=0;k<steps;++k) {
-      if constexpr (Temporal) {
+      if constexpr (Adjacent) {
+        // No saved halves or slot map. Repeated neighbours extend
+        // the existing open run, even in a long chain of repeats.
+        if (band.first[x][k]!=k) {
+          check(k && band.first[x][k]==band.first[x][k-1],"nonlocal predecessor");
+          ++w.adjacent;
+          verify(k);
+          continue;
+        }
+      } else if constexpr (returning) {
         const Word rep=history.first[k];
         if (rep!=k) {
           if (rep==history.first[k-1]) {
@@ -167,7 +180,7 @@ void consume(const Band& band,const Frame& f,const Truth& truth,const Background
         runs[i].add(k,raw,bg);
         ++w.adds;
       }
-      if constexpr (Temporal) {
+      if constexpr (returning) {
         if (history.keep&(1u<<k)) {
           if (single) history.constant|=1u<<k;
           auto* saved=history.slot(k);
@@ -208,7 +221,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
     consume<false,true>(band,f,truth,bg,temporal);
     consume<true,true>(band,f,truth,bg,joint);
     ++next;
-  });
+  },BandProof::ExactWords);
   ASSERT_TRUE(producer.accepted);
   ASSERT_EQ(next,rows);
   const size_t labels=f[0].draws.size()*sizeof(Word);
@@ -243,7 +256,7 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   next=0;
   const auto local=roll(f,pool,[&](const Band& band) {
     check(band.y==next && next<rows && band.first.size()==cols,"unexpected adjacent band");
-    consume<true,true>(band,f,truth,bg,adjacent);
+    consume<true,true,true>(band,f,truth,bg,adjacent);
     ++next;
   },BandProof::Adjacent);
   ASSERT_TRUE(local.accepted);
@@ -258,5 +271,41 @@ void verify_band(const Frame& f,render::tier0::ThreadPool& pool,const shutter::B
   EXPECT_GE(adjacent.sites,joint.sites);
   EXPECT_LE(adjacent.sites,joint.sites+16*joint.returned);
   EXPECT_EQ(adjacent.sites+15*adjacent.one_pose+16*adjacent.adjacent,steps*pixels);
+
+  Cost terminal;
+  next=0;
+  const auto cheap=roll(f,pool,[&](const Band& band) {
+    check(band.y==next && next<rows && band.first.size()==cols,"unexpected terminal band");
+    consume<true,true>(band,f,truth,bg,terminal);
+    ++next;
+  },BandProof::Terminal);
+  ASSERT_TRUE(cheap.accepted);
+  ASSERT_EQ(next,rows);
+  EXPECT_EQ(cheap.coverage_bytes,0u);
+  EXPECT_EQ(terminal.equal,joint.equal);
+  EXPECT_EQ(terminal.streams,cheap.representatives);
+  EXPECT_EQ(terminal.sites+15*terminal.one_pose+16*(terminal.adjacent+terminal.returned),steps*pixels);
+  terminal.report(position,"terminal",labels);
+
+  // Compare identical common geometry. Logical proof traffic, source
+  // reads, and local replay copies are separate from blend/reset work
+  // and the final packet. No equation translates these into time.
+  auto totals=[&](const char* name,const BandCost& p,const Cost& c) {
+    EXPECT_EQ(p.segments,producer.segments);
+    EXPECT_EQ(p.command_words,producer.command_words);
+    EXPECT_EQ(p.coverage_words,producer.coverage_words);
+    EXPECT_EQ(p.repeats,c.returned);
+    const auto copies=sizeof(Raw)*(c.saves+c.reads)+2*15*c.detaches*(sizeof(Run)+sizeof(Word));
+    std::cout<<"flight frame="<<position<<" proof="<<name
+             <<" extra_sites="<<int64_t(c.sites)-int64_t(joint.sites)
+             <<" extra_applications="<<int64_t(c.applications)-int64_t(joint.applications)
+             <<" proof_plus_source_B="<<p.proof_bytes()+c.input_bytes()
+             <<" local_copy_B="<<copies
+             <<" named_roll_B="<<p.peak_bytes+c.scratch_bytes+sizeof(Packet)
+             <<" "<<p<<std::endl;
+  };
+  totals("all_words",producer,joint);
+  totals("adjacent",local,adjacent);
+  totals("terminal",cheap,terminal);
 }
 } // namespace palladion::pq::motion
