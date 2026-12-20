@@ -1,8 +1,9 @@
-// Private bridge to the classroom-ink geometry. Eight trajectories on
+// Private bridge to the classroom-ink geometry. Eight cases on
 // one crop, independent of the camera. Use stock 1080p coordinates: a
 // recentered tiny framebuffer could conceal an edge rounding difference.
 #include "palladion/render/tier0/resolve.h"
 #include "docs/doperpowers/ledgers/2026-12-20-classroom-ink/packed.h"
+#include "cpp/render/regions/tests/no_view_fold.h"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -117,5 +118,66 @@ TEST(ScreenEdge, PackedRunIdentity) {
     EXPECT_GT(vanish,0);
     if (opacity==1) EXPECT_LT(fallback,idealFallback);
   }
+}
+} // namespace
+
+namespace {
+// Same packed Screen record, same view and owners, different spatial
+// correlation. No all-points-covered fallback, no shallow sliver, and
+// no dependence on motion or on reduced coverage precision.
+TEST(ScreenEdge, EqualRecordsDoNotDetermineConditionalLight) {
+  t::ThreadPool pool(1);
+  t::StripBuilder builder(pool);
+  t::StripBuffer program;
+  t::Overlay overlay;
+  Record first{};
+  std::array<int,2> conditioned{};
+  int pointCode=-1;
+  for (int a:{1,2}) {
+    // At (962,500) the black half-plane is a*u+(3-a)*v <= 1.5.
+    const auto x=[a](float y) { return 962.f+(1.5f-(3-a)*(y-500.f))/a; };
+    curve::Path path;
+    path.move_to({x(-4),-4}).line_to({x(H+4),H+4})
+        .line_to({-4096,H+4}).line_to({-4096,-4}).close();
+    t::DisplayList list;
+    list.width=W; list.height=H;
+    list.draws.push_back({&path,{},{0,0,0,1},t::FillRule::NonZero,73});
+    builder.build(list,{},program);
+    t::resolve(program,pool,overlay);
+    constexpr int p=500*W+962;
+    Record raw;
+    unsigned mask=0,visible=0,white=0;
+    for(int j=0;j<4;++j) {
+      raw[j]=pack(overlay.rgba[p*4+j]);
+      raw[j+4]=pack(overlay.alpha_at[p*4+j]);
+      const auto lane=t::standard_4x()[j];
+      if(raw[j+4]) mask|=1u<<j;
+      else {
+        ++visible;
+        white+=lane.x>lane.y; // fixed display-linear white triangle u>v
+      }
+    }
+    ASSERT_EQ(mask,5u);
+    ASSERT_EQ(visible,2u);
+    ASSERT_EQ(overlay.entity[p],73u);
+    if(a==1) first=raw;
+    else ASSERT_EQ(raw,first);
+    auto code=[&](float light) {
+      namespace f=no_view_fold::detail;
+      return int(std::lround(255*f::encode(f::light(raw,0,light,1))));
+    };
+    const int point=code(float(white)/visible);
+    if(a==1) pointCode=point;
+    else EXPECT_EQ(point,pointCode);
+    // u+2v or 2u+v cuts the diagonal at (.5,.5). For 2u+v,
+    // the covered white triangle has base .75 on v=0 and height
+    // .5. The open half thus has white fraction (.5-.1875)/.5.
+    // Swapping axes preserves ink area and exchanges white/black.
+    conditioned[a-1]=code(a==2 ? .625f : .375f);
+  }
+  EXPECT_LT(conditioned[0],pointCode);
+  EXPECT_GT(conditioned[1],pointCode);
+  std::cout<<"screen_alias alpha16="<<first[3]<<" point_mask=5 point="<<pointCode
+           <<" open_white_3_8="<<conditioned[0]<<" open_white_5_8="<<conditioned[1]<<'\n';
 }
 } // namespace
