@@ -24,6 +24,7 @@ or a reason to change the identity of existing renders.
 | Which work shrinks, and which grows? | [Rank versus bands](RANK.md), [deferred apertures](SELECT.md), [per-pose reuse costs](LIGHT-REUSE.md) |
 | What still fails at lower precision? | [Signed clipping](INTEGRAL.md), [collapsed masks and escalation](SECTOR.md) |
 | What changes when only the animation changes? | [Colour revisions](../2026-12-20-ink-regions.md), [trajectory repair](../2026-12-21-lift-rows.md), [mixed scene](REVISION.md) |
+| Does moving the backdrop to shutter midpoints suffice? | [Physical clock](TIME-QUALITY.md), [sampling versus nonlinear grouping](PHASE.md), [packet](../../../../perf/c11/pq_incremental/n1/beam_time.md) |
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |
 | What if the editor changes it again? | [Bounded state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
 
