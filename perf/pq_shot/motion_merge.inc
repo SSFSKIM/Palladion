@@ -140,7 +140,7 @@ struct Batch {
   }
 };
 
-template<Word K>
+template<Word K,bool Spatial=false>
 Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
   static_assert(K==1 || K==8);
   Batch<K> batch;
@@ -185,6 +185,7 @@ Work merge(const Exposure& e,auto& sink,const Background& bg={}) {
     }
     for (Word i=0;i<16;++i) {
       const Word p=index(id,i);
+      ++w.folds;
       sink.pixel(p,owners[i],runs[i].finish(p,bg));
     }
   }
