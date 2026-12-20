@@ -257,8 +257,11 @@ struct Pair {
       oracle[k] = raster(ref, pool, !k);
       // A hit supplies the actual product, not an empty or newly built
       // section. Don't call the strip builder on that side in this case.
-      if (k == unprepared) grid[k] = {plan.width(), (plan.width()+63)/64, {}, oracle[k]};
-      else if (producer) {
+      if (k == unprepared) {
+        if constexpr (requires { producer->skip_opening(); })
+          if (!k && producer) producer->skip_opening();
+        grid[k] = {plan.width(), (plan.width()+63)/64, {}, oracle[k]};
+      } else if (producer) {
         ASSERT_NO_FATAL_FAILURE(compact(plan, *producer, pool, k));
       } else {
         builder.build(lists.steps.at(k), {}, candidate);
@@ -310,19 +313,22 @@ struct Pair {
   }
 
   template<bool Check>
-  void emit(const FrameContext& plan, U blank) {
+  void emit(const FrameContext& plan, U blank, bool patch = false) {
     const U width = plan.width(), height = plan.height();
     const U cols = (width+63)/64, rows = (height+3)/4;
     const Output empty = finish({}, 0, bg);
     ASSERT_EQ(empty.rgba, blank);
     if constexpr (Check) full_rgba.resize(width*height);
-    mask.resize(rows*cols);
+    if (patch) {
+      ASSERT_FALSE(Check);
+      ASSERT_EQ(mask.size(), rows*cols);
+    } else mask.assign(rows*cols, 0);
     // No classification from the reference, no "unchanged means blank".
     // A dense-only hit has no support information. Demand it everywhere
     // the fold reads that step, not on held sites after opening.
     size_t pixels = 0;
     for (U t = 0; t < mask.size(); ++t) {
-      for (U k = 0; k < 8; ++k) {
+      if (!patch) for (U k = 0; k < 8; ++k) {
         if (!grid[k].directory().empty()) {
           mask[t] |= std::uint8_t(grid[k].directory()[t] & 255);
           continue;
@@ -656,6 +662,10 @@ TEST_F(MathPackage, StreamOnly) {
   const auto s = settings(width, height);
   Counts total;
   size_t handoff = 0;
+  // One serial writer and its one private probe, no interleaved builds.
+  // Nonempty iff the last submitted exposure used the same program for
+  // every pose. No saved RGBA or ownership info at the sender.
+  std::vector<std::uint8_t> prior;
   for (U frame = 0; frame < 15; ++frame) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
@@ -663,10 +673,30 @@ TEST_F(MathPackage, StreamOnly) {
     ASSERT_TRUE(plan.local());
     Pair image;
     image.bg = {};
+    std::vector<std::uint8_t> later;
     for (U k = 0; k < steps; ++k) {
       ASSERT_NO_FATAL_FAILURE(image.compact(plan, producer, cpu, k));
+      if (!image.grid[k].surface) {
+        later.clear(); // mixed or bypass: full now and at the next opening
+      } else if (!k) {
+        later.resize(producer.changed().size());
+        if (!prior.empty() && !producer.last().seed)
+          image.mask.assign(producer.changed().begin(), producer.changed().end());
+      } else if (!later.empty()) {
+        const auto& address = image.grid[k].directory();
+        for (size_t t = 0; t < later.size(); ++t) later[t] |= std::uint8_t(address[t]);
+      }
     }
-    ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u));
+    // Outside this union both shutters contain eight identical records.
+    // The backdrop and transfer are fixed. This proves only final colour:
+    // opening labels still come from the current palette, not this mask.
+    const bool patch = !image.mask.empty() && !later.empty();
+    if (patch) {
+      ASSERT_EQ(prior.size(), later.size());
+      for (size_t t = 0; t < later.size(); ++t)
+        image.mask[t] |= prior[t] | later[t];
+    }
+    ASSERT_NO_FATAL_FAILURE(image.emit<false>(plan, 0xff000000u, patch));
     ASSERT_TRUE(image.full_rgba.empty());
     ASSERT_EQ(image.counts.full, 0u);
     const auto& c = image.counts;
@@ -682,8 +712,11 @@ TEST_F(MathPackage, StreamOnly) {
               << " patch_B=" << c.patches << " reserved_B=" << c.patch_capacity << '\n';
     ASSERT_FALSE(independent);
     handoff += image.mask.size() + image.pages.size()*sizeof(U);
-    n1_push(writer.get(), frame, image.mask.data(), image.mask.size(),
-            image.pages.data(), image.pages.size() * sizeof(U));
+    std::cout << "delivery frame=" << frame << " patch=" << patch
+              << " folds=" << image.pages.size() << '\n';
+    (patch ? n1_patch : n1_push)(writer.get(), frame, image.mask.data(), image.mask.size(),
+                                 image.pages.data(), image.pages.size() * sizeof(U));
+    prior = std::move(later);
     total.sites += image.counts.sites;
     total.fetches += image.counts.fetches;
     total.prepared += image.counts.prepared;

@@ -198,7 +198,7 @@ typedef struct N1Writer N1Writer;
 #endif
 
 // File driver: alternate maps and refill at most one bounded block.
-// In-process: retain only a copy of the last directory, not its payload.
+// In-process: retain only the last full support, never a patch directory.
 typedef struct {
 #ifdef N1_BORROW
     uint8_t prev[Sites];
@@ -235,12 +235,16 @@ typedef struct {
     uint8_t *block; // file only
     const uint8_t *payload; // borrowed only
     size_t bytes;
+    const uint8_t *support; // patch only, owned by receiver
 } Input;
 
 static void scatter(Wire *w, AVFrame *f, const uint8_t *now, const uint8_t *prev,
                     Input in) {
     int left=0, pos=0, used=0;
-    for (int t=0;t<Sites;t++) left+=__builtin_popcount((unsigned)now[t])*Page;
+    for (int t=0;t<Sites;t++) {
+        if (in.support) NEED(!(now[t]&~in.support[t]));
+        left+=__builtin_popcount((unsigned)now[t])*Page;
+    }
     w->pages+=left/Page;
     if (!in.block) {
         NEED(in.bytes==(size_t)left && (!in.bytes || in.payload));
@@ -396,6 +400,14 @@ void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
         memcpy(w->wire.prev,mask,Sites);
         w->wire.map_copy+=Sites;
     }
+}
+
+void n1_patch(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
+              const void *rgba, size_t bytes) {
+    NEED(w && w->count && position==w->count && mask && sites==Sites);
+    // No disappearing bits in this scatter. A later full push must still
+    // clear from the last full support, including pages held across patches.
+    submit(w,mask,mask,(Input){.payload=rgba,.bytes=bytes,.support=w->wire.prev});
 }
 
 void n1_close(N1Writer *w) { end(w); }

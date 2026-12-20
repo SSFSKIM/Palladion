@@ -29,6 +29,12 @@ N1Writer *n1_open(const char *unchecked);
 void n1_push(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
              const void *rgba, size_t bytes);
 
+// Same support as the last full push. Set bits replace pages, including
+// explicit black; omitted bits hold. Caller proves support and all holds;
+// the receiver checks the subset. First frame or new support: n1_push.
+void n1_patch(N1Writer *w, unsigned position, const uint8_t *mask, size_t sites,
+              const void *rgba, size_t bytes);
+
 // Require all 15 in order, drain, close and destroy w.
 void n1_close(N1Writer *w);
 
