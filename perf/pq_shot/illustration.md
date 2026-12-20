@@ -185,3 +185,37 @@ questions on the same emitted stream, without filtering it:
   reach among strictly partial stock alpha values instead, use
   `eligible_partial/stock_partial`. Translucent interiors can contribute
   to that denominator without any geometric cut.
+
+## Full transmission witness
+
+`Film.Flight` and `Film.Zoom` in `pq-illustration-test` require the same
+package paths **and hashes** as above and a fresh `PLD_CUT_EXPORT`
+directory. They write `film200` and `film535` for the same-host CPU
+experiment. `Film.*:Reduction.*` also covers synthetic geometry and
+classification. The sample is one address per 128 raster pixels,
+**before** requiring any cut: 16,200 sites × two frames × eight poses
+per pair. The old StockPair subset is a cross-check, not the population.
+
+[The arrangement](film_geometry.h) represents the transmission of the
+flattened paints, not what the stock masks happened to sample. It splits
+on the supporting line of each finite leg entering the open square.
+Extending a leg can add cells but cannot change a winding inside one:
+every actual boundary in the square lies on a support. A half-open ray
+through each convex interior reads the entire draw's row, including
+off-pixel crossings. Multiply by `1−opacity` once for a filled draw,
+regardless of winding magnitude. Keep all faces, even under an opaque
+layer. Thus `legs` counts actual contacts, not plane splits; `whole`
+counts draws filling all positive-area faces, even with internal seams.
+
+[The export](film_driver.cpp) keeps packed Y5 and entity from a separate
+full resolve. A zero-transmission partition can coexist with nonopaque
+packed alpha; it has no positive backdrop mass to normalize. An
+`Uncertain` step with cells still has a full oracle; one **without**
+cells is an arrangement failure, billed in `missing`, never evidence
+for a clear pixel. `sum_T`, `sum_xT`, `sum_yT` sum raw integrals over
+successful steps, with pixel-local coordinates; `area_firsts_defect`
+checks unweighted totals against (1, ½, ½) before and after narrowing.
+The [reducer](../c11/pq_incremental/n1/motion_transmission.h) tests
+all face vertices, not just those three moments. Neither the expanded
+cell count nor the size of this oracle exchange estimates the cost of
+a production screen hint.
