@@ -84,9 +84,12 @@ SHOTS = {
                    "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
     "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
                       "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
+    "classroom": ("3d", "japanese-classroom", "novazeeke-classroom", 300, 30,
+                  "opaque indexed-mesh dolly occlusion holds", "material",
+                  "classroom(revised=False)", "classroom(revised=True)"),
 }
 
-SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz"}
+SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz", "classroom": "geometry.json.gz"}
 
 
 def _inputs(path):

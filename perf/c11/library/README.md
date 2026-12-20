@@ -14,20 +14,25 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 23 original timelines here cover **31,668 positions**, and the edits
+The 24 original timelines here cover **31,968 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 17 origin groups and eight asset labels
+used by W-illus) visible. The 18 origin groups and nine asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
 certify fidelity.
 
+The [opaque classroom](classroom/README.md) adds one artist-built set
+and a moving camera to the original 23. It brings the development set
+to 20 shots and 780.4 seconds. Historical coverage fractions below
+and in the delivery record retain their original denominators.
+
 ## What the edits exercise
 
 The [Noto Serif recording](../screen30/noto/README.md) covers both
-versions of all 23 shots. The table below is historical.
+versions of the original 23 shots. The table below is historical.
 
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
 (the two calculus panel shots and the 13 subsequent translations
