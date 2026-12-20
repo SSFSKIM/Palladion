@@ -152,6 +152,7 @@ int main() {
   const std::array<Matrix,6> paths{{identity,{{2,0},{0,1}},{{1,0},{0,2}},{{1,-1},{1,1}},
                                     {{1,32},{0,1}},{{-1,0},{0,1}}}};
   Bill total;
+  bool overdraw=false;
   for (int scenario=0;scenario<3;++scenario) {
     Bill b;
     Poses steps{};
@@ -188,11 +189,13 @@ int main() {
              <<" launch="<<b.oldLaunch<<"->"<<b.launch<<'\n';
     if (!b.oldHoles || !b.exposed) return 2;
     total.holes+=b.holes;
+    overdraw|=b.launch>b.oldLaunch;
   }
   Poses unsafe{};
   unsafe.fill({identity,{0,0},{.04,0}});
   bool refused=false;
   try { (void)candidate(identity,{1,1},unsafe); } catch (const std::domain_error&) { refused=true; }
   std::cout<<"missing="<<total.holes<<" horizonRefused="<<refused<<'\n';
-  return total.holes || !refused;
+  if (overdraw) std::cerr<<"projection widened launch beyond the ordinary arm\n";
+  return total.holes || !refused || overdraw;
 }
