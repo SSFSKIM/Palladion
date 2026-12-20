@@ -211,8 +211,12 @@ class PresenceMixin:
             # edges do too, so a finished remover's subject is not drawn again, released,
             # and no later cleanup undoes a re-entry. A remover group keeps the group's end.
             handed = not self._manim_clock() and not getattr(item, "remover", False)
+            first = len(self.presence_items)
             for a in item.animations:
                 self._walk_presence(a, None if handed else end_iv)
+            if handed and len(self.presence_items) > first:  # its last member's end is its own (`_group_walk`)
+                end = self.presence_items[-1][0]
+                self.__dict__.setdefault("_succession_ends", {})[id(end)] = end
             extra = _own_presence(item, Succession)  # its own, at its start and its cleanup edge
             if extra:
                 self._presence_of(item, iv, end_iv)
@@ -230,7 +234,11 @@ class PresenceMixin:
         begins every member and then runs `clean_up_from_scene` on each in member order:
         the orders the walk gave are then dealt again, every start before every cleanup,
         each in the walk's order (a Succession's members' cleanups, at the group's end,
-        where the Succession stands among the members)."""
+        where the Succession stands among the members). A handed Succession's members (on
+        the default clock, each ending at its own end) keep the walk's order among
+        themselves, dealt among the starts where the Succession stands, so an instant
+        removal and a re-introduction after it stay in that order; only the Succession's
+        own end (its last member's) is dealt among the cleanups, where it stands."""
         first = len(self.presence_items)
         self._group_presence(g, iv, end_iv)
         extra = _own_presence(g)
@@ -239,9 +247,24 @@ class PresenceMixin:
             self.presence_methods[id(g)] = extra
         walked = self.presence_items[first:]
         numbers = sorted(o for e in walked for o in (e[3], e[4]))
-        n = len(walked)
-        self.presence_items[first:] = [(a, s_iv, e_iv, numbers[k], numbers[n + k])
-                                       for k, (a, s_iv, e_iv, _, _) in enumerate(walked)]
+        ends = self.__dict__.get("_succession_ends", {})
+        last = {id(e[0]) for e in walked if ends.get(id(e[0])) is e[0]}
+        late = [k for k, e in enumerate(walked) if e[2] is end_iv or id(e[0]) in last]  # ends among the cleanups
+        deal: list = []  # (order the walk gave, entry, 3 | 4) in the order dealt
+        run: list = []  # consecutive handed entries' edges, in the walk's own orders
+        for k, e in enumerate(walked):
+            if e[2] is end_iv:
+                deal.extend(sorted(run))
+                run = []
+                deal.append((e[3], k, 3))
+            else:
+                run += [(e[3], k, 3)] + ([] if id(e[0]) in last else [(e[4], k, 4)])
+        deal.extend(sorted(run))
+        deal += [(walked[k][4], k, 4) for k in late]
+        got = [list(e) for e in walked]
+        for number, (_, k, which) in zip(numbers, deal, strict=True):
+            got[k][which] = number
+        self.presence_items[first:] = [tuple(e) for e in got]
 
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among

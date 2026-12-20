@@ -867,9 +867,13 @@ class ReversedWrite(Animation):
 class Succession(AnimationGroup):
     """Manim's `Succession`: member 0 is set up as it begins, member k on the frame
     member k - 1 ends (`update_active_animation`), the rest at its finish; under
-    `introducer` its set-up adds its non-introducing members' mobjects."""
+    `introducer` its set-up adds its non-introducing members' mobjects. `handed`
+    (`hand_over`, the default clock's owners' table): each member is cleaned up at its own
+    end, before the next is set up, as the same members in a `Sequential`; Manim's own
+    defers every member's clean-up to the group's."""
 
     default_lag_ratio = 1.0
+    handed = False
 
     def _setup_scene(self, scene) -> None:
         if self.is_introducer():
@@ -887,9 +891,47 @@ class Succession(AnimationGroup):
         k = plan.active.get(id(self), 0)
         while k < len(self.animations):
             self.animations[k].finish(scene, plan)
+            _handed_off(self, k, scene)
             k += 1
             if k < len(self.animations):
                 _activate(self, k, scene, plan)
+
+    def clean_up_from_scene(self, scene, remover: bool = False) -> None:
+        if not self.handed:
+            super().clean_up_from_scene(scene, remover)
+            return
+        # every member was cleaned up at its own end (`finish`); an enclosing remover group
+        # still takes each member's subject off at its own clean-up
+        if self.is_remover() or remover:
+            for anim in self.animations:
+                Animation.clean_up_from_scene(anim, scene, True)
+
+
+def _handed_off(succession: Succession, k: int, scene) -> None:
+    """A handed Succession's member k, just finished, cleaned up at its own end."""
+    if succession.handed:
+        member = succession.animations[k]
+        _acting(scene, member, "clean-up")
+        member.clean_up_from_scene(scene)
+
+
+def hand_over(node) -> None:
+    """Mark every `Succession` in the plays of `node` (a `Play`, `Seq` or `Par`) that is not
+    itself a remover as `handed`: the default clock's hand-offs, where presence ends each
+    member at its own end (`presence.PresenceMixin._walk_presence`). A remover Succession
+    keeps Manim's clean-up at the group's end, as presence does."""
+    def mark(a) -> None:
+        if isinstance(a, Succession) and not a.is_remover() and not getattr(a.item, "remover", False):
+            a.handed = True
+        for m in getattr(a, "animations", ()) if isinstance(a, (AnimationGroup, ChangeSpeed)) else ():
+            mark(m)
+
+    if isinstance(node, Play):
+        for a in node.animations:
+            mark(a)
+    elif isinstance(node, (Seq, Par)):
+        for c in node.children:
+            hand_over(c)
 
 
 def _acting(scene, anim, phase: str | None = None) -> None:
@@ -905,6 +947,10 @@ def _activate(succession: Succession, k: int, scene, plan) -> None:
     """Manim's `Succession.update_active_animation(k)`: the member's set-up, then its begin."""
     plan.active[id(succession)] = k
     member = succession.animations[k]
+    if succession.handed and k > 0:  # set up as a play of its own begins
+        scene.add_mobjects_from_animations([member])
+        if getattr(scene, "_play", None) is not None:
+            _guard(scene._play, scene, (id(succession), k))
     _acting(scene, member, None if k == 0 else "set-up")
     member._setup_scene(scene)
     member.begin(scene, plan)
@@ -1596,7 +1642,9 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         _, _, succession, k = ev.data
         scene._doing = (succession, "set-up")
         # Manim's `next_animation`: the active member finishes, the next (if any) is set up.
-        succession.animations[plan.active.get(id(succession), 0)].finish(scene, plan)
+        active = plan.active.get(id(succession), 0)
+        succession.animations[active].finish(scene, plan)
+        _handed_off(succession, active, scene)
         if k < len(succession.animations):
             _activate(succession, k, scene, plan)
         else:
@@ -1654,7 +1702,19 @@ def _never_edits(b) -> bool:
         type(b) in (Animation, Transform)
 
 
-def _guard(play: Play, scene: SceneList) -> None:
+def _handed_path(a, parent: dict) -> list:
+    """`(id(succession), k)` for each handed Succession above `a` (`hand_over`), innermost
+    first: the member `a` falls under."""
+    out, p = [], a
+    while id(p) in parent:
+        g = parent[id(p)]
+        if isinstance(g, Succession) and g.handed:
+            out.append((id(g), next(k for k, m in enumerate(g.animations) if m is p)))
+        p = g
+    return out
+
+
+def _guard(play: Play, scene: SceneList, at: tuple | None = None) -> None:
     """In the compile (`run`'s `guard`), at a play's begin: records each object of the
     scene's own whose member list an alignment of the play (a `Transform`,
     `ReplacementTransform`, `TransformFromCopy`, `FadeTransformPieces` or `FadeTransform`)
@@ -1671,12 +1731,26 @@ def _guard(play: Play, scene: SceneList) -> None:
     restores its source, which aligns it with its state at the play's start). A
     `TransformMatchingShapes` stops at its `_bind` where its source's family holds a
     recorded object, and its own `Transform` of the groups of its source's parts records
-    their families after it (`_apply`)."""
+    their families after it (`_apply`).
+
+    A handed Succession's members (`hand_over`) play one after another, each as a play
+    of its own does: a member after the first is guarded when it is set up (`at`, the
+    Succession's id and the member's index), over the families as they stand then, and
+    an animation in another of its members does not meet it."""
     if not getattr(scene, "_guarded", False):
         return
     anims = list(_all_animations(play.animations))
     parent = {id(m): g for g in anims for m in getattr(g, "animations", ())}
+    paths = {id(a): _handed_path(a, parent) for a in anims}
+
+    def apart(a, b) -> bool:  # in different members of one handed Succession
+        mine = dict(paths[id(a)])
+        return any(g in mine and mine[g] != k for g, k in paths[id(b)])
+
     for a in anims:
+        late = next(((g, k) for g, k in paths[id(a)] if k > 0), None)  # the set-up it is guarded at
+        if late != at:
+            continue
         if type(a) in (Transform, ReplacementTransform, TransformFromCopy):  # a TransformFromCopy's mobject is its target
             held, other, pieces = a.mobject, a.target_mobject, False
             named = (other, held) if type(a) is TransformFromCopy else (held, other)
@@ -1690,7 +1764,7 @@ def _guard(play: Play, scene: SceneList) -> None:
             p = parent[id(p)]
             up.add(id(p))
         sides = scene.family(held) | scene.family(other)
-        met = any(id(b) not in up and not _never_edits(b) and
+        met = any(id(b) not in up and not _never_edits(b) and not apart(a, b) and
                   any(sides & scene.family(h) for h in b._handles() if h is not None) for b in anims)
         if met or not _EXACT_ALIGNMENT or id(play) in getattr(scene, "_open", ()):
             sides_ = [held] if _EXACT_ALIGNMENT and type(a) in _holds() else [held, other]

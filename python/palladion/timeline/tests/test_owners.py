@@ -1105,9 +1105,9 @@ def _stop(name: str, tmp_path) -> tuple:
 
 
 # Scenes the padding guard (`scenelist._guard`) stops before the flow their tests follow (each in `BLOCKED`):
-# own0446's FadeTransform and own0844's replacement, each met in its play
-# by the matching beside it, record their sources' families, which that matching's source holds
-# (`SceneList._matched_edit`). The hand rows (`HAND_REMEDY`) keep each flow's end-to-end fixture.
+# own0446's FadeTransform, met in its play by the matching beside it, records its source's family,
+# which that matching's source holds (`SceneList._matched_edit`). (own0844's replacement, after the
+# matching in a Succession, no longer meets it: on the default clock the two members play in turn.) The hand rows (`HAND_REMEDY`) keep each flow's end-to-end fixture.
 _MET_BESIDE_MATCHING = pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
     "padding guard: an alignment met by the matching beside it records its source, which the matching's "
     "source holds"))
@@ -1643,13 +1643,21 @@ def _inner_drawn(fixed: bool = False):
 
 def _in_play(fixed: bool = False):
     """The read's (b) shape: the fade of `g` in the Succession that holds the replacement
-    of its member, after a wait; `fixed`: the fade after the Succession."""
+    of its member, after a wait; `fixed`: the fade after the Succession (of the replacement
+    alone, the wait after it, on that clock a remover not its last member being refused by
+    another name). On Manim's frame
+    clock, where the Succession cleans its members up at its own end (on the default clock
+    each member hands over at its own end, and the fade takes the replacement:
+    `test_succession_handoffs`)."""
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
     rt = ReplacementTransform(p, t)
     out = FadeOut(g)
-    timeline = Sequential(Succession(rt, Wait(1), group=g), out) if fixed else Succession(rt, Wait(1), out, group=g)
-    return scene(g, timeline=timeline), dict(p=p, r=r, t=t, g=g), (rt, out, timeline)
+    timeline = Sequential(Succession(rt, group=g), Wait(1), out) if fixed else Succession(rt, Wait(1), out, group=g)
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.add(g)
+    s.timeline = timeline
+    return s, dict(p=p, r=r, t=t, g=g), (rt, out, timeline)
 
 
 def _unordered_after_a_write(fixed: bool = False):
@@ -2357,18 +2365,29 @@ def test_the_tables_entries_are_per_member_as_of_each_items_start():
     assert tab.at(out)[id(hh)].members == (h["x"],)
 
 
-def test_a_successions_shared_cleanup_cannot_change_a_removers_slots():
-    """A Succession still defers these cleanups. Reject its stale fade
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_a_successions_cleanup_and_a_removers_slots(clock):
+    """On the default clock a Succession's replacement hands over at its own end, so the
+    fade after it takes the target in its slot, as a Sequential's would. Manim's frame
+    clock defers the clean-up to the Succession's end: its fade, stale by then, is refused
     rather than leave the replacement behind in a synthetic group."""
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
     rt, out = ReplacementTransform(p, t), FadeOut(g)
-    s = scene(g, timeline=Sequential(Succession(rt, out)))
+    s = TL.Scene(fps=30, frame_clock=clock)
+    s.add(g)
+    s.timeline = Sequential(Succession(rt, out))
     tab = table(s)
-    assert tab.entries(out) == {} and tab.at(out) == {}
-    with pytest.raises(O.OwnerRefused) as error:
+    if clock == "exact":
+        assert tab.at(out)[id(g)].members == (t, r) and tab.at(out, "cleanup")[id(g)].members == (t, r)
         s.to_wire()
-    assert error.value.kind == "in_play" and error.value.owner is g
+        return
+    # the fade begins before the Succession's clean-up writes t into g (the refusal by the
+    # owner's name is met in `_in_play`'s shape: here, a remover that is not the Succession's
+    # last member is refused first on that clock)
+    assert tab.entries(out) == {} and tab.at(out) == {}
+    with pytest.raises(NotImplementedError):
+        s.to_wire()
 
 
 def test_an_animation_groups_members_begin_together():
@@ -3512,7 +3531,6 @@ def test_the_reversal_guard_is_keyed_on_reverse(reverse):
         assert getattr(Compiler(s).owners.stopped, "unported", None) is None
 
 
-@_MET_BESIDE_MATCHING
 def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_manims_picture(pld_ir, tmp_path):
     """own0844: its replacement's source is in the matching's source family under groups
     with no points of their own. It builds, and what is on the scene at the end is the
@@ -3541,14 +3559,12 @@ BLOCKED: dict[str, str] = {
     # through one stops the model
     "gen0158": _MET,
     "gen0372": _MET,
-    "own0173": _MET,
     "own0223": _MET,
     "own0446": _MET,
     "own0457": _MET,
     "own0609": _MET,
     "own0644": _MET,
     "own0827": _MET,
-    "own0844": _MET,
     "own0868": _MET,
     "own0893": _MET,
 }

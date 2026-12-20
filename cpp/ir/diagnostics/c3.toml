@@ -249,6 +249,11 @@ severity = "error"
 summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames."
 fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or use the default clock to compose independent channels in parallel."
 
+[GROUP_INSTANT_JOIN]
+severity = "error"
+summary = "An instant edit in a remapped or staggered group needs a separate interval to settle before other members take their start state."
+fix = "Use Parallel for a shared start, or Sequential for edits that play in turn."
+
 # -- The SDK's Manim surface: a Manim form, or a value of one, the SDK does not draw as the
 # pinned release draws it, refused where it is written rather than drawn differently.
 

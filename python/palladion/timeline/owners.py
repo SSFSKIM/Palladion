@@ -311,6 +311,8 @@ def table(compiler) -> Owners:
     plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved)
     if plays is None:
         return Owners()
+    if not compiler._manim_clock():  # a Succession's members hand over at their own ends, as presence's do
+        SL.hand_over(plays)
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
     for key in list(manim.members):  # follow the author's later edits of them (`_ManimLists.of`)
         manim.of(manim.members[key][0])

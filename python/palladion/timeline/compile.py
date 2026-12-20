@@ -9,9 +9,10 @@ solve page's B1 and B3), where the scene-list model has a `Parallel` to order, a
 end asserts that the later requirements moved no interval it read.
 
 **Intervals.** A leaf is a beat of its length; `Sequential` and `Parallel` are the
-core's groups; a lagged group (`AnimationGroup`, `LaggedStart`, `LaggedStartMap`) is
-one leaf, and a `Succession` among its members a `Sequential` placed at the member's
-offset, rounded to a frame; a `Succession` is a `Sequential` of its members. An item
+core's groups. Native lagged groups give disjoint changes and simultaneous instant
+edits separate intervals (`AnimationGroup._native_intervals`). A shared-clock group
+is one leaf with a separate branch for each `Succession`, placed at its offset rounded
+to a frame. A `Succession` is a `Sequential` of its members. An item
 that stands for what it holds (`Item._stands_for`) is compiled as its stand-in (`played`).
 
 **Anchors.** `.at(point)` is a constraint from the anchor to the item's start,
@@ -535,6 +536,14 @@ class Compiler(PresenceMixin):
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:
         stand = played(item)
+        # Publish the same interval tree to timing, presence, owner lookup and
+        # references to the authored group's start/end for this compile only.
+        cache = _STAND_INS.get()
+        if cache is not None and not self._manim_clock() and isinstance(stand, AnimationGroup):
+            native = stand._native_intervals()
+            if native is not stand:
+                cache[id(stand)] = (stand, native)
+                stand = native
         for x in (item, stand) if stand is not item else (item,):
             if id(x) in self.places:
                 placed_twice = getattr(x, "placed_twice", None)  # a generated video: its own diagnostic

@@ -387,7 +387,12 @@
   ]
  },
  "gen0279": {
-  "refused": "ModelStopped"
+  "presence": 3,
+  "order": 1,
+  "causes": [
+   "Manim draws: another entry",
+   "order: held several"
+  ]
  },
  "gen0280": {
   "refused": "NotImplementedError"
@@ -591,7 +596,7 @@
   ]
  },
  "gen0410": {
-  "refused": "ModelStopped"
+  "refused": "NotImplementedError"
  },
  "gen0413": {
   "refused": "ModelStopped"
@@ -961,7 +966,7 @@
   "refused": "OwnerRefused"
  },
  "own0032": {
-  "refused": "ModelStopped"
+  "refused": "OwnerRefused"
  },
  "own0036": {
   "refused": "OwnerRefused"
@@ -1261,9 +1266,6 @@
  "own0170": {
   "refused": "NeverOnScreen"
  },
- "own0173": {
-  "refused": "ModelStopped"
- },
  "own0179": {
   "presence": 2,
   "order": 0,
@@ -1352,7 +1354,7 @@
   "refused": "NeverOnScreen"
  },
  "own0219": {
-  "refused": "OwnerRefused"
+  "refused": "NotImplementedError"
  },
  "own0220": {
   "presence": 0,
@@ -1375,7 +1377,7 @@
   "refused": "NotImplementedError"
  },
  "own0227": {
-  "refused": "ModelStopped"
+  "refused": "NotImplementedError"
  },
  "own0228": {
   "presence": 0,
@@ -1692,7 +1694,7 @@
   "refused": "ModelStopped"
  },
  "own0385": {
-  "refused": "ModelStopped"
+  "refused": "NotImplementedError"
  },
  "own0391": {
   "refused": "LiveMemberRefused"
@@ -1929,7 +1931,7 @@
   "refused": "NotImplementedError"
  },
  "own0515": {
-  "refused": "ModelStopped"
+  "refused": "NotImplementedError"
  },
  "own0516": {
   "refused": "ModelStopped"
@@ -2103,7 +2105,7 @@
   "presence": 0
  },
  "own0602": {
-  "refused": "OwnerRefused"
+  "refused": "NotImplementedError"
  },
  "own0606": {
   "presence": 1,
@@ -2155,7 +2157,7 @@
   ]
  },
  "own0619": {
-  "refused": "ModelStopped"
+  "refused": "NotImplementedError"
  },
  "own0622": {
   "presence": 3,
@@ -2324,7 +2326,7 @@
   ]
  },
  "own0705": {
-  "refused": "NotImplementedError"
+  "refused": "ModelStopped"
  },
  "own0708": {
   "presence": 2,
@@ -2648,10 +2650,14 @@
   "refused": "DuplicateMember"
  },
  "own0843": {
-  "refused": "OwnerRefused"
+  "refused": "NotImplementedError"
  },
  "own0844": {
-  "refused": "ModelStopped"
+  "presence": 0,
+  "order": 1,
+  "causes": [
+   "order: held once"
+  ]
  },
  "own0846": {
   "presence": 1,
@@ -2676,7 +2682,7 @@
   ]
  },
  "own0857": {
-  "refused": "OwnerRefused"
+  "refused": "NotImplementedError"
  },
  "own0858": {
   "presence": 1,

@@ -87,12 +87,21 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
 
 
 def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver) -> None:
-    """own0843: the later ReplacementTransform names g1 after Manim's clean-up replaced its
-    member x1. With Manim's members written out in its place, as the message lists them
-    (`test_owners._by_hand`), the scene gets past that refusal. It then reaches the morph
-    opacity refusal of the ReplacementTransform beside the FadeIn of its source."""
+    """own0843 now reaches the opacity conflict directly. Playing the fade first
+    builds; moving it later exposes the owner's changed membership instead.
+    Writing that membership out as the next diagnostic suggests must work too."""
     name = "own0843"
     source = B.sources()[name]["source"]
+    err, _ = _run(monkeypatch, name, source)
+    assert _recorded(err) == MOVED[name]
+    assert isinstance(err, NotImplementedError) and str(err) == (
+        "ReplacementTransform at <own0843>:16: FadeIn changes its source's opacity while it plays; a morph's "
+        "opacity changing during it is not supported yet. Fade before the morph, or fade the result after it"), \
+        f"{type(err).__name__}: {err}"
+
+    pair = "Parallel(i_a4, i_a5)"
+    assert _run(monkeypatch, name, source.replace(pair, "i_a4, i_a5"))[0] is None
+    source = source.replace(pair, "i_a5, i_a4")
     met = []
     for _ in range(3):
         err, ns = _run(monkeypatch, name, source)
@@ -104,8 +113,4 @@ def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_sol
         source = source.replace(line.group(0), f"{handle} = {_by_hand(line.group(1), err, ns)}")
     else:
         pytest.fail(f"{name}: still refused after three owners written by hand: {met[-1]}")
-    assert met and _recorded(met[0]) == MOVED[name], f"{name} no longer meets the recorded owner refusal"
-    assert isinstance(err, NotImplementedError) and str(err) == (
-        "ReplacementTransform at <own0843>:16: FadeIn changes its source's opacity while it plays; a morph's "
-        "opacity changing during it is not supported yet. Fade before the morph, or fade the result after it"), \
-        f"{type(err).__name__}: {err}"
+    assert met and err is None, str(err)
