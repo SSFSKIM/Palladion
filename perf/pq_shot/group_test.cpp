@@ -68,6 +68,7 @@ struct Oracle {
         if (partial) {
           ASSERT_FALSE(w.seed);
           ASSERT_TRUE(std::ranges::equal(g.changed(),probe.changed()));
+          ASSERT_TRUE(std::ranges::equal(g.edits(),probe.opening_changes()));
         }
         for (U t=0;t<headers;++t) {
           must[t]=partial ? uint8_t(prior[t]|probe.changed()[t]) : uint8_t(a.address[t]);
@@ -138,16 +139,16 @@ struct Oracle {
     }
   }
 
-  void page(size_t j,U id,U delta,const Picture* out) {
+  void page(size_t j,U id,U delta,U send,const Picture& out) {
     const auto& site=sites.at(j);
     require(j==seen++ && id==site.page,"wrong emission order");
     require(delta==site.changed,"wrong changed-lane union");
-    require(bool(out)==bool(must[id/8]&(1u<<(id%8))),"wrong restoration or dirty page");
-    sent+=bool(out);
+    require(bool(send)==bool(must[id/8]&(1u<<(id%8))),"wrong restoration or dirty page");
+    sent+=bool(send);
     for (U i=0;i<32;++i) {
       const auto expected=reference(site.raw,i);
-      if (out) {
-        const auto& got=(*out)[i];
+      if (send&(1u<<i)) {
+        const auto& got=out[i];
         require(got.linear==expected.linear && got.splits==expected.splits,"linear or split mismatch");
         canvas[j][i]=got.rgba;
       }

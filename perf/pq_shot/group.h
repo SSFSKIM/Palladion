@@ -27,14 +27,14 @@ inline void require(bool ok,const char* message) {
 }
 
 struct History {
-  std::array<uint8_t,headers> later{}; // previous exact later OR, not what was sent
+  std::vector<U> later; // previous exact later OR, not what was sent
   bool valid=false;
 };
 
 struct Counts {
   bool partial=false;
   size_t calls=0, nominations=0, nominated_union=0, changes=0, changed_union=0;
-  size_t sent=0, loads=0, resolver_bytes=0, scratch_bytes=0;
+  size_t sent=0, pixels=0, history_bytes=0, loads=0, resolver_bytes=0, scratch_bytes=0;
   size_t overlay_calls=0, clear_bytes=0, store_bytes=0, read_bytes=0;
   size_t scalar_calls=0, simple_calls=0, tile_reads=0, commands=0, coverage_pairs=0, paints=0;
   size_t paint_color_flags=0, run_writes=0, overflows=0;
@@ -165,7 +165,12 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   const auto& opening=g.opening();
   const auto masks=g.masks();
   require(opening.address.size()==headers && masks.size()==opening.raw.size(),"support");
-  require(!r.partial || g.changed().size()==headers,"missing opening edits");
+  if (r.partial) {
+    require(g.edits().size()==masks.size() && history.later.size()==masks.size(),"missing opening edits");
+  } else {
+    history.later.resize(masks.size());
+  }
+  r.history_bytes=sizeof(History)+history.later.capacity()*sizeof(U);
   Scratch scratch;
   Raster raster;
   no_view_fold::Traffic traffic;
@@ -173,9 +178,6 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
   for (U t=0;t<headers;++t) {
     const U address=opening.address[t], support=address&255u;
     require((address>>8)==j,"page order");
-    const U force=r.partial ? U(history.later[t]|g.changed()[t]) : support;
-    require(!(force&~support),"wrong program epoch");
-    history.later[t]=0;
     for (U pages=support;pages;pages&=pages-1,++j) {
       const U b=std::countr_zero(pages), id=8*t+b;
       const auto& opening_page=opening.raw.at(j);
@@ -225,11 +227,15 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
         observer.step(j,k,changed,scratch.runs);
       }
       r.changed_union+=std::popcount(later);
-      if (later) history.later[t]|=uint8_t(1u<<b);
-      const bool send=later || (force&(1u<<b));
+      // Restore previous-only lanes from the current opening. History
+      // tracks this exposure, not accumulated or already delivered dirt.
+      const U send=r.partial ? history.later[j]|g.edits()[j]|later : UINT32_MAX;
+      history.later[j]=later;
       if (send) {
         ++r.sent;
-        for (U i=0;i<32;++i) {
+        r.pixels+=std::popcount(send);
+        for (U m=send;m;m&=m-1) {
+          const U i=std::countr_zero(m);
           auto& run=scratch.runs[i];
           if (!(any&(1u<<i))) {
             run={opening_page[i],{},0};
@@ -239,10 +245,10 @@ Counts replay(const opening::Gather& g,ThreadPool& pool,History& history,Observe
           scratch.out[i]=fold::picture(run.closed,run.splits,traffic,32*id+i);
         }
       }
-      observer.page(j,id,later,send ? &scratch.out : nullptr);
+      observer.page(j,id,later,send,scratch.out);
     }
   }
-  require(j==opening.raw.size() && traffic.pictures==32*r.sent,"output coverage");
+  require(j==opening.raw.size() && traffic.pictures==r.pixels,"output coverage");
   // Working data, not process RSS: include the mirror's per-worker
   // overflow counters. Exclude allocator, thread/stack and oracle.
   r.scratch_bytes=sizeof(Scratch)+sizeof(Raster)+r.resolver_bytes+
@@ -258,7 +264,7 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
   out<<" partial="<<r.partial<<" calls="<<r.calls<<" nominations="<<r.nominations
      <<" nominated_union="<<r.nominated_union<<" changed="<<r.changes
      <<" changed_union="<<r.changed_union<<" opening_read_B="<<r.loads*sizeof(Raw)
-     <<" pages="<<r.sent<<" wire_B="<<headers+128*r.sent
+     <<" pages="<<r.sent<<" wire_B="<<headers+4*(r.pixels+(r.partial ? r.sent : 0))
      <<" palette_B="<<c.palette_bytes<<" masks_B="<<c.mask_bytes<<" staged_B="<<c.staged_bytes
      <<" overlay_calls="<<r.overlay_calls<<" clear_B="<<r.clear_bytes
      <<" raster_write_B="<<r.store_bytes<<" pack_read_B="<<r.read_bytes
@@ -269,10 +275,10 @@ inline void report(std::ostream& out,const opening::Gather& g,const Counts& r) {
      <<" local_zero_arrays_B="<<scalar::zero_arrays*r.scalar_calls
      <<" local_raw_B="<<sizeof(Raw)*r.scalar_calls<<" overflows="<<r.overflows
      <<" raw_transition_write_B="<<sizeof(Raw)*r.run_writes
-     <<" program_B="<<c.program_bytes<<" anchor_B="<<c.anchor_bytes<<" history_B="<<sizeof(History)
-     <<" retained_B="<<c.retained_bytes+sizeof(History)
+     <<" program_B="<<c.program_bytes<<" anchor_B="<<c.anchor_bytes<<" history_B="<<r.history_bytes
+     <<" retained_B="<<c.retained_bytes+r.history_bytes
      <<" resolver_B="<<r.resolver_bytes<<" scratch_B="<<r.scratch_bytes
      <<" adapter_B="<<c.temporary_bytes<<" replay_B="<<replay_bytes<<" setup_est_B="<<c.setup_bytes
-     <<" temp_est_B="<<peak<<" total_est_B="<<c.retained_bytes+sizeof(History)+peak<<'\n';
+     <<" temp_est_B="<<peak<<" total_est_B="<<c.retained_bytes+r.history_bytes+peak<<'\n';
 }
 } // namespace palladion::pq::group
