@@ -3811,8 +3811,17 @@ class Glyph(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
+    # Proportion counts curves of the chosen outline. ArcLength measures distance
+    # along that outline in its own coordinates, as for a PathResource (see TrimMode).
+    # Glyph
+    def TrimMode(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def GlyphStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def GlyphAddSourceStart(builder, sourceStart):
     builder.PrependUint32Slot(0, sourceStart, 0)
@@ -3831,6 +3840,9 @@ def GlyphAddAlternates(builder, alternates):
 
 def GlyphStartAlternatesVector(builder, numElems):
     return builder.StartVector(16, numElems, 4)
+
+def GlyphAddTrimMode(builder, trimMode):
+    builder.PrependUint8Slot(5, trimMode, 0)
 
 def GlyphEnd(builder):
     return builder.EndObject()
