@@ -99,23 +99,30 @@ Output finish(const Exposure& records, U pick, const RGB& background, bool wrong
 
 struct Grid {
   U width = 0, cols = 0;
-  // Compact array: pixel base (multiple of 256) OR 8 column bits.
+  // Low byte: eight column bits. Upper bits: first physical group,
+  // either a 64x4 header or the first selected 8x4 page of that header.
   // No directory means an existing dense product without strip proof.
   std::vector<U> address;
   Image image;
+  bool tight = false;
 
   U index(U x, U y) const {
     if (address.empty()) return y*width + x;
     U entry = address.at(y/4*cols + x/64);
-    if (!(entry & (1u << ((x%64)/8)))) return missing;
+    const U bit = 1u << ((x%64)/8);
+    if (!(entry & bit)) return missing;
+    if (tight) {
+      const U ordinal = (entry >> 8) + std::popcount(entry & (bit-1));
+      return ordinal*32 + (y%4)*8 + x%8;
+    }
     return (entry & ~255u) + (y%4)*64 + x%64;
   }
 };
 
 Grid produce(auto s, ThreadPool& pool, const FrameContext& plan, U k) {
   // Private pair only: a later held record has no reader, and no
-  // other consumer sees this representation. One original 64x4 tile
-  // per atlas row. Commands are tile-local; keep the original offsets,
+  // other consumer sees this representation. Commands are tile-local;
+  // map each output group back to its original header, offsets,
   // paint table, horizontal positions and 4x4 fragment classification.
   if (s.wide_w != 64 || s.width != int(plan.width()) || s.height != int(plan.height()) ||
       s.tiles.size() != size_t(s.tiles_x)*s.tiles_y*4 || s.tiles.size() / 4 > 16384)
@@ -123,7 +130,11 @@ Grid produce(auto s, ThreadPool& pool, const FrameContext& plan, U k) {
   Grid result{plan.width(), U(s.tiles_x), {}, {}};
   result.address.resize(s.tiles.size()/4);
   const U cols = (plan.width()+7)/8;
-  std::vector<U> headers;
+  // With immutable program words, each 32-lane group needs just a
+  // source number. The baseline still copies the four-word headers.
+  constexpr bool tight = requires { s.pages; };
+  result.tight = tight;
+  std::vector<U> selected;
   for (U t = 0; t < result.address.size(); ++t) {
     const auto* h = s.tiles.data() + t*4;
     if (!h[1]) continue;
@@ -140,21 +151,28 @@ Grid produce(auto s, ThreadPool& pool, const FrameContext& plan, U k) {
     for (U j = 0; j < 8; ++j)
       if (col+j >= cols || (k && plan.local() && !plan.tiles()[base+j])) bits &= ~(1u << j);
     if (!bits) continue;
-    const U page = U(headers.size()/4);
-    result.address[t] = page*256 + bits;
-    headers.insert(headers.end(), h, h+4);
-  }
-  if (!headers.empty()) {
-    if constexpr (requires { s.columns; }) {
-      s.tiles = headers;  // span; consume now while headers and the borrowed program are live
+    if constexpr (tight) {
+      result.address[t] = (U(selected.size()) << 8) | bits;
+      for (; bits; bits &= bits-1)
+        selected.push_back(8*t + std::countr_zero(bits));
     } else {
-      s.tiles = std::move(headers);
+      result.address[t] = (U(selected.size()/4) << 8) | bits;
+      selected.insert(selected.end(), h, h+4);
+    }
+  }
+  if (!selected.empty()) {
+    if constexpr (tight) {
+      s.pages = selected;  // span lives until raster returns
+      s.wide_w = 8;
+      s.tiles_y = int(selected.size());
+    } else {
+      s.tiles = std::move(selected);
+      s.tiles_y = int(s.tiles.size()/4);
       s.simple.clear();
       s.complex.clear();
     }
     s.tiles_x = 1;
-    s.tiles_y = int(s.tiles.size()/4);
-    s.width = 64;
+    s.width = s.wide_w;
     s.height = 4*s.tiles_y;
     result.image = raster(s, pool, !k);
   }
@@ -556,6 +574,7 @@ TEST_F(MathPackage, FirstFifteenPages) {
       std::cout << "fold frame=" << frame << ' ' << fold << '\n';
     }
     ASSERT_NO_FATAL_FAILURE(pair.compare(plan, 0xff000000u));
+    std::cout << "frame=" << frame << " page_id_bytes=" << pair.counts.sites/32*sizeof(U) << '\n';
     ASSERT_EQ(pair.counts.sites, pair.counts.loads) << "resolved columns without any consumer";
 #ifdef PLD_LINKED_TRIAL
     if (writer) n1_push(writer.get(), frame, pair.mask.data(), pair.mask.size(),

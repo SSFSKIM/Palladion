@@ -25,6 +25,9 @@ struct View {
   int width, height, wide_w, tiles_x, tiles_y;
   uint32_t sample_bits;
   std::shared_ptr<const void> temporary; // owns only a bypass result
+  // Optional tight 8x4 atlas, one source per output row of tiles:
+  // eight times the original 64-wide tile ID plus its column group.
+  std::span<const uint32_t> pages{};
 };
 
 // Same CPU resolve body as Tier0. For a compact view, substitute a subset

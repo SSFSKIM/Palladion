@@ -9,6 +9,19 @@ endif()
 file(READ "${tier}/resolve.cpp" pixels)
 string(REPLACE "namespace palladion::render::tier0" "namespace palladion::pq::retained" pixels "${pixels}")
 string(REPLACE "void resolve(const StripBuffer& fb" "void resolve(const View& fb" pixels "${pixels}")
+# The extra indirection affects addresses only. Read classification,
+# spans and coverage in the original wide coordinates, but store in
+# compact coordinates. The source hash above guards these two splices.
+string(REPLACE "const uint32_t* tw = &fb.tiles[size_t(kTileWords) * tile];"
+               "const size_t page = fb.pages.empty() ? 8*tile : fb.pages[tile];
+      const uint32_t* tw = &fb.tiles[size_t(kTileWords) * (page/8)];"
+               pixels "${pixels}")
+string(REPLACE "for (int lx = 0; lx < ww; ++lx) {
+          int px = tx * ww + lx,"
+               "for (int dx = 0; dx < ww; ++dx) {
+          const int lx = dx + int(page%8)*8;
+          int px = tx * ww + dx,"
+               pixels "${pixels}")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-retained-resolve.inc" CONTENT "@pixels@" @ONLY)
 
 add_library(pq-retained STATIC EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/retained.cpp")
