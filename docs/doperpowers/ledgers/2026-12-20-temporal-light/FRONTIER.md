@@ -71,6 +71,37 @@ uses the different, least squared weight-change projection R15C
 (D≈.078615), shared with the silhouette study. Its results should
 never be relabelled as measurements of this minimax rule.
 
+## Visible triangles can change the slope without a coverage jump
+
+On a fixed ray, two triangles sharing both edge normals can
+transfer continuously while changing the derivative of the lit
+normal. Crossing N·L=0 can also make a kink without a silhouette.
+For a continuous component f with derivative of bounded variation,
+write it as a constant, an initial ramp and hinges (u−s)₊ weighted
+by the signed derivative increments. The error kernel for a hinge is
+
+    K(s) = Σ w_j (u_j−s)₊ − (1−s)²/2.
+
+With a linear-exact rule the error is at most sup |K| times total
+variation of the derivative. With R15 add the signed ramp bias
+−f′(0+)/450. On the common times, **every rule** has
+K(14/15)=−1/450: no observation is available on the trailing gap.
+On each earlier gap K′=cumulative mass−s. Thus for R15, K is
+−1/450 at every node, zero at gap midpoints. The endpoint transfer
+adds (14/15−s)/420 on [0,14/15]. This lies in [0,1/450], so
+the linear-exact transfer also attains the smallest possible
+sup |K|=1/450. It is simultaneously minimax for steps among
+linear-exact rules and for hinges among *all* rules at these times.
+
+By contrast the probe's cubic R15C gives
+K(4/15)=(2/15)(−5299−2922)/443520 ≈ −.00247144, already
+worse than that minimum. The step-optimal cubic above has
+K(6/15)=(2/15)(−9−9−1)/960 ≈ −.00263889. On U8 times the
+unavoidable last hinge error is 1/128. Cubic precision can be
+excellent on an unbroken camera-floor response while losing at
+a single *interior shading* kink. This is why the changed-triangle
+audit matters even when occupancy and ordering are constant.
+
 ## Decision
 
 A change of integration weights can trade off the two objectives
