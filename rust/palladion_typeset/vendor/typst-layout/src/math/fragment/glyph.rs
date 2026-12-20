@@ -85,7 +85,7 @@ impl GlyphFragment {
                 // before any large variant: in a script a parenthesis that cmr7's does not
                 // cover is cmr10's (1 em) before cmex7's 1.26 em. Typst went straight to the
                 // variants at the script's scale.
-                let larger = (axis == Axis::Y && glyph.stretch_advance(axis) < target - short_fall)
+                let larger = (axis == Axis::Y && glyph.tex_stretch_advance(axis) < target - short_fall)
                     .then(|| Self::larger_small(engine, text, styles, class, props, target - short_fall))
                     .flatten();
                 if let Some(mut larger) = larger {
@@ -137,7 +137,7 @@ impl GlyphFragment {
             let styles = styles.chain(&style);
             let feats = features(styles);
             let Some(glyph) = Self::base(engine.world, styles, &feats, text, class, size) else { continue };
-            if short_target <= glyph.stretch_advance(Axis::Y) {
+            if short_target <= glyph.tex_stretch_advance(Axis::Y) {
                 return Some(glyph.with_span(props.span));
             }
         }
@@ -337,7 +337,7 @@ impl GlyphFragment {
     /// The resulting frame may not have the exact desired width or height.
     fn stretch(&mut self, engine: &mut Engine, target: Abs, short_fall: Abs, axis: Axis) {
         // If the base glyph is good enough, use it.
-        let advance = self.stretch_advance(axis);
+        let advance = self.tex_stretch_advance(axis);
         let short_target = target - short_fall;
         if short_target <= advance {
             return;
@@ -350,10 +350,18 @@ impl GlyphFragment {
         // Search for a pre-made variant with a good advance.
         let mut best_id = id;
         let mut best_advance = advance;
+        let radical = self.tex_radical_size(id.0, axis).is_some();
         for variant in construction.variants {
+            // Palladion: a radical's sizes are TeX's boxes, and a size TeX has no character
+            // for is not one it chooses
+            let measured = if radical {
+                let Some(size) = self.tex_radical_size(variant.variant_glyph.0, axis) else { continue };
+                size
+            } else {
+                self.item.font.to_em(variant.advance_measurement).at(self.item.size)
+            };
             best_id = variant.variant_glyph;
-            best_advance =
-                self.item.font.to_em(variant.advance_measurement).at(self.item.size);
+            best_advance = measured;
             if short_target <= best_advance {
                 break;
             }
@@ -403,6 +411,51 @@ impl GlyphFragment {
             advance -= self.italics_correction;
         }
         advance
+    }
+
+    /// Palladion: the Computer Modern character the glyph is drawn as
+    /// (`crate::TEX_GLYPH_CHAR`), at the glyph's size and placed in its frame; None for an
+    /// assembly or a glyph drawn otherwise.
+    pub fn tex_char(&self) -> Option<super::TexCharAt> {
+        if self.assembled || self.item.glyphs.len() != 1 {
+            return None;
+        }
+        let c = crate::TEX_GLYPH_CHAR.get()?(&self.item.font, self.item.glyphs[0].id)?;
+        let at = |v: f64| Em::new(v).at(self.item.size);
+        Some(super::TexCharAt {
+            width: at(c.width),
+            italic: at(c.italic),
+            height: at(c.height),
+            depth: at(c.depth),
+            x: at(c.dx),
+            y: self.ascent() + self.shift + self.align - at(c.dy),
+            x_height: c.x_height.map(at),
+        })
+    }
+
+    /// Palladion: whether the fragment was built from a glyph assembly's parts.
+    pub fn is_assembled(&self) -> bool {
+        self.assembled
+    }
+
+    /// Palladion: the height plus depth by which a radical sign is chosen, TeX's TFM box
+    /// (`crate::TEX_GLYPH_BOX`), where the face has one for the glyph `id`. var_delimiter
+    /// (tex.web §707-708) takes the first character of the chain whose box covers the
+    /// requirement; the face's sizes are its ink, and one of them (1.4 em) is a size TeX
+    /// does not have. None for any other glyph, which keeps the face's measurements.
+    fn tex_radical_size(&self, id: u16, axis: Axis) -> Option<Abs> {
+        if axis != Axis::Y || self.item.text != "√" {
+            return None;
+        }
+        let (h, d) = crate::TEX_GLYPH_BOX.get()?(&self.item.font, id)?;
+        Some(Em::new(h + d).at(self.item.size))
+    }
+
+    /// Palladion: the advance stretching compares with its requirement: a radical sign's
+    /// TeX box (`tex_radical_size`), else `stretch_advance`.
+    fn tex_stretch_advance(&self, axis: Axis) -> Abs {
+        self.tex_radical_size(self.item.glyphs[0].id, axis)
+            .unwrap_or_else(|| self.stretch_advance(axis))
     }
 
     /// Vertically adjust the fragment's frame so that it is centered
@@ -662,12 +715,14 @@ fn glyph_construction(
 /// repeat 0.6 em ('102, '103, '066, '067). Braces: top and bottom 0.9 em, middle 1.8 em,
 /// repeat 0.3 em ('076) on both sides of the middle. Floors and ceilings: one 1.8 em end
 /// piece and the 0.6 em repeat. `|` and `\|`: the 0.6 em repeat alone ('014, '015).
+/// The radical: a 0.6 em top ('166) and a 1.8 em bottom ('164), repeat 0.6 em ('165).
 /// Angle brackets have no recipe: their largest size (3 em) is the last.
 fn tex_extensible(text: &str) -> Option<(Em, Em)> {
     let fixed = match text {
         "(" | ")" | "[" | "]" | "{" | "}" => 3.6,
         "⌊" | "⌋" | "⌈" | "⌉" => 1.8,
         "|" | "∣" | "‖" | "∥" => 0.0,
+        "√" => 2.4,
         _ => return None,
     };
     Some((Em::new(fixed), Em::new(0.6)))

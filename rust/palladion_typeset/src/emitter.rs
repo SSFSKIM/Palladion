@@ -77,6 +77,14 @@ pub struct Converter {
     sf: u32,
     /// the paragraph boxes set so far (`Converted::paragraphs`)
     paragraphs: Vec<SetParagraph>,
+    /// the runs of text set from TFM metrics so far (`Converted::text_boxes`)
+    text_boxes: Vec<(u32, crate::texpar::TextBox)>,
+    /// the LaTeX source and its offset map, which a run of text is read from
+    /// (`tfm_text`)
+    source: Option<(String, OffsetMap)>,
+    /// where the last text box's markup ends: whitespace of the source that the markup
+    /// would set right after it (a group's leading space, a line's end) is dropped there
+    text_end: Option<usize>,
     env: LaTeXEnv,
     // indent for itemize and enumerate
     indent: usize,
@@ -148,6 +156,9 @@ impl Converter {
             pending_param: None,
             ligatures: Vec::new(),
             paragraphs: Vec::new(),
+            text_boxes: Vec::new(),
+            source: None,
+            text_end: None,
             sf: 1000,
             italic_greek: false,
             bold_math: false,
@@ -397,7 +408,7 @@ impl Converter {
             | TokenComment | ItemBlockComment => {}
             // space identical
             TokenWhiteSpace => {
-                if self.after_text && matches!(self.mode, LaTeXMode::Math) {
+                if matches!(self.mode, LaTeXMode::Math) && (self.after_text || self.text_end == Some(f.buf.len())) {
                     return Ok(());
                 }
                 // indent for itemize and enumerate
@@ -418,6 +429,11 @@ impl Converter {
                 }
             }
             TokenLineBreak => {
+                // TeX ignores a line's end in math; after a text box the markup would set it
+                // as a space
+                if matches!(self.mode, LaTeXMode::Math) && self.text_end == Some(f.buf.len()) {
+                    return Ok(());
+                }
                 write!(f, "{}", elem.as_token().unwrap().text())?;
                 let after_space = elem.prev_sibling_or_token().is_some_and(|p| p.kind() == TokenWhiteSpace);
                 if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 && !after_space {
@@ -1624,6 +1640,65 @@ impl Converter {
         Err(format!("\\{name} is not supported in text mode").into())
     }
 
+    /// A run of text in mathematics set as LaTeX sets it, from the text font's TFM file at
+    /// the style's size (`texpar::text_box`): a box of its size in the markup, whose glyphs
+    /// the frame's walk places (`Converted::text_boxes`). Returns Ok(false), for the run to
+    /// be set in the text face, when the box refuses what the run holds.
+    fn tfm_text(&mut self, f: &mut Out, name: &str, elem: &LatexSyntaxElem, args: &[LatexSyntaxElem]) -> Result<bool, ConvertError> {
+        let arguments: Vec<&LatexSyntaxElem> = args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect();
+        let [arg] = arguments[..] else { return Ok(false) };
+        // amstext's \text and the text commands built on it take the style's size;
+        // \mbox is an \hbox at the text size in any style
+        let size = match (name, self.style(elem.text_range().start().into())) {
+            ("mbox", _) | (_, Style::D | Style::T) => crate::texpar::TEXT_SIZE,
+            (_, Style::S) => crate::texpar::SCRIPT_SIZE,
+            (_, Style::SS) => crate::texpar::SCRIPTSCRIPT_SIZE,
+        };
+        let text = arg.as_node().map(|n| n.text().to_string()).unwrap_or_default();
+        // the argument as the author wrote it: the parser's text of it can differ (an
+        // environment's tokens, a macro's expansion), and then the glyphs' places in it are
+        // not the source's
+        let r = arg.text_range();
+        let (c0, c1): (u32, u32) = (r.start().into(), r.end().into());
+        let faithful = self.source.as_ref().is_some_and(|(src, om)| {
+            om.in_order(c0, c1) && src.get(om.start(c0) as usize..om.end(c1) as usize) == Some(text.as_str())
+        });
+        if !faithful {
+            return Ok(false);
+        }
+        let Ok(mut b) = crate::texpar::text_box(name, &text, size) else { return Ok(false) };
+        // inside a phantom the box keeps its size and draws nothing (Typst's `hide` keeps the
+        // metadata the glyphs are placed by)
+        let hidden = elem.as_node().into_iter().flat_map(|n| n.ancestors()).any(|a| {
+            CmdItem::cast(a).and_then(|c| c.name_tok()).is_some_and(|t| matches!(t.text(), "\\phantom" | "\\hphantom" | "\\vphantom"))
+        });
+        if hidden {
+            b.glyphs.clear();
+        }
+        // TeX ignores spaces in math; Typst would set source whitespace next to the box
+        trim_end(f);
+        self.after_text = true;
+        let idx = self.text_boxes.len();
+        write!(
+            f,
+            "#box(width: {}pt, height: {}pt, baseline: {}pt, context metadata((\"{TEXT_BOX_KEY}\", {idx}, text.fill)))",
+            b.w,
+            b.h + b.d,
+            b.d
+        )?;
+        let base: u32 = arg.text_range().start().into();
+        // TeX's closing double quote, a ligature of two apostrophes: one node in the tree,
+        // as a run of text set in the face makes it
+        for g in &b.glyphs {
+            if text.get(g.source.0 as usize..g.source.1 as usize) == Some("''") {
+                self.ligatures.push((base + g.source.0, base + g.source.1));
+            }
+        }
+        self.text_boxes.push((base, b));
+        self.text_end = Some(f.buf.len());
+        Ok(true)
+    }
+
     fn convert_normal_command(
         &mut self,
         f: &mut Out,
@@ -1668,6 +1743,9 @@ impl Converter {
             && spec.get_cmd(name).is_some_and(|c| c.alias.is_none())
         {
             return Err(format!("\\{name} is a text accent; LaTeX refuses it in math mode").into());
+        }
+        if matches!(self.mode, LaTeXMode::Math) && TFM_TEXT.contains(&name) && self.tfm_text(f, name, &elem, &args)? {
+            return Ok(());
         }
         if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, elem.text_range().start().into(), &args, spec)? {
             return Ok(());
@@ -2783,7 +2861,18 @@ pub(crate) struct Converted {
     /// (read by the tests that compare them with LaTeX's).
     #[allow(dead_code)]
     pub paragraphs: Vec<SetParagraph>,
+    /// The runs of text in mathematics set from TFM metrics (`texpar::text_box`), each with
+    /// the CST offset of its argument: the markup holds a box of each one's size whose
+    /// `TEXT_BOX_KEY` metadata names it, and the frame's walk puts its glyphs there.
+    pub text_boxes: Vec<(u32, crate::texpar::TextBox)>,
 }
+
+/// The key of a text box's metadata in the markup (`Converted::text_boxes`).
+pub(crate) const TEXT_BOX_KEY: &str = "pldn-tbox";
+
+/// The text commands whose run in mathematics is set from TFM metrics (`texpar::text_box`),
+/// when it holds nothing that box refuses.
+const TFM_TEXT: &[&str] = &["text", "mbox", "textrm", "textnormal", "textup", "textmd", "textbf", "textit", "textsl"];
 
 /// A paragraph box as it was set: where each piece of its body went.
 #[derive(Debug, Clone, PartialEq)]
@@ -2879,11 +2968,18 @@ fn sym_char(name: &str) -> Option<char> {
 /// Convert LaTeX math (a `MathTex` body, display style) to Typst math markup with a
 /// source map, under the parser's hardening limits.
 pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
+    convert_in(input, false)
+}
+
+/// `convert`, for a formula in text style when `inline` (a Tex paragraph's `$…$`), whose
+/// scripts and fraction parts are a style further down than a display's.
+pub(crate) fn convert_in(input: &str, inline: bool) -> Result<Converted, ConvertFailure> {
     let spec = crate::spec::spec();
     let (node, origins) = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
     let offsets = OffsetMap::new(input, &node, &origins);
     let mut ctx = Converter::new(LaTeXMode::Math);
-    ctx.tex = crate::texspace::analyze(&node, &sym_char);
+    ctx.source = Some((input.to_string(), offsets));
+    ctx.tex = crate::texspace::analyze_in(&node, if inline { Style::T } else { Style::D }, &sym_char);
     let mut out = Out::default();
     // Manim sets a MathTex body in `align*`: a body with several rows gets its row model
     fn row_break(n: &SyntaxNode) -> bool {
@@ -2901,7 +2997,8 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
             ConvertError::Compile(m) => ConvertFailure::Compile(m),
             e => ConvertFailure::Convert(e.to_string()),
         })?;
-    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures, paragraphs: ctx.paragraphs })
+    let (_, offsets) = ctx.source.take().expect("the source, set above");
+    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures, paragraphs: ctx.paragraphs, text_boxes: ctx.text_boxes })
 }
 
 /// A paragraph box's body as it is collected (`Converter::paragraph_box`): its pieces, each

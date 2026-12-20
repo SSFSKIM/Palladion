@@ -256,8 +256,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
             std::span<double>(run.out.data(), run.dims));
         if (run.refused) continue;
         // Refusal 2: a value that is not finite, or a change a mix per component overflows on.
-        const PropertyInfo* info = property_info(p.property);
-        const bool mixed = !(info && info->discrete) && p.property != S::PropertyId::Rotation;
+        const bool mixed = !run.clip->copies && p.property != S::PropertyId::Rotation;  // held: never mixed
         for (std::uint32_t c = 0; c < run.dims && !run.refused; ++c) {
           const double v = run.out[c], before = run.prev[c];
           if (std::isfinite(v) && (!mixed || std::isfinite(v - before))) continue;

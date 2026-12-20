@@ -290,9 +290,9 @@ class Lens:
             if changed:
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
                 self._bound.append((item, operands, old["mobjects"]))
-                item.mobjects = tuple(views.get(id(h), h) for h in old["mobjects"])
-                for k, v in operands.items():
-                    setattr(item, k, views[id(v)])
+                # Stage compile-local views, never author new operands on a played item.
+                vars(item)["mobjects"] = tuple(views.get(id(h), h) for h in old["mobjects"])
+                vars(item).update((k, views[id(v)]) for k, v in operands.items())
             item._prepare()
 
     def check_live(self):
@@ -402,7 +402,7 @@ class Lens:
 
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):
-            item.mobjects = subjects
+            vars(item)["mobjects"] = subjects
             vars(item).update(operands)
         self._bound.clear()
 

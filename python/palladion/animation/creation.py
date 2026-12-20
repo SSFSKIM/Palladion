@@ -316,7 +316,7 @@ class Create(ShowPartial):
 
     def __init__(self, mobject, lag_ratio: float = 1.0, introducer: bool = True, *, run_time=1.0, rate_func=smooth,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool = True, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
@@ -334,7 +334,7 @@ class Uncreate(Create):
     shows nothing until it is drawn again."""
 
     def __init__(self, mobject, reverse_rate_function: bool = True, remover: bool = True, *, lag_ratio: float = 1.0,
-                 run_time=1.0, rate_func=smooth, name: str | None = None, suspend_mobject_updating: bool = True,
+                 run_time=1.0, rate_func=smooth, name: str | None = None, suspend_mobject_updating: bool | None = None,
                  key: str | None = None):
         super().__init__(mobject, lag_ratio=lag_ratio, introducer=False, run_time=run_time, rate_func=rate_func,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
@@ -381,7 +381,7 @@ class DrawBorderThenFill(_Prepared):
 
     def __init__(self, vmobject, run_time=2, rate_func=double_smooth, stroke_width: float = 2, stroke_color=None,
                  introducer: bool = True, *, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
-                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
                  key: str | None = None):
         super().__init__(vmobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
@@ -482,7 +482,7 @@ class Write(DrawBorderThenFill):
 
     def __init__(self, vmobject, rate_func=linear, reverse: bool = False, *, run_time=None, lag_ratio=None,
                  remover=None, stroke_width: float = 2, stroke_color=None, reverse_rate_function: bool = False,
-                 name: str | None = None, suspend_mobject_updating: bool = True, key: str | None = None):
+                 name: str | None = None, suspend_mobject_updating: bool | None = None, key: str | None = None):
         given = (run_time, lag_ratio)
         super().__init__(vmobject, run_time=1 if run_time is None else run_time, rate_func=rate_func,
                          stroke_width=stroke_width, stroke_color=stroke_color, introducer=not reverse,
@@ -592,7 +592,7 @@ class Unwrite(Write):
 
     def __init__(self, vmobject, rate_func=linear, reverse: bool = True, *, run_time=None, lag_ratio=None,
                  remover=None, stroke_width: float = 2, stroke_color=None, name: str | None = None,
-                 suspend_mobject_updating: bool = True, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, key: str | None = None):
         super().__init__(vmobject, rate_func=rate_func, reverse=reverse, run_time=run_time, lag_ratio=lag_ratio,
                          remover=remover, stroke_width=stroke_width, stroke_color=stroke_color,
                          reverse_rate_function=True, name=name, suspend_mobject_updating=suspend_mobject_updating,
@@ -622,7 +622,7 @@ class SpiralIn(_Prepared):
 
     def __init__(self, shapes, scale_factor: float = 8, fade_in_fraction=0.3, *, run_time=1.0, rate_func=smooth,
                  lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
-                 remover: bool = False, suspend_mobject_updating: bool = True, key: str | None = None):
+                 remover: bool = False, suspend_mobject_updating: bool | None = None, key: str | None = None):
         super().__init__(shapes, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=True, key=key)

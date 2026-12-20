@@ -877,6 +877,42 @@ def test_a_height_whose_magnification_is_not_finite_is_refused(pld_ir) -> None:
         assert np.all(np.isfinite(_world(f, ids[V.VIEW_TYPE])))
 
 
+@pytest.mark.parametrize("method", ["move_to", "shift"])
+@pytest.mark.parametrize("zoom", [False, True])
+def test_native_pan_cannot_silently_override_a_follow(method, zoom):
+    s = TL.Scene(fps=FPS)
+    dot = square(0.2, at=(1.9, -.1), key="dot")
+    s.add(dot)
+    frame = s.camera.frame
+    frame.move_to(dot.live.get_center())
+    pan = getattr(frame.animate, method)(C.RIGHT)
+    if zoom:
+        pan.set(height=2)
+    with pytest.raises(ValueError, match="camera.*follow.*ValueTracker"):
+        s.play(pan)
+        s.to_wire()
+
+
+def test_an_explicit_offset_follow_combines_pan_motion_and_zoom(pld_ir):
+    from palladion import ValueTracker
+
+    s = TL.Scene(fps=FPS)
+    offset = ValueTracker(0.)
+    dot = square(0.2, at=(1.9, -.1), key="dot")
+    s.add(dot, offset)
+    x, y, _ = dot.live.get_center()
+    V.set_frame(s, center=(x + offset.value, y), height=4.)
+    s.timeline = TL.Sequential(TL.Parallel(
+        dot.animate(run_time=1., rate_func=linear).shift(2*C.RIGHT),
+        offset.animate(run_time=1., rate_func=linear).set_value(-1.5),
+        s.camera.frame.animate(run_time=1., rate_func=linear).set(height=2.)), TL.Wait(.3))
+    ids, frames = _evaluate(pld_ir, s, "offset-follow")
+    for k, f in enumerate(frames):
+        u = min(k / FPS, 1.)
+        shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([2. + 2*u, 0., 0., 1.])
+        assert shown[0] == pytest.approx(1.5*u * 8. / (4. - 2*u), abs=1e-9)
+
+
 # Pinned Manim (CE 0.20.1, `MovingCameraScene`, 10 fps, linear), a frame that follows a dot at
 # (2, 0) by an updater (`frame.add_updater(lambda m: m.move_to(dot))`), height 4: the frame's
 # centre x and height at each frame the camera captured, over the animation (a 0.3 s wait after
@@ -894,7 +930,7 @@ def test_a_following_camera_asked_to_pan_stays_on_its_point_as_manims_does(pld_i
     """A camera that follows a value draws what pinned Manim draws when its frame is
     animated: the updater holds the frame on the point, so a pan asked of it is dropped,
     a height animated with it is followed, and the point moving is followed too."""
-    s = TL.Scene(fps=FPS)
+    s = TL.Scene(fps=FPS, frame_clock="manim")
     dot = square(0.2, at=(1.9, -0.1), key="dot")
     carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
     s.add(dot, carrier)
@@ -903,7 +939,8 @@ def test_a_following_camera_asked_to_pan_stays_on_its_point_as_manims_does(pld_i
     items = [Frame(s, carrier, run_time=1.0, **to)]
     if case == "the point moves":
         items.append(dot.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT))
-    s.timeline = TL.Sequential(TL.Parallel(*items), TL.Wait(0.3))
+    play = items[0] if len(items) == 1 else TL.Parallel(*items)
+    s.timeline = TL.Sequential(play, TL.Wait(0.3))
     ids, frames = _evaluate(pld_ir, s, "followed")
     manim = MANIM_FOLLOWED[case]
     assert len(frames) >= len(manim) + 2
@@ -1009,7 +1046,7 @@ def test_a_following_camera_asked_to_shift_stays_on_its_point_as_manims_does(pld
     """Pinned Manim, the frame following a dot at (2, 0) by an updater at height 6, then
     `frame.animate.shift([1.5, -0.5, 0])`: centre (2, 0), height 6, on every captured frame
     (11). The shift is dropped, as a centre asked of a following camera is."""
-    s = TL.Scene(fps=FPS)
+    s = TL.Scene(fps=FPS, frame_clock="manim")
     dot = square(0.2, at=(1.9, -0.1), key="dot")
     carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
     s.add(dot, carrier)
