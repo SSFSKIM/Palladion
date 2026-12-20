@@ -187,23 +187,29 @@ class PresenceMixin:
     """The compiler's presence: it reads `items`, `places`, `intervals`, `item_of`,
     `touched`, `extra_exprs`, `order` and `core` from the compiler."""
 
-    def _walk_presence(self, item: Item, cleanup) -> None:
+    def _walk_presence(self, item: Item, cleanup) -> list[int]:
         """Each item's presence in the timeline's order: (item, interval its introductions
         start, interval its removals and end introductions end, the two orders). A lagged
         group's members appear at its start and leave at its end, and a Succession's
         members begin at their own starts and are cleaned up at its end (or at the end of
         the outermost group that holds it), as Manim's `_setup_scene` and
         `clean_up_from_scene` run. On the default clock a Succession's member is cleaned up at
-        its own end, where its effect is released (a nested group's members at that group's)."""
+        its own end, where its effect is released (a nested group's members at that group's).
+
+        Returns the indices into `presence_items` of the entries whose end edge is `item`'s
+        own end, what nothing it holds hands off after: a leaf's entry; a handed
+        Succession's last member's (and its own); a group's, or an unhanded Succession's,
+        ends at the clean-up edge it was walked with. `_group_walk` deals those among its
+        clean-ups where they fall on its end."""
         from palladion.narration.narration import Narration
 
         item = played(item)
         if isinstance(item, (Sequential, Parallel)):
             for c in item.items:
                 self._walk_presence(c, cleanup)
-            return
+            return []
         if isinstance(item, Narration):
-            return
+            return []
         iv = self.intervals[id(item)]
         if isinstance(item, Succession):
             end_iv = cleanup or iv
@@ -212,70 +218,78 @@ class PresenceMixin:
             # and no later cleanup undoes a re-entry. A remover group keeps the group's end.
             handed = not self._manim_clock() and not getattr(item, "remover", False)
             first = len(self.presence_items)
-            for a in item.animations:
-                self._walk_presence(a, None if handed else end_iv)
-            if handed and len(self.presence_items) > first:  # its last member's end is its own (`_group_walk`)
-                end = self.presence_items[-1][0]
-                self.__dict__.setdefault("_succession_ends", {})[id(end)] = end
+            ends: list[int] = []
+            for a in item.animations:  # a handed member's end is a hand-off unless it is the last
+                ends = self._walk_presence(a, None if handed else end_iv)
+            if not handed:  # every member's end is at the clean-up edge
+                ends = [k for k in range(first, len(self.presence_items)) if self.presence_items[k][2] is end_iv]
             extra = _own_presence(item, Succession)  # its own, at its start and its cleanup edge
             if extra:
                 self._presence_of(item, iv, end_iv)
                 self.presence_methods[id(item)] = extra
-            return
-        if isinstance(item, AnimationGroup):
-            self._group_walk(item, iv, cleanup or iv)
-            return
+                ends = [*ends, len(self.presence_items) - 1]
+            return ends
+        if isinstance(item, AnimationGroup):  # one a Succession defers ends there only if the Succession says so
+            return self._group_walk(item, iv, cleanup or iv, cleanup is None)
         self._presence_of(item, iv, cleanup or iv)
+        return [len(self.presence_items) - 1]
 
-    def _group_walk(self, g: AnimationGroup, iv, end_iv) -> None:
+    def _group_walk(self, g: AnimationGroup, iv, end_iv, ends_there: bool = True) -> list[int]:
         """A group's members (nested groups' and Successions' too) and what the group adds
         of its own (an override of `introduces`, `introduces_at_end`, `removes`, `places`
         or `places_at_end`, after its members), walked in member order, as Manim's group
-        begins every member and then runs `clean_up_from_scene` on each in member order:
-        the orders the walk gave are then dealt again, every start before every cleanup,
-        each in the walk's order (a Succession's members' cleanups, at the group's end,
-        where the Succession stands among the members). A handed Succession's members (on
-        the default clock, each ending at its own end) keep the walk's order among
-        themselves, dealt among the starts where the Succession stands, so an instant
-        removal and a re-introduction after it stay in that order; only the Succession's
-        own end (its last member's) is dealt among the cleanups, where it stands."""
+        begins every member and then runs `clean_up_from_scene` on each in member order.
+
+        The walk's orders are dealt again by one rule: every edge keeps the order the walk
+        gave it (starts in member order, a Succession's hand-offs in its own order), except
+        the clean-ups, which come after all of them, in member order. A clean-up is an end
+        at `end_iv`'s end: one the group defers there, or a member's own end
+        (`_walk_presence`'s return: a handed Succession's last member's, a nested group's
+        clean-ups) where its window ends on the group's end in the group's own time
+        (`_group_presence`; `ends_there`: whether this group's own end is `end_iv`'s). An
+        end that falls earlier, or one a later member of its Succession hands off from,
+        keeps its place, so an instant removal and a re-introduction after it stay in that
+        order however the Successions around them nest or a group wraps its instant members.
+        Returns the clean-ups' indices into `presence_items`: the ends at `end_iv`'s end."""
         first = len(self.presence_items)
-        self._group_presence(g, iv, end_iv)
+        own_ends = self._group_presence(g, iv, end_iv, ends_there)
         extra = _own_presence(g)
         if extra:
             self._presence_of(g, iv, end_iv)
             self.presence_methods[id(g)] = extra
         walked = self.presence_items[first:]
+        late = sorted({k for k, e in enumerate(walked) if e[2] is end_iv} | {k - first for k in own_ends})
+        cleaned = set(late)
         numbers = sorted(o for e in walked for o in (e[3], e[4]))
-        ends = self.__dict__.get("_succession_ends", {})
-        last = {id(e[0]) for e in walked if ends.get(id(e[0])) is e[0]}
-        late = [k for k, e in enumerate(walked) if e[2] is end_iv or id(e[0]) in last]  # ends among the cleanups
-        deal: list = []  # (order the walk gave, entry, 3 | 4) in the order dealt
-        run: list = []  # consecutive handed entries' edges, in the walk's own orders
-        for k, e in enumerate(walked):
-            if e[2] is end_iv:
-                deal.extend(sorted(run))
-                run = []
-                deal.append((e[3], k, 3))
-            else:
-                run += [(e[3], k, 3)] + ([] if id(e[0]) in last else [(e[4], k, 4)])
-        deal.extend(sorted(run))
-        deal += [(walked[k][4], k, 4) for k in late]
+        deal = sorted([(e[3], k, 3) for k, e in enumerate(walked)]
+                      + [(e[4], k, 4) for k, e in enumerate(walked) if k not in cleaned])
+        deal += [(walked[k][4], k, 4) for k in late]  # in member order
         got = [list(e) for e in walked]
         for number, (_, k, which) in zip(numbers, deal, strict=True):
             got[k][which] = number
         self.presence_items[first:] = [tuple(e) for e in got]
+        return [first + k for k in late]
 
-    def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
+    def _group_presence(self, g: AnimationGroup, iv, end_iv, ends_there: bool = True) -> list[int]:
         """A lagged group's members begin with it (nested groups' too); a Succession among
-        them makes its own intervals."""
-        for a in g._played():
+        them makes its own intervals. Returns the members' own ends (`_walk_presence`) that
+        fall on `end_iv`'s end: a member's whose window ends at the group's end in the
+        group's own time (Manim's timings: a linear group retimes its members uniformly),
+        the group's own end being there (`ends_there`)."""
+        from .composition import _exact
+
+        ends: list[int] = []
+        for (_, stop), a in zip(g.timings, g._played(), strict=True):
+            there = ends_there and _exact(stop) == _exact(g.max_end_time)
             if isinstance(a, Succession):
-                self._walk_presence(a, end_iv)
+                got = self._walk_presence(a, end_iv)
+                ends += got if there else []
             elif isinstance(a, AnimationGroup):
-                self._group_walk(a, iv, end_iv)
+                ends += self._group_walk(a, iv, end_iv, there)
             else:
                 self._presence_of(a, iv, end_iv)
+                ends.append(len(self.presence_items) - 1)
+        return ends
 
     def _presence_of(self, a: Item, start_iv, end_iv) -> None:
         self.order += 1
