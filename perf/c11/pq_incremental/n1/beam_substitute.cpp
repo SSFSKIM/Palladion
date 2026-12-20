@@ -68,7 +68,7 @@ Bytes convert(View patch,const Grid& grid,Work& work){
         const U code=r.var(),gap=code>>2;
         demand((code&3)==3&&gap<tape::positions-next);
         const U key=next+gap;
-        // Negative: counts and presence alone, without grid identity.
+        demand(key==grid.key(i));
         next=key+1;
         Site s{};
         s.x=int(key/1080);s.y=int(key%1080);
