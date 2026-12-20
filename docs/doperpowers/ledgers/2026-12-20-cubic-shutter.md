@@ -238,6 +238,76 @@ SHA-256 `48472380c58b13b5f5b047abc99e45f78d940a7a75ce08abbc997e539af79404`,
 the preceding independent fresh result. This tests isolation, not
 container byte identity, picking, a full shot or throughput.
 
+### Pay for motion rather than re-resolving the whole support
+
+Private CPU, same package and first 15 frames. **Prefer lane overrides
+and direct replacement on a known canvas** for this workload. Keep
+the tight atlas when the additional opening cannot be retained. The
+figures count different things: a site is one pixel at one shutter
+instant sent through the pixel program; a load is a packed record
+consumed during folding, not during difference detection.
+
+| Candidate | Resolved sites | Fold loads | Anchor bytes compared¹ | Later patches B | Encoder handoff B |
+|---|---:|---:|---:|---:|---:|
+| [Tight atlas](2026-12-20-tight-pages.counts) | 18,299,712 | 18,299,712 | — | — | 12,060,444 |
+| [Opening + exact pages](2026-12-20-opening-replay.counts) | 14,164,128 | 8,183,840 | 203,970,048 | 66,898,432 | 12,060,444 |
+| [Also skip clean folds](2026-12-20-dirty-output.counts) | 14,164,128 | 6,193,152 | 203,970,048 | 66,898,432 | 4,097,692 |
+| [Also exclude blockers and pack lanes](2026-12-20-lane-overrides.counts) | 6,857,664 | 3,026,977 | 87,066,624 | 17,284,920 | 4,097,692 |
+
+¹ One opening operand per non-seed candidate page, 512 B. Not a
+hardware traffic counter. Later patch payload includes an 8 B
+first-index/bitset per differing page in the lane arm. Charge header
+directories separately; anchor payload includes its own directory.
+Peak later patch vector capacity dropped from 7,340,032 to 1,949,696 B.
+The lane arm retains **4,234,700 B in addition to** the 6,032,092 B
+program peak, excluding allocator overhead and transient compilation
+or staging. It still resolves the opening when seeding and does not
+eliminate the 124,416,000 B of dense codec input. This isn't a native
+speed or memory measurement.
+
+- [Opening](../../../perf/c11/pq_incremental/n1/opening.cpp):
+  seed unpruned records and rank+1 owners. Rebind IDs independently
+  of colour. Later overrides are relative to that same opening, not
+  to the prior pose. Retain it through the last consumer, including
+  replacement of the underlying geometry program partway through a
+  shutter. A missing ordinary page means blank; a missing override
+  means opening. Supplying an external opening revokes pairing.
+- [Blockers](../../../perf/c11/pq_incremental/n1/prior.h):
+  the high posting byte can replace the conservative mask only on
+  the same program with white premultiplied paints and unchanged
+  opaque flags. Treat point samples separately. A simple pixel has
+  one blended area, not independent sample colours. A complex one
+  needs a bounded common refinement or a full reset. The diagnostic
+  [five paired visits](2026-12-20-white-prior.counts) included two
+  visits to frame 1: 125,034 candidate page-steps became 53,123
+  before replay; 46,847 changed. The serving arm keeps no diagnostic
+  masks beside the posting.
+- [Delivery](../../../cpp/render/regions/tests/grid_test.cpp):
+  on the same program, fixed black view and uninterrupted ordered
+  writer, union the previous exposure's later differences, the change
+  between openings and the current later differences. Outside that
+  union both shutters contain the same repeated record. This is a
+  colour proof, **not** a pick proof. Mixed support or an unavailable
+  predecessor forces full delivery. The receiver retains the last
+  full support even across partial updates. Two full pushes and 13
+  patches: 31,064 pages and three restorations, 12,270,976 canvas
+  bytes written including initialization. No prior RGBA at sender.
+- [Comparing finished pictures](2026-12-20-delivery-delta.counts)
+  instead sent 2,719,531 B but had to compare 22,512,496 B and did
+  not avoid any fold. Do not credit it with upstream savings.
+  [Split folding](2026-12-20-split.counts) is a different CPU arm
+  on the original candidate sets, not part of this writer.
+
+At `9f8fc6d0a` an identical exposure replayed all 1,220,192 sites.
+At `f3d577de9` a supplied opening exposed a stale pairing, and all
+12,060,444 B were still sent. At `d6294479f` all three tighter work
+checks failed. At `bdc3023aa` seven controls passed, including full
+packed, linear, RGBA and pick comparison on 19 requests (0, 1, 1,
+2–14, 60, 599, 1), an external opening, white and partial barriers,
+and independent decode of the closed sequential file to the original
+fresh digest. The repeated request and seeks are not part of the
+15-frame totals.
+
 ### Resource association
 
 The [index](../../../cpp/scene/include/palladion/scene/path_bounds.h)
