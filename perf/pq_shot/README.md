@@ -106,6 +106,10 @@ for the same reuse:
   [Overlay-only fold](overlay_fold.md) compares an exact 32 B
   state with reading already-live records at final consumption;
   point-alpha splits can change an output byte even without a view.
+  [Package comparison](no_view_fold.md) checks both against the dense
+  recurrence on 15 real w_math frames. All eight compact directories
+  coincide within 14 of them; prefer testing a shared mask before
+  more state compression.
   A [bounded channel table](channel.md) helps only with opaque states;
   [whole-path streaming](front.md) loses on producer memory. A different
   [source-curve order](cursor.md) recovers much of that cost at 1080p,
