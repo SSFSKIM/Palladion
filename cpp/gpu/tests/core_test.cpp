@@ -6,7 +6,7 @@
 // disagreements with production (and pins 5-8) and the shared closure turned red, each asserting only what a caller
 // observes (what is reported or answered, who is called and how often, what is made). Any restructure of how waiting,
 // deficit wakes, lineage or a met cut are recorded keeps them green. One filter runs them all:
-//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed
+//   --gtest_filter=Room.APlacementHeldBehindAGrowthInheritsItsObstaclesAndTheStallIsReported:Room.AStaleTicketsWakeEndsNoWaitingAndTheGrowthCircleIsStillRefused:Room.ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives:Room.APassOpenRefusalIsItsOwnRecordingsLineageSoAnotherRecordingsFirstWaits:Room.AStallClosedOnlyByASpeculativeFreeIsJudgedWhenTheFreeCompletes:Room.APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed:Room.S12AFramesLoanSmallerThanTheRefusedChunkIsGivenBackNotAnsweredNever:Room.TheStandingRefusalsGiveBackDecidesTheWholeRequestAgainAndServesIt:Room.AnAttemptALimitCutUndidHandsBackNoLineageAndItsRetryIsAnArrival:Room.ARetryHeldBackAtTheGateKeepsItsLineage:Room.APlacementRefusedForCreditWhoseChunkTheDeviceRefusedIsInTheDevicesStall:Room.ASecondResizeWaitsWhileTheFirstIsInFlightAndNeverIsJudgedFirst:FramePool.ALimitLoweredBeforeAPlacementsUnstartedMakeAnswersTheRegion:Room.AYoungerGrowthThatFitsWaitsBehindAnOlderOneAndTheCircleRefusesTheYoungest:Delivery.AReadbackHoldsTopUpInAStalledScopeAnswersAHolderEnds:Room.AStallLinkedThroughNodesEachHeldByTheOtherAloneIsReported:Room.ACohortsLastExitIsNotAStallBeforeItsRecoveryCompletes:Room.AToldDeviceRecordWhoseTicketWokeKeepsThePressureStepDue:Room.ARegisteredGrowthStillWaitsAfterItsFrameAsksForWhatItHolds:Room.ALocalDeficitItsOwnRoomAnsweredClosesNoGrowthCircle:Room.AServedNormalMakeEndsTheRequestsEarlierLineage:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsCreditIsDecidedAgain:FramePool.AnUnclaimedPlacementsTicketIsCalledAtOnceAndItsRetryWaitsAfresh:Room.AnOlderCallsExitKeepsTheNewerRefusalAnotherCallRecordedOnTheFrame:Room.AGrowthsCallbackIsTakenInWithoutACopyAndRegisteredWhole:Room.AFrameDroppedWithoutAReleaseEndsItsWaiting:FramePool.ACutAPlacementsMakeMetIsAnsweredBeforeItsLocalReservationIsCheckedAgain:Room.AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed:Room.AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
@@ -7603,6 +7603,53 @@ TEST(Room, AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed) {
         << "A's told refusal ended with its growth: C waits alone";
     C.frame->release();
     A.frame->release();
+}
+
+// A grow while the frame's growth waits is a call (D1; the medium read of 366932730..f5f2d85ce, finding 2): it ends the
+// told refusal beside the growth, the growth waiting on. As AToldRefusalBesideAGrowthWaitsOnWhenTheGrowthIsServed, until
+// A, told, calls grow before B ends: for a small scratch graph its arena holds (Granted, nothing short), or for bytes
+// (Refused: its growth waits). B ends and serves A's growth; C's stream region then waits where only A and C hold, and
+// A no longer waits: C waits alone, a plain Wait (a told record that outlived A's call would tell C the stall).
+TEST(Room, AGrowWhileItsGrowthWaitsIsACallThatEndsItsToldRefusal) {
+    for (const bool graphForm : {true, false}) {
+        SCOPED_TRACE(graphForm ? "grow for a graph" : "grow for bytes");
+        DeviceOptions o;
+        o.budgets.frame = 16 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget* c = f.d().frameBudget().child("c", 2 * MiB);
+        ASSERT_TRUE(c);
+        Reservation one, half;
+        one.scratch = 1 * MiB, half.scratch = 512 * KiB;
+        Admission A = f.d().admit(*c, one), B = f.d().admit(*c, one);
+        ASSERT_TRUE(A.frame && B.frame) << A.what << " / " << B.what;
+        const Frame::StreamAnswer b = B.frame->stream(1, 256 * KiB);  // past B's reservation: credit c lacks
+        ASSERT_TRUE(b.bytes.empty() && b.refused.waits());
+        std::atomic<int> aDone{0};
+        ASSERT_EQ(A.frame->grow(kWholeFrame, 512 * KiB, [&](bool, const std::string&) { ++aDone; }), Grow::Waiting);
+        const Frame::StreamAnswer a = A.frame->stream(1, 256 * KiB);  // behind its own growth
+        ASSERT_TRUE(a.bytes.empty());
+        ASSERT_EQ(a.refused.action(), Refusal::Action::AHolderEnds) << "A's refusal beside its growth was not told";
+        if (graphForm) {
+            Builder gb;
+            gb.compute({{gb.scratch(64 * KiB), W, kStageCompute}});
+            const PassGraph g = gb.build();
+            EXPECT_EQ(A.frame->grow(g, [](bool, const std::string&) {}), Grow::Granted);
+        } else {
+            EXPECT_EQ(A.frame->grow(2, 64 * KiB, [](bool, const std::string&) {}), Grow::Refused);
+        }
+        EXPECT_TRUE(detail::frameWaitView(*A.frame).waiting) << "A's call ended its growth's waiting";
+        EXPECT_FALSE(detail::frameWaitView(*A.frame).told) << "A's call left its told refusal";
+        B.frame->release();
+        ASSERT_EQ(aDone.load(), 1) << "B's end did not serve A's growth";
+        Admission C = f.d().admit(*c, half);
+        ASSERT_TRUE(C.frame) << C.what;
+        const Frame::StreamAnswer cAnswer = C.frame->stream(1, 256 * KiB);
+        ASSERT_TRUE(cAnswer.bytes.empty());
+        EXPECT_TRUE(cAnswer.refused.waits()) << "C's region does not wait";
+        EXPECT_EQ(cAnswer.refused.action(), Refusal::Action::None) << "A's told refusal outlived its grow: C told a stall";
+        C.frame->release();
+        A.frame->release();
+    }
 }
 
 // An attempt a lowered limit undid hands back no lineage (D11, P1's text: the entry is cleared as it leaves), so the

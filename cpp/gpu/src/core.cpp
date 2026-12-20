@@ -3434,9 +3434,11 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
     Grow result = Grow::Refused;
     {
         DeviceLock l(dev_->m_);
-        if (!released_ && !wait().growthRegistered) {
-            dev_->beginCall(*this);  // its next call ends its waiting
-            result = growLocked(key, charges::growth(bytes), {}, done, d);
+        if (!released_) {
+            // A call: it ends the refusal its frame waits on, told or not (D1), a registered growth waiting on, though
+            // a second growth is refused while one waits.
+            dev_->beginCall(*this);
+            if (!wait().growthRegistered) result = growLocked(key, charges::growth(bytes), {}, done, d);
         }
     }
     runAll(d);
@@ -3457,7 +3459,7 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
     {
         DeviceLock l(dev_->m_);
         if (!released_) {
-            if (!wait().growthRegistered) dev_->beginCall(*this);  // its next call ends its waiting
+            dev_->beginCall(*this);  // a call: it ends the refusal it waits on, told or not, a registered growth waiting on
             std::vector<Place> places = dev_->placesOf(graph);
             const uint64_t size = shortfallOf(places);
             // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
