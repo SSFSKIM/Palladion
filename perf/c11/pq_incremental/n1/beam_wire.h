@@ -178,6 +178,95 @@ inline void countType(Cost& w,U tag,size_t n){
     w.groups+=tag==2;w.fans+=n;
     if(tag==3)w.copied+=n;
 }
+
+// Predictors are local to one address. The resident receiver can
+// index and replace these same bodies without re-encoding a suffix.
+inline void writeBody(Writer& w,const Site& s){
+    auto& c=w.cost;
+    Plan plan(s,c);
+    const U raw=mode(plan.raw,plan.payload,256);
+    const U owner=mode(plan.owner,4*std::popcount(plan.owner),64);
+    U type=0;
+    while(type<3 && repeated[type]!=plan.types)++type;
+    w.put(raw|(owner<<2)|(type<<4),1);
+    size_t at=w.out.size();
+    if(raw==2)w.put(plan.raw,2);
+    for(U k=0;k<16;++k)if(raw==3||(plan.raw&(1u<<k))){
+        ++c.rawUpdates;
+        const U mask=raw==3?255:plan.fields[k];
+        if(raw!=3)w.put(mask,1);
+        for(U j=0;j<8;++j)if(mask&(1u<<j))w.put(s.steps[k].raw[j],2);
+    }
+    c.stock+=w.out.size()-at;
+    at=w.out.size();
+    if(owner==2)w.put(plan.owner,2);
+    for(U k=0;k<16;++k)if(owner==3||(plan.owner&(1u<<k))){
+        ++c.ownerUpdates;
+        w.put(s.steps[k].owner,4);
+    }
+    c.owners+=w.out.size()-at;
+    if(type==3){w.put(plan.types,4);c.tags+=4;}
+    at=w.out.size();
+    Fans fans;
+    for(U k=0;k<16;++k){
+        const U tag=(plan.types>>(2*k))&3;
+        const auto& edges=s.steps[k].edges;
+        countType(c,tag,edges.size());
+        if(tag!=2)continue;
+        demand(edges.size()<=UINT32_MAX);
+        w.var(U(edges.size()));
+        for(const auto& e:edges)fans.send(e,w);
+    }
+    c.geometry+=w.out.size()-at;
+}
+inline void readBody(Reader& r,Site& s,U flags){
+    auto& c=r.cost;
+    demand(flags<64);
+    const U raw=flags&3,owner=(flags>>2)&3,type=flags>>4;
+    size_t at=r.data.size();
+    const U changes=updates(r,raw);
+    for(U k=0;k<16;++k){
+        auto& record=s.steps[k];
+        if(k)record.raw=s.steps[k-1].raw;
+        if(!(changes&(1u<<k)))continue;
+        ++c.rawUpdates;
+        const U fields=raw==3?255:U(r.get(1));
+        demand(fields!=0);
+        for(U j=0;j<8;++j)if(fields&(1u<<j))record.raw[j]=uint16_t(r.get(2));
+    }
+    c.stock+=at-r.data.size();
+    at=r.data.size();
+    const U labels=updates(r,owner);
+    U current=0;
+    for(U k=0;k<16;++k){
+        if(labels&(1u<<k)){current=U(r.get(4));++c.ownerUpdates;}
+        s.steps[k].owner=current;
+    }
+    c.owners+=at-r.data.size();
+    const U types=type<3?repeated[type]:U(r.get(4));
+    if(type==3)c.tags+=4;
+    at=r.data.size();
+    Fans fans;
+    const Record* previous=nullptr;
+    for(U k=0;k<16;++k){
+        auto& record=s.steps[k];
+        const U tag=(types>>(2*k))&3;
+        record.type=tag==3?Type::Boundary:Type(tag);
+        if(tag==2){
+            const U count=r.var();
+            demand(count&&count<=r.data.size()/2);
+            record.edges.reserve(count);
+            for(U j=0;j<count;++j)record.edges.push_back(fans.read(r));
+            previous=&record;
+        }else if(tag==3){
+            demand(previous!=nullptr);
+            record.edges=previous->edges;
+        }
+        c.allocated+=record.edges.capacity()*sizeof(Edge);
+        countType(c,tag,record.edges.size());
+    }
+    c.geometry+=at-r.data.size();
+}
 } // namespace tape
 
 inline std::vector<uint8_t> encode(const std::vector<Site>& all){
@@ -196,41 +285,7 @@ inline std::vector<uint8_t> encode(const std::vector<Site>& all){
         demand(index>=next&&index<positions);
         w.var(index-next);next=index+1;
         c.address+=w.out.size()-start;
-        Plan plan(s,c);
-        const U raw=mode(plan.raw,plan.payload,256);
-        const U owner=mode(plan.owner,4*std::popcount(plan.owner),64);
-        U type=0;
-        while(type<3 && repeated[type]!=plan.types)++type;
-        w.put(raw|(owner<<2)|(type<<4),1);
-        size_t at=w.out.size();
-        if(raw==2)w.put(plan.raw,2);
-        for(U k=0;k<16;++k)if(raw==3||(plan.raw&(1u<<k))){
-            ++c.rawUpdates;
-            const U mask=raw==3?255:plan.fields[k];
-            if(raw!=3)w.put(mask,1);
-            for(U j=0;j<8;++j)if(mask&(1u<<j))w.put(s.steps[k].raw[j],2);
-        }
-        c.stock+=w.out.size()-at;
-        at=w.out.size();
-        if(owner==2)w.put(plan.owner,2);
-        for(U k=0;k<16;++k)if(owner==3||(plan.owner&(1u<<k))){
-            ++c.ownerUpdates;
-            w.put(s.steps[k].owner,4);
-        }
-        c.owners+=w.out.size()-at;
-        if(type==3){w.put(plan.types,4);c.tags+=4;}
-        at=w.out.size();
-        Fans fans;
-        for(U k=0;k<16;++k){
-            const U tag=(plan.types>>(2*k))&3;
-            const auto& edges=s.steps[k].edges;
-            countType(c,tag,edges.size());
-            if(tag!=2)continue;
-            demand(edges.size()<=UINT32_MAX);
-            w.var(U(edges.size()));
-            for(const auto& e:edges)fans.send(e,w);
-        }
-        c.geometry+=w.out.size()-at;
+        writeBody(w,s);
         c.peakSite=std::max(c.peakSite,w.out.size()-start);
     }
     c.report(true,all.size(),w.out.size(),sizeof(w)+sizeof(Plan)+sizeof(Fans)+sizeof(Words));
@@ -254,51 +309,7 @@ inline std::vector<Site> decode(std::span<const uint8_t> bytes){
         s.x=int(index/1080);s.y=int(index%1080);next=index+1;
         c.address+=start-r.data.size();
         const U flags=U(r.get(1));
-        demand(flags<64);
-        const U raw=flags&3,owner=(flags>>2)&3,type=flags>>4;
-        size_t at=r.data.size();
-        const U changes=updates(r,raw);
-        for(U k=0;k<16;++k){
-            auto& record=s.steps[k];
-            if(k)record.raw=s.steps[k-1].raw;
-            if(!(changes&(1u<<k)))continue;
-            ++c.rawUpdates;
-            const U fields=raw==3?255:U(r.get(1));
-            demand(fields!=0);
-            for(U j=0;j<8;++j)if(fields&(1u<<j))record.raw[j]=uint16_t(r.get(2));
-        }
-        c.stock+=at-r.data.size();
-        at=r.data.size();
-        const U labels=updates(r,owner);
-        U current=0;
-        for(U k=0;k<16;++k){
-            if(labels&(1u<<k)){current=U(r.get(4));++c.ownerUpdates;}
-            s.steps[k].owner=current;
-        }
-        c.owners+=at-r.data.size();
-        const U types=type<3?repeated[type]:U(r.get(4));
-        if(type==3)c.tags+=4;
-        at=r.data.size();
-        Fans fans;
-        const Record* previous=nullptr;
-        for(U k=0;k<16;++k){
-            auto& record=s.steps[k];
-            const U tag=(types>>(2*k))&3;
-            record.type=tag==3?Type::Boundary:Type(tag);
-            if(tag==2){
-                const U count=r.var();
-                demand(count&&count<=r.data.size()/2);
-                record.edges.reserve(count);
-                for(U j=0;j<count;++j)record.edges.push_back(fans.read(r));
-                previous=&record;
-            }else if(tag==3){
-                demand(previous!=nullptr);
-                record.edges=previous->edges;
-            }
-            c.allocated+=record.edges.capacity()*sizeof(Edge);
-            countType(c,tag,record.edges.size());
-        }
-        c.geometry+=at-r.data.size();
+        readBody(r,s,flags);
         c.peakSite=std::max(c.peakSite,start-r.data.size());
     }
     demand(r.data.empty());
