@@ -50,7 +50,7 @@ class ReplacementTransform(Morphing):
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool = True, introducer: bool = False, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None):
         if remover:  # Manim removes the source, then cannot find it to replace (Scene.replace)
             raise ValueError(f"{type(self).__name__}: remover=True takes the source off before the target replaces "
                              "it, which Manim refuses (Could not find it in scene)")
@@ -85,7 +85,7 @@ class Transform(Morphing):
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
                  path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
-                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
                  introducer: bool = False, key: str | None = None):
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,

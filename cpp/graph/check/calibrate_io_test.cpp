@@ -262,6 +262,165 @@ TEST(CalibrateIo, TightChargesIncludeTheBandEdgeAndRejectExcessByName) {
 }
 
 // A comment must never release a row. The two verdicts bind the sweep's exact bytes and the actual prices lowered.
+// The original tape.fixup verdict's digest, not one obtained by running this writer.
+// Replay the notes where they appeared, since they too are inside the sealed bytes.
+TEST(CalibrateIo, SingleCandidateKeepsTheRecordedV3Seal) {
+  const auto original = read_calibration_artifact(PLD_GRAPH_CALIBRATE_SINGLE_V3);
+  ASSERT_TRUE(original);
+  ASSERT_EQ(original->specs.size(), 1u);
+  ASSERT_EQ(original->sweep_digest, "blake3:4561414fc736be279a46cda4def53c52e4a78052889189e47a0f3542eda1eb02");
+  for (bool implicit : {true, false}) {
+    const TempFile file;
+    CalibrationArtifactWriter writer;
+    ASSERT_TRUE(implicit ? writer.open(file.path, original->specs)
+                         : writer.open(file.path, original->specs, {"tape.fixup"}, nullptr));
+    std::ifstream source(PLD_GRAPH_CALIBRATE_SINGLE_V3);
+    std::size_t index = 0;
+    for (std::string line; std::getline(source, line);) {
+      if (line.starts_with("# note ")) ASSERT_TRUE(writer.note(line.substr(7)));
+      if (line.starts_with("point ")) ASSERT_TRUE(writer.add(original->points.at(index++)));
+    }
+    ASSERT_TRUE(writer.close());
+    const auto replay = read_calibration_artifact(file.path);
+    ASSERT_TRUE(replay);
+    EXPECT_EQ(replay->sweep_digest, original->sweep_digest);
+  }
+}
+
+// In v3 an empty name is still a name: publish=, name= and fit= all have the same empty value.
+TEST(CalibrateIo, EmptySingletonNameStillRoundTripsInV3) {
+  const std::vector<NamedSpec> specs{{"", calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front().spec}};
+  const auto points = filter_sweep();
+  const auto seal = format_calibration_artifact(specs, points);
+  ASSERT_NE(seal.find(" publish=\nspec name= hash="), std::string::npos);
+  std::string error;
+  EXPECT_TRUE(parse_calibration_artifact(seal, &error)) << error;
+  const auto fit = calibrate_cost(points, specs.front().spec);
+  ASSERT_EQ(fit.provenance, Cost::Provenance::Calibrated);
+  const TempFile file;
+  CalibrationArtifactWriter w;
+  ASSERT_TRUE(w.open(file.path, specs, &error)) << error;
+  for (const auto& p : points) ASSERT_TRUE(w.add(p));
+  ASSERT_TRUE(w.close());
+  EXPECT_EQ(contents(file), seal);
+  ASSERT_TRUE(w.verdict("", fit.envelope, "", "", &error)) << error;
+  EXPECT_NE(contents(file).find(" fit= row="), std::string::npos);
+  ASSERT_TRUE(clear_calibration_guard(file.path, false, &error)) << error;
+  const auto a = read_calibration_artifact(file.path, &error);
+  ASSERT_TRUE(a) << error;
+  EXPECT_EQ(a->candidates, (std::vector<std::string>{""}));
+  EXPECT_EQ(a->row_name, "");
+  EXPECT_EQ(a->status.state, CalibrationState::Calibrated);
+  EXPECT_EQ(refit_calibration(*a, specs.front().spec).provenance, Cost::Provenance::Calibrated);
+}
+
+TEST(CalibrateIo, NonFrontCandidateOwnsTheVerdictDigestAndBothClearances) {
+  const TempFile file;
+  auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  std::swap(specs[0], specs[1]);
+  specs[0].name = "first";
+  specs[1].name = "second, fit";
+  specs.push_back({"other", specs[1].spec});
+  const auto points = filter_sweep();
+  const auto fit = calibrate_cost(points, specs[1].spec);
+  ASSERT_EQ(fit.provenance, Cost::Provenance::Calibrated);
+  CalibrationArtifactWriter w;
+  std::string error;
+  ASSERT_TRUE(w.open(file.path, specs, {"first", "second, fit"}, &error)) << error;
+  for (const auto& p : points) ASSERT_TRUE(w.add(p));
+  ASSERT_TRUE(w.close());
+  const auto seal = contents(file);
+  EXPECT_NE(seal.find(" publish=first candidates=first,second%2C%20fit\n"), std::string::npos);
+  EXPECT_FALSE(w.verdict("other", fit.envelope, "", "", &error));
+  EXPECT_NE(error.find("other"), std::string::npos) << error;
+  EXPECT_EQ(contents(file), seal);
+  ASSERT_TRUE(w.verdict("second, fit", fit.envelope, "", "", &error)) << error;
+  const auto verdicts = contents(file);
+  EXPECT_FALSE(w.verdict("first", fit.envelope, "", "", &error));
+  EXPECT_NE(error.find("second verdict"), std::string::npos) << error;
+  EXPECT_EQ(contents(file), verdicts);
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  ASSERT_TRUE(clear_calibration_guard(file.path, false, &error)) << error;
+  expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
+  const auto a = read_calibration_artifact(file.path);
+  ASSERT_TRUE(a);
+  EXPECT_TRUE(a->sweep_cleared && a->chain_cleared);
+  EXPECT_EQ(a->row_name, "second, fit");
+  EXPECT_EQ(a->row_digest, calibration_row_digest(fit.envelope));
+  EXPECT_EQ(refit_calibration(*a, specs[1].spec).provenance, Cost::Provenance::Calibrated);
+  EXPECT_EQ(refit_calibration(*a, "first", specs[0].spec).provenance, Cost::Provenance::Provisional);
+  auto changed = *a;
+  changed.row_digest = calibration_row_digest(Cost{});
+  EXPECT_NE(refit_calibration(changed, specs[1].spec).refusal.find("row digest"), std::string::npos);
+
+  changed = *a;
+  changed.row_name = "other";  // same terms, same row digest, but never declared as a candidate
+  EXPECT_TRUE(refit_calibration(changed, specs[2].spec).refused);
+
+  const auto reject = [&](std::string text, const std::string& expected) {
+    std::ofstream(file.path) << text;
+    const auto status = calibration_status(file.path);
+    EXPECT_EQ(status.state, CalibrationState::Unreadable) << status.reason;
+    EXPECT_NE(status.reason.find(expected), std::string::npos) << status.reason;
+    EXPECT_FALSE(clear_calibration_guard(file.path));
+    EXPECT_EQ(contents(file), text);
+  };
+  const std::string field = "fit=second%2C%20fit";
+  auto forged = verdicts;
+  // Keep the verdicts in agreement: only membership in the sealed list rules this spec out.
+  ASSERT_NE(forged.find(field), forged.rfind(field));
+  forged.replace(forged.rfind(field), field.size(), "fit=other");
+  forged.replace(forged.find(field), field.size(), "fit=other");
+  reject(forged, "verdict does not name a unique publishable fit: other");
+  forged = verdicts;
+  reject(forged.replace(forged.rfind(field), field.size(), "fit=first"), "another fit");
+  reject(verdicts + verdicts.substr(seal.size()), "second verdict");
+  forged = seal;
+  reject(forged.replace(forged.find("candidates=") + 11, 5, "missing"), "missing");
+  forged = verdicts;
+  reject(forged.replace(forged.find("candidates=") + 11, 5, "other"), "sweep digest");
+  // A separately cleared chain has to name this same selection, too.
+  const auto chain = verdicts.substr(verdicts.find("chain-verdict "));
+  ASSERT_TRUE(w.open(file.path, specs, {"first", "second, fit"}, &error)) << error;
+  for (const auto& p : points) ASSERT_TRUE(w.add(p));
+  ASSERT_TRUE(w.close());
+  ASSERT_TRUE(w.verdict("second, fit", fit.envelope, "", std::nullopt));
+  ASSERT_TRUE(clear_calibration_guard(file.path));
+  expect_status(file, CalibrationState::ChainOwed, 6, "chain-owed");
+  std::ofstream(file.path, std::ios::app) << chain;
+  ASSERT_TRUE(clear_calibration_guard(file.path, true, &error)) << error;
+  expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
+
+  // The compatibility field does not implicitly add the front spec to an explicit set.
+  ASSERT_TRUE(w.open(file.path, specs, {"second, fit", "other"}, &error)) << error;
+  for (const auto& p : points) ASSERT_TRUE(w.add(p));
+  ASSERT_TRUE(w.close());
+  EXPECT_FALSE(w.verdict("first", fit.envelope, "", "", &error));
+  EXPECT_NE(error.find("first"), std::string::npos) << error;
+  ASSERT_TRUE(w.verdict("other", fit.envelope, "", "", &error)) << error;
+  ASSERT_TRUE(clear_calibration_guard(file.path));
+  expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
+}
+
+TEST(CalibrateIo, InvalidCandidateSetsDoNotTruncateTheArtifact) {
+  const TempFile file;
+  std::ofstream(file.path) << "existing";
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  CalibrationArtifactWriter w;
+  std::string error;
+  EXPECT_FALSE(w.open(file.path, specs, {specs.front().name, "absent"}, &error));
+  EXPECT_NE(error.find("absent"), std::string::npos) << error;
+  EXPECT_FALSE(w.open(file.path, specs, {specs.front().name, specs.front().name}, &error));
+  EXPECT_FALSE(w.open(file.path, specs, {}, &error));
+  EXPECT_NE(error.find("no candidate fit"), std::string::npos) << error;
+  EXPECT_FALSE(w.open(file.path, specs, {specs.back().name}, &error));
+  auto unnamed = specs;
+  unnamed.front().name.clear();
+  EXPECT_FALSE(w.open(file.path, unnamed, {"", specs.back().name}, &error));
+  EXPECT_NE(error.find("empty candidate fit name"), std::string::npos) << error;
+  EXPECT_EQ(contents(file), "existing");
+}
+
 TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   const TempFile file;
   const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
@@ -720,7 +879,11 @@ TEST(CalibrateIo, ASpecThatIsNotTheRecordedOneIsRefusedByName) {
       << c.refusal;
   EXPECT_NE(refit_calibration(a, "fixed+taps+texels+bands", rebuilt).refusal.find("no spec named fixed+taps+texels+bands"),
             std::string::npos);
+  // Without an explicit candidate list the old unnamed overload still rejects a multi-spec sweep.
   EXPECT_NE(refit_calibration(a, rebuilt).refusal.find("records 2 specs"), std::string::npos);
+  const auto pending = parse_calibration_artifact(format_calibration_artifact(a.specs, a.points));
+  ASSERT_TRUE(pending);
+  EXPECT_NE(refit_calibration(*pending, rebuilt).refusal.find("records 2 specs"), std::string::npos);
   // The single-spec form, as a lane with one spec writes and refits it.
   const TempFile f;
   checked_sweep(f, {{"fit", a.specs.back().spec}}, a.points);

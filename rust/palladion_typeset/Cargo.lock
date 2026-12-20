@@ -1354,6 +1354,7 @@ dependencies = [
  "codex",
  "comemo",
  "kurbo",
+ "libc",
  "mitex-parser",
  "mitex-spec",
  "rayon",
