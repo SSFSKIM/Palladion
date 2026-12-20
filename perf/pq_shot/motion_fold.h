@@ -101,9 +101,7 @@ struct Run {
   Word splits;
   void close(Word end,const Background& bg) {
     const auto begin=std::bit_width(splits|1u)-1;
-    // Negative: retain the fixed black assumption of the synthetic cut.
-    (void)bg;
-    fold::emit(closed,raw,float(end-begin),{});
+    fold::emit(closed,raw,float(end-begin),bg);
   }
   void add(Word k,const Raw& next,const Background& bg) {
     if (!k) *this={next,{},0};
