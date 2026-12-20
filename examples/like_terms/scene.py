@@ -15,11 +15,11 @@ import palladion as P  # noqa: E402
 INK, STABLE, REPEATED = "#f1eee5", "#ffae75", "#79c6d8"
 
 
-def build(*, repeat="x", stable="y", sweep=1.65):
+def build(*, repeat="x", stable="y", sweep=1.65, metric="arc_length"):
     s = P.Scene(fps=30)
 
     def equation(*parts):
-        eq = P.MathTex(*parts, font_size=138, color=INK)
+        eq = P.MathTex(*parts, font_size=138, color=INK, glyph_trim_mode=metric)
         for term, text in zip(eq, parts):
             if text == stable:
                 term.set_color(STABLE)
