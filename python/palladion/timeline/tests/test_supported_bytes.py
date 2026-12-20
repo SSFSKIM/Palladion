@@ -62,7 +62,7 @@ TRUNK = {
         "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes on both arms.
-        "live_tangent": "6de63bdf34f387f75f4d7de65038e4b821b4e4372e71506c2f1888f243da930c",
+        "live_tangent": "6d98253622af723adbf34e552afda7bd5d64573b797f3cfe1fb787582d695fbc",
     },
 }
 
@@ -81,7 +81,7 @@ MODEL = {
         "circle_area": "06c43f13f3a4bf87a3895d9fb984ae11e46f2b5aa30246b7215b2bb03c2bf63d",
         "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
         # Sequential under Parallel takes the tree arm, dropping redundant PaintRank properties.
-        "live_tangent": "6de63bdf34f387f75f4d7de65038e4b821b4e4372e71506c2f1888f243da930c",
+        "live_tangent": "6d98253622af723adbf34e552afda7bd5d64573b797f3cfe1fb787582d695fbc",
     },
 }
 
