@@ -243,7 +243,7 @@ TEST(GateReach, HiddenContactAndMixedActivation) {
 } // namespace
 
 void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
-                 const shutter::Background& bg,int position) {
+                 const shutter::Background& bg,int position,bool held_out) {
   using namespace shutter;
   const auto labels=gate.labels();
   ASSERT_EQ(labels.size(),f[0].draws.size());
@@ -302,7 +302,38 @@ void verify_gate(Gate& gate,const Frame& f,render::tier0::ThreadPool& pool,
   EXPECT_EQ(rejected,c.culled);
   EXPECT_LE(horizontal,c.side_culled);
   EXPECT_LE(c.side_culled,c.culled);
-  EXPECT_LT(c.item_slots,producer.active);
-  EXPECT_GT(touched,0u);
-  EXPECT_GT(rejected,0u);
+  if (!held_out) {
+    EXPECT_LT(c.item_slots,producer.active);
+    EXPECT_GT(touched,0u);
+    EXPECT_GT(rejected,0u);
+    return;
+  }
+  // No requirement on sharing, style, cell density or item reduction
+  // in the held-out scene. Keep the full bridge as an actual control,
+  // with and without temporal reuse, even if Gate admitted no strokes.
+  Cost eager,spatial;
+  next=0;
+  const auto baseline=roll(f,pool,[&](const Band& band) {
+    check(band.y==next && next<rows,"held-out row order");
+    for (const auto& m:band.needed) check(m.size()==cols/16,"held-out carry mask");
+    evidence.compare(band);
+    consume<Replay::Wide,true>(band,f,truth,bg,eager);
+    consume<Replay::IndexedSpatial,true>(band,f,truth,bg,spatial);
+    ++next;
+  },BandProof::Wide);
+  ASSERT_TRUE(baseline.accepted);
+  ASSERT_EQ(next,rows);
+  EXPECT_EQ(eager.equal,receiver.equal);
+  EXPECT_EQ(spatial.equal,receiver.equal);
+  EXPECT_EQ(eager.streams,baseline.representatives);
+  EXPECT_EQ(spatial.streams,cells*steps);
+  eager.report(position,"linearity_eager",labels.size_bytes());
+  spatial.report(position,"linearity_spatial",labels.size_bytes());
+  std::cout<<"linearity baseline frame="<<position
+           <<" fresh_sites="<<pixels*steps<<" fresh_segments="<<stock.fresh_segments
+           <<" fresh_B="<<stock.fresh_bytes<<" fresh_peak_B="<<stock.fresh_peak
+           <<" spatial_source_index_B="<<spatial.input_bytes()+spatial.index_bytes()
+           <<" with_index_IO_B="<<baseline.proof_bytes()+eager.input_bytes()+eager.index_bytes()
+           <<" eager_roll_without_bridge_B="<<baseline.peak_bytes+eager.scratch_bytes+sizeof(Packet)
+           <<" "<<baseline<<std::endl;
 }
