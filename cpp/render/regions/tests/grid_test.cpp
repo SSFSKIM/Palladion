@@ -39,7 +39,7 @@ struct Image {
   std::vector<U> ids;
 };
 
-Image raster(StripBuffer& s, ThreadPool& pool, bool opening) {
+Image raster(const auto& s, ThreadPool& pool, bool opening) {
   Overlay pixels;
   resolve(s, pool, pixels);
   Image result;
@@ -112,7 +112,7 @@ struct Grid {
   }
 };
 
-Grid produce(StripBuffer s, ThreadPool& pool, const FrameContext& plan, U k) {
+Grid produce(auto s, ThreadPool& pool, const FrameContext& plan, U k) {
   // Private pair only: a later held record has no reader, and no
   // other consumer sees this representation. One original 64x4 tile
   // per atlas row. Commands are tile-local; keep the original offsets,
@@ -128,7 +128,9 @@ Grid produce(StripBuffer s, ThreadPool& pool, const FrameContext& plan, U k) {
     const auto* h = s.tiles.data() + t*4;
     if (!h[1]) continue;
     U bits = 0;
-    for (U j = 0; j < h[1] && bits != 255; ++j) {
+    if constexpr (requires { s.columns; }) {
+      bits = s.columns[t];  // immutable unpruned mask, independent of shutter role
+    } else for (U j = 0; j < h[1] && bits != 255; ++j) {
       const auto command = s.commands.at(2*(h[0]+j));
       const U first = ((command >> 4) & 63) / 8, last = ((command >> 10) & 63) / 8;
       bits |= (255u << first) & (255u >> (7-last));
@@ -143,14 +145,17 @@ Grid produce(StripBuffer s, ThreadPool& pool, const FrameContext& plan, U k) {
     headers.insert(headers.end(), h, h+4);
   }
   if (!headers.empty()) {
-    s.tiles = std::move(headers);
+    if constexpr (requires { s.columns; }) {
+      s.tiles = headers;  // span; consume now while headers and the borrowed program are live
+    } else {
+      s.tiles = std::move(headers);
+      s.simple.clear();
+      s.complex.clear();
+    }
     s.tiles_x = 1;
     s.tiles_y = int(s.tiles.size()/4);
     s.width = 64;
     s.height = 4*s.tiles_y;
-    // CPU resolve reads headers directly; the old GPU worklists are invalid.
-    s.simple.clear();
-    s.complex.clear();
     result.image = raster(s, pool, !k);
   }
   return result;
@@ -158,6 +163,7 @@ Grid produce(StripBuffer s, ThreadPool& pool, const FrameContext& plan, U k) {
 
 struct Counts {
   U prepared = 0;
+  size_t fetches = 0, materialized = 0, retained = 0;
   std::uint64_t sites = 0, loads = 0, directory = 0, full = 0, blank = 0;
 };
 
@@ -173,18 +179,29 @@ struct Pair {
   RGB bg{0x1p-10f, .125f, .25f};
 
   void build(const FrameContext& plan, const OverlayLists& lists, U unprepared = missing,
-             const perf::pdl::File* file = nullptr, U first = 0, const OverlayLists* production = nullptr) {
+             const perf::pdl::File* file = nullptr, U first = 0, pq::retained::Producer* producer = nullptr) {
     ThreadPool pool(1);
     StripBuilder builder(pool);
     for (U k = 0; k < 8; ++k) {
       StripBuffer ref, candidate;
       if (file) builder.build(perf::pdl::frame(*file, first+k, 1.f), {}, ref);
-      else builder.build((production ? *production : lists).steps.at(k), {}, ref);
+      else builder.build(lists.steps.at(k), {}, ref);
       oracle[k] = raster(ref, pool, !k);
       // A hit supplies the actual product, not an empty or newly built
       // section. Don't call the strip builder on that side in this case.
       if (k == unprepared) grid[k] = {plan.width(), (plan.width()+63)/64, {}, oracle[k]};
-      else {
+      else if (producer) {
+        const auto view = producer->build(*plan.description, k);
+        const auto& cost = producer->last();
+        if (cost.result == pq::retained::Result::Hit) {
+          ASSERT_EQ(cost.fetches, 0u);
+        } else ++counts.prepared;
+        counts.fetches += cost.fetches;
+        counts.retained = std::max(counts.retained, cost.retained_bytes);
+        counts.materialized += cost.output_bytes;
+        grid[k] = produce(view, pool, plan, k);
+        counts.sites += grid[k].image.raw.size();
+      } else {
         builder.build(lists.steps.at(k), {}, candidate);
         ++counts.prepared;
         grid[k] = produce(std::move(candidate), pool, plan, k);
@@ -453,6 +470,10 @@ struct Export {
       grid_out.write(reinterpret_cast<const char*>(pair.pages.data()), std::streamsize(pair.pages.size()*sizeof(U)));
       ASSERT_TRUE(fresh_out && grid_out);
     }
+    total.prepared += c.prepared;
+    total.fetches += c.fetches;
+    total.retained = std::max(total.retained, c.retained);
+    total.materialized += c.materialized;
     total.sites += c.sites;
     total.loads += c.loads;
     total.full += c.full;
@@ -506,21 +527,19 @@ TEST_F(MathPackage, FirstFifteenPages) {
 #else
   ASSERT_FALSE(borrow) << "missing Linux FFV1 trial";
 #endif
+  ThreadPool cpu(1);
+  pq::retained::Producer producer(cpu, paths(opened));
   const auto s = settings(width, height);
   for (U frame = 0; frame < 15; ++frame) {
     SCOPED_TRACE(frame);
     ASSERT_NO_FATAL_FAILURE(describe(frame));
-    const FrameContext plan(description, s, {}, {}, {}, true, source, bounds.get());
-    ASSERT_TRUE(plan.local()) << "requires package-bound resource support first";
-    OverlayLists candidate, fresh;
-    const auto bytes = scene::to_snapshot(*description);
-    overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data()), width, height,
-                  paths(opened), kFlattenTolerance, candidate);
-    ASSERT_EQ(candidate.steps.size(), steps);
+    const FrameContext plan(description, s, {}, {}, {}, true, OverlaySource::Tier0WidthNeutral, bounds.get());
+    ASSERT_TRUE(plan.local());
+    OverlayLists fresh;
     ASSERT_NO_FATAL_FAILURE(oracle(frame, fresh));
     Pair pair;
     pair.bg = {};  // describe() checked the actual view is black and has no 3D inputs
-    ASSERT_NO_FATAL_FAILURE(pair.build(plan, candidate, missing, nullptr, 0, &fresh));
+    ASSERT_NO_FATAL_FAILURE(pair.build(plan, fresh, missing, nullptr, 0, &producer));
     ASSERT_EQ(pair.counts.prepared, frame ? 0u : 2u)
         << "re-prepared a complete strip program for a paint-only change";
     if (!borrow) {
@@ -548,6 +567,10 @@ TEST_F(MathPackage, FirstFifteenPages) {
 #endif
   ASSERT_NO_FATAL_FAILURE(output.finish("w_math 0:15 s8"));
   EXPECT_LT(output.sent, 15u * width * height * sizeof(U));
+  EXPECT_EQ(output.total.fetches, 2287u + 2337u);
+  EXPECT_LE(output.total.retained, pq::retained::Producer::default_limit);
+  std::cout << "programs=" << output.total.prepared << " fetches=" << output.total.fetches
+            << " retained_peak=" << output.total.retained << " materialized=" << output.total.materialized << '\n';
 }
 }  // namespace
 }  // namespace palladion::render::regions
