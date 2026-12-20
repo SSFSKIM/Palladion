@@ -189,6 +189,7 @@ def bind(equations, script, store, *, compile_missing, site=None):
                 raise DiagnosticError("TYPESET_INVALID", "the locked external equation changed after measurement; "
                                       "rebuild the scene from its source", *eq.node.site)
             eq.node._tex_page = read(data, tuple(groups.items()))
+            eq._finish_external()
     except MaterializerError as error:
         if error.code == PROJECT_NOT_FOUND:
             raise _cold(eq, site or eq.node.site, str(error)) from error
