@@ -9,7 +9,7 @@ using resource::Binding;
 
 // Check all seven before touching the previous opening. Active ordering
 // includes empty resources even though they do not own paint ranks.
-bool same_program(const scene::FrameDescription& f,unsigned first) {
+bool same_program(const scene::FrameDescription& f,unsigned first_step) {
   if (!f.view || f.overlay.size()!=8) return false;
   for (const auto& s:f.overlay)
     if (!s || s->header) return false;
@@ -18,8 +18,8 @@ bool same_program(const scene::FrameDescription& f,unsigned first) {
                     | std::views::transform([](const auto* d){return Binding::key(*d);});
   };
   try {
-    for (unsigned k=first+1;k<=7;++k)
-      if (!std::ranges::equal(keys(f.overlay[first]),keys(f.overlay[k]))) return false;
+    for (unsigned k=first_step+1;k<=7;++k)
+      if (!std::ranges::equal(keys(f.overlay[first_step]),keys(f.overlay[k]))) return false;
   } catch (const std::invalid_argument&) {
     return false; // outside the private Direct Resource domain
   }
@@ -230,10 +230,10 @@ std::span<const uint8_t> Gather::changed() const {
 // The independent Probe oracle still uses its original init and build.
 // Move the donor out until refresh finishes: a throw cannot leave a
 // partly rewritten opening eligible for another hot hit.
-bool Gather::advance(const scene::FrameDescription& f,unsigned first) {
+bool Gather::advance(const scene::FrameDescription& f,unsigned first_step) {
   if (probe.anchor.use_count()>1) throw std::logic_error("opening still in use");
   auto a=std::move(probe.anchor);
-  const auto v=probe.producer.build(f,first);
+  const auto v=probe.producer.build(f,first_step);
   const auto& cost=probe.program_cost();
   if (cost.result==retained::Result::Installed) a.reset();
   if (v.temporary) {
@@ -408,9 +408,9 @@ bool Gather::build(const scene::FrameDescription& f,bool external) {
   return bind(f,external,0);
 }
 
-bool Gather::bind(const scene::FrameDescription& f,bool external,unsigned first) {
-  const bool consecutive=last_pose.has_value() && !tail && first==0;
-  tail=first!=0;
+bool Gather::bind(const scene::FrameDescription& f,bool external,unsigned first_step) {
+  const bool consecutive=last_pose.has_value() && !tail && first_step==0;
+  tail=first_step!=0;
   last_pose.reset();
   full=true;
   work={};
@@ -426,8 +426,8 @@ bool Gather::bind(const scene::FrameDescription& f,bool external,unsigned first)
   probe.skip_opening();
   std::vector<U>().swap(probe.selected);
   std::vector<U>().swap(probe.edits);
-  if (external || !same_program(f,first)) return false;
-  if (!advance(f,first)) return false;
+  if (external || !same_program(f,first_step)) return false;
+  if (!advance(f,first_step)) return false;
   if (!consecutive) {
     full=true;
     std::ranges::fill(probe.different,0);

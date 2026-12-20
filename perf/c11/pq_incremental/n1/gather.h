@@ -65,8 +65,8 @@ class Gather {
   std::span<const uint8_t> changed() const;
 
  private:
-  bool bind(const scene::FrameDescription&,bool external,unsigned first);
-  bool advance(const scene::FrameDescription&,unsigned first);
+  bool bind(const scene::FrameDescription&,bool external,unsigned first_step);
+  bool advance(const scene::FrameDescription&,unsigned first_step);
   bool tail=false;
   void stage(const scene::FrameDescription&,retained::View);
   Probe probe;

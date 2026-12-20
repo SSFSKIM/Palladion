@@ -184,9 +184,9 @@ TEST_F(MathPackage, GroupExposure) {
   ThreadPool pool(1);
   Probe probe(pool,paths(opened));
   opening::Gather g(pool,paths(opened));
-  History history, original, scalar_history;
+  History history, original, scalar_history, ordinal_history;
   Oracle check;
-  decltype(check.canvas) original_canvas, scalar_canvas;
+  decltype(check.canvas) original_canvas, scalar_canvas, ordinal_canvas;
   struct Seek { U frame, changes; };
   // Mid-exposure replacement, warm seeks, shortened opening and return.
   constexpr Seek visits[]={{0,0},{1,72881},{2,72776},{14,72966},{60,0},{599,60234},{1,72881}};
@@ -196,7 +196,7 @@ TEST_F(MathPackage, GroupExposure) {
     ASSERT_TRUE(description->scene3->lights.empty());
     ASSERT_EQ(description->scene3->environment,scene::Vec3{});
     if (!g.build(*description)) {
-      history.valid=original.valid=scalar_history.valid=false;
+      history.valid=original.valid=scalar_history.valid=ordinal_history.valid=false;
       ASSERT_EQ(changes,0u);
       std::cout<<"group frame="<<frame<<" unavailable\n";
       continue;
@@ -220,6 +220,24 @@ TEST_F(MathPackage, GroupExposure) {
     check.seen=check.overrides=check.sent=0;
     const auto r=replay(g,pool,history,check);
     check.verify(g,r);
+    ordinal_canvas.resize(check.sites.size());
+    ordinal_canvas.swap(check.canvas);
+    check.seen=check.overrides=check.sent=0;
+    const auto small=replay<Ordinal>(g,pool,ordinal_history,check);
+    check.verify(g,small);
+    ordinal_canvas.swap(check.canvas);
+    EXPECT_EQ(history.later,ordinal_history.later);
+    EXPECT_EQ(small.packet.binds,0u);
+    EXPECT_EQ(small.packet.uses,r.packet.uses);
+    EXPECT_EQ(small.paints+small.packet.slot_uses,small.packet.uses);
+    EXPECT_EQ(small.commands,r.commands);
+    EXPECT_EQ(small.coverage_pairs,r.coverage_pairs);
+    EXPECT_EQ(small.overflows,r.overflows);
+    EXPECT_EQ(small.run_writes,r.run_writes);
+    EXPECT_EQ(small.pixels,r.pixels);
+    EXPECT_LT(small.scratch_bytes,r.scratch_bytes);
+    std::cout<<"ordinal frame="<<frame;
+    report(std::cout,g,small);
     ASSERT_GT(r.nominations,0u);
     EXPECT_EQ(r.resolver_bytes,0u)<<"still materialized the later Overlay planes";
     EXPECT_EQ(r.overlay_calls,0u);
@@ -345,6 +363,47 @@ TEST(GroupExposure, DirectLaneArithmetic) {
   EXPECT_EQ(shared.packet.mask_pairs,14u);
   EXPECT_EQ(shared.packet.mask_uses,21u);
   EXPECT_GT(shared.overflows,direct.overflows);
+}
+
+// Same row across poses, including a row split between two storage
+// spans, then equal counts on different rows. Also try a held first pose.
+TEST(GroupExposure, OrdinalRowsAndSpill) {
+  boundary::Inputs inputs;
+  ThreadPool pool(1);
+  Probe probe(pool,inputs.paths());
+  opening::Gather g(pool,inputs.paths());
+  Oracle check;
+  History history;
+  for (U visit=0;visit<3;++visit) {
+    scene::DescriptionBuilder b;
+    b.view(*inputs.frame(0,false,1)->view);
+    for (U k=0;k<8;++k) {
+      std::vector<scene::Draw2> stack(5,inputs.draw(3));
+      for (auto& d:stack) d.opacity=.25f;
+      if (k && !(visit==2 && k==1)) {
+        stack[(visit==1 && k==5) ? 1 : 0].color={0,1,0,1};
+        stack[4].color={float(k)/8,0,1,1};
+      }
+      b.overlay_step(std::move(stack));
+    }
+    const auto frame=b.finish();
+    ASSERT_TRUE(g.build(*frame));
+    ASSERT_GT(g.cost().spill_bytes,0u);
+    ASSERT_NO_FATAL_FAILURE(check.prepare(probe,*frame,g));
+    const auto r=replay<Ordinal>(g,pool,history,check);
+    check.verify(g,r);
+    EXPECT_EQ(r.packet.binds,0u);
+    EXPECT_EQ(r.packet.uses,5*r.nominations);
+    EXPECT_EQ(r.nominations,(visit==2 ? 6u : 7u)*64u);
+    if (visit==1 || !Ordinal::supports_offsets) {
+      EXPECT_EQ(r.packet.slot_reads,0u);
+      EXPECT_EQ(r.paints,r.packet.uses);
+    } else if (visit==0) {
+      EXPECT_EQ(r.packet.slot_reads,r.packet.posts);
+      EXPECT_EQ(r.paints,0u);
+      EXPECT_EQ(r.packet.slot_uses,r.packet.uses);
+    }
+  }
 }
 
 // Span cap is local storage policy, not a limit on eligible scenes.

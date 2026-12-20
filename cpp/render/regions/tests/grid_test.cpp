@@ -934,7 +934,7 @@ TEST_F(MathPackage, StreamOnly) {
       image.mask.assign(pq::group::headers,0);
       patch=history.valid && !producer.seed();
       LaneSink sink{image,lanes,patch};
-      const auto r=pq::group::replay(producer,cpu,history,sink,first ? &*first : nullptr);
+      const auto r=pq::group::replay<pq::group::Ordinal>(producer,cpu,history,sink,first ? &*first : nullptr);
       prefix_sites+=r.prefix_sites;
       ASSERT_EQ(patch,r.partial);
       ASSERT_EQ(image.pages.size(),r.pixels);
