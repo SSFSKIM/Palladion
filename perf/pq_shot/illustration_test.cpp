@@ -14,6 +14,10 @@
 
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <map>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -422,5 +426,6 @@ TEST(Authored, Linearity) {
 }
 
 #include "illustration_cut.inc"
+#include "stock_pair.inc"
 } // namespace
 } // namespace palladion::pq::motion
