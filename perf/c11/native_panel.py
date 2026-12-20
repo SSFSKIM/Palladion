@@ -21,6 +21,7 @@ EDITS = {
     "birthday": (288, 288, "sizes=(5, 20, 25, 50)"),
 }
 ARCHIVE = Path(__file__).with_name("native-v1.json.gz")
+FROZEN = "f6b5c6ed2cbee4eea475c5de70885572a02431d20017e1b9eb45e7071aea22f6"
 
 
 def join(keys, rows):
@@ -37,15 +38,20 @@ def pictures(package, env, keys):
     return join(keys, map(json.loads, data.splitlines()))
 
 
-def _difference(a, b):
+def _ranges(mask):
     ranges = []
-    for i, (old, new) in enumerate(zip(a, b)):
-        if old == new:
+    for i, marked in enumerate(mask):
+        if not marked:
             continue
         if ranges and ranges[-1][1] == i:
             ranges[-1][1] += 1
         else:
             ranges.append([i, i+1])
+    return ranges
+
+
+def _difference(a, b):
+    ranges = _ranges(old != new for old, new in zip(a, b))
     novel = set(b) - set(a)
     return dict(changed_ranges=ranges, changed=sum(end-start for start, end in ranges),
                 novel_positions=sum(k in novel for k in b), novel_distinct=len(novel))
@@ -60,7 +66,11 @@ def contrast(before, after):
     a, b = len(before["keys"]), len(after["keys"])
     keys = _difference(before["keys"], after["keys"])
     images = _difference(before["pictures"], after["pictures"])
+    old_keys, old_images = set(before["keys"]), set(before["pictures"])
+    returning = _ranges(k not in old_keys and p in old_images
+                        for k, p in zip(after["keys"], after["pictures"], strict=True))
     return dict(overlap=min(a, b), removed_tail=max(0, a-b), added_tail=max(0, b-a),
+                novel_key_old_overlay=returning,
                 keys=keys, pictures=images, key_only=keys["changed"]-images["changed"])
 
 
@@ -79,20 +89,24 @@ def _timeline(package):
     return dict(root=timing.Root(), intervals=intervals, cues=cues)
 
 
+def _variants(name):
+    original, revised, args = EDITS[name]
+    cases = dict(original=(original, ""), edit=(revised, args))
+    if name == "like_terms":
+        cases["proportion"] = (revised, args + ", metric='proportion'")
+    return cases
+
+
 def measure(name):
     path = suite.ROOT/"examples"/name/"scene.py"
     inputs = {str(p.relative_to(suite.ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in suite._inputs(path)}
     shot = dict(script=str(path.relative_to(suite.ROOT)), inputs=inputs, fps=30)
-    original, revised, args = EDITS[name]
-    variants = dict(original=(original, ""), edit=(revised, args))
-    if name == "like_terms":
-        variants["proportion"] = (revised, args + ", metric='proportion'")
     versions = {}
     with suite.private_build(shot) as (root, script, env):
         source = script.read_text()
         require(source.count(".run(build())") == 1, "changed native entry point")
-        for label, (length, arguments) in variants.items():
+        for label, (length, arguments) in _variants(name).items():
             if arguments:
                 script.write_text(source.replace(".run(build())", f".run(build({arguments}))"))
             out = root/label
@@ -108,14 +122,27 @@ def measure(name):
 
 
 def summarize(panel):
-    require(set(panel["shots"]) == set(EDITS), "wrong native panel")
+    require(panel["format"] == "c11.native/1" and panel["extent"] == [1920, 1080]
+            and panel["steps"] == 1 and set(panel["shots"]) == set(EDITS), "wrong native panel")
     result = {}
     for name, shot in panel["shots"].items():
         versions = shot["versions"]
+        expected = _variants(name)
+        require(shot["fps"] == 30 and versions.keys() == expected.keys(), "wrong versions")
+        for label, (length, arguments) in expected.items():
+            v = versions[label]
+            require(v["arguments"] == arguments and v["positions"] == len(v["keys"]) == length
+                    and v["key_digest"] == evidence.digest(v["keys"]), "different revision or timeline")
         result[name] = contrast(versions["original"], versions["edit"])
         if name == "like_terms":
             result["like_terms_metric"] = contrast(versions["edit"], versions["proportion"])
     return result
+
+
+def frozen():
+    raw = gzip.decompress(ARCHIVE.read_bytes())
+    require(hashlib.sha256(raw).hexdigest() == FROZEN, "native recording changed")
+    return json.loads(raw)
 
 
 if __name__ == "__main__":
@@ -127,7 +154,7 @@ if __name__ == "__main__":
                      pictures="BLAKE3 of CPU Tier 0 transparent RGBA float bytes; no background or IDs",
                      shots={name: measure(name) for name in EDITS})
     else:
-        panel = json.loads(gzip.decompress(ARCHIVE.read_bytes()))
+        panel = frozen()
     summary = summarize(panel)
     if args.build:
         with args.build.open("xb") as f:
