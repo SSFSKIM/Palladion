@@ -104,8 +104,9 @@ struct Accum {
         total+=q[j];
       }
       cost.fallback+=total==0;
-      // Negative: pretend summary weights suffice even at an edge.
-      for (float& v:q) v=.25f;
+      // Keep the association between each view sample and its own
+      // packed overlay point. Only zero total transmittance falls back.
+      for (float& v:q) v=total>0 ? v/total : .25f;
       float weight=0;
       Background origin{},radiance{};
       for (Word j=0;j<4;++j) {
