@@ -130,17 +130,6 @@ void controls(){
     std::cout<<"foldControls exposure=1 erase=1 order=1 empty=1 idempotent=1 signedZero=1 associative=1 truncated=2\n";
 }
 
-Bytes readPacket(const char* path){
-    std::ifstream in(path,std::ios::binary|std::ios::ate);
-    const std::streamoff n=in.tellg();
-    demand(in&&n>=8&&n<(1u<<28));
-    Bytes data(static_cast<size_t>(n));
-    in.seekg(0);
-    in.read(reinterpret_cast<char*>(data.data()),n);
-    demand(in&&in.peek()==EOF&&!in.bad());
-    return data;
-}
-
 // Independent field-by-field count, not part of the sparse receiver.
 bool different(const Record& l,const Record& r){
     if(l.type!=r.type||l.raw!=r.raw||l.owner!=r.owner||l.edges.size()!=r.edges.size())return true;
@@ -202,7 +191,7 @@ int main(int argc,char** argv)try{
     controls();
     if(argc==1){std::cout<<"PASS controls\n";return 0;}
     demand(argc==6);
-    const auto ab=readPacket(argv[1]),bc=readPacket(argv[2]);
+    const auto ab=repairPacket(argv[1]),bc=repairPacket(argv[2]);
     const auto ac=fold(ab,bc,true);
     demand(!std::filesystem::exists(argv[3]));
     std::ofstream out(argv[3],std::ios::binary);

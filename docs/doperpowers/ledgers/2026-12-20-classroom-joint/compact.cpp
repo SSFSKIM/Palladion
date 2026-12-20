@@ -138,6 +138,7 @@ inline void publish(const World& w,const char* label,Resident& state,const Pair&
                     Audit& audit,bool cold){
     const auto n=batch.sites.size();
     if(!cold){
+        check(n>0,"empty delta for known motion");
         check(n==audit.index.size()&&n==audit.masks.size(),"compact delta size");
         for(size_t i=0;i<n;++i)
             check(audit.masks[i]&&audit.index[i]<state.source.size()&&

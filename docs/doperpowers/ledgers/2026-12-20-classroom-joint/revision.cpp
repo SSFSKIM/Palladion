@@ -160,6 +160,7 @@ struct Overlay {
         :src(std::move(delta.changed),old.src.first),index(std::move(delta.index)),
          masks(std::move(delta.bits)){
         size_t n=index.size();
+        check(n>0,"empty delta for known motion");
         check(n==masks.size()&&n==src.sites.size(),"delta cardinality");
         for(size_t i=0;i<n;++i){
             check(masks[i]&&(!i||index[i]>index[i-1])&&
