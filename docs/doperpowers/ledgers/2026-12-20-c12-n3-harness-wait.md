@@ -7,7 +7,7 @@ The rule (e4, 2026-12-20): every timed figure the harness under `cpp/graph/check
 | Figure | Where it is made | The consumer line that proves it |
 |---|---|---|
 | `Outcome::timed[].measured_ns`, a `timed` bracket's interval | `harness.cpp:534` | Its only reader is `check_test.cpp:162–171`, which reads `passes`, `estimated`, `label` and `estimate_ps` of each `TimedNode`, never `measured_ns`. No other code reads `Outcome::timed` (grep `\.timed\b` over `cpp/`: every other hit is `memory::Plan::timed`, a list of steps). |
-| `Admitted::waited_ms`, an admission's wait | `frame_admit.h:401` | It has no reader: grep `\.waited_ms\b` over `cpp/` finds only its assignment at `frame_admit.h:401`. |
+| `Admitted::waited_ms`, an admission's wait | `frame_admit.h:402` | It has no reader: grep `\.waited_ms\b` over `cpp/` finds only its assignment at `frame_admit.h:402`. |
 | `Outcome::gpu_ns`, `gpu_span_ns`, `record_ms`, made by every `execute` | `harness.cpp:557`, `:576`, `:486` | They are read only at `cost_runs.cpp:121–123`, inside the take at `cost_runs.cpp:103`, whose function rejects a sample whose segments were not all run and timed. No other code reads them (grep `\.gpu_ns\|\.gpu_span_ns\|\.record_ms` over `cpp/`). |
 | `Pool::ms`, the thread pool's wall | `salt.cpp:328` | It is read only at `cost.cpp:1007` and `:1012`, inside the creation take at `cost.cpp:1000`. `graph_check.cpp`'s validated pool no longer prints its time. |
 
@@ -17,11 +17,35 @@ The rule (e4, 2026-12-20): every timed figure the harness under `cpp/graph/check
 |---|---|---|
 | The calibrate-filter warm-up's `budget_used_ms` | `calibrate_filter.cpp:301`, printed and persisted at `:326` and `:340` | The wall time since the warm-up began, with every round's waits for room and retakes included. It bounds the loop (`:311`, `:318`). It is printed as the budget used and labelled "not a timing". No fit or verdict reads it. |
 
-## Open: wait accounting (not an exemption; it needs a ruling)
+## Diagnostics: wait time, labelled, printed (e4's ruling, 2026-12-20)
 
-| Figure | Where | Why it is neither taken nor provably unprinted |
+These are durations of the harness's own waits for room, not of work. They stay printed, and both printed texts label them as wait time, a diagnostic, not work time.
+
+| Figure | Where it is made | Its readers |
 |---|---|---|
-| The room waits' durations | `frame_admit.h:147`, summed in `RoomWaits::ms` and printed by `roomWaitsLine` (`frame_admit.h:97`) through `graph_open.h:49`; also in a failed wait's message (`frame_admit.h:257`) | It is the duration of the waits themselves, the very thing a take voids, not a measurement of work, so a take cannot hold it. It is printed as the account of the waits a run met. |
+| The room waits' total, `RoomWaits::ms` | summed at `frame_admit.h:148` | `roomWaitsLine` (`frame_admit.h:94–101`, "ms of wait time in all (a diagnostic, not work time)"), printed by `printRoomWaits` (`graph_open.h:49`) from `RoomWaitsAtClose` (`graph_open.h:55`), which every device opened through `framePoolCase` (`graph_open.h:63`) or `PLD_GRAPH_OPEN` (`graph_open.h:84`) carries |
+| A failed wait's duration | `RoomWait::ms()` in `RoomWait::failure` (`frame_admit.h:253–262`, "ms of wait time over N rounds, a diagnostic, not work time") | The error string of the call that failed. `failure` is called at `frame_admit.h:196`, `:197`, `:218`, `:238`, `:241` and `:318`, and the error reaches only a failure message (a take that gets it fails by name), never a figure |
+
+## GPU sitting watch (stated limits: no CPU test reaches these)
+
+The trace device never waits for room in these paths, and its timestamps always increase, so only a GPU sitting can show the following. No fake wait goes into the trace device.
+
+- **stampgaps emitting from a voided attempt.** `Arm::once` and `Arm::each` void a take whose frames waited (`stamp_gaps.cpp:199`, `:142`). The mutant `stampgaps-voided-emits` stays green on CPU. Only a GPU run that actually waits for room reaches it.
+- **run_arms: waited and unanswered together.** An attempt that both waited and lost a stamp fails inside its take by the count rule (`run_arms.cpp:574`, the oracle `:348`). The CPU test reaches the lost-stamp half alone, with refused stamps and no wait. The combination needs a GPU run that waits.
+- **A zero on a work bracket.** A work bracket's zero-length reading is a named error (`take.h`, `BracketKind::Work`), and an empty bracket's zero is accepted. The trace device never answers two equal stamps, so a misclassified call site would show only on hardware that does.
+
+## Build: pld_loop_engine
+
+pld_loop_engine fails identically at base 8c9fcaa5c. The branch sits on #455's GPU API, and main's loop is not ported to it until the pair (#588) lands; it is not this branch's change.
+
+The compared errors are the same files, lines and messages at base 8c9fcaa5c and at head b399a565f (eng1, 2026-12-20). Since b399a565f the branch changes nothing under `cpp/render` or `cpp/gpu`, and nothing under `cpp/render/loop` since 8c9fcaa5c. All are in `cpp/render/loop/src/engine.cpp`:
+
+- `:489:55`, `:489:106`, `:491:41`, `:491:92` and `:968:83`: no member named `roomEpoch` in `palladion::gpu::Budget`;
+- `:490:14`: no viable conversion from `Reclaimed` to `const bool`;
+- `:815:22`: no member named `never` in `palladion::gpu::Admission`;
+- `:822:29`: no member named `roomEpoch` in `palladion::gpu::Admission`;
+- `:933:43`: no member named `roomEpoch` in `palladion::gpu::ResidentRange`;
+- `:968:47`: no member named `roomEpoch` in `palladion::gpu::Staged`.
 
 ## Moved into takes by this branch (for the record)
 
