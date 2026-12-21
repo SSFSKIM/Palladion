@@ -116,18 +116,18 @@ class Tile {
         Plane near;
         array<array<Plane,2>,8> column,row;
         Mask keep(Mask mask,auto pass)const{
-            if(!pass(near))return 0;
+            if(!pass(near,32))return 0;
             constexpr Mask stripe=0x0101010101010101ULL;
             for(Mask bits=mask;bits;){
                 const int x=std::countr_zero(bits)%8;
                 const Mask at=stripe<<x;
-                if(!pass(column[x][0])||!pass(column[x][1]))mask&=~at;
+                if(!pass(column[x][0],x)||!pass(column[x][1],8+x))mask&=~at;
                 bits&=~at;
             }
             for(Mask bits=mask;bits;){
                 const int y=std::countr_zero(bits)/8;
                 const Mask at=Mask{255}<<(8*y);
-                if(!pass(row[y][0])||!pass(row[y][1]))mask&=~at;
+                if(!pass(row[y][0],16+y)||!pass(row[y][1],24+y))mask&=~at;
                 bits&=~at;
             }
             return mask;
@@ -150,21 +150,33 @@ class Tile {
                 f.row[k]={plane(c.up+c.forward*((y+1-c.height*.5)/c.focal)),
                           plane(c.up*(-1)+c.forward*((c.height*.5-y)/c.focal))};
             }
-            auto visit=[&](auto&& self,int index,Mask mask)->void{
+            // One bit per plane, copied by value at every fork. For
+            // these finite boxes, ordered multiply/add is monotone
+            // in each signed coordinate. If the minimum passes so
+            // do both child boxes and every enclosed vertex.
+            auto visit=[&](auto&& self,int index,Mask mask,Mask proven)->void{
                 const auto& box=p.d->boxes[index];
                 ++nodes;scalarNodes+=std::popcount(mask);
-                mask=f.keep(mask,[&](Plane q){
+                mask=f.keep(mask,[&](Plane q,int id){
+                    const Mask flag=Mask{1}<<id;
+                    if(proven&flag){++boxReuse;return true;}
                     ++nodePlanes;
                     const V v{q.n.x>0?box.hi.x:box.lo.x,q.n.y>0?box.hi.y:box.lo.y,
                               q.n.z>0?box.hi.z:box.lo.z};
-                    return dot(q.n,v)+q.h>=-1.e-8;
+                    if(dot(q.n,v)+q.h< -1.e-8)return false;
+                    ++minTests;
+                    const V u{q.n.x>0?box.lo.x:box.hi.x,q.n.y>0?box.lo.y:box.hi.y,
+                              q.n.z>0?box.lo.z:box.hi.z};
+                    if(dot(q.n,u)+q.h>=-1.e-8)proven|=flag;
+                    return true;
                 });
                 if(!mask)return;
-                if(box.right){self(self,index+1,mask);self(self,box.right,mask);return;}
+                if(box.right){self(self,index+1,mask,proven);self(self,box.right,mask,proven);return;}
                 for(int j=box.begin;j<box.end;++j){
                     ++leaf;scalarLeaf+=std::popcount(mask);
                     const auto& ids=p.d->faces[j];
-                    const Mask use=f.keep(mask,[&](Plane q){
+                    const Mask use=f.keep(mask,[&](Plane q,int id){
+                        if(proven&(Mask{1}<<id)){++faceReuse;return true;}
                         ++facePlanes;
                         for(int v:ids){
                             ++points;
@@ -182,7 +194,7 @@ class Tile {
                     for(Mask bits=use;bits;bits&=bits-1)links[std::countr_zero(bits)].push_back(slot);
                 }
             };
-            visit(visit,0,wanted);
+            visit(visit,0,wanted,0);
         }
         size_t reserved=0;
         for(const auto& list:links)reserved+=list.capacity();
