@@ -52,11 +52,13 @@ class CurveAnchor:
                 return X.where(t <= a, endpoint(i, k), X.where(t >= b, endpoint(k+1, j), near))
 
             snapped = endpoint(0, len(node.cuts) // 2)
+            # Both comparisons in endpoint are false for NaN. A NaN
+            # trim has no visible tip, not even on a constant curve.
+            valid = X.eq(t, t) if self._tip else X.eq(t, snapped)
             if self._tip:
-                t = snapped
+                t = X.where(valid, snapped, t)
         x, y = X.substitute(components, {0: t})
-        if node.cuts and not self._tip:
-            valid = X.eq(t, snapped)
+        if node.cuts:
             x, y = (X.where(valid, v, float("nan")) for v in (x, y))
         # World reads over screen content are framed at the camera's view group
         # by the timeline. Apply its transform only when the follower is drawn.

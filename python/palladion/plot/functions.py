@@ -385,7 +385,10 @@ class ParametricFunction(Mobject):
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)
             n, last = _arange_count(t1, t2, step)  # one curve from each sample, in the range's own arithmetic
-            pieces.append((float(t1), float(t2), last, n))
+            # arange can overshoot by rounding. Keep the curve count but
+            # pin that last step to its piece, as in the placement grid.
+            low, high = sorted((float(t1), float(t2)))
+            pieces.append((float(t1), float(t2), min(max(last, low), high), n))
         total = sum(n for *_, n in pieces)
         if total == 0:  # a range of no length: no curve to count
             return [(0.0, float(times[0])), (1.0, float(times[-1]))]
@@ -432,14 +435,30 @@ class ParametricFunction(Mobject):
             pieces = list(zip(times[0::2], times[1::2], strict=True))
             shares = [(a, _sample_share(pieces, t)) for a, t in knots]
         else:
-            lo, hi = float(self.t_min), float(self.t_max)
+            lo, hi = node.t_range
+            # In drawing order, a gap's first edge belongs to the preceding
+            # piece (round toward 0), its second to the next (toward 1).
+            inward = {float(t): i % 2 for i, t in enumerate(self._times[1:-1])}
 
             def position(a: float, t: float) -> float:
                 """The trim's position at parameter t: the range's own ends are 0 and 1, stated, not
                 computed; a range of one parameter has every position, so the proportion is its own."""
                 if lo == hi:
                     return a
-                return 0.0 if t == lo else 1.0 if t == hi else (t - lo) / (hi - lo)
+                if t == lo or t == hi:
+                    return 0.0 if t == lo else 1.0
+                share = (t - lo) / (hi - lo)
+                if t in inward:
+                    # Invert curve_param (path_ops.cpp) in binary64. Even a
+                    # one-ulp miss into the hole puts the tip on the old piece.
+                    toward = inward[t]
+                    increasing = (hi > lo) == bool(toward)
+                    while share != toward:
+                        got = lo if share <= 0 else hi if share >= 1 else lo + share * (hi - lo)
+                        if not (got < t if increasing else got > t):
+                            break
+                        share = math.nextafter(share, toward)
+                return share
 
             shares = [(a, position(a, float(t))) for a, t in knots]
         ends = (("trim_start", start), ("trim_end", end))
@@ -502,7 +521,8 @@ class ParametricFunction(Mobject):
                              f"over the range, {count:.3g} of them: give the range a larger step to read placement")
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)  # along the range's direction
-            t_range = np.array([*self.scaling.function(np.arange(t1, t2, step)), self.scaling.function(t2)])
+            grid = np.clip(np.arange(t1, t2, step), min(t1, t2), max(t1, t2))
+            t_range = np.array([*self.scaling.function(grid), self.scaling.function(t2)])
             if self.use_vectorized:
                 out = self.function(t_range)
                 if varies(out):
@@ -577,9 +597,9 @@ class ParametricFunction(Mobject):
         return np.array([p for pair in zip(pts[0::4], pts[3::4], strict=True) for p in pair])
 
     def get_subpaths(self) -> list:
+        points = self.points
         calc = VMobject()
-        calc._set_points(self.points)
-        return calc.get_subpaths()
+        return [path for piece in self._piece_slices for path in calc.get_subpaths_from_points(points[piece])]
 
     def point_from_proportion(self, alpha: float):
         calc = VMobject()
