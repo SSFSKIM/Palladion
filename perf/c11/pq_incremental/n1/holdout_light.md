@@ -61,3 +61,48 @@ Of these, partial over operations are 793,158 vs 425,077 and
 234,967 vs 147,356. This cut skips repeated resolution, not those
 transfers. Compare logical exposures, actual submitted pixels,
 proof cost, resident state and closed-run work separately.
+
+## Five held-out pairs: share the scalar transfers first
+
+Sparse receipt `c65a55524:docs/doperpowers/ledgers/2026-12-20-classroom-joint/skip.counts`;
+dense receipt `96cb00bed`, same directory, `holdout-full.counts`.
+All ten sparse frames matched all 6,220,800 continuous channel
+values bitwise per frame, all P6 bytes and all opening labels.
+The next prices are **estimates from the counters**, not a run.
+
+For these Screen-only exposures, up to sixteen repeated copies
+of a finite binary16 linear background sum exactly in binary32
+(at most 11+4 significant bits). Dividing by the run length thus
+returns the same component. Compute its encoded value once. Keep
+the packed split test including all four point alphas; share only
+the colour arithmetic **after** deciding run boundaries.
+
+For an opaque run or a partial run over black, lookup by the raw
+half colour word h alone. A multi-run pixel uses D[h] = float
+sRGB decode of that half, followed by the original ordered share
+and add. A single run covering all sixteen steps can instead use
+C[h] = float encode(clamp(D[h])) × 255.f, **not** half × 255.
+Clear uses the background. Two lazy float tables over 0…0x3c00
+inclusive need 122,888 bytes, including a negative sentinel in
+each unfilled slot. At most 15,361 fills per table per pair. Use
+the same scalar functions, rounding and compilation settings.
+Keep the direct path for out-of-domain words, nonblack partial
+over and final encode after multiple runs. Do not narrow a final
+linear sum to address the table.
+
+Pair counts in order: illustration 116, linearity 522, standing
+wave 158 and 640, illustration 11. Before the word-range guard:
+
+* Eligible nonclear RGB runs: 4,419,731; 300,918; 97,685; 155,854;
+  1,965,280. Three 4-byte lookups per run cost 53.04, 3.61, 1.17,
+  1.87 and 23.58 MB of logical reads plus fills. C replaces D,
+  not an extra terminal lookup.
+* Touched unsplit pixels = 4,147,200 − sum(neverSubmitted) −
+  sum(finalSumRead_B)/12. Of these, at least 1,504,184; 267,163;
+  131,223; 247,643; 2,600,190 can take C or blank. The two
+  nonblack cases subtract **all** partial runs conservatively.
+
+These figures cannot predict branch, locality or timing costs.
+Neither the 99,532,800 output bytes per pair nor any proof or
+strip construction is removed. No unique key count was recorded
+for arbitrary composites; a larger dictionary needs new evidence.
