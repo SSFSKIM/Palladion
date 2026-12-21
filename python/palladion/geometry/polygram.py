@@ -186,7 +186,7 @@ class Triangle(RegularPolygon):
 @cache
 def _rectangle_template():
     # The default rectangle's four straight cubics, centred at the origin.
-    points = np.array(Rectangle()._pts, dtype=float)
+    points = np.array(Rectangle(width=4., height=2., grid_xstep=None, grid_ystep=None)._pts, dtype=float)
     points.flags.writeable = False
     return points, np.ptp(points[:, :2], axis=0)
 

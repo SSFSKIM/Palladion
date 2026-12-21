@@ -132,3 +132,81 @@ def test_one_static_partition_reads_axes_once_not_once_per_corner(monkeypatch):
     assert reads <= few, (few, reads)
     monkeypatch.setattr(type(ax), "_held_map", lambda self: None)
     np.testing.assert_array_equal(many, make(64))
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_a_sampled_plot_keeps_its_data_even_after_the_python_variable_changes(moving):
+    ax = axes()
+    gain = 1.
+    g = ax.plot(lambda x: gain*x, x_range=(0., 2.), samples=3)
+    lower = ax.plot(lambda x: gain*x, x_range=(0., 2.))
+    gain = 2.
+    ends = (0., P.ValueTracker(2.).value) if moving else (0., 2.)
+    for top, bottom in [(g, lower), (lower, g)]:
+        strips = ax.get_riemann_rectangles(top, x_range=ends, count=2, input_sample_type="right",
+                                           bounded_graph=bottom, width_scale_factor=.4)
+        for r in strips:
+            assert r.height == pytest.approx(0., abs=1e-10)
+            assert r.width == pytest.approx(.4)
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_disjoint_graphs_never_sample_outside_their_domain_or_draw_a_false_stroke(moving):
+    ax = axes()
+    end = P.ValueTracker(1.).value if moving else 1.
+    upper = ax.plot(lambda x: 1+x, x_range=(0., end)) if moving else ax.plot(lambda x: math.sqrt(1-x), x_range=(0., end))
+    lower = ax.plot(lambda x: x, x_range=(1.5, 2.))
+    strips = ax.get_riemann_rectangles(upper, bounded_graph=lower, count=2)
+    assert len(strips) == 2
+    for r in strips:
+        assert r.width == pytest.approx(0.) and r.height == pytest.approx(0.)
+
+
+def test_default_styling_applies_to_ordinary_strips_and_cannot_poison_later_geometry():
+    from palladion.geometry.polygram import _rectangle_template
+
+    _rectangle_template.cache_clear()
+    ax = axes()
+    g = ax.plot(lambda x: x+1, x_range=(0., 2.))
+    try:
+        P.Rectangle.set_default(stroke_opacity=.3, z_index=8, height=0)
+        strip = ax.get_riemann_rectangles(g, count=2)[0]
+        assert strip.get_stroke_opacity() == pytest.approx(.3) and strip.z_index == 8
+    finally:
+        P.Rectangle.set_default()
+    assert ax.get_riemann_rectangles(g, count=2)[0].height == pytest.approx(1.)
+
+
+def test_one_sample_table_for_all_live_strips(monkeypatch):
+    from palladion.plot import _strip_sample
+
+    ax = axes()
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=3)
+    original = _strip_sample._pieces
+    reads = []
+
+    def recover(graph):
+        reads.append(graph)
+        return original(graph)
+
+    monkeypatch.setattr(_strip_sample, "_pieces", recover)
+    edge = P.ValueTracker(2.)
+    cells = ax.get_riemann_rectangles(g, x_range=(0., edge.value), count=8, input_sample_type="right")
+    assert cells[1].height == pytest.approx(.5)  # the chord at x=.5, not x squared
+    assert reads == [g]
+
+
+def test_live_gap_contributes_neither_a_stroke_nor_a_baseline():
+    ax = axes()
+    g = ax.plot(lambda x: 1 + x, x_range=(0., 2.), discontinuities=[1.], dt=.05, samples=5)
+    extent = P.ValueTracker(2.)
+    gap, end = ax.get_riemann_rectangles(g, x_range=(0., extent.value), count=2, input_sample_type="right")
+    assert gap.width == gap.height == 0
+    assert end.height == pytest.approx(3.)
+
+
+@pytest.mark.parametrize("ends", [(0., math.inf), (math.nan, 2.), (1., math.nextafter(1., 2.))])
+def test_count_requires_distinct_representable_edges_on_a_nonempty_fixed_interval(ends):
+    ax = axes()
+    with pytest.raises(ValueError, match="finite|precision"):
+        ax.get_riemann_rectangles(ax.plot(lambda x: x), x_range=ends, count=4)

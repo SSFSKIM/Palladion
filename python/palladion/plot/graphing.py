@@ -147,9 +147,11 @@ def _strip_rectangle(corners):
     lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
     theme = current_theme()
     hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
-    if not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
-        # Outside the ordinary finite case let placement handle the
-        # clipped polygon, including a pole or a degenerate intersection.
+    custom = any(c.__init__ is not c._original__init__
+                 for c in Rectangle.__mro__ if "_original__init__" in vars(c))
+    if custom or not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):
+        # The ordinary constructor honours set_default on the shape or
+        # any superclass. Keep ordinary placement for poles and clips too.
         from palladion.mobject import VectorizedPoint
 
         box = clip_to_box([lo, (hi[0], lo[1], lo[2]), hi, (lo[0], hi[1], lo[2])])
@@ -255,14 +257,24 @@ def _plain(y) -> bool:
     return t is float or t is np.float64 or ((t is int or t is np.int64) and -2**53 <= y <= 2**53)
 
 
-def _strip_height(graph, x):
-    """Use the formula captured when the plot was drawn, not a mutable
-    Python binding that the author may since have changed."""
+def _strip_reader(axes, graph):
+    """Read the plotted data instead of a possibly edited Python closure."""
     formula = getattr(graph, "_formula", None)
-    if formula is None:
-        return _traced(graph.underlying_function, x, "get_riemann_rectangles")
-    value, = X.substitute((formula,), {0: x})
-    return fold(value)
+    if formula is not None:
+        def height(x):
+            value, = X.substitute((formula,), {0: x})
+            return fold(value)
+        return height
+    if getattr(graph, "_plotted_on", None) is not None:
+        from ._strip_sample import sampler
+
+        return sampler(graph)
+
+    def from_point(x):
+        tip = _traced(lambda t: axes.input_to_graph_point(t, graph), x, "get_riemann_rectangles")
+        return axes.p2c(tip)[1]
+
+    return from_point
 
 
 def _strip_samples(edges, sample, factor):
@@ -279,24 +291,61 @@ def _strip_samples(edges, sample, factor):
         yield x, edge, at
 
 
+def _fixed(v):
+    """A range end as a float where it is constant, else its expression."""
+    return _number_or_expr(v if varies(v) else constant(v))
+
+
+def _plotted_ends(graph):
+    """A graph's first and last x, in plotted coordinates: its parameter's ends through its
+    scaling (a log axis's 0..2 is 1..100)."""
+    scaling = getattr(graph, "scaling", None)
+    identity = scaling is None or (type(scaling) is LinearBase and scaling.scale_factor == 1)
+    return tuple(_fixed(t if identity else scaling.function(_fixed(t))) for t in (graph.t_min, graph.t_max))
+
+
+def _apart(a, b):
+    """Whether two ends differ, as a condition where either is an expression."""
+    if isinstance(a, X.Expr) or isinstance(b, X.Expr):
+        return X.logical_not(X.eq(a, b))
+    return a != b
+
+
+def _common(main, other):
+    """The part of `main`'s span (two ends, in the order it runs) inside `other`'s (either
+    order): its ends in `main`'s order, and whether it has width. One that is empty or a single
+    point collapses onto one point rather than reversing."""
+    (a, b), (c, d) = main, other
+    lo = _ordered(_ordered(a, b, True), _ordered(c, d, True), False)
+    hi = _ordered(_ordered(a, b, False), _ordered(c, d, False), True)
+    active = lo < hi
+    hi = _ordered(lo, hi, False)
+    ascending = a <= b
+    if isinstance(ascending, X.Expr):
+        return X.where(ascending, lo, hi), X.where(ascending, hi, lo), active
+    return (lo, hi, active) if ascending else (hi, lo, active)
+
+
 def _partition(graph, bounded, x_range, dx, count):
-    """One set of shared edges. Never infer a moving number of paths."""
+    """The strips' shared edges, and whether they have width: `(edges, active)`, `active` True
+    or False where that is fixed, else a condition. Never infer a moving number of paths.
+
+    Without `x_range` the interval is the graph's plotted span, or the part of it the bounded
+    graph's covers, run in the graph's direction; empty or one point, it is inactive."""
     if count is not None and dx is not None:
         raise ValueError("get_riemann_rectangles: choose dx or count, not both")
     if x_range is not None:
-        a, b = list(x_range)[:2]
+        a, b = (_fixed(v) for v in list(x_range)[:2])
+        active = _apart(a, b)
     elif bounded is None:
-        a, b = graph.t_min, graph.t_max
+        a, b = _plotted_ends(graph)
+        active = _apart(a, b)
     else:
-        a = _ordered(graph.t_min, bounded.t_min, False)
-        b = _ordered(graph.t_max, bounded.t_max, True)
-        # A moving intersection can disappear. Collapse the same slots to
-        # zero width rather than reversing one graph outside the other.
-        if count is not None:
-            b = _ordered(a, b, False)
-    if not varies((a, b)):
-        a, b = constant(a), constant(b)
-    elif count is None:
+        a, b, active = _common(_plotted_ends(graph), _plotted_ends(bounded))
+    for end in (a, b):
+        if not isinstance(end, X.Expr) and not math.isfinite(end):
+            raise ValueError("get_riemann_rectangles: expected finite range ends")
+    if varies((a, b)) and count is None:
         raise TypeError("get_riemann_rectangles: dx needs a fixed range. To follow moving bounds, "
                         "pass count=... instead of dx")
     if count is not None:
@@ -304,7 +353,17 @@ def _partition(graph, bounded, x_range, dx, count):
             raise ValueError("get_riemann_rectangles: count must be a fixed positive integer")
         count = int(count)
         span = b - a
-        return [a, *(a + span * (i / count) for i in range(1, count)), b]
+        fixed = not isinstance(span, X.Expr)
+        if fixed and not math.isfinite(span):
+            raise ValueError("get_riemann_rectangles: expected a finite range")
+        edges = [a]
+        for i in range(1, count):
+            edge = a + span * (i / count)
+            if fixed and active and (edge == edges[-1] or edge == b):
+                raise ValueError("get_riemann_rectangles: count exceeds the precision of the interval")
+            edges.append(edge)
+        edges.append(b)
+        return edges, active
     if varies(dx):
         raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
                         "needs a fixed step: give dx a number, not a value that varies")
@@ -312,12 +371,17 @@ def _partition(graph, bounded, x_range, dx, count):
     if not math.isfinite(step) or step == 0:
         raise ValueError("get_riemann_rectangles: dx must be finite and nonzero")
     steps = (b - a) / step
-    if steps <= 0:
-        return [a]
-    # A divided span can come back one ulp above its integer count (2/(2/49)).
-    # Pin the last edge to b, including when the last step is genuinely shorter.
-    n = max(1, math.ceil(math.nextafter(steps, 0.)))
-    return [a, *(a + i * step for i in range(1, n)), b]
+    if not active or steps <= 0:
+        return [a], False
+    # a, b and step are each rounded, so the quotient is known only to about `slack` (its
+    # first-order rounding bound). A last strip narrower than that is rounding, not a strip
+    # (1.2 to 1.3 by .1, 2 by 2/49). A slack of a whole step cannot place the edges at all.
+    slack = steps * np.finfo(float).eps * ((abs(a) + abs(b)) / abs(b - a) + 3)
+    if slack >= 1:
+        raise ValueError(f"get_riemann_rectangles: dx={step} is below the precision of a range from {a} to {b}: "
+                         "its edges would repeat or skip. Use a larger dx, or count=...")
+    n = max(1, math.ceil(steps - slack))
+    return [a, *(a + i * step for i in range(1, n)), b], True
 
 
 class GraphMethods:
@@ -498,8 +562,8 @@ class GraphMethods:
         necessary; it keeps the historical 1.001 paint overlap. The count form
         defaults to exact widths. A paint overlap never changes the sample.
         """
-        edges = _partition(graph, bounded_graph, x_range, dx, count)
-        moving = varies((edges[0], edges[-1])) or _moving(graph, bounded_graph)
+        edges, active = _partition(graph, bounded_graph, x_range, dx, count)
+        moving = isinstance(active, X.Expr) or varies((edges[0], edges[-1])) or _moving(graph, bounded_graph)
         if width_scale_factor is None:
             width_scale_factor = 1.001 if count is None else 1.
         rectangles = []
@@ -507,7 +571,7 @@ class GraphMethods:
             else [Color(color)]
         colors = mm.color_gradient(color, len(edges) - 1)
         samples = _strip_samples(edges, input_sample_type, width_scale_factor)
-        geometry = self._strip_geometry(samples, graph, bounded_graph, moving)
+        geometry = self._strip_geometry(samples, graph, bounded_graph, moving, active)
         for (corners, y_point, y_graph), color in zip(geometry, colors, strict=True):
             if moving:
                 rectangles.append(self._moving_rectangle(corners, y_point, y_graph, color, show_signed_area,
@@ -524,10 +588,16 @@ class GraphMethods:
                            stroke_width=stroke_width)
         return VGroup(*rectangles)
 
-    def _strip_geometry(self, samples, graph, bounded, moving):
+    def _strip_geometry(self, samples, graph, bounded, moving, active):
         # A held map is valid across a closed formula, never across arbitrary
         # author callbacks (which can move the axes between samples).
+        if active is False:
+            for _ in samples:
+                yield np.zeros((3, 3)), 0., 0.
+            return
         origin = self._origin_shift(self.y_range)
+        above = _strip_reader(self, graph)
+        below = _strip_reader(self, bounded) if bounded is not None else None
         formula = getattr(graph, "_formula", None) is not None
         if not moving and formula and (bounded is None or getattr(bounded, "_formula", None) is not None):
             held = getattr(self, "_held_map", None)
@@ -535,8 +605,8 @@ class GraphMethods:
             if points is not None:
                 xs, ys, heights = [], [], []
                 for x, edge, at in samples:
-                    base = origin if bounded is None else _strip_height(bounded, at)
-                    top = _strip_height(graph, at)
+                    base = origin if below is None else below(at)
+                    top = above(at)
                     xs.extend((x, edge, x))
                     ys.extend((base, base, top))
                     heights.append((base, top))
@@ -544,17 +614,23 @@ class GraphMethods:
                     for corners, (base, top) in zip(points(xs, ys).reshape(-1, 3, 3), heights, strict=True):
                         yield corners, base, top
                 return
+
+        def safe_input(g, at):
+            # No common x when the overlap disappears. Keep each formula
+            # in its own domain even though the result will not be drawn.
+            if active is True:
+                return at
+            start = _plotted_ends(g)[0] if hasattr(g, "t_min") else at
+            return X.where(active, at, start)
+
         for x, edge, at in samples:
-            base = origin if bounded is None else _strip_height(bounded, at)
-            left, right = self.c2p(x, base), self.c2p(edge, base)
-            if formula:
-                # The sample determines height, never the painted width.
-                top = _strip_height(graph, at)
-                tip = self.c2p(x, top)
-            else:
-                tip = _traced(lambda t: self.input_to_graph_point(t, graph), at, "get_riemann_rectangles")
-                top = self.p2c(tip)[1]
-            yield [left, right, tip], base, top
+            base = origin if below is None else below(safe_input(bounded, at))
+            top = above(safe_input(graph, at))
+            # The sample determines height, never the painted width.
+            corners = [self.c2p(x, base), self.c2p(edge, base), self.c2p(x, top)]
+            if active is not True:
+                corners = [tuple(X.where(active, c, 0.) for c in p) for p in corners]
+            yield corners, base, top
 
     @staticmethod
     def _moving_rectangle(corners, y_point, y_graph, color, show_signed_area, blend,
