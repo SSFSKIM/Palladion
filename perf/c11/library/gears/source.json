@@ -1,0 +1,62 @@
+{
+  "project": "calcab-u3c01-chain-rule",
+  "scene": "S02_Gears",
+  "scope": "Whole visual shot from the owner's AP Calculus AB chapter on the chain rule, drawn by the frozen unfiltered development sample (perf/c11/panel/population.jsonl) and written on the SDK's own solved clock. Development, not a holdout; not a clip of the concatenated film.",
+  "script_sha256": "b33e26ae2807e69a8869a08c82c92701cec55a0c615c1d9d38312270a3c09588",
+  "movie_sha256": "0b042585a22dac588bcdce31c7703096a6fad37c7ce599a77643b998c5d17098",
+  "origin": {
+    "directory_in_reference_set": "calcab-u3c01-chain-rule/source/",
+    "chapter": "https://media.opencognita.org/videos/calc-ab/calcab-u3c01-chain-rule.mp4",
+    "producer_revision": "9f70e02",
+    "entry": "scenes.py:92-176",
+    "movie": "media/videos/scenes/1080p30/S02_Gears.mp4",
+    "dependencies": "style.py:18-24,28-81,86-106,124-126,159-166,195-196,230-243; beat.py:20-72,104-105 (the narration clock: each sentence starts at its word fraction of the measured narration after a 0.3 s head pad, and the beat holds to its storyboard length)",
+    "sha256": {
+      "scenes.py": "b33e26ae2807e69a8869a08c82c92701cec55a0c615c1d9d38312270a3c09588",
+      "media/videos/scenes/1080p30/S02_Gears.mp4": "0b042585a22dac588bcdce31c7703096a6fad37c7ce599a77643b998c5d17098",
+      "style.py": "1af76a2e42953b0731a992fd840a337637c437da2d6d5cb8d582b6cf8b71694c",
+      "beat.py": "9dac1754e0548ad89a0a0fb23f4201f14c1e568bbb72aa8c6bd9c5560c864518",
+      "ledger.json": "4354ec1fee1b768bfd83da485165300b1474d4260e91d807532b1e141a1d27ba"
+    }
+  },
+  "fps": 30,
+  "frames": 1606,
+  "size": [
+    1920,
+    1080
+  ],
+  "reference_frames": 1606,
+  "reference_stream_seconds": 53.533333,
+  "features": [
+    "21 plays with anchors at 13 of the narration's 14 sentence cues, three ordinary waits (0.7, 0.6 and 0.7 s) and a closing hold to the end of the 1,606-frame release.",
+    "Indicate of a whole equation, of one part of the title (scale only, in its own colour), of three labels and of two parts of a five-part identity. FadeOut of a five-member row.",
+    "A three-chip chain diagram built by FadeIn with shifts and GrowArrow, braced (GrowFromCenter with a written Tex label), then a Transform into its copy at 0.55 scale in the upper-left corner beside three fades.",
+    "Three gears of 50 paths (20, 10 and 5 square teeth, a body, hub and three spokes each) drawn by Create. Fixed axles; 0.75, -1.5 and 3 rad/s during the 954 moving steps. Scene time minus the source updater's pauses, not sampled transforms.",
+    "x2 above each mesh, and a brace and x4 under the train, placed from the train as built.",
+    "Leibniz's identity written one factor at a time with waits between, then its two factors pulsed in their role colours."
+  ],
+  "edit": {
+    "change": "\"W1 = 0.75\" to \"W1 = 0.5\" in scene.py",
+    "intent": "Slow the whole train by a third so the small gear's turns can be counted, keeping the 1:2:4 ratio, every cue and label, and the duration.",
+    "predicted": "The train lands at rest at 633. Changing the rates affects only positions 634 through 1605 inclusive.",
+    "observed": "Linux x86-64, 729068e66 engine and SDK, one step. Both builds: 1,340 distinct frame keys in 1,389 runs. All 972 positions in the predicted span change; the edit shares 420 distinct keys with the original and introduces 920. Shared keys include matches at different positions."
+  },
+  "alignment": {
+    "reference_method": "Zero-based frames from the decoded scene movie. Play boundaries from the cue schedule and decoded changes. Ink boxes where any RGB channel exceeds 50. Spoke phase from a ring profile at 0.4 to 0.8 of the big gear's radius.",
+    "checks": [
+      "test_gears.py checks all 21 play starts, the 1,606-frame duration and the edges and centres of 17 groups of evaluated paths at 0, 466, 633 and 1605 against reference ink (edge tolerance 3 px without stroke, centre 1.5 px).",
+      "At positions 633, 634, 641, 642, 643, 1000 and 1605 the 25, 15 and 10 parts turn rigidly at the expected phase about fixed axles. Frame 642 repeats the preceding phase.",
+      "motion.json compares the released movie with all 1,606 one-step CPU rasters, including repeats. The alignment used the source movie, not a blind test."
+    ]
+  },
+  "deviations": [
+    "Axles: each gear turns about its body centre. Manim rotates around the current box centre, initially offset by about 0.0106 units for the five-tooth gear.",
+    "The brace under the train and its x4 use the initial extents. The source builds the brace after about 5.5 s of turning.",
+    "Transform(chain, parked) leaves the SDK's morph pieces (park.morph.0-17) drawing the parked diagram for the rest of the shot, instead of the chain's own nodes. They are drawn in the same place.",
+    "Not ported: the producer's layout checks and Beat.tidy, which draw nothing."
+  ],
+  "limitations": [
+    "Silent. Visual cues use the release frame grid rather than speech or a fresh narration solve.",
+    "The CPU motion and layout comparisons do not certify pixel parity, encoded quality or performance. No GPU run."
+  ]
+}

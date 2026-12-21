@@ -36,6 +36,31 @@ def test_cues_land_on_the_movies_play_boundaries():
     assert [round(w, 4) for w, _ in clock["plays"]][9:13] == [0.0, 0.0, 0.3278, 0.0999]
 
 
+def test_two_versions_of_one_movie_are_not_two_origins_or_interchangeable_inputs(tmp_path):
+    from perf.c11 import evidence, revision, suite
+    first = revision._shot("recap")
+    successor = revision._shot("recap_native")
+    assert successor["project"] == first["project"] and successor["edit"] == first["edit"]
+    assert successor["edit_sha256"] != first["edit_sha256"]
+    assert "recap_native" not in suite.SHOTS and "recap_native" in revision.EDITS
+    with pytest.raises(ValueError):
+        suite.catalog(["recap", "recap_native"])
+    plan = evidence.make_plan(revision.spec("palladion-l4-spot2", "recap_native", "master-1080p"))
+    assert revision._check_plan(plan)["input_sha256"] == successor["edit_sha256"]
+    path = suite.stage(successor, tmp_path)
+    suite.edit(successor, path)
+    assert "choosing the branch through that point" in path.read_text()
+    assert "taking the branch through that point" in (HERE/"scene.py").read_text()
+
+
+def test_clock_comparison_charges_a_revisit_once_but_reports_every_changed_position():
+    from perf.c11 import cut_compare
+    assert cut_compare.impact(list("abbcef"), list("abbadd")) == {
+        "changed": 3, "changed_ranges": [[3, 6]], "shared_distinct": 2, "new_distinct": 1}
+    with pytest.raises(ValueError):
+        cut_compare.impact(list("abcd"), list("abc"))
+
+
 def _snapshots(package, frames, ir, env, out):
     data = container.read(package.read_bytes())
     shot = fb.ScenePackage.GetRootAs(data.ir)
@@ -76,7 +101,8 @@ def _box(draws):
     return px[0].min(), px[1].min(), px[0].max(), px[1].max()
 
 
-def test_built_card_matches_the_movies_layout_colours_and_hold():
+@pytest.mark.parametrize("script", ["scene.py", "native/scene.py"])
+def test_built_card_matches_the_movies_layout_colours_and_hold(script):
     ir = RELEASE / "cpp/ir/pld-ir"
     cli = RELEASE / "bin/palladion"
     daemon = RELEASE / "bin/palladiond"
@@ -90,7 +116,7 @@ def test_built_card_matches_the_movies_layout_colours_and_hold():
         env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
                    PALLADION_DAEMON=str(daemon))
         try:
-            subprocess.run([sys.executable, "-B", HERE / "scene.py", "--build", "--out", out], check=True, env=env)
+            subprocess.run([sys.executable, "-B", HERE / script, "--build", "--out", out], check=True, env=env)
         finally:
             if any(rt.glob("palladiond-*.sock")):
                 subprocess.run([cli, "daemon", "stop", "--wait", "30"], env=env, check=True, timeout=60)
@@ -99,6 +125,10 @@ def test_built_card_matches_the_movies_layout_colours_and_hold():
     assert (shot.FrameRate().Num(), shot.FrameRate().Den()) == (30, 1)
     baked = shot.Baked()
     assert max(baked.Solved(i).End() for i in range(baked.SolvedLength())) == 1439
+    if script == "native/scene.py":
+        spans = {(baked.Solved(i).Start(), baked.Solved(i).End()) for i in range(baked.SolvedLength())}
+        ends = [57, 129, 244, 303, 389, 473, 509, 556, 597, 627, 668, 718, 750, 804, 910, 962, 1036, 1114]
+        assert set(zip(STARTS, ends, strict=True)) <= spans
     empty, card, pulse, last = (pictures[f] for f in (8, 993, 1005, 1438))
     assert not empty
     assert "next" not in card and "growth" not in card and {"next", "growth"} <= set(last)

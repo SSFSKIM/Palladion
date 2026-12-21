@@ -1,0 +1,32 @@
+{
+  "ap1-u3c02-potential-energy": {
+    "matched": 16133,
+    "differences": 0,
+    "same_position": 16137,
+    "same_position_outside": 4
+  },
+  "ap2-u14c01-waves-sound-doppler": {
+    "matched": 16495,
+    "differences": 0,
+    "same_position": 16497,
+    "same_position_outside": 2
+  },
+  "apchem-u5c05-multistep-profiles-catalysis": {
+    "matched": 11631,
+    "differences": 0,
+    "same_position": 5585,
+    "same_position_outside": 258
+  },
+  "calcab-u6c06-substitution": {
+    "matched": 22010,
+    "differences": 0,
+    "same_position": 22010,
+    "same_position_outside": 0
+  },
+  "linalg-u6c01-symmetric": {
+    "matched": 22548,
+    "differences": 0,
+    "same_position": 22548,
+    "same_position_outside": 0
+  }
+}
