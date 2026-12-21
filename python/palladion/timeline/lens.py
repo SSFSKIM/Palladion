@@ -665,6 +665,12 @@ def can_project_slots(item):
     return _can_prepare(item) and not isinstance(item, Morphing)
 
 
+def slot_sources(root, replaced):
+    """Only an enclosing collection can address a changed slot. Naming
+    the original member directly still names that member."""
+    return (m for m in _family(root) if m is not root and id(m) in replaced)
+
+
 def prepare_items(items):
     """A group still prepares its introducers at hand-over. It must not
     silently use a prebuilt shape after its input is transformed."""
@@ -681,8 +687,8 @@ def prepare_items(items):
         item.__dict__.pop("_deferred", None)
         if (touched or replaced) and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
             slots = replaced and can_project_slots(item)
-            if any(id(m) in touched or (slots and h is not m and id(m) in replaced)
-                   for h in _operands(item) for m in _family(h)):
+            if any((touched and any(id(m) in touched for m in _family(h))) or
+                   (slots and next(slot_sources(h, replaced), None) is not None) for h in _operands(item)):
                 item._deferred = True
                 if _can_prepare(item):
                     item.__dict__.pop("_prepared", None)

@@ -98,3 +98,76 @@ def test_bound_pivot_cannot_leave_a_copy_at_the_unreleased_position(pld_ir):
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     if saved is not None:
         np.testing.assert_allclose(ev.points("saved", -1), ev.points("a", -1), atol=1e-9)
+
+
+@pytest.mark.parametrize("action", ["simple", "nested", "group", "chain", "succession"])
+def test_the_owner_moves_its_current_occupant(pld_ir, action):
+    s = P.Scene(fps=10)
+    old, mate, new = P.Dot(), P.Dot(P.RIGHT), P.Dot(key="new")
+    row = P.VGroup(old, mate)
+    owner = P.VGroup(row, P.Dot(P.LEFT)) if action == "nested" else row
+    target = P.VGroup(new, P.Dot(P.DOWN)) if action == "group" else new
+    s.add(owner)
+    if action == "chain":
+        middle = P.Dot()
+        s.play(P.ReplacementTransform(old, middle))
+        old = middle
+    swap = P.ReplacementTransform(old, target)
+    if action == "succession":
+        s.play(P.Succession(swap, owner.animate.shift(P.UP)))
+    else:
+        s.play(swap)
+        s.play(owner.animate.shift(P.UP))
+    values = answers(new)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "new")[1] == pytest.approx(1)
+    for value in values:
+        assert value == pytest.approx(center(ev, "new")[1])
+
+
+def test_owner_reads_cannot_keep_the_first_pose_of_a_changed_slot(pld_ir):
+    old, mate, new = P.Dot(), P.Dot(P.RIGHT, key="mate"), P.Dot(key="new")
+    row = P.VGroup(old, mate)
+    s = P.Scene(fps=10)
+    s.add(row)
+    s.play(P.ReplacementTransform(old, new))
+    s.play(new.animate.shift(2 * P.UP))
+    values = answers(row)
+    assert new.get_y() == pytest.approx(2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for value in values:
+        assert value == pytest.approx((center(ev, "new")[1] + center(ev, "mate")[1]) / 2)
+
+
+@pytest.mark.parametrize("kind", ["matrix", "chart"])
+def test_a_slot_reached_by_a_composite_moves_the_replacement(kind):
+    from palladion.chart import RankedBars
+    from palladion.ir.schema_fb import PropertyId
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    from .test_animate import Played
+
+    with using_measure_provider(FakeStructures()):
+        s = P.Scene(fps=10)
+        new = P.Dot(key="new")
+        if kind == "matrix":
+            old = P.Dot()
+            owner = P.MobjectMatrix([[old, P.Dot(P.RIGHT)]])
+        else:
+            owner = RankedBars({"A": 1, "B": 2})
+            old = owner.bars["A"]
+        s.add(owner)
+        s.play(P.ReplacementTransform(old, new, key="swap"))
+        s.play(owner.animate(key="move").shift(P.UP))
+        values = answers(new)
+        s.wait(.1)
+        # The two fixed one-second leaves need no solve. Evaluate the wire
+        # directly so this check doesn't require a native typesetter.
+        ev = Played(s, "swap", "move")
+        y = ev.model.value(ev.model.node("new"), PropertyId.Translation, 20, ev.spans, unset=(0, 0, 0))[1]
+        assert y == pytest.approx(1)
+        for value in values:
+            assert value == pytest.approx(y)

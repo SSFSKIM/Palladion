@@ -339,6 +339,7 @@ class ScriptState:
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
+        self._replacements: dict[int, list] = {}  # authored member -> possible later occupants
         self.plays = 0  # the plays applied
         self._frozen: list[dict] = []  # parallel scopes: id(real) -> its shadow as the scope began
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
@@ -433,6 +434,52 @@ class ScriptState:
         self.pinned.append(real)
 
     # -- a play ------------------------------------------------------------------------
+    def _slots(self, leaves) -> None:
+        """Conservative counterpart of Lens.at before timing and presence are solved.
+
+        A replacement may edit one of several lists holding the same member,
+        or remove the target from a different list. Never pick a list here.
+        Mark those collections (not the target itself) unreadable. For an
+        edit that can project onto changed slots, include every possible
+        occupant, transitively, even within the same Succession.
+        """
+        from palladion.morph.transform import ReplacementTransform
+
+        from .lens import can_project_slots, slot_sources
+
+        for leaf in leaves:
+            item = leaf.item
+            if isinstance(item, ReplacementTransform):
+                source, target = item.mobject, item.target_mobject
+                self._replacements.setdefault(id(source), []).append(target)
+                mark = _Unknown(item, "can change this collection's slots",
+                                remedy="Read a fresh Group of the intended members instead. ")
+                for h in (source, target):
+                    for ref in h._parents.values():
+                        if (parent := ref()) is not None:
+                            self._mark(parent, mark)
+        if not self._replacements:
+            return
+        for leaf in leaves:
+            item = leaf.item
+            if leaf.decision.kind == _NOOP or not can_project_slots(item):
+                continue
+            seen = set()
+            for subject in _touched(item):
+                pending = list(slot_sources(subject, self._replacements))
+                while pending:
+                    source = pending.pop()
+                    if id(source) in seen:
+                        continue
+                    seen.add(id(source))
+                    for target in self._replacements[id(source)]:
+                        self.mark_unknown(target, item, f"may reach {target!r} through a replaced slot of {subject!r}",
+                                          reads=_PAINT if _paints_only(item) else None,
+                                          remedy="Animate a fresh Group of the intended members instead. ")
+                        if id(target) in self._replacements:
+                            pending.append(target)
+                        pending.extend(slot_sources(target, self._replacements))
+
     def played(self, item) -> None:
         """Replays `item`'s end state on the shadows, as Manim's play of it leaves its
         subjects, where it is a play of one animation on the proved list (`_decide`) or of
@@ -444,6 +491,7 @@ class ScriptState:
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
+        self._slots(acting)
         if len(acting) > 1:
             why = self._apart(acting)
             if why is not None:
