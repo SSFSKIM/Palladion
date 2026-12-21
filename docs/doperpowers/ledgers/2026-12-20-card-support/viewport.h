@@ -3,6 +3,8 @@
 namespace screen {
 struct Support {
   P low,high;
+  std::array<P,4> projected;
+  double reach;
   struct Limit { P n; double hi; };
   std::array<Limit,4> edges;
   bool box(P x) const {
@@ -35,6 +37,8 @@ Support make(const Pose& h, P radius) {
   if (!(least>change)) throw std::domain_error("inverse horizon or footprint pole");
   const double reach=.5*least/(least-change);
   Support out;
+  out.projected=proj;
+  out.reach=reach;
   auto bound=[&](P n) {
     double value=-std::numeric_limits<double>::infinity();
     for (auto q:proj) value=max(value,dot(q,n));
@@ -55,21 +59,61 @@ Support make(const Pose& h, P radius) {
   return out;
 }
 
+// The existing glyph descriptor stores one axis-aligned plane
+// rectangle across the shutter, not four unrelated vertices per pose.
+struct PlaneBox {
+  P lo{INFINITY,INFINITY},hi{-INFINITY,-INFINITY};
+  void include(P v){
+    lo={min(lo.x,v.x),min(lo.y,v.y)};
+    hi={max(hi.x,v.x),max(hi.y,v.y)};
+  }
+  P corner(int i) const {
+    return {corners[i].x<0?lo.x:hi.x,corners[i].y<0?lo.y:hi.y};
+  }
+};
+
+PlaneBox sharedBox(const Poses& path,P radius,bool expand) {
+  PlaneBox out;
+  for (const auto& h:path) {
+    const auto support=make(h,radius);
+    for (P q:support.projected) {
+      if (!expand) {out.include(h.at(q));continue;}
+      // The enclosing region is the convex hull of these vertex
+      // sums. With positive denominator on them all, every inverse
+      // image is a convex combination of their inverse images.
+      for (P offset:offsets) for (P d:corners) {
+        const P p=q+offset+d*(support.reach+.125);
+        if (!(h.w(p)>0)) throw std::domain_error("expanded support crossed horizon");
+        out.include(h.at(p));
+      }
+    }
+  }
+  auto low=[](double x){return std::nextafter(float(x),-INFINITY);};
+  auto high=[](double x){return std::nextafter(float(x),INFINITY);};
+  out.lo={low(out.lo.x),low(out.lo.y)};
+  out.hi={high(out.hi.x),high(out.hi.y)};
+  return out;
+}
+
 // Use just the four edge bounds, not the intersection with the
 // screen-aligned box. Invert each adjacent intersection onto the
 // physical plane, narrow it to a float pair, then project it back.
 // Snap to a fixed 1/256 pixel grid for this control only.
 struct Launch {
   std::array<P,4> screen;
-  explicit Launch(const Pose& h,const Support& proxy) {
+  Launch(const Pose& h,const Support& proxy,const PlaneBox* shared=nullptr) {
     auto m=h.clip();
     const double winding=cross(h.a.x,h.a.y)>0?1:-1;
     for (int i=0;i<4;++i) {
-      const auto a=proxy.edges[(i+3)%4], b=proxy.edges[i];
-      const Matrix axes{a.n,b.n};
-      const P q=axes.inverse()({a.hi,b.hi});
-      if (!(h.w(q)>0)) throw std::domain_error("quad crossed inverse horizon");
-      const auto v=h.at(q);
+      P v;
+      if (shared) v=shared->corner(i);
+      else {
+        const auto a=proxy.edges[(i+3)%4], b=proxy.edges[i];
+        const Matrix axes{a.n,b.n};
+        const P q=axes.inverse()({a.hi,b.hi});
+        if (!(h.w(q)>0)) throw std::domain_error("quad crossed inverse horizon");
+        v=h.at(q);
+      }
       const P u{float(v.x),float(v.y)};
       auto row=[&](int j){return m.m[j][0]*u.x+m.m[j][1]*u.y+m.m[j][3];};
       if (!(row(3)>0)) throw std::domain_error("rounded quad crossed forward horizon");
@@ -79,7 +123,7 @@ struct Launch {
     // A snapped quad must remain convex, including for a reflection.
     for (int i=0;i<4;++i) {
       const P p=screen[i], e=screen[(i+1)%4]-p, n{e.y,-e.x};
-      if (!(winding*dot(n,proxy.edges[i].n)>0)) throw std::domain_error("reversed edge");
+      if (!shared && !(winding*dot(n,proxy.edges[i].n)>0)) throw std::domain_error("reversed edge");
       if (!(cross(e,screen[(i+2)%4]-p)*cross(e,screen[(i+3)%4]-p)>0))
         throw std::domain_error("nonconvex launch");
     }
@@ -100,7 +144,7 @@ int test() {
   int missed=0;
   for (int scene=0;scene<5;++scene) {
     int required=0,boxes=0,tight=0,holes=0,zero=0,old=0,refused=0,off=0;
-    int four=0,fourMissing=0,ordinary=0;
+    int four=0,fourMissing=0,ordinary=0,shared=0,lost=0,bare=0;
     Poses path;
     for (int j=0;j<8;++j) {
       double t=j/7., angle=.18+1.04*t;
@@ -114,11 +158,12 @@ int test() {
     }
     for (P radius:{P{11./64,11./64},P{.09,5.25},P{2.5,3.5}}) {
       auto normal=stock(identity,radius,path);
+      const auto padded=sharedBox(path,radius,true),raw=sharedBox(path,radius,false);
       try { (void)candidate(identity,radius,path); }
       catch (const std::domain_error&) { ++refused; }
       for (auto h:path) {
         const auto proxy=make(h,radius);
-        const Launch launch(h,proxy);
+        const Launch launch(h,proxy),common(h,proxy,&padded),unexpanded(h,proxy,&raw);
         int hits=0;
         for (int y=-half;y<half;++y) for (int x=-half;x<half;++x) {
           P p{x+.5,y+.5};
@@ -129,10 +174,13 @@ int test() {
             hits+=launched;boxes+=proxy.box(q);tight+=launched;
             const bool plane=launch.covers(q);
             four+=plane;
+            const bool sample=common.covers(q);
+            shared+=sample;
             const bool legacy=normal.covers(h.at(q));
             ordinary+=legacy;
             if (!ink) continue;
             fourMissing+=!plane;
+            lost+=!sample;bare+=!unexpanded.covers(q);
             ++required;
             old+=!legacy;
             holes+=!launched;zero+=!launched&&k==0;
@@ -146,7 +194,10 @@ int test() {
              <<" ordinary="<<ordinary<<" quad="<<four<<" quadMissing="<<fourMissing
              <<" holes="<<holes<<" missingSample0="<<zero<<" empty="<<off<<'\n';
     if (!required || (scene&&refused!=3) || tight>=boxes) return 3;
-    missed+=holes+fourMissing;
+    std::cout<<"sharedBox case="<<scene<<" launches="<<shared<<" missing="<<lost
+             <<" unexpandedMissing="<<bare<<'\n';
+    if (!bare) return 6;
+    missed+=holes+fourMissing+lost;
   }
   if (missed) return 4;
   auto rejects=[](Pose h,P r) {
