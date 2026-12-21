@@ -231,6 +231,10 @@ public:
         return result;
     }
     Frame get(size_t i,int f)const{return read(i,f,reads,readCodes);}
+    std::pair<ink::Value,Pick> current(size_t i,int f)const{
+        const auto previous=get(i,f);
+        return {previous.linear,previous.selected};
+    }
     using RGB=std::array<uint8_t,3>;
     struct Display {
         RGB base,edit;
@@ -323,6 +327,9 @@ inline void pictureControls(){
               !s.checkCodes && !s.readCodes && !s.auditCodes,"eager scatter transfer");
         check(chain::equal(s.snapshot(0,0),split) && chain::equal(s.snapshot(0,1),equal) &&
               s.auditReads==2 && s.auditCodes==3 && !s.readCodes,"scatter audit transfer");
+        const auto [held,pick]=s.current(0,0);
+        check(revision::same(held,split.linear)&&pick==split.selected&&
+              s.readCodes==0&&s.auditCodes==3,"history preimage encoded or changed");
         auto invalid=equal.linear;
         invalid.edit.y=std::numeric_limits<double>::infinity();
         refuse([&]{s.putLinear(0,0,invalid,equal.selected);});
