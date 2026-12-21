@@ -1,4 +1,7 @@
 #pragma once
+#ifdef PQ_ARCHIVE
+#include "return-light-archive.h"
+#else
 // One reversible stream per ordered edge. Ordinals and the live donor
 // are bound by the caller. No palette handle survives a picture write.
 #include <array>
@@ -210,3 +213,4 @@ inline void lightLogControls(){
     std::cout<<"lightLogControls empty=1 signedZero=1 material=1 nextafter=1 pages=1 passes=3\n";
 }
 } // namespace room::scatter
+#endif
