@@ -103,6 +103,59 @@ inline void stale(const d::Image& live,const d::Hash& previous){
     require(refused&&!test.done&&test.pixels==live.pixels,"late packet not rejected");
 }
 
+// The viewer already has a revised preview everywhere, and the previous
+// final. Reuse the latter outside damage and refine the former inside.
+// Send the actual selector; never use the verifier's tile list at decode.
+constexpr size_t tileCount=1920*1080/256,mapBytes=(tileCount+7)/8;
+inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,d::Bill& bill){
+    require(!prior.done&&!preview.done&&prior.pixels.size()==g.count()*3&&
+            preview.pixels.size()==prior.pixels.size(),"two-source donor shape");
+    // Type 3 is reserved for a two-source selector in this private trial.
+    const auto data=d::unpack(g,3,d::Delta,prior.id,wire,bill);
+    require(data.size()==d::digestBytes+mapBytes&&
+            std::equal(preview.id.bytes.begin(),preview.id.bytes.end(),data.begin())&&
+            !(data.back()&0xf0),"two-source preview or selector");
+    size_t tiles=0;
+    for(size_t t=0;t<tileCount;++t)if(data[d::digestBytes+t/8]&(1u<<(t%8))){
+        ++tiles;
+        for(int row=0;row<4;++row){
+            const auto pos=3*g.address(16*t,4*row);
+            std::memcpy(prior.pixels.data()+pos,preview.pixels.data()+pos,64*3);
+        }
+    }
+    prior.id=d::tail(wire);
+    return tiles;
+}
+
+inline size_t combine(d::Image& prior,const d::Image& preview,d::Frame low,d::Frame high,
+                      d::View mask,Tiles tiles){
+    d::Bytes body(preview.id.bytes.begin(),preview.id.bytes.end());
+    body.resize(d::digestBytes+mapBytes);
+    for(U t:tiles)body.at(d::digestBytes+t/8)|=Byte(1u<<(t%8));
+    d::Bill bill;
+    const auto wire=d::pack(g,3,d::Delta,prior.id,body,bill);
+    // Each of the two donor checks must independently precede writes.
+    for(bool wrongPreview:{false,true}){
+        auto test=prior;
+        auto other=preview;
+        (wrongPreview?other:test).id.bytes[0]^=1;
+        bool rejected=false;
+        d::Bill ignored;
+        try{(void)seed(test,other,wire,ignored);}
+        catch(const std::runtime_error&){rejected=true;}
+        require(rejected&&test.pixels==prior.pixels,"unbound two-source reconstruction");
+    }
+    require(seed(prior,preview,wire,bill)==tiles.size(),"lost selector tile");
+    // The colour encoder reads low only where prior was replaced by
+    // preview bytes. Exact verification covers the whole receiver plane.
+    const auto edit=correct("B8inside+A24outside-B24",prior,low,high,mask);
+    std::cout<<"liftSelector wire_B="<<wire.size()<<" raw_B="<<body.size()
+             <<" changed_tiles="<<tiles.size()<<" copy_B="<<tiles.size()*256*3
+             <<" refinement_B="<<edit<<" total_B="<<wire.size()+edit
+             <<" oldRejected=1 previewRejected=1\n";
+    return wire.size()+edit;
+}
+
 inline void compare(const auto& a,const auto& b){
     const auto mask=selection(b.tiles);
     const size_t owners=labels(a.owners,b.owners,mask);
@@ -114,11 +167,13 @@ inline void compare(const auto& a,const auto& b){
     // A receiver short on memory can instead store a lossless inverse
     // correction. Exercise the full A24 -> A8 -> B8 chain: a decoded
     // inverse has a different receipt from a standalone pilot packet.
-    size_t inverseStorage,inversePreview;
+    size_t inverseStorage,inversePreview,composite;
     {
         auto restored=final;
         inverseStorage=correct("A24-A8",restored,a.final,a.pilot);
         inversePreview=correct("restoredA8-B8",restored,a.pilot,b.pilot,mask);
+        auto target=final;
+        composite=combine(target,restored,b.pilot,b.final,mask,b.tiles);
     }
     size_t twoPreview,twoFinal,onePreview,oneFinal;
     {
@@ -138,6 +193,7 @@ inline void compare(const auto& a,const auto& b){
              <<" standaloneA8_B="<<pilot.wire<<" standaloneA24_B="<<prior.wire
              <<" inverseStorage_B="<<inverseStorage
              <<" restoredBoth_B="<<inversePreview+twoFinal+owners
+             <<" compositeBoth_B="<<inversePreview+composite+owners
              <<" onePreview_B="<<onePreview+owners<<" oneBoth_B="<<onePreview+oneFinal+owners
              <<" twoPreview_B="<<twoPreview+owners<<" twoBoth_B="<<twoPreview+twoFinal+owners
              <<" finalOnly_B="<<twoFinal+owners<<" lateRejected=1\n";
