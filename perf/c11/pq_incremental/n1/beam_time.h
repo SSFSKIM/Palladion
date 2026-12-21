@@ -11,10 +11,11 @@ namespace detail {
 using U=uint32_t;
 using View=std::span<const uint8_t>;
 constexpr U magic=0x314b4342; // BCK1
-constexpr int frames=2,steps=128,poses=steps*frames,sites=16*90;
+constexpr int frames=2,sites=16*90;
 constexpr size_t prefix=20,stamp=12;
 
-inline size_t slot(int f,int j){
+template<int steps> inline size_t slot(int f,int j){
+    static_assert(steps==128||steps==48);
     demand(f>=0&&f<frames&&j>=0&&j<steps);
     return size_t(f*steps+j);
 }
@@ -55,7 +56,8 @@ inline int64_t restore(tape::Reader& r,int f,int j,std::span<Record> dst){
     return tick;
 }
 
-struct Encoder {
+template<int steps> struct Encoder {
+    static constexpr int poses=steps*frames;
     tape::Writer w;
     std::vector<Record> prior;
     size_t cursor=0,changed=0,raw=0,owner=0,shape=0,edges=0,sent=0;
@@ -63,12 +65,12 @@ struct Encoder {
     int64_t previous=0;
     Encoder():prior(sites){
         w.put(magic,4);w.put(200,4);
-        w.put(frames,2);w.put(steps,2);
+        w.put(frames,2);w.put(128,2);
         w.put(918,2);w.put(344,2);w.put(16,2);w.put(90,2);
         demand(w.out.size()==prefix);
     }
     void add(int f,int j,int64_t tick,std::span<const Record> rows){
-        demand(slot(f,j)==cursor&&rows.size()==sites&&(!cursor||tick>previous));
+        demand(slot<steps>(f,j)==cursor&&rows.size()==sites&&(!cursor||tick>previous));
         if(!j)for(auto& r:prior)r={};
         const size_t begin=w.out.size();
         w.put(U(f),1);w.put(U(j),1);w.put(std::bit_cast<uint64_t>(tick),8);
@@ -104,8 +106,7 @@ struct Encoder {
         }
         w.out[begin+stamp-2]=uint8_t(count);
         w.out[begin+stamp-1]=uint8_t(count>>8);
-        // Decode into the only retained predictor. Check every step,
-        // including the 120 per frame without a matching 8-step file.
+        // Check even the steps without a matching 8-left record.
         tape::Reader check{View(w.out).subspan(begin),{}};
         demand(restore(check,f,j,prior)==tick&&check.data.empty());
         size_t allocated=prior.capacity()*sizeof(Record);
@@ -136,11 +137,11 @@ struct Encoder {
 };
 } // namespace detail
 
-class Writer {
+template<int steps> class ClockWriter {
     std::string path;
-    detail::Encoder encoder;
+    detail::Encoder<steps> encoder;
 public:
-    explicit Writer(const char* file):path(file?file:""){
+    explicit ClockWriter(const char* file):path(file?file:""){
         demand(!path.empty()&&!std::filesystem::exists(path));
     }
     void add(int f,int j,int64_t flick,std::span<const Record> rows){
@@ -158,12 +159,13 @@ public:
     }
 };
 
-class Reader {
-    std::array<int64_t,detail::poses> times{};
+template<int steps> class ClockReader {
+    static constexpr int poses=steps*detail::frames;
+    std::array<int64_t,poses> times{};
     std::vector<Record> rows;
     size_t storage=0;
-    friend void controls();
-    Reader(detail::View data,bool log){
+    template<int> friend void clockControls();
+    ClockReader(detail::View data,bool log){
         using namespace detail;
         tape::Reader r{data,{}};
         demand(r.get(4)==magic&&r.get(4)==200&&r.get(2)==frames&&r.get(2)==steps&&
@@ -172,7 +174,7 @@ class Reader {
         size_t fans=0;
         storage=sizeof(*this)+rows.capacity()*sizeof(Record);
         for(int f=0;f<frames;++f)for(int j=0;j<steps;++j){
-            const size_t k=slot(f,j);
+            const size_t k=slot<steps>(f,j);
             auto dst=std::span(rows).subspan(k*sites,sites);
             if(j)std::copy_n(rows.data()+(k-1)*sites,sites,dst.begin());
             times[k]=restore(r,f,j,dst);
@@ -188,25 +190,33 @@ class Reader {
             <<" packet_B="<<data.size()<<" decoded_B="<<storage<<'\n';
     }
 public:
-    explicit Reader(const char* file):Reader(repairPacket(file),true){}
-    int64_t tick(int f,int j)const{return times[detail::slot(f,j)];}
+    explicit ClockReader(const char* file):ClockReader(repairPacket(file),true){}
+    int64_t tick(int f,int j)const{return times[detail::slot<steps>(f,j)];}
     int index(int f,int64_t flick)const{
-        auto start=times.begin()+detail::slot(f,0),end=start+detail::steps;
+        auto start=times.begin()+detail::slot<steps>(f,0),end=start+steps;
         auto found=std::lower_bound(start,end,flick);
         demand(found!=end&&*found==flick);
         return int(found-start);
     }
     const Record& at(size_t i,int f,int j)const{
         demand(i<detail::sites);
-        return rows[detail::slot(f,j)*detail::sites+i];
+        return rows[detail::slot<steps>(f,j)*detail::sites+i];
     }
     size_t bytes()const{return storage;}
 };
 
+// Both clocks coexist in the playback TU. The BCK1 step count
+// identifies the selected layout before allocating any records.
+using Writer=ClockWriter<128>;
+using Reader=ClockReader<128>;
+using Writer48=ClockWriter<48>;
+using Reader48=ClockReader<48>;
+
 // One bounded in-memory signal. Nonuniform, >32-bit timestamps make
 // reconstructed ticks, truncation and accidental cross-frame hits visible.
-inline void controls(){
+template<int steps> void clockControls(){
     using namespace detail;
+    constexpr int poses=frames*steps;
     auto rejects=[](auto fn){
         try{fn();}catch(const std::runtime_error&){return;}
         throw std::logic_error("invalid clock access accepted");
@@ -219,7 +229,7 @@ inline void controls(){
     a.edges={{{1,-0.},{1,1},.25},{{1,1},{0,1},-.5}};
     b.owner=UINT32_MAX;
     b.raw[7]=0x8000;
-    Encoder source;
+    Encoder<steps> source;
     rejects([&]{source.add(0,1,clock(0),slab);});
     rejects([&]{source.add(0,0,clock(0),std::span(slab).first(1));});
     for(int k=0;k<poses;++k){
@@ -228,30 +238,40 @@ inline void controls(){
         if(k==15)std::swap(a.edges[0],a.edges[1]);
         if(k==16){b.owner=0;b.raw[7]=0;}
         if(k==17)b.type=Type::Zero;
-        if(k==128)a.edges[0].weight=std::nextafter(-.5,0.);
-        if(k==255)a={};
+        if(k==steps)a.edges[0].weight=std::nextafter(-.5,0.);
+        if(k==poses-1)a={};
+        if constexpr(steps==48)slab[1].owner=U(k+1);
         source.add(k/steps,k%steps,clock(k),slab);
     }
-    const Reader decoded{source.data(),false};
+    const auto packet=source.data();
+    constexpr std::array<uint8_t,20> header{
+        'B','C','K','1',200,0,0,0,2,0,steps,0,150,3,88,1,16,0,90,0};
+    demand(packet.size()>=prefix&&std::equal(header.begin(),header.end(),packet.begin()));
+    using Other=ClockReader<steps==48?128:48>;
+    rejects([&]{Other wrong{packet,false};});
+    const ClockReader<steps> decoded{packet,false};
     for(int k=0;k<poses;++k){
         const int f=k/steps,j=k%steps;
         demand(decoded.tick(f,j)==clock(k)&&decoded.index(f,clock(k))==j);
+        if constexpr(steps==48)demand(decoded.at(1,f,j).owner==U(k+1));
     }
     rejects([&]{decoded.index(0,clock(5)+1);});
-    rejects([&]{decoded.index(0,clock(128));});
+    rejects([&]{decoded.index(0,clock(steps));});
     rejects([&]{decoded.at(sites,0,0);});
     rejects([&]{decoded.tick(1,steps);});
     demand(std::signbit(decoded.at(0,0,6).edges.at(0).a.y));
     demand(!std::signbit(decoded.at(0,0,7).edges.at(0).a.y));
-    demand(decoded.at(0,0,127).edges.at(0).weight==-.5);
+    demand(decoded.at(0,0,steps-1).edges.at(0).weight==-.5);
     demand(decoded.at(0,1,0).edges.at(0).weight==std::nextafter(-.5,0.));
-    demand(decoded.at(0,1,127).edges.empty()&&decoded.at(0,1,127).type==Type::Constant);
+    demand(decoded.at(0,1,steps-1).edges.empty()&&decoded.at(0,1,steps-1).type==Type::Constant);
     const auto& held=decoded.at(sites-1,0,15);
     const auto& erased=decoded.at(sites-1,0,16);
     demand(held.owner==UINT32_MAX&&held.raw[7]==0x8000);
     demand(!erased.owner&&!erased.raw[7]&&erased.type==Type::Constant);
-    demand(decoded.at(sites-1,1,127).type==Type::Zero);
+    demand(decoded.at(sites-1,1,steps-1).type==Type::Zero);
     std::cout<<"timeControl exact_ticks="<<poses
         <<" missing=1 frame=1 order=1 duplicate=1 extent=1 bits=1 reset=1\n";
 }
+inline void controls(){clockControls<128>();}
+inline void controls48(){clockControls<48>();}
 } // namespace pqbeam::time
