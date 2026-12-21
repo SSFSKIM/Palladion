@@ -597,3 +597,37 @@ This assumes unchanged camera, geometry, order, clock and local
 shading. Neither edit crosses an opacity class; changing the class
 can reveal unseen geometry and changes face culling. No indirect
 light or shadow dependency is modeled. No timing or native claim.
+
+## Further edits without new rays
+
+**For repeated edits to a known draw only.** Capture an ordered
+[lighting tape](2026-12-21-rim-adjacent/brush.h) as the sparse
+repair runs. Store two binary64 factors per shaded layer with
+draw and lane, preserving the order of each multiply and add in
+the frozen GGX evaluation. Do not pre-multiply opacity or subtract
+the old layer from the resolved colour. At the next edit regenerate
+the ordered transmission and the full eight-pose fold from the
+tape. No intersections, normal transforms or fresh GGX factors.
+
+[Full-frame comparisons](2026-12-21-rim-adjacent/brush.counts)
+at `f43665835`, same revise arguments. First edit the sphere as
+above, replay a second emission, then revise the pane over that
+result, then replay new pane paint at .125 opacity. The first
+revision per draw pays the earlier geometry work plus recording;
+each tape is discarded before changing targets. Replay matched
+fresh whole pictures, including floating exposures, dependencies,
+picks and display values. No unedited endpoints are recorded.
+
+| Frame, target | Replay sites | Layer evaluations | Retained tape, B |
+|---|---:|---:|---:|
+| 31, sphere | 680 | 27,948 | 482,076 |
+| 32, sphere | 673 | 26,117 | 450,879 |
+| 31, pane | 791 | 81,504 | 1,393,638 |
+| 32, pane | 852 | 87,596 | 1,497,812 |
+
+Storage includes the object and vector capacities, not the image
+or draw index. This fragment of the screen alone can take more
+than a megabyte. Lighting and all other materials remain fixed
+during each capture/replay pair. Roughness and opacity class changes
+at the target are refused (negative control at `3a9c2b6bf`).
+This is not a persistent cache with cross-job invalidation.
