@@ -70,8 +70,31 @@ moves the guide reveal without retiming the sums.
 
 `get_area` makes a fill. `plot_antiderivative_graph` plots a numerical
 integral from zero using your requested number of trapezoid points.
-Keep the interval inside one continuous piece of a sampled plot. A gap is
-not a line segment.
+Keep the interval inside one continuous piece. An integral cannot skip a
+gap just because none of its trapezoid vertices fall in it.
+
+### Leave part of the domain out
+
+For a function defined on two intervals, keep one graph:
+
+```python
+g = ax.plot(lambda x: x*x, x_range=(0, 2), discontinuities=[1], dt=.25)
+left = ax.get_area(g, x_range=(0, .75))
+right = ax.get_area(g, x_range=(1.25, 2))
+```
+
+Here the graph ends at .75 and resumes at 1.25. Both endpoints are included.
+The same cuts apply to a changing formula and to its derivative. A fixed
+`ax.i2gp(1, g)` raises instead of inventing a point; a live input inside the
+gap gives nonfinite coordinates. For a marker following the **drawn end**,
+use `g.reveal_tip.point` on a traced graph: when a trim lands in the gap
+the pen stays at the preceding endpoint in drawing order.
+
+Each cut removes the interval from `t - dt` to `t + dt` in the same units
+as the range, **before** axis scaling. On a base-10 log axis those are
+exponents. Overlapping holes combine; one at a range end shortens it.
+Use a positive, representable `dt` and fixed range ends. For a moving
+fill on a disconnected domain, plot and fill each piece separately.
 
 ## Choose the timeline notation
 
