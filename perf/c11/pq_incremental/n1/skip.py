@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import holdout as sdk
 
 
-if __name__ == "__main__":
+def run(driver):
     sdk.need(len(sys.argv) == 3 and sys.argv[1] in sdk.SHOTS, "expected SHOT FIRST")
     shot, first = sys.argv[1], int(sys.argv[2])
     sdk.need(first in sdk.SHOTS[shot][3], "not a frozen frame pair")
@@ -21,7 +21,11 @@ if __name__ == "__main__":
     sdk.need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR required")
     # Reuse the unmodified build, source pins, daemon isolation and deadline
     # in this process. Its logged LEFT keys are not dense render results.
-    sdk.DRIVER = sdk.BUILD / "bin/pq-skip"
+    sdk.DRIVER = sdk.BUILD / "bin" / driver
     sdk.need(all(f.is_file() for f in (sdk.DRIVER, sdk.IR, sdk.DAEMON)), "missing binaries")
     with TemporaryDirectory(prefix="sk-", dir=tmp.resolve()) as scratch:
         sdk.run(Path(scratch), shot, first)
+
+
+if __name__ == "__main__":
+    run("pq-skip")

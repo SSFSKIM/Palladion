@@ -26,6 +26,9 @@
 #include "skip_light.h"
 #include "skip_check.h"
 #include "skip_resolve.h"
+#ifdef PQ_EARLY_EVENTS
+#include "event_pose.h"
+#endif
 
 namespace palladion::eval {
 std::vector<std::uint8_t> holdout_slice(const SceneEvaluator&,int,std::span<const std::int64_t>,bool);
@@ -66,15 +69,22 @@ size_t footprint(const t::StripBuffer& s){
 struct Walk {
     const int width,height;
     std::vector<Tile> dirty;
+#ifdef PQ_EARLY_EVENTS
+    pqskip::RankProof proof;
+#else
     pqskip::Proof proof;
+#endif
     pqskip::Stream stream;
     PixelCost cost;
     size_t first=0,seedCommands=0,firstTiles=0,erase=0,peakBuffers=0,steps=0;
-    Walk(Background bg,int w,int h)
-        :width(w),height(h),dirty(size_t(w/64)*(h/4)),stream(bg,size_t(w)*h){}
+    int last=-1;
+    template<class... Options>
+    Walk(Background bg,int w,int h,Options&... args)
+        :width(w),height(h),dirty(size_t(w/64)*(h/4)),stream(bg,args...,size_t(w)*h){}
 
     void step(const t::StripBuffer* old,const t::StripBuffer& fb,int j){
-        need(j>=0&&j<16&&size_t(j)==steps&&bool(old)==(j>0),"noncontiguous candidate");
+        need(j>last&&j<16&&bool(old)==(j>0)&&bool(old)==bool(steps),"invalid candidate sequence");
+        last=j;
         need(fb.width==width&&fb.height==height&&fb.tiles_x*64==width&&fb.tiles_y*4==height&&
              fb.mode==t::Mode::Hybrid64&&fb.wide_w==64&&fb.tiles.size()==4*dirty.size()&&
              fb.positions==t::standard_pattern().positions&&!fb.stats.gap_violations,"unexpected strip");
@@ -112,11 +122,14 @@ struct Walk {
         if(!j){first=cost.pixels;seedCommands=cost.commands;}
         ++steps;
     }
-    void report(int frame){
-        need(first==256*firstTiles&&(steps==1||steps==16),"missing first tile or pose");
+    void report(int frame,size_t stored=0){
+        if(!stored)stored=steps;
+        need(first==256*firstTiles&&(stored==1||stored==16)&&steps&&steps<=stored,
+             "missing first tile or pose");
         std::cout<<"skipWalk frame="<<frame<<" built="<<steps<<" held="<<16-steps
                  <<" logical="<<size_t(width)*height*16
-                 <<" collapsed_pixels="<<size_t(width)*height*(16-steps)
+                 <<" collapsed_pixels="<<size_t(width)*height*(16-stored)
+                 <<" early_pixels="<<size_t(width)*height*(stored-steps)
                  <<" replay_saved_pixels="<<size_t(width)*height*steps-cost.pixels
                  <<" first_pixels="<<first
                  <<" first_walk="<<seedCommands<<" first_empty="<<size_t(width)*height-first<<" later_dirty="<<cost.pixels-first
@@ -138,7 +151,13 @@ void stress(t::ThreadPool& pool){
     constexpr int w=128,h=8,n=w*h;
     const Background bg{.25f,.5f,.75f};
     std::array<t::StripBuffer,16> input;
+#ifdef PQ_EARLY_EVENTS
+    pqskip::HalfLight table;
+    Walk walk(bg,w,h,table);
+#else
     Walk walk(bg,w,h);
+#endif
+    const t::StripBuffer* last=nullptr;
     for(int j=0;j<16;++j){
         auto& s=input[j];
         s.width=w;s.height=h;s.tiles_x=2;s.tiles_y=2;
@@ -154,7 +173,11 @@ void stress(t::ThreadPool& pool){
             s.commands={t::command_word(t::kOpFill,7,34,0),0};
             s.tiles[13]=1;
         }
-        walk.step(j?&input[j-1]:nullptr,s,j);
+#ifdef PQ_EARLY_EVENTS
+        if(j&&j!=2&&j!=4&&j!=5&&j!=15)continue;
+#endif
+        walk.step(last,s,j);
+        last=&s;
     }
     std::vector<RGB> got(n);
     walk.stream.finish(got);
@@ -186,11 +209,31 @@ void controls(){
     pqskip::lightControls();
     pqskip::checkControls();
     stress(pool);
+#ifdef PQ_EARLY_EVENTS
+    pqevent::eventControls([](const auto& a,const auto& b){
+        pqevent::Proof proof;
+        return proof.same(a,b);
+    });
+#endif
 }
 
 // Match the holdout's real one-step opening and single 16-instant
 // display realization. Check the uncollapsed timestamps independently.
 // Full snapshot bytes bind the nonsemantic owner words as well.
+std::vector<uint8_t> realization(const eval::SceneEvaluator& e,int f,bool opening){
+    const size_t poses=opening?1:16;
+    const auto a=e.grid().frame_start(f),b=e.grid().frame_start(f+1);
+    need(b>a&&(b-a)%32==0,"unsupported grid");
+    const auto sdk=e.step_times(f,opening?1:32);
+    std::vector<Tick> ticks;
+    for(size_t j=0;j<poses;++j){
+        const Tick instant=sdk.at(opening?0:2*j+1);
+        need(instant==(opening?a:a+(2*Tick(j)+1)*((b-a)/32)),"wrong SDK instant");
+        ticks.push_back(instant);
+    }
+    return eval::holdout_slice(e,f,ticks,opening);
+}
+
 struct Batch {
     t::OverlayLists lists;
     ir::Hash view,tier,identity;
@@ -198,16 +241,7 @@ struct Batch {
     int frame;
     size_t poses,fetch=0,expanded=0,snapshot=0,commands=0,segments=0,peak=0;
     Batch(const eval::SceneEvaluator& e,int f,bool opening):frame(f),poses(opening?1:16){
-        const auto a=e.grid().frame_start(f),b=e.grid().frame_start(f+1);
-        need(b>a&&(b-a)%32==0,"unsupported grid");
-        const auto sdk=e.step_times(f,opening?1:32);
-        std::vector<Tick> ticks;
-        for(size_t j=0;j<poses;++j){
-            const Tick instant=sdk.at(opening?0:2*j+1);
-            need(instant==(opening?a:a+(2*Tick(j)+1)*((b-a)/32)),"wrong SDK instant");
-            ticks.push_back(instant);
-        }
-        const auto data=eval::holdout_slice(e,f,ticks,opening);
+        const auto data=realization(e,f,opening);
         snapshot=data.size();
         identity=ir::blake3(data);
         const auto& s=*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
@@ -226,6 +260,9 @@ struct Batch {
         },t::kFlattenTolerance,lists);
         need(lists.steps.size()==s.overlay()->steps()->size()&&
              (lists.steps.size()==1||lists.steps.size()==poses),"bad overlay collapse");
+#ifdef PQ_EARLY_EVENTS
+        if(!opening)pqevent::census(f,s,lists);
+#endif
         for(const auto& list:lists.steps)expanded+=list.draws.size()*sizeof(t::Draw);
         for(const auto& path:lists.paths)
             expanded+=path.points().size()*sizeof(curve::Point)+path.verbs().size()*sizeof(curve::Verb);
@@ -256,6 +293,9 @@ struct Output {
     size_t size()const{return bytes(owners)+bytes(codes);}
 };
 
+#ifdef PQ_EARLY_EVENTS
+#include "events.inc"
+#else
 Output candidate(const eval::SceneEvaluator& e,int frame,t::StripBuilder& builder){
     Output out;
     {
@@ -303,6 +343,8 @@ std::array<Output,2> publish(const ir::Container& package,int first,int fps,int 
     return {candidate(*e,first,builder),candidate(*e,first+1,builder)};
 }
 
+#endif
+
 // Audit uses a new evaluator and the full stock resolver and holdout
 // fold, never the candidate's masks, programs or event stream.
 void audit(const eval::SceneEvaluator& e,int frame,const Output& sealed,t::ThreadPool& pool,
@@ -324,15 +366,38 @@ void audit(const eval::SceneEvaluator& e,int frame,const Output& sealed,t::Threa
     pqhold::LightBill bill;
     std::vector<pqhold::Fold> fold(P);
     PixelCost cost;
+#ifdef PQ_EARLY_EVENTS
+    t::StripBuffer previous;
+    pqskip::Proof direct;
+    pqskip::RankProof ranked;
+    std::vector<Tile> expected(P/256),observed(P/256);
+    size_t maskPairs=0;
+#endif
     const int repeat=b.lists.steps.size()==1?16:1;
     for(size_t j=0;j<b.lists.steps.size();++j){
+#ifdef PQ_EARLY_EVENTS
+        if(j)std::swap(fb,previous);
+#endif
         b.build(builder,j,fb);
+#ifdef PQ_EARLY_EVENTS
+        if(j){
+            direct.compare(previous,fb,expected);
+            ranked.compare(previous,fb,observed);
+            need(expected==observed,"rank comparison changed a lane decision");
+            ++maskPairs;
+        }
+#endif
         t::resolve(fb,pool,layer);
         cost.dense(fb,layer.overflows);
         for(size_t i=0;i<P;++i)fold[i].repeat(int(j),repeat,pack(layer,i),bg,bill);
     }
     std::vector<RGB> dense(P);
     for(size_t i=0;i<P;++i)dense[i]=fold[i].finish(bg,bill);
+#ifdef PQ_EARLY_EVENTS
+    std::cout<<"eventRankAudit frame="<<frame<<" pairs="<<maskPairs
+             <<" lane_checks="<<maskPairs*P<<" mask_B="<<bytes(expected)+bytes(observed)
+             <<" previous_strip_B="<<footprint(previous)<<" mismatches=0\n";
+#endif
     b.report("dense");cost.print("dense",frame);
     bill.print("dense16");
     std::cout<<"skipAuditMemory frame="<<frame<<" layer_B="<<bytes(layer.entity)+bytes(layer.alpha_at)+bytes(layer.rgba)
@@ -359,7 +424,7 @@ int main(int argc,char** argv)try{
     need(sealed[0].view==sealed[1].view&&sealed[0].tier==sealed[1].tier,"changing scene background");
     struct rusage ru{};
     need(!getrusage(RUSAGE_SELF,&ru),"usage");
-    std::cout<<"skipSealed pair_B="<<sealed[0].size()+sealed[1].size()
+    std::cout<<"skipSealed pair_B="<<sealed[0].size()+(&sealed[0]==&sealed[1]?0:sealed[1].size())
              <<" before_dense_KiB="<<ru.ru_maxrss<<std::endl;
     controls();
     auto e=eval::SceneEvaluator::create(*pkg,diag);
@@ -368,7 +433,12 @@ int main(int argc,char** argv)try{
     t::StripBuilder builder(pool);
     for(int i=0;i<2;++i)audit(*e,first+i,sealed[i],pool,builder);
     need(!getrusage(RUSAGE_SELF,&ru),"usage");
-    std::cout<<"PASS skip first="<<first<<" sites="<<P<<" frames=2 audit_peak_KiB="<<ru.ru_maxrss<<'\n';
+#ifdef PQ_EARLY_EVENTS
+    std::cout<<"PASS events first="
+#else
+    std::cout<<"PASS skip first="
+#endif
+             <<first<<" sites="<<P<<" frames=2 audit_peak_KiB="<<ru.ru_maxrss<<'\n';
 }catch(const std::exception& e){
     std::cerr<<"skip: "<<e.what()<<'\n';
     return 1;
