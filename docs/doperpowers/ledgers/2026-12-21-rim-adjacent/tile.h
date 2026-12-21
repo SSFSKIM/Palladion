@@ -13,6 +13,94 @@ class Tile {
     }
     long built=0,unique=0,tiles=0,sites=0,entries=0;
     vector<Face> scratch;
+    vector<Face> pool;
+    array<vector<unsigned>,64> links;
+    long nodes=0,scalarNodes=0,leaf=0,scalarLeaf=0,started=0,culled=0;
+    long nodePlanes=0,facePlanes=0,points=0,prepared=0;
+    size_t peakPool=0,peakLinks=0,peakTiles=0;
+
+    // In camera-local space the two x walls of the pixel cone
+    // depend on the column only; y walls depend on the row only.
+    // Use exactly the scalar affine forms and original tolerances.
+    // Even for triangles, each plane may pass on a different vertex.
+    using Plane=Frustum::Plane;
+    struct Walls {
+        Plane near;
+        array<array<Plane,2>,8> column,row;
+        Mask keep(Mask mask,auto pass)const{
+            if(!pass(near))return 0;
+            constexpr Mask stripe=0x0101010101010101ULL;
+            for(Mask bits=mask;bits;){
+                const int x=std::countr_zero(bits)%8;
+                const Mask at=stripe<<x;
+                if(!pass(column[x][0])||!pass(column[x][1]))mask&=~at;
+                bits&=~at;
+            }
+            for(Mask bits=mask;bits;){
+                const int y=std::countr_zero(bits)/8;
+                const Mask at=Mask{255}<<(8*y);
+                if(!pass(row[y][0])||!pass(row[y][1]))mask&=~at;
+                bits&=~at;
+            }
+            return mask;
+        }
+    };
+    void gather(const Camera& c,Pixel origin,Mask wanted){
+        pool.clear();
+        for(auto& list:links)list.clear();
+        for(const auto& p:c.poses){
+            auto plane=[&](V a,double delta=0)->Plane{
+                ++prepared;
+                return {p.local(a),dot(a,p.origin)+delta};
+            };
+            Walls f;
+            f.near=plane(c.forward,-.1);
+            for(int k=0;k<8;++k){
+                const int x=origin.first+k,y=origin.second+k;
+                f.column[k]={plane(c.right+c.forward*((c.width*.5-x)/c.focal)),
+                             plane(c.right*(-1)+c.forward*((x+1-c.width*.5)/c.focal))};
+                f.row[k]={plane(c.up+c.forward*((y+1-c.height*.5)/c.focal)),
+                          plane(c.up*(-1)+c.forward*((c.height*.5-y)/c.focal))};
+            }
+            auto visit=[&](auto&& self,int index,Mask mask)->void{
+                const auto& box=p.d->boxes[index];
+                ++nodes;scalarNodes+=std::popcount(mask);
+                mask=f.keep(mask,[&](Plane q){
+                    ++nodePlanes;
+                    const V v{q.n.x>0?box.hi.x:box.lo.x,q.n.y>0?box.hi.y:box.lo.y,
+                              q.n.z>0?box.hi.z:box.lo.z};
+                    return dot(q.n,v)+q.h>=-1.e-8;
+                });
+                if(!mask)return;
+                if(box.right){self(self,index+1,mask);self(self,box.right,mask);return;}
+                for(int j=box.begin;j<box.end;++j){
+                    ++leaf;scalarLeaf+=std::popcount(mask);
+                    const auto& ids=p.d->faces[j];
+                    const Mask use=f.keep(mask,[&](Plane q){
+                        ++facePlanes;
+                        for(int v:ids){
+                            ++points;
+                            if(dot(q.n,p.d->verts[v].p)+q.h>=-1.e-8)return true;
+                        }
+                        return false;
+                    });
+                    if(!use)continue;
+                    ++started;
+                    Face face(p,ids,j);
+                    if(!face.front&&p.d->m.opacity==1){++culled;continue;}
+                    ++built;
+                    const auto slot=unsigned(pool.size());
+                    pool.push_back(face);
+                    for(Mask bits=use;bits;bits&=bits-1)links[std::countr_zero(bits)].push_back(slot);
+                }
+            };
+            visit(visit,0,wanted);
+        }
+        size_t reserved=0;
+        for(const auto& list:links)reserved+=list.capacity();
+        peakPool=max(peakPool,pool.capacity());peakLinks=max(peakLinks,reserved);
+    }
+
 public:
     template<class Points,class Use>
     void each(const Camera& c,const Points& points,Use use){
@@ -21,7 +109,9 @@ public:
             curved::insist(x>=0&&x<c.width&&y>=0&&y<c.height,"tile bounds");
             work[{x-x%8,y-y%8}]|=bit(x,y);
         }
+        peakTiles=max(peakTiles,work.size());
         for(auto [origin,mask]:work){
+            gather(c,origin,mask);
             ++tiles;
             set<pair<int,int>> distinct;
             auto [x,y]=origin;
@@ -29,8 +119,8 @@ public:
                 const int j=std::countr_zero(bits);
                 Pixel p{x+j%8,y+j/8};
                 ++sites;
-                c.collect(p.first,p.second,scratch);
-                built+=long(scratch.size());
+                scratch.clear();
+                for(auto id:links[j])scratch.push_back(pool.at(id));
                 use(p,scratch);
                 // Oracle only. Check ordered face identity and every
                 // transformed field before discarding this query.
@@ -48,6 +138,13 @@ public:
         }
     }
     void print()const{
+        cout<<"tileWork scalarNodes="<<scalarNodes<<" nodes="<<nodes
+            <<" scalarFaceBuilds="<<scalarLeaf<<" leafVisits="<<leaf
+            <<" starts="<<started<<" backCulled="<<culled<<" prepared="<<prepared
+            <<" boxPlanes="<<nodePlanes<<" facePlanes="<<facePlanes<<" pointTests="<<points
+            <<" walls_B="<<sizeof(Walls)<<" pool_B="<<peakPool*sizeof(Face)
+            <<" links_B="<<peakLinks*sizeof(unsigned)<<" directory_B="<<sizeof(links)
+            <<" peakTiles="<<peakTiles<<" gatherWrites_B="<<entries*sizeof(Face)<<'\n';
         cout<<"tile count="<<tiles<<" sites="<<sites<<" entries="<<entries
             <<" built="<<built<<" distinct="<<unique<<" gathered_B="<<scratch.capacity()*sizeof(Face)<<'\n';
         curved::insist(sites==3016&&entries==149917&&built==unique,"duplicate tile face build");
