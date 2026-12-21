@@ -1,5 +1,11 @@
 # Can a smaller grid choose the best raster mode?
 
+**Use 1080p for the first screen of 4K raster choices, then check
+4K itself.** At 320×180 the lowest-error mode was wrong on 15 of
+53 comparable frames at 4K. Using 1080p cut that to five. The
+remaining misses span five different origins, and the mode with
+the lowest average error need not have the best worst pixel.
+
 Predict the lowest-error mode at native 1080p and 2160p from a
 320×180 test, then predict 2160p from 1080p. This compares **raster
 accuracy**, not appearance, GPU speed or video quality after encoding.
@@ -27,3 +33,66 @@ relative to the best mode on the target, with ties and missing data.
 Include a fixed Hybrid64 comparison. Count shot and chapter dependence:
 these are not independent frame trials. Neither the selected time
 slices nor the shots estimate a studio-wide distribution.
+
+## Observed transfer
+
+Plan and collection code at `e8a1f91a1`, including the native chapter
+pair and the empty-glyph fix. [Raw evidence](grid-transfer.json.gz)
+from the Linux x86-64 release tools: 18 shots (12 math and six
+illustration), 14 origin labels, 54 positions, one refused at all
+three extents. At `tetrahedron` 616 PDL v1 can't represent fractional
+paint; no rounding, substitution or retry. **159** evaluated display
+lists and exact-area references, **477** mode comparisons. All observed
+fragment merges are retained: Hybrid64 and Mask64 each reported
+overflows on seven frames at 180p, four at 1080p and none at 4K.
+No reported gap violations. This tests each mode on the same list
+at a given size, including its approximations. It does not test
+whether the drawing itself is correct.
+
+| Metric | 180p → 1080p | 180p → 4K | 1080p → 4K |
+|---|---:|---:|---:|
+| RGBA mean squared error | 10 / 53 | 15 / 53 | 5 / 53 |
+| Largest code error | 2 / 10 | 2 / 10 | 1 / 33 |
+| Pixels over eight codes | 11 / 45 | 14 / 45 | 7 / 51 |
+| Mean CIEDE2000 | 8 / 53 | 11 / 53 | 3 / 53 |
+| Peak CIEDE2000 | 4 / 11 | 3 / 11 | 2 / 31 |
+
+Entries: wrong choices / unique predictions. The rest of the 53
+are **abstentions**, not successful predictions. The full report splits
+correct calls on tied targets from strictly correct ones. Compare
+primary error to a fixed Hybrid64 choice using exactly the same frames:
+
+| Proxy → target | Misses by origin | Mean excess MSE, proxy / fixed | Equal-origin mean, proxy / fixed |
+|---|---:|---:|---:|
+| 180p → 1080p | 6 / 14 | 848 / 1,305 | 903 / 1,495 |
+| 180p → 4K | 9 / 14 | 353 / 328 | 410 / 441 |
+| 1080p → 4K | 5 / 14 | 42 / 328 | 52 / 441 |
+
+Units: millionths of a squared byte code **above the best available
+mode on that target frame**. For equal origins, average the frames
+within each project first. The 180p screen at 4K beats the fixed choice
+under one weighting and loses under the other. In a follow-up check
+omitting one origin at a time, equal-origin differences (proxy minus
+fixed, same units) range from −173 to +139 for 180p → 4K, versus
+−428 to −247 for 1080p → 4K. Not a confidence interval. Sparse
+drawings dilute image-wide means; inspect outliers too.
+
+At `recap` 38, Analytic beats Hybrid64 at 180p (largest error 13 vs
+18 codes; 9 vs 36 pixels over eight). At 4K the comparison reverses:
+**54 vs 17 codes; 629 vs 374 pixels**. Peak CIEDE2000 at 4K is
+12.57 vs 6.57. This is not a proposal to switch mode frame by frame;
+temporal quality, speed and GPU transfer are separate questions.
+
+## Replay
+
+The first command needs no binaries or reference movies. For the
+other two, use the [raster tools](quality.md) and the locked circle
+area narration blob. Compare the raw JSON SHA-256 to `ARCHIVE` only
+on the same build; executable hashes are part of the record. Tool
+settings and package hashes alone don't prove a frame was delivered.
+
+```sh
+tools/env python3 -B -m perf.c11.grid_transfer
+tools/env python3 -B -m perf.c11.grid_transfer --collect > "$NEW_JSON"
+tools/env python3 -B perf/c11/render_quality.py recap 38 --height 2160 --out "$NEW_IMAGES"
+```

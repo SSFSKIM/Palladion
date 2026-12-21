@@ -1,10 +1,12 @@
 """Predict CPU raster quality rankings at native size; no time, GPU or encode inference."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+import gzip
 import hashlib
 import itertools
 import json
 from pathlib import Path
+from statistics import mean
 import subprocess
 import tempfile
 
@@ -14,6 +16,7 @@ from .evidence import require
 HEIGHTS = (180, 1080, 2160)
 PAIRS = tuple(itertools.combinations(HEIGHTS, 2))
 METRICS = ("mse_code2", "max_abs_code", "over8", "mean_de", "max_de")
+ARCHIVE = "a3d49975ef2355974ab3817b8df21ff796bfa9672208148be8a43bb31ac0f56b"
 
 
 def positions(name, frames):
@@ -37,7 +40,7 @@ def compare(grid):
     require(set(grid) == set(HEIGHTS), "missing extent")
     if any(v is None for v in grid.values()):
         return None
-    return [regret(grid[a], grid[b]) for a, b in PAIRS]
+    return [(grid[a], grid[b]) for a, b in PAIRS]
 
 
 def draw():
@@ -91,3 +94,88 @@ def measure(item):
                     grids.append(point(root/"first/scene.pldn", index, h, Path(tmp), env))
             samples.append(dict(position=index, key=keys[index], grids=grids))
     return dict(item, package=first["package_hash"], tools=tools, samples=samples)
+
+
+def collect():
+    rows = [measure(item) for item in draw()]
+    require(all(r["tools"] == rows[0]["tools"] for r in rows), "different tools")
+    return dict(tools=rows[0]["tools"], shots=[{k: v for k, v in r.items() if k != "tools"} for r in rows])
+
+
+def load():
+    raw = gzip.decompress(Path(__file__).with_name("grid-transfer.json.gz").read_bytes())
+    require(hashlib.sha256(raw).hexdigest() == ARCHIVE, "different raster trial")
+    return json.loads(raw)
+
+
+def summarize(rows):
+    status, by_origin = Counter(), defaultdict(list)
+    errors = []
+    worst = None
+    for project, shot, frame, proxy, target in rows:
+        decision = regret(proxy, target)
+        status[decision["status"]] += 1
+        if decision["extra"] is None:
+            continue
+        extra = decision["extra"]
+        errors.append((extra, target["hybrid64"]-min(target.values())))
+        by_origin[project].append(errors[-1])
+        if worst is None or extra > worst["extra"]:
+            worst = dict(shot=shot, frame=frame, proxy=proxy, target=target, extra=extra)
+
+    def average(items, idx):
+        return mean(t[idx] for t in items) if items else None
+
+    def grouped(idx):
+        return mean(average(g, idx) for g in by_origin.values()) if by_origin else None
+
+    differences = [mean(a-b for a,b in group) for group in by_origin.values()]
+    omit = [mean(differences[:i]+differences[i+1:]) for i in range(len(differences))] if len(differences) > 1 else []
+    misses = sum(any(extra > 0 for extra, _ in g) for g in by_origin.values())
+    return dict(status=status, origins_decided=len(by_origin), origins_with_misses=misses,
+                drop_one_origin_delta=[min(omit), max(omit)] if omit else None, extra_mean=average(errors, 0),
+                fixed_extra_mean=average(errors, 1), origin_extra_mean=grouped(0),
+                origin_fixed_extra_mean=grouped(1), worst=worst)
+
+
+def report(data):
+    rows = data["shots"]
+    require(len({r["name"] for r in rows}) == len(rows), "duplicate shot")
+    evidence = {(pair, metric): [] for pair in PAIRS for metric in METRICS}
+    refused, overflow, gaps = [], Counter(), Counter()
+    for row in rows:
+        name = row["name"]
+        require([s["position"] for s in row["samples"]] == row["positions"] == positions(name, row["frames"]),
+                "different positions")
+        for sample in row["samples"]:
+            require([g["height"] for g in sample["grids"]] == list(HEIGHTS), "different grids")
+            index = sample["position"]
+            for grid in sample["grids"]:
+                if "refused" in grid:
+                    refused.append([name, index, grid["height"], grid["refused"]])
+                else:
+                    require(set(grid["modes"]) == set(rq.MODES), "different modes")
+                    for mode, info in grid["modes"].items():
+                        if info["overflows"]:
+                            overflow[f'{grid["height"]}:{mode}'] += 1
+                        if info["gap_violations"]:
+                            gaps[f'{grid["height"]}:{mode}'] += 1
+            for metric in METRICS:
+                pairs = compare({g["height"]: None if "refused" in g else {k: v[metric] for k, v in g["modes"].items()}
+                                 for g in sample["grids"]})
+                if pairs:
+                    for pair, (proxy, target) in zip(PAIRS, pairs, strict=True):
+                        evidence[pair, metric].append((row["project"], name, index, proxy, target))
+    return dict(shots=len(rows), origins=len({s["project"] for s in rows}),
+                positions=sum(len(r["samples"]) for r in rows), comparable=len(evidence[PAIRS[0], METRICS[0]]),
+                refused=refused, frames_with_overflow=overflow, frames_with_gap_violations=gaps,
+                pairs={f"{a}-{b}": {m: summarize(evidence[(a,b), m]) for m in METRICS} for a, b in PAIRS})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--collect", action="store_true", help="build and measure all selected positions")
+    if parser.parse_args().collect:
+        print(json.dumps(collect(), separators=(",", ":"), allow_nan=False))
+    else:
+        print(json.dumps(report(load()), indent=2))
