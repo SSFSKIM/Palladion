@@ -153,6 +153,14 @@ scene.timeline = P.Sequential(
 
 Use one notation per scene. Put actions that must see a previous result in sequence rather than relying on their argument order. For narration, name the word that matters instead of estimating a delay. [The circle proof](../examples/circle_area/scene.py) starts its formula at `narration.cue("pi r squared")`.
 
+Watch a narrated scene before buying its speech, and again after rewriting a sentence:
+
+```sh
+python3 scene.py --rehearse --encode   # writes scene.rehearsal.out/
+```
+
+An unbound narration plays silence with estimated word times, so every cue resolves. A sentence already recorded keeps its real times. The estimate is for staging and pacing: against two recordings, words fell within 0.5 s over 11 s and 1.2 s over 57 s. Check cues that must hit a word exactly once the speech is bound. Without the flag, an unbound scene still stops before building.
+
 ### Remember where the point was when the fade finished
 
 In the first example, replace the lines from `label =` through the `scene.play` call with this. The lower dot records the moving point’s x coordinate once:
