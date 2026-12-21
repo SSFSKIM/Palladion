@@ -119,7 +119,7 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 // can hold there.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> inputs, std::span<const double> reads, double tolerance,
-                           std::vector<double>* params) {
+                           std::vector<double>* params, std::span<const double> cuts) {
   EvaluatedPath out;
   if (params) params->clear();
   auto at = [&](double t, double xy[2]) {
@@ -132,9 +132,16 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   const Interval none[1] = {};
   // A descending range is drawn in its own direction, as a SampledCurve's is.
   const bool descending = t1 < t0;
-  const PlotBreaks breaks = plot_breaks(program, std::min(t0, t1), std::max(t0, t1),
-                                        Box{Interval::point(seconds), input_box, none, read_box});
-  if (breaks.truncated) out.complete = false;
+  const Box box{Interval::point(seconds), input_box, none, read_box};
+  PlotBreaks breaks;
+  retained_spans(t0, t1, cuts, [&](double lo, double hi) {
+    auto part = plot_breaks(program, lo, hi, box);
+    if (part.truncated) out.complete = false;
+    if (breaks.pieces.empty())
+      breaks.pieces = std::move(part.pieces);
+    else
+      breaks.pieces.insert(breaks.pieces.end(), part.pieces.begin(), part.pieces.end());
+  });
 
   struct Sample {
     double t, xy[2];
@@ -235,7 +242,17 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   };
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
-    if (!(piece.t0 < piece.t1)) continue;
+    if (!(piece.t0 < piece.t1)) {
+      // A trim that intersects a retained run at just its end: a dot, as in undashed_cut.
+      // The uncut degenerate domain keeps its original empty sampling.
+      if (!cuts.empty()) {
+        writer.lift();
+        const Sample dot = probe(piece.t0);
+        put(dot);
+        put(dot);
+      }
+      continue;
+    }
     const double from = descending ? piece.t1 : piece.t0, to = descending ? piece.t0 : piece.t1;
     std::vector<Sample> samples(kCurveSegments + 1);
     for (std::uint32_t i = 0; i <= kCurveSegments; ++i) {
