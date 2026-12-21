@@ -31,6 +31,8 @@ import contextlib
 import itertools
 import math
 import threading
+import uuid
+import weakref
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -194,6 +196,33 @@ def using_measure_provider(provider: MeasureProvider):
         set_measure_provider(previous)
 
 
+# Each provider a box was measured by, as plain data: this process's nonce and a serial per
+# provider object. A typeset keeps the token beside its box, so a copy and a pickle carry no
+# provider, and a box loaded into another process never matches that process's providers.
+_NONCE = uuid.uuid4().hex
+_SERIALS = itertools.count(1)
+_TOKENS: dict[int, tuple] = {}  # id(provider) -> (reference to it, serial)
+_TOKENS_LOCK = threading.Lock()
+
+
+def _provider_token(provider) -> tuple[str, int]:
+    """The token of `provider`: equal for the same object, in this process only."""
+    entry = _TOKENS.get(id(provider))
+    if entry is not None and entry[0]() is provider:
+        return _NONCE, entry[1]
+    with _TOKENS_LOCK:
+        key = id(provider)
+        entry = _TOKENS.get(key)
+        if entry is not None and entry[0]() is provider:
+            return _NONCE, entry[1]
+        try:
+            ref = weakref.ref(provider, lambda _r, key=key: _TOKENS.pop(key, None))
+        except TypeError:  # not weakly referable: held for the process
+            ref = (lambda p=provider: p)
+        _TOKENS[key] = (ref, next(_SERIALS))
+        return _NONCE, _TOKENS[key][1]
+
+
 _grid = ContextVar("palladion_grid_measure", default=None)
 
 
@@ -221,6 +250,15 @@ def _grid_measurements(rows):
 
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+
+
+def _same(a, b) -> bool:
+    """Whether two measurement inputs are equal; one that does not compare (an expression)
+    is not."""
+    try:
+        return bool(a == b)
+    except Exception:
+        return False
 
 
 def refuse_turned(handle, M: np.ndarray, what: str) -> None:
@@ -288,7 +326,7 @@ class Typeset(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _KIND = "math"
-    _READ_SETTLED = ("_correction", "_ink")  # a read centres it at first need, and keeps its ink box
+    _READ_SETTLED = ("_correction", "_ink", "_ink_for")  # a read centres it at first need, and keeps its ink box
 
     def _request(self) -> TypesetRequest:
         return node_request(self.node, self._KIND)
@@ -300,27 +338,58 @@ class Typeset(VectorFamily, Mobject):
         return self._ink_box()
 
     def _ink_box(self) -> tuple[float, float, float, float]:
-        """The ink box as measured, whatever edit of the outline followed."""
+        """The ink box as measured, whatever edit of the outline followed. It is kept with
+        what it was measured from (`_ink_for`: the box, the request and em, the provider's
+        token), and measured again once the request or the em differs, or a provider other
+        than the one that answered would answer now (the one set, else the default; with
+        neither, nothing says it is stale). A box with no such record, or another box than
+        the one recorded, was set by hand: it stays."""
         box = self.__dict__.get("_ink")
-        if box is None:
-            em = self.node.style.font_size
-            try:
-                got = measure_provider().ink_box(self._request())
-                if not isinstance(got, (str, bytes)):
-                    got = tuple(itertools.islice(got, 5))  # any iterable of four; a fifth item refuses it
-                if not isinstance(got, tuple) or len(got) != 4:
-                    raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
-                x0, y0, x1, y1 = (float(c) for c in got)
-                if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
-                    raise ValueError(f"the provider gave {got!r}, not an ink box of four finite, ordered coordinates")
-                box = (x0 * em, y0 * em, x1 * em, y1 * em)
-            except Exception as e:
-                site = getattr(self.node, "site", None)
-                where = f"{site[0]}:{site[1]}: " if site else ""
-                raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
-                                          f"{e}", site=tuple(site) if site else None) from e
-            self._ink = box
+        if box is not None and self._ink_current(box):
+            return box
+        em = self.node.style.font_size
+        try:
+            request = self._request()
+            provider = measure_provider()
+            got = provider.ink_box(request)
+            if not isinstance(got, (str, bytes)):
+                got = tuple(itertools.islice(got, 5))  # any iterable of four; a fifth item refuses it
+            if not isinstance(got, tuple) or len(got) != 4:
+                raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
+            x0, y0, x1, y1 = (float(c) for c in got)
+            if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
+                raise ValueError(f"the provider gave {got!r}, not an ink box of four finite, ordered coordinates")
+            box = (x0 * em, y0 * em, x1 * em, y1 * em)
+        except Exception as e:
+            site = getattr(self.node, "site", None)
+            where = f"{site[0]}:{site[1]}: " if site else ""
+            raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
+                                      f"{e}", site=tuple(site) if site else None) from e
+        self._ink = box
+        self._ink_for = (box, (request, em), _provider_token(provider))
         return box
+
+    def _ink_current(self, box) -> bool:
+        """Whether the kept `box` still answers: set by hand, or measured from what holds now."""
+        made = self.__dict__.get("_ink_for")
+        if made is None or made[0] != box:
+            return True
+        try:
+            inputs = (self._request(), self.node.style.font_size)
+        except Exception:
+            return False  # measured again, which reports it
+        provider = current_measure_provider()
+        if provider is None and _factory is not None:  # the default would answer: made as a read makes it
+            try:
+                provider = measure_provider()
+            except (MeasureProviderUnset, MeasureProviderUnavailable):
+                provider = None
+        return _same(made[1], inputs) and (provider is None or made[2] == _provider_token(provider))
+
+    def _check_layout_item(self, container) -> None:
+        """Called before a layout request describes this typeset in `container`'s layout
+        (core node; as an item, or beneath a group item): a typeset no layout can place at
+        build refuses here."""
 
     def _in_container(self) -> bool:
         p = self.node.parent
