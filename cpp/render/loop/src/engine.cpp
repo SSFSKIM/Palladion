@@ -1541,6 +1541,27 @@ void Engine::execSched(const Effect& e) {
 
 // ---- Pool-lane effects --------------------------------------------------------------------------------------------
 
+namespace {
+// The source's description of a position, never null: what it throws, and a null return, become a refusal.
+std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
+  Builders& own = builders();
+  const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: a source prepares a frame's data in its context
+  std::string why;
+  try {
+    if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
+    why = "the job's source returned no description";
+  } catch (const std::exception& x) {
+    why = x.what();
+    if (why.empty()) why = "the job's source threw an exception with no text";
+  } catch (...) {
+    why = "the job's source threw something that is no std::exception";
+  }
+  auto d = std::make_shared<Described>();
+  d->refusal = std::move(why);
+  return d;
+}
+}  // namespace
+
 void Engine::execPool(const Effect& e) {
   PoolTaskScope scope;
   switch (e.kind) {
@@ -1558,8 +1579,8 @@ void Engine::execPool(const Effect& e) {
       d.stream = e.stream;
       d.pos = e.pos;
       if (src) {
-        std::shared_ptr<const Described> desc = src->describe(local, e.pos);
-        if (desc) d.ranges = desc->ranges;
+        const std::shared_ptr<const Described> desc = describe(*src, local, e.pos);
+        if (desc->refusal.empty()) d.ranges = desc->ranges;  // a refused position waits for no range before it fails
         std::lock_guard l(eM_);
         jobs_.at(e.job)->described[e.pos] = std::move(desc);
       }
@@ -1663,6 +1684,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   graph::InstanceContext ctx;
   std::uint64_t estimate = 0;
   bool missing = false;  // its description is gone
+  std::string refusal;   // its source could not describe it (Described::refusal)
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
   std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
@@ -1681,6 +1703,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       auto dit = j.described.find(e.pos);
       if (dit == j.described.end() || !dit->second) {
         missing = true;
+      } else if (!dit->second->refusal.empty()) {
+        refusal = dit->second->refusal;
       } else {
         auto rt = std::make_unique<AttRt>();
         rt->job = e.job;
@@ -1720,7 +1744,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }
-    if (!missing && it != atts_.end()) {
+    if (!missing && refusal.empty() && it != atts_.end()) {
       AttRt& a = *it->second;
       resolver = a.resolver.get();
       desc = a.described;
@@ -1750,6 +1774,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     }
   }
   retired.clear();  // release handles outside the runtime lock
+  if (!refusal.empty()) {
+    if (!dead(e.att)) d.text = "position " + std::to_string(e.pos) + ": " + refusal;
+    return {};
+  }
   if (const std::string& why = surfaceWhy.empty() ? bytesWhy : surfaceWhy; !why.empty()) {
     if (!dead(e.att)) d.text = why;
     return {};

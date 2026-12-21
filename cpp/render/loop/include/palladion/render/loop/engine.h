@@ -39,7 +39,7 @@
 // The frame's data and the worker's scratch (S11, S12). The loop holds an attempt's regions::FrameContext from its start
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
 // it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
-// loop opens a regions::WorkerScope over them around each instantiate, retry and prepare, never around record.
+// loop opens a regions::WorkerScope over them around each describe, instantiate, retry and prepare, never around record.
 //
 // Attribution is the interim one, the core's (core.h); the engine reads Device::errorCount() when asked.
 #pragma once
@@ -86,12 +86,17 @@ struct Described {
   std::shared_ptr<const graph::Plan> plan;
   std::vector<RangeNeed> ranges;  // resident ranges the position needs (NX9)
   std::uint64_t frameKey = 0;     // the record's join key beside the position
+  // Not empty: the source could not describe the position, for this reason, and nothing else here is read. The job ends
+  // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
+  // dropped with it.
+  std::string refusal;
 };
 
 // A job's positions, described on a pool thread (the demand pass).
 class JobSource {
  public:
   virtual ~JobSource() = default;
+  // An exception it throws, or a null return, is a refusal of the position (Described::refusal).
   virtual std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) = 0;
 };
 

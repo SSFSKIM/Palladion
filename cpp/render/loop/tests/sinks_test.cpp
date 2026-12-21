@@ -24,6 +24,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <thread>
 
 #include "palladion/media/loop_sinks.h"
@@ -565,6 +566,67 @@ TEST(SinkLoop, RawThroughTheReadbackHold) {
   ASSERT_EQ(r.end(), Failure::None) << r.text();
   expectFrames(c, 12);
   expectDelivered(r, 12);
+}
+
+// A source that cannot describe one position, in each way one can fail: its job ends by that text at once, with no retry
+// and an in-order prefix of the earlier positions committed, and another job on the device delivers its own bytes.
+TEST(SinkLoop, ARefusedDescriptionFailsItsJobAlone) {
+  constexpr std::uint32_t kBad = 3;
+  struct Refusing final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    std::function<std::shared_ptr<const Described>()> bad;
+    std::atomic<std::uint32_t> asked{0};
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      if (pos != kBad) return rest->describe(s, pos);
+      ++asked;
+      return bad();
+    }
+  };
+  const std::vector<std::pair<std::string, std::function<std::shared_ptr<const Described>()>>> cases{
+      {"no such mesh",
+       [] {
+         auto d = std::make_shared<Described>();
+         d->refusal = "no such mesh";
+         d->ranges = {RangeNeed{1, 1ull << 50, true, false, 1}};  // never read: no store could hold it
+         return d;
+       }},
+      {"the package is torn", []() -> std::shared_ptr<const Described> { throw std::runtime_error("the package is torn"); }},
+      {"the job's source threw something that is no std::exception",
+       []() -> std::shared_ptr<const Described> { throw 7; }},
+      {"the job's source returned no description", [] { return nullptr; }},
+  };
+  for (const auto& [reason, bad] : cases) {
+    SCOPED_TRACE(reason);
+    Rig r(true, /*jitterUs=*/200, /*shuffle=*/13);
+    auto source = std::make_shared<Refusing>();
+    source->rest = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+    source->bad = bad;
+    r.source = source;
+    Collected refused, good;
+    r.start(8, 4, refused.sink());
+    EngineJob j;
+    j.spec.id = kJob + 1;
+    j.spec.window = 3;
+    j.spec.streams.push_back(StreamSpec{10, 0});
+    j.source = source->rest;
+    j.registry = r.w.snapshot();
+    j.preset = r.preset;
+    j.pipelines = r.w.pipelines();
+    j.sinks.push_back(good.sink());
+    r.engine->add(std::move(j));
+    EXPECT_EQ(r.end(), Failure::Instantiation);
+    EXPECT_EQ(r.text(), "position 3: " + reason);
+    EXPECT_EQ(source->asked, 1u);
+    EXPECT_EQ(r.counts().retries, 0u);
+    ASSERT_TRUE(r.engine->wait(kJob + 1, 30s));
+    EXPECT_EQ(r.engine->failure(kJob + 1), Failure::None) << r.engine->failureText(kJob + 1);
+    ASSERT_TRUE(r.engine->settle(10s));
+    EXPECT_EQ(r.engine->holding().attempts, 0u);
+    const std::size_t before = refused.got().size();
+    EXPECT_LE(before, kBad);
+    expectFrames(refused, std::uint32_t(before));
+    expectFrames(good, 10);
+  }
 }
 
 std::vector<std::uint8_t> readAll(const std::string& path) {

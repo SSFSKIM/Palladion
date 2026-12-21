@@ -1003,11 +1003,14 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
+EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t positions, std::uint32_t window,
+                std::shared_ptr<TestSink> sink);
+
 // ---- The frame context and the worker's scratch (S11, S12) ---------------------------------------------------------
 
 // A kind that takes a lease in each of its calls and reads its frame's context back: what each call saw, in order.
 struct LeaseLog {
-  enum class Call { Sizes, Cpu, Record };
+  enum class Call { Describe, Sizes, Cpu, Record };
   struct Seen {
     std::string implementation;
     Call call;
@@ -1073,6 +1076,23 @@ struct LeaseLog {
   std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + 10s;
 };
 
+// A source that takes a lease while it describes, as one that prepares a frame's data in its context does; at `bad` it
+// throws with the lease held.
+struct LeasingSource final : JobSource {
+  LeaseLog& log;
+  std::shared_ptr<JobSource> rest;
+  std::uint32_t bad;
+  LeasingSource(LeaseLog& l, std::shared_ptr<JobSource> r, std::uint32_t b = ~0u) : log(l), rest(std::move(r)), bad(b) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    std::shared_ptr<const Described> d = rest->describe(s, pos);
+    log.take("source", LeaseLog::Call::Describe, d->context->context());
+    if (pos != bad) return d;
+    const regions::WorkerLease lease;
+    EXPECT_NE(lease.strips(), nullptr);
+    throw std::runtime_error("the source gave up");
+  }
+};
+
 // Every preparing call had both builders, always the same two on one thread and never the same on two; no record call
 // had either.
 void checkLeases(const LeaseLog& log) {
@@ -1100,7 +1120,8 @@ void checkLeases(const LeaseLog& log) {
   EXPECT_EQ(shapes.size(), own.size()) << "two threads shared a shape cache";
 }
 
-// One position whose view overflows once, on one pool thread: instantiate, retry and prepare each lease the builders.
+// One position whose view overflows once, on one pool thread: describe, instantiate, retry and prepare each lease the
+// builders.
 TEST(TraceLoop, PreparationLeasesTheWorkersBuilders) {
   using Call = LeaseLog::Call;
   LeaseLog log;
@@ -1112,6 +1133,7 @@ TEST(TraceLoop, PreparationLeasesTheWorkersBuilders) {
       if (s.producer && !s.readbacks.empty() && !forced.exchange(true)) d.overflow = true;
     return d;
   };
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
   r.start(1, 1);
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   ASSERT_TRUE(r.engine->settle(10s));
@@ -1119,6 +1141,7 @@ TEST(TraceLoop, PreparationLeasesTheWorkersBuilders) {
   checkCommitted(r, 1);
   checkLeases(log);
   EXPECT_EQ(log.threads.size(), 1u);
+  EXPECT_EQ(log.count("source", Call::Describe, 0), 1u);
   // The view was sized and prepared in the first round and again in the retry's.
   EXPECT_GE(log.count("standin.abuf", Call::Sizes, 0), 2u);
   EXPECT_GE(log.count("standin.abuf", Call::Cpu, 0), 2u);
@@ -1130,6 +1153,7 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   log.want = 2;
   constexpr std::uint32_t kPositions = 6;
   Rig r(/*jitterUs=*/100, /*shuffle=*/3, /*threads=*/2, 0, {}, false, {}, log.options());
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
   r.start(kPositions, 3);
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   ASSERT_TRUE(r.engine->settle(10s));
@@ -1140,6 +1164,29 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
     EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Cpu, k), 1u) << "position " << k;
     EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "position " << k;
   }
+}
+
+// A source that throws with its lease held gives the thread's builders back: the next job, on the same one thread, has
+// both in every call.
+TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
+  LeaseLog log;
+  Rig r(0, 0, /*threads=*/1, 0, {}, false, {}, log.options());
+  const auto today = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  r.source = std::make_shared<LeasingSource>(log, today, /*bad=*/0);
+  r.start(1, 1);
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_EQ(r.failureText(), "position 0: the source gave up");
+  auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob next = jobAt(r, kJob + 1, Class::Master, 64, 2, 1, sink);
+  next.source = std::make_shared<LeasingSource>(log, today);
+  r.engine->add(std::move(next));
+  ASSERT_TRUE(r.engine->wait(kJob + 1, 30s));
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::None) << r.engine->failureText(kJob + 1);
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(sink->committed().size(), 2u);
+  checkLeases(log);
+  EXPECT_EQ(log.threads.size(), 1u);
+  EXPECT_EQ(log.count("source", LeaseLog::Call::Describe, 0), 2u);
 }
 
 // A device that sends staged copies to its transfer queue at once: the layer does not yet name the serial that carries
