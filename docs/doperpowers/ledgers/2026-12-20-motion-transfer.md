@@ -522,3 +522,36 @@ The number of logical link bytes equals the number of ray tests
 only because each 4-byte link serves four rays. This transfer still
 constructs a tile's complete candidate pool before knowing which
 triangles hit. No hardware or elapsed-time inference.
+
+## Stream fixed lanes without a candidate pool
+
+**Intersect at emission for the fixed four-lane experiment.** Each
+triangle passing the tile tests is already paired with the bits of
+its requesting pixels. Intersect those rays immediately, retaining
+accepted hits in traversal order. After the tile, sort and resolve
+each lane as before. This is not the adaptive rim path: that one
+needs a face list to decide which directions to sample.
+
+[Same mesh views](2026-12-21-rim-adjacent/stream.counts) at
+`8b992abcc`, passing `31 stream` then `32 stream` in separate
+invocations. At `49e3def2b` the no-pool control failed. Now no
+face pool or candidate links are allocated. Matched the fresh
+scalar hit lists before sorting at every ray (including their
+original face ordinals, depths and normals), then the complete
+exposure, weight, opening draw, shade count and film at every
+pixel. Comparing to the prior materialized arm also gives the
+same traversal and intersection counts.
+
+| Tile storage or work | Frame 31 | Frame 32 |
+|---|---:|---:|
+| Peak live hits per tile / max per lane | 2,328 / 10 | 2,350 / 10 |
+| Retained stack capacities | 156,480 B | 152,960 B |
+| Ray and stack descriptors | 12,800 B | 12,800 B |
+| Logical hit appends (bytes) | 101,719,320 | 101,722,520 |
+
+The sum of the named hit storage and descriptors is at most
+169,280 B here, vs the earlier 5,505,024 B **pool alone** plus
+links. Neither is total memory: the common Tile object still
+includes its empty link directory; vector growth, traversal,
+output, oracle and allocation overhead are separate. Ten hits is
+an observation, not an admission limit. No native timing claim.
