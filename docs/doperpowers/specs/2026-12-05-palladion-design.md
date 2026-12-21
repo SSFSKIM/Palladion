@@ -1,6 +1,6 @@
 # Palladion — Unified 2D/3D/Math/GenAI Animation Engine (2026-12-05)
 
-> **Parent:** root — the project's standing purpose (`CLAUDE.md`). **Level name:** Program Root (Phases 1–4, Characters and Acting). Children dispatch per their grain hint, each carrying its section as its spec; each child's artifact (brief, plan, ledger, findings, PR, ticket, or composite spec) opens by citing this document (path + child id + parent pin). This document is the approved brainstorming design extended in place with the program's roadmap topology.
+> **Parent:** root — the project's standing purpose (`CLAUDE.md`). **Level name:** Program Root (Phases 1–5, Characters and Acting). Children dispatch per their grain hint, each carrying its section as its spec; each child's artifact (brief, plan, ledger, findings, PR, ticket, or composite spec) opens by citing this document (path + child id + parent pin). This document is the approved brainstorming design extended in place with the program's roadmap topology.
 
 ## Purpose
 
@@ -42,7 +42,7 @@ The rule on mechanical checkers above holds for 3D unchanged. Two candidate clas
 - **`palladion_typeset`:** Rust library linked into `palladiond` for layout, math typesetting and SVG parsing.
 - **`palladion-materializer`:** The process that makes provider calls, outside the frame loop. It turns declarative generation requests into locked assets and keeps the ledger that makes a paid result paid for once.
 - **Blob store:** Content-addressed store, with a durable remote, for every external byte a package reads: materialized media (speech, images, video) and imported assets (illustrations, models, fonts beyond the bundled set). Lockfiles and packages name blobs by hash.
-- **`ScenePackage` (`.pldn`):** Closed, Python-free bundle of one scene: canonical Composition IR, baked timing/layout/simulation tracks, package shaders (their Slang source and their code compiled at build), and blob references. Renderable locally or on Linux shards. Palladion's output is video: a package has no input a viewer sets while it plays (owner's ruling, 2026-12-21).
+- **`ScenePackage` (`.pldn`):** Closed, Python-free bundle of one scene: canonical Composition IR, baked timing/layout/simulation tracks, package shaders (their Slang source and their code compiled at build), and blob references. Renderable locally or on Linux shards. A package has no input that is set while it plays; the independent `P5` designs its own if it wants one.
 
 ## Parent-Level Acceptance
 
@@ -78,7 +78,7 @@ Only the **six cross-phase invariants (`I1`–`I6`)** below are locked across ch
 
 ### I2. Closed IR, Two Binding Times, `ExprIR`
 
-- **`[binding — makes ScenePackage Python-free on Linux shards]`** Every IR node carries one of **two binding times** (`Constant < Time`), enforced by a transitive `has_time` check across the IR and `ExprIR` DAG. (A third, `RuntimeInput`, a slider a player would set, was built in Phase 1 and is being removed from the schema, the evaluator and the SDK by `C1`.)
+- **`[binding — makes ScenePackage Python-free on Linux shards]`** Every IR node carries one of **two binding times** (`Constant < Time`), enforced by a transitive `has_time` check across the IR and `ExprIR` DAG. (A third, `RuntimeInput`, a slider a player would set, was built in Phase 1 for Phase 5; `C1` is removing it from the schema, the evaluator and the SDK, since no earlier phase carries Phase 5's design.)
   - Build-time parameters (`--locale`, `--theme`, locked narration timestamps) re-run the Python builder; there is no third tier.
   - **Closure:** after materialization a `ScenePackage` contains no Python callables and no network URLs. Functions that cannot be traced are sampled in Python at build time into immutable sampled-curve resources; lint flags camera zoom that exceeds their sample density. A package may carry shaders (`I1`): their Slang source and their code compiled at build for every native backend, stored as hash-addressed resources, so the package stays closed, a render node links no shader compiler front end, and a package built on one backend renders on the other. A package shader reads only what it declared (its parameter values, its declared textures, and the pixel position or surface point its extension point passes) and never receives a pointer into engine memory, because the frame key covers the shader's source, its parameters and its textures and nothing else; the build refuses compiled code that could read more. A shader that moves or spreads pixels declares how far, as an expression of its parameters, because tiled rendering depends on it.
   - **Loadable parts** (owner's ruling, 2026-12-11): a large package resource's separately loadable parts (a texture tile per level, a mesh cluster, a volume brick) are contiguous byte ranges under the resource's existing address, with an index of the ranges. The same bytes are never given a second address, so no package address, frame key or lockfile digest changes when a resource becomes loadable in parts.
@@ -189,7 +189,7 @@ Only the **six cross-phase invariants (`I1`–`I6`)** below are locked across ch
 
 ## Children
 
-Per the Frontier rule, this root divides one level into six children: Phases 1 to 4, and Characters (`PC`) and Acting (`PA`), which the owner made phases of their own (2026-12-13). `P1` is at the execution frontier (`docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`); the others stay coarse (`decomposing` at dispatch) and inherit the design above. `P2`, `P3`, `PC` and `PA` are dispatched with the studio-level 3D goal's ledger (`docs/doperpowers/ledgers/2026-12-13-studio-3d-goal/proposal.md`): its per-department floors, its bets on the frontier (each tried by a spike and promoted only on its own evidence), the candidate routes for contracts below the package, and its delegated unknowns (`U0`–`U10` there, distinct from Phase 1's `U1`–`U5` above). None of that binds here; the aim, H1–H5 and the acceptance above do.
+Per the Frontier rule, this root divides one level into seven children: Phases 1 to 5, and Characters (`PC`) and Acting (`PA`), which the owner made phases of their own (2026-12-13). `P1` is at the execution frontier (`docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`); the others stay coarse (`decomposing` at dispatch) and inherit the design above. `P2`, `P3`, `PC` and `PA` are dispatched with the studio-level 3D goal's ledger (`docs/doperpowers/ledgers/2026-12-13-studio-3d-goal/proposal.md`): its per-department floors, its bets on the frontier (each tried by a spike and promoted only on its own evidence), the candidate routes for contracts below the package, and its delegated unknowns (`U0`–`U10` there, distinct from Phase 1's `U1`–`U5` above). None of that binds here; the aim, H1–H5 and the acceptance above do.
 
 ### P1: Phase 1 — Studio Visual Core — `decomposing`
 
@@ -230,6 +230,16 @@ Per the Frontier rule, this root divides one level into six children: Phases 1 t
 - **Design inheritance:** `I2, I3, I4, I6`.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (deliberately late — blocked-by P2)`.
+
+### P5: Phase 5 — Web Player and Native Viewer (independent) — `decomposing`
+
+- **Purpose:** Play finished scenes outside a video: a web player that draws closed packages in a browser, with sliders and other live inputs if its own design wants them; and, optionally, a lightweight native viewer for scrubbing through a scene on the desktop. Either can be built without the other.
+- **Independence `[binding — owner's ruling, 2026-12-21]`:** no earlier phase is shaped by this one. Phases 1 to 4, `PC` and `PA` reserve no member, binding time, shader target, API or test for it, and weigh no decision by it. `P5` starts from the closed package as those phases left it and builds what it lacks (its renderer, its shader target, its form of live input, its export) on its own side. A change it would like in a contract is judged by what it does for the video engine.
+- **Acceptance:** its own, set at its dispatch; it is no part of the program's.
+- **Edges:** `blocked-by: P1` (it reads the published package); `blocks: —`.
+- **Contracts:** reads `X1`'s package as published.
+- **Required:** no; the program closes without it.
+- **Status:** `not-dispatched (independent; when, and whether each half, is the owner's call)`.
 
 ### PC: Characters — `decomposing`
 
@@ -273,6 +283,8 @@ During Phase 1, interfaces evolve on trunk under `I1`–`I6`. At Phase 1 Recompo
 [P1: Studio Visual Core] ──(publishes X1–X6 v1)──────┬──► [P2: Cinematic 3D, Audio, Generative Post] ──► [P4: Frontier Geometry & Optics]
                                                      ├──► [P3: Physics & Continuum Solvers]
                                                      └──► [PC: Characters] ──► [PA: Acting]
+
+[P5: Web Player & Native Viewer]   independent: reads the published package, nothing waits for it or is shaped by it
 ```
 
 Crossings gate specific consumers, not phases: `PC`'s clothed, haired hero waits for `P3`'s cloth and hair solvers and `P2`'s curve rendering, and the joint showcase waits for both `P2` and `P3`. The hero proof precedes `PC`'s cut.
@@ -311,7 +323,6 @@ Crossings gate specific consumers, not phases: `PC`'s clothed, haired hero waits
 **Explicitly out of scope:**
 - DirectX 12 and Windows (`I6`).
 - Emulation of Manim CE's execution model, including mutable `.points`, global `Scene` state and the frame loop (`I1`).
-- A web or browser player, web package export, and sliders or any other live input to a finished package (owner's ruling, 2026-12-21); the optional native scrubbing viewer that shared their phase went with it.
 - A full interactive GUI video editor.
 - Silent fallback to external TeX (`I5`).
 - Bit-exact CPU results across architectures (`I3`).
@@ -329,6 +340,7 @@ Crossings gate specific consumers, not phases: `PC`'s clothed, haired hero waits
 | `P2` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P1)` | — |
 | `P3` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P1)` | — |
 | `P4` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P2)` | — |
+| `P5` | *(decomposing run at dispatch)* | `not-dispatched (independent, not required to close the program)` | — |
 | `PC` | *(decomposing run at dispatch, after the hero proof)* | `not-dispatched (deliberately late — blocked-by P1)` | — |
 | `PA` | *(decomposing run at dispatch)* | `not-dispatched (listed — blocked-by PC)` | — |
 
