@@ -33,6 +33,77 @@ class Store {
     };
     std::vector<Slot> directory;
     size_t payload=0,tails=0;
+    // Live logs belong to one fixed Store for its lifetime. End names
+    // identify publications, not equal content or the number of changes.
+    uint64_t current=0,issued=0;
+
+    // Keep the visitor's staging as the history itself. A staged header
+    // uses the position instead of the pixel key (the live slot keeps
+    // the key). Reserve only a small slab directory at the packet bound:
+    // many submitted addresses can be unchanged, or in both halves.
+    struct Pending {
+        static constexpr size_t block=128;
+        std::vector<std::vector<Slot>> pages;
+        size_t count=0,payload=0;
+        // Precompute both resident counters once during admission. The
+        // reverse trip exchanges them as a unit, not per displaced slot.
+        size_t resident=0,tails=0;
+        void reserve(size_t bound){pages.reserve((bound+block-1)/block);}
+        void append(size_t pos,const Slot& live,U flags,View body){
+            if(count%block==0)pages.emplace_back().reserve(block);
+            pages.back().emplace_back(U(pos),flags,body);
+            ++count;
+            payload+=body.size();
+            resident=resident-live.length+body.size();
+            tails=tails-(live.length!=0)+!body.empty();
+        }
+        size_t headers()const{
+            size_t n=pages.capacity()*sizeof(pages[0]);
+            for(const auto& page:pages)n+=page.capacity()*sizeof(Slot);
+            return n;
+        }
+    };
+public:
+    class EdgeLog {
+        friend class Store;
+        Pending saved;
+        const Store* owner=nullptr;
+        uint64_t here=0,other=0;
+        size_t flips=0;
+    public:
+        EdgeLog()=default;
+        EdgeLog(const EdgeLog&)=delete;
+        EdgeLog& operator=(const EdgeLog&)=delete;
+        size_t bytes()const{return sizeof(*this)+saved.headers()+saved.payload;}
+        void print(const char* label)const{
+            // Logical slot traffic per exchange (record or flip). Only
+            // the compressed tail handles move, not their contents.
+            const auto traffic=2*saved.count*sizeof(Slot);
+            std::cout<<"beamEdge stage="<<label<<" bound="<<bool(owner)
+                <<" expected="<<here<<" alternate="<<other<<" flips="<<flips
+                <<" slots="<<saved.count<<" pages="<<saved.pages.size()
+                <<" object_B="<<sizeof(*this)<<" headers_B="<<saved.headers()
+                <<" tails_B="<<saved.payload<<" total_B="<<bytes()
+                <<" perSwapRead_B="<<traffic<<" perSwapWrite_B="<<traffic<<'\n';
+        }
+    };
+private:
+    // Position order and membership were validated by visitIndexed.
+    // No payload read, allocation or failure is possible after admission.
+    void exchange(Pending& saved)noexcept{
+        const size_t combined=payload+saved.payload;
+        for(auto& page:saved.pages)for(auto& entry:page){
+            auto& live=directory[entry.key()];
+            const U mode=live.flags();
+            live.header=(live.key()<<8)|entry.flags();
+            entry.header=(entry.key()<<8)|mode;
+            std::swap(live.length,entry.length);
+            live.tail.swap(entry.tail);
+        }
+        std::swap(payload,saved.resident);
+        std::swap(tails,saved.tails);
+        saved.payload=combined-payload;
+    }
 
     struct Reads {
         size_t sites=0,bytes=0,fans=0,peak=0;
@@ -92,6 +163,12 @@ class Store {
         work.peakResident=bytes();
         auto result=repair::mergeIndexed(packet,directory,[](const Slot& s){return s.key();},
             [&](size_t i){return read(i,work.prior);},log);
+        // Even the legacy non-transactional writer must invalidate old
+        // ends before its first possible replacement.
+        if(!result.changed.empty()){
+            demand(issued!=UINT64_MAX);
+            current=++issued;
+        }
         // The complete packet (including the suffix) is validated before
         // mutating the donor. The writer's predictors reset per site;
         // reuse scratch, not predictions. Never retain a Delta or a COLD.
@@ -123,14 +200,17 @@ class Store {
     // Stream the same full-site decoder into two private destinations.
     // The new playback batch is never an alias of caller state. Keep only
     // the compressed replacements until every site and suffix validates.
-    template<class Batch> Batch stage(View packet,bool log=true){
+    template<class Batch> Batch stage(View packet,bool log=true,EdgeLog* edge=nullptr){
         static_assert(std::is_nothrow_move_constructible_v<Batch>);
-        struct Pending {size_t pos;Slot entry;};
-        std::vector<Pending> pending;
+        static_assert(std::is_nothrow_move_assignable_v<Pending>);
+        demand(!edge||!edge->owner);
+        Pending pending;
+        pending.resident=payload;
+        pending.tails=tails;
         tape::Writer writer;
         Work next{};
         Batch batch;
-        size_t bytesAdded=0,updatePeak=0;
+        size_t updatePeak=0;
         next.packet=packet.size();
         repair::visitIndexed(packet,directory,[](const Slot& s){return s.key();},
             [&](size_t pos){return read(pos,next.prior);},log,[&](size_t bound){
@@ -146,31 +226,36 @@ class Store {
                 writer.out.clear();
                 tape::writeBody(writer,site);
                 const auto body=View(writer.out).subspan(1);
-                pending.push_back({pos,Slot(original.key(),writer.out.front(),body)});
-                bytesAdded+=body.size();
+                pending.append(pos,original,writer.out.front(),body);
                 ++next.writes;
                 next.written+=writer.out.size();
                 next.allocated+=!body.empty();
-                next.released+=original.length!=0;
+                next.released+=!edge&&original.length!=0;
             });
-        next.peakResident=bytes()+bytesAdded;
+        demand(issued!=UINT64_MAX);
+        next.peakResident=bytes()+pending.payload;
         next.encoderPeak=sizeof(writer)+writer.cost.allocated+
             sizeof(tape::Plan)+sizeof(tape::Fans)+sizeof(tape::Words)+sizeof(Slot);
         next.growth=writer.cost.moved;
         next.fanTests=writer.cost.compares;
         next.tableTests=writer.cost.tests;
-        if(log)std::cout<<"patchStage count="<<pending.size()<<" header_B="<<sizeof(Pending)
-            <<" pending_B="<<sizeof(pending)+pending.capacity()*sizeof(Pending)
-            <<" replacements_B="<<bytesAdded<<" updatePeak_B="<<updatePeak
+        if(log)std::cout<<"patchStage count="<<pending.count<<" header_B="<<sizeof(Slot)
+            <<" pending_B="<<sizeof(pending)+pending.headers()
+            <<" replacements_B="<<pending.payload<<" updatePeak_B="<<updatePeak
             <<" donorPeak_B="<<sizeof(Site)+next.prior.peak<<" writer_B="<<next.encoderPeak
             <<" packet_B="<<packet.size()<<" oldStore_B="<<bytes()<<std::endl;
         // Sorted keys were matched to live slots while decoding; moves
         // and the return cannot allocate or throw after this point.
-        for(auto& replace:pending){
-            auto& old=directory[replace.pos];
-            payload=payload-old.length+replace.entry.length;
-            tails=tails-(old.length!=0)+(replace.entry.length!=0);
-            old=std::move(replace.entry);
+        exchange(pending);
+        const auto previous=current;
+        // A redo can remain parked while we record another child of the
+        // same parent. Never recycle an end number, even for empty edges.
+        if(edge||pending.count)current=++issued;
+        if(edge){
+            edge->saved=std::move(pending);
+            edge->owner=this;
+            edge->other=previous;
+            edge->here=current;
         }
         work=next;
         external={};
@@ -198,6 +283,20 @@ public:
     Delta apply(const char* path){return revise(repairPacket(path),true);}
     template<class Batch> Batch applyStaged(const char* path){
         return stage<Batch>(repairPacket(path));
+    }
+    template<class Batch> Batch record(const char* path,EdgeLog& empty){
+        return stage<Batch>(repairPacket(path),true,&empty);
+    }
+    void flip(EdgeLog& edge){
+        demand(edge.owner==this&&edge.here==current);
+        const auto before=bytes();
+        exchange(edge.saved);
+        std::swap(edge.here,edge.other);
+        current=edge.here;
+        ++edge.flips;
+        work={};
+        work.peakResident=std::max(before,bytes());
+        external={};
     }
     void report(const char* label)const{
         const auto& w=work;
@@ -257,7 +356,8 @@ inline void storeControls(){
         for(size_t i=0;i<s.size();++i)out.push_back(s.at(i));
         return out;
     };
-    Store source{encode(a)};
+    const auto cold=encode(a);
+    Store source{cold};
     const auto initial=source.bytes();
     compare(a,all(source));
     auto first=repair::encodeRows(Rows{{{b[0],b[1]},{b[3]}}},false);
@@ -308,6 +408,86 @@ inline void storeControls(){
     compare(d.changed,checked.delta.changed);
     demand(d.index==checked.delta.index&&d.bits==checked.delta.bits);
     std::cout<<"storeStagedControls suffix=1 truncated=1 empty=1 unchanged=1 masks=1 bodies=1\n";
+
+    // Record via the same packet path as record<Batch>, without files.
+    // Full decoded comparisons alone would not detect re-encoding or a
+    // fresh allocation on return. The original compressed tails must move
+    // back to their own slots, including the two changes at slot 1.
+    Store live{cold};
+    using Log=Store::EdgeLog;
+    Log ab,bc;
+    auto pointers=[](const Store& x){
+        std::vector<const uint8_t*> p;
+        for(const auto& slot:x.directory)p.push_back(slot.tail.get());
+        return p;
+    };
+    auto denied=[](auto fn){
+        try{fn();}catch(const std::runtime_error&){return;}
+        throw std::logic_error("accepted wrong beam return");
+    };
+    const auto pa=pointers(live);
+    auto forward=live.stage<Batch>(first,false,&ab);
+    demand(forward.delta.index==std::vector<size_t>({0,1,3})&&
+           forward.delta.bits==std::vector<uint16_t>({1,8,0x8000}));
+    compare(b,all(live));
+    const auto pb=pointers(live);
+    const auto atB=live.bytes()+ab.bytes();
+    auto extra=second;
+    extra.push_back(0);
+    denied([&]{live.stage<Batch>(extra,false,&bc);});
+    denied([&]{live.stage<Batch>(bad,false,&bc);}); // truncated
+    denied([&]{live.flip(bc);});
+    denied([&]{live.stage<Batch>(second,false,&ab);}); // not empty
+    demand(live.bytes()+ab.bytes()==atB&&bc.bytes()==sizeof(Log)&&pointers(live)==pb);
+    compare(b,all(live));
+    auto onward=live.stage<Batch>(second,false,&bc);
+    demand(onward.delta.index==d.index&&onward.delta.bits==d.bits);
+    compare(c,all(live));
+    const auto pc=pointers(live);
+    const auto total=live.bytes()+ab.bytes()+bc.bytes();
+    denied([&]{live.flip(ab);}); // C is not B
+    Store other{cold};
+    other.stage<Batch>(first,false);
+    other.stage<Batch>(second,false);
+    denied([&]{other.flip(bc);}); // same end number and content, different store
+    compare(c,all(other));
+    auto back=[&](Log& edge,const auto& sites,const auto& addresses){
+        live.flip(edge);
+        demand(live.bytes()+ab.bytes()+bc.bytes()==total&&pointers(live)==addresses);
+        size_t space=0,allocated=0;
+        for(const auto& slot:live.directory){space+=slot.length;allocated+=bool(slot.tail);}
+        demand(live.payload==space&&live.tails==allocated);
+        demand(!live.work.prior.sites&&!live.external.sites&&!live.work.writes&&
+               !live.work.allocated&&!live.work.released);
+        compare(sites,all(live));
+    };
+    back(bc,b,pb);
+    back(ab,a,pa);
+    denied([&]{live.flip(bc);}); // A is not B
+    // Revisit identical bytes on a different branch. Depth is not an
+    // identity: the original redo must not become valid on this B.
+    Log branch;
+    live.stage<Batch>(first,false,&branch);
+    denied([&]{live.flip(bc);});
+    live.flip(branch);
+    back(ab,b,pb);
+    back(bc,c,pc);
+    Log same;
+    demand(live.stage<Batch>(second,false,&same).delta.changed.empty());
+    denied([&]{live.flip(bc);});
+    live.flip(same);
+    back(bc,b,pb);
+    live.stage<Batch>(second,false); // unrecorded edit also leaves the old end
+    denied([&]{live.flip(ab);});
+    compare(c,all(live));
+    Log empty;
+    other.stage<Batch>(repair::encodeRows({},false),false,&empty);
+    other.flip(empty);
+    other.flip(empty);
+    other.revise(first);
+    denied([&]{other.flip(empty);});
+    std::cout<<"storeEdgeControls suffix=1 truncated=1 empty=1 store=1 order=1 branch=1"
+             <<" masks=1 pointers=1 conserved=1 undoRedo=1\n";
     demand(d.index==std::vector<size_t>({1,2,3}));
     demand(d.bits==std::vector<uint16_t>({0x4000,2,0x8000}));
     compare({c[1],c[2],c[3]},d.changed);
