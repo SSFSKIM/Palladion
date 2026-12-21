@@ -657,3 +657,23 @@ order by individual zero-context patch ID; its second commit
 `3291b663d` has the isolated card tree. Independent static review
 of the combined tree found no material problem. The rebuilt pins
 matter: the new view3d assertions run within existing named cases.
+
+### Combined native receipt for #612
+
+The combined pin above passed on the mini at
+`20261221-095515-c12-card-ink-9136ec6-66284`. Verified the
+local tested SHA, Git tree, summary and individual statuses for
+build, n4-view3d-pixels and n4-motion. No dirty state, changes,
+gate errors or lost jobs. All six Metal XML cases ran to completion
+without failures, errors or skips. These include the mover/card
+and legacy-overlay assertions in the existing view tests and
+LocalInkOverStaticAndMovingViews in the regions tests.
+
+C12 operator reports hosted run 50741873510 at the same head
+green on all ten jobs after one unit shard rerun for the unrelated
+end_job timing failure. The landing coordinator accepted the pin
+for composition. This does not establish a merge or a combined
+Vulkan result: the latter needs explicit on-demand pixel and motion
+jobs on the landing tree. The card arm is still a test witness;
+the ink path is opt-in with dense fallback. No timing or default
+change follows from this receipt.

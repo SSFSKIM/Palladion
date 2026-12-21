@@ -694,3 +694,15 @@ and transmission changes still affected the image. Each sphere
 tape's extra vector held 393,216 B of capacity including slack.
 Do not project this result to general global illumination,
 arbitrary light motion or a native material ABI.
+
+[Skip dark targets](2026-12-21-rim-adjacent/dark.counts) at
+`a353ea9d5`. For a roughness-only change **from the current
+material**, keep one byte per selected site indicating whether a
+target layer received direct light at any sampled pose. Replay
+all eight poses at marked sites only. The same 423 and 418
+sphere exposures changed; replay evaluates 19,724 and 17,957
+layers instead of 27,948 and 26,117. It still scans 33,388 and
+31,501 opcode bytes respectively. A target with no lit layers
+(the pane) bypasses even that scan. This does not authorize
+skipping any of the paint or opacity edits. Same two full-frame
+checks; no general claim that every lit site's roughness matters.
