@@ -248,10 +248,9 @@ private:
         // and the return cannot allocate or throw after this point.
         exchange(pending);
         const auto previous=current;
-        if(edge||pending.count){
-            ++issued;
-            current=previous+1;
-        }
+        // A redo can remain parked while we record another child of the
+        // same parent. Never recycle an end number, even for empty edges.
+        if(edge||pending.count)current=++issued;
         if(edge){
             edge->saved=std::move(pending);
             edge->owner=this;
@@ -357,7 +356,8 @@ inline void storeControls(){
         for(size_t i=0;i<s.size();++i)out.push_back(s.at(i));
         return out;
     };
-    Store source{encode(a)};
+    const auto cold=encode(a);
+    Store source{cold};
     const auto initial=source.bytes();
     compare(a,all(source));
     auto first=repair::encodeRows(Rows{{{b[0],b[1]},{b[3]}}},false);
@@ -413,7 +413,7 @@ inline void storeControls(){
     // Full decoded comparisons alone would not detect re-encoding or a
     // fresh allocation on return. The original compressed tails must move
     // back to their own slots, including the two changes at slot 1.
-    Store live{encode(a)};
+    Store live{cold};
     using Log=Store::EdgeLog;
     Log ab,bc;
     auto pointers=[](const Store& x){
@@ -446,7 +446,7 @@ inline void storeControls(){
     const auto pc=pointers(live);
     const auto total=live.bytes()+ab.bytes()+bc.bytes();
     denied([&]{live.flip(ab);}); // C is not B
-    Store other{encode(a)};
+    Store other{cold};
     other.stage<Batch>(first,false);
     other.stage<Batch>(second,false);
     denied([&]{other.flip(bc);}); // same end number and content, different store
@@ -480,6 +480,12 @@ inline void storeControls(){
     live.stage<Batch>(second,false); // unrecorded edit also leaves the old end
     denied([&]{live.flip(ab);});
     compare(c,all(live));
+    Log empty;
+    other.stage<Batch>(repair::encodeRows({},false),false,&empty);
+    other.flip(empty);
+    other.flip(empty);
+    other.revise(first);
+    denied([&]{other.flip(empty);});
     std::cout<<"storeEdgeControls suffix=1 truncated=1 empty=1 store=1 order=1 branch=1"
              <<" masks=1 pointers=1 conserved=1 undoRedo=1\n";
     demand(d.index==std::vector<size_t>({1,2,3}));
