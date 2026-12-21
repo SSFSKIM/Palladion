@@ -320,6 +320,24 @@ inline void filmControls(){
         check(revision::same(pair.finish(k).codes,expected),"mixed pose drift");
     }
     check(pair.bill.runs==rb.runs&&pair.bill.comparisons==6,"mixed raw transition work");
+    // A held NaN point word is unequal to itself, even though the
+    // visible colour and the raw words do not change.
+    Film held(1);
+    ink::State nan{};
+    nan.b[3]=std::numeric_limits<double>::quiet_NaN();
+    ink::Runs stockNan;
+    ink::RunBill nanCounts;
+    for(int j=0;j<8;++j){
+        Light x;
+        x.alpha=1;x.base=x.edit={double(j),0,.25};
+        held.open(0,j?nullptr:&nan);
+        held.submit(0,x);
+        held.endPose();
+        stockNan.add(nan,x,nanCounts);
+    }
+    (void)stockNan.finish(nanCounts);
+    check(revision::same(held.finishLinear(0).base,stockNan.closedBase)&&
+          held.bill.runs==8,"held nonreflexive state merged");
     // Exercise the unprobed material fork, even on a workload where
     // the pilot is unique but every subsequent base is a repeat.
     Film misses(n);
