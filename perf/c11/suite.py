@@ -90,6 +90,9 @@ SHOTS = {
                  "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
     "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
                    "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+    "thin_film": ("illustration", "ap2-u14c05-thin-film", "science-diagrams", 1207, 30,
+                  "waves expression-paths refraction morph equations holds",
+                  "inverted-stroke", "FLIP_WIDTH = 7", "FLIP_WIDTH = 10"),
     "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
                       "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
 }
