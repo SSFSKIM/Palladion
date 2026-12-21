@@ -8,6 +8,7 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.chart import DiGraph, Flowchart, Graph
+from palladion.rate import linear
 
 pytestmark = pytest.mark.usefixtures("release")
 AB = "A", "B"
@@ -113,13 +114,20 @@ def test_returning_motion_and_repeated_accents_after_rotation(run):
 
 
 @pytest.mark.parametrize("grid", [False, True])
-def test_scaled_in_layout(grid, run):
+@pytest.mark.parametrize("member", [False, True])
+def test_scaled_in_layout(grid, member, run, tmp_path):
     f = diagram("down")
     box = P.Grid(f, P.Dot(), columns=2) if grid else P.Flex(f, P.Dot())
-    box.scale(.8, about_point=P.ORIGIN)
+    from palladion.client import Client, Roots
+    from palladion.mobject import using_measure_provider
+    from palladion.runner.measure import DaemonMeasure
+
+    with Client(roots=Roots.for_project(tmp_path)) as client, using_measure_provider(DaemonMeasure(client.connect)):
+        (f if member else box).scale(.8)
     ev = run(box, box.animate.shift(P.RIGHT))
     for frame in (0, 5, 10):
         attached(ev, f, frame)
+        assert ev.node(f.edges[AB].node.key, frame)["geometry"]["kind"] == "PathResource"
 
 
 @pytest.mark.parametrize("how", ["translation", "updater", "always", "path"])
@@ -193,3 +201,100 @@ def test_explicit_link_and_tip_edits_stay_the_authors(run):
     ev = run(f, tip.animate.shift(P.UP))
     np.testing.assert_allclose(ev.points(link.node.key, 10), link.points, atol=1e-6)
     np.testing.assert_allclose(ev.points(tip.node.key, 10), tip.points + P.UP, atol=1e-6)
+
+
+@pytest.mark.parametrize("how", [P.Transform, P.FadeTransform, P.ReplacementTransform])
+@pytest.mark.parametrize("kind", ["chord", "down"])
+def test_moving_a_vertex_through_a_handover(how, kind, run):
+    f = diagram(kind)
+    b = f.vertices["B"]
+    other = b.copy().shift(2*P.UP)
+    other.node.key = "new"
+    ev = run(f, how(b, other, key="move"))
+    for frame in (0, 5, 10):
+        key = "move.morph" if how != P.FadeTransform else b.node.key
+        if frame == 10 and how != P.Transform:
+            key = "new"
+        attached(ev, f, frame, {b: key})
+
+
+@pytest.mark.parametrize("kind", ["chord", "down"])
+def test_replacing_chart_with_moved_copy(kind, run):
+    f = diagram(kind)
+    g = f.copy()
+    pair(g, "B").shift(2*P.UP + 4*P.LEFT if kind == "chord" else 3*P.UP)
+    members = [m for m in f.get_family() if m.node is not None and m.get_num_points()]
+    for i, m in enumerate(g.get_family()):
+        if m.node is not None:
+            m.node.key = f"g.{i}"
+    ev = run(f, P.ReplacementTransform(f, g, key="move", rate_func=linear))
+    for frame in (0, 5, 9):
+        attached(ev, f, frame, {m: f"move.morph.{i}" for i, m in enumerate(members)})
+    attached(ev, g, 10)
+
+
+@pytest.mark.parametrize("how", [P.ReplacementTransform, P.FadeTransform])
+def test_body_and_label_replaced_as_one(how, run):
+    f = diagram("down")
+    group = pair(f, "B")
+    g = group.copy().shift(P.RIGHT)
+    g[0].node.key = "new"
+    ev = run(f, P.Wait(.2), how(group, g, key="move"), P.Wait(.3))
+    moving = "move.morph.0" if how == P.ReplacementTransform else f.vertices["B"].node.key
+    for frame, key in ((0, f.vertices["B"].node.key), (2, moving), (7, moving), (12, "new")):
+        attached(ev, f, frame, {f.vertices["B"]: key})
+
+
+def test_morph_samples_live_shaft_at_start(run):
+    f = diagram("chord")
+    link = f.edges[AB]
+    other = link.copy().shift(P.DOWN)
+    other.node.key = "new"
+    ev = run(f, f.vertices["B"].animate.shift(P.UP), P.ReplacementTransform(link, other, key="move"))
+    attached(ev, f, 10, {link: "move.morph"})
+
+
+def test_coincident_centres_do_not_break_the_drawing(run):
+    f = diagram("chord")
+    ev = run(f, f.vertices["B"].animate.move_to(ROUND["A"]))
+    for frame in (0, 5, 10):
+        attached(ev, f, frame)
+
+
+def test_shift_user_example_as_played(tmp_path, pld_ir):
+    f = diagram("down")
+    s = P.Scene(fps=10)
+    s.add(f)
+    s.play(pair(f, "B").animate.shift(2*P.RIGHT))
+    s.play(P.Indicate(f.vertices["B"]))
+    s.play(P.Indicate(f.vertices["B"]))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    for frame in range(0, 31, 5):
+        attached(ev, f, frame)
+
+
+def test_dashes_are_cut_from_the_live_shaft(run):
+    from palladion.core import Dash
+
+    f = diagram("chord")
+    f.edges[AB].node.dash = Dash(count=4, ratio=.5)
+    ev = run(f, f.vertices["B"].animate.shift(P.UP))
+    for frame in (0, 5, 10):
+        line = ev.points(f.edges[AB].node.key, frame)
+        assert len(line) == 16
+        attached(ev, f, frame)
+
+
+@pytest.mark.parametrize("morph", [False, True])
+def test_an_unrelated_outline_is_not_clipped_as_a_circle(morph):
+    f = diagram("chord")
+    b = f.vertices["B"]
+    s = P.Scene(fps=10)
+    s.add(f)
+    if morph:
+        s.timeline = P.Transform(b, P.Triangle())
+    else:
+        b.set_points_as_corners([P.LEFT, P.UP, P.RIGHT, P.LEFT])
+    with pytest.raises(NotImplementedError, match=r"vertex 'B'.*outline.*shift"):
+        s.to_wire()
