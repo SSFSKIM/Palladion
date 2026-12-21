@@ -1007,7 +1007,10 @@ class ScriptState:
         mark = self.unknown.get(id(h))
         fields = mark.fields if mark is not None else frozenset()
         if result is not None:
-            setattr(self.memo[id(h)].node, prop, result if len(result) > 1 else result[0])
+            shadow = self.memo[id(h)]
+            setattr(shadow.node, prop, result if len(result) > 1 else result[0])
+            if prop in TRANSFORM:
+                shadow._cut_view = None
             if prop not in fields:
                 return
             fields = fields - {prop}

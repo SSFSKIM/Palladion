@@ -90,7 +90,7 @@ def _copy_handle(handle, memo: dict):
     memo[id(handle)] = new
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
-        if name in ("_members_view", "_slot_owner"):  # a copy is no longer a selection of the original
+        if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
             # by no item, and the author's to write

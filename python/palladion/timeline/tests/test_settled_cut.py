@@ -371,3 +371,18 @@ def test_replace_a_typeset_matrix_entry_then_move_its_row_and_column():
         np.testing.assert_allclose(motion, [P.UP + P.RIGHT, P.UP, P.RIGHT, P.ORIGIN], atol=1e-9)
         np.testing.assert_allclose(positions, centers + motion, atol=1e-9)
         np.testing.assert_allclose(row_center, positions[:2].mean(0), atol=1e-9)
+
+
+def test_repeated_path_reads_do_not_freeze_later_cuts(pld_ir):
+    a = P.Line(P.ORIGIN, P.RIGHT, key="a")
+    s = P.Scene(fps=10)
+    s.add(a)
+    ends = []
+    for move in (a.animate.shift(P.UP), P.Rotate(a, angle=np.pi / 2), a.animate.shift(P.RIGHT)):
+        s.play(move)
+        ends.append(a.get_end())
+        np.testing.assert_allclose(a.get_end(), ends[-1], atol=1e-9)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, end in enumerate(ends, 1):
+        np.testing.assert_allclose(end, ev.points("a", 10 * frame)[-1], atol=1e-9)
