@@ -39,7 +39,8 @@ control points Manim's construction gives (the function at Manim's sample parame
 joined as corners and smoothed), computed in Python when first read and carried through
 the node's transform as edits move it (`mobject/frame.py`). A function that reads a
 tracker has no constant points: such a read raises, naming `axes.i2gp(x, graph)`, a
-point that follows the tracker.
+point that follows the tracker. For sampled curves, distance and dashes instead
+use the captured straight segments; the placement grid is not their path.
 """
 
 from __future__ import annotations
@@ -660,6 +661,10 @@ class ParametricFunction(Mobject):
         return [(a, b, slice(i * stride, (i+1) * stride - 1))
                 for i, (a, b) in enumerate(zip(times[::2], times[1::2], strict=True))]
 
+    def _sample_curves(self, rows):
+        pieces = [VMobject().set_points_as_corners(rows[span]).points for _, _, span in self._sample_runs()]
+        return np.concatenate(pieces), tuple(np.cumsum([len(piece) for piece in pieces[:-1]]))
+
     def _drawn_path(self):
         """The path for distance and dashes. Sampled ink consists of straight
         segments, independent of the step and smoothing of the placement grid."""
@@ -670,16 +675,29 @@ class ParametricFunction(Mobject):
             from .graphing import _placed_points
 
             if "_vs" in self.__dict__:
-                raise NotImplementedError("A live sampled path has no fixed lengths: "
-                                          "use axes.i2gp(x, graph.live) to follow a data input")
-            runs = self._sample_runs()
-            rows = _placed_points(self._plot_pose(), self.node.values)
-            pieces = [VMobject().set_points_as_corners(rows[span]).points for _, _, span in runs]
-            points = np.concatenate(pieces)
-            breaks = tuple(np.cumsum([len(piece) for piece in pieces[:-1]]))
+                raise NotImplementedError("DashedVMobject: dash the sampled path before animating it, "
+                                          "not its live view")
+            points, breaks = self._sample_curves(_placed_points(self._plot_pose(), self.node.values))
         return VMobject()._set_points(points, breaks=breaks)
 
     def point_from_proportion(self, alpha: float):
+        if isinstance(self.node, SampledCurve) and "_vs" in self.__dict__:
+            from palladion.mobject.proportion import point_at
+
+            from .graphing import _PlotReader
+
+            if (a := constant(alpha)) is not None and not 0 <= a <= 1:
+                raise ValueError(f"Alpha {alpha} not between 0 and 1.")
+            reader = _PlotReader(self)
+            curves, _ = self._sample_curves(np.column_stack((self.node.values, np.zeros(len(self.node.values)))))
+            # A stretch reweights the chords. Measure their world vectors,
+            # never the jumps from a pen lift to the next piece.
+            lengths = []
+            for delta in curves[3::4] - curves[::4]:
+                u, v, _ = reader.world(*delta[:2], direction=True)
+                lengths.append(X.sqrt(u*u + v*v))
+            x, y, _ = point_at(curves, alpha, lengths)
+            return reader.world(x, y)
         return self._drawn_path().point_from_proportion(alpha)
 
 

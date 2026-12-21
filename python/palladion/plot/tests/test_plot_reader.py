@@ -289,3 +289,24 @@ def test_a_sampled_parametric_fill_keeps_each_kink(ax, moving):
     area = ax.get_area(g, x_range=(0., end))
     pts = area._base_vertices() if moving else area.get_vertices()
     assert abs(_signed_area(pts)) == pytest.approx(1.375)
+
+
+def test_live_distance_reweights_chords_after_an_animated_stretch(ax, executable, tmp_path):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=3)
+    dot = P.Dot(g.live.point_from_proportion(.25), key="rider")
+    scene = P.Scene(fps=10)
+    scene.add(g, dot)
+    scene.play(g.animate(run_time=1., rate_func=P.linear).stretch(2., 0, about_point=P.ORIGIN))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        w = 1. + f/10
+        a = .25 * (1 + math.hypot(w, 3.)/math.hypot(w, 1.))
+        np.testing.assert_allclose(ev.points("rider", f).mean(axis=0), [a*w, a, 0.], atol=1e-6)
+
+
+def test_a_moving_fill_keeps_its_sampling_density_on_a_scaled_axis():
+    ax = P.Axes(x_range=(0., 2.), y_range=(0., 4.), x_length=2., y_length=4., tips=False,
+                x_axis_config={"scaling": LinearBase(-.01)})
+    k = P.ValueTracker(1.)
+    g = ax.plot(lambda x: k.value*(100*x)**2, x_range=(0., 2., .02))
+    assert abs(_signed_area(ax.get_area(g)._base_vertices())) == pytest.approx(8/3, abs=.001)

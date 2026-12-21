@@ -51,8 +51,9 @@ relative to its axes is refused (its drawn x depends on its y). A rectangle's si
 coordinate against the base, as Manim's.
 
 Riemann rectangles keep their count. With a fixed step the abscissas are
-fixed; with an explicit count they follow the interval endpoints; each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
-whose height follows the graph, coloured by the sign of its height as Manim colours it
+fixed; with an explicit count they follow the interval endpoints. Each is a rectangle
+in the axes' basis, not its scene-aligned bounding box, coloured by the sign of its
+height as Manim colours it
 (a fill colour that is an expression).
 
 **An area's colours.** Manim's default `get_area` colours (BLUE, GREEN), and any list of
@@ -396,13 +397,13 @@ class _PlotReader:
             x, y = (p[i] + u * _diff(q[i], p[i]) + v * _diff(r[i], p[i]) for i in (0, 1))
         return self.world(x, y)
 
-    def world(self, x, y):
+    def world(self, x, y, *, direction=False):
         node = self.graph.node
 
         def w(i):
             return node.read_world(i, captured=self.view.captured)
 
-        return _point(*(w(i)*x + w(4+i)*y + w(12+i) for i in (0, 1)))
+        return _point(*(w(i)*x + w(4+i)*y + (0. if direction else w(12+i)) for i in (0, 1)))
 
     def baseline(self, x):
         if self.axes is None:
@@ -952,6 +953,8 @@ class GraphMethods:
         left, center or right abscissa. The dx form shortens the last strip as
         necessary; it keeps the historical 1.001 paint overlap. The count form
         defaults to exact widths. A paint overlap never changes the sample.
+        Fixed cells cannot cross gaps; moving paint is clipped to the piece
+        holding the sample, on each of the two graphs.
         """
         edges, active = _partition(graph, bounded_graph, x_range, dx, count)
         reader = _PlotReader(graph, self)
@@ -1263,7 +1266,7 @@ class GraphMethods:
     def _drawn_edge(self, graph, a, b, xs, what: str) -> list:
         """The graph as drawn over the interval, at the inputs `xs` (fixed fractions of
         [a, b]), in the scene. On the axes it was plotted on, unmoved relative to them, its
-        function's points (`graph.function`, which reads the axes as they are now). Moved
+        captured points on the axes as they are now. Moved
         relative to its axes since (`_drawn_map`), as the constant area reads it (Manim's
         `get_area`): the function's points at `a` and `b`, and between them the drawn curve
         over each x of the interval on the axes in the order of its parameter, as Manim
@@ -1358,11 +1361,16 @@ class GraphMethods:
         interval itself where its ends are numbers, else the range it lies in (the bounded
         graph's within the graph's, the graph's, the x axis's)."""
         step = abs(constant(graph.t_step))
-        scaling = self._trace_scaling(graph)
+        # The step is in the parameter's units even for a linear
+        # scaling. The bounds, in contrast, are data x.
+        scaling = getattr(graph, "scaling", None)
         ranges = [(a, b) if scaling is None else tuple(scaling.inverse_function(v) for v in (a, b))]
         if bounded_graph is not None:
-            ranges.append((_ordered(graph.t_min, bounded_graph.t_min, False),
-                           _ordered(graph.t_max, bounded_graph.t_max, True)))
+            def span(g):
+                return _ordered(g.t_min, g.t_max, True), _ordered(g.t_min, g.t_max, False)
+
+            (lo, hi), (u, v) = span(graph), span(bounded_graph)
+            ranges.append((_ordered(lo, u, False), _ordered(hi, v, True)))
         ranges += [(graph.t_min, graph.t_max), tuple(self.x_range[:2])]
         for lo, hi in ranges:
             lo, hi = constant(lo), constant(hi)
@@ -1683,7 +1691,7 @@ def _label_point(axes, graph):
     searched over its own span (not an extrapolation to the axes' edge) and a gap's
     inputs are skipped. Where the ends or the heights vary the choice is made at each
     frame by one loop over the same candidates (inputs at fixed fractions of the moving
-    span), not 100 unrolled ones."""
+    span), unless the input itself is bound in another loop (a numerical integral)."""
     reader = _PlotReader(graph, axes)
     radius = current_theme().frame_y_radius
     if reader.ordinate is None and not reader.path:
