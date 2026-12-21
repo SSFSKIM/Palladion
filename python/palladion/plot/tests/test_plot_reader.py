@@ -1,0 +1,156 @@
+"""Crossings between the timeline, plot data and the geometry built from it."""
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.conftest import pld_ir as executable  # noqa: F401
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.plot import LinearBase, LogBase
+
+from .test_graph_annotations import _measured
+from .test_regions import _signed_area
+
+
+@pytest.fixture
+def ax():
+    # One displayed unit per scene unit, centred on the origin.
+    return P.Axes(x_range=(-3., 3.), y_range=(-3., 3.), x_length=6., y_length=6., tips=False)
+
+
+@pytest.mark.parametrize("samples, y", [(None, .25), (3, .5)])
+def test_live_point_follows_shared_motion(ax, samples, y, executable, tmp_path):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=samples)
+    pair = P.VGroup(ax, g)
+    dot = P.Dot(ax.live.i2gp(.5, g.live), key="dot")
+    scene = P.Scene(fps=10)
+    scene.add(pair, dot)
+    scene.play(pair.animate(run_time=1., rate_func=P.linear).shift(P.UP))
+    ev = Evaluated(executable, scene, tmp_path)
+    for frame in (0, 5, 10):
+        np.testing.assert_allclose(ev.points("dot", frame).mean(axis=0), [.5, y + frame/10, 0.], atol=1e-6)
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+@pytest.mark.parametrize("query", [
+    lambda ax, g: ax.i2gp(.5, g),
+    lambda ax, g: ax.i2gc(.5, g),
+    lambda ax, g: ax.slope_of_tangent(.5, g),
+    lambda ax, g: ax.get_vertical_lines_to_graph(g, num_lines=2),
+    lambda ax, g: ax.get_riemann_rectangles(g, count=2),
+    lambda ax, g: ax.get_area(g),
+    lambda ax, g: ax.plot_derivative_graph(g),
+    lambda ax, g: ax.plot_antiderivative_graph(g),
+])
+def test_a_morph_has_no_original_dataset(ax, samples, query):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=samples)
+    h = ax.plot(lambda x: 2*x, x_range=(0., 2.), samples=samples)
+    scene = P.Scene()
+    scene.add(g)
+    scene.play(P.Transform(g, h))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        query(ax, g)
+    scene.to_wire()
+
+
+@pytest.mark.parametrize("polar", [False, True])
+@pytest.mark.parametrize("samples", [None, 2])
+def test_path_parameter_reads_the_original_trace_or_chord(ax, polar, samples):
+    k = 1.
+    opts = dict(discontinuities=[1.], dt=.25, samples=samples)
+    if polar:
+        g = ax.plot_polar_graph(lambda t: k, theta_range=(0., 2.), **opts)
+        def xy(t):
+            return np.array([math.cos(t), math.sin(t)])
+    else:
+        g = ax.plot_parametric_curve(lambda t: (t, k*t*t), t_range=(0., 2.), **opts)
+        def xy(t):
+            return np.array([t, t*t])
+    k = 7.
+    ax.shift(P.UP)
+    want = xy(.375) if samples is None else (xy(0.) + xy(.75)) / 2
+    np.testing.assert_allclose(ax.i2gp(.375, g), [want[0], want[1] + 1., 0.], atol=1e-10)
+    np.testing.assert_allclose(ax.i2gc(.375, g)[1], 1. if polar else want, atol=1e-10)
+
+
+@pytest.mark.parametrize("scaling, domain, want", [
+    (LinearBase(), (2., 0.), 8/3),
+    (LinearBase(-1), (0., 2.), 8/3),
+    (LogBase(.5), (0., 2.), (1-1/16)/math.log(4)),
+])
+def test_descending_trace_fill_keeps_the_interior(scaling, domain, want):
+    ax = P.Axes(x_range=(0., 2.), y_range=(0., 4.), x_length=2., y_length=4.,
+                x_axis_config={"scaling": scaling}, tips=False)
+    g = ax.plot(lambda x: x*x, x_range=(*domain, .02))
+    assert abs(_signed_area(ax.get_area(g).get_vertices())) == pytest.approx(want, abs=1e-3)
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_strip_corners_follow_the_plot_basis(ax, moving):
+    g = ax.plot(lambda x: 2., x_range=(0., 1.))
+    low = ax.plot(lambda x: .5)
+    P.VGroup(ax, g, low).rotate(math.pi/4, about_point=P.ORIGIN)
+    end = P.ValueTracker(1.).value if moving else 1.
+    cell, = ax.get_riemann_rectangles(g, bounded_graph=low, x_range=(0., end), count=1)
+    corners = cell._base_vertices() if moving else cell.get_vertices()
+    assert abs(_signed_area(corners)) == pytest.approx(1.5)
+    for x, y in [(0., .5), (0., 2.), (1., .5), (1., 2.)]:
+        p = np.array([x - y, x + y, 0.])/math.sqrt(2)
+        assert np.min(np.linalg.norm(corners - p, axis=1)) < 1e-10
+
+
+def test_secant_elbow_follows_the_plot_basis(ax):
+    g = ax.plot(lambda x: x*x)
+    P.VGroup(ax, g).rotate(math.pi/4, about_point=P.ORIGIN)
+    diagram = ax.get_secant_slope_group(1., g, dx=1.)
+    np.testing.assert_allclose(diagram.dx_line.get_end(), np.array([1., 3., 0.])/math.sqrt(2), atol=1e-10)
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+def test_neither_side_of_a_strip_can_paint_over_a_gap(ax, bounded):
+    g = ax.plot(lambda x: 1., x_range=(0., 2.), discontinuities=[1.], dt=.25)
+    upper, lower = (ax.plot(lambda x: 3.), g) if bounded else (g, None)
+    with pytest.raises(ValueError, match="gap|piece"):
+        ax.get_riemann_rectangles(upper, bounded_graph=lower, count=1, input_sample_type="left")
+
+
+def test_default_integral_label_tracks_the_first_visible_candidate(ax, executable, tmp_path):
+    k = P.ValueTracker(1.)
+    g = ax.plot(lambda x: k.value*x, x_range=(0., 2.))
+    integral = ax.plot_antiderivative_graph(g, x_range=(0., 2.), samples=3)
+    with _measured():
+        label = ax.get_graph_label(integral, "g", dot=True)
+    dot = P.Dot(label.dot.get_center(), key="dot")
+    scene = P.Scene(fps=10)
+    scene.add(k, integral, dot)
+    scene.play(k.animate(run_time=1., rate_func=P.linear).set_value(3.))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        c = 1 + f/5
+        x = next(x for x in np.linspace(2., 0., 100) if c*x*x/2 < 4.)
+        np.testing.assert_allclose(ev.points("dot", f).mean(axis=0), [x, c*x*x/2, 0.], atol=1e-6)
+
+
+@pytest.mark.parametrize("dashed", [False, True])
+def test_distance_is_along_the_straight_segments_even_after_placement(ax, dashed):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=3)
+    g.stretch(2., 0, about_point=P.ORIGIN).shift(P.UP)
+    path = P.DashedVMobject(g) if dashed else g
+    # Halfway along the first chord, whose length is sqrt(5); the second's is sqrt(13).
+    a = .5*math.sqrt(5)/(math.sqrt(5) + math.sqrt(13))
+    np.testing.assert_allclose(path.point_from_proportion(a), [1., 1.5, 0.], atol=1e-10)
+
+
+def test_dash_breaks_do_not_add_distance_or_ink(ax):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=2, discontinuities=[1.], dt=.25)
+    dashed = P.DashedVMobject(g)
+    runs = dashed.get_subpaths()
+    assert len(runs) == 2
+    np.testing.assert_allclose([p[-1] for p in runs], [[.75, .75**2, 0.], [2., 4., 0.]], atol=1e-10)
+    # Distance halfway through the second segment, without paying for the pen lift.
+    a, b = math.hypot(.75, .75**2), math.hypot(.75, 4 - 1.25**2)
+    np.testing.assert_allclose(g.point_from_proportion((a+b/2)/(a+b)),
+                               [1.625, (4+1.25**2)/2, 0.], atol=1e-10)
