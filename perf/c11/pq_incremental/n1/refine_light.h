@@ -31,6 +31,8 @@ class Pilot {
     std::vector<std::uint32_t> base;
     std::vector<std::unique_ptr<Packed[]>> pages;
     Count written=0,literals=0,allocated=0,transitions=0;
+    Count zeroTests=0,priorTests=0;
+    bool held=false;
     mutable Count literalReads=0,variedReads=0,externalReads=0;
 
     // Only active 4x4 blocks acquire ordered 24-step accumulators.
@@ -65,14 +67,12 @@ class Pilot {
         return v.capacity()*sizeof(T);
     }
 
-public:
-    explicit Pilot(std::array<float,3> bg):Pilot(bg,1920,1080){}
-    void put(int j,Count i,const Packed& r){
-        need(stage==Stage::Collect&&j>=0&&j<low&&i<pixels&&written==Count(j)*pixels+i,
-             "pilot requires complete ordered slabs");
+    void retain(int j,Count i,const Packed& r){
         ++written;
         Count b=word(j,i);
         if(!(i%64))base[b]=std::uint32_t(literals);
+        if(j)++priorTests;
+        else ++zeroTests;
         if(r==(j?fetch(j-1,i):Packed{}))return;
         if(!(literals%page)){
             pages[literals/page]=std::make_unique_for_overwrite<Packed[]>(page);
@@ -83,8 +83,27 @@ public:
         words[b]|=std::uint64_t{1}<<(i%64);
         history[i]|=std::uint8_t(1u<<j);
     }
+
+public:
+    explicit Pilot(std::array<float,3> bg):Pilot(bg,1920,1080){}
+    void put(int j,Count i,const Packed& r){
+        need(stage==Stage::Collect&&!held&&j>=0&&j<low&&i<pixels&&written==Count(j)*pixels+i,
+             "pilot requires complete ordered slabs");
+        retain(j,i,r);
+    }
+    // Only the caller can certify an SDK-collapsed exposure. One slab
+    // suffices: the absence of later change bits extends it through j=7.
+    void putHeld(Count i,const Packed& r){
+        need(stage==Stage::Collect&&(held||!written)&&i<pixels&&i==written,
+             "held pilot requires one exclusive ordered slab");
+        held=true;
+        retain(0,i,r);
+    }
     void preview(std::span<Code> out){
-        need(stage==Stage::Collect&&written==pixels*low&&out.size()==pixels,"incomplete pilot");
+        need(stage==Stage::Collect&&written==pixels*(held?1:low)&&out.size()==pixels,
+             "incomplete pilot");
+        need(zeroTests==pixels&&zeroTests+priorTests==written&&(!held||!transitions),
+             "pilot retention accounting");
         for(Count i=0;i<pixels;++i){
             pqhold::Fold fold;
             unsigned later=history[i]&0xfeu;
@@ -97,7 +116,8 @@ public:
             }
             out[i]=fold.finish(coarse,previewBill);
         }
-        need(previewBill.runs==pixels+transitions&&previewBill.steps==written,"pilot run count");
+        need(previewBill.runs==pixels+transitions&&previewBill.steps==pixels*low&&
+             previewBill.submitted==previewBill.runs,"pilot run count");
         stage=Stage::Preview;
     }
     Packed raw(int j,Count i)const{
@@ -161,7 +181,10 @@ public:
     void report()const{
         need(stage==Stage::Done,"unsealed pilot");
         previewBill.print("pilot8");repairBill.print("refined24");
-        std::cout<<"refineLight pilot="<<written<<" literals="<<literals
+        std::cout<<"refineLight pilot="<<previewBill.steps<<" literals="<<literals
+            <<" sdkHeld="<<held<<" admitted="<<written<<" heldSaved="<<previewBill.steps-written
+            <<" retainZeroTests="<<zeroTests<<" retainPriorTests="<<priorTests
+            <<" heldInputSaved_B="<<(previewBill.steps-written)*sizeof(Packed)
             <<" transitions="<<transitions<<" selected="<<lanes.size()
             <<" inherited="<<pixels-lanes.size()<<" newSamples="<<submitted
             <<" reusedSamples="<<low*lanes.size()<<" variedRead_B="<<variedReads
@@ -239,13 +262,28 @@ inline void lightControls(){
         missed+=!mask[key(i)]&&!exact(coarse,fine);
     }
     require(missed==16&&!exact(low[1],mixed[1]),"refine control did not separate clocks");
+    require(p.zeroTests==n&&p.priorTests==7*n,"ordinary retention comparisons");
     Pilot held(bg,64,12);
-    for(int j=0;j<8;++j)for(size_t i=0;i<n;++i)held.put(j,i,a);
+    for(size_t i=0;i<n;++i)held.putHeld(i,i%2?a:Packed{});
+    bool mixedMode=false;
+    try{held.put(1,0,a);}catch(const std::runtime_error&){mixedMode=true;}
     held.preview(low);
+    for(size_t i=0;i<n;++i){
+        require(!held.varied(i),"held variation");
+        pqhold::Fold dense;
+        for(int j=0;j<8;++j){
+            Packed expected=i%2?a:Packed{};
+            require(held.raw(j,i)==expected,"held record drift");
+            dense.add(j,expected,b8,bill);
+        }
+        require(exact(low[i],dense.finish(b8,bill)),"held light drift");
+    }
     mask.fill(0);
     held.begin(mask);held.finish(low,mixed);
-    require(mixed==low&&!held.submitted&&held.lanes.empty(),"held refinement");
+    require(mixedMode&&mixed==low&&!held.submitted&&held.lanes.empty()&&
+            held.zeroTests==n&&!held.priorTests&&held.literals==n/2,"held refinement");
     std::cout<<"refineLightControls pointOnly=1 reverseLanes=1 pages="<<p.allocated
-             <<" selected="<<p.lanes.size()<<" missedFlash="<<missed<<" empty=1\n";
+             <<" selected="<<p.lanes.size()<<" missedFlash="<<missed<<" empty=1"
+             <<" heldOneSlab=1 mixedModeRejected=1\n";
 }
 } // namespace pqrefine
