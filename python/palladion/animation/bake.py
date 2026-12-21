@@ -1735,27 +1735,42 @@ class _Working:
 
         # A morph changes the drawing without writing any transform
         # property on the old node, so _first_clip cannot see it.
-        self._roles: dict[int, int] = {}
+        self._roles: dict[int, list[tuple]] = {}
         if compiler is None:  # standalone calls have no timeline
             return
         for item in compiler.items:
-            role = getattr(item, "_result_source", None)
-            if role is not None:
-                start, _ = _frames(compiler, item, f"Transform at {_where(item.site)}")
+            drawn = getattr(item, "drawn_elsewhere", None)
+            if drawn is None:
+                continue
+            start, end = _frames(compiler, item, f"{type(item).__name__} at {_where(item.site)}")
+            position = _root_index(compiler, item)
+            for role, partner, span in drawn():
+                kept = {id(m) for m in partner.get_family()} if partner is not None and span == "play_and_after" \
+                    and getattr(item, "_result_source", None) is None else set()
                 for member in role.get_family():
-                    self._roles[id(member)] = min(start, self._roles.get(id(member), start))
+                    until = end if span == "play" or id(member) in kept else None
+                    window = start, until, position
+                    self._roles.setdefault(id(member), []).append(window)
                     if member.node is not None:
-                        self._roles[id(member.node)] = min(start, self._roles.get(id(member.node), start))
+                        self._roles.setdefault(id(member.node), []).append(window)
 
     def role_change(self, handle):
-        """First frame whose drawing is no longer the authored paths'."""
-        if self._roles:
-            from palladion.core import Node
+        """First active substitution at this call, not just at its frame."""
+        if not self._roles:
+            return None
+        from palladion.core import Node
 
-            family = (handle,) if isinstance(handle, Node) else handle.get_family()
-            return min((self._roles[id(m)] for m in family
-                        if id(m) in self._roles and self._roles[id(m)] <= self.frame), default=None)
-        return None
+        family = (handle,) if isinstance(handle, Node) else handle.get_family()
+        active = []
+        for member in family:
+            for start, end, index in self._roles.get(id(member), ()):
+                if self.frame < start or self.frame == start and _precedes(index, self.side) is False:
+                    continue
+                if end is not None and (self.frame > end or
+                                        self.frame == end and _precedes(index, self.side) is True):
+                    continue
+                active.append(start)
+        return min(active, default=None)
 
     def write(self, node, prop: str, value: tuple, frame: int) -> None:
         key = (id(node), prop)

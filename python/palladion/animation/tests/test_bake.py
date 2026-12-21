@@ -1362,3 +1362,24 @@ def test_a_python_step_cannot_sample_a_retired_drawing(pld_ir, read):
     s.wait(.2)
     with pytest.raises(UpdaterRefused, match="Transform.*outside the step"):
         bake.record(s)
+
+
+@pytest.mark.parametrize("kind, after", [("Transform", False), ("ReplacementTransform", True),
+                                          ("TransformFromCopy", True)])
+def test_a_do_reads_only_the_drawing_current_at_its_position(pld_ir, kind, after):
+    import palladion as P
+
+    a, target = P.Dot(fill_opacity=.1), P.Dot(fill_opacity=.7)
+    probe = dot("probe")
+    probe.add_updater(lambda m, dt: m.shift(dt * C.UP))
+    sampled = []
+    role = target if kind == "TransformFromCopy" else a
+    snap = Do(lambda: sampled.append(role.get_fill_opacity()))
+    move = getattr(P, kind)(a, target)
+    s = scene(a, probe, timeline=Sequential(Wait(.1), *([move, snap] if after else [snap, move]), Wait(.1)))
+    if after and kind == "ReplacementTransform":
+        with pytest.raises(UpdaterRefused, match="Transform.*outside the step"):
+            bake.record(s)
+    else:
+        bake.record(s)
+        assert sampled == [pytest.approx(.7 if after else .1)]
