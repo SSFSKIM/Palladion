@@ -94,15 +94,17 @@ The prototype's seven passes map onto ordered pass templates in `cpp/graph`. The
 
 ### Groups and clips: what `C2` can build on
 
-Measured on the CPU model with `W-illus`'s real layers at 1080p, one frame (4K and motion are still being measured):
+Measured on the CPU model with `W-illus`'s real layers, one frame, against the exact result with no fragment limit, 1080p / 4K:
 
-| How a group enters its parent | Packed bytes | Pixels wrong against the exact result | Worst |
+| How a group enters its parent | Packed MB | Pixels wrong | Worst, in codes |
 |---|---|---|---|
-| Fragments at every complex pixel | 190.6 MB | 109 | 7 codes |
-| Fragments only where they can matter | 185.5 MB | 109 | 7 codes |
-| One colour per pixel | 183.1 MB | 2,665 | 35 codes |
+| Fragments at every complex pixel | 190.6 / 744.8 | 109 / 74 | 7 / 8 |
+| Fragments only where they can matter | 185.5 / 733.8 | 109 / 75 | 7 / 8 |
+| One colour per pixel | 183.1 / 731.2 | 2,665 / 2,576 | 35 / 36 |
 
-**The first is chosen.** The second saves under 3% and makes a child's pass depend on its parent. The third saves about 4% and brings back seams at shared edges. So the parent's question, whether a group's edge must stay free of seams, has a cheap answer: yes, and `C2` need not trade it away. `C2` builds the compositor. N5 supplies the function, the record and these costs.
+On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up to 83 codes; the first two are exact.
+
+**The first is chosen.** The second saves under 3% and makes a child's pass depend on its parent. The third saves 2 to 4% on the illustration and brings back seams at shared edges. So the parent's question, whether a group's edge must stay free of seams, has a cheap answer in storage: yes. No GPU time has been measured for any of the three. `C2` builds the compositor. N5 supplies the function, the record and these costs.
 
 ## Children
 
@@ -168,7 +170,7 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 
 - **Production is slower than the prototype.** Clearing, checked sizes and dispatch cuts all cost something. G.2 is timed on `W-math` first, where fixed costs dominate.
 - **Two devices round the composite's `pow` differently.** The encode's thresholds are exact, but the composite still uses the driver's `pow`. If final bytes differ, find the first stage that differs and pin it in the stored and fused paths together.
-- **A pixel shifts when it gains samples.** Going from exact area to 64 samples moved coverage by up to 4% in the group study. It is being measured in motion.
+- **A pixel shifts when it gains samples.** Going from exact area to 64 samples moved coverage by up to 5% in the group study. It is being measured in motion.
 
 ## Deferred / Out of Scope
 
