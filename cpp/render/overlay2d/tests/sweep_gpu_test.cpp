@@ -527,6 +527,9 @@ void sweep(bool timed) {
   // The preflight's empty-bracket spread (max less min of its empty brackets): the bracket line's tolerance between the
   // two rows' B.
   std::optional<std::uint64_t> preflight_empty_spread;
+  // The between-pass band's width (calibrate_fit.h preflight_band_ns: the preflight's measured work spread, N3's rule):
+  // 0, the relative bar alone, where no preflight ran.
+  std::uint64_t preflight_band = 0;
   // N3's preflight (keep_awake.h's judge_preflight), timed on apple_tile alone: the filler's own wall time, then 50
   // executions of the tight point, each its hand-over, empty and work brackets; a verdict other than pass ends the
   // sitting, both artifacts closed with the refusal (no refit fits them), nothing more measured.
@@ -574,6 +577,7 @@ void sweep(bool timed) {
       }
     }
     const check::Preflight v = check::judge_preflight(samples);
+    preflight_band = preflight_band_ns(samples);
     char line[512];
     std::snprintf(line, sizeof line, "{\"calibrate\": \"preflight\", \"verdict\": \"%s\", \"shape\": \"%s\", \"k\": 1, "
                   "\"answered\": %zu, \"of\": %zu, \"floor_ns\": %llu, \"within_20us\": %zu, \"required\": \"95%%\", "
@@ -871,7 +875,7 @@ void sweep(bool timed) {
     std::vector<check::SweepPoint> both_rows;
     for (Row row : kListRows) both_rows.insert(both_rows.end(), points[row_index(row)].begin(), points[row_index(row)].end());
     std::string not_one_sitting;
-    const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(both_rows, &not_one_sitting);
+    const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(both_rows, &not_one_sitting, preflight_band);
     if (pooled) print_sitting_verdict("calibrate", specs[0].front().spec.run_id, 2, *pooled);
     check::CostCalibration row_fit[2];
     for (Row row : kListRows) {

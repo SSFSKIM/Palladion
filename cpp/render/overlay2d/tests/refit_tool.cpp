@@ -13,7 +13,8 @@
 // the live sweep calls too; judge_sitting: its pairing, (a) too many
 // disagreeing, (b) skewed to one pass, (c) a long disagreeing point), before any fit; each fit takes that verdict
 // (CalibrationSpec::sitting) for the pairing, (a) and (b), and judges (c) on its own points. The verdict is printed
-// first and last. It writes no file: cost.cpp's rows are committed only from this output.
+// first and last. Its band is the sitting's own (preflight_band_ns over the preflight samples its artifacts' notes
+// carry, as the live sweep took it from the same samples); every artifact that carries them must carry the same ones. It writes no file: cost.cpp's rows are committed only from this output.
 // Each list row's report also carries its commands line (the coordinator's ruling of 2026-12-16 that dropped the term):
 // the commands range its points swept, a chunk and a run, and the commands price the with-commands fit gives with the
 // depth terms present. --with-commands prints that fit whole (the ruling's request whenever a row is first fitted on
@@ -71,6 +72,7 @@ int main(int argc, char** argv) {
   std::map<Row, check::CalibrationArtifact> rows;
   std::vector<check::SweepPoint> all_points;
   std::optional<check::CalibrationArtifact> run;  // the first artifact read: the run and class every other must share
+  std::optional<std::vector<check::AwakeSample>> preflight;  // the sitting's preflight samples, from the artifacts' notes
   check::CalibrationStatus standing{check::CalibrationState::Calibrated, ""};
   for (int i = first; i < argc; ++i) {
     const char* path = argv[i];
@@ -95,6 +97,18 @@ int main(int argc, char** argv) {
       return 2;
     }
     for (const std::string& n : a->notes) std::printf("refit note: %s\n", n.c_str());
+    // The sitting's preflight, as this artifact's notes carry it: one sitting's artifacts carry one preflight.
+    if (std::vector<check::AwakeSample> s = preflight_samples_of(a->notes); !s.empty()) {
+      const auto same = [](const check::AwakeSample& x, const check::AwakeSample& y) {
+        return x.handover_ns == y.handover_ns && x.empty_ns == y.empty_ns && x.work_ns == y.work_ns;
+      };
+      if (preflight && !std::equal(preflight->begin(), preflight->end(), s.begin(), s.end(), same)) {
+        std::fprintf(stderr, "pld-overlay2d-refit: %s carries other preflight samples than %s: not one sitting's\n", path,
+                     argv[first]);
+        return 2;
+      }
+      preflight = std::move(s);
+    }
     if (a->refused) {
       std::printf("refit refused: the sitting was refused %s it measured (gpu-quiet %s: %s); no fit is run\n",
                   a->refused->when.c_str(), a->refused->rule.c_str(), a->refused->found.c_str());
@@ -172,7 +186,12 @@ int main(int argc, char** argv) {
   // The sitting's verdict, once over every pair of the run across every artifact: it, not any one fit's points, says
   // whether a row may come of it; each fit takes it.
   std::string why;
-  const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(all_points, &why);
+  const std::uint64_t band = preflight ? preflight_band_ns(*preflight) : 0;
+  std::printf("refit band: %llu ns from %zu answered preflight samples (preflight_band_ns: their work spread; judge_sitting "
+              "caps it at %llu ns; 0 is the relative bar alone)\n",
+              (unsigned long long)band, preflight ? preflight->size() : std::size_t(0),
+              (unsigned long long)check::kAwakeBandNs);
+  const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(all_points, &why, band);
   if (!pooled) {
     std::printf("refit refused: the artifacts are not one sitting's: %s\n", why.c_str());
     return 2;

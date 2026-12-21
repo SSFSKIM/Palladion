@@ -6,7 +6,9 @@
 // kOverlay2dBracketNs, for the coordinator's read; nothing here writes a file.
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <tuple>
 #include <map>
@@ -18,6 +20,7 @@
 #include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/check/calibrate_io.h"
 #include "palladion/graph/check/dispatch_timing.h"
+#include "palladion/graph/check/keep_awake.h"
 #include "palladion/render/overlay2d/cost.h"
 
 namespace palladion::render::overlay2d::test {
@@ -38,6 +41,37 @@ inline void hold_to_status(graph::check::CostCalibration& fit, const graph::chec
     graph::check::withhold_calibration(fit, why);
 }
 
+/// The sitting's preflight samples as its artifacts' sealed notes carry them (the live sweep's `preflight_sample` lines,
+/// written as each execution of the preflight's tight point ran): each execution whose hand-over, empty and work brackets
+/// were all answered, in order, which is exactly the set the live sweep hands judge_preflight. None where the notes hold
+/// no preflight (a sitting without one, a refit of an artifact written before the preflight).
+inline std::vector<graph::check::AwakeSample> preflight_samples_of(std::span<const std::string> notes) {
+  std::vector<graph::check::AwakeSample> out;
+  const auto field = [](const std::string& n, const char* key) -> std::optional<std::uint64_t> {
+    const std::string k = std::string("\"") + key + "\": ";
+    const std::size_t at = n.find(k);
+    if (at == std::string::npos) return std::nullopt;
+    const char* v = n.c_str() + at + k.size();
+    if (*v < '0' || *v > '9') return std::nullopt;  // null: unanswered
+    return std::strtoull(v, nullptr, 10);
+  };
+  for (const std::string& n : notes) {
+    if (n.find("\"calibrate\": \"preflight_sample\"") == std::string::npos) continue;
+    const auto h = field(n, "handover_ns"), e = field(n, "empty_ns"), w = field(n, "work_ns");
+    if (h && e && w) out.push_back({*h, *e, *w});
+  }
+  return out;
+}
+/// The between-pass band's width, N3's rule unmodified (keep_awake.h judge_preflight, calibrate.h judge_sitting): the
+/// measured work spread of the sitting's own preflight, max less min of its 50 executions' work brackets, which
+/// judge_sitting caps at kAwakeBandNs. Nothing else widens it: no factor, floor or margin. 0, the relative bar alone,
+/// where the preflight is not 50 answered executions (judge_preflight's sample-count). The live sweep and the refit
+/// both take the width from here, the sweep from the samples it measured and the refit from the same samples in the
+/// artifact's notes (preflight_samples_of), so the two judge one sitting alike.
+inline std::uint64_t preflight_band_ns(std::span<const graph::check::AwakeSample> samples) {
+  return graph::check::judge_preflight(samples).work_spread_ns;
+}
+
 /// The sitting's between-pass verdict, pooled: judge_sitting over every point of the run across both list rows (the
 /// live sweep's two point sets; the refit's artifacts), each (shape, K, granularity, recorded dispatches) once with
 /// each pass's reading, its corrected median less its own empty median a bracket (the pairing, (a), (b) and (c) read
@@ -45,8 +79,10 @@ inline void hold_to_status(graph::check::CostCalibration& fit, const graph::chec
 /// differently; each row's fit takes the verdict (CalibrationSpec::sitting) for the pairing, (a) and (b), and judges
 /// (c) on its own points. A point not measured (refused, or no medians) enters no pair: its fit refuses on it. Empty,
 /// with `why` set, where a pass of a point is recorded twice with other figures (no one sitting's).
+/// `band_ns` is preflight_band_ns of the sitting's preflight: a pair whose passes differ by more than 10% but by no
+/// more than the band does not disagree.
 inline std::optional<graph::check::SittingVerdict> pooled_sitting_verdict(std::span<const graph::check::SweepPoint> points,
-                                                                          std::string* why) {
+                                                                          std::string* why, std::uint64_t band_ns = 0) {
   namespace check = graph::check;
   using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
   std::map<Key, std::size_t> index;
@@ -67,7 +103,7 @@ inline std::optional<graph::check::SittingVerdict> pooled_sitting_verdict(std::s
       return std::nullopt;
     }
   }
-  return check::judge_sitting(pairs);
+  return check::judge_sitting(pairs, band_ns);
 }
 
 inline std::string verdict_json_or_null(const std::optional<std::string>& s) {
@@ -78,10 +114,10 @@ inline std::string verdict_json_or_null(const std::optional<std::string>& s) {
 inline void print_sitting_verdict(const std::string& prefix, const std::string& run_id, std::size_t artifacts,
                                   const graph::check::SittingVerdict& v) {
   std::printf("{\"%s\": \"sitting\", \"run_id\": \"%s\", \"artifacts\": %zu, \"points\": %zu, \"disagreeing\": %zu, "
-              "\"pairing\": %s, \"a\": %s, \"b\": %s, \"c\": %s, \"refused\": %s}\n",
+              "\"pairing\": %s, \"a\": %s, \"b\": %s, \"c\": %s, \"refused\": %s, \"band_ns\": %llu}\n",
               prefix.c_str(), run_id.c_str(), artifacts, v.points, v.disagreeing.size(),
               verdict_json_or_null(v.pairing).c_str(), verdict_json_or_null(v.a).c_str(), verdict_json_or_null(v.b).c_str(),
-              verdict_json_or_null(v.c).c_str(), v.refused() ? "true" : "false");
+              verdict_json_or_null(v.c).c_str(), v.refused() ? "true" : "false", (unsigned long long)v.preflight_spread_ns);
 }
 
 /// A row's publishable fit at the refit, judged before anything is printed (a boundary sitting is one standing: a row

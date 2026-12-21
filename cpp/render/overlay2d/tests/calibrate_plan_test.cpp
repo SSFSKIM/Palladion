@@ -9,6 +9,8 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <tuple>
+#include <set>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -1189,6 +1191,147 @@ TEST(Overlay2dCalibratePlan, TheBetweenPassRulesArePooledOverBothRows) {
   twice.back().median_ps = 11'000'000;
   EXPECT_FALSE(pooled_sitting_verdict(twice, &why));
   EXPECT_NE(why.find("point0/simple K=1 pass 0 is recorded twice"), std::string::npos) << why;
+}
+
+// The between-pass band (calibrate_fit.h preflight_band_ns, N3's rule): its width is the sitting's own preflight work
+// spread and nothing wider. A sitting whose over-10% pairs all differ by no more than the measured spread holds; the same
+// pairs one nanosecond past it refuse by (a), so any rule that widened the band past the measurement fails here; a
+// disturbed sitting (large points apart by 30%, far past any spread) refuses whatever the band; the band caps at
+// kAwakeBandNs; a preflight short of its 50 answered executions gives no band (the relative bar alone).
+namespace {
+// 50 preflight executions whose work brackets differ by `spread_ns` at most (one execution in the slow mode).
+std::vector<graph::check::AwakeSample> preflight_with_spread(std::uint64_t spread_ns) {
+  std::vector<graph::check::AwakeSample> s(graph::check::kPreflightExecutions, {30'000, 2'500, 11'000});
+  s[7].work_ns += spread_ns;
+  return s;
+}
+// The live sweep's note line for one preflight execution (sweep_gpu_test.cpp), null where unanswered.
+std::string preflight_note(std::size_t i, const graph::check::AwakeSample& x, bool answered = true) {
+  return "{\"calibrate\": \"preflight_sample\", \"sample\": " + std::to_string(i) + ", \"handover_ns\": " +
+         std::to_string(x.handover_ns) + ", \"empty_ns\": " + std::to_string(x.empty_ns) + ", \"work_ns\": " +
+         (answered ? std::to_string(x.work_ns) : std::string("null")) + "}";
+}
+// 120 points of two passes at `base_ps`; the first `apart` of them `gap_ps` slower in one pass (alternating passes).
+std::vector<graph::check::SweepPoint> band_points(std::size_t apart, std::uint64_t base_ps, std::uint64_t gap_ps) {
+  std::vector<graph::check::SweepPoint> out;
+  for (std::size_t i = 0; i < 120; ++i)
+    for (std::uint32_t pass : {0u, 1u}) {
+      graph::check::SweepPoint p;
+      p.shape = "point" + std::to_string(i) + (i < 60 ? "/simple" : "/complex");
+      p.chunks = 1;
+      p.chunk_dispatches = {1};
+      p.pass = pass;
+      p.brackets = 3;
+      p.empty_median_ps = 2'000'000;
+      p.median_ps = base_ps + (i < apart && pass == i % 2 ? gap_ps : 0);
+      out.push_back(p);
+    }
+  return out;
+}
+}  // namespace
+
+TEST(Overlay2dCalibratePlan, TheBandIsTheSittingsOwnMeasuredPreflightSpread) {
+  namespace check = graph::check;
+  const std::uint64_t band = preflight_band_ns(preflight_with_spread(3'000));
+  ASSERT_EQ(band, 3'000u) << "the band is the measured work spread, max less min";
+  std::string why;
+  {  // 14 of 120 tiny points 30% apart by 3,000 ns: past the relative bar alone, within the measured spread
+    const auto points = band_points(14, 10'000'000, 3'000'000);
+    const auto strict = pooled_sitting_verdict(points, &why);
+    ASSERT_TRUE(strict) << why;
+    EXPECT_EQ(strict->disagreeing.size(), 14u);
+    EXPECT_TRUE(strict->a) << "without the band: 14 of 120 is past (a)'s 5%";
+    const auto banded = pooled_sitting_verdict(points, &why, band);
+    ASSERT_TRUE(banded) << why;
+    EXPECT_EQ(banded->disagreeing.size(), 0u);
+    EXPECT_FALSE(banded->a) << *banded->a;
+    EXPECT_FALSE(banded->b) << *banded->b;
+    EXPECT_EQ(banded->preflight_spread_ns, 3'000u);
+  }
+  {  // the mutant: the same pairs one nanosecond past the measured spread disagree, and the sitting refuses
+    const auto points = band_points(14, 10'000'000, 3'001'000);
+    const auto v = pooled_sitting_verdict(points, &why, band);
+    ASSERT_TRUE(v) << why;
+    EXPECT_EQ(v->disagreeing.size(), 14u);
+    EXPECT_TRUE(v->a) << "a band wider than the preflight measured would hold this sitting";
+  }
+  {  // a disturbed sitting: 12 of 120 one-millisecond points apart by 30%, refused even at the capped band
+    const auto points = band_points(12, 1'000'000'000, 300'000'000);
+    const std::uint64_t wide = preflight_band_ns(preflight_with_spread(25'000));
+    EXPECT_EQ(wide, 25'000u);
+    const auto v = pooled_sitting_verdict(points, &why, wide);
+    ASSERT_TRUE(v) << why;
+    EXPECT_EQ(v->preflight_spread_ns, check::kAwakeBandNs) << "judge_sitting caps the band";
+    EXPECT_EQ(v->disagreeing.size(), 12u);
+    EXPECT_TRUE(v->a) << "a disturbed sitting is refused whatever its preflight";
+  }
+  {  // the notes round trip: the refit's samples are the sweep's, in order; one unanswered execution leaves 49, no band
+    const std::vector<check::AwakeSample> s = preflight_with_spread(3'000);
+    std::vector<std::string> notes{"{\"calibrate\": \"warm_up\", \"round\": 0}"};
+    for (std::size_t i = 0; i < s.size(); ++i) notes.push_back(preflight_note(i, s[i]));
+    const std::vector<check::AwakeSample> back = preflight_samples_of(notes);
+    ASSERT_EQ(back.size(), s.size());
+    for (std::size_t i = 0; i < s.size(); ++i)
+      EXPECT_TRUE(back[i].handover_ns == s[i].handover_ns && back[i].empty_ns == s[i].empty_ns &&
+                  back[i].work_ns == s[i].work_ns)
+          << i;
+    EXPECT_EQ(preflight_band_ns(back), 3'000u);
+    notes[8] = preflight_note(7, s[7], false);
+    EXPECT_EQ(preflight_samples_of(notes).size(), 49u);
+    EXPECT_EQ(preflight_band_ns(preflight_samples_of(notes)), 0u) << "short of 50: the relative bar alone";
+    EXPECT_TRUE(preflight_samples_of(std::vector<std::string>{}).empty());
+  }
+}
+
+// The refit takes the band from the artifact's own preflight notes, so it judges the sitting as the live sweep did: a
+// quarter of the pairs 30% apart by 3,000 ns hold with notes whose spread is 3,000 ns, refuse (exit 7) with no notes,
+// and refuse with notes whose spread is 2,999 ns.
+TEST(Overlay2dCalibratePlan, TheRefitTakesTheBandFromTheArtifactsPreflight) {
+  namespace check = graph::check;
+  const std::string run = "band";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
+  std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
+  using Key = std::tuple<std::string, std::uint32_t, std::vector<std::uint32_t>>;
+  std::set<Key> apart;
+  std::size_t pairs = 0;
+  for (const check::SweepPoint& p : points)
+    if (p.pass == 0 && pairs++ % 4 == 0) apart.insert({p.shape, p.chunks, p.chunk_dispatches});
+  for (check::SweepPoint& p : points)
+    if (apart.count({p.shape, p.chunks, p.chunk_dispatches})) {
+      p.samples_ns.assign(check::kTimingRepeats, p.pass == 0 ? 10'000 : 13'000);
+      p.median_ps = check::median_of_ns(p.samples_ns);
+    }
+  ASSERT_GT(apart.size() * 100, 5 * pairs);
+  const auto write = [&](const std::string& name, std::optional<std::uint64_t> spread) {
+    const std::string path = temp_path(name);
+    check::CalibrationArtifactWriter w;
+    std::string e;
+    EXPECT_TRUE(w.open(path, specs, &e)) << name << ": " << e;
+    for (const check::SweepPoint& p : points) EXPECT_TRUE(w.add(p, &e)) << name << ": " << e;
+    if (spread) {
+      const std::vector<check::AwakeSample> s = preflight_with_spread(*spread);
+      for (std::size_t i = 0; i < s.size(); ++i) EXPECT_TRUE(w.note(preflight_note(i, s[i]), &e)) << name << ": " << e;
+    }
+    EXPECT_TRUE(w.close(&e)) << name << ": " << e;
+    return path;
+  };
+  {
+    const std::string path = write("band-held", 3'000);
+    const ToolRun t = run_refit(path);
+    EXPECT_NE(t.exit, 7) << t.out;
+    EXPECT_NE(t.out.find("refit band: 3000 ns from 50 answered preflight samples"), std::string::npos) << t.out;
+    EXPECT_NE(t.out.find("\"disagreeing\": 0,"), std::string::npos) << t.out;
+    EXPECT_NE(t.out.find("\"refused\": false, \"band_ns\": 3000}"), std::string::npos) << t.out;
+    std::remove(path.c_str());
+  }
+  for (const auto& [name, spread] : {std::pair<const char*, std::optional<std::uint64_t>>{"band-none", std::nullopt},
+                                     {"band-narrower", 2'999}}) {
+    const std::string path = write(name, spread);
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 7) << name << ": " << t.out;
+    EXPECT_NE(t.out.find("\"a\": \"(a) " + std::to_string(apart.size()) + " of "), std::string::npos) << name << ": " << t.out;
+    std::remove(path.c_str());
+  }
 }
 
 TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
