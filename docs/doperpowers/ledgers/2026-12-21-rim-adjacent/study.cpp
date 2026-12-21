@@ -138,13 +138,16 @@ void compare(const World& world){
 }
 } // namespace residual
 #include "frame.h"
+#include "revise.h"
 int main(int argc,char** argv)try{
-    const World world;
+    World world;
     if(argc==2||argc==3){
-        curved::insist(argc==2||string(argv[2])=="stream","expected stream");
+        const bool revise=argc==3&&string(argv[2])=="revise";
+        curved::insist(argc==2||revise||string(argv[2])=="stream","expected stream or revise");
         const string f=argv[1];
         curved::insist(f=="31"||f=="32","expected mesh frame 31 or 32");
-        residual::fullFrame(world,stoi(f),argc==3);
+        if(revise)residual::revise(world,stoi(f));
+        else residual::fullFrame(world,stoi(f),argc==3);
         return 0;
     }
     curved::insist(argc==1,"unexpected arguments");
