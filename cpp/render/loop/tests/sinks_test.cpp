@@ -102,6 +102,7 @@ TEST(LoopSinks, RawSinkTakesPositionsInOrderAndFailsByName) {
   auto sink = media::createLoopRawSink(o, &why);
   ASSERT_TRUE(sink) << why;
   EXPECT_EQ(sink->ring(), 0u);
+  EXPECT_TRUE(sink->readsBytes());
   EXPECT_FALSE(sink->drain());
   sink->commit(output(0, pattern(0)));
   sink->commit(output(1, pattern(1)));
@@ -202,7 +203,7 @@ class Gpu {
   // Whether that segment's judged readbacks report an overflow (`peek`: asked again later, nothing to record).
   std::function<bool(const SubmittedSegment&, bool peek)> overflow;
   std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
-  // A submission that overflows waits (up to 5 s) for this many submissions pending before it completes: the ones behind
+  // A submission that overflows waits (up to 1 s) for this many submissions pending before it completes: the ones behind
   // it then complete right after it, before its retry is made.
   std::size_t overflowBehind = 0;
   void submitted(gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
@@ -215,7 +216,7 @@ class Gpu {
     outputs_[{att, round}] = slot;
   }
   void start() {
-    waitUntil_ = std::chrono::steady_clock::now() + 5s;
+    waitUntil_ = std::chrono::steady_clock::now() + 1s;
     th_ = std::thread([this] { run(); });
   }
   void stop() {

@@ -60,8 +60,10 @@ struct Output {
 class Sink {
  public:
   virtual ~Sink() = default;
-  // (1) Surfaces in its ring; 0: it reads bytes.
+  // (1) Surfaces in its ring; 0: it reads bytes, or nothing.
   virtual std::uint32_t ring() const = 0;
+  // (1) Whether it reads each position's output bytes (Output::bytes): only then does the loop take the readback hold.
+  virtual bool readsBytes() const { return false; }
   virtual std::shared_ptr<gpu::Surface> surface(std::uint32_t index) = 0;
   // (1, 3) Called, from any thread, once the consumer's release of a surface is proved; short and non-blocking.
   virtual void onRelease(std::function<void(std::uint32_t index)> wake) = 0;

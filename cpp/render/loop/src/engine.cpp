@@ -1853,6 +1853,7 @@ void Engine::doRecord(const Effect& e) {
   graph::InstanceContext ctx;
   std::shared_ptr<const Described> keep;
   auto t = std::make_shared<UnitTrack>();
+  bool readsBytes = false;  // its stream's sink reads the output's bytes: the hook holds them
   {
     std::lock_guard l(eM_);
     auto it = atts_.find(e.att);
@@ -1863,6 +1864,7 @@ void Engine::doRecord(const Effect& e) {
       keep = a.described;
       t->job = a.job;
       t->pos = a.pos;
+      readsBytes = a.stream < streams_.size() && streams_[a.stream]->sink && streams_[a.stream]->sink->readsBytes();
       if (keep && keep->plan && inst && e.unit < inst->units.size()) t->key = estimateKey(keep->plan, *inst, e.unit);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
@@ -1879,7 +1881,7 @@ void Engine::doRecord(const Effect& e) {
   t->unit = e.unit;
   t->round = e.round;
   t->inst = inst;
-  t->outputs = outputSlots(keep.get(), u, e.att, e.round);
+  if (readsBytes) t->outputs = outputSlots(keep.get(), u, e.att, e.round);
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
   const std::uint64_t before = dev_.errorCount();
   // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's

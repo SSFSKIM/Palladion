@@ -20,6 +20,7 @@ public:
     BytesSink(const VideoFormat& format, ByteLayout layout) : frameBytes_(frameBytes(format, layout)) {}
 
     std::uint32_t ring() const override { return 0; }
+    bool readsBytes() const override { return true; }
     std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
     void onRelease(std::function<void(std::uint32_t)>) override {}  // no surfaces: nothing is ever released
 
