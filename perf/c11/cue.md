@@ -1,11 +1,59 @@
 # Does a cache pay for an edit with no new pictures to draw?
 
+**Redraw won even after the original had already paid for cache writes.**
+In every read-only edit all 104 distinct keys hit and no new frame
+was drawn. Reading still cost an extra 232–323 ms through edit file
+close. The hit rate alone cannot choose the delivery route.
+
 A deliberately favorable test for the cache. The [native alternate
 cut](../../examples/circle_area/unroll.py) anchors the circle opening
 to an existing narration word. The only revision is `--late`: the cue
 moves from “Unroll” to “thin”. This is one short development sequence
 from an existing project, not another independent origin. Locked
 speech sets the timing; **the encoded files are silent**.
+
+## Result, 2026-12-21
+
+[Receipt](cue-run/receipt.json) and [score](cue-run/score.json).
+One exclusive sitting on the replacement `palladion-l4-spot2`,
+one boot for validation and timing. All 18 takes retained and
+strictly collected. Same inputs, device key sequences and decoded
+outputs across arms for each version; even the container hashes
+matched. Each file has 227 adjacent repeats.
+
+| Route, original → edit | Typical pair, s | Six pairs, s | Positions/s |
+|---|---:|---:|---:|
+| Redraw → redraw | 3.077 | 18.416 | 215.68 |
+| Write → redraw | 3.424 | 20.547 | 193.31 |
+| Write → read | 3.691 | 22.154 | 179.29 |
+
+Typical = median of three mirrored means. Rate = 3,972 positions /
+elapsed across all six pairs, including startup and holds. It is not
+the number of distinct pictures divided by an isolated device time.
+
+| Difference in ms, candidate minus control | Rotation 1 | Rotation 2 | Rotation 3 |
+|---|---:|---:|---:|
+| Write vs redraw on original | +308 | +423 | +357 |
+| Same write in the two seeded arms | −14 | −36 | +24 |
+| Redraw edit after write vs after redraw | −14 | +2 | −11 |
+| Read vs redraw on edit after write | +323 | +232 | +273 |
+| Both files: write then read vs redraw twice | +603 | +621 | +644 |
+
+The two same-policy controls did not resolve a direction. The two
+changed operations did. The median paired excess was 621 ms for both
+closes (zero regret for the frozen redraw prediction). On the edit
+alone, after seeding, typical times were 1.303 s to redraw vs 1.576 s
+to read. Writing the original required 862,617,600 readback bytes;
+the edit required none. These measurements don't identify transfer,
+decode or other cache work as the sole cost. They do not price memory
+reuse inside an already running renderer.
+
+The separate original-only probe took 1.762 s through close and
+8.402 s through verification, from the same start. All 16 validation
+windows passed against staged NV12, minimum plane PSNR 56.74 dB and
+maximum sample difference 24 codes across both files
+([per-position data](cue-run/frames.json.gz)). Not an audio, whole-clip
+quality or device-only speed claim.
 
 ## Before the hardware comparison
 
