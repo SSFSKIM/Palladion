@@ -77,7 +77,9 @@ struct Brush {
         test.capture(0,12,m,view,view);
         test.capture(0,1,m,view*(-1),view);
         test.end();
-        curved::insist(test.terms.size()==1&&test.ops.size()==4,"redundant coplanar or unlit factors");
+        test.seal();
+        curved::insist(test.unlit==1&&test.ops.size()==4,"lost unlit operation");
+        curved::insist(test.peak<=test.terms.capacity()*sizeof(Terms),"sealing duplicated live terms");
     }
     void report(long changed)const{
         cout<<"brush id="<<target<<" selected="<<count<<" changed="<<changed

@@ -1,0 +1,37 @@
+# badc46c85f9ac4cd296d53c38165a0b37b38b436 with frozen c63568470b4c1a1cd252736669ff14924d7cd675 Linux CPU
+relightIndex scans=57600 posted=67173 items=1312 retained_B=25952 maskPayload_B=115200 filmStride_B=48
+relight frame=31 id=5 tiles=16 selected=680 changed=680 missedByOpening=200 codes=680 codeMissed=200 shades=27948 rays=21760 faceTests=975844
+tileTrace tests=975844 hits=62875 normals=188625 parallel=0 rejectS=403653 rejectT=347079 barycentricDivides=450224 depthDivides=62875
+stream livePeak=1036 maxLane=6 stacks_B=81920 bundles_B=12800 hitWrites_B=2515000
+tileVertex queries=1818273 reused=1126508 computed=691765 tags=208128 replacements=192308 cache_B=512 clear_B=851968
+tileInherited extraMin=1664 skippedBoxes=408146 skippedFaces=543795 sharedWalls=23296 oppositeProofs=164047 totalPlaneDots=2066014
+tileWork scalarNodes=1730750 nodes=136368 scalarFaceBuilds=894990 leafVisits=183021 starts=143273 backCulled=44074 prepared=54912 boxPlanes=1372585 facePlanes=1009859 pointTests=691765 walls_B=1056 pool_B=0 links_B=0 directory_B=1536 peakTiles=0 refWrites_B=0
+tile count=128 sites=5440 entries=243961 built=99199 distinct=99199 view_B=0
+brush id=5 selected=680 changed=680 terms=19197 opBytes=33388 slots_B=1360 retained_B=342084 unlit=8751 repeats=0 termSealPeak_B=754320 poseAdds=5440 layerAdds=27948
+relight frame=31 id=12 tiles=24 selected=791 changed=791 missedByOpening=791 codes=778 codeMissed=778 shades=81504 rays=25312 faceTests=1077152
+tileTrace tests=1077152 hits=81504 normals=244512 parallel=0 rejectS=435615 rejectT=434789 barycentricDivides=413496 depthDivides=81504
+stream livePeak=1148 maxLane=6 stacks_B=60800 bundles_B=12800 hitWrites_B=3260160
+tileVertex queries=1057926 reused=614690 computed=443236 tags=216396 replacements=204216 cache_B=512 clear_B=1277952
+tileInherited extraMin=2496 skippedBoxes=399317 skippedFaces=540760 sharedWalls=34944 oppositeProofs=112748 totalPlaneDots=1350668
+tileWork scalarNodes=1066456 nodes=128724 scalarFaceBuilds=512576 leafVisits=167324 starts=136409 backCulled=16 prepared=82368 boxPlanes=904936 facePlanes=620805 pointTests=443236 walls_B=1056 pool_B=0 links_B=0 directory_B=1536 peakTiles=0 refWrites_B=0
+tile count=192 sites=6328 entries=269288 built=136393 distinct=136393 view_B=0
+brush id=12 selected=791 changed=791 terms=35247 opBytes=87832 slots_B=1582 retained_B=653550 unlit=46257 repeats=0 termSealPeak_B=1868016 poseAdds=6328 layerAdds=81504
+relightPASS frame=31
+relightIndex scans=57600 posted=67335 items=1308 retained_B=26208 maskPayload_B=115200 filmStride_B=48
+relight frame=32 id=5 tiles=17 selected=673 changed=673 missedByOpening=156 codes=673 codeMissed=156 shades=26117 rays=21536 faceTests=816108
+tileTrace tests=816108 hits=55899 normals=167697 parallel=0 rejectS=334789 rejectT=294406 barycentricDivides=373826 depthDivides=55899
+stream livePeak=915 maxLane=5 stacks_B=74560 bundles_B=12800 hitWrites_B=2235960
+tileVertex queries=1624632 reused=1029029 computed=595603 tags=171970 replacements=157457 cache_B=512 clear_B=905216
+tileInherited extraMin=1768 skippedBoxes=352700 skippedFaces=471434 sharedWalls=24752 oppositeProofs=146593 totalPlaneDots=1842262
+tileWork scalarNodes=1544922 nodes=120804 scalarFaceBuilds=798665 leafVisits=160175 starts=127774 backCulled=44335 prepared=58344 boxPlanes=1244891 facePlanes=901588 pointTests=595603 walls_B=1056 pool_B=0 links_B=0 directory_B=1536 peakTiles=0 refWrites_B=0
+tile count=136 sites=5384 entries=204027 built=83439 distinct=83439 view_B=0
+brush id=5 selected=673 changed=673 terms=17495 opBytes=31501 slots_B=1346 retained_B=312951 unlit=8622 repeats=0 termSealPeak_B=697792 poseAdds=5384 layerAdds=26117
+relight frame=32 id=12 tiles=23 selected=852 changed=852 missedByOpening=852 codes=842 codeMissed=842 shades=87596 rays=27264 faceTests=1107376
+tileTrace tests=1107376 hits=87596 normals=262788 parallel=0 rejectS=444922 rejectT=450859 barycentricDivides=423190 depthDivides=87596
+stream livePeak=1110 maxLane=6 stacks_B=61440 bundles_B=12800 hitWrites_B=3503840
+tileVertex queries=1049602 reused=615191 computed=434411 tags=208723 replacements=197117 cache_B=512 clear_B=1224704
+tileInherited extraMin=2392 skippedBoxes=391847 skippedFaces=527972 sharedWalls=33488 oppositeProofs=113032 totalPlaneDots=1338524
+tileWork scalarNodes=1096528 nodes=124090 scalarFaceBuilds=518796 leafVisits=161734 starts=136045 backCulled=0 prepared=78936 boxPlanes=901721 facePlanes=619810 pointTests=434411 walls_B=1056 pool_B=0 links_B=0 directory_B=1536 peakTiles=0 refWrites_B=0
+tile count=184 sites=6816 entries=276844 built=136045 distinct=136045 view_B=0
+brush id=12 selected=852 changed=852 terms=37099 opBytes=94412 slots_B=1704 retained_B=689884 unlit=50497 repeats=0 termSealPeak_B=1995120 poseAdds=6816 layerAdds=87596
+relightPASS frame=32
