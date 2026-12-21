@@ -199,8 +199,12 @@ class Gpu {
  public:
   Gpu(gpu::trace::TraceDevice& td, std::uint32_t jitterUs, std::uint32_t seed) : td_(td), jitter_(jitterUs), rng_(seed) {}
   ~Gpu() { stop(); }
-  std::function<bool(const SubmittedSegment&)> overflow;
+  // Whether that segment's judged readbacks report an overflow (`peek`: asked again later, nothing to record).
+  std::function<bool(const SubmittedSegment&, bool peek)> overflow;
   std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
+  // A submission that overflows waits (up to 5 s) for this many submissions pending before it completes: the ones behind
+  // it then complete right after it, before its retry is made.
+  std::size_t overflowBehind = 0;
   void submitted(gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
     std::lock_guard l(m_);
     subs_[s] = segs;
@@ -211,6 +215,7 @@ class Gpu {
     outputs_[{att, round}] = slot;
   }
   void start() {
+    waitUntil_ = std::chrono::steady_clock::now() + 5s;
     th_ = std::thread([this] { run(); });
   }
   void stop() {
@@ -219,6 +224,7 @@ class Gpu {
   }
 
  private:
+  std::chrono::steady_clock::time_point waitUntil_;
   void run() {
     while (!stop_) {
       const std::vector<gpu::Serial> p = td_.pending();
@@ -237,8 +243,17 @@ class Gpu {
         std::this_thread::sleep_for(10us);
         continue;
       }
+      if (overflowBehind && overflow && p.size() < overflowBehind &&
+          std::chrono::steady_clock::now() < waitUntil_) {
+        bool over = false;
+        for (const SubmittedSegment& s : segs) over |= overflow(s, true);
+        if (over) {
+          std::this_thread::sleep_for(50us);
+          continue;
+        }
+      }
       for (const SubmittedSegment& s : segs) {
-        const bool over = overflow && overflow(s);
+        const bool over = overflow && overflow(s, false);
         for (std::uint32_t slot : s.readbacks) {
           std::span<std::byte> b = td_.bytes(*s.recording, slot);
           std::memset(b.data(), 0, b.size());
@@ -329,7 +344,10 @@ struct Rig {
     engine->add(std::move(j));
   }
   Failure end() {
-    EXPECT_TRUE(engine->wait(kJob, 30s)) << "the job did not end within its bound";
+    if (!engine->wait(kJob, 30s)) {
+      ADD_FAILURE() << "the job did not end within its bound";
+      engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
+    }
     return engine->failure(kJob);
   }
   std::string text() { return engine->failureText(kJob); }
@@ -597,17 +615,16 @@ TEST(SinkLoop, HoldRefusedForGoodEndsTheJob) {
 TEST(SinkLoop, HoldRefusedInTheHookRetries) {
   std::atomic<std::uint32_t> refused{0};
   Rig r(true, 0, 0, [&](EngineOptions& o) {
-    o.refuseHold = [&](std::uint32_t pos, std::uint32_t round) {
-      const bool no = pos == 1 && round == 0;
-      refused += no;
-      return no;
-    };
+    o.refuseHold = [&](std::uint32_t pos, std::uint32_t) { return pos == 1 && refused.fetch_add(1) == 0; };
   });
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();
-  EXPECT_GE(refused.load(), 1u);
-  EXPECT_GE(r.counts().retries, 1u);
+  const CoreCounters k = r.counts();
+  std::printf("[sinks] hold refused in the hook: attempts %llu retries %llu cold %llu\n", (unsigned long long)k.attempts,
+              (unsigned long long)k.retries, (unsigned long long)k.cold);
+  EXPECT_GE(refused.load(), 2u);
+  EXPECT_EQ(k.retries, 1u) << "the refused hold's segment was not retried in its attempt";
   expectFrames(c, 4);
   expectDelivered(r, 4);
 }
@@ -627,26 +644,39 @@ TEST(SinkLoop, HoldRefusedEveryTimeEndsAtTheRetryBound) {
 // revokes position 1 (Eligible is revocable, S4), the engine drops its hold (DiscardHold), and position 1 is produced
 // again: every position is delivered in order with its own bytes. Kept instead, the growth would wait for ever (the
 // model's readback-hold-kept-until-commit and its mutant show the circle).
-std::uint64_t poolFrameBytes() {
+// The frame pool's bytes after one position of the pool chain (`overflow`: its first try overflows at `scale`, and its
+// retry grows the frame), with a budget that holds whatever it asks.
+std::uint64_t poolFrameBytes(bool overflow, std::uint32_t scale) {
   Rig probe(true, 0, 0, {}, {}, true);
+  std::atomic<bool> forced{!overflow};
+  probe.gpu->scale = scale;
+  probe.gpu->overflow = [&](const SubmittedSegment& s, bool peek) {
+    return !s.readbacks.empty() && !(peek ? forced.load() : forced.exchange(true));
+  };
   Collected c;
   probe.start(1, 1, c.sink());
   EXPECT_EQ(probe.end(), Failure::None) << probe.text();
   EXPECT_TRUE(probe.engine->settle(10s));
   const gpu::trace::TraceDevice::FramePool fp = probe.w.td->framePool();
-  return fp.idleBytes ? fp.idleBytes : fp.bytes;
+  std::printf("[sinks] pool probe overflow %d: bytes %llu idle %llu\n", int(overflow), (unsigned long long)fp.bytes,
+              (unsigned long long)fp.idleBytes);
+  return std::max(fp.bytes, fp.idleBytes);
 }
 TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
-  const std::uint64_t one = poolFrameBytes();
+  constexpr std::uint32_t kScale = 64;
+  const std::uint64_t one = poolFrameBytes(false, kScale), grown = poolFrameBytes(true, kScale);
   ASSERT_GT(one, 0u);
+  ASSERT_GE(grown, 2 * one) << "the retry's growth is too small to need position 1's room";
   gpu::DeviceOptions d;
-  d.budgets.frame = 2 * one;  // two frames: position 0's grown retry fits only once position 1's frame and hold go
+  // Two first tries fit; position 0's grown retry fits only once position 1's frame and held chunk have gone.
+  d.budgets.frame = grown;
   Rig r(true, 0, 0, {}, d, true);
   std::atomic<bool> forced{false};
-  r.gpu->scale = 64;
-  r.gpu->overflow = [&](const SubmittedSegment& s) {
-    return s.pos == 0 && s.round == 0 && !s.readbacks.empty() && !forced.exchange(true);
+  r.gpu->scale = kScale;
+  r.gpu->overflow = [&](const SubmittedSegment& s, bool peek) {
+    return s.pos == 0 && s.round == 0 && !s.readbacks.empty() && !(peek ? forced.load() : forced.exchange(true));
   };
+  r.gpu->overflowBehind = 2;  // position 1 completes (and keeps its hold) right after position 0's overflow
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();

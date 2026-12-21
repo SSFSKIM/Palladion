@@ -700,6 +700,9 @@ Engine::Holding Engine::holding() {
       std::lock_guard tl(t->m);
       h.holds += t->holds.size();
     }
+  for (const auto& [id, fs] : releaseAfterHolds_) h.frames += fs.size();
+  for (const auto& [id, held] : outputHolds_)
+    for (const auto& x : held) h.holds += x != nullptr;
   h.discarded = discardedHolds_.load();
   return h;
 }
@@ -734,28 +737,64 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const D
   return out;
 }
 
-// The output a commit hands its sink is the first hold returned: the latest round's unit that writes the output (a
-// round that rewrote it supersedes what an earlier round held). With none there, the first is no output at all (the
-// sink then fails by name), never an earlier round's bytes.
-std::vector<std::unique_ptr<gpu::ReadbackHold>> Engine::takeHolds(AttemptId att) {
-  std::vector<std::shared_ptr<UnitTrack>> tracks;  // by (round, unit), latest first
-  {
-    std::lock_guard l(eM_);
-    if (auto it = atts_.find(att); it != atts_.end())
-      for (auto t = it->second->tracks.rbegin(); t != it->second->tracks.rend(); ++t) tracks.push_back(t->second);
-  }
+// An attempt's holds, the output a commit hands its sink first: the latest round's unit that writes the output (a round
+// that rewrote it supersedes what an earlier round held). With none there, the first is no output at all (the sink then
+// fails by name), never an earlier round's bytes. Under the engine's lock, then each track's.
+std::vector<std::unique_ptr<gpu::ReadbackHold>> Engine::collectHolds(AttRt& a) {
   std::vector<std::unique_ptr<gpu::ReadbackHold>> out;
   bool first = true;
-  for (const auto& t : tracks) {
-    std::lock_guard l(t->m);
-    if (first && !t->outputs.empty()) {
+  for (auto t = a.tracks.rbegin(); t != a.tracks.rend(); ++t) {
+    UnitTrack& u = *t->second;
+    std::lock_guard l(u.m);
+    if (first && !u.outputs.empty()) {
       first = false;
-      if (t->holds.empty()) out.push_back(nullptr);  // the writer took none: no bytes to hand
+      if (u.holds.empty()) out.push_back(nullptr);  // the writer took none: no bytes to hand
     }
-    for (auto& h : t->holds) out.push_back(std::move(h));
-    t->holds.clear();
+    for (auto& h : u.holds) out.push_back(std::move(h));
+    u.holds.clear();
   }
   return out;
+}
+
+// What an attempt keeps for its output: in its units' tracks while the engine holds its instance, then (an Eligible or
+// committing attempt whose instance went first) in outputHolds_; and the frames whose release waits on the holds.
+Engine::Kept Engine::takeHolds(AttemptId att) {
+  std::lock_guard l(eM_);
+  Kept k;
+  if (auto it = outputHolds_.find(att); it != outputHolds_.end()) {
+    k.holds = std::move(it->second);
+    outputHolds_.erase(it);
+  } else if (auto a = atts_.find(att); a != atts_.end()) {
+    k.holds = collectHolds(*a->second);
+  }
+  if (auto it = releaseAfterHolds_.find(att); it != releaseAfterHolds_.end()) {
+    k.frames = std::move(it->second);
+    releaseAfterHolds_.erase(it);
+  }
+  return k;
+}
+
+bool Engine::keepsHolds(AttemptId att) {
+  if (auto it = outputHolds_.find(att); it != outputHolds_.end())
+    for (const auto& h : it->second)
+      if (h) return true;
+  if (auto a = atts_.find(att); a != atts_.end())
+    for (const auto& [ru, t] : a->second->tracks) {
+      std::lock_guard tl(t->m);
+      if (!t->holds.empty()) return true;
+    }
+  return false;
+}
+
+void Engine::letGo(Kept kept) {
+  kept.holds.clear();
+  for (auto& [id, f] : kept.frames) {
+    if (f) f->release();
+    Event r;
+    r.kind = Event::Kind::Released;
+    r.frame = id;
+    post(r);
+  }
 }
 
 void Engine::failJob(JobId job, Failure f, const std::string& text) {
@@ -973,10 +1012,15 @@ void Engine::reclaim() {
   std::vector<AttemptId> gone;
   std::map<Key, std::pair<std::uint64_t, ClaimState>> claims;
   std::set<JobId> finished;
+  std::set<AttemptId> awaitingCommit;  // of those, the ones whose output may still be committed
   {
     std::lock_guard l(coreM_);
     for (AttemptId id : ids)
-      if (!core_.needsInstance(id)) gone.push_back(id);
+      if (!core_.needsInstance(id)) {
+        gone.push_back(id);
+        const Phase p = core_.phase(id);
+        if (p == Phase::Eligible || p == Phase::Committing) awaitingCommit.insert(id);
+      }
     for (const auto& [k, c] : core_.claims()) claims[k] = {c.gen, c.state};
     for (auto& [j, head] : heads) {
       head = core_.committed(j, 0);
@@ -990,6 +1034,10 @@ void Engine::reclaim() {
     std::lock_guard l(eM_);
     for (AttemptId id : gone) {
       if (auto it = atts_.find(id); it != atts_.end()) {
+        // Its instance goes before its commit: the output's holds stay until the commit takes them or the core discards
+        // them (DiscardHold); any other attempt's go with its instance, outside the lock.
+        if (awaitingCommit.count(id))
+          if (auto held = collectHolds(*it->second); !held.empty()) outputHolds_[id] = std::move(held);
         drop.push_back(std::move(it->second));
         atts_.erase(it);
       }
@@ -1168,12 +1216,24 @@ void Engine::execSched(const Effect& e) {
       return;
     }
     case Effect::Kind::Release: {
+      // A frame of an attempt that keeps its output's holds for its commit is released when the holds go (letGo): until
+      // then the core counts it as the attempt's, a revocable holding (S4).
+      bool awaiting = false;
+      if (e.att) {
+        std::lock_guard l(coreM_);
+        const Phase p = core_.phase(e.att);
+        awaiting = p == Phase::Eligible || p == Phase::Committing;
+      }
       std::shared_ptr<gpu::Frame> f;
       {
         std::lock_guard l(eM_);
         if (auto it = frames_.find(e.frame); it != frames_.end()) {
           f = std::move(it->second);
           frames_.erase(it);
+        }
+        if (awaiting && keepsHolds(e.att)) {
+          releaseAfterHolds_[e.att].emplace_back(e.frame, std::move(f));
+          return;
         }
       }
       if (f) f->release();
@@ -2139,8 +2199,10 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
     case Effect::Kind::Commit: doCommit(s, e); return;
     case Effect::Kind::DiscardHold: {  // dropped here, outside every engine lock
       std::size_t n = 0;
-      for (const auto& h : takeHolds(e.att)) n += h != nullptr;
+      Kept kept = takeHolds(e.att);
+      for (const auto& h : kept.holds) n += h != nullptr;
       discardedHolds_ += n;
+      letGo(std::move(kept));
       return;
     }
     case Effect::Kind::Drain: {
@@ -2214,10 +2276,11 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   c.ns = now();
   post(c);
   if (c.commit != CommitResult::Done) return;
+  // The position's output hold, from the attempt's latest round that took one (an earlier round's was superseded by its
+  // retry); every hold the attempt kept, and the frames that waited on them, go when the sink's commit returns.
+  Kept kept = takeHolds(e.att);
   if (s.sink) {
-    // The position's output hold, from the attempt's latest round that took one (an earlier round's was superseded by
-    // its retry); every hold the attempt kept goes when the sink's commit returns.
-    std::vector<std::unique_ptr<gpu::ReadbackHold>> holds = takeHolds(e.att);
+    std::vector<std::unique_ptr<gpu::ReadbackHold>>& holds = kept.holds;
     Output o;
     o.position = e.pos;
     o.attempt = e.att;
@@ -2234,7 +2297,9 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     }
     s.sink->commit(o);
     o.bytes.reset();
-    holds.clear();
+  }
+  letGo(std::move(kept));
+  if (s.sink) {
     // A failed I/O: the position is committed and never delivered; the job fails by name and nothing later of it is
     // committed (S7's sinks).
     if (std::string why = s.sink->failure(); !why.empty()) {
