@@ -464,3 +464,23 @@ down, reversing the order of the row planes. The correction stores
 both axes in screen order while preserving the original evaluation
 order. All 149,917 face entries, 387,006 ray decisions and 3,016
 active lighting results still matched. No timing inference.
+
+### Reuse vertex tests without losing the boundary
+
+[The same comparisons](2026-12-21-rim-adjacent/vertex.counts)
+passed with a 512 B direct-mapped cache per draw and tile,
+`18ba3012c`. A record holds the vertex index plus two acceptance
+bits per geometric wall: unknown, one side, the other side or
+both. The two cones both admit the tolerance band. Negating a
+single bit failed that control at `3db051aa3`.
+
+868,958 of 1,452,061 vertex queries reused a result. That reduces
+box-plus-vertex plane dots from 2,782,528 to **1,913,570**, paying
+for all lookups, 193,715 tag installations including 170,728
+replacements and 1,490,944 B of resets. It does not reduce face
+or lighting work further. Compare the shared-list, tiled and
+vertex-cache choices independently if measuring on a device:
+extra mask logic, indirection and cache pressure are not captured
+by a count of dot products. These trials preserve the weighted
+background estimator. They do not make that estimator equivalent
+to the four original samples.
