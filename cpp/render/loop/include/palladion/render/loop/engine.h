@@ -143,10 +143,13 @@ struct EngineOptions {
   std::uint32_t loadSampleMs = 1000;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
-  // Tests only: the slots of a unit that hold its output (whose readback holds the hook takes), in place of the
-  // production rule (each Output root's Readback product slot). A test names a slot no frame keeps, or one that is no
-  // Readback slot (a hold refused for good).
-  std::function<std::vector<std::uint32_t>(const graph::Unit&)> outputSlots;
+  // Tests only: the slots of a unit of an attempt's round that hold its output (whose readback holds the hook takes),
+  // in place of the production rule (each Output root's Readback product slot). A test names a slot no frame keeps, or
+  // one that is no Readback slot (a hold refused for good).
+  std::function<std::vector<std::uint32_t>(AttemptId att, std::uint32_t round, const graph::Unit&)> outputSlots;
+  // Tests only: told, at record, the output slots of each unit of an attempt's round that has any (the GPU a test plays
+  // writes the output there).
+  std::function<void(AttemptId att, std::uint32_t round, const std::vector<std::uint32_t>& slots)> onOutputSlots;
   // Tests only: true answers that position's hold in that round as refused and not final, without asking the layer
   // (the trace device's OwnEvent(ReadsInHook) needs a lent chunk larger than its charge and a budget without room for
   // the rest, which nothing outside the layer can arrange).
@@ -255,7 +258,8 @@ class Engine {
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   // The slots of unit `u` (of a position described by `d`) holding its output, each with the segment of its last write.
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> outputSlots(const Described* d, const graph::Unit& u) const;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> outputSlots(const Described* d, const graph::Unit& u, AttemptId att,
+                                                                   std::uint32_t round) const;
   // Takes the readback holds an attempt keeps, its latest round's first (the output a commit hands its sink).
   std::vector<std::unique_ptr<gpu::ReadbackHold>> takeHolds(AttemptId att);
   // A job's failure by name from the stream's thread (a sink's failed I/O): no later commit check of it passes.

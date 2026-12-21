@@ -705,10 +705,11 @@ Engine::Holding Engine::holding() {
 
 // The production rule: each Output root's Readback product slot of the unit (the output kinds write their bytes there;
 // S16). A slot written nowhere in the unit (a retry that carries it) has no segment and takes no hold.
-std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const Described* d, const graph::Unit& u) const {
+std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const Described* d, const graph::Unit& u,
+                                                                         AttemptId att, std::uint32_t round) const {
   std::vector<std::uint32_t> slots;
   if (options_.outputSlots) {
-    slots = options_.outputSlots(u);
+    slots = options_.outputSlots(att, round, u);
   } else if (d && d->canonical) {
     std::set<std::uint32_t> roots;
     for (const graph::Root& r : d->canonical->shape.roots)
@@ -722,8 +723,13 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const D
     }
   }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+  std::vector<std::uint32_t> written;
   for (std::uint32_t s : slots)
-    if (s < u.slots.size() && u.slots[s].last_segment >= 0) out.emplace_back(std::uint32_t(u.slots[s].last_segment), s);
+    if (s < u.slots.size() && u.slots[s].last_segment >= 0) {
+      out.emplace_back(std::uint32_t(u.slots[s].last_segment), s);
+      written.push_back(s);
+    }
+  if (options_.onOutputSlots && !written.empty()) options_.onOutputSlots(att, round, written);
   return out;
 }
 
@@ -1812,7 +1818,7 @@ void Engine::doRecord(const Effect& e) {
   t->unit = e.unit;
   t->round = e.round;
   t->inst = inst;
-  t->outputs = outputSlots(keep.get(), u);
+  t->outputs = outputSlots(keep.get(), u, e.att, e.round);
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
   const std::uint64_t before = dev_.errorCount();
   // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's

@@ -158,3 +158,11 @@ endforeach()
 add_custom_target(pld_loop_product_sample
   COMMAND pld_loop_product_test --gtest_also_run_disabled_tests --gtest_filter=ProductWalk.DISABLED_ManualSample
   DEPENDS pld_loop_product_test VERBATIM)
+
+# The ported readback sinks (pld_loop_sinks, in cpp/media) through the engine and the readback hold on the trace device
+# (M1's sinks; S2, S7). Its FFV1 runs need the pinned ffmpeg and ffprobe, which tools/env puts on the path.
+pld_test(pld_loop_sinks_test SOURCES tests/sinks_test.cpp
+  DEPS pld_loop_engine pld_loop_sinks pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+target_include_directories(pld_loop_sinks_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_sinks_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)

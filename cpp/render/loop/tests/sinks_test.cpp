@@ -1,0 +1,628 @@
+// The frame loop's readback sinks (C12 N4, the frame loop plan's M1 and its sink section; S2, S7): the raw and the
+// ffmpeg (FFV1) sinks of pld_loop_sinks, driven through the engine on the trace device with the test playing the GPU.
+// What each position's output root would hold is written by the test into the slot the hook holds; the sink's bytes
+// must equal it, through the readback hold, in position order.
+//
+// The output root's own Readback slot is kept by N3's lowering today (instance.cpp's `|| root`), and the layer refuses
+// a hold on a kept slot for good, so until N3's readback-root row (branch c12/n3-readback-root) lands, the hold is shown
+// on a slot no frame keeps: the stand-in output kind is wrapped here (test-only) to copy its product into an own
+// Readback slot, and EngineOptions::outputSlots names that slot. The same run through the root itself is
+// DISABLED_ThroughTheOutputRoot below, to be enabled when that row lands.
+#include <gtest/gtest.h>
+
+#include <stdlib.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <set>
+#include <thread>
+
+#include "palladion/media/loop_sinks.h"
+#include "palladion/media/process.h"
+#include "palladion/media/readback_args.h"
+#include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/tally_view.h"
+#include "support.h"
+
+namespace palladion::render::loop {
+namespace {
+
+using namespace std::chrono_literals;
+using graph::test::World;
+
+constexpr JobId kJob = 1;
+constexpr std::uint32_t kW = 64, kH = 64;  // World's raster
+constexpr std::size_t kFrame = std::size_t(kW) * kH * 4;
+
+// What position `pos`'s output holds: a pattern no two positions share.
+std::vector<std::uint8_t> pattern(std::uint32_t pos) {
+  std::vector<std::uint8_t> b(kFrame);
+  for (std::size_t i = 0; i < b.size(); ++i) b[i] = std::uint8_t(pos * 37u + i * 11u + (i >> 8) * 3u);
+  return b;
+}
+
+media::VideoFormat format() { return {kW, kH, {30, 1}}; }
+
+// ---- The pinned command line ----------------------------------------------------------------------------------------
+
+// B18's settings are the present sink's: both sinks build them in one place (readback_args.h).
+TEST(LoopSinks, FfmpegArgumentsAreThePresentSinks) {
+  const std::vector<std::string> rgba = {
+      "-hide_banner", "-nostats", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "64x64",
+      "-framerate", "30/1", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1", "-i", "pipe:0", "-c:v", "ffv1",
+      "-level", "3", "-pix_fmt", "bgra", "-f", "matroska", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1",
+      "out.mkv"};
+  EXPECT_EQ(media::readbackFfmpegArgs(format(), false, {}, "out.mkv"), rgba);
+  const std::vector<std::string> nv12 = media::readbackFfmpegArgs(format(), true, {}, "out.mkv");
+  ASSERT_GT(nv12.size(), 9u);
+  EXPECT_EQ(nv12[8], "nv12");
+  EXPECT_NE(std::find(nv12.begin(), nv12.end(), "yuv420p"), nv12.end());
+  EXPECT_NE(std::find(nv12.begin(), nv12.end(), "-colorspace"), nv12.end()) << "NV12 carries the matrix and range";
+}
+
+// ---- The sinks alone ------------------------------------------------------------------------------------------------
+
+class Bytes final : public OutputHold {
+ public:
+  explicit Bytes(std::vector<std::uint8_t> b) : b_(std::move(b)) {}
+  std::span<const std::byte> bytes() const override {
+    return {reinterpret_cast<const std::byte*>(b_.data()), b_.size()};
+  }
+
+ private:
+  std::vector<std::uint8_t> b_;
+};
+
+Output output(std::uint32_t pos, std::vector<std::uint8_t> b) {
+  Output o;
+  o.position = pos;
+  o.bytes = std::make_shared<Bytes>(std::move(b));
+  return o;
+}
+
+TEST(LoopSinks, RawSinkTakesPositionsInOrderAndFailsByName) {
+  std::vector<std::uint32_t> got;
+  media::LoopRawSinkOptions o;
+  o.format = format();
+  o.deliver = [&](std::uint32_t p, std::span<const std::uint8_t> b) {
+    EXPECT_EQ(std::vector<std::uint8_t>(b.begin(), b.end()), pattern(p));
+    got.push_back(p);
+    return true;
+  };
+  std::string why;
+  auto sink = media::createLoopRawSink(o, &why);
+  ASSERT_TRUE(sink) << why;
+  EXPECT_EQ(sink->ring(), 0u);
+  EXPECT_FALSE(sink->drain());
+  sink->commit(output(0, pattern(0)));
+  sink->commit(output(1, pattern(1)));
+  EXPECT_EQ(sink->failure(), "");
+  sink->commit(output(3, pattern(3)));  // out of order: the stream fails by name
+  EXPECT_NE(sink->failure().find("position 3"), std::string::npos) << sink->failure();
+  sink->commit(output(2, pattern(2)));  // a failed stream takes nothing more
+  EXPECT_EQ(sink->finish(), 2u);
+  EXPECT_EQ(got, (std::vector<std::uint32_t>{0, 1}));
+
+  auto short_ = media::createLoopRawSink(o, &why);
+  short_->commit(output(0, std::vector<std::uint8_t>(kFrame - 4)));
+  EXPECT_NE(short_->failure().find("16380 bytes"), std::string::npos) << short_->failure();
+  auto none = media::createLoopRawSink(o, &why);
+  none->commit(Output{});  // no hold at all
+  EXPECT_NE(none->failure().find("holds 0 bytes"), std::string::npos) << none->failure();
+
+  o.format = {62, 64, {30, 1}};
+  EXPECT_FALSE(media::createLoopRawSink(o, &why));
+  EXPECT_NE(why, "");
+}
+
+// ---- The engine on the trace device -------------------------------------------------------------------------------
+
+// The stand-in output kind wrapped (test-only) to copy its product into an own Readback slot, `held_frame`, which no
+// frame keeps: the slot the hook holds until N3's readback-root row makes the root's own slot holdable.
+void heldFrameSlot(const std::string& id, graph::Executable& x) {
+  if (id != "standin.encode") return;
+  auto plan = x.plan;
+  x.plan = [plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+    graph::Fragment f = plan(s, c);
+    const std::uint32_t n = std::uint32_t(f.slots.size());  // 0: the generic fragment has no own slot
+    f.slots.push_back(graph::test::bytes("held_frame", gpu::Memory::Readback));
+    f.passes.push_back(graph::test::pass(
+        "copy_frame", gpu::PassKind::Copy,
+        {graph::test::use(graph::SlotRef::output(), gpu::Access::Read, gpu::kStageCopy),
+         graph::test::use(graph::SlotRef::own(n), gpu::Access::Write, gpu::kStageCopy)}));
+    return f;
+  };
+  auto sizes = x.sizes;
+  x.sizes = [sizes](const graph::SizeContext& c) {
+    graph::Sizes s = sizes ? sizes(c) : graph::Sizes{};
+    s.slots.resize(1);
+    s.slots[0] = std::uint64_t(c.width) * c.height * 4;
+    return s;
+  };
+}
+
+graph::test::ExecOptions heldOptions() {
+  graph::test::ExecOptions o;
+  o.wrap = heldFrameSlot;
+  return o;
+}
+
+// The unit's held_frame slot: its one own Readback slot that is no judged readback.
+std::vector<std::uint32_t> heldSlotOf(const graph::Unit& u) {
+  std::set<std::uint32_t> judged;
+  for (const graph::JudgedSegment& j : u.judged) judged.insert(j.readbacks.begin(), j.readbacks.end());
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+    if (u.slots[s].role == graph::SlotSite::Role::Own && u.graph.slots[s].kind == gpu::SlotKind::Bytes &&
+        u.graph.slots[s].memory == gpu::Memory::Readback && !judged.count(s))
+      return {s};
+  return {};
+}
+
+class TodaySource final : public JobSource {
+ public:
+  TodaySource(std::shared_ptr<const graph::Graph> g, std::shared_ptr<const graph::Canonical> c,
+              std::shared_ptr<const graph::Plan> p)
+      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
+    auto d = std::make_shared<Described>();
+    d->context = std::make_shared<standin::FrameContext>();
+    d->graph = g_;
+    d->canonical = c_;
+    d->plan = p_;
+    d->frameKey = 1000 + pos;
+    return d;
+  }
+
+ private:
+  std::shared_ptr<const graph::Graph> g_;
+  std::shared_ptr<const graph::Canonical> c_;
+  std::shared_ptr<const graph::Plan> p_;
+};
+
+// The GPU, played by the test: completes the oldest submission, having written each judged readback (zeros: no
+// overflow, unless `overflow` says so for that segment) and each position's output (its pattern) into the slot the
+// engine holds for that attempt's round.
+class Gpu {
+ public:
+  Gpu(gpu::trace::TraceDevice& td, std::uint32_t jitterUs, std::uint32_t seed) : td_(td), jitter_(jitterUs), rng_(seed) {}
+  ~Gpu() { stop(); }
+  std::function<bool(const SubmittedSegment&)> overflow;
+  void submitted(gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
+    std::lock_guard l(m_);
+    subs_[s] = segs;
+  }
+  // The output slot of (attempt, round): its frame unit's, which the engine asked for at record.
+  void outputAt(AttemptId att, std::uint32_t round, std::uint32_t slot) {
+    std::lock_guard l(m_);
+    outputs_[{att, round}] = slot;
+  }
+  void start() {
+    th_ = std::thread([this] { run(); });
+  }
+  void stop() {
+    stop_ = true;
+    if (th_.joinable()) th_.join();
+  }
+
+ private:
+  void run() {
+    while (!stop_) {
+      const std::vector<gpu::Serial> p = td_.pending();
+      if (p.empty()) {
+        std::this_thread::sleep_for(20us);
+        continue;
+      }
+      std::vector<SubmittedSegment> segs;
+      std::map<std::pair<AttemptId, std::uint32_t>, std::uint32_t> outs;
+      {
+        std::lock_guard l(m_);
+        if (auto it = subs_.find(p.front()); it != subs_.end()) segs = it->second;
+        outs = outputs_;
+      }
+      if (segs.empty()) {
+        std::this_thread::sleep_for(10us);
+        continue;
+      }
+      for (const SubmittedSegment& s : segs) {
+        const bool over = overflow && overflow(s);
+        for (std::uint32_t slot : s.readbacks) {
+          std::span<std::byte> b = td_.bytes(*s.recording, slot);
+          std::memset(b.data(), 0, b.size());
+          if (over && b.size() >= sizeof(gpu::BumpCounterWords)) {
+            const gpu::BumpCounterWords w{4096, 256, 256, 0};  // used past its capacity, more refused
+            std::memcpy(b.data(), &w, sizeof w);
+          }
+        }
+        if (auto it = outs.find({s.att, s.round}); it != outs.end() && !s.producer) {
+          std::span<std::byte> b = td_.bytes(*s.recording, it->second);
+          const std::vector<std::uint8_t> want = pattern(s.pos);
+          if (b.size() == want.size()) std::memcpy(b.data(), want.data(), want.size());
+        }
+      }
+      td_.complete(p.front());
+      if (jitter_) std::this_thread::sleep_for(std::chrono::microseconds(rng_() % jitter_));
+    }
+  }
+  gpu::trace::TraceDevice& td_;
+  std::uint32_t jitter_;
+  std::mt19937 rng_;
+  std::mutex m_;
+  std::map<gpu::Serial, std::vector<SubmittedSegment>> subs_;
+  std::map<std::pair<AttemptId, std::uint32_t>, std::uint32_t> outputs_;
+  std::atomic<bool> stop_{false};
+  std::thread th_;
+};
+
+struct Rig {
+  World w;
+  std::shared_ptr<const graph::ResolvedPreset> preset;
+  std::shared_ptr<const graph::Graph> g;
+  std::shared_ptr<const graph::Canonical> canonical;
+  std::shared_ptr<const graph::Plan> plan;
+  std::unique_ptr<Gpu> gpu;
+  std::unique_ptr<Engine> engine;
+
+  // `held`: the hook holds the wrapped held_frame slot (the default); false: the production rule, the output root.
+  // `tune` adjusts the engine's options; `device` the trace device's.
+  explicit Rig(bool held = true, std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0,
+               const std::function<void(EngineOptions&)>& tune = {}, std::optional<gpu::DeviceOptions> device = {})
+      : w(true, gpu::DeviceClass::VulkanCore, held ? heldOptions() : graph::test::ExecOptions{}) {
+    if (device) w.td = gpu::trace::TraceDevice::create(w.cls, gpu::trace::factsFor(w.cls), *device);
+    preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
+    g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*w.snapshot(), 1, false, false)));
+    graph::test::Planned p = graph::test::plan_of(*g, *preset, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
+    plan = p.plan;
+    gpu = std::make_unique<Gpu>(*w.td, jitterUs, 7);
+    EngineOptions o;
+    o.poolThreads = 4;
+    o.shuffleSeed = shuffle;
+    o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
+    Gpu* player = gpu.get();
+    o.onOutputSlots = [player](AttemptId att, std::uint32_t round, const std::vector<std::uint32_t>& slots) {
+      player->outputAt(att, round, slots.front());
+    };
+    if (held)
+      o.outputSlots = [](AttemptId, std::uint32_t, const graph::Unit& u) {
+        return u.kind == graph::Unit::Kind::Frame ? heldSlotOf(u) : std::vector<std::uint32_t>{};
+      };
+    if (tune) tune(o);
+    engine = std::make_unique<Engine>(w.td->device(), std::move(o));
+  }
+  ~Rig() {
+    if (engine) engine->settle(10s);
+    gpu->stop();
+    w.td->completeAll();
+    engine.reset();
+  }
+  void start(std::uint32_t positions, std::uint32_t window, std::shared_ptr<Sink> sink) {
+    EngineJob j;
+    j.spec.id = kJob;
+    j.spec.window = window;
+    j.spec.streams.push_back(StreamSpec{positions, 0});
+    j.source = std::make_shared<TodaySource>(g, canonical, plan);
+    j.registry = w.snapshot();
+    j.preset = preset;
+    j.pipelines = w.pipelines();
+    j.sinks.push_back(std::move(sink));
+    gpu->start();
+    engine->add(std::move(j));
+  }
+  Failure end() {
+    EXPECT_TRUE(engine->wait(kJob, 30s)) << "the job did not end within its bound";
+    return engine->failure(kJob);
+  }
+  std::string text() { return engine->failureText(kJob); }
+  End endOf(std::uint32_t pos) {
+    End e = End::None;
+    engine->read([&](const Core& c) {
+      if (auto it = c.positionRecords().find(Core::positionKey(kJob, 0, pos)); it != c.positionRecords().end())
+        e = it->second.end;
+    });
+    return e;
+  }
+  CoreCounters counts() {
+    CoreCounters k;
+    engine->read([&](const Core& c) { k = counters(c); });
+    return k;
+  }
+};
+
+// A raw sink collecting what it is given, in order; `gate` (when set) runs first in each delivery, on the stream thread.
+struct Collected {
+  std::mutex m;
+  std::vector<std::uint32_t> positions;
+  std::map<std::uint32_t, std::vector<std::uint8_t>> frames;
+  std::function<bool(std::uint32_t)> gate;
+  std::shared_ptr<Sink> sink() {
+    media::LoopRawSinkOptions o;
+    o.format = format();
+    o.deliver = [this](std::uint32_t p, std::span<const std::uint8_t> b) {
+      if (gate && !gate(p)) return false;
+      std::lock_guard l(m);
+      positions.push_back(p);
+      frames[p].assign(b.begin(), b.end());
+      return true;
+    };
+    std::string why;
+    auto s = media::createLoopRawSink(o, &why);
+    EXPECT_TRUE(s) << why;
+    return s;
+  }
+  std::vector<std::uint32_t> got() {
+    std::lock_guard l(m);
+    return positions;
+  }
+};
+
+void expectFrames(Collected& c, std::uint32_t n) {
+  std::lock_guard l(c.m);
+  ASSERT_EQ(c.positions.size(), n);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    EXPECT_EQ(c.positions[i], i) << "delivered out of order";
+    EXPECT_TRUE(c.frames[i] == pattern(i)) << "position " << i << "'s bytes are not what its output held";
+  }
+}
+
+// Each position delivered, and the engine holding nothing for it once settled.
+void expectDelivered(Rig& r, std::uint32_t n) {
+  for (std::uint32_t p = 0; p < n; ++p) EXPECT_EQ(r.endOf(p), End::Delivered) << "position " << p;
+  ASSERT_TRUE(r.engine->settle(10s));
+  const Engine::Holding h = r.engine->holding();
+  EXPECT_EQ(h.holds, 0u) << "a readback hold outlived its position";
+  EXPECT_EQ(h.attempts, 0u);
+}
+
+// The raw sink through the readback hold, completions shuffled: bytes equal to each output, in position order.
+TEST(SinkLoop, RawThroughTheReadbackHold) {
+  Rig r(true, /*jitterUs=*/300, /*shuffle=*/11);
+  Collected c;
+  r.start(12, 4, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  expectFrames(c, 12);
+  expectDelivered(r, 12);
+}
+
+std::vector<std::uint8_t> readAll(const std::string& path) {
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  std::vector<std::uint8_t> out;
+  if (!f) return out;
+  std::uint8_t buf[65536];
+  for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out.insert(out.end(), buf, buf + n);
+  std::fclose(f);
+  return out;
+}
+
+struct TempDir {
+  std::filesystem::path p;
+  TempDir() {
+    std::string t = (std::filesystem::temp_directory_path() / "pld-loop-sinks-XXXXXX").string();
+    p = ::mkdtemp(t.data()) ? t : std::string();
+  }
+  ~TempDir() {
+    std::error_code ec;
+    if (!p.empty()) std::filesystem::remove_all(p, ec);
+  }
+};
+
+// The FFV1 file decodes to the raw sink's frames bit for bit (M1's evidence, on the trace device): the raw sink's run
+// and the FFV1 sink's run of the same job, each through the hold with completions shuffled.
+void ffv1MatchesRaw(bool held) {
+  Collected raw;
+  {
+    Rig r(held, 300, 5);
+    r.start(10, 3, raw.sink());
+    ASSERT_EQ(r.end(), Failure::None) << r.text();
+    expectFrames(raw, 10);
+  }
+  TempDir dir;
+  ASSERT_FALSE(dir.p.empty());
+  const std::string file = (dir.p / "out.mkv").string();
+  {
+    Rig r(held, 300, 9);
+    media::LoopReadbackSinkOptions o;
+    o.format = format();
+    o.output = file;
+    std::string why;
+    auto sink = media::createLoopReadbackSink(o, &why);
+    ASSERT_TRUE(sink) << why;
+    r.start(10, 3, sink);
+    ASSERT_EQ(r.end(), Failure::None) << r.text();
+    expectDelivered(r, 10);
+  }
+  const std::string decoded = (dir.p / "decoded.rgba").string();
+  const media::RunResult d = media::run(media::pinnedTool("ffmpeg"),
+                                        {"-hide_banner", "-loglevel", "error", "-y", "-i", file, "-f", "rawvideo",
+                                         "-pix_fmt", "rgba", decoded});
+  ASSERT_EQ(d.status, 0) << d.err;
+  const std::vector<std::uint8_t> bytes = readAll(decoded);
+  ASSERT_EQ(bytes.size(), 10 * kFrame);
+  for (std::uint32_t p = 0; p < 10; ++p)
+    EXPECT_TRUE(std::equal(raw.frames[p].begin(), raw.frames[p].end(), bytes.begin() + std::ptrdiff_t(p * kFrame)))
+        << "frame " << p << " of the FFV1 file differs from the raw sink's";
+  const media::RunResult probe = media::run(media::pinnedTool("ffprobe"),
+                                            {"-v", "error", "-select_streams", "v:0", "-show_entries",
+                                             "stream=codec_name,pix_fmt", "-of", "csv=p=0", file});
+  EXPECT_EQ(probe.status, 0) << probe.err;
+  EXPECT_NE(probe.out.find("ffv1"), std::string::npos) << probe.out;
+}
+TEST(SinkLoop, Ffv1DecodesToTheRawFrames) { ffv1MatchesRaw(true); }
+
+// S2: the sink's I/O never blocks a hook. Position 0's delivery waits until the hooks of the positions behind it have
+// run and taken their holds (3 more in a window of 4); a hook that waited on the sink would never get there.
+TEST(SinkLoop, HooksNeverWaitOnTheSink) {
+  Rig r(true, 100, 3);
+  Collected c;
+  std::atomic<bool> reached{false};
+  Engine* engine = r.engine.get();
+  c.gate = [&](std::uint32_t p) {
+    if (p != 0) return true;
+    const auto until = std::chrono::steady_clock::now() + 20s;
+    while (std::chrono::steady_clock::now() < until) {
+      if (engine->holding().holds >= 3) {
+        reached = true;
+        break;
+      }
+      std::this_thread::sleep_for(1ms);
+    }
+    return true;
+  };
+  r.start(8, 4, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  EXPECT_TRUE(reached.load()) << "the hooks of later positions did not run while position 0's I/O was held";
+  expectFrames(c, 8);
+  expectDelivered(r, 8);
+}
+
+// S7: a failed I/O at position k ends the job by name; nothing above k reaches the sink; k is committed and never
+// delivered; what was delivered before it stays delivered.
+TEST(SinkLoop, FailedIoAtKStopsTheJob) {
+  Rig r(true, 200, 4);
+  Collected c;
+  std::atomic<std::uint32_t> above{0};
+  c.gate = [&](std::uint32_t p) {
+    if (p > 3) ++above;
+    return p != 3;
+  };
+  r.start(12, 4, c.sink());
+  ASSERT_EQ(r.end(), Failure::Sink) << r.text();
+  EXPECT_NE(r.text().find("position 3 could not be delivered"), std::string::npos) << r.text();
+  EXPECT_EQ(above.load(), 0u) << "a position above the failed one reached the sink";
+  EXPECT_EQ(c.got(), (std::vector<std::uint32_t>{0, 1, 2}));
+  for (std::uint32_t p = 0; p < 3; ++p) EXPECT_EQ(r.endOf(p), End::Delivered) << "position " << p;
+  EXPECT_EQ(r.endOf(3), End::Committed);
+  for (std::uint32_t p = 4; p < 12; ++p) {
+    const End e = r.endOf(p);
+    EXPECT_TRUE(e == End::None || e == End::Abandoned) << "position " << p;
+  }
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(r.engine->holding().holds, 0u);
+}
+
+// The same through ffmpeg: an output it cannot open is a failed I/O of the stream, by name, with ffmpeg's words.
+TEST(SinkLoop, FfmpegThatCannotWriteFailsByName) {
+  Rig r;
+  TempDir dir;
+  media::LoopReadbackSinkOptions o;
+  o.format = format();
+  o.output = (dir.p / "missing" / "out.mkv").string();
+  std::string why;
+  auto sink = media::createLoopReadbackSink(o, &why);
+  ASSERT_TRUE(sink) << why;
+  r.start(6, 3, sink);
+  ASSERT_EQ(r.end(), Failure::Sink) << r.text();
+  EXPECT_NE(r.text().find("ffmpeg"), std::string::npos) << r.text();
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(r.engine->holding().holds, 0u);
+}
+
+// S7: a stop during a commit. Position 2's I/O is in flight when the job is cancelled: its check passed, so it is
+// delivered; nothing after it is committed; the sink finishes with the positions committed.
+TEST(SinkLoop, StopDuringACommit) {
+  Rig r(true, 100, 6);
+  Collected c;
+  std::mutex m;
+  std::condition_variable cv;
+  bool inFlight = false, cancelled = false;
+  c.gate = [&](std::uint32_t p) {
+    if (p != 2) return true;
+    std::unique_lock l(m);
+    inFlight = true;
+    cv.notify_all();
+    cv.wait_for(l, 20s, [&] { return cancelled; });
+    return true;
+  };
+  r.start(10, 4, c.sink());
+  {
+    std::unique_lock l(m);
+    ASSERT_TRUE(cv.wait_for(l, 20s, [&] { return inFlight; }));
+  }
+  r.engine->cancel(kJob);
+  std::this_thread::sleep_for(50ms);  // the stop reaches the core while the I/O is held
+  {
+    std::lock_guard l(m);
+    cancelled = true;
+  }
+  cv.notify_all();
+  ASSERT_EQ(r.end(), Failure::Cancelled) << r.text();
+  EXPECT_EQ(c.got(), (std::vector<std::uint32_t>{0, 1, 2}));
+  EXPECT_EQ(r.endOf(2), End::Delivered);
+  for (std::uint32_t p = 3; p < 10; ++p) EXPECT_NE(r.endOf(p), End::Delivered) << "position " << p;
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(r.engine->holding().holds, 0u) << "a stopped job's outputs were not discarded";
+}
+
+// A hold refused for good (Never: here, the named slot is no Readback slot) ends the job by name at its first frame,
+// with no retry.
+TEST(SinkLoop, HoldRefusedForGoodEndsTheJob) {
+  Rig r(true, 0, 0, [](EngineOptions& o) {
+    o.outputSlots = [](AttemptId, std::uint32_t, const graph::Unit& u) {
+      std::vector<std::uint32_t> s;
+      if (u.kind != graph::Unit::Kind::Frame) return s;
+      for (std::uint32_t i = 0; i < u.slots.size(); ++i)
+        if (u.slots[i].last_segment >= 0 && u.graph.slots[i].memory != gpu::Memory::Readback) return std::vector{i};
+      return s;
+    };
+  });
+  Collected c;
+  r.start(6, 2, c.sink());
+  ASSERT_EQ(r.end(), Failure::HoldRefused) << r.text();
+  EXPECT_NE(r.text().find("refused for good"), std::string::npos) << r.text();
+  EXPECT_TRUE(c.got().empty());
+  EXPECT_EQ(r.counts().retries, 0u) << "a hold refused for good was retried";
+}
+
+// A hold refused, not for good (the layer's OwnEvent(ReadsInHook)): the segment is rejected by name and the attempt
+// retries; the retry's output is held and delivered.
+TEST(SinkLoop, HoldRefusedInTheHookRetries) {
+  std::atomic<std::uint32_t> refused{0};
+  Rig r(true, 0, 0, [&](EngineOptions& o) {
+    o.refuseHold = [&](std::uint32_t pos, std::uint32_t round) {
+      const bool no = pos == 1 && round == 0;
+      refused += no;
+      return no;
+    };
+  });
+  Collected c;
+  r.start(4, 2, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  EXPECT_GE(refused.load(), 1u);
+  EXPECT_GE(r.counts().retries, 1u);
+  expectFrames(c, 4);
+  expectDelivered(r, 4);
+}
+
+// ... and past the retry bound, the job ends by name.
+TEST(SinkLoop, HoldRefusedEveryTimeEndsAtTheRetryBound) {
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.refuseHold = [](std::uint32_t pos, std::uint32_t) { return pos == 1; }; });
+  Collected c;
+  r.start(4, 2, c.sink());
+  ASSERT_EQ(r.end(), Failure::RetryLimit) << r.text();
+  for (std::uint32_t p : c.got()) EXPECT_EQ(p, 0u) << "a position at or past the refused one reached the sink";
+}
+
+// The same raw and FFV1 runs with the production rule: the hook holds the output root's own Readback slot. Disabled
+// until N3's readback-root row (branch c12/n3-readback-root) lands: today N3 keeps every root's slot, the layer refuses a
+// hold on a kept slot for good, and so every loop-path output job ends by name (HoldRefused) at its first frame.
+TEST(SinkLoop, DISABLED_ThroughTheOutputRoot) {
+  Rig r(false, 300, 11);
+  Collected c;
+  r.start(12, 4, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  expectFrames(c, 12);
+  expectDelivered(r, 12);
+  ffv1MatchesRaw(false);
+}
+
+}  // namespace
+}  // namespace palladion::render::loop
