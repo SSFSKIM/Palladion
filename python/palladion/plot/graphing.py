@@ -70,7 +70,7 @@ from palladion.geometry.line import DashedLine
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import add, mul
-from palladion.mobject.values import fold, split_constant
+from palladion.mobject.values import fold, split_constant, static
 from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
@@ -136,6 +136,69 @@ def clip_to_box(polygon) -> list:
         if not pts:
             break
     return pts
+
+
+_RECTANGLE_POINTS: list = []  # a fresh `Rectangle()`'s control points, made once (`_strip_rectangle`)
+_ANCHORS = np.array([0, 3, 4, 7, 8, 11, 12, 15])  # its anchors, in `_anchor_array`'s order
+
+
+def _strip_rectangle(corners):
+    """The rectangle Manim makes for a Riemann strip: the box of the three corners, clipped
+    whole to the clip box (an empty clip, a point at the origin), as `Rectangle().replace(
+    VGroup(*map(VectorizedPoint, box)), stretch=True)` makes it, without making the
+    handles. The replacement's arithmetic is run on the points themselves, operation for
+    operation and in its order (an extent the max less the min, a centre the mean of the
+    anchors' min and max, equal values chosen as the reductions choose them, Manim's
+    stretch about the centre, then the shift), so the control points are those to the bit;
+    the rectangle is a `Rectangle` as its constructor leaves one (`test_strip_rectangle.py`
+    holds the two equal)."""
+    from palladion.geometry import Rectangle
+
+    lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
+    box = [lo, np.array((hi[0], lo[1], lo[2])), hi, np.array((lo[0], hi[1], lo[2]))]
+    theme = current_theme()
+    hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
+    if not (-hx <= lo[0] and hi[0] <= hx and -hy <= lo[1] and hi[1] <= hy):  # inside, the clip changes nothing
+        box = clip_to_box(box)
+    # A VectorizedPoint at p holds 0 + (p - 0). The group's extent along a dimension is its
+    # members' extrema reduced in order, a later member's equal value taken; its centre's
+    # extrema keep the first of equal values.
+    box = [np.asarray(p, dtype=float) - 0.0 + 0.0 for p in box] or [np.zeros(3)]
+    extent, centre = [], []
+    for d in range(3):
+        a = b = c = e = float(box[0][d])
+        for p in box[1:]:
+            v = float(p[d])
+            a, b = (a if a < v else v), (b if b > v else v)
+            c, e = (v if v < c else c), (v if v > e else e)
+        extent.append(b - a)
+        centre.append((c + e) / 2)
+
+    if not _RECTANGLE_POINTS:
+        _RECTANGLE_POINTS.append(np.array(Rectangle()._pts, dtype=float))
+    points = _RECTANGLE_POINTS[0].copy()
+    for d in (0, 1):  # stretch_to_fit_width, then stretch_to_fit_height
+        old = float(np.max(points[:, d])) - float(np.min(points[:, d]))
+        if old == 0:
+            continue
+        factor = extent[d] / old
+        about = _anchor_centre(points)
+        points = points - about
+        points[:, d] *= factor
+        points += about
+    points += np.array(centre) - _anchor_centre(points)
+
+    rect = Rectangle.__new__(Rectangle)
+    VMobject.__init__(rect, color=WHITE)  # what Rectangle() gives its Polygram, which keeps no state of its own
+    rect._set_points(static(points))  # its points the constant array the SDK hands out, as the edits leave them
+    rect.grid_lines = VGroup()
+    return rect
+
+
+def _anchor_centre(points: np.ndarray) -> np.ndarray:
+    """A rectangle's `get_center()` from its points: the mean of its anchors' min and max."""
+    anchors = points[_ANCHORS]
+    return np.array([(float(np.min(anchors[:, d])) + float(np.max(anchors[:, d]))) / 2 for d in range(3)])
 
 
 def _colour_sequence(color) -> bool:
@@ -405,9 +468,6 @@ class GraphMethods:
                                stroke_width: float = 1, stroke_color=BLACK, fill_opacity: float = 1,
                                color=(BLUE, GREEN), show_signed_area: bool = True, bounded_graph=None,
                                blend: bool = False, width_scale_factor: float = 1.001) -> VGroup:
-        from palladion.geometry import Rectangle
-        from palladion.mobject import VectorizedPoint
-
         if varies(dx):
             raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
                             "needs a fixed step: give dx a number, not a value that varies")
@@ -453,11 +513,7 @@ class GraphMethods:
                 y_point = bounded_graph.underlying_function(x)
             corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width_scale_factor * dx, y_point),
                        graph_point]
-            # The rectangle Manim makes (the box of the three points), clipped whole to the box.
-            lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
-            box = clip_to_box([lo, (hi[0], lo[1], lo[2]), hi, (lo[0], hi[1], lo[2])])
-            points = VGroup(*map(VectorizedPoint, box or [np.zeros(3)]))
-            rect = Rectangle().replace(points, stretch=True)
+            rect = _strip_rectangle(corners)
             rectangles.add(rect)
             # A rectangle below the axis is drawn in the inverted colour.
             if self.p2c(graph_point)[1] < y_point and show_signed_area:
