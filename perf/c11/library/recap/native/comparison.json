@@ -1,0 +1,222 @@
+{
+  "versions": {
+    "recap": {
+      "edit_sha256": "f98502e94c4041fe2773e501a0e00bab1c36870d163f223a05eee5d3ff419323",
+      "original": {
+        "package_hash": "949b07b4c6797b309e0cf0b5541940db93b4495179a947c1e81e8cfad28612ac",
+        "schema_version": 34,
+        "positions": 1439,
+        "nodes": {
+          "Group": 1,
+          "Text": 12,
+          "Glyph": 292,
+          "Path2D": 5,
+          "Equation": 11
+        },
+        "blobs": 0,
+        "key_digest": "20df34caad362a880597524002c87d79025ba9c17160d0ec50c62313703c420f",
+        "distinct": 756,
+        "runs": 776,
+        "eight_step_digest": "42eaad19d6d3971a4b1be8fc1c18d53cba4bafcb3afd827c038fe2cbc3e38a31"
+      },
+      "edit": {
+        "package_hash": "70e26a2f690aa19f9ff659a44fc09c28fcbcb4bc2623158f9a70f33424ed8a68",
+        "schema_version": 34,
+        "positions": 1439,
+        "nodes": {
+          "Group": 1,
+          "Text": 12,
+          "Glyph": 294,
+          "Path2D": 5,
+          "Equation": 11
+        },
+        "blobs": 0,
+        "key_digest": "34e7d11d8bc886519aa1ba25306f95270da3ac2207845bb1774a76886c9522fb",
+        "distinct": 756,
+        "runs": 776,
+        "eight_step_digest": "3f97cb1e847c52e9658cccdec91c648b0df43ea99b1ba0f787caf8ff0a2178ae"
+      },
+      "revision": {
+        "one": {
+          "changed": 762,
+          "changed_ranges": [
+            [
+              677,
+              1439
+            ]
+          ],
+          "shared_distinct": 450,
+          "new_distinct": 306
+        },
+        "eight": {
+          "changed": 762,
+          "changed_ranges": [
+            [
+              677,
+              1439
+            ]
+          ],
+          "shared_distinct": 452,
+          "new_distinct": 329
+        }
+      }
+    },
+    "recap_native": {
+      "edit_sha256": "49d930a74e53d25025ae0515a5a32ea824b9634de8a0f63b5513a16157d37970",
+      "original": {
+        "package_hash": "cee402c6acb309c8d364a7e9b66dc49d41961a1f1ad239c1e566bfe3c8a6c0cf",
+        "schema_version": 34,
+        "positions": 1439,
+        "nodes": {
+          "Group": 1,
+          "Text": 12,
+          "Glyph": 292,
+          "Path2D": 5,
+          "Equation": 11
+        },
+        "blobs": 0,
+        "key_digest": "4df63f2eb2e9c8dd76b6f1131b2d2a3fb46a4f0c759afbe40e1285939e8ebab6",
+        "distinct": 756,
+        "runs": 776,
+        "eight_step_digest": "a8913cf02bffa84915c0dbba95350cb192ede19bd7c3a3dfd0ca0099b3f7fbbe"
+      },
+      "edit": {
+        "package_hash": "38ce4b88c2b3b816ba0fac22a4911b4715b4e400f1a3a9714ddcc9ac8b6f9860",
+        "schema_version": 34,
+        "positions": 1439,
+        "nodes": {
+          "Group": 1,
+          "Text": 12,
+          "Glyph": 294,
+          "Path2D": 5,
+          "Equation": 11
+        },
+        "blobs": 0,
+        "key_digest": "ceea62c58b9dbdb91433d908815da3a22f0b25d1f93a6f543fe2265cb4e05832",
+        "distinct": 756,
+        "runs": 776,
+        "eight_step_digest": "288ec92fc382ba792216734e09aaf9c7a73f8c952116763af9feb4a909c9a50b"
+      },
+      "revision": {
+        "one": {
+          "changed": 762,
+          "changed_ranges": [
+            [
+              677,
+              1439
+            ]
+          ],
+          "shared_distinct": 450,
+          "new_distinct": 306
+        },
+        "eight": {
+          "changed": 762,
+          "changed_ranges": [
+            [
+              677,
+              1439
+            ]
+          ],
+          "shared_distinct": 452,
+          "new_distinct": 329
+        }
+      }
+    }
+  },
+  "migration": {
+    "original": {
+      "one": {
+        "changed": 108,
+        "changed_ranges": [
+          [
+            528,
+            556
+          ],
+          [
+            628,
+            668
+          ],
+          [
+            678,
+            718
+          ]
+        ],
+        "shared_distinct": 648,
+        "new_distinct": 108
+      },
+      "eight": {
+        "changed": 111,
+        "changed_ranges": [
+          [
+            527,
+            556
+          ],
+          [
+            627,
+            668
+          ],
+          [
+            677,
+            718
+          ]
+        ],
+        "shared_distinct": 670,
+        "new_distinct": 111
+      },
+      "overlay_1080p_one_step": {
+        "positions": 108,
+        "equal": 0,
+        "pixels": 150328,
+        "cells": 4049
+      },
+      "peak_pixels": 2676
+    },
+    "edit": {
+      "one": {
+        "changed": 108,
+        "changed_ranges": [
+          [
+            528,
+            556
+          ],
+          [
+            628,
+            668
+          ],
+          [
+            678,
+            718
+          ]
+        ],
+        "shared_distinct": 648,
+        "new_distinct": 108
+      },
+      "eight": {
+        "changed": 111,
+        "changed_ranges": [
+          [
+            527,
+            556
+          ],
+          [
+            627,
+            668
+          ],
+          [
+            677,
+            718
+          ]
+        ],
+        "shared_distinct": 670,
+        "new_distinct": 111
+      },
+      "overlay_1080p_one_step": {
+        "positions": 108,
+        "equal": 0,
+        "pixels": 149946,
+        "cells": 4083
+      },
+      "peak_pixels": 2676
+    }
+  }
+}
