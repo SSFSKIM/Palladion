@@ -55,11 +55,52 @@ Support make(const Pose& h, P radius) {
   return out;
 }
 
+// Use just the four edge bounds, not the intersection with the
+// screen-aligned box. Invert each adjacent intersection onto the
+// physical plane, narrow it to a float pair, then project it back.
+// Snap to a fixed 1/256 pixel grid for this control only.
+struct Launch {
+  std::array<P,4> screen;
+  explicit Launch(const Pose& h,const Support& proxy) {
+    auto m=h.clip();
+    const double winding=cross(h.a.x,h.a.y)>0?1:-1;
+    for (int i=0;i<4;++i) {
+      const auto a=proxy.edges[(i+3)%4], b=proxy.edges[i];
+      const Matrix axes{a.n,b.n};
+      const P q=axes.inverse()({a.hi,b.hi});
+      if (!(h.w(q)>0)) throw std::domain_error("quad crossed inverse horizon");
+      const auto v=h.at(q);
+      const P u{float(v.x),float(v.y)};
+      auto row=[&](int j){return m.m[j][0]*u.x+m.m[j][1]*u.y+m.m[j][3];};
+      if (!(row(3)>0)) throw std::domain_error("rounded quad crossed forward horizon");
+      auto snap=[](double x){return std::round(256*x)/256;};
+      screen[i]={snap(half*row(0)/row(3)),snap(-half*row(1)/row(3))};
+    }
+    // A snapped quad must remain convex, including for a reflection.
+    for (int i=0;i<4;++i) {
+      const P p=screen[i], e=screen[(i+1)%4]-p, n{e.y,-e.x};
+      if (!(winding*dot(n,proxy.edges[i].n)>0)) throw std::domain_error("reversed edge");
+      if (!(cross(e,screen[(i+2)%4]-p)*cross(e,screen[(i+3)%4]-p)>0))
+        throw std::domain_error("nonconvex launch");
+    }
+  }
+  bool covers(P q) const {
+    bool left=true,right=true;
+    for (int i=0;i<4;++i) {
+      const P p=screen[i];
+      const double d=cross(screen[(i+1)%4]-p,q-p);
+      left&=d>0;right&=d<0;
+    }
+    return left||right;
+  }
+};
+
 int test() {
   const Matrix identity{{1,0},{0,1}};
   int missed=0;
   for (int scene=0;scene<5;++scene) {
     int required=0,boxes=0,tight=0,holes=0,zero=0,old=0,refused=0,off=0;
+    int four=0,fourMissing=0,ordinary=0;
     Poses path;
     for (int j=0;j<8;++j) {
       double t=j/7., angle=.18+1.04*t;
@@ -77,6 +118,7 @@ int test() {
       catch (const std::domain_error&) { ++refused; }
       for (auto h:path) {
         const auto proxy=make(h,radius);
+        const Launch launch(h,proxy);
         int hits=0;
         for (int y=-half;y<half;++y) for (int x=-half;x<half;++x) {
           P p{x+.5,y+.5};
@@ -85,9 +127,14 @@ int test() {
             const P q=p+offsets[k];
             const bool launched=proxy.covers(q);
             hits+=launched;boxes+=proxy.box(q);tight+=launched;
+            const bool plane=launch.covers(q);
+            four+=plane;
+            const bool legacy=normal.covers(h.at(q));
+            ordinary+=legacy;
             if (!ink) continue;
+            fourMissing+=!plane;
             ++required;
-            old+=!normal.covers(h.at(q));
+            old+=!legacy;
             holes+=!launched;zero+=!launched&&k==0;
           }
         }
@@ -96,9 +143,10 @@ int test() {
     }
     std::cout<<"viewport case="<<scene<<" required="<<required<<" oldMissing="<<old
              <<" previousDeclines="<<refused<<" box="<<boxes<<" tight="<<tight
+             <<" ordinary="<<ordinary<<" quad="<<four<<" quadMissing="<<fourMissing
              <<" holes="<<holes<<" missingSample0="<<zero<<" empty="<<off<<'\n';
     if (!required || (scene&&refused!=3) || tight>=boxes) return 3;
-    missed+=holes;
+    missed+=holes+fourMissing;
   }
   if (missed) return 4;
   auto rejects=[](Pose h,P r) {
