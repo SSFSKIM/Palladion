@@ -210,3 +210,41 @@ The earlier store-only control passed all dense checks but
 yielded the guest at the closing priority check (status 77).
 The integrated run above exited cleanly and matched all six
 earlier image hashes, owner hashes and fresh support checks.
+
+## Four frames resident together
+
+[Window test](lift24-window.counts), `c355d0127`, same target and
+guard with `lift24.py --window`. Keep **all four** positions alive.
+One evaluator per package updates A in presentation order, then B
+as 201,198,200,199 and C as 200,201,199,198. Every position binds
+its package **and** frame, including the selector, labels and colour
+packets. A frame's preview reaches the viewer before its side
+raster. The window is complete only after all four final updates.
+No concurrent or atomic multi-frame swap is implied.
+
+| Window | Replaced tile-frames / 32,400 | Pilot + additional solves | Segments incl. opening | Producer retained B | Total wire B |
+|---|---:|---:|---:|---:|---:|
+| A | 32,400 | 10,061,080 + 10,301,810 | 14,007,273 | 25,986,352 | 2,791,111 |
+| B | 2,049 | 889,761 + 934,658 | 368,397 | 25,894,496 | 832,208 |
+| C | 1,927 | 892,689 + 930,647 | 368,397 | 25,922,480 | 762,051 |
+
+The last edit touched fewer tiles, but pilot work actually grew.
+Both edits still expand changed geometry at 25 instants per frame.
+The first edit read 2,930,545 compressed donor bytes and sent
+683,915 B preview colour, 15,305 B labels and 132,988 B refinement
+including selectors. The second read 2,830,539 B and sent 612,610,
+16,874 and 132,567 B respectively. The four full decoded viewers
+held another 82,944,800 B. Peak RSS including audit was 583,608 KiB.
+These are four adjacent exposures on one moving shot, not a
+long-running memory bound, a transport timing or four independent
+wins that can be multiplied.
+
+After each complete window, reopen and check in presentation
+order. All 24 images and 12 opening planes were exact. Frame 200
+also reproduced the single-position hashes. All 44 misrouted
+packets, including independently relabelled selectors with renewed
+checksums, were refused before mutation. The first run hard-coded
+200 in some diagnostic rows despite using the right render times.
+This receipt is from the corrected run. All 24 image and owner
+hashes matched across the two runs, and the replay counters now
+identify the actual frame even when requests arrive out of order.
