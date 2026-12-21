@@ -803,7 +803,13 @@ TEST(SinkLoop, HoldRefusedInTheHookGoesColdWithoutALoan) {
   EXPECT_EQ(lent.load(), 1u) << "the position borrowed again";
   EXPECT_EQ(unlent.load(), 1u);
   EXPECT_EQ(k.retries, 0u) << "a refused hold was counted as a retry";
-  EXPECT_EQ(k.cold, 1u);
+  // Its producer's death can cost a reader of the shared product a turn too (LostSource): counted apart.
+  std::vector<std::uint32_t> refused;
+  r.engine->read([&](const Core& core) {
+    for (const auto& [id, a] : core.attemptRecords())
+      if (a.cause == Cause::HoldRefused) refused.push_back(a.pos);
+  });
+  EXPECT_EQ(refused, std::vector<std::uint32_t>{1});
   expectFrames(c, 4);
   expectDelivered(r, 4);
 }
