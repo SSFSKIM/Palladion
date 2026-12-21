@@ -92,6 +92,7 @@ inline void moveStudy(const World& world,int frame){
         if(prior==0&&next==1)curved::insist(!picks&&arrived,"shutter-only change missing");
         if(prior==1&&next==2)curved::insist(picks,"opening change missing");
         if(selected)patch.print(selected*8,entries,4*entries);
+        curved::insist(next!=3||!entries,"offscreen removal retraced the scene");
         for(int i=0;i<siteCount;++i)
             curved::insist(same(film[i],fresh[i])&&same(film[i].exposure.code(),fresh[i].exposure.code()),
                            "motion film mismatch");
