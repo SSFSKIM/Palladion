@@ -39,3 +39,14 @@ stackReference scenes=768 constants=0 verticals=0 nonverticalPairs=145920 parall
 stackSamples policy=centre pixels=768 blockTests=3072 blockDepths=1176 blocks=1176 inkDepths=6144 outside=3072 occluded=1176 eligible=1896 pointTests=0 pointMiss=0 fractions=948 layerStores=948 dropped=0 laneLayers=1896 orderTests=276 depthTies=0 greenFirst=0 laneHalfRG=3072 meanHalfRG=684
 stackSamples policy=point pixels=768 blockTests=3072 blockDepths=1176 blocks=1176 inkDepths=6144 outside=3072 occluded=1176 eligible=1896 pointTests=1896 pointMiss=703 fractions=0 layerStores=806 dropped=0 laneLayers=1193 orderTests=122 depthTies=0 greenFirst=0 laneHalfRG=3072 meanHalfRG=684
 stackPASS sweeps=4 poses=3072
+# Two-ring streaming study d4066bf8afb292855a5b97cefad0ef1990c2bf78; original rows above matched again.
+stackRingSweep path=0 floatDiff=0 floatRms=4.06695e-09 floatMax=1.49012e-08 doubleDiff=0 doubleRms=0 doubleMax=0
+stackRingSweep path=1 floatDiff=0 floatRms=4.2959e-09 floatMax=1.45588e-08 doubleDiff=0 doubleRms=1.91868e-17 doubleMax=5.55112e-17
+stackRingSweep path=2 floatDiff=0 floatRms=4.50293e-09 floatMax=1.75615e-08 doubleDiff=0 doubleRms=1.92241e-17 doubleMax=1.11022e-16
+stackRingSweep path=3 floatDiff=0 floatRms=6.1863e-09 floatMax=2.27888e-08 doubleDiff=0 doubleRms=2.46522e-17 doubleMax=1.11022e-16
+stackRings precision=32 scenes=3072 workspace_B=424 peakSourceQueue=8 extrema=68879 cuts=37519 distances=162835 sourceReads=210963 keptWrites=151187 discardedEmits=55714 intersections=50864 pieces=6614 areas=10039 areaReads=2522
+stackRings precision=64 scenes=3072 workspace_B=832 peakSourceQueue=8 extrema=68879 cuts=37519 distances=162835 sourceReads=210963 keptWrites=151187 discardedEmits=55714 intersections=50864 pieces=6614 areas=10039 areaReads=2522
+stackRingMotion poses=3072 collapsed=0 poseCodes=0 floatMax=8.19125e-08 doubleMax=1.66533e-16
+stackRingStress extra=1025 cumulativeCollapsed=1 cumulativePoseCodes=0 floatMax=8.19125e-08 doubleMax=1.66533e-16 sliver=1.42109e-14
+stackRingThreshold probes=510 floatDiff=255 doubleDiff=0
+stackRingPASS comparisons=4607

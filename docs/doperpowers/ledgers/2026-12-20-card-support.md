@@ -289,6 +289,38 @@ Area alone defines no sample-zero pick; the recorded ID differences
 compare the full-footprint and four-point models only. Reproduce
 as above with projective.cpp at `25e52fed4`.
 
+### Stream the intersections, keep the numerical choices explicit
+
+[Two working rings](2026-12-20-card-support/stack-rings.h) suffice
+for this **alternative area policy**. Clip a convex polygon by popping
+only its initial vertices and appending survivors and crossings to
+the same queue. Stream the part outside a blocker into a second
+ring. On that ring, stream rejected pieces directly to a fan area
+sum. Charge a new intersection to both sides where needed. Reuse
+the closing signed distance; there is no distance array.
+
+The [follow-up](2026-12-20-card-support/stack.counts) at `d4066bf8a`
+matched the earlier rows and compared both precisions against
+the independent sweep. In the four moving tests the streaming
+route did 162,835 signed distances and 50,864 intersections vs
+155,168 and 49,690 for the earlier bounded partition. It gives up
+the disjoint-box shortcut. Named working storage fell from 12,368 B
+to **832 B in binary64 or 424 B in binary32**. This excludes counters,
+scalar temporaries, caller data and compiler spills; it does not
+predict register use. The ring occupancy reached eight, but each
+ring reserves 24 rather than treating that observation as a limit.
+
+* Both routes matched all 384 rounded pairs. Maximum per-pose
+  linear error was 1.67e-16 in double and 8.20e-8 in float (rounded
+  up). The float variant forms line coefficients in double before
+  narrowing, not an all-float setup.
+* A separate 1,024-case stress set and a width 2⁻⁴⁶ sliver added
+  no rounded differences; float lost the positive sliver.
+* Deliberately straddling all 255 sRGB thresholds by ±2⁻³⁶ in
+  linear area changed 255 of 510 float results and no double
+  results. That is a sensitivity test, not a failure rate. A
+  smaller working set is not a proof of identical output codes.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
