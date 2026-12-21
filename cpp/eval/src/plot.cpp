@@ -137,6 +137,16 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   retained_spans(t0, t1, cuts, [&](double lo, double hi) {
     auto part = plot_breaks(program, lo, hi, box);
     if (part.truncated) out.complete = false;
+    // A declared endpoint belongs to the drawing even when the break search
+    // stops short of it. Keep it separate from the neighboring run; the
+    // writer drops a nonfinite point. Domain and trim ends get no such override.
+    if (!cuts.empty()) {
+      auto& pieces = part.pieces;
+      if ((pieces.empty() || pieces.front().t0 != lo) && std::binary_search(cuts.begin(), cuts.end(), lo))
+        pieces.insert(pieces.begin(), PlotPiece{lo, lo});
+      if ((pieces.empty() || pieces.back().t1 != hi) && std::binary_search(cuts.begin(), cuts.end(), hi))
+        pieces.push_back({hi, hi});
+    }
     if (breaks.pieces.empty())
       breaks.pieces = std::move(part.pieces);
     else
@@ -243,7 +253,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) {
-      // A trim that intersects a retained run at just its end: a dot, as in undashed_cut.
+      // A declared endpoint isolated by a trim or automatic break: a dot, as in undashed_cut.
       // The uncut degenerate domain keeps its original empty sampling.
       if (!cuts.empty()) {
         writer.lift();
