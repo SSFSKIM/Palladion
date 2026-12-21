@@ -46,7 +46,7 @@ struct Crossing {
 };
 
 inline void checkWorld(){
-    for(int variant:{0,1,2})for(int i=0;i<=256;++i){
+    for(int variant:{0,1,2,3})for(int i=0;i<=256;++i){
         const auto world=Crossing::pose(variant,i/256.);
         for(P centre:{P{.5,.5},P{24.5,16.5},P{47.5,31.5}}){
             const auto local=Crossing::local(world,centre);

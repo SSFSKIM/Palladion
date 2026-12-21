@@ -417,11 +417,12 @@ private:
                  <<" mismatches=0\n";
     }
 
-    // Negative control: carry the original cold hold certificate
-    // forward unchanged into subsequent edits.
+    // Second route: no held-colour certificate, so the output of
+    // every edit is a complete donor. Keep only one live film. A
+    // changed dependency other than green translation rebuilds the
+    // affected frame with the exact fold, not a dense scalar repair.
     static void chain(){
         Film film;
-        Holds original{};
         CrossFold folded,oracle;
         FoldCost build,checks;
         int current=-1;
@@ -445,8 +446,8 @@ private:
                 else {++skips;continue;}
                 for(int y=0;y<h;++y){
                     auto& row=film[f*h+y];
-                    if(rebuild)original[f*h+y]=foldRow<true>(folded,next,y,row,build);
-                    else update(prior,next,plan,y,row,original[f*h+y],before,after,m);
+                    if(rebuild)foldRow<false>(folded,next,y,row,build);
+                    else update(prior,next,plan,y,row,0,before,after,m);
                 }
             }
             // Check only once all writes are complete. No reference
@@ -460,7 +461,7 @@ private:
                 }
             }
             const long solves=m.oldReads+m.newReads+m.tagReads;
-            slab::require(rebuilds+repairs+skips==frames,"cross chain accounting");
+            slab::require(!m.flat&&rebuilds+repairs+skips==frames,"cross chain accounting");
             if(current==target)slab::require(skips==frames&&!solves&&!m.words,"cross no-op");
             if(target==3)slab::require(repairs&&rebuilds&&skips,"missing mixed edit");
             std::cout<<"crossChain from="<<current<<" to="<<target<<" reuseFrames="<<skips

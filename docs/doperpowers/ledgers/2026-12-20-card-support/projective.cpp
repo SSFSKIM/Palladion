@@ -182,7 +182,7 @@ int main(){
     stack::trial::checkWorld();
     stack::trial::crossCutControls();
     stack::trial::crossAreaControls();
-    for(int i:{0,1,2})stack::trial::audit(i);
+    for(int i:{0,1,2,3})stack::trial::audit(i);
     std::cout<<"crossPASS\n";
   } catch(const std::exception& e){
     std::cerr<<"crossFAIL "<<e.what()<<'\n';
