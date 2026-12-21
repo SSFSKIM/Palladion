@@ -10,7 +10,7 @@ target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/
 # Explicit test programs: only the legacy process links the old renderer.
 add_executable(pld-first-3d tests/first_3d.cpp)
 target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_engine pld_loop_outputs
-  pld_loop_sinks pld_view3d pld_gpu_trace pld_motion_reference)
+  pld_loop_sinks pld_view3d pld_gpu_trace pld_motion_reference pld_loop_present_shaders)
 add_executable(pld-source-legacy tests/legacy.cpp)
 target_link_libraries(pld-source-legacy PRIVATE pld_render_delegate)
 foreach(target pld-first-3d pld-source-legacy)

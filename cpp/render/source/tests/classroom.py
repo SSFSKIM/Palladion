@@ -62,7 +62,7 @@ def check(label, actual, expected, first, count, width, height, *, classified=Fa
     print(f"{label}: changed_pixels={pixels} changed_bytes_RGBA={changed.tolist()} "
           f"max_abs_RGBA={maxima.tolist()} mean_abs_RGBA={(totals / (width*height*count)).tolist()}", flush=True)
     if classified and maxima.max() == 1 and maxima[3] == 0:
-        print("Every changed channel is a one-code RGB difference explained by composite contraction.")
+        print("Every changed channel is a one-code RGB difference accounted for by the controls.")
         return
     raise ValueError(f"{label}: differences need attribution; raw inputs retained")
 
@@ -75,6 +75,34 @@ def decode(movie, width, height, count):
         raise ValueError(f"wrong FFV1 stream: {streams}")
     return run(tool("ffmpeg"), "-v", "error", "-xerror", "-i", movie, "-fps_mode", "passthrough",
                "-pix_fmt", "rgba", "-f", "rawvideo", "-", capture=True)
+
+
+def classify(build, package, out, settings, params, actual, legacy):
+    # Require exact replay when BOTH old arithmetic choices are restored.
+    # Either alone can remove, reveal or hide a difference at a threshold.
+    def control(mode):
+        path = out / mode
+        path.mkdir()
+        run(build / "bin/pld-first-3d", package, path, *settings, mode)
+        raw = (path / "window-1/graph.rgba").read_bytes()
+        check(mode + " window 3 vs 1", (path / "window-3/graph.rgba").read_bytes(), raw, *params)
+        return raw
+
+    check("both controls vs legacy", control("both"), legacy, *params)
+    old = np.frombuffer(legacy, np.uint8)
+    changed = np.frombuffer(actual, np.uint8) != old
+
+    def removed(mode):
+        residual = np.frombuffer(control(mode), np.uint8) != old
+        print(f"{mode}: removed={np.count_nonzero(changed & ~residual)} "
+              f"remaining={np.count_nonzero(changed & residual)} revealed={np.count_nonzero(~changed & residual)}")
+        return changed & ~residual
+
+    composite = removed("default-contraction")
+    encode = removed("old-encode")
+    print(f"changed channels by restoration needed: composite only={np.count_nonzero(composite & ~encode)} "
+          f"encode only={np.count_nonzero(encode & ~composite)} either={np.count_nonzero(composite & encode)} "
+          f"both={np.count_nonzero(changed & ~composite & ~encode)}")
 
 
 def main():
@@ -123,14 +151,7 @@ def main():
         run(args.build / "bin/pld-source-legacy", package, legacy, *settings)
         old = legacy.read_bytes()
         if reference != old:
-            # Change only the composite's contraction policy. Require the
-            # complete control stream to match, not just the differing pixels.
-            control = out / "default-contraction"
-            control.mkdir()
-            run(args.build / "bin/pld-first-3d", package, control, *settings, "control")
-            for window in (1, 3):
-                raw = (control / f"window-{window}" / "graph.rgba").read_bytes()
-                check(f"default contraction vs legacy, window {window}", raw, old, *params)
+            classify(args.build, package, out, settings, params, reference, old)
         check("graph vs legacy", reference, old, *params, classified=True)
     else:
         print("Legacy comparison requires hardware.")
