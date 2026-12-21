@@ -158,6 +158,13 @@ Keep fidelity issues visible when picking shots:
   trajectory, and wave arrowheads can separate from their shafts. Use
   for workload pressure, not equal-picture comparisons with the movies.
 
+### Mixed camera and deformation
+
+[Volume](volume/README.md) adds 1,103 positions to the initial 31,668,
+for 32,771 across those 24 shots. Count the determinant origin once
+across Volume, area_scale and row_swap. The comparisons below predate
+this addition.
+
 ## How much would a retained picture help?
 
 Run `tools/env python3 -B perf/c11/suite.py --retention`. This is a

@@ -1,0 +1,59 @@
+{
+  "project": "linalg-u4c01-determinants",
+  "scene": "S15_Volume",
+  "scope": "Full visual shot from the owner's linear algebra lesson on determinants. Camera slot in the frozen development sample (perf/c11/panel/manifest.json), not a holdout or a clip of the concatenated film. Separate from the geometry-only panel/volume.py control.",
+  "script_sha256": "78cd676790dff1c0db5aaa6193fb6f198f375085ed3d6bb2b963e8732cefefba",
+  "movie_sha256": "5eb796b71957c8353dea0bb48fe94d767c2d33dd395803198a134443fc57b378",
+  "origin": {
+    "directory_in_reference_set": "linalg-u4c01-determinants/source/",
+    "chapter": "https://media.opencognita.org/videos/linear-algebra/linalg-u4c01-determinants.mp4",
+    "producer_revision": "880a274",
+    "manim_ce_image_pin": "0.20.1",
+    "entry": "scenes.py:1536-1642",
+    "movie": "media/videos/scenes/1080p30/S15_Volume.mp4",
+    "dependencies": "scenes.py:1106 (row colours); style.py:12-21,77-85,118-146,167-183 (matrix, sentence cues and Beat3D); audio/segments.json and audio/durations.json:S15_Volume; storyboard.md:165-171. The port uses released play boundaries, not re-estimated waits.",
+    "sha256": {
+      "scenes.py": "78cd676790dff1c0db5aaa6193fb6f198f375085ed3d6bb2b963e8732cefefba",
+      "style.py": "ba64112ed0766e655d2730d0fc8ca12c725dfda43ed5961f98a79a66ae9e7851",
+      "audio/durations.json": "a0b6410d96586bfc1ebf80e66967d34496822b4fda5c5dcb776f3f0d457761f7",
+      "audio/segments.json": "b0b56d9364eabc52abb29734675ef0acc266bbffa2fa2f2a97fa8a6eb3ce2769",
+      "storyboard.md": "9a1c5941aa3e009e2da41c52e4fa8fc5a7eb10a8c57a3bc24af936d2d6e35361",
+      "media/videos/scenes/1080p30/S15_Volume.mp4": "5eb796b71957c8353dea0bb48fe94d767c2d33dd395803198a134443fc57b378"
+    }
+  },
+  "fps": 30,
+  "frames": 1103,
+  "size": [1920, 1080],
+  "reference_frames": 1103,
+  "reference_stream_seconds": 36.766667,
+  "features": [
+    "Fourteen plays, including the full entrance, narration waits, 27-frame fade to black and three final black positions. Native timeline with exact Fraction anchors.",
+    "Perspective camera at 68 degrees from the pole, orbiting from frame 48 at 0.05 rad/s. The updater skips the first step of each subsequent play and wait. It stops at 918, well before the fade at 1073.",
+    "Three tipped axes, three coloured basis strokes, twelve outline strokes and six double-sided translucent faces. Nine animated coordinates take the rows to the unit cube, restore one row at a time and finally transpose the basis.",
+    "Green footprint, descending dashed height and base-times-height formula. Fixed-frame matrix and row colours, volume digit morphs 6 to 1 to 2 to 4 to 6, a written determinant identity, the sign note and the closing columns caption."
+  ],
+  "edit": {
+    "change": "\"BASE_ALPHA = 0.35\" to \"BASE_ALPHA = 0.50\" in scene.py",
+    "intent": "Emphasize the green base when the third edge stretches to show base times height. Keep the matrix, volume, camera and timing intact.",
+    "predicted": "Only the Tier-1 base changes, at positions 511 through 797 inclusive. Its entrance at 510 starts transparent and it has disappeared at 798.",
+    "observed": "Linux x86-64, SDK and engine 9225bfed0, pld-ir keys at one step. Both packages verify. All 287 predicted positions and no others change. Each version has 941 distinct frame keys; 656 shared, 285 new. View and overlay keys agree at every position."
+  },
+  "alignment": {
+    "reference_method": "Zero-based positions in the individual 1080p30 movie. Movie boundaries and animation progress totals (logs/S15_Volume.log; see also perf/c11/panel/volume.md). CPU decode for fixed label and solid envelopes; RGB maximum above 50 for labels, R > 155, G > 125 and R - B > 110 for gold edges within the stage.",
+    "checks": [
+      "test_volume_shot.py checks the released movie and script hashes against the development draw, the built package's rate, 1103 positions and all fourteen solved play spans.",
+      "Snapshot basis transforms give volumes 6, 1, 2, 4, 6, 6. Checks include the halfway shape during transposition, face parameters, height and base lifetimes, orbit pause and hold.",
+      "Six groups of fixed-frame paths compared to movie ink within 5 px per edge. Projected box corners against gold outlines in frames 690 and 930 within 4 px, including the movie's miter. Flat fill colours checked from the material stack against two interior patches at 690."
+    ]
+  },
+  "deviations": [
+    "CE's projected strokes are 3D tubes here, with one gold stroke per shared edge, not the doubled polygon strokes. Perspective changes their width. The three coincident gold edges are biased towards the eye so the wider basis strokes do not hide them. The green base sits 0.001 units inward to separate coplanar surfaces.",
+    "The axes grow in order with flat triangular tips; this approximates Create on CE's family of individually shaded pieces. Depth tests replace the original painter order, so e.g. dashes can show through tinted faces.",
+    "Unlit display-referred materials. The two gold faces over black and the highlighted stack have tints chosen for linear-light transparency. This matches the flat regions at full reveal, not sRGB blending throughout fades or across other geometry.",
+    "The volume's four digit morphs use ReplacementTransform with a fresh target per play. Glyph outlines, morph alignment and Write progression are the SDK's. The producer's layout checks draw nothing and are omitted."
+  ],
+  "limitations": [
+    "Silent; narration controls the schedule but is not an input. No external reference files are needed to build.",
+    "CPU package evaluation and geometric comparisons only. No GPU render, encoded comparison, pixel-parity or performance claim."
+  ]
+}
