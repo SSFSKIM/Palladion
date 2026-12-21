@@ -12,6 +12,7 @@ using transfer::Order;
 #include "../2026-12-20-rim-residual/flag.h"
 #include "local.h"
 #include "mates.h"
+#include "tile.h"
 
 namespace residual {
 // Standalone active-pose path. No fixed lanes or old centroid
@@ -66,7 +67,7 @@ void compare(const World& world){
     transfer::lighting::Work paid;
     Bill mass,before;
     long active=0,queried=0,sharedFaces=0,quad=0;
-    vector<Face> faces;
+    Tile tile;
     curved::Shape mesh;
     for(int i:{0,1}){
         const int frame=31+i;
@@ -78,11 +79,10 @@ void compare(const World& world){
             Camera c(world,320,frame+j/15.);
             curved::Eye eye(frame,2.*j/15,1);
             auto center=eye.project(eye.centre);
-            for(auto p:base.sampled){
+            tile.each(c,base.sampled,[&](Pixel p,const vector<Face>& faces){
                 ++active;
                 auto strips=transfer::wet(c,p,gate);
                 const auto mask=transfer::makeMask(base.tracks.at(p),j,p,center,poses[j],strips,clip);
-                c.collect(p.first,p.second,faces);
                 sharedFaces+=long(faces.size());
                 bool route=false;
                 if(mask.sphere.a<1){
@@ -110,16 +110,17 @@ void compare(const World& world){
                 curved::insist(x.fallback==y.fallback&&x.suffix==y.suffix&&
                                same(x.value.wave,y.value.wave)&&same(x.value.ball,y.value.ball)&&
                                same(x.value.suffix,y.value.suffix),"changed active lighting");
-            }
+            });
         }
     }
+    tile.print();
     paid.print("standalone");
     old.print();
     local.print();
     mates.print();
     cout<<"adjacent active="<<active<<" flagged="<<quad<<" classify="<<queried
         <<" sharedFaces="<<sharedFaces<<" selectorFaces="<<old.faces
-        <<" selectedFaces="<<before.faces<<" maxFaceCapacity_B="<<faces.capacity()*sizeof(Face)
+        <<" selectedFaces="<<before.faces
         <<" quadrantTests="<<mass.fanTests<<" fallback="<<before.fallbacks<<'\n';
     curved::insist(active==3016&&queried==old.collections&&quad==498&&quad==old.edge+old.order&&
                    before.poses==quad&&mass.fanTests==54120&&paid.rays==6348&&
