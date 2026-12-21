@@ -169,9 +169,7 @@ class Tile {
             return mask;
         }
     };
-    void gather(const Camera& c,Pixel origin,Mask wanted){
-        pool.clear();
-        for(auto& list:links)list.clear();
+    void traverse(const Camera& c,Pixel origin,Mask wanted,auto emit){
         for(const auto& p:c.poses){
             auto plane=[&](V a,double delta=0)->Plane{
                 ++prepared;
@@ -246,13 +244,20 @@ class Tile {
                     Record face(p,ids,j);
                     if(!face.front&&p.d->m.opacity==1){++culled;continue;}
                     ++built;
-                    const auto slot=unsigned(pool.size());
-                    pool.push_back(face);
-                    for(Mask bits=use;bits;bits&=bits-1)links[std::countr_zero(bits)].push_back(slot);
+                    emit(face,use);
                 }
             };
             visit(visit,0,wanted,0);
         }
+    }
+    void gather(const Camera& c,Pixel origin,Mask wanted){
+        pool.clear();
+        for(auto& list:links)list.clear();
+        traverse(c,origin,wanted,[&](const Record& face,Mask use){
+            const auto slot=unsigned(pool.size());
+            pool.push_back(face);
+            for(Mask bits=use;bits;bits&=bits-1)links[std::countr_zero(bits)].push_back(slot);
+        });
         size_t reserved=0;
         for(const auto& list:links)reserved+=list.capacity();
         peakPool=max(peakPool,pool.capacity());peakLinks=max(peakLinks,reserved);
@@ -308,12 +313,102 @@ public:
             unique+=long(distinct.size());
         }
     }
+    // This route is only for four known ray directions per pixel.
+    // The adaptive lighting route needs the face list to decide
+    // what to sample and keeps its original materialized path.
+    struct Bundle {
+        array<V,4> ray;
+        array<Stack,4> hits;
+        int candidates;
+    };
+    long streamMax=0,streamDepth=0,streamHits=0;
+    bool streamed=false;
+    template<class Publish>
+    void fixed(const Camera& c,Publish publish){
+        wallControls();
+        streamed=true;
+        array<Bundle,64> rows;
+        for(int y=0;y<c.height;y+=8)for(int x=0;x<c.width;x+=8){
+            Mask mask=0;
+            ++tiles;
+            for(int j=0;j<64;++j){
+                Pixel p{x+j%8,y+j/8};
+                if(p.first>=c.width||p.second>=c.height)continue;
+                mask|=Mask{1}<<j;
+                auto& row=rows[j];
+                row.candidates=0;
+                for(int k=0;k<4;++k){
+                    const auto off=ballLight::lanes[k];
+                    row.ray[k]=c.ray(p.first+off[0],p.second+off[1]);
+                    row.hits[k].clear();
+                }
+            }
+            traverse(c,{x,y},mask,[&](const Record& face,Mask use){
+                for(Mask bits=use;bits;bits&=bits-1){
+                    auto& row=rows[std::countr_zero(bits)];
+                    for(int k=0;k<4;++k){
+                        V n;
+                        const double z=face.intersect(row.ray[k],n,bill);
+                        if(z>=.1&&z<=100)row.hits[k].push_back({row.candidates,face.draw->id,z,n});
+                    }
+                    ++row.candidates;++entries;
+                }
+            });
+            // Count allocated payload including stacks high-watered
+            // by previous tiles, not just the current live hit count.
+            long reserved=0,live=0;
+            for(int j=0;j<64;++j)for(const auto& lane:rows[j].hits){
+                reserved+=long(lane.capacity());
+                if(mask&(Mask{1}<<j)){
+                    live+=long(lane.size());
+                    streamDepth=max(streamDepth,long(lane.size()));
+                }
+            }
+            streamMax=max(streamMax,reserved);streamHits=max(streamHits,live);
+
+            // Audit on the sealed tile before either side orders or
+            // coalesces hits. The scalar list never enters publish.
+            set<pair<int,int>> distinct;
+            vector<Face> check;
+            for(Mask bits=mask;bits;bits&=bits-1){
+                int j=std::countr_zero(bits);
+                Pixel p{x+j%8,y+j/8};
+                ++sites;
+                auto& row=rows[j];
+                c.collect(p.first,p.second,check);
+                curved::insist(row.candidates==int(check.size()),"stream cone count changed");
+                for(const auto& f:check)distinct.emplace(f.draw->id,f.index);
+                for(int k=0;k<4;++k){
+                    const auto& raw=row.hits[k];
+                    size_t matched=0;
+                    for(int i=0;i<row.candidates;++i){
+                        ++verified;
+                        V n;
+                        const double z=check[i].direct(row.ray[k],n);
+                        if(z>=.1&&z<=100){
+                            const auto& h=raw.at(matched++);
+                            curved::insist(h.at==i&&h.draw==check[i].draw->id&&h.z==z&&
+                                           h.normal.x==n.x&&h.normal.y==n.y&&h.normal.z==n.z,
+                                           "stream hit changed");
+                        }
+                    }
+                    curved::insist(matched==raw.size(),"stream surplus hit");
+                }
+                publish(p,row);
+            }
+            unique+=long(distinct.size());
+        }
+        noMaterialization();
+    }
     void noMaterialization()const{
         curved::insist(pool.capacity()==0&&peakLinks==0,"whole tile still materialized");
     }
     void print(long expectSites=3016,long expectFaces=149917,long expectTests=387006)const{
         curved::insist(verified==bill.tests&&verified==expectTests,"incomplete ray audit");
         bill.print();
+        if(streamed)cout<<"stream livePeak="<<streamHits<<" maxLane="<<streamDepth
+            <<" stacks_B="<<streamMax*sizeof(Hit)<<" bundles_B="<<64*sizeof(Bundle)
+            <<" hitWrites_B="<<bill.hits*sizeof(Hit)<<'\n';
         curved::insist(vertexHits+points==vertexQueries&&vertexHits>0,"vertex test accounting");
         cout<<"tileVertex queries="<<vertexQueries<<" reused="<<vertexHits<<" computed="<<points
             <<" tags="<<newTags<<" replacements="<<evictions<<" cache_B="<<sizeof(Cache)
@@ -328,9 +423,9 @@ public:
             <<" boxPlanes="<<nodePlanes<<" facePlanes="<<facePlanes<<" pointTests="<<points
             <<" walls_B="<<sizeof(Walls)<<" pool_B="<<peakPool*sizeof(Record)
             <<" links_B="<<peakLinks*sizeof(unsigned)<<" directory_B="<<sizeof(links)
-            <<" peakTiles="<<peakTiles<<" refWrites_B="<<entries*sizeof(unsigned)<<'\n';
+            <<" peakTiles="<<peakTiles<<" refWrites_B="<<(streamed?0:entries*sizeof(unsigned))<<'\n';
         cout<<"tile count="<<tiles<<" sites="<<sites<<" entries="<<entries
-            <<" built="<<built<<" distinct="<<unique<<" view_B="<<sizeof(FaceList)<<'\n';
+            <<" built="<<built<<" distinct="<<unique<<" view_B="<<(streamed?0:sizeof(FaceList))<<'\n';
         curved::insist(sites==expectSites&&entries==expectFaces&&built==unique,"duplicate tile face build");
     }
 };

@@ -6,6 +6,26 @@ struct FilmRun {
     Film exposure;
     int opening=-1;
     long shades=0;
+    void consume(const Camera& c,int j,auto& row){
+        Film pose;
+        for(int k=0;k<4;++k){
+            auto& hits=row.hits[k];
+            orderHits(hits);
+            if(!k&&!j)opening=hits.empty()?0:hits.front().draw;
+            const auto view=normalize(row.ray[k])*(-1);
+            double through=1;
+            for(const auto& h:hits){
+                const auto& draw=*c.poses.at(h.draw-1).d;
+                curved::insist(draw.id==h.draw,"material key changed");
+                const auto& m=draw.m;
+                pose.add({::shade(m,h.normal,view).total(),1},.25*through*m.opacity);
+                ++shades;
+                through*=1-m.opacity;
+                if(!through)break;
+            }
+        }
+        exposure.add(pose,(j?2.:1.)/15);
+    }
     void add(const Camera& c,Pixel pixel,int j,const auto& faces){
         Film pose;
         Stack hits;
@@ -36,11 +56,13 @@ inline void fullFrame(const World& world,int frame,bool stream){
     long lookups=0,scalarEntries=0;
     for(int j=0;j<8;++j){
         Camera camera(world,width,frame+j/15.);
-        tile.each(camera,sites,[&](Pixel p,const FaceList& faces){
+        if(stream)tile.fixed(camera,[&](Pixel p,auto& row){
+            actual[p.second*width+p.first].consume(camera,j,row);
+        });
+        else tile.each(camera,sites,[&](Pixel p,const FaceList& faces){
             actual[p.second*width+p.first].add(camera,p,j,faces);
             lookups+=faces.loads;
         });
-        if(stream)tile.noMaterialization();
         // Do not feed scalar hits, exposures or tags back into the
         // candidate. Check the schedule and completeness separately.
         vector<Face> faces;
