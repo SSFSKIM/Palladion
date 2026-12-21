@@ -77,6 +77,69 @@ display, first-pose and opening keys. The audit also matched 5,760
 synthetic records including a class flip and an empty list. No
 3D playback was rerun: this test changes the producer only.
 
+## Moving the read window, not the camera
+
+**Send only newly requested sites. Keep their encoded blocks and
+separate opening labels for sparse lookups.** If the consumer redraws
+the same view continuously, keep a decoded hot set instead: a hit in
+the encoded index avoids network and preparation work, not decoding.
+
+[CPU comparison](pan.counts) at `907048005`. Move an 80×80 window
+on the same 1920×1080 raster from (918,344) to (919,344), then
+(955,347), then back to the first origin. Repeat independently for
+frames 200 and 201. No coverage translation, new camera, frame reuse
+or eviction. Each exposure needs 6,400 / 80 / 3,012 / 0 new sites
+and 40 / 0 / 23 / 0 new 64×4 tiles. A fully covered return still
+costs 79 framing bytes. The one-pixel pan did no new descriptor
+scans, postings or stroke expansions. The larger move did.
+
+| Both frames | MID | LEFT |
+|---|---:|---:|
+| Actual wire B including exposure headers | 568,170 | 566,653 |
+| Model: resend each complete view under same framing, B | 1,522,274 | 1,516,740 |
+| Sweeps: replay partial tiles → retain | 976 → 656 | 976 → 656 |
+| Retained sender B: replay → retain | 3,736,752 → 4,088,480 | 3,280,200 → 3,634,952 |
+| Retained sender B: retain plus paged recipes | 1,254,682 | 1,115,841 |
+
+Wire totals include 226 exposure-header bytes per arm. The model
+adds the same headers to the receiver's `full_request_B`, not a
+second encoder run. Sender sizes are the largest named retained
+capacities at a request boundary, not process peaks or sums over
+frames. One display snapshot request per arm and frame plus the
+independent MID opening; self-check also realizes references.
+The original `delta_scratch_bound_B` is **selected staging only**,
+not all encoder or geometry scratch. It is relabelled in the rerun.
+
+[Storage comparison](pan-store.counts) at `204cafbd1`. Freeze
+unexpanded recipes in pages of 64 behind conservative reach words.
+Both MID exposures each read 32 display pages out of 280 and four
+opening pages out of 35. This still pays for full descriptor creation
+and freezing. Retained, replayed and paged variants produced the same
+lengths and SHA-256s. After sealing, 303,744 display records including
+edge bits and 37,968 opening labels matched fresh controls. Review
+also tightened the stale-posting test: **any** emission now fails it.
+
+| Final recipient state | Decoded capacity B | Tight decoded copy B | Indexed B |
+|---|---:|---:|---:|
+| MID 200 | 6,597,256 | 3,894,564 | 431,247 |
+| MID 201 | 6,577,496 | 3,874,804 | 420,971 |
+| LEFT 200 | 6,598,696 | 3,896,004 | 430,727 |
+| LEFT 201 | 6,577,856 | 3,875,164 | 419,974 |
+
+The index holds immutable packets plus site offsets, owners and
+absolute lookup slots. Each row paid 9,492 first-use site decodes
+and **16,108 additional** eight-pose decodes for redisplaying all
+four windows. Every one of the 25,600 independent pick queries per
+row read the owner directly. A late truncation followed by a retry
+left the prior receipt usable. These are container capacities;
+validation keeps a decoded reference and builds a tight copy too.
+
+Reproduce as for the cold panel, replacing `pq-beam-eight` with
+`pq-beam-pan` and using `beam_pan.py --store` then
+`beam_pan.py --store --verify` in the same export. Omit `--store`
+on the earlier source. Exclude synthetic requests after
+`panSynthetic begin` from the original replay accounting.
+
 ## Receiver lifetime
 
 The [sheet](sheet.cpp) retains the incoming canonical bytes with
