@@ -1,5 +1,5 @@
 #pragma once
-// Private 16-midpoint experiment. The caller proves every omitted
+// Private sparse midpoint experiment. The caller proves every omitted
 // sample equals the previous packed stock, or transparent at step 0.
 #include "holdout_light.h"
 #include "skip_half.h"
@@ -8,12 +8,12 @@
 #include <vector>
 
 namespace pqskip {
-class Stream {
+template<int steps> class StepStream {
     friend void lightControls();
     using Stock=pqhold::light_detail::Stock;
     using Linear=pqhold::light_detail::Linear;
     static constexpr size_t width=64;
-    static constexpr int steps=16;
+    static_assert(steps==16||steps==24);
     struct Open {
         Stock raw{};
         std::uint8_t start=0,through=0; // through = last submitted index + 1
@@ -60,7 +60,7 @@ class Stream {
     }
 
 public:
-    explicit Stream(std::array<float,3> authoredSRGB,size_t pixelCount=1920*1080)
+    explicit StepStream(std::array<float,3> authoredSRGB,size_t pixelCount=1920*1080)
         :pixels(pixelCount),blocks((pixelCount+width-1)/width){
         pqhold::light_detail::require(pixels>0&&pixels<=1920*1080,"bad sparse extent");
         // Same signed sRGB decode and upload narrowing as composite.cpp.
@@ -74,8 +74,8 @@ public:
         }
     }
 
-    Stream(std::array<float,3> authoredSRGB,HalfLight& pair,size_t pixelCount=1920*1080)
-        :Stream(authoredSRGB,pixelCount){
+    StepStream(std::array<float,3> authoredSRGB,HalfLight& pair,size_t pixelCount=1920*1080)
+        requires(steps==16) :StepStream(authoredSRGB,pixelCount){
         table=&pair;
         encoded=table->prepare(background);
     }
@@ -137,6 +137,8 @@ public:
             "sparse shutter accounting");
     }
 
+    size_t splitCount()const{return splits;}
+    size_t pageCount()const{return heads+sums;}
     size_t bytes()const{
         return sizeof(*this)+blocks.capacity()*sizeof(Block)+heads*sizeof(Head)+sums*sizeof(Sums);
     }
@@ -167,6 +169,7 @@ public:
             <<" output_B="<<pixels*sizeof(pqhold::RGB)<<'\n';
     }
 };
+using Stream=StepStream<16>;
 
 inline void lightControls(){
     using Stock=pqhold::light_detail::Stock;

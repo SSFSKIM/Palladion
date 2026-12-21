@@ -5,7 +5,7 @@
 
 namespace pqskip {
 class HalfLight {
-    friend class Stream;
+    template<int> friend class StepStream;
     friend void lightControls();
     using Linear=pqhold::light_detail::Linear;
     using Stock=pqhold::light_detail::Stock;
