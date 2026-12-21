@@ -405,3 +405,33 @@ directory. These exclude growth copies, the active tile map, the
 stack and the independent audit. The 24 B view is synchronous:
 neither it nor a reference into the pool survives another tile.
 These are CPU work and logical data counts, not a hardware speedup.
+
+## Delay normal transforms until a ray actually hits
+
+The tiled path still built all three shading normals per candidate.
+At `0c0f35539`, a control counted 349,023 normal transforms for just
+18,278 raw hits. The specialized [direct path](2026-12-21-rim-adjacent/tile.h)
+keeps the positions, two edge vectors and a cross product in the
+tile, not projected interpolation planes or shading normals. Leave
+the orientation calculation alone. Read and rotate the three
+normals only on acceptance. This costs three indexed vertex reads
+per hit, including repeat hits; it does not cache normals.
+
+[Receipt](2026-12-21-rim-adjacent/direct.counts) at `c840fe857`,
+same invocation. 54,834 normal transforms, pool capacity 491,520 →
+344,064 B. Of 387,006 face–ray pairs, 164,631 and 149,360 rejected
+on the first and second barycentric signs. No parallel rejects.
+That leaves 146,030 barycentric divisions instead of 774,012 in
+the scalar expression; another 18,278 for depth. Compare signs
+before division only when a negative result cannot round to
+negative zero. Keep the exact divisions and original test for the
+sum; no approximate reciprocal. These are source operation counts.
+
+After candidate lighting, replayed all those rays against fresh
+scalar faces. Compared acceptance before sorting or deduplicating,
+including every rejected pair, and depth and normal components on
+each raw hit. The 149,917 ordered face entries still matched in
+identity, facing and transformed positions. The extra ray log and
+controls are audit work; the measured 40 B list view includes its
+references to audit and counting state. No projection-mode,
+full-frame or elapsed-time claim.
