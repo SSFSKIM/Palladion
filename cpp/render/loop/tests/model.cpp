@@ -63,6 +63,12 @@ std::uint64_t hk(const Core::PositionKey& k) {
          std::uint64_t(std::get<0>(k) >> 24) << 24;  // a job id's top byte, which the shift drops
 }
 constexpr std::uint64_t kNone = ~std::uint64_t(0);
+// Whether an event carries a tag the core reads: a count read, or a commit check that got as far as reading the count
+// (Done, Gate). A Stale or Stopped answer's tag is never set nor read: its 0 is no clock value, and must not order one.
+bool readsTag(const Event& e) {
+  return e.kind == Event::Kind::CountRead ||
+         (e.kind == Event::Kind::Committed && (e.commit == CommitResult::Done || e.commit == CommitResult::Gate));
+}
 }  // namespace
 
 World::World(const WorldConfig& config) : cfg(config) {
@@ -3433,8 +3439,8 @@ std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
 // attempt record: who it is (its position and mode) and its cause. That is every attempt ever admitted, gone ones too:
 // the progress bound and device finality count a position's attempts, the core reads whether a position had one (a
 // re-admission is cold) and a published range's maker's job (the owner's judgement), and the world reads the job of a
-// recording's attempt; digesting only the attempts not gone would cut 0.25% of the model's states and leave each of
-// those reads to an argument. And the cancels taken of attempts not gone (a gone one's cause is final, recordStep).
+// recording's attempt; digesting only the attempts not gone would save 0.19% of the model's states and leave each
+// of those reads to an argument. And the cancels taken of attempts not gone (a gone one's cause is final, recordStep).
 void World::digestRecord(std::vector<std::uint64_t>& w, const Core& core) const {
   w.push_back(0x5e00);
   for (const auto& [k, r] : core.positionRecords())
@@ -3479,12 +3485,13 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   // An event's tag (the processed count when it read the error count) matters only by its order against the core's
   // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
   // A job's lastLive is read only against attributedTag_, which only ever takes a tag's value; tags are the queued
-  // events' or sampled later from the clock (processed). A lastLive below all of those reads below every value it will
-  // ever meet: it is hashed as none (0), as a job that was never live is, or a new job's 0 would rank apart from it.
+  // events' (those the core reads: readsTag) or sampled later from the clock (processed). A lastLive below all of those
+  // reads below every value it will ever meet: it is hashed as none (0), as a job that was never live is, or a new
+  // job's 0 would rank apart from it.
   std::vector<std::uint64_t> clocks = core.attributionMarks();
   std::uint64_t floor = std::min(clocks[0], core.processed());
   for (const Event& e : events)
-    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) floor = std::min(floor, e.tag);
+    if (readsTag(e)) floor = std::min(floor, e.tag);
   for (std::size_t i = 1; i < clocks.size(); ++i)
     if (clocks[i] < floor) clocks[i] = 0;
   std::vector<std::uint64_t> marks = clocks;
@@ -3492,7 +3499,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   // tag taken now then compares equal, not greater. Its rank, not its value.
   marks.push_back(core.processed());
   for (const Event& e : events)
-    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) marks.push_back(e.tag);
+    if (readsTag(e)) marks.push_back(e.tag);
   std::sort(marks.begin(), marks.end());
   marks.erase(std::unique(marks.begin(), marks.end()), marks.end());
   const auto rank = [&](std::uint64_t t) {
@@ -3529,7 +3536,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
     for (Req c : e.copies) R(c);
     for (Req q : e.detached) w.push_back(0x7793), R(q);
-    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) w.push_back(rank(e.tag) ^ 0x4400000000ull);
+    if (readsTag(e)) w.push_back(rank(e.tag) ^ 0x4400000000ull);
     for (const IncidentNote& n : e.incidents) {
       w.insert(w.end(), {0x6666, n.recording, std::uint64_t(n.pendingNext)});
       for (Serial s : n.serials) w.push_back(s);
@@ -3880,9 +3887,14 @@ std::string rankDetail(const Core& ca, const World& wa, const Core& cb, const Wo
     for (std::uint64_t x : c.attributionMarks()) m << " " << x;
     m << " processed " << c.processed() << " tags";
     for (const Event& e : w.events)
-      if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) m << " " << e.tag;
+      if (readsTag(e)) m << " " << e.tag;
     m << " events";
-    for (const Event& e : w.events) m << " " << name(e.kind);
+    for (const Event& e : w.events) {
+      m << " " << name(e.kind);
+      if (e.kind == Event::Kind::Committed)
+        m << (e.commit == CommitResult::Done ? "/done" : e.commit == CommitResult::Gate ? "/gate" :
+              e.commit == CommitResult::Stale ? "/stale" : "/stopped");
+    }
     return m.str();
   };
   o << "first: " << clocks(ca, wa) << "\nlater: " << clocks(cb, wb) << "\n";
