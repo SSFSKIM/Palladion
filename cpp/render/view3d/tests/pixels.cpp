@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -382,6 +383,13 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
 
 constexpr U feedback_lag = 4;
 
+struct CardMeter {
+  std::shared_ptr<const RegistrySnapshot> base;
+  std::shared_ptr<const Pipelines> warmed;
+  std::array<A, steps> upload_ns{}, uploads{}, bytes{};
+  bool timed = false, census = false;
+};
+
 struct Cycle {
   bool enabled = false;
   U fail = UINT32_MAX;  // force just this view's node overflow
@@ -395,6 +403,7 @@ struct Cycle {
   bool capture_large = false;
   U group_limit = 0;
   bool plane_proxy = false;
+  CardMeter* cards = nullptr;
 };
 
 A node_capacity(const Work& w) {
@@ -508,7 +517,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
-    if (cycle.plane_proxy && !regions::FrameContext::from(ctx.frame).description->scene3->cards.empty()) {
+    if (cycle.plane_proxy && !cycle.cards && !regions::FrameContext::from(ctx.frame).description->scene3->cards.empty()) {
       // These two affine fixtures also have an independent CPU enclosure.
       // Check the upload reached by preset resolution, not just its id.
       const auto& view = regions::FrameContext::from(ctx.frame).producers.view->view3d;
@@ -765,7 +774,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
-  if (cycle.fail != UINT32_MAX) {
+  if (cycle.cards) {
+    r = Registry(*cycle.cards->base);
+    cycle.cards->upload_ns.fill(0);
+    cycle.cards->uploads.fill(0);
+    cycle.cards->bytes.fill(0);
+  } else if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
   } else if (cycle.previous && !cycle.history->size()) {
@@ -814,8 +828,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     preset->tuning->entries.push_back(std::move(entry));
   }
   std::string impl = view_implementation(d.deviceClass(), counts);
-  if (cycle.plane_proxy) {
-    impl += ".plane";
+  if (cycle.plane_proxy) impl += ".plane";
+  if (cycle.cards && cycle.cards->census) impl += ".census";
+  if (cycle.plane_proxy || cycle.cards) {
     for (auto& line : preset->class_preferences)
       if (line->node == "engine.view3d" && line->device_class == schema_class(d.deviceClass()))
         line->implementations = {impl};
@@ -877,7 +892,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
-  ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+  ctx.pipelines = Pipelines::warm(*registry, d, cycle.cards ? cycle.cards->warmed.get() : nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
   regions::WorkerScope worker(nullptr, &shapes);
   auto inst = instantiate(ctx);
@@ -1585,6 +1600,8 @@ void validated(Control check, bool intervals = false) {
   ASSERT_NO_FATAL_FAILURE(check(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+#include "card_cost.h"
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
