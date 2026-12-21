@@ -47,7 +47,7 @@ void verifyPackets(const char* full,const char* centre,const char* side);
 }
 void streamPlayback(const char* centres,const char* sides,const std::function<void(bool)>& emit);
 using RevisionStage=std::function<void(int,const char*,const char*,const std::function<void(bool)>&)>;
-void revisionPlayback(const std::function<void(int,const RevisionStage&)>& next);
+void revisionPlayback(int count,const std::function<void(int,const RevisionStage&)>& next);
 #endif
 
 namespace {
@@ -132,12 +132,14 @@ void orderControls() {
 // with both packets sealed. One interrupted stage poisons the chain.
 class Revisions {
   static constexpr int busy=-1,failed=-2;
+  const int count;
   int next=0;
  public:
+  explicit Revisions(int n=3):count(n) {}
   void run(int r,auto stage) {
-    if (r<0 || r>=3 || next!=r) {
+    if (r<0 || r>=count || next!=r) {
       next=failed;
-      throw std::logic_error("expected revisions 0,1,2 once each");
+      throw std::logic_error("expected ordered revisions once each");
     }
     next=busy;
     stage();
@@ -145,7 +147,7 @@ class Revisions {
     next=r+1;
   }
   void complete() const {
-    if (next!=3) throw std::logic_error("incomplete revision playback");
+    if (next!=count) throw std::logic_error("incomplete revision playback");
   }
 };
 
@@ -545,11 +547,11 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides,
            <<" section_hashes_B="<<sizeof(sections)<<'\n';
 }
 
-void revise(char** args) {
+void revise(char** args,int count) {
   // Preflight just the output names. Do not open any future package,
   // build its evaluator or ask for its SDK clock ahead of next(r).
-  std::array<std::filesystem::path,9> outputs;
-  for (int r=0;r<3;++r) {
+  std::vector<std::filesystem::path> outputs(3*count);
+  for (int r=0;r<count;++r) {
     const char* centres=args[4*r+2];
     outputs[3*r]=target(centres);
     outputs[3*r+1]=target(args[4*r+3]);
@@ -559,8 +561,8 @@ void revise(char** args) {
   need(std::adjacent_find(outputs.begin(),outputs.end())==outputs.end(),"aliased revision outputs");
 
   Sections sections;
-  Revisions chain;
-  revisionPlayback([&](int r,const RevisionStage& stage) {
+  Revisions chain(count);
+  revisionPlayback(count,[&](int r,const RevisionStage& stage) {
     chain.run(r,[&] {
       const auto input=args+4*r;
       withPackage(input[0],input[1],[&](const auto& e) {
@@ -659,10 +661,11 @@ int main(int argc,char** argv) try {
     room::refine::verifyPackets(argv[2],argv[3],argv[4]);
     return 0;
   }
-  if (argc==14 && std::string_view(argv[1])=="revise") revise(argv+2);
+  if (argc==14 && std::string_view(argv[1])=="revise") revise(argv+2,3);
+  else if (argc==26 && std::string_view(argv[1])=="live") revise(argv+2,6);
   else {
     need(argc==6 && std::string_view(argv[1])=="stream",
-         "stream package hash CENTRES SIDES | revise (package hash CENTRES SIDES) x3");
+         "stream package hash CENTRES SIDES | revise (package hash CENTRES SIDES) x3 | live (...) x6");
     Sections sections;
     withPackage(argv[2],argv[3],[&](const auto& e){stream(e,argv[4],argv[5],sections,-1);});
   }

@@ -105,7 +105,7 @@ inline void controls(){
 } // namespace edit_detail
 
 inline void editScore(int r,int f,const Pair& old,const Pair& now){
-    check((r==1||r==2)&&(f==0||f==1),"wrong edit link or frame");
+    check(r>=1&&r<=5&&(f==0||f==1),"wrong edit link or frame");
     for(auto image:{&old.preview,&old.final,&now.preview,&now.final})
         check(image->data.size()==count,"missing sealed edit image");
     edit_detail::controls();

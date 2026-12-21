@@ -1,10 +1,10 @@
 #pragma once
-// Private, single-shot, synchronous CPU probe. Input is three ordered
+// Private, single-shot, synchronous CPU probe. Input is three or six ordered
 // Screen-only changes on one immutable room and the same two eye paths.
 #include "parallax-bank.h"
 #include "parallax-deps.h"
 #include "parallax-retag.h"
-#include "parallax-update.h"
+#include "parallax-switch.h"
 #include "parallax-edit-score.h"
 #include <bitset>
 #include <memory>
@@ -43,10 +43,10 @@ template<int N> struct Cursor {
     }
 };
 
-struct Frame {
+template<class Link> struct Frame {
     array<Bank,24> light;
     Pair images;
-    Update link;
+    Link link;
     explicit Frame(int f):link(f){}
     size_t banks()const{
         size_t n=0;
@@ -126,10 +126,10 @@ struct Damage {
     }
 };
 
-struct Shot {
+template<class Link,int Count> struct Shot {
     World world{cin};
     int version=0;
-    array<Frame,2> frames{Frame(0),Frame(1)};
+    array<Frame<Link>,2> frames{Frame<Link>(0),Frame<Link>(1)};
     unique_ptr<parallax::Retag> picks;
     Packet centres,sides;
 
@@ -204,7 +204,7 @@ struct Shot {
     }
 
     void stage(int r,const char* first,const char* extra,const function<void(bool)>& emit){
-        check(version==r&&r<3,"wrong revision");
+        check(version==r&&r<Count,"wrong revision");
         // Scratch for the edit-quality audit only; never consulted on
         // the update path. The paid pictures are replaced in place.
         optional<array<Pair,2>> before;
@@ -256,14 +256,24 @@ struct Shot {
 } // namespace room::refine
 
 using RevisionStage=std::function<void(int,const char*,const char*,const std::function<void(bool)>&)>;
-void revisionPlayback(const std::function<void(int,const RevisionStage&)>& next){
-    using namespace room::refine;
-    revision::Shot shot;
+template<class Link,int Count>
+static void sequence(const std::function<void(int,const RevisionStage&)>& next){
+    room::refine::revision::Shot<Link,Count> shot;
     const RevisionStage stage=[&](int r,const char* a,const char* b,const auto& emit){
         shot.stage(r,a,b,emit);
     };
-    for(int r=0;r<3;++r)next(r,stage);
-    room::check(shot.version==3,"missing publication");
+    for(int r=0;r<Count;++r)next(r,stage);
+    room::check(shot.version==Count,"missing publication");
+}
+void revisionPlayback(int count,const std::function<void(int,const RevisionStage&)>& next){
+    using namespace room::refine;
+    if(count==6){
+        sequence<Switch,6>(next);
+        switchControls();
+    }else{
+        room::check(count==3,"wrong revision count");
+        sequence<Update,3>(next);
+    }
     dependencyControls();
     bankControls();
     tinyControls();

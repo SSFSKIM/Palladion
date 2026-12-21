@@ -6,6 +6,7 @@ to a new private PLD_CUT_EXPORT directory for the temporal diagnostic.
 --nearby exports C plus four small real SDK trajectory edits at 48 left.
 --bracket subdivides one of those edit intervals around a changed glint.
 --estimate exports only the two versions on either side of the change.
+--live instead publishes the five versions and a return before any dense audit.
 --study appends the three earlier trajectories to that same pair.
 """
 import os
@@ -53,9 +54,11 @@ def exercise(root, mode):
     need(client.socket.parent == runtime, "shared runtime")
     script = root / "scene.py"
     packages, paths = [], []
-    args = [STREAM, "revise"]
+    live = mode == "--live"
+    export = mode and not live
+    args = [STREAM, "live" if live else "revise"]
     variants = VERSIONS
-    if mode:
+    if export:
         out = Path(os.environ["PLD_CUT_EXPORT"])
         need(out.is_absolute() and out.is_dir() and not out.is_symlink() and not any(out.iterdir()),
              "expected empty private export")
@@ -64,11 +67,11 @@ def exercise(root, mode):
             variants += tuple((x, None) for x in ("69.9", "69.975", "70.025", "70.1"))
         if mode == "--bracket":
             variants += tuple((x, None) for x in ("69.995", "69.990", "69.985", "69.980", "69.975"))
-        if mode in ("--estimate", "--study"):
-            variants = (("69.995", "1068dec79a6964d220e703825f769f720d05b9d38afe21950ff011f49584f0b4"),
-                        ("69.990", "381e7258cd4b26a4f48483fa87a2029ab03153930589eae0362d2b6d1dc2e9ee"))
-            if mode == "--study":
-                variants += VERSIONS
+    if mode in ("--estimate", "--study", "--live"):
+        variants = (("69.995", "1068dec79a6964d220e703825f769f720d05b9d38afe21950ff011f49584f0b4"),
+                    ("69.990", "381e7258cd4b26a4f48483fa87a2029ab03153930589eae0362d2b6d1dc2e9ee"))
+        if mode != "--estimate":
+            variants += VERSIONS
     seen = set()
     for r, (lift, identity) in enumerate(variants):
         script.write_bytes(source.replace(token, f"APPROACH_LIFT = {lift}".encode()))
@@ -79,7 +82,7 @@ def exercise(root, mode):
         need((identity is None or identity == pin[0]) and pin[0] not in seen
              and digest(pkg) == pin[1], "wrong trajectory")
         seen.add(pin[0])
-        if mode:
+        if export:
             clocks = [(DENSE, "CLOCK48")]
             if mode == "--witness":
                 clocks.append((FULL, "CLOCK128"))
@@ -97,28 +100,42 @@ def exercise(root, mode):
         files = [root / f"{r}.{suffix}" for suffix in ("pilot", "sides", "pilot.open", "dense")]
         paths.append(files)
         args.extend([pkg, identity, *files[:2]])
-    if mode:
+    if export:
         return
+    if live:
+        pkg, pin = packages[0]
+        files = [root / f"return.{suffix}" for suffix in ("pilot", "sides", "pilot.open", "dense")]
+        paths.append(files)
+        args.extend([pkg, pin[0], *files[:2]])
     print("revisionSDK source", SOURCE, "sender", digest(STREAM), "dense", digest(DENSE), flush=True)
     sp.run(args, cwd=ROOT, check=True, timeout=240)
     sealed = [[fingerprint(p) for p in files[:3]] for files in paths]
     need(all(not os.path.lexists(files[3]) for files in paths), "premature dense audit")
-    for r, ((pkg, pin), files) in enumerate(zip(packages, paths)):
+    if live:
+        need(sealed[-1] == sealed[0], "return packets differ")
+    for r, (pkg, pin) in enumerate(packages):
+        files = paths[r]
         need(digest(pkg) == pin[1], "package changed")
         pilot, sides, _, dense = files
         sp.run([DENSE, "send", pkg, pin[0], dense], cwd=root, check=True, timeout=90)
         sp.run([STREAM, "check-split", dense, pilot, sides], cwd=ROOT, check=True, timeout=60)
         hashes = [fingerprint(p) for p in files]
         need(hashes[:3] == sealed[r], "Screen packets changed after publication")
-        if r == 1:
+        if pin[0] == VERSIONS[1][1]:
             need(tuple(h for _, h in hashes) == B_HASHES, "B differs from cold stream")
         print("revisionBound", r, *[f"{n}:{h}" for n, h in hashes], flush=True)
+    if live:
+        # Check the return against the original independent drawing,
+        # not another copy of the same dense calculation.
+        sp.run([STREAM, "check-split", paths[0][3], *paths[-1][:2]], cwd=ROOT, check=True, timeout=60)
+        need([fingerprint(p) for p in paths[-1][:3]] == sealed[0], "return drift")
+        print("revisionReturn exact=1", flush=True)
     print("PASS mixed revisions", len(paths), "children_maxrss_KiB",
           resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
 
 
 if __name__ == "__main__":
-    required = {None: (STREAM,), "--witness": (FULL,), "--nearby": (), "--bracket": (),
+    required = {None: (STREAM,), "--live": (STREAM,), "--witness": (FULL,), "--nearby": (), "--bracket": (),
                 "--estimate": (), "--study": ()}
     mode = sys.argv[1] if len(sys.argv) > 1 else None
     need(len(sys.argv) <= 2 and mode in required
