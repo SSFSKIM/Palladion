@@ -1,0 +1,12 @@
+# 2657de37e25b797562d94c188f4bed384dfbc721 with frozen tree c63568470b4c1a1cd252736669ff14924d7cd675 Linux CPU
+matesControls pair=1 culled=1 nonmanifold=1 signed=1 sameDirection=1
+discovery f=31 signs=8669 facing=20 edges=1312 pieces=2200 cutPoses=888 union=194 uncutEdgeTests=108896
+gateControl f=31 partial=190,127 lanes0/3=1/0 pieces=2 full=190,122
+discovery f=32 signs=8636 facing=14 edges=1312 pieces=2196 cutPoses=884 union=183 uncutEdgeTests=95120
+lightWork standalone rays=6348 tests=387006 sortedDistinct=18278 removedBall=325 shades=11553 wave=1452 ball=2386 background=7715
+flag queries=3016 noComplement=614 collections=2402 collectedFaces=119539 backgroundFaces=43444 floorOnly=1033 vertexDepths=130332 signedBands=2818 intervalTests=544 orderFlags=386 keys=130332 sortTests=647660 pairsCancelled=21562 segmentTests=18205 vertexTransforms=36410 planePairs=42712 peakKeyBytes=8192 boundaryFlags=112 selected=498
+local queries=2402 background=43444 empty=1033 order=386 boundary=112 secondPass=983 rescanFaces=26440 events=79320 groups=51186 keyComparisons=46238 segments=19857 planes=46384 vertexTransforms=0 peakGroups=276 capacity_B=8192 directory_B=1056 clear_B=31456
+matesBuild draws=10 faces=458084 vertices=231919 incidences=1374252 bucketTests=2055137 pairs=684277 boundary=5698 sameDirection=0 nonmanifold=0 excessPairs=0 topology_B=458084 masks_B=74305 object_B=760 retained_B=533149 buildScratch_B=2066692 queryBands_B=560
+mates queries=2402 faces=119539 background=43444 vertexDepths=130332 bands=2818 intervalTests=544 orderFlags=386 empty=1033 drawGroups=1023 tagReads=52880 toggles=76310 lookups=76310 paired=28134 unpaired=20042 openTests=2895 fallbackLists=0 fallbackEdges=0 fallbackFaces=0 fallbackKeys=0 segments=19857 vertexTransforms=39714 planePairs=46384 boundaryFlags=112 selected=498 querySortTests=0
+adjacent active=3016 flagged=498 classify=2402 sharedFaces=149917 selectorFaces=119539 selectedFaces=43411 maxFaceCapacity_B=61440 quadrantTests=54120 fallback=0
+adjacentPASS

@@ -277,3 +277,84 @@ used 647,660 sort comparisons, plus a separate face collection.
 Keep the four-weight estimator as the quality control; the flag
 is not yet justified on speed. A cheaper conservative selector or
 a shared face classification needs a separate comparison.
+
+## Route and shade from one face list
+
+**Prefer the local edge grouping for this short sequence.** The
+[active-pose control](2026-12-21-rim-adjacent/study.cpp) collects
+once per pose and shades only the selected path. It takes no old
+colour, fixed rays or reference records as input. Compare the
+decision before examining either lighting control, then compare
+each resulting wave, ball, background and ordered background
+draw sequence with the frozen CPU driver. Unexpected prefix or
+trace failures refuse this fixture rather than defining a general
+fallback.
+
+[Result](2026-12-21-rim-adjacent/active.counts), `2657de37e`.
+Both selectors reproduced **every** route: 614 fully covered
+poses, 1,033 with floor only behind the foreground, 386 depth
+ambiguities and 112 boundary flags, 871 other negatives. All 498
+quadrant and 2,518 centroid results agreed, including ordered
+suffixes and fallback status. The standalone lighting path traced
+6,348 rays with 387,006 face tests and 11,553 shades. It still
+sorts ray hits. No new quality policy or independent 192-step
+integration here; these are the 3,016 active poses only, not the
+inactive neighbours, reference-only misses or a full image.
+
+| Work across 2,402 selector calls | Sorted | Local | Mesh mates |
+|---|---:|---:|---:|
+| Per-query edge sort comparisons, summed | 647,660 | 0 | 0 |
+| Segment tests | 18,205 | 19,857 | 19,857 |
+| Additional endpoint transforms | 36,410 | 0 | 39,714 |
+| Segment plane tests | 42,712 | 46,384 | 46,384 |
+
+The sorted diagnostic collected 119,539 candidate faces just for
+the selector. The shared candidate examines the same faces within
+the lighting lists (149,917 entries across 3,016 collections).
+The old driver additionally collected 43,411 entries in 498 calls
+to verify the quadrant result **after** the centroid. That latter
+duplication belongs to its instrumentation; don't charge it to
+a renderer already shading one path. The standalone comparison
+includes 54,120 quadrant fan tests. All controls run separately
+from candidate accounting.
+
+- [Local](2026-12-21-rim-adjacent/local.h): defer edges until the
+  depth test declines. Rescan 26,440 faces in 983 lists. Assign
+  79,320 events to 51,186 signed groups with 46,238 full key
+  comparisons. Only one occurrence in each direction cancels;
+  count excess incidents, don't toggle through duplicates. Reuse
+  transformed endpoints in vertex-index order. 8,192 B peak group
+  capacity plus 1,056 B directory; 31,456 B of live-bit clearing.
+  The sorted control had 8,192 B peak key capacity alone.
+- [Mates](2026-12-21-rim-adjacent/mates.h): one byte per background
+  triangle plus scratch shared across draws. 76,310 toggles and as
+  many lookups; no exceptional groups on this mesh. Construction
+  visits 1,374,252 incidences and performs 2,055,137 bucket tests,
+  with 2,066,692 B build scratch and 533,149 B retained including
+  object and masks. Consider only if that index is already useful
+  or amortized over many views.
+
+These alternatives do different work. Neither the smaller comparison
+count nor a shared collection is a timing result. Both still pay
+for 130,332 background vertex depths and 544 band tests. The
+classification decisions are identical, so neither solves the
+pair-level misses above.
+
+### Reproduction
+
+Use the new study from this revision with its **frozen dependency
+tree**, not similarly named current headers. In fresh private Linux
+scratch with a single CPU, `tmp` the empty scratch path and `one`
+the guarded command runner, pipe the following archive into
+`source docs/doperpowers/ledgers/2026-12-21-rim-adjacent/run.inc`
+from the checkout. The [recipe](2026-12-21-rim-adjacent/run.inc)
+extracts and compiles only a standalone CPU translation unit.
+Discard that private scratch after the run.
+
+```sh
+b=docs/doperpowers/ledgers
+git archive c63568470b4c1a1cd252736669ff14924d7cd675 \
+  perf/tools/w3d/src/w3d.cpp "$b"/2026-12-17-shot-ggx/{world,film}.h \
+  "$b"/2026-12-20-axis-predepth/sweep.h \
+  "$b"/2026-12-20-{sphere-transfer,mixed-rim,rim-transfer,rim-census,rim-residual}
+```
