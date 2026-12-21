@@ -316,6 +316,8 @@ def report(rows):
                 combined=transfer(training, [r for r in rows if r["project"] not in earlier]),
                 other_math=transfer(training, test["calcab"]+test["linalg"]),
                 passed_ap1=transfer(training, [r for r in test["ap1"] if r["decision"] == "passed"]),
+                changed_groups=revisions([r for r in rows if "before" in r and
+                                          r["before"]["video"]["groups_sha256"] != r["final"]["video"]["groups_sha256"]]),
                 passed_revisions=revisions([r for r in rows if "before" in r and r["decision"] == "passed"]),
                 revisions=revisions([r for r in rows if "before" in r]))
 

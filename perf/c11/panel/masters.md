@@ -94,11 +94,20 @@ moves from 87.97% to 89.44%. The matched groups in the selected
 alignment account for 83.42% of revised video bytes. Excluding the
 six escalations gives 790,536 → 824,345 of 942,086 positions.
 
+Two judged repairs contribute **47,153 automatic matches**: identical
+video group lists and AAC payloads. In `calcab-u1c02-reading-limits`
+even the files are byte-identical; in
+`ap1-u3c03-energy-conservation-power` the files differ. Keep both in
+the preselected sample, but for edits that actually change video groups
+use the 54 remaining pairs: **839,286 → 891,105 of 1,041,796**
+positions (80.56% → 85.54%).
+
 Only **seven** pairs gain matches. Of the 51,819 extra positions,
 450 are in a chapter of unchanged length (an escalation). Conversely
 a 30-position trim in the heat lesson gains nothing. In all 49
-equal-length pairs the ordered AAC payloads and configuration also
-match; they differ in all seven length-changing pairs. That says
+equal-length pairs the ordered AAC payloads match; they differ in
+all seven length-changing pairs. AAC configuration, sample rate and
+channel count stay the same in all 56 pairs. That says
 nothing about presentation or audible gaps. Failing to update audio
 when reusing a video sequence is not tested by frame matching.
 
@@ -142,7 +151,7 @@ the same index recovers only **1,098**. Matching intact groups where
 they moved instead finds **17,409** positions, all checked against the
 decoded pictures. Use this alongside the [retiming controls](../edits.md)
 when evaluating a reuse strategy. One constant offset is not enough:
-the aligned runs include shifts of −108, −109, −115 and −74 frames.
+the aligned runs include shifts of −108, −109, −110 and −74 frames.
 
 ### Replay
 

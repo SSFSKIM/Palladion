@@ -158,6 +158,11 @@ def test_full_archive_reproduces_the_decoded_audit_selection_and_group_denominat
     data = m.report(rows)
     assert sum(cell["frames"] for cell in data["transfer"].values()) + data["training_frames"] == data["frames"]
     assert data["revisions"]["matched"] - data["revisions"]["aligned"] == 51819
+    changed = data["changed_groups"]
+    assert changed["pairs"] == 54 and changed["frames"] == 1041796
+    assert changed["matched"] == 891105 and changed["aligned"] == 839286
+    assert all(r["before"]["audio"][k] == r["final"]["audio"][k]
+               for r in rows if "before" in r for k in ("config", "channels", "rate"))
 
 
 @pytest.mark.parametrize("followup", [False, True])
