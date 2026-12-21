@@ -5,3 +5,11 @@ sceneRoute black=117829 constant=60137 single=10969 pair=2919 blocker=4754 joint
 sceneCase same=1 width=48 height=32 frames=16 poses=196608 maxGap=2.05391e-15 blockedPoses=12586 changed=1437 spuriousRed=1105 maxCode=137 changedAt8=89
 sceneRoute black=159516 constant=26698 single=0 pair=7700 blocker=2694 joint=10394 axes=412140
 scenePASS frame=8
+# Exact scanline variant 9297dacf3a863e20b104a6e3ec3e7e9deeebd765; sceneCase, sceneRoute and both frame-8 image payloads unchanged.
+modelRow same=0 opening=0 rows=4096 planes=73728 intervals=26294 fixedSpans=16316 uniform=175348 detailed=21260 skippedBlack=15121 diffWrites=44910 tags=0 cuts_B=60 bounds_B=48
+modelRow same=0 opening=1 rows=512 planes=9216 intervals=3273 fixedSpans=2019 uniform=21896 detailed=2680 skippedBlack=0 diffWrites=0 tags=24576 cuts_B=60 bounds_B=48
+modelExact same=0 positions=24576 poseChecks=221184 nonBlackSteps=77758 openingBlock=6278 firstMidpointPickDrift=14 prefixAdds=25088 rowDelta_B=784 tag_B=192 mismatches=0
+modelRow same=1 opening=0 rows=4096 planes=73728 intervals=18599 fixedSpans=12476 uniform=181536 detailed=15072 skippedBlack=15592 diffWrites=23912 tags=0 cuts_B=60 bounds_B=48
+modelRow same=1 opening=1 rows=512 planes=9216 intervals=2322 fixedSpans=1549 uniform=22668 detailed=1908 skippedBlack=0 diffWrites=0 tags=24576 cuts_B=60 bounds_B=48
+modelExact same=1 positions=24576 poseChecks=221184 nonBlackSteps=36451 openingBlock=6278 firstMidpointPickDrift=6 prefixAdds=25088 rowDelta_B=784 tag_B=192 mismatches=0
+modelPASS orders=2 aperture=unmodified

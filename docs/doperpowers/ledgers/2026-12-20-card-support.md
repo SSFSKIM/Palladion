@@ -368,6 +368,37 @@ prints frame 8 in row order, four hex bytes per pixel: left R/G
 then right R/G. Blue is zero. The two runs use same=1 and same=0
 respectively.
 
+### Exact scanline optimization of the unmodified sample model
+
+This control reproduces the **left** images above, **including**
+their overlap error. It does not implement the joint area policy.
+For these same fixed-opacity, fixed-order marks on black, generate
+inner and outer x intervals from affine row inequalities. Between
+cuts, prove a constant front colour and ID or fall back to the
+full scalar sample model. Line endpoints are deliberately padded
+at this fixture's scale, not a general precision guarantee.
+
+[Fold each span](2026-12-20-card-support/stack-rows.h) by adding
+its colour at the left and subtracting it at the exclusive right.
+Prefix-sum the row once after all eight midpoints. The two display
+components after each pose are nonnegative half values at most one:
+multiples of 2⁻²⁴. The signed endpoints and prefixes in this small
+window are therefore exact in binary64. This argument does not
+permit reordering a general radiance evaluation. Opening uses the
+actual start of each frame, not its first midpoint.
+
+[Measured](2026-12-20-card-support/scene.counts) at `9297dacf3`:
+of 442,368 pixel-poses including openings, 401,448 were uniform
+and 40,920 needed the detailed model. All matched scalar colour
+and ID, with all 49,152 exposures and opening tags exact. Using
+the first midpoint instead would have changed 20 opening picks.
+The selection still paid 165,888 row inequalities, sorting up to
+14 endpoints per row. The fold made 68,822 colour endpoint updates
+and 50,176 prefix additions including sentinels. Each row used
+784 B of signed colour deltas plus 192 B of tags, with 60 B of
+cuts and 48 B of intervals. Dense checks are separate. No device
+or elapsed-time comparison.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
