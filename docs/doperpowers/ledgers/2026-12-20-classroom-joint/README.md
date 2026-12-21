@@ -41,7 +41,7 @@ not infer reuse of 3D light or transmission from them.
 | Does motion improve across six consecutive exposures? | [Temporal errors and reversals](HOLDOUT.md#does-the-improvement-last-beyond-one-frame-change) |
 | Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [exact cubic work](SKIP.md#exact-preparation-reuse-inside-a-moving-stroke), [integer strip order](SKIP.md#exact-integer-strip-order-under-continuous-motion), [clock policy](CLOCKS.md) |
 | What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
-| Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |
+| Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [static light curvature](CENTROID.md), [moving glint](PARALLAX-QUALITY.md#integrating-a-moving-glint-within-a-pixel) |
 | What if the editor changes it again? | [Four resident frames](LIFT24.md#four-frames-resident-together), [mixed-scene state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
 
 ## How far these results transfer

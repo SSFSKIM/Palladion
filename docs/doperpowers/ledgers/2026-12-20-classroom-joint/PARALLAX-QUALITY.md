@@ -118,3 +118,53 @@ audit. The latter probed a 256-slot table keyed by exact face and
 ray bits, indexed by pixel. **Zero hits** in 30,095 reads, with
 27,719 evictions. Discard that table here. This is not an upper bound
 on reuse for other access orders or scenes, or a wall-time result.
+
+## Integrating a moving glint within a pixel
+
+**A better spatial lighting sample does not buy a shorter shutter
+schedule on this panel.** At 64mid, one shading point per owner
+(All) missed 108 rounded frame-to-frame changes relative to Fine.
+Integrating just lit metal with three nodes per triangle (litQ2)
+matched every rounded endpoint and jump. At 8mid that also held
+against Fine at **8mid**, but not against Fine at **64mid**.
+
+[Conditional light trial](curvature.counts), `266df716c`, same room,
+CLOCK and guard. Compile [parallax-curvature.cpp](parallax-curvature.cpp)
+instead of parallax-quality.cpp; same arguments. Keep the original
+owner weights, overlay transmission, current view, packed-state runs
+and film transform. Retain polygons for every visible site, not just
+overlay boundaries; compare the underlying cuts to stock. Vary only
+the base radiance. [Fine](parallax-curvature-light.h) uses four
+seven-node child rules per triangle. A separate 4×4 tensor rule
+agreed to within 2.41e−7 continuous codes on endpoint and jump
+values. They share the same reconstructed domains.
+
+| Jump comparison, 1,440 sites | RMS codes | Peak | Different rounded jumps | Off by >1 |
+|---|---:|---:|---:|---:|
+| All8 − Fine8 | .07227 | .37401 | 108 | 0 |
+| litQ2₈ − Fine8 | .000111 | .00105 | 0 | 0 |
+| All64 − Fine64 | .07218 | .38181 | 108 | 0 |
+| litQ2₆₄ − Fine64 | .000113 | .00118 | 0 | 0 |
+| All8 − Fine64 | 1.04776 | 5.69265 | 893 | 253 |
+| litQ2₈ − Fine64 | 1.04528 | 6.02511 | 891 | 244 |
+
+At the lower rate, switching from All to litQ2 improved 35 rounded
+jumps but worsened 21 against Fine64. Even Fine8 differed from
+Fine64 on 891 jumps. Against the original All64, All8 reproduced
+the earlier 4718.66019236311 jump SSE. This separates the larger
+temporal error from the smaller spatial one.
+
+At 64mid only 1,569 of 14,178 lit owners were on a Screen boundary.
+A boundary-only rule would miss most of the work that matters.
+litQ2 used 106,830 node shades (13,053 at 8mid) in addition to the
+anchors. These are not the total cost: the diagnostic also retained
+all polygons, checked the dark-side gate, subdivided transmitted
+fragments, and ran independent light and geometry controls. No
+production setting or exact reuse claim.
+
+Raw owner sets matched across the two support calculations. Small
+fragments still had large *relative* discrepancies: the conservative
+perturbation test could not exclude a change to a pre-film double
+in 6 steps at 8mid and 46 at 64mid (largest input radius 1.11e−11).
+Those are not observed code changes. The rounded matches above are
+observations on the chosen domains, not an absolute support proof.
