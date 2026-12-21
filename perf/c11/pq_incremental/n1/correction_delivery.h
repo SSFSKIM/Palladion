@@ -20,7 +20,7 @@ using Map=std::vector<std::uint16_t>;
 constexpr U marker=0xc00000,bitMode=0x020000;
 constexpr size_t allowance=192u<<20,codecReserve=8u<<20;
 
-template<class T> void admit(Layout g,Frame a,Frame b){
+template<class T> void admit(Layout g,const auto& a,const auto& b){
     require(g.w && g.h && g.w<=1920 && g.h<=1080 && !(g.w%4) && !(g.h%4) &&
             g.cells()>=2 && g.count()==a.size() && g.count()==b.size(),"correction domain");
     // Peak includes the decoded pilot, one raw body, its compressed
@@ -123,7 +123,7 @@ void planeGroup(Buffer plane,bool bits,size_t n,size_t start,size_t used,Octet<T
 }
 
 // A proved repair footprint may restrict comparisons, never decoding.
-template<class T> Bytes encode(Layout g,Frame a,Frame b,bool bits,Stats& s,View selected={}){
+template<class T> Bytes encode(Layout g,const auto& a,const auto& b,bool bits,Stats& s,View selected={}){
     require(selected.empty()||selected.size()==g.cells(),"correction selection extent");
     Map masks(g.cells());
     U next=0;

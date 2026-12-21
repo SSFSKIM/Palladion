@@ -256,10 +256,54 @@ void scatter(const Tiles& ids,const V& patch,V& dest){
             std::copy_n(patch.data()+256*i+64*row,64,dest.data()+origin(ids[i])+row*W);
 }
 
-struct Planes {
-    std::vector<uint32_t> labels;
-    std::vector<RGB> low,high;
+// B stores only local replacements. Each logical plane inherits its
+// own A plane: no conversion between finished colour schedules.
+using Directory=std::array<uint16_t,T>;
+template<class Value> struct Patched {
+    const Directory& directory;
+    const std::vector<Value>& base;
+    const std::vector<Value>& local;
+    size_t size()const{return base.size();}
+    const Value& operator[](size_t i)const{
+        const size_t x=i%W,y=i/W;
+        const size_t slot=directory[(y/4)*X+x/64];
+        return slot?local[256*(slot-1)+64*(y%4)+x%64]:base[i];
+    }
 };
+struct Revision {
+    Directory directory{};
+    Patched<RGB> pilot,final;
+    Patched<uint32_t> owners;
+    const Tiles& tiles;
+    Revision(const Output& a,const Output& b)
+        :pilot{directory,a.pilot,b.pilot},final{directory,a.final,b.final},
+         owners{directory,a.owners,b.owners},tiles(b.tiles){
+        validTiles(tiles);
+        need(a.owners.size()==P&&a.pilot.size()==P&&a.final.size()==P&&
+             b.owners.size()==256*tiles.size()&&b.pilot.size()==b.owners.size()&&
+             b.final.size()==b.owners.size(),"revision extent");
+        static_assert(T<65536);
+        for(size_t j=0;j<tiles.size();++j)directory[tiles[j]]=uint16_t(j+1);
+    }
+    Revision(const Revision&)=delete;
+};
+
+// Only the verifier assembles revised full planes. Use a separate
+// forward scatter and check the address map, including every inherited
+// bit and label, before comparing with the dense SDK render.
+void materialize(const Output& a,Output& b){
+    const Revision view(a,b);
+    auto full=[&](const auto& src,auto& dst,const auto& expected){
+        auto image=src;
+        scatter(b.tiles,dst,image);
+        for(size_t i=0;i<P;++i)
+            need(!std::memcmp(&image[i],&expected[i],sizeof(image[i])),"revision map drift");
+        dst=std::move(image);
+    };
+    full(a.pilot,b.pilot,view.pilot);
+    full(a.final,b.final,view.final);
+    full(a.owners,b.owners,view.owners);
+}
 
 // build(k) returns a full A or compact B strip, valid to the next call.
 // The slot binding is opening, pilots 0..7, then chronological sides 0..15.
@@ -268,17 +312,15 @@ void publish(Output& out,const Output* donor,auto build){
     const size_t n=donor?256*out.tiles.size():P;
     if(!n){
         need(donor,"empty original");
-        out.owners=donor->owners;out.pilot=donor->pilot;out.final=donor->final;
-        std::cout<<"lift24NoChange copied_B="<<out.images()<<'\n';
+        std::cout<<"lift24NoChange copied_B=0\n";
         return;
     }
     const int w=donor?64:int(W),h=int(n/w);
     l::Replay replay(out.scene.bg,w,h);
     Centres bank;
-    Planes local;
-    auto& labels=donor?local.labels:out.owners;
-    auto& low=donor?local.low:out.pilot;
-    auto& high=donor?local.high:out.final;
+    auto& labels=out.owners;
+    auto& low=out.pilot;
+    auto& high=out.final;
     size_t capacity=0,segments=0,commands=0,payload=0;
     auto strip=[&](unsigned k)->const t::StripBuffer&{
         const auto& s=build(k);
@@ -291,10 +333,6 @@ void publish(Output& out,const Output* donor,auto build){
     };
     labels.resize(n);
     replay.opening(strip(0),labels);
-    if(donor){
-        out.owners=donor->owners;
-        scatter(out.tiles,labels,out.owners);
-    }
     for(int j=0;j<8;++j){
         const auto& fb=strip(1+j);
         replay.pilot(j?&bank.pages[j-1]:nullptr,fb,j);
@@ -302,12 +340,8 @@ void publish(Output& out,const Output* donor,auto build){
     }
     low.resize(n);
     replay.preview(low);
-    if(donor){
-        out.pilot=donor->pilot;
-        scatter(out.tiles,low,out.pilot);
-    }
     const auto preview=digest<RGB>(out.pilot);
-    std::cout<<"lift24Preview arm="<<arm<<" RGB="<<preview<<" owners="<<digest<uint32_t>(out.owners)
+    std::cout<<"lift24Preview arm="<<arm<<" local="<<bool(donor)<<" RGB="<<preview<<" owners="<<digest<uint32_t>(out.owners)
              <<" bank_B="<<bank.peak<<" beforeSides_KiB="<<peak()<<std::endl;
     for(int k=0;k<16;++k){
         replay.side(bank.pages[k/2],strip(9+k),k);
@@ -316,21 +350,14 @@ void publish(Output& out,const Output* donor,auto build){
     need(!bank.live,"pilot pages retained");
     high.resize(n);
     replay.finish(low,high);
-    if(donor){
-        // The donor already integrated 24 samples here. Outside the
-        // union B's pilot may differ even when the edit changes nothing.
-        out.final=donor->final;
-        scatter(out.tiles,high,out.final);
-    }
     need(preview==digest<RGB>(out.pilot),"changed sealed preview");
     replay.report(arm);
     need(replay.peakBytes()<=(donor?128:336)*MiB,"replay budget");
     std::cout<<"lift24Render arm="<<arm<<" builds=25 sites="<<n<<" segments="<<segments
              <<" commands="<<commands<<" strip_payload_B="<<payload<<" peak_strip_capacity_B="<<capacity
              <<" bank_peak_B="<<bank.peak<<" bank_copy_B="<<bank.copied
-             <<" replay_peak_B="<<replay.peakBytes()<<" donor_copy_B="<<(donor?P*siteBytes:0)
-             <<" scatter_B="<<(donor?n*siteBytes:0)
-             <<" local_planes_B="<<bytes(local.labels)+bytes(local.low)+bytes(local.high)
+             <<" replay_peak_B="<<replay.peakBytes()<<" donor_copy_B=0 scatter_B=0"
+             <<" local_planes_B="<<(donor?out.images():0)
              <<" output_B="<<out.images()<<" final="<<digest<RGB>(out.final)<<std::endl;
 }
 
@@ -377,7 +404,7 @@ Output cold(const eval::SceneEvaluator& e){
 }
 
 Output repair(const eval::SceneEvaluator& e,const Output& a){
-    admit("B",(P+maxLocal)*siteBytes+bankBudget+(128+128)*MiB);
+    admit("B",maxLocal*siteBytes+bankBudget+(128+128)*MiB);
     Input input(e,"B");
     need(input.scene==a.scene&&a.support.has_value(),"unbound donor");
     const auto groups=input.groups();
@@ -506,6 +533,8 @@ void deltas(const Output& a,const Output& b){
     all.report("all");departure.report("oldOnly");outside.report("outside");
     need(!outside.low&&!outside.high&&!outside.labels&&departure.pixels==256*b.oldOnly.size(),
          "damage escaped the planned domain");
+    need(all.p6Low&&all.p6High&&all.noBits&&departure.p6High&&departure.labels&&wrongBase,
+         "frozen edit lacks local colour, pick or inheritance witnesses");
     std::cout<<"lift24WrongBase outside24From8_bits="<<wrongBase<<'\n';
 }
 
@@ -543,13 +572,16 @@ int main(int argc,char** argv)try{
     const auto a=withSDK(argv[1],argv[2],cold);
     std::cout<<"lift24Retired A_planes_B="<<a.images()<<" A_support_B="<<a.support->bytes()
              <<" peak_KiB="<<peak()<<std::endl;
-    const auto b=withSDK(argv[3],argv[4],[&](const auto& e){return repair(e,a);});
+    auto b=withSDK(argv[3],argv[4],[&](const auto& e){return repair(e,a);});
     std::cout<<"lift24Sealed B_planes_B="<<b.images()<<" before_audit_KiB="<<peak()<<std::endl;
 
     admit("delivery",224*MiB);
     controls();
-    pqlift::delivery(a,b);
+    pqlift::delivery(a,Revision(a,b));
     std::cout<<"lift24Delivered peak_KiB="<<peak()<<std::endl;
+    admit("rejoin",P*siteBytes+sizeof(Revision));
+    std::cout<<"lift24Rejoin audit_only_B="<<P*siteBytes<<" view_B="<<sizeof(Revision)<<'\n';
+    materialize(a,b);
     auto check=[](const auto& e,const Output& out,const char* name){
         admit(name,288*MiB);
         audit(e,out,name);

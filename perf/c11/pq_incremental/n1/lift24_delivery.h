@@ -1,7 +1,7 @@
 #pragma once
 // Single frame, trusted process. Reconstruct the two edited RGB8 publications
-// and one opening label plane from actual wire bytes. The receiver never sees
-// the planner's dirty tile list. It has either one or two old pictures.
+// and one opening label plane from actual wire bytes. The receiver sees only
+// serialized selectors, never the planner. It has one or two old pictures.
 #include "correction_delivery.h"
 
 namespace pqlift::transit {
@@ -29,7 +29,7 @@ inline d::Bytes selection(Tiles tiles){
 // The third lane is a point query, not RGB alpha. Use a distinct packet
 // type (2, reserved here; no 16-bit colour) and name the live plane by
 // its exact bytes. Receiver validates the complete order before writes.
-inline size_t labels(Labels old,Labels revised,d::View selected){
+inline size_t labels(Labels old,const auto& revised,d::View selected){
     require(old.size()==g.count()&&revised.size()==g.count(),"label shape");
     std::vector<U> live(old.begin(),old.end());
     const auto hash=d::blake3({reinterpret_cast<const Byte*>(live.data()),old.size_bytes()});
@@ -62,7 +62,7 @@ inline size_t labels(Labels old,Labels revised,d::View selected){
         const U p=d::take(in,3);
         live[g.address(p/16,p%16)]=d::take(in,4);
     }
-    require(std::equal(live.begin(),live.end(),revised.begin()),"stale opening label");
+    for(size_t p=0;p<live.size();++p)require(live[p]==revised[p],"stale opening label");
     std::cout<<"liftLabels compared="<<compared<<" changed="<<body.size()/7
              <<" verified="<<live.size()<<" raw_B="<<body.size()<<" update_B="<<wire.size()
              <<" prior_B="<<old.size_bytes()<<" donor_hash_B="<<old.size_bytes()
@@ -70,7 +70,7 @@ inline size_t labels(Labels old,Labels revised,d::View selected){
     return wire.size();
 }
 
-inline size_t correct(const char* name,d::Image& live,d::Frame a,d::Frame b,d::View mask={}){
+inline size_t correct(const char* name,d::Image& live,const auto& a,const auto& b,d::View mask={}){
     c::admit<Byte>(g,a,b);
     c::Stats stats;
     d::Bill bill;
@@ -78,7 +78,10 @@ inline size_t correct(const char* name,d::Image& live,d::Frame a,d::Frame b,d::V
     const auto wire=d::pack(g,1,d::Delta,live.id,c::encode<Byte>(g,a,b,false,stats,mask),bill);
     const auto writes=c::install<Byte>(g,live,wire,bill);
     require(writes==stats.changed,"lift correction writes");
-    d::verify<Byte>(live.pixels,b);
+    for(size_t p=0;p<g.count();++p){
+        const auto expected=d::pixel<Byte>(b[p]);
+        require(!std::memcmp(live.pixels.data()+3*p,expected.data(),3),"wrong edited RGB8");
+    }
     // The verified packet binds the previous receipt. Use it as the
     // next base, not a new full encoding of the revised image.
     live.id=d::tail(wire);
@@ -127,7 +130,7 @@ inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,
     return tiles;
 }
 
-inline size_t combine(d::Image& prior,const d::Image& preview,d::Frame low,d::Frame high,
+inline size_t combine(d::Image& prior,const d::Image& preview,const auto& low,const auto& high,
                       d::View mask,Tiles tiles){
     d::Bytes body(preview.id.bytes.begin(),preview.id.bytes.end());
     body.resize(d::digestBytes+mapBytes);
@@ -191,7 +194,8 @@ inline void compare(const auto& a,const auto& b){
     std::cout<<"liftDelivery tiles="<<b.tiles.size()<<" oldRGB8_B="<<g.count()*3
              <<" oldLabels_B="<<g.count()*sizeof(U)<<" extraDonor_B="<<g.count()*3
              <<" standaloneA8_B="<<pilot.wire<<" standaloneA24_B="<<prior.wire
-             <<" inverseStorage_B="<<inverseStorage
+             <<" inverseStorage_B="<<inverseStorage<<" restoredTemp_B="<<final.pixels.size()
+             <<" restoredCopy_B="<<final.pixels.size()<<" selectorWorkingCopy_B="<<final.pixels.size()
              <<" restoredBoth_B="<<inversePreview+twoFinal+owners
              <<" compositeBoth_B="<<inversePreview+composite+owners
              <<" onePreview_B="<<onePreview+owners<<" oneBoth_B="<<onePreview+oneFinal+owners
