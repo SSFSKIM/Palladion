@@ -317,7 +317,9 @@ void publish(Output& out,const Output* donor,auto build){
     high.resize(n);
     replay.finish(low,high);
     if(donor){
-        out.final=out.pilot;
+        // The donor already integrated 24 samples here. Outside the
+        // union B's pilot may differ even when the edit changes nothing.
+        out.final=donor->final;
         scatter(out.tiles,high,out.final);
     }
     need(preview==digest<RGB>(out.pilot),"changed sealed preview");
