@@ -139,14 +139,17 @@ void compare(const World& world){
 } // namespace residual
 #include "frame.h"
 #include "revise.h"
+#include "move.h"
 int main(int argc,char** argv)try{
     World world;
     if(argc==2||argc==3){
         const bool revise=argc==3&&string(argv[2])=="revise";
-        curved::insist(argc==2||revise||string(argv[2])=="stream","expected stream or revise");
+        const bool move=argc==3&&string(argv[2])=="move";
+        curved::insist(argc==2||revise||move||string(argv[2])=="stream","expected stream, revise or move");
         const string f=argv[1];
         curved::insist(f=="31"||f=="32","expected mesh frame 31 or 32");
-        if(revise)residual::revise(world,stoi(f));
+        if(move)residual::moveStudy(world,stoi(f));
+        else if(revise)residual::revise(world,stoi(f));
         else residual::fullFrame(world,stoi(f),argc==3);
         return 0;
     }
