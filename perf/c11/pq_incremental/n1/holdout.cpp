@@ -23,6 +23,9 @@
 #include "holdout_light.h"
 #include "holdout_open.h"
 #include "holdout_crop.h"
+#ifdef PQ_CADENCE
+#include "cadence.h"
+#endif
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -107,8 +110,8 @@ struct Work {
         stripPeak=std::max(stripPeak,bytes(s.tiles)+bytes(s.commands)+bytes(s.data)+
             bytes(s.paints)+bytes(s.positions)+bytes(s.simple)+bytes(s.complex));
     }
-    void report(Arm arm)const{
-        need(logical==size_t(2*arm.n)&&builds<=logical&&resolved==(arm.n==1?0:builds),
+    void report(Arm arm,int frames=2)const{
+        need(logical==size_t(frames*arm.n)&&builds<=logical&&resolved==(arm.n==1?0:builds),
              "incomplete stock work");
         std::cout<<"holdWork arm="<<arm.name<<" poses="<<logical<<" batches="<<batches
                  <<" checked="<<batches<<" snapshot_B="<<snapshot<<" peak_snapshot_B="<<peakSnapshot
@@ -153,6 +156,7 @@ struct Trial {
     std::array<opening::Opening,2> openings;
     std::vector<pqhold::Fold> folds;
     std::vector<uint8_t> varied;
+    bool pairAudits=true;
     bool bound=false;
     ir::Hash view{},tier{};
     Background background{};
@@ -181,7 +185,7 @@ struct Trial {
         need(layer.width==W&&layer.height==H&&layer.rgba.size()==4*P&&
              layer.alpha_at.size()==4*P&&layer.entity.size()==P,"wrong stock planes");
         ++work.resolved;work.overflows+=layer.overflows;
-        if(arm.n==8&&j==0){
+        if(pairAudits&&arm.n==8&&j==0){
             if(arm.mid)openings[f].proxy(tick,layer);
             else openings[f].verify(tick,layer);
         }
@@ -191,8 +195,10 @@ struct Trial {
                 raw[c]=std::bit_cast<uint16_t>(_Float16(layer.rgba[4*i+c]));
                 raw[4+c]=std::bit_cast<uint16_t>(_Float16(layer.alpha_at[4*i+c]));
             }
-            auto& flag=varied[P*f+i];
-            if(!flag&&folds[i].changesLight(raw,bg))flag=1;
+            if(pairAudits){
+                auto& flag=varied[P*f+i];
+                if(!flag&&folds[i].changesLight(raw,bg))flag=1;
+            }
             folds[i].repeat(j,n,raw,bg,bill);
         }
     }
@@ -200,9 +206,9 @@ struct Trial {
     void render(int f,Arm arm,Work& work,pqhold::LightBill& bill,Pair& output){
         const int frame=first+f;
         const auto ticks=times(e,frame,arm);
-        if(arm.n==64)eval::holdout_routes(e,frame,ticks);
+        if(arm.n==64||arm.n==24)eval::holdout_routes(e,frame,ticks);
         Evidence trace(package,arm,ticks);
-        const int batch=std::min(16,arm.n);
+        const int batch=arm.n==24?8:std::min(16,arm.n);
         for(int base=0;base<arm.n;base+=batch){
             const auto group=Clock(ticks).subspan(base,batch);
             auto data=eval::holdout_slice(e,frame,group,!arm.mid);
@@ -301,6 +307,41 @@ struct Trial {
         pqhold::inspect(first,ref,reference.name);
     }
 };
+
+#ifdef PQ_CADENCE
+// The SDK harness pins the original pair. Centre the six exposures on
+// it, never on a peak picked from a score. No opening or pick inference.
+void cadence(Trial& trial){
+    const int centre=trial.first;
+    need((centre==116||centre==522)&&centre+3<trial.e.duration(),"unknown cadence window");
+    pqcadence::controls();
+    pqcadence::Sequence score;
+    trial.pairAudits=false; // no opening proxy or per-exposure variation mask
+    trial.folds.resize(P);
+    std::array<Pair,3> current;
+    for(auto& frame:current)frame.resize(P);
+    constexpr Arm arms[]={{"8mid",8,true},{"24mid",24,true},reference};
+    for(int frame=centre-2;frame<=centre+3;++frame){
+        trial.first=frame;
+        for(int a=0;a<3;++a){
+            const auto arm=arms[a];
+            Work work;
+            pqhold::LightBill bill;
+            auto& pixels=current[a];
+            trial.render(0,arm,work,bill,pixels);
+            work.report(arm,1);
+            need(bill.pixels==P&&bill.steps==P*arm.n,"incomplete cadence frame");
+            bill.print(arm.name);
+            const std::span<const uint8_t> data{reinterpret_cast<const uint8_t*>(pixels.data()),
+                                                P*sizeof(RGB)};
+            std::cout<<"cadenceUniform frame="<<frame<<" n="<<arm.n
+                     <<" RGB="<<ir::blake3(data).hex()<<std::endl;
+        }
+        score.frame(frame,current[0],current[1],current[2]);
+    }
+    score.report();
+}
+#endif
 } // namespace
 
 int main(int argc,char** argv)try{
@@ -323,11 +364,20 @@ int main(int argc,char** argv)try{
     for(int f=first;f<=first+2;++f)
         need(e->grid().frame_start(f)==Tick(f)*(eval::kFlicksPerSecond/fps),"wrong frame bounds");
     Trial trial(*e,pkg->package_hash,first,argv[6],argv[7]);
+#ifdef PQ_CADENCE
+    cadence(trial);
+#else
     trial.run();
+#endif
     struct rusage ru{};
     need(!getrusage(RUSAGE_SELF,&ru),"missing process bill");
+#ifdef PQ_CADENCE
+    std::cout<<"PASS cadence first="<<first-2<<" frames=6 sites="<<P
+             <<" schedules=8,24,64 peak_KiB="<<ru.ru_maxrss<<'\n';
+#else
     std::cout<<"holdProcess peak_KiB="<<ru.ru_maxrss<<"\nPASS holdout first="<<first
              <<" frames=2 sites="<<P<<" reference=64mid comparisons=3\n";
+#endif
 }catch(const std::exception& e){
     std::cerr<<"holdout: "<<e.what()<<'\n';
     return 1;
