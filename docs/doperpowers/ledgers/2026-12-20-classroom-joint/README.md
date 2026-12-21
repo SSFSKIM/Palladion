@@ -28,6 +28,7 @@ or a reason to change the identity of existing renders.
 | Can cold selection save work before a first edit? | [Panel](PREVIEW.md#cold-close-up-before-the-first-edit), [exact packets](panel.counts) |
 | Can a pan avoid paying again for the overlap? | [Pan and indexed storage](PREVIEW.md#moving-the-read-window-not-the-camera) |
 | Can a preview improve without repeating its eight instants? | [Exact refinement vs final only](REFINE.md#what-exact-refinement-costs), [full-resolution comparison](refine.png) |
+| Does motion improve across six consecutive exposures? | [Temporal errors and reversals](HOLDOUT.md#does-the-improvement-last-beyond-one-frame-change) |
 | Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [clock policy](CLOCKS.md) |
 | What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |

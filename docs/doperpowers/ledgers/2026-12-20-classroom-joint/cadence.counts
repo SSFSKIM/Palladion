@@ -1,0 +1,371 @@
+# 02974dd7b513f5abd3e1bec4c03100bc4817cf75 Linux release, one pinned CPU nice 18, AS <=1GiB. Six consecutive full 1080p frames per shot; central pair matches prior uniform hashes at all three schedules.
+cadenceCase illustration 116
+629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff  perf/c11/library/illustration/scene.py
+skipLimit AS_B 1073741824
+holdSDK illustration 116 117 fps 60 source 629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff package 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_SHA256 80a452395c2e5657d75b841ec53e1e55f60deddd0d851917c14cb6d786457f62 left_keys 7bdacdaa088628f7eddc9080cca38f616f37cf8d5945bd688e840b02043958a8 4315fbb0b76ff11e11f34e3b39e73c6f26f73345fd14ef9630f4d387a828978a driver 76e9541361d624031ca48eda0777d66df7f0632ab3d4062ede3e810eea3786b3
+holdDriverControls absolute=1 phases=4 repeated=1 invalid_collapse=1
+holdoutLightControls rates=8,16,64 packedPointSplit=1 variation=1 repeat=1 linearAverage=188 shortRejected=1 fold_B=32 backdrop_B=784
+holdScoreControls order=1 partial=1 wrap=1 motion=1 ridge=1 trough=1 held=1 rounding=1
+holdOpenControls pixels=1024 areaPoint=1 tiny=1 zeroID=1 empty=1 mask=1 wrongTime=1 changes=3
+cadenceControls precision=1 missing=1 acceleration=1 signed=1 reversal=1 rounding=1 spatial=1 repeat=1 regression=1
+holdBackdrop srgb=0.141176477074623,0.286274522542953,0.458823531866074 view=e9e8181b823e0e0db75d5d5ccd34c02d31c1a27252c8234bf2363d3157a0961c tier=e3f0c284b150df5ea73046bfee9f89d19d1710c55dc043c47aa158192f0eb287
+holdFrame arm=8mid frame=114 tick0=1341375000 tickN=1351665000 key=ef45ea04f52430ad17ef66cd231c0af5de77dff1999626051304e986f5bb3d12
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=2105404 peak_snapshot_B=2105404 fetched_B=13072 draws=17736 points=683397 expanded_B=7152945 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=1121026 commands=369777 overflows=0 peak_strip_B=9896952
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2903346 singleton=855784 pointOnlySplits=53 clear=1055190 opaque=1635659 partial=212497 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=114 n=8 RGB=64171c72d3f9f9004389798b526a47ad429547c7d43d6dddf62b677ad51a27fe
+holdRoutes frame=114 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=24mid frame=114 tick0=1340885000 tickN=1352155000 key=61a943d46ed82359ca36bf4b2fb7c386dd6c2bf3bb7654418e973127a0cee0e8
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=6316212 peak_snapshot_B=2105404 fetched_B=39216 draws=53208 points=2050165 expanded_B=21458601 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=3363047 commands=1109488 overflows=0 peak_strip_B=10267200
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4314147 singleton=2035720 pointOnlySplits=155 clear=1056279 opaque=2697199 partial=560669 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=114 n=24 RGB=1fbef7e5b91c4aa5e1b65fe233c426d375bedddbe6b1511ab90e833c22594131
+holdRoutes frame=114 midpoints=64 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=64mid frame=114 tick0=1340731875 tickN=1352308125 key=30d12c5c9a060cfe71f3e7db8fd30f7c65fb302aa2cb0ca4bd1d743a6371c4d2
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=16841840 peak_snapshot_B=4210460 fetched_B=52288 draws=141888 points=5464322 expanded_B=57199266 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=8968089 commands=2958504 overflows=0 peak_strip_B=10267200
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=6785794 singleton=3750626 pointOnlySplits=753 clear=1056755 opaque=4526358 partial=1202681 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=114 n=64 RGB=6243ef7344c66e7e07aea869fb06620f5deea046092da527ab412b7a30d55c0f
+holdFrame arm=8mid frame=115 tick0=1353135000 tickN=1363425000 key=85863eb6f49169e73969630abb5507a2869c8eba04183c53da8610886f97fa2f
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=2105404 peak_snapshot_B=2105404 fetched_B=13072 draws=17736 points=683390 expanded_B=7152882 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=1120842 commands=369214 overflows=0 peak_strip_B=10267200
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2913327 singleton=859143 pointOnlySplits=56 clear=1058948 opaque=1641596 partial=212783 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=115 n=8 RGB=bbe6550ac1b239d55ffec77894e12415dd854bd2326932eaae6e79172bd7393c
+holdRoutes frame=115 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=24mid frame=115 tick0=1352645000 tickN=1363915000 key=9bd525b52aad6d4425af3224d919beb00c6904f0748c38eb6a673d12b36474c9
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=6316212 peak_snapshot_B=2105404 fetched_B=39216 draws=53208 points=2050160 expanded_B=21458556 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=3362479 commands=1107493 overflows=0 peak_strip_B=10267200
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4328646 singleton=2042519 pointOnlySplits=157 clear=1060091 opaque=2706525 partial=562030 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=115 n=24 RGB=63768f52a9987908151ff37132caf9ce9c03ced6be00538f2994e4b59ce842ba
+holdRoutes frame=115 midpoints=64 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=64mid frame=115 tick0=1352491875 tickN=1364068125 key=e5bf8afa1e57373b5ef6f94c9be226d51f297ecacbe206ad5d683c6cafd9f29a
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=16841840 peak_snapshot_B=4210460 fetched_B=52288 draws=141888 points=5464284 expanded_B=57198924 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=8966548 commands=2953314 overflows=0 peak_strip_B=10267200
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=6814699 singleton=3775654 pointOnlySplits=723 clear=1060642 opaque=4546750 partial=1207307 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=115 n=64 RGB=bf96c7576e0c4efb737646258f2246f340640a50549ba7837d19d1ca073493f0
+holdFrame arm=8mid frame=116 tick0=1364895000 tickN=1375185000 key=f198762f83af6f6e2bb15054c9be9952296513a2e07836f7dd32ba0d313a1031
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=2105404 peak_snapshot_B=2105404 fetched_B=13072 draws=17736 points=683416 expanded_B=7153116 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=1120357 commands=368786 overflows=0 peak_strip_B=10267200
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2920742 singleton=861225 pointOnlySplits=53 clear=1064738 opaque=1643540 partial=212464 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=116 n=8 RGB=f51602f98ced4b57c1fb5b01c8f4e3901e128b15c1e7c3a0c189d0cee41b7707
+holdRoutes frame=116 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=24mid frame=116 tick0=1364405000 tickN=1375675000 key=aa7a852325a2c4123e60a624534bf2d3d8d2e3a4bd6d4eebe1464e5b4257816b
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=6316212 peak_snapshot_B=2105404 fetched_B=39216 draws=53208 points=2050197 expanded_B=21458889 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=3360989 commands=1106500 overflows=0 peak_strip_B=10267200
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4333863 singleton=2038782 pointOnlySplits=161 clear=1065996 opaque=2706637 partial=561230 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=116 n=24 RGB=aae7e60a798d043f8913899e9c16d4d655b6b8a11c4038734ec180d9a492438f
+holdRoutes frame=116 midpoints=64 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=64mid frame=116 tick0=1364251875 tickN=1375828125 key=5fb9534c5848e037da0ca36e1213280b5ff3872b91ec69dbb6ea945f1824e7b4
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=16841840 peak_snapshot_B=4210460 fetched_B=52288 draws=141888 points=5464424 expanded_B=57200184 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=8962602 commands=2950857 overflows=0 peak_strip_B=10267200
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=6817404 singleton=3771158 pointOnlySplits=754 clear=1066578 opaque=4545163 partial=1205663 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=116 n=64 RGB=48f0b2cbc4fd7756e218dc608c347e534b8d1999f6c323d93061bd38a8f292a3
+holdFrame arm=8mid frame=117 tick0=1376655000 tickN=1386945000 key=37f8d8b146ab90d90966938129a2af544a24dc80be1e3202950b8912120ec910
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=2105404 peak_snapshot_B=2105404 fetched_B=13072 draws=17736 points=683402 expanded_B=7152990 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=1120373 commands=366364 overflows=0 peak_strip_B=10267200
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2924441 singleton=863237 pointOnlySplits=53 clear=1072187 opaque=1639641 partial=212613 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=117 n=8 RGB=a5b01dc3a35879aa5d3b8dae889820153d95f6faf9270f73e4b3cfb8907e07db
+holdRoutes frame=117 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=24mid frame=117 tick0=1376165000 tickN=1387435000 key=d9a762c541f230c8d9cac9108ebe81d2e833b18922138c79ad987260f973fa8d
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=6316212 peak_snapshot_B=2105404 fetched_B=39216 draws=53208 points=2050234 expanded_B=21459222 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=3361135 commands=1099318 overflows=0 peak_strip_B=10267200
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4334108 singleton=2032898 pointOnlySplits=157 clear=1073513 opaque=2700332 partial=560263 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=117 n=24 RGB=9bd3e8ccc28867d8cad6d82d1744ceacdab3cbfbb9dd79bd8a9d7fc3bf1f88af
+holdRoutes frame=117 midpoints=64 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=64mid frame=117 tick0=1376011875 tickN=1387588125 key=579cff684d8b549100933d3952c7684569edeb95f8a85d82bce1cefb9796e28f
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=16841840 peak_snapshot_B=4210460 fetched_B=52288 draws=141888 points=5464552 expanded_B=57201336 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=8963011 commands=2931481 overflows=0 peak_strip_B=10267200
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=6809948 singleton=3757915 pointOnlySplits=788 clear=1074113 opaque=4532850 partial=1202985 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=117 n=64 RGB=c5fc88b5ef0b8365cbf58edd12bea216b0984dd9c602b93d88c3b870495b603e
+holdFrame arm=8mid frame=118 tick0=1388415000 tickN=1398705000 key=9d759eebb45e5f50d481880784c17b2fc8e053cec2436498fd5566eec98433cb
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=2105404 peak_snapshot_B=2105404 fetched_B=13072 draws=17736 points=683258 expanded_B=7151694 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=1120120 commands=365772 overflows=0 peak_strip_B=10267200
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2921803 singleton=861180 pointOnlySplits=57 clear=1080333 opaque=1628363 partial=213107 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=118 n=8 RGB=c59f5b003a4345c987a58cf6e169099f60beead1d7e7f6df0550cfb162641a7d
+holdRoutes frame=118 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=24mid frame=118 tick0=1387925000 tickN=1399195000 key=b58e8aa0ad3c3cb645f30496237324d59ace8d0328eec847dadbbc069c3294f7
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=6316212 peak_snapshot_B=2105404 fetched_B=39216 draws=53208 points=2049816 expanded_B=21455460 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=3360403 commands=1096986 overflows=0 peak_strip_B=10267200
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4326165 singleton=2025607 pointOnlySplits=147 clear=1081632 opaque=2682952 partial=561581 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=118 n=24 RGB=ab683dd13318899c636438e537ef0c3966dc25b762515f446eaa232d6638c239
+holdRoutes frame=118 midpoints=64 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=64mid frame=118 tick0=1387771875 tickN=1399348125 key=d16e962ea7f5e76af237877a28f00300524c57db8a683d1b9f4f58dd7a60ec96
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=16841840 peak_snapshot_B=4210460 fetched_B=52288 draws=141888 points=5463412 expanded_B=57191076 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=8961081 commands=2925724 overflows=0 peak_strip_B=10267200
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=6788550 singleton=3737418 pointOnlySplits=737 clear=1082215 opaque=4503066 partial=1203269 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=118 n=64 RGB=985558a59d5ea628e65750c031b9e71880e54201d1b66c9d6be2a985159dacec
+holdFrame arm=8mid frame=119 tick0=1400175000 tickN=1410465000 key=50db37a3499c50c4cc53075ae09454d04c71664168d8ab9f151c29f0016e3840
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=2105404 peak_snapshot_B=2105404 fetched_B=13072 draws=17736 points=683163 expanded_B=7150839 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=1119864 commands=363485 overflows=0 peak_strip_B=10267200
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2912577 singleton=855649 pointOnlySplits=60 clear=1088076 opaque=1610494 partial=214007 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=119 n=8 RGB=dcf27774051f67d61b9a3fee35542560f0587dd08c28c17f73e311d324e82054
+holdRoutes frame=119 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=24mid frame=119 tick0=1399685000 tickN=1410955000 key=761499b132c3f7f58019a2122f5c20c3d98f866bf059ff9eca5e87fe646c73d3
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=6316212 peak_snapshot_B=2105404 fetched_B=39216 draws=53208 points=2049486 expanded_B=21452490 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=3359605 commands=1090822 overflows=0 peak_strip_B=10267200
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4313090 singleton=2020161 pointOnlySplits=160 clear=1089364 opaque=2660144 partial=563582 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=119 n=24 RGB=a7315872864c187648779074b29f702754224333cb9c223d7f4a8114ef6873f9
+holdRoutes frame=119 midpoints=64 resource_nodes=0 audit_evaluations=0 checks=0
+holdFrame arm=64mid frame=119 tick0=1399531875 tickN=1411108125 key=d861eefaf953d04bd1a044b53af26dbd47a5a79dc897d504691d671344fcf920
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=16841840 peak_snapshot_B=4210460 fetched_B=52288 draws=141888 points=5462620 expanded_B=57183948 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=8959008 commands=2909030 overflows=0 peak_strip_B=10267200
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=6766963 singleton=3724293 pointOnlySplits=747 clear=1089902 opaque=4470420 partial=1206641 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=119 n=64 RGB=c30b2d8a9ae4698c04685980419b385ce6e6b0a2423e6dcc6433a4b76486d1a0
+cadenceWindow first=114 frames=6 retained_B=157755416 sites=2073600
+cadenceScore 8mid value id=114 n=2073600 sse=201753.399090456 rms=0.180089051496798 peak=15.5431060791016 signed=-15.5431060791016 at=114,692,652,G different=47429 over1=8208 rmsByte=0.195172249026657 signedByte=-16 atByte=114,700,649,G
+cadenceScore 8mid value id=115 n=2073600 sse=737426.359823336 rms=0.344299355228405 peak=28.2242050170898 signed=-28.2242050170898 at=115,663,639,R different=56573 over1=17447 rmsByte=0.353349638570905 signedByte=-29 atByte=115,663,639,R
+cadenceScore 8mid value id=116 n=2073600 sse=1617156.36223481 rms=0.509862284318382 peak=36.3610191345215 signed=-36.3610191345215 at=116,768,571,R different=62626 over1=25456 rmsByte=0.516252385181668 signedByte=-37 atByte=116,768,571,R
+cadenceScore 8mid value id=117 n=2073600 sse=3012281.72427459 rms=0.695864488411654 peak=33.7655906677246 signed=-33.7655906677246 at=117,825,525,G different=63981 over1=28983 rmsByte=0.699979216879891 signedByte=-34 atByte=117,825,525,G
+cadenceScore 8mid value id=118 n=2073600 sse=2990567.75062197 rms=0.693351889467588 peak=32.0886878967285 signed=-32.0886878967285 at=118,813,504,G different=61090 over1=27265 rmsByte=0.697242050035315 signedByte=-32 atByte=118,813,504,G
+cadenceScore 8mid value id=119 n=2073600 sse=1709069.51072461 rms=0.524151392396269 peak=37.9555053710938 signed=-37.9555053710938 at=119,884,448,G different=54817 over1=21614 rmsByte=0.528834377297005 signedByte=-38 atByte=119,884,448,G
+cadenceScore 8mid value id=all n=12441600 sse=10268255.1067698 rms=0.524504936815296 peak=37.9555053710938 signed=-37.9555053710938 at=119,884,448,G different=346516 over1=128973 rmsByte=0.529976080920391 signedByte=-38 atByte=119,884,448,G
+cadenceScore 8mid jump id=115 n=2073600 sse=980921.595528111 rms=0.397094643202021 peak=29.1481704711914 signed=-29.1481704711914 at=115,663,639,R different=90042 over1=25269 rmsByte=0.411891620198959 signedByte=-30 atByte=115,663,639,R
+cadenceScore 8mid jump id=116 n=2073600 sse=2414465.43113932 rms=0.622999038581585 peak=37.1743087768555 signed=37.1743087768555 at=116,701,633,R different=100787 over1=38143 rmsByte=0.633317342634387 signedByte=-37 atByte=116,768,571,R
+cadenceScore 8mid jump id=117 n=2073600 sse=4488951.73383601 rms=0.849472547806719 peak=36.1040420532227 signed=36.1040420532227 at=117,894,516,G different=104367 over1=45717 rmsByte=0.855898293692709 signedByte=36 atByte=117,894,516,G
+cadenceScore 8mid jump id=118 n=2073600 sse=5871784.35900415 rms=0.971542781682993 peak=42.3883380889893 signed=-42.3883380889893 at=118,873,477,G different=101887 over1=46334 rmsByte=0.977401301285784 signedByte=-43 atByte=118,873,477,G
+cadenceScore 8mid jump id=119 n=2073600 sse=4517601.81748877 rms=0.85217905389643 peak=37.4077301025391 signed=-37.4077301025391 at=119,884,448,G different=94334 over1=40269 rmsByte=0.858116713496178 signedByte=-38 atByte=119,884,448,G
+cadenceScore 8mid jump id=all n=10368000 sse=18273724.9369964 rms=0.766488106072195 peak=42.3883380889893 signed=-42.3883380889893 at=118,873,477,G different=491417 over1=195732 rmsByte=0.773948971206025 signedByte=-43 atByte=118,873,477,G
+cadenceScore 8mid second id=115 n=2073600 sse=4976852.45786641 rms=0.894446282803279 peak=65.3482971191406 signed=65.3482971191406 at=115,701,633,R different=129723 over1=73733 rmsByte=0.915283749207745 signedByte=65 atByte=115,701,633,R
+cadenceScore 8mid second id=116 n=2073600 sse=10072447.9776398 rms=1.27246075578243 peak=67.5787048339844 signed=67.5787048339844 at=116,768,571,R different=136711 over1=83184 rmsByte=1.28648021611318 signedByte=69 atByte=116,768,571,R
+cadenceScore 8mid second id=117 n=2073600 sse=16123069.5892942 rms=1.60990683705586 peak=65.9414901733398 signed=65.9414901733398 at=117,749,545,R different=136252 over1=85155 rmsByte=1.62001173279804 signedByte=66 atByte=117,749,545,R
+cadenceScore 8mid second id=118 n=2073600 sse=16073193.938998 rms=1.60741483814903 peak=71.3399925231934 signed=71.3399925231934 at=118,886,469,G different=129785 over1=81207 rmsByte=1.61744574027589 signedByte=72 atByte=118,886,469,G
+cadenceScore 8mid second id=all n=8294400 sse=47245563.9637985 rms=1.37793078688009 peak=71.3399925231934 signed=71.3399925231934 at=118,886,469,G different=532471 over1=323279 rmsByte=1.39044457145496 signedByte=72 atByte=118,886,469,G
+cadenceScore 8mid contrast id=115 n=2073600 sse=744051.090555422 rms=0.345842418294004 peak=37.1743087768555 signed=-37.1743087768555 at=115,701,633,R different=28116 over1=13794 rmsByte=0.350747841552745 signedByte=-37 atByte=115,701,633,R
+cadenceScore 8mid contrast id=116 n=2073600 sse=1543859.3202705 rms=0.498173638469677 peak=37.1743087768555 signed=37.1743087768555 at=116,701,633,R different=36701 over1=21466 rmsByte=0.501485223381056 signedByte=37 atByte=116,701,633,R
+cadenceScore 8mid contrast id=117 n=2073600 sse=2299699.53831445 rms=0.608012390276772 peak=37.1629219055176 signed=-37.1629219055176 at=117,749,545,R different=39959 over1=25415 rmsByte=0.611160956510946 signedByte=-37 atByte=117,749,545,R
+cadenceScore 8mid contrast id=118 n=2073600 sse=1856314.58076429 rms=0.546264110707013 peak=42.3883380889893 signed=-42.3883380889893 at=118,873,477,G different=38233 over1=24204 rmsByte=0.549757504762973 signedByte=-43 atByte=118,873,477,G
+cadenceScore 8mid contrast id=all n=8294400 sse=6443924.52990466 rms=0.50888788002225 peak=42.3883380889893 signed=-42.3883380889893 at=118,873,477,G different=143009 over1=84879 rmsByte=0.512411579306626 signedByte=-43 atByte=118,873,477,G
+cadenceScore 8mid secondDx id=115 n=2072520 sse=7386941.54134838 rms=1.08998956083829 peak=76.4398651123047 signed=-76.4398651123047 at=115,703,632,R different=171190 over1=100002 rmsByte=1.12419143415971 signedByte=-78 atByte=115,703,632,R
+cadenceScore 8mid secondDx id=116 n=2072520 sse=13545217.2234739 rms=1.47598857092796 peak=97.8725738525391 signed=-97.8725738525391 at=116,721,593,R different=176906 over1=107278 rmsByte=1.50191073348682 signedByte=-101 atByte=116,721,593,R
+cadenceScore 8mid secondDx id=117 n=2072520 sse=18810498.7438992 rms=1.73936274124369 peak=92.9326248168945 signed=-92.9326248168945 at=117,722,562,G different=175401 over1=106858 rmsByte=1.76080125667219 signedByte=-95 atByte=117,722,562,G
+cadenceScore 8mid secondDx id=118 n=2072520 sse=17394464.7193463 rms=1.67261328490535 peak=88.4624710083008 signed=88.4624710083008 at=118,894,492,R different=168407 over1=101978 rmsByte=1.69430820662123 signedByte=88 atByte=118,894,492,R
+cadenceScore 8mid secondDx id=all n=8290080 sse=57137122.2280679 rms=1.51572074033404 peak=97.8725738525391 signed=-97.8725738525391 at=116,721,593,R different=691904 over1=416116 rmsByte=1.5403444092575 signedByte=-101 atByte=116,721,593,R
+cadenceScore 8mid secondDy id=115 n=2071680 sse=12893321.3702648 rms=1.44032480407923 peak=99.5932159423828 signed=-99.5932159423828 at=115,701,633,R different=170202 over1=99898 rmsByte=1.46776907930987 signedByte=-100 atByte=115,701,633,R
+cadenceScore 8mid secondDy id=116 n=2071680 sse=26142173.8942529 rms=2.05092078071947 peak=101.25798034668 signed=-101.25798034668 at=116,768,571,R different=176507 over1=108636 rmsByte=2.06861576225914 signedByte=-103 atByte=116,768,571,R
+cadenceScore 8mid secondDy id=117 n=2071680 sse=42253478.7513423 rms=2.60740966597127 peak=107.022016525269 signed=107.022016525269 at=117,873,477,G different=175401 over1=109621 rmsByte=2.61913079383794 signedByte=107 atByte=117,873,477,G
+cadenceScore 8mid secondDy id=118 n=2071680 sse=42754336.38151 rms=2.62281779086006 peak=110.388418197632 signed=-110.388418197632 at=118,873,477,G different=168396 over1=104556 rmsByte=2.63405619656228 signedByte=-113 atByte=118,873,477,G
+cadenceScore 8mid secondDy id=all n=8286720 sse=124043310.39737 rms=2.23375076498506 peak=110.388418197632 signed=-110.388418197632 at=118,873,477,G different=690506 over1=422711 rmsByte=2.24897840162614 signedByte=-113 atByte=118,873,477,G
+cadenceTurns 8mid centre=115 ref=108391 same=106589 missing=1800 missingOver1=765 extra=719 extraOver1=209 flatExtra=36 opposite=2
+cadenceWitness 8mid centre=115 at=701,633,R signed=65.3482971191406 8mid=254.999984741211,53.1473388671875,138.393280029297 24mid=254.754669189453,80.6405181884766,129.642776489258 64mid=254.652954101562,80.9742965698242,129.045928955078
+cadenceTurns 8mid centre=116 ref=124593 same=122240 missing=2340 missingOver1=1123 extra=1161 extraOver1=561 flatExtra=46 opposite=13
+cadenceWitness 8mid centre=116 at=768,571,R signed=67.5787048339844 8mid=254.999984741211,40.4691276550293,117.538330078125 24mid=254.999984741211,77.6779937744141,121.947341918945 64mid=254.999984741211,76.8301467895508,122.681663513184
+cadenceTurns 8mid centre=117 ref=128306 same=125109 missing=3179 missingOver1=1694 extra=1511 extraOver1=913 flatExtra=32 opposite=18
+cadenceWitness 8mid centre=117 at=749,545,R signed=65.9414901733398 8mid=254.999984741211,44.213939666748,140.239242553711 24mid=254.058242797852,72.4617385864258,131.146118164062 64mid=253.96452331543,71.9570465087891,130.819427490234
+cadenceTurns 8mid centre=118 ref=122114 same=119249 missing=2849 missingOver1=1549 extra=1746 extraOver1=1051 flatExtra=35 opposite=16
+cadenceWitness 8mid centre=118 at=886,469,G signed=71.3399925231934 8mid=157.82975769043,22.9647693634033,141.207778930664 24mid=148.133743286133,51.575553894043,134.236129760742 64mid=147.443664550781,49.9679336547852,134.260208129883
+cadenceRepeat 8mid channels=6220800 any=72434 multiple=8724 consecutive=7323 allFive=0
+cadenceScore 24mid value id=114 n=2073600 sse=5481.06371155936 rms=0.0296831034527659 peak=2.50765228271484 signed=-2.50765228271484 at=114,559,395,G different=17916 over1=118 rmsByte=0.0592031707942975 signedByte=-3 atByte=114,559,395,R
+cadenceScore 24mid value id=115 n=2073600 sse=8443.8176175133 rms=0.0368422633543384 peak=3.80740356445312 signed=-3.80740356445312 at=115,764,588,G different=21419 over1=292 rmsByte=0.0667148745453119 signedByte=-4 atByte=115,764,588,R
+cadenceScore 24mid value id=116 n=2073600 sse=14003.424096203 rms=0.047445387871526 peak=4.30044555664062 signed=-4.30044555664062 at=116,829,548,G different=24820 over1=684 rmsByte=0.0752343304303869 signedByte=-4 atByte=116,893,516,G
+cadenceScore 24mid value id=117 n=2073600 sse=24670.8470796986 rms=0.0629751065865829 peak=4.65270233154297 signed=-4.65270233154297 at=117,890,492,G different=28043 over1=1904 rmsByte=0.0875321443014407 signedByte=-4 atByte=117,769,329,G
+cadenceScore 24mid value id=118 n=2073600 sse=25884.4588161121 rms=0.0645054523648325 peak=4.81217956542969 signed=4.81217956542969 at=118,665,598,R different=27640 over1=2168 rmsByte=0.0882946354204655 signedByte=-5 atByte=118,881,472,G
+cadenceScore 24mid value id=119 n=2073600 sse=14295.5054447774 rms=0.0479376387357377 peak=4.04269027709961 signed=-4.04269027709961 at=119,886,474,R different=23717 over1=830 rmsByte=0.0744449626847633 signedByte=-4 atByte=119,886,474,R
+cadenceScore 24mid value id=all n=12441600 sse=92779.1167658638 rms=0.0498570263718813 peak=4.81217956542969 signed=4.81217956542969 at=118,665,598,R different=143555 over1=5996 rmsByte=0.0759560901576047 signedByte=-5 atByte=118,881,472,G
+cadenceScore 24mid jump id=115 n=2073600 sse=14296.4309886631 rms=0.0479391905406206 peak=3.80011749267578 signed=-3.80011749267578 at=115,764,588,G different=36826 over1=1085 rmsByte=0.0895411542965423 signedByte=-4 atByte=115,764,588,R
+cadenceScore 24mid jump id=116 n=2073600 sse=23482.8145857594 rms=0.0614401058262036 peak=4.26029396057129 signed=-4.26029396057129 at=116,877,525,G different=42823 over1=1882 rmsByte=0.101296095283841 signedByte=5 atByte=116,764,588,G
+cadenceScore 24mid jump id=117 n=2073600 sse=41292.0079872732 rms=0.0814722821912083 peak=5.1840705871582 signed=5.1840705871582 at=117,837,544,G different=48051 over1=3761 rmsByte=0.11723571538982 signedByte=6 atByte=117,816,554,G
+cadenceScore 24mid jump id=118 n=2073600 sse=51637.9448612799 rms=0.0911090158102283 peak=5.26871871948242 signed=-5.26871871948242 at=118,888,499,R different=50233 over1=5169 rmsByte=0.124978135947935 signedByte=-6 atByte=118,768,552,R
+cadenceScore 24mid jump id=119 n=2073600 sse=41454.4264840128 rms=0.0816323569786636 peak=5.41800117492676 signed=5.41800117492676 at=119,809,505,G different=46394 over1=4138 rmsByte=0.116370739104609 signedByte=6 atByte=119,881,472,G
+cadenceScore 24mid jump id=all n=10368000 sse=172163.624906989 rms=0.0743982255525887 peak=5.41800117492676 signed=5.41800117492676 at=119,809,505,G different=224327 over1=16035 rmsByte=0.110620444385518 signedByte=6 atByte=117,816,554,G
+cadenceScore 24mid second id=115 n=2073600 sse=56066.571496943 rms=0.0949355520855675 peak=7.81629180908203 signed=7.81629180908203 at=115,764,588,G different=57721 over1=21363 rmsByte=0.165470728485726 signedByte=9 atByte=115,764,588,G
+cadenceScore 24mid second id=116 n=2073600 sse=96524.6012027063 rms=0.124564958750366 peak=9.39041519165039 signed=9.39041519165039 at=116,877,525,G different=65385 over1=25358 rmsByte=0.189486646081485 signedByte=10 atByte=116,816,554,G
+cadenceScore 24mid second id=117 n=2073600 sse=146017.838738394 rms=0.153207433897023 peak=9.63241577148438 signed=9.63241577148438 at=117,890,492,G different=69424 over1=28586 rmsByte=0.212778956335581 signedByte=-10 atByte=117,768,552,R
+cadenceScore 24mid second id=118 n=2073600 sse=147235.438957326 rms=0.153844883857667 peak=9.87669372558594 signed=-9.87669372558594 at=118,665,598,R different=68121 over1=28445 rmsByte=0.212407311545395 signedByte=11 atByte=118,881,472,G
+cadenceScore 24mid second id=all n=8294400 sse=445844.450395369 rms=0.133856223322603 peak=9.87669372558594 signed=-9.87669372558594 at=118,665,598,R different=260651 over1=103752 rmsByte=0.196008610324909 signedByte=11 atByte=118,881,472,G
+cadenceScore 24mid contrast id=115 n=2073600 sse=8292.08788848608 rms=0.036509747452273 peak=3.80011749267578 signed=-3.80011749267578 at=115,764,588,G different=12953 over1=845 rmsByte=0.0565350573163353 signedByte=4 atByte=115,893,516,G
+cadenceScore 24mid contrast id=116 n=2073600 sse=14461.7913920841 rms=0.0482156390050337 peak=5.1840705871582 signed=-5.1840705871582 at=116,837,544,G different=16821 over1=1604 rmsByte=0.0679503627688 signedByte=5 atByte=116,894,521,R
+cadenceScore 24mid contrast id=117 n=2073600 sse=19368.9301912866 rms=0.0557994216379725 peak=5.26871871948242 signed=5.26871871948242 at=117,888,499,R different=19027 over1=2291 rmsByte=0.0745302073015467 signedByte=-5 atByte=117,769,329,G
+cadenceScore 24mid contrast id=118 n=2073600 sse=15374.9298997152 rms=0.0497145431358706 peak=5.41800117492676 signed=-5.41800117492676 at=118,809,505,G different=17717 over1=1861 rmsByte=0.0693042566492992 signedByte=-6 atByte=118,881,472,G
+cadenceScore 24mid contrast id=all n=8294400 sse=57497.7393715721 rms=0.0480697949809261 peak=5.41800117492676 signed=-5.41800117492676 at=118,809,505,G different=66518 over1=6601 rmsByte=0.0674004753252829 signedByte=-6 atByte=118,881,472,G
+cadenceScore 24mid secondDx id=115 n=2072520 sse=103241.513870598 rms=0.128859721861107 peak=10.6424942016602 signed=-10.6424942016602 at=115,804,582,G different=92231 over1=38417 rmsByte=0.231347441553995 signedByte=-12 atByte=115,804,582,G
+cadenceScore 24mid secondDx id=116 n=2072520 sse=199344.028933439 rms=0.179057131700234 peak=11.7073822021484 signed=-11.7073822021484 at=116,829,548,G different=100600 over1=44097 rmsByte=0.270179502255508 signedByte=13 atByte=116,843,542,R
+cadenceScore 24mid secondDx id=117 n=2072520 sse=330730.654779719 rms=0.230636071983585 peak=12.1274871826172 signed=12.1274871826172 at=117,802,565,R different=103765 over1=47746 rmsByte=0.311340974001398 signedByte=-14 atByte=117,821,526,G
+cadenceScore 24mid secondDx id=118 n=2072520 sse=337133.000198691 rms=0.232857719703155 peak=12.8991622924805 signed=12.8991622924805 at=118,887,499,R different=100845 over1=46997 rmsByte=0.311700569399965 signedByte=-13 atByte=118,881,472,G
+cadenceScore 24mid secondDx id=all n=8290080 sse=970449.197782447 rms=0.197536072437547 peak=12.8991622924805 signed=12.8991622924805 at=118,887,499,R different=397441 over1=177257 rmsByte=0.283111748788802 signedByte=-14 atByte=117,821,526,G
+cadenceScore 24mid secondDy id=115 n=2071680 sse=108899.860934776 rms=0.132370649110038 peak=9.47783660888672 signed=-9.47783660888672 at=115,764,588,G different=92149 over1=38040 rmsByte=0.233373531887498 signedByte=-11 atByte=115,764,588,R
+cadenceScore 24mid secondDy id=116 n=2071680 sse=158221.055544159 rms=0.159554910505294 peak=12.075122833252 signed=-12.075122833252 at=116,822,551,G different=100353 over1=42489 rmsByte=0.25778602571325 signedByte=-14 atByte=116,816,554,G
+cadenceScore 24mid secondDy id=117 n=2071680 sse=196453.964096308 rms=0.177790452066753 peak=13.7673225402832 signed=-13.7673225402832 at=117,818,527,G different=103383 over1=45444 rmsByte=0.274537564868154 signedByte=-14 atByte=117,818,527,G
+cadenceScore 24mid secondDy id=118 n=2071680 sse=194065.954663402 rms=0.176706576288929 peak=13.6509857177734 signed=13.6509857177734 at=118,665,598,R different=100573 over1=44558 rmsByte=0.272376399579864 signedByte=16 atByte=118,665,598,R
+cadenceScore 24mid secondDy id=all n=8286720 sse=657640.835238645 rms=0.162645640244383 peak=13.7673225402832 signed=-13.7673225402832 at=117,818,527,G different=396458 over1=170531 rmsByte=0.260036832972996 signedByte=16 atByte=118,665,598,R
+cadenceTurns 24mid centre=115 ref=108391 same=108096 missing=295 missingOver1=4 extra=212 extraOver1=4 flatExtra=10 opposite=0
+cadenceWitness 24mid centre=115 at=764,588,G signed=7.81629180908203 8mid=61.2374229431152,24.1047115325928,143.542343139648 24mid=61.4643630981445,41.3390312194824,148.592819213867 64mid=61.4716491699219,45.1464347839355,148.384048461914
+cadenceTurns 24mid centre=116 ref=124593 same=124248 missing=345 missingOver1=12 extra=255 extraOver1=5 flatExtra=21 opposite=0
+cadenceWitness 24mid centre=116 at=877,525,G signed=9.39041519165039 8mid=22.0074481964111,22.0074481964111,141.881881713867 24mid=22.0074481964111,26.6949634552002,134.162460327148 64mid=22.0074481964111,30.9552574157715,133.292633056641
+cadenceTurns 24mid centre=117 ref=128306 same=127909 missing=397 missingOver1=17 extra=272 extraOver1=6 flatExtra=16 opposite=0
+cadenceWitness 24mid centre=117 at=890,492,G signed=9.63241577148438 8mid=156.916000366211,22.0074481964111,141.881881713867 24mid=157.359893798828,30.6927947998047,134.543258666992 64mid=157.146560668945,35.3454971313477,134.429580688477
+cadenceTurns 24mid centre=118 ref=122114 same=121764 missing=350 missingOver1=11 extra=276 extraOver1=10 flatExtra=13 opposite=0
+cadenceWitness 24mid centre=118 at=665,598,R signed=-9.87669372558594 8mid=196.584579467773,35.9967002868652,35.9967002868652 24mid=202.263381958008,66.2296981811523,35.9967002868652 64mid=202.515716552734,61.4175186157227,35.9967002868652
+cadenceRepeat 24mid channels=6220800 any=8417 multiple=222 consecutive=211 allFive=0
+cadenceCompare centre=115 better=104692 tie=1958961 worse=9947 maxRegression=4 xy=869,499
+cadenceCompare centre=116 better=112223 tie=1951629 worse=9748 maxRegression=4 xy=888,495
+cadenceCompare centre=117 better=112876 tie=1951096 worse=9628 maxRegression=4 xy=641,526
+cadenceCompare centre=118 better=107192 tie=1957090 worse=9318 maxRegression=4 xy=773,551
+PASS cadence first=114 frames=6 sites=2073600 schedules=8,24,64 peak_KiB=656724
+PASS holdSDK illustration 116 children_peak_KiB 656724
+cadenceCase linearity 522
+9f20ed2b2a493c13228e671931429ce49db21e827e320af9e15add3acfe192ad  perf/c11/library/linearity/scene.py
+skipLimit AS_B 1073741824
+holdSDK linearity 522 523 fps 30 source 9f20ed2b2a493c13228e671931429ce49db21e827e320af9e15add3acfe192ad package 7d7744f4d408154ea8b22b540babb08a02e0096a8e6f6b93a89186e7d848be01 file_SHA256 e9c8728c173232934f3f33b09e5eeebb2f9bb278ba3975fdf92fccaadffd9530 left_keys 941d00494639cc1d84c23a6e6e9db1f4cffad81ce663e960805ad58d52546d4b 23ab56c15df692a53ac261ebc08a99f613e8e6598b9b8124f1991d949bc29959 driver 76e9541361d624031ca48eda0777d66df7f0632ab3d4062ede3e810eea3786b3
+holdDriverControls absolute=1 phases=4 repeated=1 invalid_collapse=1
+holdoutLightControls rates=8,16,64 packedPointSplit=1 variation=1 repeat=1 linearAverage=188 shortRejected=1 fold_B=32 backdrop_B=784
+holdScoreControls order=1 partial=1 wrap=1 motion=1 ridge=1 trough=1 held=1 rounding=1
+holdOpenControls pixels=1024 areaPoint=1 tiny=1 zeroID=1 empty=1 mask=1 wrongTime=1 changes=3
+cadenceControls precision=1 missing=1 acceleration=1 signed=1 reversal=1 rounding=1 spatial=1 repeat=1 regression=1
+holdBackdrop srgb=0,0,0 view=c4be29e46454183736ec88256f126ce0a093618163e50a4a9859dc8a56428863 tier=e3f0c284b150df5ea73046bfee9f89d19d1710c55dc043c47aa158192f0eb287
+holdFrame arm=8mid frame=520 tick0=12231870000 tickN=12252450000 key=c4ff3216649d1337de6a7f88db6cb3f6b92b4e3560bf0b40d105e2ceba40b732
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=44328 peak_snapshot_B=44328 fetched_B=1352 draws=128 points=13685 expanded_B=130299 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=10826 commands=10014 overflows=0 peak_strip_B=420912
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2141698 singleton=53896 pointOnlySplits=1230 clear=2049154 opaque=28220 partial=64324 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=520 n=8 RGB=cad19b3222123fb834fd1547d33963afc52bf473d83253b4a14f8f5f1dc8f48e
+holdRoutes frame=520 midpoints=24 resource_nodes=103 audit_evaluations=24 checks=2472
+holdFrame arm=24mid frame=520 tick0=12230890000 tickN=12253430000 key=6309e7a11bdf45435de70bfcd1168894a24775506eb0245854c0aaa59555aa2b
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=132984 peak_snapshot_B=44328 fetched_B=4056 draws=384 points=40968 expanded_B=390114 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=32404 commands=29821 overflows=0 peak_strip_B=429616
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=2223334 singleton=116479 pointOnlySplits=1267 clear=2050270 opaque=29421 partial=143643 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=520 n=24 RGB=ceb55b481ac11723988fd874a89910907f61542c2463980d5ecfac6ab670a037
+holdRoutes frame=520 midpoints=64 resource_nodes=103 audit_evaluations=64 checks=6592
+holdFrame arm=64mid frame=520 tick0=12230583750 tickN=12253736250 key=8cd4e02946e9b754ed87c60070ce1b8f4b6c4a3d5e748ea6c14a896d59171095
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=353184 peak_snapshot_B=88296 fetched_B=5408 draws=1024 points=109200 expanded_B=1039976 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=86548 commands=79937 overflows=0 peak_strip_B=429616
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=2401637 singleton=272577 pointOnlySplits=1401 clear=2050456 opaque=29714 partial=321467 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=520 n=64 RGB=9b52fbc3c9d364753964de6ed1ab32413ba6ac398600a38897e57f703334d1fc
+holdFrame arm=8mid frame=521 tick0=12255390000 tickN=12275970000 key=7851f2ac218fbfc28a2d01ca473122fbd383f1dea7ac45bf2a83a587e4679c90
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=44328 peak_snapshot_B=44328 fetched_B=1352 draws=128 points=13688 expanded_B=130326 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=10826 commands=10038 overflows=0 peak_strip_B=429616
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2147384 singleton=58940 pointOnlySplits=70 clear=2049840 opaque=29898 partial=67646 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=521 n=8 RGB=223d569b2518f73c1faa45219e9fe24b7a4712557b7509b5342392a6e2d0d7f5
+holdRoutes frame=521 midpoints=24 resource_nodes=103 audit_evaluations=24 checks=2472
+holdFrame arm=24mid frame=521 tick0=12254410000 tickN=12276950000 key=1ba6d89d710666b6125742388002ac989e60ace090ef996c742ed50c312e516a
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=132984 peak_snapshot_B=44328 fetched_B=4056 draws=384 points=40902 expanded_B=389520 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=32369 commands=29966 overflows=0 peak_strip_B=429616
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=2227933 singleton=116298 pointOnlySplits=101 clear=2050266 opaque=30308 partial=147359 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=521 n=24 RGB=d80405890d5a10a507851c4b4c89291686f6392fd84390659bb3b604c67631c3
+holdRoutes frame=521 midpoints=64 resource_nodes=103 audit_evaluations=64 checks=6592
+holdFrame arm=64mid frame=521 tick0=12254103750 tickN=12277256250 key=c5c2ae9f188179a333077e8178af5907b50aec2c2583ad28c8c966ee8aecfc93
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=353184 peak_snapshot_B=88296 fetched_B=5408 draws=1024 points=108969 expanded_B=1037897 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=86341 commands=80571 overflows=0 peak_strip_B=429616
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=2412300 singleton=281995 pointOnlySplits=213 clear=2050436 opaque=30635 partial=331229 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=521 n=64 RGB=daf507f3996970ae7ebc494428286e4354424d5fae61b3b870701f34abcf9cf7
+holdFrame arm=8mid frame=522 tick0=12278910000 tickN=12299490000 key=d90ff5486de6fb95217c87efa9ebb413a5f5de91f5145cf06bf8687b74c882f3
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=44328 peak_snapshot_B=44328 fetched_B=1352 draws=128 points=13694 expanded_B=130380 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=10825 commands=9967 overflows=0 peak_strip_B=429616
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2152149 singleton=64931 pointOnlySplits=74 clear=2049732 opaque=30838 partial=71579 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=522 n=8 RGB=b45921b60a489e97e9c03848d067418f44d66f7af5df7c8e7a7fa2ecf30d8afa
+holdRoutes frame=522 midpoints=24 resource_nodes=103 audit_evaluations=24 checks=2472
+holdFrame arm=24mid frame=522 tick0=12277930000 tickN=12300470000 key=2862594d36215a93f1e38c2c45ea9bcc2fa70d25195c429d7c3d52562628b2cc
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=132984 peak_snapshot_B=44328 fetched_B=4056 draws=384 points=41133 expanded_B=391599 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=32522 commands=29978 overflows=0 peak_strip_B=429616
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=2237987 singleton=123056 pointOnlySplits=110 clear=2051019 opaque=32151 partial=154817 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=522 n=24 RGB=5b268c8504c0e9483aa455f17663c6c2f67c594cc78ab37b4c538ab711ea3e95
+holdRoutes frame=522 midpoints=64 resource_nodes=103 audit_evaluations=64 checks=6592
+holdFrame arm=64mid frame=522 tick0=12277623750 tickN=12300776250 key=d1966f6fffad7eff556c9b7f643e1fe459fe7ef07e38448d03524c02434c2ad8
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=353184 peak_snapshot_B=88296 fetched_B=5408 draws=1024 points=108972 expanded_B=1037924 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=86394 commands=79771 overflows=0 peak_strip_B=429616
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=2426805 singleton=290453 pointOnlySplits=218 clear=2051247 opaque=33276 partial=342282 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=522 n=64 RGB=bd8a5b4c67710d879ccfed2f8435dfd830ded44cc68406c6ac30d65bd70053ec
+holdFrame arm=8mid frame=523 tick0=12302430000 tickN=12323010000 key=6da3c8633fce1940c7486a434cc64fe95e9c4b6e746ea6bcc4b0d8291579b978
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=44328 peak_snapshot_B=44328 fetched_B=1352 draws=128 points=13772 expanded_B=131082 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=10887 commands=10266 overflows=0 peak_strip_B=429616
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2159122 singleton=71624 pointOnlySplits=79 clear=2050539 opaque=32806 partial=75777 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=523 n=8 RGB=99fda3497f0123e76b1b002c63f925683b63ca2cc92453561a45039277535df5
+holdRoutes frame=523 midpoints=24 resource_nodes=103 audit_evaluations=24 checks=2472
+holdFrame arm=24mid frame=523 tick0=12301450000 tickN=12323990000 key=9532e50eaad9f98310915c2dfb5be3561af16cef6ce0d2e600a985a65693c145
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=132984 peak_snapshot_B=44328 fetched_B=4056 draws=384 points=40953 expanded_B=389979 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=32406 commands=30581 overflows=0 peak_strip_B=429616
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=2247298 singleton=126644 pointOnlySplits=131 clear=2051743 opaque=34125 partial=161430 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=523 n=24 RGB=1c2524629ae9bd8bbdc957e12b479af62da74abe267757a6c8faa8da5081b099
+holdRoutes frame=523 midpoints=64 resource_nodes=103 audit_evaluations=64 checks=6592
+holdFrame arm=64mid frame=523 tick0=12301143750 tickN=12324296250 key=536ef7d03d3f5b5436a9ceae17deeebfd759008f1257193ec47c31b5fe01f379
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=353184 peak_snapshot_B=88296 fetched_B=5408 draws=1024 points=109293 expanded_B=1040813 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=86612 commands=81506 overflows=0 peak_strip_B=429616
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=2443196 singleton=301450 pointOnlySplits=205 clear=2051916 opaque=34512 partial=356768 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=523 n=64 RGB=de1ba2a2a42191ccbd2ae1948356519faffae29b87afcf31e069ba6e34f16c5b
+holdFrame arm=8mid frame=524 tick0=12325950000 tickN=12346530000 key=c14976f44fbbbbc125b3c39bf6b585d8cd034559c12dcec74e9fad714a7ce3d1
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=44328 peak_snapshot_B=44328 fetched_B=1352 draws=128 points=13610 expanded_B=129624 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=10767 commands=10474 overflows=0 peak_strip_B=429616
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2167258 singleton=80758 pointOnlySplits=72 clear=2051287 opaque=34908 partial=81063 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=524 n=8 RGB=d3591abb6d56ff34a845fbd6dba5d95cc1a2d616a2327542386f3e5383b14b93
+holdRoutes frame=524 midpoints=24 resource_nodes=103 audit_evaluations=24 checks=2472
+holdFrame arm=24mid frame=524 tick0=12324970000 tickN=12347510000 key=1d4172b31080f6db34ee98f1280d3a61a09f001ba7947d78bbabfa13c15b09b8
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=132984 peak_snapshot_B=44328 fetched_B=4056 draws=384 points=40986 expanded_B=390276 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=32420 commands=31169 overflows=0 peak_strip_B=429616
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=2257488 singleton=129304 pointOnlySplits=143 clear=2052641 opaque=36421 partial=168426 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=524 n=24 RGB=2e557358253c74ccaa4f925dd000c9114cab9a3355434eab47de6b838dbbcd0b
+holdRoutes frame=524 midpoints=64 resource_nodes=103 audit_evaluations=64 checks=6592
+holdFrame arm=64mid frame=524 tick0=12324663750 tickN=12347816250 key=85ed8aab79102b2628957159bc1f80ba50ed9b03e6d1f30e2a75b72d8f5a80a5
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=353184 peak_snapshot_B=88296 fetched_B=5408 draws=1024 points=108900 expanded_B=1037276 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=86369 commands=82920 overflows=0 peak_strip_B=429616
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=2463368 singleton=315027 pointOnlySplits=251 clear=2053734 opaque=37588 partial=372046 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=524 n=64 RGB=097425f70cd8a1e9ae3a36559a64ece1ff87f4fbb40467d4c3a97ae0b3812a36
+holdFrame arm=8mid frame=525 tick0=12349470000 tickN=12370050000 key=3f04babebdc2a058cfaf510970e17b8e9b488fb0f44db34efed458f1304609fb
+holdWork arm=8mid poses=8 batches=1 checked=1 snapshot_B=44328 peak_snapshot_B=44328 fetched_B=1352 draws=128 points=13679 expanded_B=130245 strip_builds=8 resolved=8 repeated_poses=0 resolved_pixels=16588800 segments=10812 commands=10781 overflows=0 peak_strip_B=429616
+holdoutLight 8mid pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2176712 singleton=90636 pointOnlySplits=59 clear=2052955 opaque=38081 partial=85676 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=525 n=8 RGB=2b1e3c2348be21e0176edc424adaea5efa581dc39e6f3b9874a0db6573c41a3b
+holdRoutes frame=525 midpoints=24 resource_nodes=103 audit_evaluations=24 checks=2472
+holdFrame arm=24mid frame=525 tick0=12348490000 tickN=12371030000 key=a013ae5e75ba46b40ac77c234df285b91c2c439507feb3cc62260f5dcb62edcf
+holdWork arm=24mid poses=24 batches=3 checked=3 snapshot_B=132984 peak_snapshot_B=44328 fetched_B=4056 draws=384 points=41025 expanded_B=390627 strip_builds=24 resolved=24 repeated_poses=0 resolved_pixels=49766400 segments=32461 commands=32369 overflows=0 peak_strip_B=429616
+holdoutLight 24mid pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=2270714 singleton=132306 pointOnlySplits=160 clear=2053619 opaque=38851 partial=178244 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=525 n=24 RGB=d3028774b1625e4b6384ac39d06b559f130e5ade7756668f6f60d006acb846f2
+holdRoutes frame=525 midpoints=64 resource_nodes=103 audit_evaluations=64 checks=6592
+holdFrame arm=64mid frame=525 tick0=12348183750 tickN=12371336250 key=8232cbf93e6a5d487d69e6510f3ec5bc6f0d90713db2380afb9ca42db9a4e43f
+holdWork arm=64mid poses=64 batches=4 checked=4 snapshot_B=353184 peak_snapshot_B=88296 fetched_B=5408 draws=1024 points=108930 expanded_B=1037546 strip_builds=64 resolved=64 repeated_poses=0 resolved_pixels=132710400 segments=86361 commands=86268 overflows=0 peak_strip_B=429616
+holdoutLight 64mid pixels=2073600 steps=132710400 submitted=132710400 held=0 packedTests=130636800 runs=2483754 singleton=327317 pointOnlySplits=240 clear=2054688 opaque=40096 partial=388970 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+cadenceUniform frame=525 n=64 RGB=a53713df41363fe078d42b73b0880a8d08a57b27f4d675489578c0315355f38f
+cadenceWindow first=520 frames=6 retained_B=157755416 sites=2073600
+cadenceScore 8mid value id=520 n=2073600 sse=553374.344482657 rms=0.298254078246646 peak=27.980742931366 signed=-27.980742931366 at=520,282,854,B different=13603 over1=7318 rmsByte=0.291749877900821 signedByte=-28 atByte=520,282,854,B
+cadenceScore 8mid value id=521 n=2073600 sse=1233438.24863248 rms=0.445282458038786 peak=29.8370666503906 signed=-29.8370666503906 at=521,1540,409,B different=13616 over1=8292 rmsByte=0.44418358953702 signedByte=-30 atByte=521,1540,409,B
+cadenceScore 8mid value id=522 n=2073600 sse=918560.509116139 rms=0.384264943576069 peak=36.4812598228455 signed=-36.4812598228455 at=522,1554,407,B different=17521 over1=10250 rmsByte=0.385278378594421 signedByte=-37 atByte=522,1554,407,B
+cadenceScore 8mid value id=523 n=2073600 sse=1672504.7124375 rms=0.518514081976747 peak=40.552508354187 signed=-40.552508354187 at=523,222,633,R different=17699 over1=10957 rmsByte=0.524709955643535 signedByte=-41 atByte=523,222,633,R
+cadenceScore 8mid value id=524 n=2073600 sse=2461734.45118411 rms=0.629067838691868 peak=44.2981725931168 signed=-44.2981725931168 at=524,205,633,R different=22769 over1=16177 rmsByte=0.625833805954022 signedByte=-44 atByte=524,1584,393,B
+cadenceScore 8mid value id=525 n=2073600 sse=5096654.34478547 rms=0.9051477389884 peak=46.3655116558075 signed=-46.3655116558075 at=525,208,880,B different=24497 over1=16143 rmsByte=0.903155102770556 signedByte=-46 atByte=525,208,880,B
+cadenceScore 8mid value id=all n=12441600 sse=11936266.6106384 rms=0.565503778025959 peak=46.3655116558075 signed=-46.3655116558075 at=525,208,880,B different=109705 over1=69137 rmsByte=0.564732106307689 signedByte=-46 atByte=525,208,880,B
+cadenceScore 8mid jump id=521 n=2073600 sse=1897911.30161282 rms=0.552350608144776 peak=29.8370666503906 signed=-29.8370666503906 at=521,1540,409,B different=21990 over1=12232 rmsByte=0.550046177447951 signedByte=-30 atByte=521,1540,409,B
+cadenceScore 8mid jump id=522 n=2073600 sse=2340494.29548032 rms=0.613381501118515 peak=36.4812598228455 signed=-36.4812598228455 at=522,1554,407,B different=26149 over1=15616 rmsByte=0.613247003955243 signedByte=-37 atByte=522,1554,407,B
+cadenceScore 8mid jump id=523 n=2073600 sse=2665902.33020355 rms=0.654634663211544 peak=40.552508354187 signed=-40.552508354187 at=523,222,633,R different=30032 over1=18935 rmsByte=0.664025923405655 signedByte=-41 atByte=523,222,633,R
+cadenceScore 8mid jump id=524 n=2073600 sse=4804303.86804452 rms=0.878804181537394 peak=44.2981725931168 signed=-44.2981725931168 at=524,205,633,R different=33108 over1=22296 rmsByte=0.883068145320527 signedByte=-44 atByte=524,1584,393,B
+cadenceScore 8mid jump id=525 n=2073600 sse=6859310.9708584 rms=1.05006728140142 peak=46.3655116558075 signed=-46.3655116558075 at=525,208,880,B different=40091 over1=27544 rmsByte=1.04938261108841 signedByte=-46 atByte=525,208,880,B
+cadenceScore 8mid jump id=all n=10368000 sse=18567922.7661996 rms=0.772633507876508 peak=46.3655116558075 signed=-46.3655116558075 at=525,208,880,B different=151370 over1=96623 rmsByte=0.774669778147371 signedByte=-46 atByte=525,208,880,B
+cadenceScore 8mid second id=521 n=2073600 sse=7016119.35010213 rms=1.0620020733307 peak=59.6741333007812 signed=59.6741333007812 at=521,1540,409,B different=32697 over1=23360 rmsByte=1.06091960653135 signedByte=60 atByte=521,1540,409,B
+cadenceScore 8mid second id=522 n=2073600 sse=7117556.19453212 rms=1.06965156983932 peak=72.9625196456909 signed=72.9625196456909 at=522,1554,407,B different=36978 over1=28026 rmsByte=1.0784821342942 signedByte=74 atByte=522,1554,407,B
+cadenceScore 8mid second id=523 n=2073600 sse=11559585.1088269 rms=1.36316367279252 peak=81.105016708374 signed=81.105016708374 at=523,222,633,R different=44951 over1=34061 rmsByte=1.3787753305151 signedByte=82 atByte=523,222,633,R
+cadenceScore 8mid second id=524 n=2073600 sse=16567091.4039284 rms=1.63192432040037 peak=88.5963451862335 signed=88.5963451862335 at=524,205,633,R different=50088 over1=38208 rmsByte=1.63461311547847 signedByte=88 atByte=524,1584,393,B
+cadenceScore 8mid second id=all n=8294400 sse=42260352.0573896 rms=1.30320710853588 peak=88.5963451862335 signed=88.5963451862335 at=524,205,633,R different=164714 over1=123655 rmsByte=1.30973810119101 signedByte=88 atByte=524,1584,393,B
+cadenceScore 8mid contrast id=521 n=2073600 sse=508548.004155811 rms=0.285918895607796 peak=29.3231906890869 signed=29.3231906890869 at=521,481,201,R different=8023 over1=4860 rmsByte=0.282381981247624 signedByte=30 atByte=521,481,201,R
+cadenceScore 8mid contrast id=522 n=2073600 sse=1547227.22012675 rms=0.498716720626977 peak=31.8387269973755 signed=31.8387269973755 at=522,260,735,R different=9163 over1=6069 rmsByte=0.502255394164242 signedByte=32 atByte=522,260,735,R
+cadenceScore 8mid contrast id=523 n=2073600 sse=1678490.07139492 rms=0.519441051341123 peak=32.9312925338745 signed=32.9312925338745 at=523,480,167,R different=10500 over1=7278 rmsByte=0.521893981752329 signedByte=33 atByte=523,486,161,R
+cadenceScore 8mid contrast id=524 n=2073600 sse=3914244.01125017 rms=0.793233100550195 peak=38.1151604652405 signed=38.1151604652405 at=524,469,139,R different=12023 over1=10874 rmsByte=0.806862465555962 signedByte=39 atByte=524,469,154,R
+cadenceScore 8mid contrast id=all n=8294400 sse=7648509.30692765 rms=0.554415399300325 peak=38.1151604652405 signed=38.1151604652405 at=524,469,139,R different=39709 over1=29081 rmsByte=0.560223265942418 signedByte=39 atByte=524,469,154,R
+cadenceScore 8mid secondDx id=521 n=2072520 sse=13345702.6486589 rms=1.46507794174406 peak=79.1177062988281 signed=79.1177062988281 at=521,1539,409,B different=38148 over1=27689 rmsByte=1.46738715387182 signedByte=80 atByte=521,1539,409,B
+cadenceScore 8mid secondDx id=522 n=2072520 sse=13303831.0068976 rms=1.46277782263241 peak=101.171229362488 signed=101.171229362488 at=522,1553,407,B different=41114 over1=33192 rmsByte=1.47598479936841 signedByte=102 atByte=522,1553,407,B
+cadenceScore 8mid secondDx id=523 n=2072520 sse=25434853.3163834 rms=2.02257495981842 peak=111.23251914978 signed=-111.23251914978 at=523,222,633,R different=47562 over1=37347 rmsByte=2.04212216400636 signedByte=-112 atByte=523,222,633,R
+cadenceScore 8mid secondDx id=524 n=2072520 sse=37597805.7867382 rms=2.45907207269796 peak=124.329133272171 signed=-124.329133272171 at=524,205,633,R different=52326 over1=44238 rmsByte=2.46337932543144 signedByte=-124 atByte=524,205,633,R
+cadenceScore 8mid secondDx id=all n=8290080 sse=89682192.758678 rms=1.89894821286533 peak=124.329133272171 signed=-124.329133272171 at=524,205,633,R different=179150 over1=142466 rmsByte=1.90855028889755 signedByte=-124 atByte=524,205,633,R
+cadenceScore 8mid secondDy id=521 n=2071680 sse=1947268.6439908 rms=0.559745964586002 peak=77.8294992446899 signed=-77.8294992446899 at=521,1321,186,R different=18472 over1=12063 rmsByte=0.563193302073052 signedByte=-78 atByte=521,1321,186,R
+cadenceScore 8mid secondDy id=522 n=2071680 sse=2496355.67093453 rms=0.633769400618111 peak=91.7370338439941 signed=-91.7370338439941 at=522,1331,178,R different=20097 over1=13276 rmsByte=0.63893234440511 signedByte=-92 atByte=522,1331,178,R
+cadenceScore 8mid secondDy id=523 n=2071680 sse=3584261.89405628 rms=0.759412783447153 peak=100.78151512146 signed=-100.78151512146 at=523,1341,168,R different=24306 over1=14977 rmsByte=0.766390806436711 signedByte=-102 atByte=523,1341,168,R
+cadenceScore 8mid secondDy id=524 n=2071680 sse=4818323.86816285 rms=0.880493248131169 peak=106.736307144165 signed=-106.736307144165 at=524,1350,155,R different=26581 over1=19206 rmsByte=0.888663238207945 signedByte=-108 atByte=524,1350,155,R
+cadenceScore 8mid secondDy id=all n=8286720 sse=12846210.0771444 rms=0.718845486474264 peak=106.736307144165 signed=-106.736307144165 at=524,1350,155,R different=89456 over1=59522 rmsByte=0.724999733682693 signedByte=-108 atByte=524,1350,155,R
+cadenceTurns 8mid centre=521 ref=27440 same=27306 missing=134 missingOver1=42 extra=104 extraOver1=30 flatExtra=21 opposite=0
+cadenceWitness 8mid centre=521 at=1540,409,B signed=59.6741333007812 8mid=0,14.2648124694824,247.031234741211 24mid=0,43.0091857910156,247.031234741211 64mid=0,44.101879119873,247.031234741211
+cadenceTurns 8mid centre=522 ref=28777 same=28608 missing=169 missingOver1=80 extra=120 extraOver1=52 flatExtra=3 opposite=0
+cadenceWitness 8mid centre=522 at=1554,407,B signed=72.9625196456909 8mid=0,4.29179239273071,247.031234741211 24mid=0,38.8733520507812,247.031234741211 64mid=0,40.7730522155762,247.031234741211
+cadenceTurns 8mid centre=523 ref=35169 same=34842 missing=327 missingOver1=213 extra=162 extraOver1=92 flatExtra=8 opposite=0
+cadenceWitness 8mid centre=523 at=222,633,R signed=81.105016708374 8mid=0,4.25596332550049,254.999984741211 24mid=0,42.2741394042969,254.999984741211 64mid=0,44.8084716796875,254.999984741211
+cadenceTurns 8mid centre=524 ref=37280 same=36790 missing=490 missingOver1=342 extra=183 extraOver1=110 flatExtra=11 opposite=0
+cadenceWitness 8mid centre=524 at=205,633,R signed=88.5963451862335 8mid=0,1.96786439418793,254.999984741211 24mid=0,44.6788673400879,254.999984741211 64mid=0,46.2660369873047,254.999984741211
+cadenceRepeat 8mid channels=6220800 any=36582 multiple=2057 consecutive=1952 allFive=0
+cadenceScore 24mid value id=520 n=2073600 sse=6590.69281496513 rms=0.0325493571450161 peak=3.20289134979248 signed=-3.20289134979248 at=520,1318,197,R different=2523 over1=125 rmsByte=0.030757434947127 signedByte=-3 atByte=520,1318,197,R
+cadenceScore 24mid value id=521 n=2073600 sse=8838.38381539298 rms=0.037693226066654 peak=3.30756950378418 signed=-3.30756950378418 at=521,1323,187,R different=5630 over1=165 rmsByte=0.0502757314909961 signedByte=-3 atByte=521,1323,187,R
+cadenceScore 24mid value id=522 n=2073600 sse=11299.1072715977 rms=0.0426185771525198 peak=3.69510173797607 signed=-3.69510173797607 at=522,258,865,B different=6798 over1=247 rmsByte=0.0566430029566814 signedByte=-4 atByte=522,1553,403,B
+cadenceScore 24mid value id=523 n=2073600 sse=20859.5948498377 rms=0.0579068332116334 peak=4.75374174118042 signed=-4.75374174118042 at=523,1342,168,R different=8242 over1=1118 rmsByte=0.072308975673584 signedByte=-5 atByte=523,1342,168,R
+cadenceScore 24mid value id=524 n=2073600 sse=32910.6670644112 rms=0.0727352980973824 peak=6.52098655700684 signed=-6.52098655700684 at=524,1351,155,R different=10098 over1=2632 rmsByte=0.0924663491231519 signedByte=-7 atByte=524,1351,155,R
+cadenceScore 24mid value id=525 n=2073600 sse=48503.4774716467 rms=0.0883005317326243 peak=6.75770235061646 signed=-6.75770235061646 at=525,208,882,B different=13665 over1=1563 rmsByte=0.0968303942840348 signedByte=-7 atByte=525,208,882,B
+cadenceScore 24mid value id=all n=12441600 sse=129001.923287851 rms=0.0587894433360137 peak=6.75770235061646 signed=-6.75770235061646 at=525,208,882,B different=46956 over1=5850 rmsByte=0.0705181273453397 signedByte=-7 atByte=524,1351,155,R
+cadenceScore 24mid jump id=521 n=2073600 sse=16496.5326611934 rms=0.0514959668035105 peak=3.31832408905029 signed=3.31832408905029 at=521,1318,197,R different=7724 over1=328 rmsByte=0.0586507567336697 signedByte=4 atByte=521,1528,411,B
+cadenceScore 24mid jump id=522 n=2073600 sse=17954.1700366068 rms=0.0537229122884537 peak=3.92514038085938 signed=3.92514038085938 at=522,1522,619,R different=11815 over1=504 rmsByte=0.0761813257498458 signedByte=5 atByte=522,1522,619,R
+cadenceScore 24mid jump id=523 n=2073600 sse=32769.9800583814 rms=0.0725796666316129 peak=4.75374174118042 signed=-4.75374174118042 at=523,1342,168,R different=13822 over1=2257 rmsByte=0.0965560843121523 signedByte=-5 atByte=523,1342,168,R
+cadenceScore 24mid jump id=524 n=2073600 sse=54503.5715898117 rms=0.0936029123836195 peak=6.52098655700684 signed=-6.52098655700684 at=524,1351,155,R different=17601 over1=3874 rmsByte=0.118369680124766 signedByte=-7 atByte=524,1351,155,R
+cadenceScore 24mid jump id=525 n=2073600 sse=87231.3111103107 rms=0.118416734480941 peak=7.10460472106934 signed=7.10460472106934 at=525,1351,155,R different=20611 over1=4393 rmsByte=0.138178158355444 signedByte=8 atByte=525,1351,155,R
+cadenceScore 24mid jump id=all n=10368000 sse=208955.565456304 rms=0.0819631894474129 peak=7.10460472106934 signed=7.10460472106934 at=525,1351,155,R different=71573 over1=11356 rmsByte=0.101657432286551 signedByte=8 atByte=525,1351,155,R
+cadenceScore 24mid second id=521 n=2073600 sse=51066.2644680964 rms=0.090603281124668 peak=6.77521896362305 signed=6.77521896362305 at=521,1323,187,R different=13882 over1=5607 rmsByte=0.119761637406303 signedByte=8 atByte=521,1522,619,R
+cadenceScore 24mid second id=522 n=2073600 sse=71876.2567426316 rms=0.107490381979711 peak=7.6717586517334 signed=7.6717586517334 at=522,258,865,B different=18776 over1=7801 rmsByte=0.150053574108985 signedByte=8 atByte=522,1553,403,B
+cadenceScore 24mid second id=523 n=2073600 sse=130412.359727256 rms=0.144789229555416 peak=9.69814205169678 signed=9.69814205169678 at=523,1342,168,R different=23075 over1=10827 rmsByte=0.186958666428371 signedByte=10 atByte=523,1342,168,R
+cadenceScore 24mid second id=524 n=2073600 sse=214304.752063166 rms=0.185606329020036 peak=13.6255912780762 signed=13.6255912780762 at=524,1351,155,R different=28710 over1=11546 rmsByte=0.227280042788174 signedByte=15 atByte=524,1351,155,R
+cadenceScore 24mid second id=all n=8294400 sse=467659.633001151 rms=0.137091909987647 peak=13.6255912780762 signed=13.6255912780762 at=524,1351,155,R different=84443 over1=35781 rmsByte=0.175690555878502 signedByte=15 atByte=524,1351,155,R
+cadenceScore 24mid contrast id=521 n=2073600 sse=7304.1746424044 rms=0.034265924594989 peak=2.53118848800659 signed=2.53118848800659 at=521,283,731,R different=3979 over1=179 rmsByte=0.0469627950107991 signedByte=3 atByte=521,1518,619,R
+cadenceScore 24mid contrast id=522 n=2073600 sse=11099.8678986226 rms=0.0422411551016395 peak=3.92514038085938 signed=3.92514038085938 at=522,1522,619,R different=3670 over1=972 rmsByte=0.0587985746131929 signedByte=5 atByte=522,1522,619,R
+cadenceScore 24mid contrast id=523 n=2073600 sse=22323.4619193764 rms=0.0599042525207048 peak=4.96576499938965 signed=4.96576499938965 at=523,266,619,R different=7043 over1=1166 rmsByte=0.0730290139788019 signedByte=5 atByte=523,266,618,R
+cadenceScore 24mid contrast id=524 n=2073600 sse=30131.6117956444 rms=0.0695966062085678 peak=5.91501140594482 signed=5.91501140594482 at=524,250,637,R different=5981 over1=1978 rmsByte=0.080867252969794 signedByte=6 atByte=524,250,618,R
+cadenceScore 24mid contrast id=all n=8294400 sse=70859.1162560479 rms=0.0533635546006942 peak=5.91501140594482 signed=5.91501140594482 at=524,250,637,R different=20673 over1=4295 rmsByte=0.0662108865243591 signedByte=6 atByte=524,250,618,R
+cadenceScore 24mid secondDx id=521 n=2072520 sse=86296.7649912887 rms=0.117811386007841 peak=8.41777038574219 signed=8.41777038574219 at=521,1521,620,R different=22974 over1=10864 rmsByte=0.164480088527454 signedByte=9 atByte=521,1521,619,R
+cadenceScore 24mid secondDx id=522 n=2072520 sse=110910.02958414 rms=0.133559694839663 peak=7.78883934020996 signed=7.78883934020996 at=522,257,865,B different=30051 over1=13546 rmsByte=0.212516766366142 signedByte=-9 atByte=522,1553,403,B
+cadenceScore 24mid secondDx id=523 n=2072520 sse=256239.782659017 rms=0.203008062424492 peak=10.7156777381897 signed=10.7156777381897 at=523,1568,401,B different=33944 over1=15106 rmsByte=0.254120249065186 signedByte=12 atByte=523,1568,401,B
+cadenceScore 24mid secondDx id=524 n=2072520 sse=392288.647638436 rms=0.251184523768616 peak=17.1915245056152 signed=17.1915245056152 at=524,1350,155,R different=39254 over1=19555 rmsByte=0.2965483579381 signedByte=17 atByte=524,1350,155,R
+cadenceScore 24mid secondDx id=all n=8290080 sse=845735.224872882 rms=0.184406923100087 peak=17.1915245056152 signed=17.1915245056152 at=524,1350,155,R different=126223 over1=59071 rmsByte=0.237031171520465 signedByte=17 atByte=524,1350,155,R
+cadenceScore 24mid secondDy id=521 n=2071680 sse=18487.7608034215 rms=0.0545406353432933 peak=7.26288986206055 signed=-7.26288986206055 at=521,1323,187,R different=10032 over1=4017 rmsByte=0.0849037234834439 signedByte=8 atByte=521,1522,618,R
+cadenceScore 24mid secondDy id=522 n=2071680 sse=25006.2290020463 rms=0.063431084681987 peak=7.47241973876953 signed=7.47241973876953 at=522,258,863,B different=11067 over1=4420 rmsByte=0.0932143892115967 signedByte=10 atByte=522,258,863,B
+cadenceScore 24mid secondDy id=523 n=2071680 sse=32316.2805712301 rms=0.0721088751589642 peak=10.0190877914429 signed=-10.0190877914429 at=523,1342,168,R different=12216 over1=5040 rmsByte=0.10253706779934 signedByte=10 atByte=523,1342,167,R
+cadenceScore 24mid secondDy id=524 n=2071680 sse=39339.78668396 rms=0.0795598647720984 peak=14.3374443054199 signed=-14.3374443054199 at=524,1351,155,R different=13802 over1=5831 rmsByte=0.112529244245312 signedByte=15 atByte=524,1351,154,R
+cadenceScore 24mid secondDy id=all n=8286720 sse=115150.057060658 rms=0.0680581467695624 peak=14.3374443054199 signed=-14.3374443054199 at=524,1351,155,R different=47117 over1=19308 rmsByte=0.0988360330304082 signedByte=15 atByte=524,1351,154,R
+cadenceTurns 24mid centre=521 ref=27440 same=27413 missing=27 missingOver1=0 extra=35 extraOver1=0 flatExtra=2 opposite=0
+cadenceWitness 24mid centre=521 at=1323,187,R signed=6.77521896362305 8mid=0,0,254.999984741211 24mid=0,6.61421489715576,253.241561889648 64mid=0,9.92178440093994,253.081481933594
+cadenceTurns 24mid centre=522 ref=28777 same=28758 missing=19 missingOver1=0 extra=26 extraOver1=3 flatExtra=6 opposite=0
+cadenceWitness 24mid centre=522 at=258,865,B signed=7.6717586517334 8mid=0,0,247.031234741211 24mid=0,8.81085395812988,246.262069702148 64mid=0,12.505955696106,245.980514526367
+cadenceTurns 24mid centre=523 ref=35169 same=35115 missing=54 missingOver1=9 extra=28 extraOver1=7 flatExtra=2 opposite=0
+cadenceWitness 24mid centre=523 at=1342,168,R signed=9.69814205169678 8mid=0,0,254.999984741211 24mid=0,6.40815210342407,254.058242797852 64mid=0,11.1618938446045,253.867584228516
+cadenceTurns 24mid centre=524 ref=37280 same=37232 missing=48 missingOver1=3 extra=117 extraOver1=0 flatExtra=1 opposite=0
+cadenceWitness 24mid centre=524 at=1351,155,R signed=13.6255912780762 8mid=0,0,180.888442993164 24mid=0,6.15590667724609,179.924453735352 64mid=0,12.6768932342529,179.340835571289
+cadenceRepeat 24mid channels=6220800 any=7648 multiple=102 consecutive=100 allFive=0
+cadenceCompare centre=521 better=29411 tie=2041731 worse=2458 maxRegression=3 xy=502,192
+cadenceCompare centre=522 better=32060 tie=2040421 worse=1119 maxRegression=4 xy=476,926
+cadenceCompare centre=523 better=39199 tie=2032565 worse=1836 maxRegression=4 xy=512,779
+cadenceCompare centre=524 better=42881 tie=2029583 worse=1136 maxRegression=4 xy=451,170
+PASS cadence first=520 frames=6 sites=2073600 schedules=8,24,64 peak_KiB=457240
+PASS holdSDK linearity 522 children_peak_KiB 457240

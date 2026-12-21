@@ -170,3 +170,48 @@ RGB directly from the scored images at (696,440), (360,96) and
 scaling or a second transfer. The 45 score rows per pair matched
 the earlier full measurement exactly. The exports are optional;
 the two control pairs have no diagnostic crop.
+
+## Does the improvement last beyond one frame change?
+
+For these two actions, **yes**. The same pair centred in a run of
+six consecutive frames shows much smaller fluctuations at 24mid
+than at 8mid. This is a [dense schedule comparison](cadence.counts),
+not a claim about the cost of computing either schedule.
+
+At each pixel subtract the 64mid reference first, then compare
+successive changes of that signed residual. A smoothly moving edge
+can cause large, real acceleration in a pixel. The second difference
+of the *error* does not charge the shared acceleration against the
+candidate. Each row covers 8,294,400 pixel triples. RMS and peak
+are continuous RGB codes. Alternations count distinct pixel-channels
+whose rounded error changed sign twice in a row. A zero breaks the
+sequence. Strong turns are rounded temporal peaks or troughs with
+both steps larger than one code.
+
+| Shot and frames | Midpoints | Second difference RMS / peak | Alternations | Missing / extra strong turns |
+|---|---:|---:|---:|---:|
+| Parallax 114–119 | 8 | 1.378 / 71.34 | 7,323 | 5,131 / 2,734 |
+| | 24 | .134 / 9.88 | 211 | 44 / 25 |
+| Zoom 520–525 | 8 | 1.303 / 88.60 | 1,952 | 677 / 284 |
+| | 24 | .137 / 13.63 | 100 | 12 / 10 |
+
+For example, at zoom (205,633) the red channel across frames
+523–525 went 0 → 2 → 255 at eight samples, 0 → 45 → 255 at
+24 and 0 → 46 → 255 in the reference. The two outer frames
+agree; a single late rise changes the apparent motion. Not every
+site improves. Counting largest absolute rounded channel error in
+the second difference per pixel triple, parallax had 436,983 better,
+38,641 worse; zoom had 143,551 better, 6,549 worse. The others tied.
+The worst increase was four codes in each sequence. Of 49 opposite
+turns at eight samples on parallax none remained at 24.
+
+At `02974dd7b`, build `pq-cadence palladiond pld-ir` and run
+`cadence.py illustration 116` and `cadence.py linearity 522`
+under the [same guard](#reproduction-and-limits). All twelve
+central image hashes (two shots × two frames × three schedules)
+matched the [earlier uniform run](refine.counts). The
+[streaming diagnostic](../../../../perf/c11/pq_incremental/n1/cadence.md)
+retained 157,755,416 B excluding current images; highest process
+peak was 656,724 KiB. These are fixed screen positions over four
+three-frame windows, not tracked features, a perception threshold
+or a proof of convergence against a continuous shutter.
