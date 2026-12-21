@@ -853,6 +853,15 @@ JobReply encode_job(const JobRequest& q) {
   dl::RenderStats stats;
   dl::RenderOptions opts = render_options(g, errors, epoch, cache);
   opts.cache_write = r.cache_write();  // reads whenever the cache is on; writes only on request
+  // C11 experiment only. The replay sink is read-only and never selects a writer.
+  const char* trial = sink_kind == "hardware" ? std::getenv("PALLADION_C11_STORE") : nullptr;
+  if (trial) {
+    const std::string route(trial);
+    const bool writing = route == "sync-store" || route == "async-store";
+    if ((!writing && route != "redraw") || writing != bool(opts.cache) || (writing && !opts.cache_write))
+      throw JobError("C11 store: incompatible route");
+    opts.cache_store_sync = route == "sync-store";
+  }
   std::uint64_t readbacks = 0;
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
@@ -935,6 +944,20 @@ JobReply encode_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
+  if (trial) {
+    const auto& c = stats.cache_writes;
+    const char* route = !opts.cache ? "redraw" : (opts.cache_store_sync ? "sync-store" : "async-store");
+    std::fprintf(stderr,
+                 R"(C11 store: {"route":"%s","stored":%llu,"errors":%llu,"deferred":%llu,"full_waits":%llu,)"
+                 R"("hash_ms":%.6f,"zstd_ms":%.6f,"write_ms":%.6f,)"
+                 R"("push_wait_ms":%.6f,"publish_ms":%.6f,"finish_wait_ms":%.6f})" "\n",
+                 route, static_cast<unsigned long long>(stats.stored),
+                 static_cast<unsigned long long>(stats.store_errors),
+                 static_cast<unsigned long long>(stats.cache_async_copies),
+                 static_cast<unsigned long long>(stats.cache_ring_waits),
+                 c.writers.hash_ms, c.writers.zstd_ms, c.writers.write_ms,
+                 c.push_wait_ms, c.publish_ms, c.finish_wait_ms);
+  }
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
   const fs::path sidecar(out.string() + ".json");
