@@ -11,8 +11,15 @@
 #include "palladion/render/tier0/strips.h"
 #include "coverage.h"
 #include "perf/pq_shot/strip_order.h"
+#ifdef PQ_ORDER_COMPACT
+#include "perf/pq_shot/compact_order.h"
+#endif
 
 namespace palladion::render::tier0::ordertrial {
+#ifdef PQ_ORDER_COMPACT
+// Use exactly the same generated sweep for both policy implementations.
+namespace pqorder=::pqcompact;
+#endif
 namespace {
 #include "order24-sweep.inc"
 
@@ -25,6 +32,7 @@ template<class T> size_t cap(const std::vector<T>& v){return v.capacity()*sizeof
 class Run {
     OrderEngine engine;
     size_t builds=0,peakBuilder=0,peakPlan=0,peakBuckets=0;
+    size_t peakArena=0,peakPerItem=0,peakHeaders=0;
     size_t auditSegments=0,auditCommands=0,auditPayload=0,auditPeak=0;
 
     // Capacity census after each build, including temporarily unused
@@ -39,6 +47,12 @@ class Run {
             buckets+=cap(it.bucket_off)+cap(it.bucket);
             dynamic+=it.plan.bytes();
         }
+        peakPerItem=std::max(peakPerItem,dynamic);
+#ifdef PQ_ORDER_COMPACT
+        const size_t arena=engine.bill.bytes();
+        peakArena=std::max(peakArena,arena);
+        dynamic+=arena;
+#endif
         check(dynamic==engine.bill.live && dynamic<=64*unit,"order plan storage");
         n+=dynamic+buckets;
         for(const auto& v:engine.row_items)n+=cap(v);
@@ -50,8 +64,9 @@ class Run {
         }
         check(n<=192*unit,"order builder storage");
         peakBuilder=std::max(peakBuilder,n);
-        peakPlan=std::max(peakPlan,dynamic+engine.items.capacity()*sizeof(pqorder::Plan)+
-                          sizeof(engine.bill));
+        const size_t headers=engine.items.capacity()*sizeof(pqorder::Plan)+sizeof(engine.bill);
+        peakHeaders=std::max(peakHeaders,headers);
+        peakPlan=std::max(peakPlan,dynamic+headers);
         peakBuckets=std::max(peakBuckets,buckets);
     }
 
@@ -85,6 +100,9 @@ public:
     void report(int frame,size_t expected)const{
         check(builds==expected && builds,"incomplete order trial");
         engine.bill.report(frame);
+        // Independent peaks within peak_builder_B, not additive.
+        std::cout<<"orderStorage frame="<<frame<<" plan_headers_peak_B="<<peakHeaders
+                 <<" item_plans_peak_B="<<peakPerItem<<" shared_arena_peak_B="<<peakArena<<'\n';
         std::cout<<"orderBuilder frame="<<frame<<" builds="<<builds
                  <<" peak_builder_B="<<peakBuilder<<" of_which_plan_peak_B="<<peakPlan
                  <<" bucket_capacity_peak_B="<<peakBuckets<<" audit_only_builds="<<builds
@@ -100,7 +118,10 @@ public:
 // pre-cull contact with the stationary second draw; no visible-area
 // overlap is required to change the complex mask.
 void controls(){
-    pqorder::controls();
+    ::pqorder::controls();
+#ifdef PQ_ORDER_COMPACT
+    pqcompact::controls();
+#endif
     ThreadPool pool(1);
     StripBuilder stock(pool);
     Run trial(pool);
@@ -148,7 +169,8 @@ void controls(){
         check(!page.commands.empty(),"empty compact order fixture");
     };
     move(wide,0);
-    check(page.tiles.at((30+479)*kTileWords+1)>0,"missing last wide contact");
+    // StripBuffer headers address wide tiles, not 4x4 contact columns.
+    check(page.tiles.at((page.tiles_x+479/16)*kTileWords+1)>0,"missing last wide contact");
     for(int i=0;i<12;++i)
         list.draws.push_back({&local,curve::Affine::translate(float(20*i),0),
                               {0,0,1,1},FillRule::NonZero,uint32_t(i)});
