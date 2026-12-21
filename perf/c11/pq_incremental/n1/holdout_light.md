@@ -95,8 +95,8 @@ wave 158 and 640, illustration 11. Before the word-range guard:
 
 * Eligible nonclear RGB runs: 4,419,731; 300,918; 97,685; 155,854;
   1,965,280. Three 4-byte lookups per run cost 53.04, 3.61, 1.17,
-  1.87 and 23.58 MB of logical reads plus fills. C replaces D,
-  not an extra terminal lookup.
+  1.87 and 23.58 MB of logical reads before fills. A terminal hit
+  reads C instead of D; constructing a new C entry also reads D.
 * Touched unsplit pixels = 4,147,200 − sum(neverSubmitted) −
   sum(finalSumRead_B)/12. Of these, at least 1,504,184; 267,163;
   131,223; 247,643; 2,600,190 can take C or blank. The two
@@ -106,3 +106,17 @@ These figures cannot predict branch, locality or timing costs.
 Neither the 99,532,800 output bytes per pair nor any proof or
 strip construction is removed. No unique key count was recorded
 for arbitrary composites; a larger dictionary needs new evidence.
+
+The opt-in `5f637b9c3` arm over `90daf1fe1` shares one HalfLight
+per pair. `skipHalf` charges the extra D reads on C misses and
+keeps table allocation separate from each Stream. For the same
+submitted stream, let O and P count opaque and partial closures,
+U and M count touched unsplit and split pixels, and F count
+physical frames. Before sharing, the scalar code calls 3(O+P)
+decodes and 3(P+U+M+F) encodes (including the shared blank).
+After sharing, scalarDecodes counts D fills plus fallback decodes;
+scalarEncodes counts C fills, direct final channels and six per
+physical frame for the background and blank. Count scalar function
+invocations, not pow instructions: dark channels use a linear leg.
+If whole frames are suppressed, compare against the same physical
+frames before attributing any savings to the tables.
