@@ -76,3 +76,55 @@ image during repair. The trial validates this chain separately
 with its own donor receipt. All comparisons here exclude the
 common opening update: 288,144 B for compressed explicit address
 and new label pairs, more than either individual colour update.
+
+## Publish and transmit a sparse revision
+
+[Second run](lift24-sparse.counts) at `3a8f83c59`. Keep the 540
+tiles of B in compact order: 7,188,480 B total new image storage,
+not a second set of full planes. A 16,280 B view maps addresses
+to these replacements or their matching A plane. Delivery reads
+that view directly. Only the independent verifier constructs
+full-resolution B planes, using a forward scatter and checking
+every logical element against the view. The support, solve counts,
+full-frame verification hashes, damage and old-only witnesses
+matched the first run. Peak process RSS before audit fell from
+410,756 to 316,136 KiB. This removes the producer's full-plane
+copy, not storage of A or the recipient's decoded pictures.
+
+For picks, group adjacent changes to the same entity within a
+row. Across consecutive rows with equal run counts, predict
+position, length and owner from the corresponding preceding run.
+Of 3,436 runs, 2,431 used prediction. The packet went from
+**288,144 to 4,012 B** under the same Zstd1-or-literal rule. The
+recipient needs the exact old labels but no damage mask. The
+full 8,294,400 B donor hash at each end, staging copy and two
+parses remain. All 77,947 updates, including 17,799 clears, and
+all unchanged labels were verified.
+
+For colour, **use two sources for the final**. First update the
+restored A8 to B8. Then start from A24, copy B8 into the affected
+tiles, and send only their B8→B24 corrections. The 183 B selector
+binds both receipts and includes the compressed tile mask. It
+induces a 414,720 B copy. The 29,636 B correction modifies 20,831
+pixels, as opposed to 43,572 if refining B8 over the whole screen.
+
+| Receiver strategy | Preview incl. picks B | Both incl. picks B |
+|---|---:|---:|
+| Keep A24, transition through B8 | 220,354 | 287,956 |
+| Keep both, correct rates independently | 174,027 | 347,646 |
+| Restore A8, then select between B8 and A24 | 174,027 | 203,846 |
+| Only request B24 from A24 | — | 177,631 |
+
+The earlier 68,418 B inverse packet must already be local in the
+third case. Sending it too makes 272,264 B. The probe retains A24
+while copying 6,220,800 B each for the restored preview and a
+working final. Wire size is not memory use. These are isolated
+packets in one trusted job; no persistent format, general
+concurrency contract or production playback assumption follows.
+
+Reproduce with `pq-lift24 palladiond pld-ir` on the indicated
+private pin and `perf/c11/pq_incremental/n1/lift24.py` under the
+[Linux guard](HOLDOUT.md#reproduction-and-limits). The script
+rebuilds both SDK inputs and checks their package identities.
+The original eight-left keys establish a changed job; they do
+not stand in for the actual midpoint or opening comparisons.
