@@ -155,7 +155,9 @@ def _strip_rectangle(corners):
         from palladion.mobject import VectorizedPoint
 
         box = clip_to_box([lo, (hi[0], lo[1], lo[2]), hi, (lo[0], hi[1], lo[2])])
-        return Rectangle().replace(VGroup(*map(VectorizedPoint, box or [np.zeros(3)])), stretch=True)
+        # A zero class default cannot be stretched to a nonzero extent.
+        target = VGroup(*map(VectorizedPoint, box or [np.zeros(3)]))
+        return Rectangle(width=4., height=2.).replace(target, stretch=True)
     return Rectangle._from_bounds(lo, hi)
 
 
@@ -265,9 +267,9 @@ def _strip_reader(axes, graph):
             value, = X.substitute((formula,), {0: x})
             return fold(value)
         return height
-    if getattr(graph, "_plotted_on", None) is not None:
-        from ._strip_sample import sampler
+    from ._strip_sample import reads_samples, sampler
 
+    if reads_samples(graph):  # a sampled plot, or a sampled FunctionGraph's own (x, f(x))
         return sampler(graph)
 
     def from_point(x):
@@ -595,7 +597,7 @@ class GraphMethods:
             for _ in samples:
                 yield np.zeros((3, 3)), 0., 0.
             return
-        origin = self._origin_shift(self.y_range)
+        origin = self._origin_shift([self.y_axis.x_min, self.y_axis.x_max])
         above = _strip_reader(self, graph)
         below = _strip_reader(self, bounded) if bounded is not None else None
         formula = getattr(graph, "_formula", None) is not None

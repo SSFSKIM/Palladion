@@ -171,6 +171,7 @@ def test_default_styling_applies_to_ordinary_strips_and_cannot_poison_later_geom
     try:
         P.Rectangle.set_default(stroke_opacity=.3, z_index=8, height=0)
         strip = ax.get_riemann_rectangles(g, count=2)[0]
+        assert strip.height == pytest.approx(1.)
         assert strip.get_stroke_opacity() == pytest.approx(.3) and strip.z_index == 8
     finally:
         P.Rectangle.set_default()
@@ -210,3 +211,16 @@ def test_count_requires_distinct_representable_edges_on_a_nonempty_fixed_interva
     ax = axes()
     with pytest.raises(ValueError, match="finite|precision"):
         ax.get_riemann_rectangles(ax.plot(lambda x: x), x_range=ends, count=4)
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+def test_log_y_strips_start_on_the_displayed_x_axis(samples):
+    from palladion.plot import LogBase
+
+    ax = P.Axes(x_range=(0, 2), y_range=(-1, 3), y_length=4, tips=False,
+                y_axis_config={"scaling": LogBase()})
+    graph = ax.plot(lambda x: x + 10, x_range=(0., 2.), samples=samples)
+    strip = ax.get_riemann_rectangles(graph, count=2)[0]
+    # The axis runs from 0.1 to 1000, one scene unit per decade.
+    assert strip.height == pytest.approx(2.)
+    assert strip.get_bottom()[1] == pytest.approx(ax.x_axis.get_start()[1])

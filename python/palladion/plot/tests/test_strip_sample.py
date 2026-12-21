@@ -205,3 +205,115 @@ def test_a_sampler_reads_the_samples_back_once_for_every_cell(monkeypatch):
     assert calls == 1
     assert fixed == [sampler(g)(x) for x in xs]
     assert [at(moving, x) for x in xs] == pytest.approx(fixed, abs=1e-12)
+
+
+# -- the plotted endpoints, whatever the x scaling's round trip gives --------------------------
+def _log_x_thousands():
+    return P.Axes(x_range=(3, 4), y_range=(0, 4), x_length=4, y_length=3, tips=False,
+                  x_axis_config={"scaling": LogBase()})
+
+
+def test_a_log_axis_reads_its_plotted_endpoints_though_the_logarithm_rounds_below_them():
+    assert math.log(1000., 10) < 3.  # the round trip that put the left end outside the samples
+    ax = _log_x_thousands()
+    g = ax.plot(lambda x: math.log10(x) - 2, x_range=(3., 4.), samples=5)
+    refuse_closure(g)
+    moving = sampler(g)(X.param(0))
+    for x in (1000., 10000.):
+        want = drawn(ax, g, x)
+        assert sampler(g)(x) == pytest.approx(want, rel=1e-12)
+        assert at(moving, x) == pytest.approx(want, rel=1e-12)
+    with pytest.raises(ValueError, match="outside the samples"):
+        sampler(g)(999.99)
+    assert math.isnan(at(moving, 999.99))
+
+
+def test_a_log_axis_keeps_a_discontinuitys_gap_while_reading_the_pieces_ends():
+    ax = _log_x_thousands()
+    g = ax.plot(lambda x: math.log10(x) - 2, x_range=(3., 4.), discontinuities=[3.5], dt=1e-3, samples=5)
+    moving = sampler(g)(X.param(0))
+    for x in (1000., 10**(3.5 - 1e-3), 10**(3.5 + 1e-3), 10000.):
+        assert math.isfinite(sampler(g)(x))
+        assert math.isfinite(at(moving, x))
+    with pytest.raises(ValueError, match="outside the samples"):
+        sampler(g)(10**3.5)
+    assert math.isnan(at(moving, 10**3.5))
+
+
+def test_strips_on_a_log_axis_reach_the_plotted_ends():
+    ax = _log_x_thousands()
+    g = ax.plot(lambda x: math.log10(x) - 2, x_range=(3., 4.), samples=5)
+    rects = ax.get_riemann_rectangles(g, x_range=(1000., 10000.), count=3, input_sample_type="left")
+    assert len(rects) == 3
+
+
+# -- a FunctionGraph made on its own: its samples are its data --------------------------------
+def _centered():
+    return P.Axes(x_range=(0, 2), y_range=(0, 4), x_length=2, y_length=4, tips=False)  # data y 2 at the origin
+
+
+def test_a_standalone_sampled_function_graph_reads_its_own_samples_not_the_axes_map():
+    from palladion.plot.graphing import _strip_reader
+
+    ax = _centered()
+    lower = P.FunctionGraph(lambda x: 1. + 0*x, x_range=(0., 2.), samples=3)
+    refuse_closure(lower)
+    for read in (sampler(lower), _strip_reader(ax, lower)):
+        for x in (0., .5, 2.):
+            assert read(x) == pytest.approx(1., abs=1e-12)  # not 3, the axes' reading of scene y 1
+        assert at(read(X.param(0)), 1.3) == pytest.approx(1., abs=1e-12)
+    lower.shift(P.UP)  # its data stay what it was made from, as Manim's underlying_function
+    assert sampler(lower)(.5) == pytest.approx(1., abs=1e-12)
+
+
+def test_a_standalone_sampled_function_graph_is_joined_straight_and_split_at_its_breaks():
+    g = P.FunctionGraph(lambda x: x*x, x_range=(0., 2.), discontinuities=[1.], dt=.1, samples=3)
+    refuse_closure(g)
+    assert sampler(g)(.225) == pytest.approx(.5 * .45**2)  # the chord from the sample at 0 to the one at .45
+    assert sampler(g)(1.1) == pytest.approx(1.21)  # the second piece starts at its own sample
+    with pytest.raises(ValueError, match="outside the samples"):
+        sampler(g)(1.)
+
+
+def test_a_strip_under_a_plot_stands_on_a_standalone_graphs_data():
+    ax = _centered()
+    top = ax.plot(lambda x: 2. + 0*x, x_range=(0., 2.))
+    lower = P.FunctionGraph(lambda x: 1. + 0*x, x_range=(0., 2.), samples=3)
+    rect, = ax.get_riemann_rectangles(top, x_range=(0., 2.), count=1, bounded_graph=lower)
+    assert float(rect.get_bottom()[1]) == pytest.approx(ax.c2p(0, 1)[1], abs=1e-9)  # not data 3
+    assert float(rect.get_top()[1]) == pytest.approx(ax.c2p(0, 2)[1], abs=1e-9)
+
+
+def test_a_bare_parametric_curve_still_reads_through_the_receiving_axes():
+    from palladion.plot.graphing import _strip_reader
+
+    ax = _centered()
+    curve = P.ParametricFunction(lambda t: (t - 1, t - 1, 0), t_range=(0, 2), samples=4)
+    assert _strip_reader(ax, curve)(.5) == pytest.approx(ax.p2c(ax.i2gp(.5, curve))[1])
+
+
+# -- the pieces are the ones sampled ------------------------------------------------------------
+@pytest.mark.parametrize("make", [
+    lambda breaks: axes().plot(lambda x: x, x_range=(0., 2.), discontinuities=breaks, dt=.1, samples=10),
+    lambda breaks: P.FunctionGraph(lambda x: x, x_range=(0., 2.), discontinuities=breaks, dt=.1, samples=10),
+], ids=["plot", "standalone"])
+def test_editing_the_discontinuities_after_sampling_does_not_move_the_samples(make):
+    breaks = [1.]
+    g = make(breaks)
+    before = g._boundary_times()
+    breaks[0] = 1.5
+    assert g._boundary_times() == before
+    for x in (.7, 1.5, 1.95):
+        assert sampler(g)(x) == pytest.approx(x, abs=1e-12)
+    with pytest.raises(ValueError, match="outside the samples"):
+        sampler(g)(1.)
+
+
+def test_nonuniform_standalone_chords_agree_for_fixed_and_moving_inputs():
+    graph = P.FunctionGraph(lambda x: x*x, x_range=(0., 2.), scaling=LogBase(), samples=3)
+    read = sampler(graph)
+    live = read(X.param(0))
+    # Samples at x=1, 10, 100. Segment midpoints are in x, not log(x).
+    for x, y in [(1., 1.), (5.5, 50.5), (10., 100.), (55., 5050.), (100., 10000.)]:
+        assert read(x) == pytest.approx(y)
+        assert at(live, x) == pytest.approx(y)

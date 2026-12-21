@@ -220,6 +220,9 @@ class ParametricFunction(Mobject):
         t_min, t_max, self.t_step = t_range
         # A constant expression at an end is its number.
         self.t_min, self.t_max = (v if constant(v) is None else constant(v) for v in (t_min, t_max))
+        # The pieces, fixed now (`_boundary_times`). A range whose end varies takes no
+        # discontinuities (`_curve_node` refuses them), so its pieces are its ends.
+        self._times = tuple(self._piece_times()) if discontinuities is None or not self._ranged() else None
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
@@ -250,7 +253,12 @@ class ParametricFunction(Mobject):
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:
         """Manim's pieces: the range, less `dt` either side of each discontinuity in it, in
-        the direction the range is given."""
+        the direction the range is given. Taken when the curve is made, as its samples are:
+        every read of the pieces (the samples, the reveal, a strip's heights) is of the pieces
+        sampled, whatever the list of discontinuities given (held, not copied) holds since."""
+        return list(self._times)
+
+    def _piece_times(self) -> list:
         if self.discontinuities is None:
             return [self.t_min, self.t_max]
         lo, hi = sorted((self.t_min, self.t_max))

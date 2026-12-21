@@ -12,7 +12,15 @@ a log axis's exponent), so a straight scene segment is straight in those units. 
 ordinate at `x` is the interpolation, in the axes' units, of the two samples about `x`,
 read back through the y axis's scaling: where the plot is drawn on its axes, whatever
 moved both since. The samples' y units are recovered through the three points the plot
-recorded of its axes (`graphing.py` `_probe`).
+recorded of its axes (`graphing.py` `_probe`). A `FunctionGraph` made on its own has no
+axes: its samples `(x, f(x))` are its data, as its function's are (Manim reads its
+`underlying_function`), and straight in them.
+
+A piece holds `x` by its plotted ends (`scaling(t)` at its first and last parameter, the
+numbers a strip's range is clipped to, `graphing.py` `_plotted_ends`), not by the units
+`x` maps back to: the round trip need not land on the end (`log10(1000.)` is
+`2.9999999999999996`). Inside a piece the units are clamped to it, so a gap between pieces
+holds nothing and an end reads its sample.
 """
 
 from __future__ import annotations
@@ -27,8 +35,19 @@ from palladion.core import SampledCurve
 from palladion.expr import Expr
 
 from ._values import constant
+from .scale import LinearBase
 
-__all__ = ["sampler"]
+__all__ = ["sampler", "reads_samples"]
+
+
+def reads_samples(graph) -> bool:
+    """Whether `sampler` reads `graph` (a strip's height): a sampled plot, or a sampled
+    `FunctionGraph` made on its own. A bare `ParametricFunction` has no data but its points."""
+    from .functions import FunctionGraph
+
+    if getattr(graph, "_plotted_on", None) is not None:
+        return True
+    return isinstance(graph, FunctionGraph) and isinstance(getattr(graph, "node", None), SampledCurve)
 
 
 def sampler(graph):
@@ -36,33 +55,41 @@ def sampler(graph):
     a number `x`, an expression for one that varies (NaN outside the plot's pieces). The
     samples are read back once, here, so a partition makes one sampler for all its cells.
     The data are those of the axes `graph` was plotted on (Manim's strips read a plot's
-    own function, whichever axes draw them).
+    own function, whichever axes draw them), or a standalone `FunctionGraph`'s own.
 
     Raises NotImplementedError here for a graph whose samples have no data coordinates,
     and the callable raises ValueError for a number `x` outside the sampled pieces
     (beyond the range, or inside a declared discontinuity's gap)."""
     pieces, sx, sy = _pieces(graph)
 
+    standalone = getattr(graph, "_plotted_on", None) is None
+    spacing = graph.scaling if standalone and type(graph.scaling) is not LinearBase else None
+
     @cache
     def tables():
-        return [(float(t[0]), float(t[-1]),
-                 X.SampledTable(t[0], t[-1], vs) if t[-1] > t[0] else float(vs[0])) for t, vs in pieces]
+        def table(t, vs):
+            if t[0] == t[-1]:
+                return float(vs[0])
+            if spacing is not None:
+                return X.SampledTable(0, len(t) - 1, np.column_stack((t, vs)))
+            return X.SampledTable(t[0], t[-1], vs)
+
+        return [(lo, hi, table(t, vs)) for t, vs, lo, hi in pieces]
 
     def at(x):
         if isinstance(x, Expr):
             c = constant(x)
             if c is None:
-                return sy.function(_moving(tables(), sx.inverse_function(x)))
+                return sy.function(_moving(tables(), x, sx.inverse_function(x), spacing))
             x = c
-        x = float(x)
-        return float(sy.function(_fixed(pieces, sx.inverse_function(x) if math.isfinite(x) else math.nan, x)))
+        return float(sy.function(_fixed(pieces, sx, float(x))))
 
     return at
 
 
 def _pieces(graph):
-    """`(pieces, x scaling, y scaling)`: per sampled piece `(ts, vs)`, its samples in the
-    axes' units, ascending in x."""
+    """`(pieces, x scaling, y scaling)`: per sampled piece `(ts, vs, lo, hi)`, its samples
+    in the units (ascending in x), and its plotted ends in data x, lo <= hi."""
     name = type(graph).__name__
     if getattr(graph, "_formula", None) is not None:
         raise NotImplementedError(f"{name} is traced, not sampled: read its captured formula (graph._formula) "
@@ -70,10 +97,44 @@ def _pieces(graph):
     if not isinstance(getattr(graph, "node", None), SampledCurve):
         raise NotImplementedError(f"{name} is not a sampled curve: give a plot that axes.plot sampled "
                                   "(samples=n, or a function that does not trace)")
-    plotted = getattr(graph, "_plotted_on", None)
-    if plotted is None:
+    if not reads_samples(graph):
         raise NotImplementedError(f"{name} was not made by axes.plot, so its samples have no data coordinates: "
                                   "plot it with axes.plot(fn, x_range, samples=n)")
+    rows = np.asarray(graph.node.values, dtype=np.float64)
+    plotted = getattr(graph, "_plotted_on", None)
+    if plotted is None:  # a standalone FunctionGraph: its rows are its data
+        sx = sy = LinearBase()
+        us_all, vs_all = rows[:, 0], rows[:, 1]
+    else:
+        sx, sy, us_all, vs_all = _plotted_units(graph, name, plotted, rows)
+    times = graph._boundary_times()  # the pieces sampled (`functions.py`)
+    count = len(times) // 2
+    n = (len(rows) + 1) // count - 1
+    if n < 2 or count * (n + 1) - 1 != len(rows):
+        raise NotImplementedError(f"{name}: its samples do not match its range's pieces (its node was replaced "
+                                  "since the plot): plot it again")
+    pieces = []
+    for j, (t1, t2) in enumerate(zip(times[0::2], times[1::2], strict=True)):
+        rows_j = slice(j * (n + 1), j * (n + 1) + n)
+        # the parameters the plot sampled (`functions.py` `_curve_node`), or a standalone graph's own x
+        ts = np.linspace(t1, t2, n) if us_all is None else us_all[rows_j]
+        vs = vs_all[rows_j]
+        if not np.isfinite(vs).all():  # a plot refuses a sample that is not finite (its z is NaN); a guard
+            raise NotImplementedError(f"{name}: a sample is not finite, so its piece is not one drawn line: "
+                                      "plot it with a discontinuity there")
+        if ts[0] > ts[-1]:
+            ts, vs = ts[::-1], vs[::-1]
+        if np.any(np.diff(ts) < 0) or not np.isfinite(ts).all():
+            raise NotImplementedError(f"{name}: its samples' x do not rise along a piece, so no one height stands "
+                                      "at an x: plot it on axes, with axes.plot(fn, x_range, samples=n)")
+        ends = (float(sx.function(ts[0])), float(sx.function(ts[-1])))
+        pieces.append((ts, vs, min(ends), max(ends)))
+    return pieces, sx, sy
+
+
+def _plotted_units(graph, name, plotted, rows):
+    """A plot's x and y scalings, and its rows' y in the y axis's units (x is the
+    parameters sampled: None), read back through the three points its axes were at."""
     plot_axes, probe = plotted
     held = None if probe is None else [[constant(v) for v in p[:2]] for p in probe[1]]
     if held is None or any(v is None for p in held for v in p):
@@ -88,47 +149,48 @@ def _pieces(graph):
         raise NotImplementedError(f"{name}: its axes were flat when it was plotted (no area between them), so "
                                   "its samples' y cannot be read back: plot it on axes with extent") from None
     v0, v1 = sy.inverse_function(coords[0][1]), sy.inverse_function(coords[2][1])
-    rows = np.asarray(graph.node.values, dtype=np.float64)
     with np.errstate(invalid="ignore", over="ignore"):
         beta = (inv @ (rows - p0).T)[1]
         vs_all = v0 + beta * (v1 - v0)
-    times = graph._boundary_times()
-    count = len(times) // 2
-    n = (len(rows) + 1) // count - 1
-    if n < 2 or count * (n + 1) - 1 != len(rows):
-        raise NotImplementedError(f"{name}: its samples do not match its range's pieces (its node was replaced "
-                                  "since the plot): plot it again")
-    pieces = []
-    for j, (t1, t2) in enumerate(zip(times[0::2], times[1::2], strict=True)):
-        ts = np.linspace(t1, t2, n)  # the parameters the plot sampled (`functions.py` `_curve_node`)
-        vs = vs_all[j * (n + 1): j * (n + 1) + n]
-        if not np.isfinite(vs).all():  # a plot refuses a sample that is not finite (its z is NaN); a guard
-            raise NotImplementedError(f"{name}: a sample is not finite, so its piece is not one drawn line: "
-                                      "plot it with a discontinuity there")
-        pieces.append((ts, vs) if ts[0] <= ts[-1] else (ts[::-1], vs[::-1]))
-    return pieces, sx, sy
+    return sx, sy, None, vs_all
 
 
-def _fixed(pieces, u: float, x: float) -> float:
-    """The y units at x units `u` (`x` itself named in a refusal)."""
-    for ts, vs in pieces:
-        if not ts[0] <= u <= ts[-1]:
+def _fixed(pieces, sx, x: float) -> float:
+    """The y units at data x `x`: the piece whose plotted ends hold it, read at `x`'s
+    units clamped to the piece."""
+    for ts, vs, lo, hi in pieces:
+        if not lo <= x <= hi:
             continue
+        u = min(max(float(sx.inverse_function(x)), float(ts[0])), float(ts[-1]))
         k = min(max(int(np.searchsorted(ts, u, side="right")) - 1, 0), len(ts) - 2)
         if u == ts[k] or u == ts[k + 1]:  # a sample itself, exactly
             return float(vs[k] if u == ts[k] else vs[k + 1])
         w = (u - ts[k]) / (ts[k + 1] - ts[k])
         return float(vs[k] + w * (vs[k + 1] - vs[k]))
-    spans = ", ".join(f"[{ts[0]:g}, {ts[-1]:g}]" for ts, *_ in pieces)
-    raise ValueError(f"x={x} is outside the samples of the sampled plot (its pieces, in the x axis's units, are "
+    spans = ", ".join(f"[{lo:g}, {hi:g}]" for *_, lo, hi in pieces)
+    raise ValueError(f"x={x} is outside the samples of the sampled plot (its pieces, in data x, are "
                      f"{spans}): sample inside its range, or plot it over a range that holds x")
 
 
-def _moving(tables, u: Expr) -> Expr:
-    """The y units at x units `u` that vary: per piece the table of its samples, linear
-    between them (ExprIR's Sampled), NaN outside the pieces."""
+def _moving(tables, x: Expr, u: Expr, spacing) -> Expr:
+    """The y units at data x `x` (units `u`) that vary: per piece the table of its samples,
+    linear between them and held at its ends (ExprIR's Sampled), where the piece's plotted
+    ends hold `x`; NaN outside the pieces."""
     out = X.lift(math.nan)
     for lo, hi, table in reversed(tables):
-        val = X.sampled(table, u) if hi > lo else X.lift(table)
-        out = X.where((u >= lo) & (u <= hi), val, out)
+        if not isinstance(table, X.SampledTable):
+            val = X.lift(table)
+        elif spacing is None:
+            val = X.sampled(table, u)
+        else:
+            # A standalone graph can be sampled uniformly in an exponent
+            # but drawn straight in x. Locate the segment in the exponent,
+            # interpolate along the actual chord between its stored x's.
+            inverse = spacing.inverse_function
+            a, b = inverse(lo), inverse(hi)
+            last = table.domain_max
+            i = X.minimum(last - 1, X.maximum(0, X.floor((inverse(x) - a) * last / (b - a))))
+            left, right = X.sampled(table, i), X.sampled(table, i + 1)
+            val = X.sampled(table, i + (x - left) / (right - left), 1)
+        out = X.where((x >= lo) & (x <= hi), val, out)
     return out
