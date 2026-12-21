@@ -83,10 +83,6 @@ _TRANSLATION_FREE = frozenset({
     "get_width", "get_height", "get_depth", "length_over_dim", "width", "height", "depth", "get_length",
     "get_arc_length", "get_angle", "get_slope", "get_vector", "get_unit_vector", "get_num_points", "get_num_curves",
     "get_nth_curve_length", "get_nth_curve_length_pieces"})
-# The `.animate` methods that write paint alone (the target's points are the subject's own).
-_PAINT_METHODS = frozenset({
-    "set_color", "set_fill", "set_stroke", "set_opacity", "set_fill_color", "set_stroke_color", "set_fill_opacity",
-    "set_stroke_opacity", "set_sheen", "set_sheen_direction", "set_style", "fade", "set_color_by_gradient"})
 
 
 def _category(name: str) -> str:
@@ -126,10 +122,10 @@ _NOOP_DECISION = _Decision(_NOOP)
 
 
 class _Leaf:
-    __slots__ = ("item", "decision")
+    __slots__ = ("item", "decision", "cut")
 
     def __init__(self, item, decision: _Decision):
-        self.item, self.decision = item, decision
+        self.item, self.decision, self.cut = item, decision, None
 
 
 def _bystander(item) -> bool:
@@ -154,8 +150,8 @@ def _paints_only(item) -> bool:
 
     if type(item) is FadeToColor:
         return True
-    return type(item) is AnimationBuilder and bool(item._calls) and \
-        all(name in _PAINT_METHODS for name, _a, _k in item._calls)
+    return type(item) is AnimationBuilder and bool(item._calls) and not item._layout_calls and \
+        not any(v._ops or v._values for v in item._views.views.values())
 
 
 def _touched(item) -> list:
@@ -301,15 +297,19 @@ class _Unknown:
     paint-only writer leaves the geometry known, an aligning morph the box). `remedy`: a
     remedy of its own, given before the general ones (`_remedy`)."""
 
-    __slots__ = ("item", "why", "reads", "remedy")
+    __slots__ = ("item", "why", "reads", "remedy", "fields")
 
-    def __init__(self, item, why: str, reads=None, remedy: str = ""):
-        self.item, self.why, self.reads, self.remedy = item, why, reads, remedy
+    def __init__(self, item, why: str, reads=None, remedy: str = "", *, fields=None):
+        self.item, self.why, self.reads, self.remedy, self.fields = item, why, reads, remedy, fields
 
     def refuses(self, name: str) -> bool:
         if self.reads is None:
             return True
         kind = _category(name)
+        if self.fields and kind == "paint":
+            prop = name.removeprefix("get_")
+            if prop in ("fill_opacity", "stroke_opacity", "stroke_width"):
+                return prop in self.fields
         return kind == "whole" or kind in self.reads
 
 
@@ -876,13 +876,16 @@ class ScriptState:
             for h in d.marks:
                 self.mark_unknown(h, leaf.item, d.why, reads=d.reads, remedy=copied)
             return False
+        from .settled import Cut
+
+        leaf.cut = Cut.for_item(self, leaf.item) if d.kind == _EDIT else None
         why, remedy = None, ""
-        if self._marked(d.subject):
+        if self._marked(d.subject, fields=leaf.cut is None):
             earlier = self._left(d.subject)
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
             remedy = _EARLIER if earlier else ""
         for op in d.operands if why is None else ():
-            if self._operand_unknown(op):
+            if self._operand_unknown(op, fields=leaf.cut is None):
                 earlier = self._left(op)
                 why = f"reads {op!r}, which {earlier or 'an updater moves, so its state at this line is not known here'}"
                 remedy = _EARLIER if earlier else ""
@@ -908,7 +911,7 @@ class ScriptState:
                         f"{_where(getattr(mark.item, 'site', None))}), and its end is not known here either")
         return ""
 
-    def _marked(self, h) -> bool:
+    def _marked(self, h, *, fields=True) -> bool:
         """Whether `h`, a member, or an owner above it holds a mark (`unknown`)."""
         from palladion.mobject.membership import reachable
 
@@ -916,9 +919,10 @@ class ScriptState:
             family = reachable([h])
         except ValueError:
             return True
-        return any(id(x) in self.unknown for x in family + _owners_above(h))
+        return any(id(x) in self.unknown and (fields or self.unknown[id(x)].fields is None)
+                   for x in family + _owners_above(h))
 
-    def _operand_unknown(self, h) -> bool:
+    def _operand_unknown(self, h, *, fields=True) -> bool:
         """Whether a replay reading `h` would read a stale or moving state: `h`, a member, or
         an owner above it is unknown or moved by an updater."""
         from palladion.mobject.membership import reachable
@@ -928,7 +932,8 @@ class ScriptState:
         except ValueError:
             return True
         for x in family + _owners_above(h):
-            if id(x) in self.unknown or id(x) in self.updated or _carries_updater(x) is not None:
+            if (id(x) in self.unknown and (fields or self.unknown[id(x)].fields is None)) or \
+                    id(x) in self.updated or _carries_updater(x) is not None:
                 return True
         return False
 
@@ -953,8 +958,11 @@ class ScriptState:
         work = self.touch(d.subject)
         outer, self._replaying = self._replaying, _Replay(self, d.subject)
         try:
-            d.fn(work)
-            self._settle_bindings(leaf)
+            if leaf.cut is not None:
+                leaf.cut.apply()
+            else:
+                d.fn(work)
+                self._settle_bindings(leaf)
         except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
@@ -964,16 +972,29 @@ class ScriptState:
         if replay.why:
             self.mark_unknown(d.subject, leaf.item, replay.why, reads=_PLACING)
 
-    def _settle_bindings(self, leaf):
-        """Settle the same live channels as the clip writer, per drawable.
+    def settle_field(self, item, h, prop, result):
+        """A single persistent write. A known overwrite clears just that field."""
+        from .settled import TRANSFORM
 
-        Paint is stored as independent properties. A simple shift can be
-        omitted carrier by carrier (_replay). An affine edit also folds its
-        pivot into the shadow's points: where only part of it persists we
-        cannot separate it afterwards. Conversely, a persistent clip can
-        capture a live value. Replaying that as a *new* binding would let a
-        later change move a saved pose. Refuse just the affected reads.
-        """
+        mark = self.unknown.get(id(h))
+        fields = mark.fields if mark is not None else frozenset()
+        if result is not None:
+            setattr(self.memo[id(h)].node, prop, result if len(result) > 1 else result[0])
+            if prop not in fields:
+                return
+            fields = fields - {prop}
+        else:
+            fields = fields | {prop}
+        if not fields:
+            self.unknown.pop(id(h), None)
+            return
+        reads = (_PLACING if fields & TRANSFORM else frozenset()) | (_PAINT if fields - TRANSFORM else frozenset())
+        why = f"depends on a changing or unknown {', '.join(sorted(fields))} value at a timeline cut"
+        self.unknown[id(h)] = _Unknown(item, why, reads, fields=fields)
+
+    def _settle_bindings(self, leaf):
+        """Non-path ports: restore live paint; refuse a partly persistent transform
+        where a handle's own placement also edits its geometry."""
         from palladion.expr import Expr
         from palladion.mobject.animate import AnimationBuilder
         from palladion.mobject.membership import reachable
@@ -1001,7 +1022,7 @@ class ScriptState:
                 if resumes_binding(node, prop, historical=historical):
                     if not placement:
                         restore[prop] = old
-                    elif moves and not self._replaying.simple_shift:
+                    elif moves:
                         self.mark_unknown(real, item, f"leaves the live {prop} binding in control at the cut; "
                                           "the complete transform is not a settled pose", reads=_PLACING)
                 elif _follows(shadow.node, prop):
@@ -1012,22 +1033,8 @@ class ScriptState:
                 shadow.node.replace_stated_properties({**props, **restore})
 
     def _replay(self, builder, work) -> None:
-        from .compile import resumes_binding
-
-        simple = all(name == "shift" or name in _PAINT_METHODS for name, _, _ in builder._calls)
-        self._replaying.simple_shift = simple
-        released = set()
-        if simple:
-            historical = self._scene().frame_clock == "manim"
-            for v in builder._views.views.values():
-                if v._ops and resumes_binding(v._real.node, "translation", historical=historical):
-                    released.add(id(self.memo[id(v._real)]))
         for name, args, kwargs in builder._calls:
-            mapped = [self.mapped(a) for a in args]
-            if name == "shift" and released:
-                work._shift_carriers([h for h in work._carriers() if id(h) not in released], mapped)
-            else:
-                getattr(work, name)(*mapped, **{k: self.mapped(v) for k, v in kwargs.items()})
+            getattr(work, name)(*[self.mapped(a) for a in args], **{k: self.mapped(v) for k, v in kwargs.items()})
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
@@ -1183,13 +1190,12 @@ class ScriptState:
 
 
 class _Replay:
-    """Per-leaf placement dependencies and translations that do not persist."""
+    """Track reads whose value depends on unsolved placement."""
 
-    __slots__ = ("_state", "_subject", "why", "simple_shift")
+    __slots__ = ("_state", "_subject", "why")
 
     def __init__(self, state: ScriptState, subject):
         self._state, self._subject, self.why = state, subject, ""
-        self.simple_shift = False
 
     def _moves_subject(self, placed) -> bool:
         # Look up each owner in the existing maps instead of inverting

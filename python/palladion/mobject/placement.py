@@ -462,14 +462,10 @@ class Placement:
         call = CALL.get() if _IN_CALL else None
         if call is None:
             _guard_family(self)
-        self._shift_carriers(self._carriers(), vectors, call)
-        return self
-
-    @staticmethod
-    def _shift_carriers(carriers, vectors, call=None):
+        total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         from .typeset import refuse_bent_glyph_edit
 
-        total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
+        carriers = self._carriers()
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
@@ -477,6 +473,7 @@ class Placement:
                 call.shift(m, total)
             else:
                 m._shift_own(m._shift_in(total))
+        return self
 
     def _shift_in(self, v):
         """A vector in scene coordinates, in this handle's own (through the inverse of the

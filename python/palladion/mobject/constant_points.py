@@ -288,6 +288,22 @@ def _same(r: Read, q: Read) -> bool:
             and np.array_equal(r.points, q.points))  # each set of points and members read is proved
 
 
+def copy_world_reads(node, copied, memo):
+    """A live endpoint is a local literal times a world read. When redirecting
+    that read, prove the literal against the copy too, not just the original."""
+    for read in _READS.get(node, ()):
+        h = read.handle()
+        other = memo.get(id(h)) if h is not None else None
+        if (other is None or other.node is not copied or not np.array_equal(other._pts, read.points)
+                or _shape(h) != read.shape):
+            raise PointsReadRefused(read.site, f"{read.method} uses local points that the copy does not preserve. "
+                                    "Copy the path first, then attach the follower to the copied path.")
+        r = Read(other, read.points, read.method, read.site, _shape(other))
+        reads = _READS.setdefault(copied, [])
+        if not any(_same(r, q) for q in reads):
+            reads.append(r)
+
+
 def _implementation(cls, method: str):
     """The function `cls` reads `method` with (a property's getter), as its class holds it."""
     f = getattr(cls, method, None)

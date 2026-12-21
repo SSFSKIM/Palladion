@@ -197,3 +197,92 @@ def test_the_copy_of_a_capture_does_not_follow_later_changes(pld_ir, kind):
     if saved is not None:
         np.testing.assert_allclose(center(ev, "saved"), center(ev, "b"), atol=1e-9)
         np.testing.assert_allclose(ev.style("saved", -1), ev.style("b", -1), atol=1e-9)
+
+
+@pytest.mark.parametrize("method", ["set_y", "move_to", "next_to"])
+def test_placement_that_only_writes_a_released_translation_keeps_the_pose(pld_ir, method):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Dot((t.value, 0, 0), key="a")
+    s.add(a, t)
+    s.play(getattr(a.animate, method)(1. if method == "set_y" else P.RIGHT))
+    y, width = a.get_y(), a.width
+    assert a.copy().get_y() == pytest.approx(y)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert y == pytest.approx(center(ev, "a")[1])
+    assert width == pytest.approx(np.ptp(ev.points("a", -1)[:, 0]))
+
+
+@pytest.mark.parametrize("which", ["paint", "placement"])
+def test_an_unknown_input_does_not_poison_unrelated_writes(pld_ir, which):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Dot(key="a")
+    s.add(a, t)
+    if which == "paint":
+        s.play(a.animate.set_fill(opacity=t.value))
+        s.play(a.animate.shift(P.UP))
+        known, unknown = (a.get_y(), a.width), a.get_fill_opacity
+    else:
+        s.play(a.animate.shift((t.value, 0., 0.)))
+        s.play(a.animate.set_fill(opacity=.65))
+        known, unknown = a.get_fill_opacity(), a.get_x
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        unknown()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    if which == "paint":
+        assert known == pytest.approx((center(ev, "a")[1], np.ptp(ev.points("a", -1)[:, 0])))
+    else:
+        assert known == pytest.approx(ev.style("a", -1)[3])
+
+
+@pytest.mark.parametrize("method", ["scale", "stretch", "scale_to_fit_width", "apply_matrix"])
+def test_expression_path_cannot_bake_a_live_capture_into_its_copied_points(pld_ir, method):
+    a = P.Line(P.LEFT, P.RIGHT, expression_points=True, key="a")
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(2.)
+    s.add(a, t)
+    args = {"scale": (t.value,), "stretch": (t.value, 0), "scale_to_fit_width": (2 * t.value,),
+            "apply_matrix": ([[t.value, 0], [0, 1]],)}[method]
+    s.play(getattr(a.animate, method)(*args))
+    try:
+        saved = a.copy()
+    except DiagnosticError as e:
+        assert e.code == "PLAY_READ_UNKNOWN" and "next_to" in str(e)
+        saved = None
+    if saved is not None:
+        saved.node.key = "saved"
+        s.play(P.Add(saved))
+    s.play(t.animate.set_value(4))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.points("a", -1)[-1, 0] == pytest.approx(2)
+    if saved is not None:
+        np.testing.assert_allclose(ev.points("saved", -1), ev.points("a", -1), atol=1e-9)
+
+
+def test_a_copied_constant_endpoint_keeps_its_local_coordinates_and_its_proof(pld_ir):
+    line = P.Line(P.ORIGIN, P.RIGHT)
+    g = P.VGroup(line, P.Dot().move_to(line.live.get_end()))
+    s = P.Scene(fps=10)
+    s.add(g)
+    s.play(g.animate.shift(P.UP))
+    copy = g.copy()
+    copy[0].node.key, copy[1].node.key = "line", "end"
+    s.play(P.Add(copy))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(center(ev, "end"), ev.points("line", -1)[-1], atol=1e-12)
+
+
+def test_a_copied_live_endpoint_is_still_protected_against_a_base_edit():
+    line = P.Line(P.ORIGIN, P.RIGHT)
+    copy = P.VGroup(line, P.Dot().move_to(line.live.get_end())).copy()
+    s = P.Scene(fps=10)
+    s.add(copy)
+    copy[0].shift(P.UP)
+    s.wait(.1)
+    with pytest.raises(DiagnosticError, match="get_end.*constant geometry"):
+        s.to_wire()

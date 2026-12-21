@@ -244,7 +244,7 @@ def rebind_reads(memo: dict) -> None:
     from .handle import Mobject
     from .membership import members_now
 
-    roles = {}
+    roles, proved = {}, set()
 
     def role_of(h):
         if id(h) in memo:
@@ -265,6 +265,11 @@ def rebind_reads(memo: dict) -> None:
         r = e.owner
         node = memo.get(id(r.node), r.node)
         frame = memo.get(id(r.frame), r.frame)
+        if r.channel == "world" and node is not r.node and id(node) not in proved:
+            from .constant_points import copy_world_reads
+
+            copy_world_reads(r.node, node, memo)
+            proved.add(id(node))
         if isinstance(r, RoleBox):
             role = role_of(r.role)
             if role is not r.role:
