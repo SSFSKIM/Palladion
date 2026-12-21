@@ -28,7 +28,133 @@ The ratio of arm medians is +1.86%; median of paired differences
 stage attribution does not identify a regression mechanism. The
 first uncontrolled observation is not a usable estimate.
 
-## What the counters omit
+## All-hit edit on Vulkan: the penalty is inside the daemon job
+
+**Try removing the raw round trip before tuning startup.** Separate
+evidence from the Metal pairs above: C11's exclusive L4 unroll retime,
+measured build `1859df3dd4352262e2a2584be819ab500e131cea`, receipt at
+`ea27c3f5c017100a0e20aadf09761e8d0391f40a:perf/c11/cue-run/`.
+No new hardware run. All 18 takes agree per version on the container
+hash and length (original 374,535 B; revision 379,353 B). Each
+read edit hit 104 prior keys, rendered zero and reused 227 holds.
+
+| Candidate minus control, ms | Rotation 1 | Rotation 2 | Rotation 3 | Mean |
+|---|---:|---:|---:|---:|
+| Read vs redraw edit, both after write | +323.430 | +232.376 | +273.358 | +276.388 |
+| ↳ daemon encode job | +319.822 | +230.190 | +261.007 | +270.340 |
+| ↳ outside job | +3.609 | +2.186 | +12.351 | +6.049 |
+| Write vs redraw original | +307.956 | +423.117 | +357.457 | +362.843 |
+| ↳ daemon encode job | +311.140 | +418.692 | +374.019 | +367.951 |
+| ↳ outside job | −3.184 | +4.425 | −16.563 | −5.107 |
+
+Replay from `receipt.json`: group takes in order into mirrored blocks
+of six. In each block subtract the two-take control mean from the
+two-take candidate mean, separately for file wall (`first_ns` or
+edit `wall_ns`) and `file_stages[phase].jobs_ns.encode`. Subtract
+the latter difference from the former before rounding. Use
+seed-read minus seed-redraw on edit, seed-redraw minus redraw on
+first. Both wall vectors and the two same-policy controls reproduce
+`score.json` deltas exactly, including half nanoseconds. Both controls
+cross zero on wall and job. The client encode call minus the nested
+job changes by <0.35 ms in each contrast in each block (client 0.1 ms
+precision). 97.8% of the aggregate read excess falls inside that job;
+on write the remainder offsets part of the job excess. These are
+means of paired differences, not C11's typical time or a GPU timer.
+
+At the measured build, `cpp/daemon/jobs/src/jobs.cpp:763–961` times
+setup through publication of the sidecar. In the all-hit path:
+
+- No outstanding render tickets hide the next load. The delegate
+  delivers inline (delegate.cpp:408–425). The cache allocates a
+  value-initialized vector then checksum-decompresses into it
+  (frame_cache.cpp:162). On a new key, VkDev::writeTexture copies to
+  mapped staging and queues the upload (device_vk.cpp:2254). This
+  is **not** a device-idle wait per key. Each pass over all distinct
+  RGBA payloads touches 862,617,600 logical bytes, not a measured bus
+  count. Holds already skip this upload.
+- The default hardware sink converts on every submission. The
+  CUDA timeline wait is stream-side. In steady state, before reusing
+  a slot the producer collects the old bitstream with a blocking
+  lock and hands bytes to the muxer (nvenc_sink.cpp:41,339).
+  With depth 16 that's 315 receives during record, 16 at drain.
+  Neither a blocking API nor a zero host-barrier count tells us how
+  long it stalled.
+
+A discriminating next comparison keeps conversion, submission order,
+sink depth, output and hit schedule fixed. Contrast inline hits with
+a prevalidated, resident RGBA donor, then with device-resident hits,
+charging donor construction and peak retention separately. Record
+load, staging, receive, drain and publication boundaries without extra
+synchronization. A faster read path would still have to beat redraw;
+the observed difference is **not** the sum of isolated decode costs.
+
+### A conversion control that needs no extra donor
+
+In `frames.json.gz`, split before every position whose
+`quality.source_held` is not true. Exactly seven runs per version
+are longer than one. In order their lengths are 29/33/33/46/49/10/34
+and 29/55/11/46/49/10/34. These are measured source holds, not an
+online identity test. Using a validated consecutive-key run token
+from the caller, a depth-16 round-robin slot would already hold
+the same input for sum(max(length − 16, 0)) = **128 original / 133
+edit** positions. That leaves 203 / 198 conversions without an extra
+copy. A distinct pitched NV12 donor could cover the remaining 99 / 94
+holds but costs 3,317,760 B at pitch 2048 and needs a seed and a
+successful producer outcome. Both ideas target costs common to
+redraw and read; neither explains the gap above.
+
+Conditional work model only. A slot hit depends on verifying that
+the encoder preserves its input and that a released, unmapped slot
+can be remapped for another read while still externally owned.
+Keep the real hand-off serial separate from the new submission,
+check both outcomes, collect the previous bitstream and unmap before
+reuse, and take back before a new write. Never infer identity from
+a Texture pointer: jobs.cpp:841–876 overwrites the same upload
+texture for different keys and FrameSink::record receives no key.
+Keep all 331 timestamps, encodes, failure checks and mux writes.
+
+### The same source returns at 146; the decoded differences persist
+
+The collector ran `cue.check_pair` on **device** timelines:
+only [71,146) changed key and original [70,125) equals revised
+[92,147). It also bound the validation NV12 replay to each key
+sequence (`paired_clip.match_source`). Assuming the same key yields
+the same source on this device, **at least 93 additional positions**
+decode differently despite equal input. This comparison is between
+versions, not routes. Source bytes per position were not archived.
+
+| Zero-based positions | Different per-plane error totals | Largest absolute plane PSNR change |
+|---|---:|---:|
+| [0,71) | 0 / 71 | 0 dB |
+| [146,180) | 34 / 34 | 1.12835 dB |
+| 180 | 0 / 1 | 0 dB |
+| [181,240) | 59 / 59 | 0.00613 dB |
+| [240,331) | 0 / 91 | 0 dB |
+
+Reproduce from `frames.json.gz` (compressed SHA-256 checked against
+`frame_metrics_sha256`). For each frame in first and edit, invert
+`tests/reference/src/compare.cpp:54,384`: round
+`N * 255² * 10^(-plane_psnr_db / 10)` to the nearest integer,
+N = 2,073,600 / 518,400 / 518,400 for Y/U/V. Every result was within
+1e-6 of an integer. Count positions where any component differs.
+At 180 both triples are (153333,32653,31756); at 181 they are
+(117909,31678,31893) vs (117905,31680,31897). Even when realigning
+the 55 moved poses by 22, 27 differ.
+
+A conservative lower bound on differing sample locations summed
+across the equal-key suffix is **5,191** (5,069 before 180, 122
+after). Per plane and position divide the absolute difference of
+squared-error sums by the square of the larger observed peak error
+and round up, counting zero for zero difference. Each differing
+sample can contribute at most that square. This is neither the
+actual pixel count nor a visibility threshold. Equal totals do not
+prove equal pictures. Exclude temporal residual deltas: those also
+depend on the previous picture. The configured 60-picture GOP, I/P
+only, constant QP and disabled lookahead do **not** establish an
+observed restart or a safe splice. Do not infer packet boundaries,
+a codec mechanism or perceptual harm from these numbers.
+
+## What the counters omit in the Metal pairs
 
 - The retained cache has 104 entries totalling **4,413,155 B**
   including headers (min/median/max 23,139/39,192/62,023). Inspection
