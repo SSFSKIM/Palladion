@@ -34,6 +34,11 @@
 #include "support.h"
 
 namespace palladion::render::loop {
+// The engine's test seam (engine.h's friend): the master's child budget, and a call after each hold's drop.
+struct EngineTestPeer {
+  static const gpu::Budget* masterBudget(const Engine& e) { return e.masterBudget_; }
+  static void onHoldDropped(Engine& e, std::function<void(AttemptId, std::size_t)> f) { e.onHoldDropped_ = std::move(f); }
+};
 namespace {
 
 using namespace std::chrono_literals;
@@ -157,49 +162,52 @@ TEST(LoopSinks, AChildThatNeverReadsFailsItsOwnPosition) {
 
 // ---- The engine on the trace device -------------------------------------------------------------------------------
 
-// The output kind's implementation (the stand-in's, or t.encode's) wrapped, test-only, to copy its product into an own
-// Readback slot, `held_frame`, which no frame keeps: the slot the hook holds until N3's readback-root row makes the root's
-// own slot holdable.
-void heldFrameSlot(const std::string& id, graph::Executable& x) {
+// The output kind's implementation (the stand-in's, or t.encode's) wrapped, test-only, to copy its product into `slots`
+// own Readback slots, `held_frame`, which no frame keeps: the slots the hook holds until N3's readback-root row makes the
+// root's own slot holdable.
+void heldFrameSlot(const std::string& id, graph::Executable& x, std::uint32_t slots) {
   if (id != "standin.encode" && id != "t.encode") return;
   auto at = std::make_shared<std::atomic<std::uint32_t>>(0);  // the held slot's index among the fragment's own slots
   auto plan = x.plan;
-  x.plan = [plan, at](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+  x.plan = [plan, at, slots](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
     graph::Fragment f = plan(s, c);
     const std::uint32_t n = std::uint32_t(f.slots.size());
     *at = n;
-    f.slots.push_back(graph::test::bytes("held_frame", gpu::Memory::Readback));
-    f.passes.push_back(graph::test::pass(
-        "copy_frame", gpu::PassKind::Copy,
-        {graph::test::use(graph::SlotRef::output(), gpu::Access::Read, gpu::kStageCopy),
-         graph::test::use(graph::SlotRef::own(n), gpu::Access::Write, gpu::kStageCopy)}));
+    for (std::uint32_t k = 0; k < slots; ++k) {
+      f.slots.push_back(graph::test::bytes("held_frame", gpu::Memory::Readback));
+      f.passes.push_back(graph::test::pass(
+          "copy_frame", gpu::PassKind::Copy,
+          {graph::test::use(graph::SlotRef::output(), gpu::Access::Read, gpu::kStageCopy),
+           graph::test::use(graph::SlotRef::own(n + k), gpu::Access::Write, gpu::kStageCopy)}));
+    }
     return f;
   };
   auto sizes = x.sizes;
-  x.sizes = [sizes, at](const graph::SizeContext& c) {
+  x.sizes = [sizes, at, slots](const graph::SizeContext& c) {
     graph::Sizes s = sizes ? sizes(c) : graph::Sizes{};
     const std::uint32_t n = *at;
-    if (s.slots.size() < n + 1) s.slots.resize(n + 1, 0);
-    s.slots[n] = std::uint64_t(c.width) * c.height * 4;
+    if (s.slots.size() < n + slots) s.slots.resize(n + slots, 0);
+    for (std::uint32_t k = 0; k < slots; ++k) s.slots[n + k] = std::uint64_t(c.width) * c.height * 4;
     return s;
   };
 }
 
-graph::test::ExecOptions heldOptions() {
+graph::test::ExecOptions heldOptions(std::uint32_t slots) {
   graph::test::ExecOptions o;
-  o.wrap = heldFrameSlot;
+  o.wrap = [slots](const std::string& id, graph::Executable& x) { heldFrameSlot(id, x, slots); };
   return o;
 }
 
-// The unit's held_frame slot: its one own Readback slot that is no judged readback.
+// The unit's held_frame slots: its own Readback slots that are no judged readback.
 std::vector<std::uint32_t> heldSlotOf(const graph::Unit& u) {
   std::set<std::uint32_t> judged;
   for (const graph::JudgedSegment& j : u.judged) judged.insert(j.readbacks.begin(), j.readbacks.end());
+  std::vector<std::uint32_t> held;
   for (std::uint32_t s = 0; s < u.slots.size(); ++s)
     if (u.slots[s].role == graph::SlotSite::Role::Own && u.graph.slots[s].kind == gpu::SlotKind::Bytes &&
         u.graph.slots[s].memory == gpu::Memory::Readback && !judged.count(s))
-      return {s};
-  return {};
+      held.push_back(s);
+  return held;
 }
 
 class TodaySource final : public JobSource {
@@ -254,10 +262,12 @@ class Gpu {
     std::lock_guard l(m_);
     subs_[s] = segs;
   }
-  // The output slot of (attempt, round): its frame unit's, which the engine asked for at record.
-  void outputAt(AttemptId att, std::uint32_t round, std::uint32_t slot) {
+  // Runs each completion (null: called as it is).
+  std::function<void(const std::vector<SubmittedSegment>&, const std::function<void()>&)> around;
+  // The output slots of (attempt, round): its frame unit's, which the engine asked for at record.
+  void outputAt(AttemptId att, std::uint32_t round, std::vector<std::uint32_t> slots) {
     std::lock_guard l(m_);
-    outputs_[{att, round}] = slot;
+    outputs_[{att, round}] = std::move(slots);
   }
   void start() {
     waitUntil_ = std::chrono::steady_clock::now() + 1s;
@@ -278,7 +288,7 @@ class Gpu {
         continue;
       }
       std::vector<SubmittedSegment> segs;
-      std::map<std::pair<AttemptId, std::uint32_t>, std::uint32_t> outs;
+      std::map<std::pair<AttemptId, std::uint32_t>, std::vector<std::uint32_t>> outs;
       {
         std::lock_guard l(m_);
         if (auto it = subs_.find(p.front()); it != subs_.end()) segs = it->second;
@@ -311,13 +321,18 @@ class Gpu {
             std::memcpy(b.data(), &w, sizeof w);
           }
         }
-        if (auto it = outs.find({s.att, s.round}); it != outs.end() && !s.producer) {
-          std::span<std::byte> b = td_.bytes(*s.recording, it->second);
-          const std::vector<std::uint8_t> want = pattern(s.pos);
-          if (b.size() == want.size()) std::memcpy(b.data(), want.data(), want.size());
-        }
+        if (auto it = outs.find({s.att, s.round}); it != outs.end() && !s.producer)
+          for (std::uint32_t slot : it->second) {
+            std::span<std::byte> b = td_.bytes(*s.recording, slot);
+            const std::vector<std::uint8_t> want = pattern(s.pos);
+            if (b.size() == want.size()) std::memcpy(b.data(), want.data(), want.size());
+          }
       }
-      td_.complete(p.front());
+      const auto complete = [&] { td_.complete(p.front()); };
+      if (around)
+        around(segs, complete);
+      else
+        complete();
       if (jitter_) std::this_thread::sleep_for(std::chrono::microseconds(rng_() % jitter_));
     }
   }
@@ -326,7 +341,7 @@ class Gpu {
   std::mt19937 rng_;
   std::mutex m_;
   std::map<gpu::Serial, std::vector<SubmittedSegment>> subs_;
-  std::map<std::pair<AttemptId, std::uint32_t>, std::uint32_t> outputs_;
+  std::map<std::pair<AttemptId, std::uint32_t>, std::vector<std::uint32_t>> outputs_;
   std::atomic<bool> stop_{false};
   std::thread th_;
 };
@@ -340,15 +355,17 @@ struct Rig {
   std::unique_ptr<Gpu> gpu;
   std::unique_ptr<Engine> engine;
   std::shared_ptr<JobSource> source;  // null: every position the rig's graph
+  Class cls = Class::Master;
 
   // `held`: the hook holds the wrapped held_frame slot (the default); false: the production rule, the output root.
   // `tune` adjusts the engine's options; `device` the trace device's. `pool`: the test kinds' chain t.fill -> t.pool ->
   // t.encode, whose frame unit is judged (an overflow forced per position), in place of today's 3D frame over the
-  // stand-ins (whose one judged work is a product every position shares).
+  // stand-ins (whose one judged work is a product every position shares). `slots`: how many own slots the wrap copies
+  // the output to.
   explicit Rig(bool held = true, std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0,
                const std::function<void(EngineOptions&)>& tune = {}, std::optional<gpu::DeviceOptions> device = {},
-               bool pool = false)
-      : w(!pool, gpu::DeviceClass::VulkanCore, held ? heldOptions() : graph::test::ExecOptions{}) {
+               bool pool = false, std::uint32_t slots = 1)
+      : w(!pool, gpu::DeviceClass::VulkanCore, held ? heldOptions(slots) : graph::test::ExecOptions{}) {
     if (device) w.td = gpu::trace::TraceDevice::create(w.cls, gpu::trace::factsFor(w.cls), *device);
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
     g = std::make_shared<const graph::Graph>(
@@ -365,7 +382,7 @@ struct Rig {
     o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
     Gpu* player = gpu.get();
     o.onOutputSlots = [player](AttemptId att, std::uint32_t round, const std::vector<std::uint32_t>& slots) {
-      player->outputAt(att, round, slots.front());
+      player->outputAt(att, round, slots);
     };
     if (held)
       o.outputSlots = [](AttemptId, std::uint32_t, const graph::Unit& u) {
@@ -384,6 +401,7 @@ struct Rig {
     EngineJob j;
     j.spec.id = kJob;
     j.spec.window = window;
+    j.spec.cls = cls;
     j.spec.streams.push_back(StreamSpec{positions, 0});
     j.source = source ? source : std::make_shared<TodaySource>(g, canonical, plan);
     j.registry = w.snapshot();
@@ -750,6 +768,132 @@ TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
   EXPECT_GE(charged.load(), kFrame) << "no position was final with its output's hold counted";
   expectFrames(c, 4);
   expectDelivered(r, 4);
+}
+
+// The core's figure for the frame budget against the layer's (Budget::used()), over the life of one position's kept
+// holds: S4's room judgements are made on the first and answered by the second. Read with the hold taken and its frame
+// not released, after the release with the holds kept, after each drop, and after the last: equal at each once the
+// return has reached the core, on the budget and, under an edit reserve, on the master's child of it.
+struct Account {
+  std::uint64_t used = 0, core = 0, childUsed = 0, childCore = 0, kept = 0;
+};
+Account accountOf(Rig& r, const Core& core) {
+  Account a;
+  a.used = r.w.td->device().frameBudget().used();
+  a.core = core.heldBytes();
+  if (const gpu::Budget* m = EngineTestPeer::masterBudget(*r.engine)) a.childUsed = m->used(), a.childCore = core.childHeldBytes();
+  for (const auto& [id, x] : core.attemptRecords()) a.kept += core.holdCharged(id);
+  return a;
+}
+void expectEqualAccounts(const Account& a, bool child, const char* when) {
+  EXPECT_EQ(a.core, a.used) << when;
+  EXPECT_EQ(a.childUsed, child ? a.used : 0) << when;
+  EXPECT_EQ(a.childCore, a.childUsed) << when;
+}
+struct HeldAccounts {
+  Account taken, kept, after;
+  std::vector<std::uint64_t> usedAfterDrop;  // the layer's, after each hold's drop
+};
+// One position run to its end, its commit's I/O held until its frames are back. `expect`: its holds.
+HeldAccounts accountsOfOnePosition(Rig& r, bool master, std::size_t expect) {
+  HeldAccounts out;
+  Engine* engine = r.engine.get();
+  r.cls = master ? Class::Master : Class::Edit;
+  // With the core's lock held over the completion, the hook takes its hold and the core has not yet heard of it.
+  r.gpu->around = [&](const std::vector<SubmittedSegment>&, const std::function<void()>& complete) {
+    engine->read([&](const Core& core) {
+      complete();
+      out.taken = accountOf(r, core);  // the last completion's stands
+    });
+  };
+  EngineTestPeer::onHoldDropped(*engine, [&](AttemptId, std::size_t) {
+    out.usedAfterDrop.push_back(r.w.td->device().frameBudget().used());
+  });
+  Collected c;
+  c.gate = [&](std::uint32_t) {
+    const auto until = std::chrono::steady_clock::now() + 20s;
+    while (std::chrono::steady_clock::now() < until) {
+      bool back = false;
+      if (engine->holding().frames == 0)
+        engine->read([&](const Core& core) {
+          out.kept = accountOf(r, core);
+          back = out.kept.kept && out.kept.core == out.kept.kept;  // no frame is counted: each Released was handled
+        });
+      if (back) break;
+      std::this_thread::sleep_for(100us);
+    }
+    EXPECT_EQ(engine->holding().holds, expect);
+    return true;
+  };
+  r.start(1, 1, c.sink());
+  EXPECT_EQ(r.end(), Failure::None) << r.text();
+  expectFrames(c, 1);
+  expectDelivered(r, 1);
+  engine->read([&](const Core& core) { out.after = accountOf(r, core); });
+  std::printf("[sinks] accounts%s: taken %llu/%llu, kept %llu/%llu, layer after each drop", master ? " (master)" : "",
+              (unsigned long long)out.taken.core, (unsigned long long)out.taken.used, (unsigned long long)out.kept.core,
+              (unsigned long long)out.kept.used);
+  for (std::uint64_t u : out.usedAfterDrop) std::printf(" %llu", (unsigned long long)u);
+  std::printf("\n");
+  return out;
+}
+
+void masterReserve(EngineOptions& o) { o.core.reserveForm = ReserveForm::Standing; }
+
+// Two outputs of one frame in one readback chunk: one charge until the second drop.
+TEST(SinkLoop, TwoHeldOutputsInOneChunkAreCountedOnce) {
+  for (const bool master : {false, true}) {
+    SCOPED_TRACE(master ? "master" : "edit");
+    Rig r(true, 0, 0, master ? masterReserve : std::function<void(EngineOptions&)>{}, {}, /*pool=*/true, /*slots=*/2);
+    const HeldAccounts a = accountsOfOnePosition(r, master, 2);
+    expectEqualAccounts(a.taken, master, "the holds taken, the frame not released");
+    EXPECT_GT(a.taken.core, a.kept.core);
+    EXPECT_EQ(a.taken.kept, 0u) << "counted beside its frame's own figure";
+    expectEqualAccounts(a.kept, master, "the frame released, the holds kept");
+    EXPECT_GE(a.kept.core, 2 * kFrame);
+    ASSERT_EQ(a.usedAfterDrop.size(), 2u);
+    EXPECT_EQ(a.usedAfterDrop[0], a.kept.core) << "one of two holds on a chunk dropped";
+    EXPECT_EQ(a.usedAfterDrop[1], 0u);
+    expectEqualAccounts(a.after, master, "after the last drop");
+    EXPECT_EQ(a.after.core, 0u);
+  }
+}
+
+// Holds in two chunks of one attempt (its producing unit's frame and its frame unit's): each chunk's charge, credited at
+// its own drop.
+TEST(SinkLoop, HeldOutputsInTwoChunksAreEachCounted) {
+  for (const bool master : {false, true}) {
+    SCOPED_TRACE(master ? "master" : "edit");
+    Gpu* player = nullptr;
+    Rig r(true, 0, 0, [&](EngineOptions& o) {
+      if (master) masterReserve(o);
+      o.onOutputSlots = {};
+      o.outputSlots = [&](AttemptId att, std::uint32_t round, const graph::Unit& u) {
+        if (u.kind == graph::Unit::Kind::Frame) {
+          const std::vector<std::uint32_t> held = heldSlotOf(u);
+          player->outputAt(att, round, held);
+          return held;
+        }
+        // The producing unit's judged counters stand in for a second output: a Readback slot of another frame.
+        std::vector<std::uint32_t> s;
+        for (const graph::JudgedSegment& j : u.judged)
+          if (s.empty() && !j.readbacks.empty()) s.push_back(j.readbacks.front());
+        return s;
+      };
+    }, {}, /*pool=*/true);
+    player = r.gpu.get();
+    r.seedEach(1);
+    const HeldAccounts a = accountsOfOnePosition(r, master, 2);
+    expectEqualAccounts(a.taken, master, "the holds taken, the frame not released");
+    expectEqualAccounts(a.kept, master, "the frames released, the holds kept");
+    EXPECT_GT(a.kept.core, kFrame);
+    ASSERT_EQ(a.usedAfterDrop.size(), 2u);
+    EXPECT_GT(a.usedAfterDrop[0], 0u);
+    EXPECT_LT(a.usedAfterDrop[0], a.kept.core) << "a chunk's last drop credited nothing";
+    EXPECT_EQ(a.usedAfterDrop[1], 0u);
+    expectEqualAccounts(a.after, master, "after the last drop");
+    EXPECT_EQ(a.after.core, 0u);
+  }
 }
 
 // A readback hold the loop keeps is revoked when a placement behind it waits (the plan's "A readback hold the loop

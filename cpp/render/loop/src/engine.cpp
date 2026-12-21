@@ -2,10 +2,10 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
-#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 #include "palladion/render/loop/outputs.h"
 
@@ -227,8 +227,6 @@ struct Engine::UnitTrack {
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
-  std::weak_ptr<gpu::Frame> charged;  // its frame, and what its readback part was charged at (the hook's Held)
-  std::uint64_t readbackCharge = 0;
 };
 
 namespace {
@@ -744,10 +742,10 @@ std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, const gr
 }
 
 std::uint64_t Engine::chargeOf(const std::vector<Held>& holds) {
-  std::map<std::uint64_t, std::uint64_t> chunks;
-  for (const Held& h : holds) chunks[h.chunk] = std::max(chunks[h.chunk], h.charge);
+  std::set<std::uint64_t> chunks;
   std::uint64_t b = 0;
-  for (const auto& [chunk, charge] : chunks) b += charge;
+  for (const Held& h : holds)
+    if (chunks.insert(h.hold->chunk()).second) b += h.hold->chunkCharge();
   return b;
 }
 
@@ -783,7 +781,10 @@ Engine::KeptSet Engine::takeHolds(AttemptId att) {
 
 void Engine::dropHolds(AttemptId att, KeptSet kept) {
   for (auto& k : kept) {
-    k->holds.clear();
+    while (!k->holds.empty()) {
+      k->holds.pop_back();
+      if (onHoldDropped_) onHoldDropped_(att, k->holds.size());
+    }
     // Its frame's release may be announcing its charge now: whichever of the two comes second finds the other's mark.
     std::lock_guard l(eM_);
     for (auto [it, end] = kept_.equal_range(att); it != end; ++it)
@@ -1929,8 +1930,6 @@ void Engine::doRecord(const Effect& e) {
   t->inst = inst;
   if (readsBytes) {
     t->outputs = outputSlots(keep.get(), u, e.att, e.round);
-    t->charged = frame;
-    t->readbackCharge = frameCharge(gpu::Reservation{.readback = u.reservation.readback});
     // This round writes these outputs again: what an earlier one held of them goes first, before the placement that
     // may need its chunk. The frame is the attempt's still, so the charge is the frame's again (nothing to tell).
     std::vector<Held> superseded;
@@ -2003,14 +2002,9 @@ void Engine::doRecord(const Effect& e) {
             holdRefused = named() + " (ReadsInHook)";
             break;
           }
-          const auto f = tr->charged.lock();
-          const std::uint64_t before = f ? f->reserved() : 0;
           gpu::Recording::ReadbackAnswer a = raw->holdReadback(o.slot);
           if (a.hold) {
-            // The charge of the hold's chunk (chargeOf): its readback part, and what the hold topped it up by. One
-            // chunk a frame, until the layer names both (ReadbackHold::chunk, chunkCharge: c12/n2-hold-charge).
-            const std::uint64_t rise = f ? f->reserved() - std::min(before, f->reserved()) : 0;
-            tr->holds.push_back({std::move(a.hold), tr->frame, tr->readbackCharge + rise, tr->round, tr->unit, o.node});
+            tr->holds.push_back({std::move(a.hold), tr->round, tr->unit, o.node});
           } else if (a.refused.never()) {
             Event x;
             x.kind = Event::Kind::Fail;

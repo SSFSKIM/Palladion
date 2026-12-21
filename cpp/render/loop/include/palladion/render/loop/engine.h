@@ -213,6 +213,9 @@ class Engine {
   // and the check's result (a schedule that puts a core event between the check and the answer). Set before the first
   // job is added.
   std::function<void(std::uint32_t, AttemptId, CommitResult)> onCommitChecked_;
+  // Called on the dropping thread after each readback hold of an attempt is dropped, with the holds of that frame left:
+  // the layer's figure then, before the core hears of any of them. Set before the first job is added.
+  std::function<void(AttemptId, std::size_t)> onHoldDropped_;
   class Resolver;
   class Capacities;
   struct UnitTrack;
@@ -268,13 +271,13 @@ class Engine {
   };
   // The slots of unit `u` (of a position described by `d`) holding its output.
   std::vector<OutputSlot> outputSlots(const Described* d, const graph::Unit& u, AttemptId att, std::uint32_t round) const;
-  // A readback hold of an output, with the chunk it keeps charged (holds of one chunk share its charge).
+  // A readback hold of an output.
   struct Held {
     std::unique_ptr<gpu::ReadbackHold> hold;
-    std::uint64_t chunk = 0, charge = 0;
     std::uint32_t round = 0, unit = 0, node = 0;
   };
-  static std::uint64_t chargeOf(const std::vector<Held>& holds);  // each chunk once
+  // What the layer keeps charged for them: each distinct chunk's charge once (gpu.h, ReadbackHold).
+  static std::uint64_t chargeOf(const std::vector<Held>& holds);
   // What an attempt keeps for its output of one frame, out of its units' tracks: from the frame's release, or from a
   // take (below), until the holds are dropped. `holds` is the taker's alone once taken; the rest is under eM_.
   struct Kept {

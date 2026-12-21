@@ -840,6 +840,8 @@ class Core {
     const auto it = holds_.find(a);
     return it == holds_.end() ? 0 : it->second.bytes;
   }
+  std::uint64_t heldBytes() const;       // the frame budget as the core sees it held: the frames, and the kept holds
+  std::uint64_t childHeldBytes() const;  // of those, what the master's child of it holds
   bool needsInstance(AttemptId) const;  // source pins end once every reader and trust check is done
   std::uint32_t attemptLeases(AttemptId) const;
   // The ring surface the attempt took as a candidate (its stream's sink's index), -1 for none: what the engine binds to
@@ -1083,7 +1085,6 @@ class Core {
   void onHoldReleased(const Event&);
   void discardHold(Attempt& a);  // drops what an attempt keeps for its output (once)
   bool holdReturning() const;    // a kept hold's return is under way, whatever the winner does
-  std::uint64_t childHeldBytes() const;
   std::uint64_t childHeldBy(const Attempt&) const;
   static bool noLoanRole(const Position& p, std::uint64_t role) {
     return p.noLoanUnits.count(role) || p.holdNoLoan.count(role);
@@ -1211,7 +1212,6 @@ class Core {
   const Attempt* attempt(AttemptId id) const;
   Round& round(Attempt& a) { return a.rounds.back(); }
   bool isWinner(const Attempt& a) const;
-  std::uint64_t heldBytes() const;               // the frame budget as the core sees it held
   std::uint64_t heldBy(const Attempt& a) const;  // frames it holds
   std::uint64_t revocable(const Attempt& a) const;
   bool revocableAttempt(const Attempt& a) const;
