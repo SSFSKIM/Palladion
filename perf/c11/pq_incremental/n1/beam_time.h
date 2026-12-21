@@ -65,7 +65,7 @@ template<int steps> struct Encoder {
     int64_t previous=0;
     Encoder():prior(sites){
         w.put(magic,4);w.put(200,4);
-        w.put(frames,2);w.put(128,2);
+        w.put(frames,2);w.put(steps,2);
         w.put(918,2);w.put(344,2);w.put(16,2);w.put(90,2);
         demand(w.out.size()==prefix);
     }
