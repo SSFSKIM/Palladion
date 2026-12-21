@@ -22,13 +22,49 @@ def _identify(out, source):
     out.key, out.type_name, out.site = source.key, source.type_name, source.site
 
 
-def _transform(out, source, *, inside=False):
+def _components(source, *, inside=False):
     # An item's translation is added after placement. Below a Group it contributes
     # to the bounds. A property varying in even one component acts as unset.
     linear = ("rotation", "angle", "scale")
     for prop in (*linear, "translation") if inside else linear:
         if source.stored(prop) is not None and (value := _base(source, prop, (), refuse=True)):
-            setattr(out, prop, value)
+            yield prop, value
+
+
+def _transform(out, source, *, inside=False):
+    for prop, value in _components(source, inside=inside):
+        setattr(out, prop, value)
+
+
+def projection_key(request: LayoutRequest, nodes: list[core.Node]):
+    """The inputs of a simple projection, never a substitute for the reply key.
+
+    LayoutRequest already captures the folded container and item members.
+    Keep the source controls (not their AABB), each authored transform and
+    the provenance too. For subtrees, locked pages and text with declared
+    glyphs, let the serializer itself account for the extra inputs.
+    """
+    inputs = []
+    for spec, source in zip(request.nodes, nodes, strict=True):
+        if spec.container is not None:
+            payload = None
+        elif isinstance(source, core.Path):
+            # Raw byte comparisons are valid for the core's own array
+            # formats; let Path validate and normalize any other inputs.
+            if getattr(source.verbs, "dtype", None) != "uint8" or getattr(source.points, "dtype", None) != "float64":
+                return None
+            payload = (source.verbs.tobytes(), source.points.tobytes())
+        elif isinstance(source, core.Text) and not source.children:
+            payload = (source.source, source.style)
+        elif isinstance(source, core.Equation) and source.engine == fb.TexEngine.Typst and not source.children:
+            if vars(source).get("_tex_page") is not None:
+                return None
+            payload = (source.source, source.style, source.mode, source.environment, tuple(source.markers))
+        else:
+            return None
+        linear = tuple(_components(source)) if spec.parent is not None else ()
+        inputs.append((source.KIND, source.key, source.type_name, tuple(source.site), linear, payload))
+    return request, tuple(inputs)
 
 
 def _geometry(source, page=None):

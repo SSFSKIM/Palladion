@@ -166,3 +166,34 @@ def test_base_slots_are_local_and_survive_a_reorder_as_a_snapshot(tmp_path, runt
         after = row.base_slots()
         assert [(h, s.x0, s.x1) for h, s in before] == [(a, -1.75, .25), (b, .75, 1.75)]
         assert [(h, s.x0, s.x1) for h, s in after] == [(b, -1.75, -.75), (a, -.25, 1.75)]
+
+
+@needs_daemon
+def test_reading_wrapped_ink_and_positions_reuses_one_wire_until_the_tree_changes(tmp_path, runtime, monkeypatch):
+    import palladion as P
+    from palladion.client import Client, Roots
+    from palladion.layout import projection
+    from palladion.mobject import using_measure_provider
+    from palladion.runner.measure import DaemonMeasure
+
+    writes = []
+    emit = projection.layout_wire
+
+    def count(slots):
+        writes.append(len(slots))
+        return emit(slots)
+
+    monkeypatch.setattr(projection, "layout_wire", count)
+    with Client(roots=Roots.for_project(tmp_path)) as client, using_measure_provider(DaemonMeasure(client.connect)):
+        words = P.Text("A new line of text", font_size=24, key="words")
+        dot = P.Square(side_length=.5)
+        col = P.Flex(words, dot, width=2, direction="column", align="stretch")
+        first = words.get_corner(P.DL)
+        assert words.get_corner(P.DR)[0] > first[0]
+        assert dot.get_y() < first[1]
+        assert writes == [3]
+        col.layout(width=5)
+        assert words.get_corner(P.DR)[0] > 0
+        assert writes == [3, 3]
+        dot.node.angle = .4
+        assert col.height > 0 and writes == [3, 3, 3]

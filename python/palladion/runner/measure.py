@@ -46,6 +46,7 @@ class DaemonMeasure:
     def __init__(self, connect):
         self._connect = connect
         self._lock = threading.Lock()
+        self._layout_wire = None
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
         grid = _grid_batch(self, self._grid_index) if type(self) is DaemonMeasure else None
@@ -83,9 +84,17 @@ class DaemonMeasure:
         """The daemon build id covers its linked typesetter. Do not reuse
         even the same tree across builds or protocol revisions."""
         from palladion.client import layout, protocol
-        from palladion.layout.projection import project
+        from palladion.layout.projection import project, projection_key
 
-        wire, indices = project(request, nodes)
+        # Reuse the last serialization, not its answer. Even on a hit we
+        # check the connected engine and protocol before looking up a reply.
+        key = projection_key(request, nodes)
+        last = self._layout_wire
+        if key is not None and last is not None and key == last[0]:
+            wire, indices = last[1]
+        else:
+            wire, indices = project(request, nodes)
+            self._layout_wire = None if key is None else (key, (wire, indices))
         try:
             with self._lock:
                 build_id = self._connect().build_id
