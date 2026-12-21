@@ -25,11 +25,24 @@ Support make(const Pose& h, P radius) {
     if (!(w>0)) throw std::domain_error("forward horizon");
     proj[i]={half*row(0)/w,-half*row(1)/w};
   }
+  // For a centre p and filter offset d, the exact image of
+  // p + s*d equals F(p) + DF(p)*d at s = w(p)/(w(p)-g.d).
+  // Bound s before rejecting ANY offscreen corner. Required samples
+  // may straddle the viewport edge even when the ink does not.
+  double least=std::numeric_limits<double>::infinity();
+  for (P v:corners) least=min(least,h.w(v*half));
+  const double change=.5*(abs(h.g.x)+abs(h.g.y));
+  if (!(least>change)) throw std::domain_error("inverse horizon or footprint pole");
+  const double reach=.5*least/(least-change);
   Support out;
   auto bound=[&](P n) {
     double value=-std::numeric_limits<double>::infinity();
     for (auto q:proj) value=max(value,dot(q,n));
-    return value;
+    double sample=0;
+    for (auto offset:offsets) sample=max(sample,dot(n,offset));
+    // 1/8 pixel slack on top of the actual sample support. Neither
+    // this nor the CPU census bounds floating point error in a shader.
+    return value+sample+(reach+.125)*(abs(n.x)+abs(n.y));
   };
   out.low={-bound({-1,0}),-bound({0,-1})};
   out.high={bound({1,0}),bound({0,1})};
@@ -93,8 +106,9 @@ int test() {
     return false;
   };
   if (!rejects({identity,{0,0},{.04,0}},{1,1}) ||
+      !rejects({identity,{0,0},{.031,0}},{1,1}) ||
       !rejects({identity,{0,0},{.01,0}},{101,1})) return 5;
-  std::cout<<"PASS viewport inverse=1 forward=1\n";
+  std::cout<<"PASS viewport inverse=1 footprintPole=1 forward=1\n";
   return 0;
 }
 } // namespace screen
