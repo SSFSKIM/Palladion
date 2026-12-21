@@ -198,7 +198,7 @@ struct Render {
     bt::Cost oracle;
 
     void play(const World& w,const char* label,const Source& input,Picture& picture,
-              bool cold,rv::RefillAudit& log){
+              bool cold,rv::RefillAudit& log,auto& output){
         check(input.size()<=UINT16_MAX,"oversized playback batch");
         for(int f=0;f<2;++f){
             // All tag dependencies must be consumed before replacing
@@ -209,7 +209,7 @@ struct Render {
             for(size_t i=0;i<input.size();++i)if(input.active(i,f)){
                 const auto mask=input.visibleMask(i,f);
                 if(!mask){
-                    picture.putLinear(input.slot(i),f,opaque.resolve(input,i,f),openings.get(i));
+                    output.putLinear(input.slot(i),f,opaque.resolve(input,i,f),openings.get(i));
                     ++hidden;
                 }else{
                     const auto changes=input.rawStarts(i,f);
@@ -273,7 +273,7 @@ struct Render {
             }
             for(size_t k=0;k<n;++k){
                 auto i=jobs[k].i;
-                picture.putLinear(input.slot(i),f,film.finishLinear(k),openings.get(i));
+                output.putLinear(input.slot(i),f,film.finishLinear(k),openings.get(i));
             }
             film.print(label,f);
         }
@@ -313,7 +313,7 @@ inline void run(const World& w,char** files){
         else input=store.applyStaged<Source>(files[r]);
         {
             Render work;
-            work.play(w,label,input,picture,!r,a.openings.queried);
+            work.play(w,label,input,picture,!r,a.openings.queried,picture);
         }
         viewer.publish(input,picture,label,!r);
         input.print(label);

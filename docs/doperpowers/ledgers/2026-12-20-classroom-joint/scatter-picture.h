@@ -52,7 +52,7 @@ class Picture {
     size_t hashes=0,tests=0,oldTests=0,unlinkTests=0,maxChain=0,shared=0,reused=0,released=0;
     size_t spillAlloc=0,spillFree=0,highWater=0;
     size_t displayReads=0,displayMisses=0,displayLookups=0;
-    mutable size_t reads=0,picks=0,readCodes=0,auditReads=0,auditCodes=0;
+    mutable size_t linearReads=0,reads=0,picks=0,readCodes=0,auditReads=0,auditCodes=0;
 
     size_t address(size_t i,int f)const{
         check(i<sites && (f==0 || f==1),"scatter picture address");
@@ -232,8 +232,13 @@ public:
     }
     Frame get(size_t i,int f)const{return read(i,f,reads,readCodes);}
     std::pair<ink::Value,Pick> current(size_t i,int f)const{
-        const auto previous=get(i,f);
-        return {previous.linear,previous.selected};
+        const auto a=address(i,f),k=a%lanes;
+        const auto& b=blocks[a/lanes];
+        const auto pick=tag(b,k);
+        const H edit=b.extra?b.extra->edit[k]:0;
+        const auto base=value(b.data[k].base);
+        ++linearReads;
+        return {ink::Value{base,edit?value(edit):base},pick};
     }
     using RGB=std::array<uint8_t,3>;
     struct Display {
@@ -283,7 +288,7 @@ public:
                  <<" lookups="<<displayLookups<<" hits="<<displayLookups-displayMisses
                  <<" transfers="<<displayMisses<<" invalidations="<<issued+reused
                  <<" display_B="<<(capacity()/pageSize)*sizeof(DisplayPage)
-                 <<" auditOnly_B="<<sizeof(auditReads)+sizeof(auditCodes)<<'\n';
+                 <<" linearReads="<<linearReads<<" auditOnly_B="<<sizeof(auditReads)+sizeof(auditCodes)<<'\n';
         std::cout<<"scatterPicture "<<label<<" sites="<<sites<<" endpoints="<<present
                  <<" coralDistinct="<<distinct<<" wide="<<wide<<" extensions="<<extended
                  <<" paletteRGB="<<live<<" capacityRGB="<<capacity()<<" freeRGB="<<issued-live
