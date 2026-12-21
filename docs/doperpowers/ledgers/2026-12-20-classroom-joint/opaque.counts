@@ -1,0 +1,238 @@
+# 8235b80e552265341d4e69473ef2dd9bb909a9f2 Guarded Linux CPU scatter, current stock arithmetic. Paired Classroom, two selected populations. See OPAQUE.md.
+# Focused negative f045cbe7720cb52b4da31108052c161c6105947a: FAIL mixed raw transition work
+# Focused negative 672e1c22ec27241956a7b3e4fc848e92fee5410a: FAIL held nonreflexive state merged
+# Focused negative 171b6680d79500c6453d8fe171441cfb2eb96c75: FAIL shared palette transfer repeated
+scatterBegin sparse
+CHAIN BOUND COLD PATCH1 PATCH2 FRESH1 FRESH2 manifest_sha256 7e37dcf46472962902ed590cc278c54f932ce732c7383e56cc7dba4981ef8be6 manifest_B 3630 recheck_B 1344502 grid strata clip False stream False
+scatterPin COLD b1e4fc72d83a71a5fd910bbdb9c80b78ccc49be9ea40982b2e5fb470f57906df
+scatterPin PATCH1 881f0eadb1cd0fa4715ba994c60529cf549b34daa2ad2a5b6655d7fe7ad33d89
+scatterPin PATCH2 4b32217c7ee1985d7fd13e6c1b9f571c3c33a537d80624ed618bba6f1dba3048
+scatterPin FRESH1 e19aa367defe5f634b2ab01056820afc640a8a0e4faa55522cb9b4ebf4e6f920
+scatterPin FRESH2 4cc8ebd8abdeabd1b79856e0c9f23370f9ed109e317b73e5d8250745de9e452e
+scatterPlayback sparse
+storeStagedControls suffix=1 truncated=1 empty=1 unchanged=1 masks=1 bodies=1
+scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1 density=1 disjoint=1
+scatterSourceControls address=1 endpoint=1 zero=1 alpha=1 taps=1 literal=1 visible=1 rawStarts=1 crossHold=1 inactive=1 signed=1 hidden=1 page=1 mask=1 order=1 exact=1
+scatterShadeControls collision=1 axis=1 colored=1 gray=1 coral=1 ordered=1
+scatterPickControls empty=1 order=1 duplicate=1 sky=1 edge=1 tie=1 gap=1 tiny=1 clip=1 sign=1 axis=1 depthCap=1
+scatterFilmControls mixed=1 nanTap=1 bypass=1 sites=136 pointSplit=1 spill=1 lateFork=1 reverseFinish=1
+scatterPictureControls display=1 distinct=516 swap=1 shared=1 partial=1 wide=1 tagOnly=1 signedZero=1 invalidCodes=1 reuse=1 linearOnly=1 invalidLinear=1 checkedRGB=1 playbackRGB=3 auditRGB=5
+opaqueControls pointSplit=1 signedZero=1 nanTap=1 carry=1 allStarts=1 visibleRejected=1 collision=1
+opaquePickControls sky=1 collision=1 wide=1 slot=1 reveal=1 opaque=1 reset=1
+scatterStage label=A
+scatterFilm stage=A frame=200 sites=8555 singleRun=8184 opaqueSteps=691 opaqueHeld=452 skySkipped=2135 splitSteps=0 forkSites=0 selfChecks=8514 finalEncodes=0 clearKeys=8326 sharedKeys=151 privateSites=375 sums=8299 prefixes=371 slot_B=10 total_B=393286 stockRuns_B=1505680
+scatterFilmAccess stage=A frame=200 openVisits=68440 submitVisits=67749 finishVisits=8555 slotVisit_B=1447440 startWrites=1668 keyWrites=10223 idWrites=9045 finishMarkers=8555 slotWrite_B=38536 paintProbes=1833 paintRead_B=4497472 paintWrite_B=115840 sumRead_B=2099648 sumWrite_B=2099648 prefixRead_B=40032 prefixWrite_B=40032 editRead_B=0 editWrite_B=0
+timeResolve A pixels=8555 steps=68440 comparisons=1668 runs=10223 singleton=1709 longest=8 opaque=239 clear=8326 skyOnly=301 viewsPerColour=9683 repeats=58217 checked8=0 audit8ViewsPerColour=0
+tinyView path=A r=-1 frame=200 n=8 slots=16 storage_B=816 base=9683 hits=913 fresh=8770 evictions=8754 keyCompare_B=232008 write_B=420960 hitValue_B=21912 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=A frame=200 total=9683 probed=9683 bypass=0 bypassEdit=0 baseFresh=8770
+scatterFilm stage=A frame=201 sites=8504 singleRun=8159 opaqueSteps=530 opaqueHeld=347 skySkipped=2127 splitSteps=3 forkSites=2 selfChecks=8457 finalEncodes=0 clearKeys=8298 sharedKeys=105 privateSites=346 sums=8256 prefixes=345 slot_B=10 total_B=393808 stockRuns_B=1496704
+scatterFilmAccess stage=A frame=201 openVisits=68032 submitVisits=67502 finishVisits=8504 slotVisit_B=1440380 startWrites=1536 keyWrites=10040 idWrites=8949 finishMarkers=8504 slotWrite_B=37978 paintProbes=1678 paintRead_B=4461440 paintWrite_B=108864 sumRead_B=2092000 sumWrite_B=2092000 prefixRead_B=36864 prefixWrite_B=36864 editRead_B=120 editWrite_B=120
+timeResolve A pixels=8504 steps=68032 comparisons=1536 runs=10040 singleton=1583 longest=8 opaque=183 clear=8298 skyOnly=302 viewsPerColour=9555 repeats=57992 checked8=0 audit8ViewsPerColour=0
+tinyView path=A r=-1 frame=201 n=8 slots=16 storage_B=816 base=9555 hits=900 fresh=8655 evictions=8639 keyCompare_B=228936 write_B=415440 hitValue_B=21600 auxiliaryFresh=2 audit8PerColour=0
+scatterView stage=A frame=201 total=9555 probed=9555 bypass=0 bypassEdit=0 baseFresh=8655
+polygonPacked calls=16 empty=0 sites=135251 alphaChecks=135251 avoidedMapWrite_B=1623012 avoidedBackRead_B=541004
+scatterRowBuild stage=A grids=16 sites=135251 walks=0 walkVisits=0 rowsRead=34560 wordsRead=810378 bitVisits=270502 prefixCells=522512 buildRead_B=8622044 buildWrite_B=2901554 peakDirectory_B=73808 object_B=240 masks_B=136 pending_B=20
+scatterRowWork stage=A probes=987123 noRows=717189 bands=1347439 occupied=383103 offsetReads=2694878 laneReads=8955349 probeRead_B=14345105 popcounts=1347439 candidateRows=2069981 normals=269934 degenerateRows=32 setups=269902 bounds=448945 constantPass=205712 rows=2069949 gates=5626222
+scatterGrid stage=A slots=135251 events=555758 stockRows=12317204 rows=2069949 stockGates=58527776 gates=5626222 stockRanks=22853125 ranks=3246643 stockPopcounts=22354021 mismatches=0
+scatterShade stage=A visible=135251 boundary=3519 owners=178304 sky=4836 metal=59261 dark=38292 targets=6 litTargets=5 sideTests=173468 faceProbes=226612 builds=45512 evictions=45256 normalNormalizations=91024 sunDots=62811 materialReads=173468 uploads=47 lambdaL=32489 ggx=135176 directRGB=135181 axisSide=83457 axisLit=60816 oneTermDots=205089 scalarF=135176 gray=66132 fresnelChannels=135176 diffuseChannels=273279 sharedAdds=178298 unitAdds=112238 dualAdds=6 face_B=22528 material_B=9600 totalWithCounters_B=32296
+scatterPick stage=A calls=34 empty=0 rays=16728 sky=583 packets=1056 boxes=1810264 hullBoxes=772188 hullAxes=2011157 leafPackets=65473 leafChecks=1038076 entered=428136 candidates=2140369 flat=4813 signRejected=1851489 tests=284067 hits=36151 writes=21940 ties=0 edges=0
+scatterPickWork stage=A partitionPoints=83296 rankTests=236909 capChecks=38906 faces=225552 faceSetups=225190 ranges=178932 signDots=892600 testDots=701864 peakIndex_B=2048 packet_B=792 peakOutput_B=8192 counters_B=312 retainedHits_B=0
+opaquePick stage=A frames=2 scanned=32400 active=32400 screen=15672 priorReads=0 inherited=0 inheritedSky=0 cold=16728 reveals=0 rays=16728 sky=583 batches=34 limit=512 reads=32400 scalarBoxes=8979866 scalarTests=2140369
+opaquePickStorage stage=A object_B=192 scalarAuditOnly_B=24 pagePeak_B=40640 extensionPeak_B=0 queue_B=1048 requestPeak_B=4096 returnedPeak_B=8216 held_B=40832 heldPeak_B=40832 preparePeak_B=54192 retainedHits_B=0
+opaqueFilm stage=A endpoints=15341 steps=122728 reads=25190 comparisons=9849 selfChecks=14972 extraAdds=0 merged=0 runs=25190 single=13154 linearChannels=0 powerHits=46763 powerFresh=28807 evictions=28551 table_B=4096 total_B=4184 keyRead_B=604560 valueRead_B=374104 write_B=460912 encodes=0
+opaqueRoute stage=A endpoints=32400 hidden=15341 mixed=17059 mixedSteps=136472 mixedReads=20263 visible=135251 edgeSites=3519 copiedEdges=9859 lightFields=9 materialHits=6 metal=59261 stockLit=135176 mixedArrays_B=219862 driverBound_B=260694
+scatterViewer stage=A delivered=32400 colourChanges=0 tagChanges=0 both=0 recipient_B=518424
+scatterSource stage=A sites=16200 endpoints=32400 records=259200 changeBits=259200 storeLookups=16200 rawCompares=259200 tapTests=87601 rawChanges=21921 literalChanges=25 raw_B=197464 opening_B=34144 lists=3658 fans=10141 ends_B=14632 edges_B=405640 payload_B=651880 directory_B=259200 pages=41 pageHeaders_B=1536 slack_B=19864 headerGrowth_B=1512 streamed=0 batch_B=932784 decodedSitePeak_B=3816 namedScratch_B=384 buildBound_B=937752 borrowedDelta_B=0 withDeltaBound_B=937752
+scatterSourceMasks stage=A sites=16200 reusedAlphaTests=259200 reusedRawCompares=259200 visibilityPacks=259200 maskWrite_B=64800 maskCapacity_B=64800 visibleCalls=32400 rawStartsCalls=32400 routingMaskRead_B=129600 rawRankRead_B=97944 maskRead_B=227544
+scatterSourceRead stage=A pixels=151979 slots=48600 active=97200 openings=32400 reads=45453 implicit=16447 hard=135251 edgeRequests=3519 lists=3519 fans=9859 raw_B=261285 opening_B=62952 ends_B=26288 edgeCopy_B=394360 returnedEdgePeak_B=240
+scatterSealed stage=A source_B=637321 picture_B=687104 retained_B=1324425 staged_B=932784
+scatterDisplay A published=32400 lookups=32402 hits=15753 transfers=16649 invalidations=16649 display_B=52800 auditOnly_B=16
+scatterPicture A sites=16200 endpoints=32400 coralDistinct=2 wide=0 extensions=2 paletteRGB=16649 capacityRGB=16896 freeRGB=0 block_B=141960 extra_B=528 buckets_B=16384 page_B=7968 allPages_B=525888 totalBytes=687104 peakBytes=687104 cumulativeWrites=32400 changedLinear=0 hashes=32402 paletteProbes=39251 maxProbes=8 oldRGBTests=0 materialTests=32400 unlinkProbes=0 shared=15753 slotReuse=0 released=0 extraAlloc=2 extraFree=0 movedRGB=0 relinks=0 checkedWrites=0 linearWrites=32400 linearInputsRGB=32402 checkEncodesRGB=0 reads=32400 readEncodesRGB=16649 pickOnlyReads=0 auditReads=32400 auditEncodesRGB=32402
+scatterStage label=B
+patchStage count=755 header_B=24 pending_B=52440 replacements_B=27695 updatePeak_B=1776 donorPeak_B=3136 writer_B=1136 packet_B=48730 oldStore_B=637321
+scatterFilm stage=B frame=200 sites=212 singleRun=155 opaqueSteps=185 opaqueHeld=114 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=241 finalEncodes=0 clearKeys=204 sharedKeys=103 privateSites=34 sums=212 prefixes=57 slot_B=10 total_B=21520 stockRuns_B=37312
+scatterFilmAccess stage=B frame=200 openVisits=1696 submitVisits=1511 finishVisits=212 slotVisit_B=34190 startWrites=143 keyWrites=355 idWrites=303 finishMarkers=212 slotWrite_B=1316 paintProbes=103 paintRead_B=115136 paintWrite_B=6144 sumRead_B=48352 sumWrite_B=48352 prefixRead_B=3432 prefixWrite_B=3432 editRead_B=0 editWrite_B=0
+timeResolve B pixels=212 steps=1696 comparisons=143 runs=355 singleton=114 longest=8 opaque=71 clear=204 skyOnly=0 viewsPerColour=284 repeats=1341 checked8=0 audit8ViewsPerColour=0
+tinyView path=B r=-1 frame=200 n=8 slots=16 storage_B=816 base=284 hits=19 fresh=265 evictions=249 keyCompare_B=6432 write_B=12720 hitValue_B=456 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=B frame=200 total=284 probed=284 bypass=0 bypassEdit=0 baseFresh=265
+scatterFilm stage=B frame=201 sites=201 singleRun=158 opaqueSteps=153 opaqueHeld=118 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=209 finalEncodes=0 clearKeys=183 sharedKeys=73 privateSites=29 sums=201 prefixes=43 slot_B=10 total_B=21410 stockRuns_B=35376
+scatterFilmAccess stage=B frame=201 openVisits=1608 submitVisits=1455 finishVisits=201 slotVisit_B=32640 startWrites=97 keyWrites=298 idWrites=273 finishMarkers=201 slotWrite_B=1142 paintProbes=71 paintRead_B=107456 paintWrite_B=5504 sumRead_B=46560 sumWrite_B=46560 prefixRead_B=2328 prefixWrite_B=2328 editRead_B=0 editWrite_B=0
+timeResolve B pixels=201 steps=1608 comparisons=97 runs=298 singleton=89 longest=8 opaque=35 clear=183 skyOnly=0 viewsPerColour=263 repeats=1310 checked8=0 audit8ViewsPerColour=0
+tinyView path=B r=-1 frame=201 n=8 slots=16 storage_B=816 base=263 hits=4 fresh=259 evictions=243 keyCompare_B=5928 write_B=12432 hitValue_B=96 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=B frame=201 total=263 probed=263 bypass=0 bypassEdit=0 baseFresh=259
+polygonPacked calls=16 empty=0 sites=2966 alphaChecks=2966 avoidedMapWrite_B=35592 avoidedBackRead_B=11864
+scatterRowBuild stage=B grids=16 sites=2966 walks=0 walkVisits=0 rowsRead=4282 wordsRead=7636 bitVisits=5932 prefixCells=31872 buildRead_B=205240 buildWrite_B=145284 peakDirectory_B=4231 object_B=240 masks_B=136 pending_B=20
+scatterRowWork stage=B probes=8054 noRows=4197 bands=10914 occupied=4800 offsetReads=21828 laneReads=104107 probeRead_B=147763 popcounts=10914 candidateRows=26805 normals=3857 degenerateRows=0 setups=3857 bounds=3325 constantPass=1593 rows=26805 gates=71858
+scatterGrid stage=B slots=2966 events=10112 stockRows=39654 rows=26805 stockGates=179168 gates=71858 stockRanks=60362 ranks=34664 stockPopcounts=30944 mismatches=0
+scatterShade stage=B visible=2966 boundary=168 owners=3275 sky=0 metal=0 dark=248 targets=0 litTargets=0 sideTests=3275 faceProbes=3588 builds=104 evictions=28 normalNormalizations=208 sunDots=145 materialReads=3275 uploads=9 lambdaL=68 ggx=3027 directRGB=3027 axisSide=2720 axisLit=2576 oneTermDots=7872 scalarF=3027 gray=2657 fresnelChannels=3027 diffuseChannels=3767 sharedAdds=3275 unitAdds=2785 dualAdds=0 face_B=22528 material_B=9600 totalWithCounters_B=32296
+scatterPick stage=B calls=2 empty=0 rays=293 sky=0 packets=32 boxes=34551 hullBoxes=23192 hullAxes=59391 leafPackets=1240 leafChecks=11359 entered=9494 candidates=47200 flat=167 signRejected=44440 tests=2593 hits=575 writes=310 ties=0 edges=0
+scatterPickWork stage=B partitionPoints=1172 rankTests=3237 capChecks=376 faces=5993 faceSetups=5974 ranges=5564 signDots=27372 testDots=6682 peakIndex_B=592 packet_B=792 peakOutput_B=2368 counters_B=312 retainedHits_B=0
+opaquePick stage=B frames=2 scanned=1510 active=1413 screen=1038 priorReads=375 inherited=82 inheritedSky=0 cold=0 reveals=293 rays=293 sky=0 batches=2 limit=512 reads=1413 scalarBoxes=198601 scalarTests=47200
+opaquePickStorage stage=B object_B=192 scalarAuditOnly_B=24 pagePeak_B=1920 extensionPeak_B=0 queue_B=1048 requestPeak_B=4096 returnedPeak_B=2392 held_B=2112 heldPeak_B=2112 preparePeak_B=9648 retainedHits_B=0
+opaqueFilm stage=B endpoints=1000 steps=8000 reads=1772 comparisons=772 selfChecks=1076 extraAdds=0 merged=0 runs=1772 single=696 linearChannels=0 powerHits=3710 powerFresh=1606 evictions=1350 table_B=4096 total_B=4184 keyRead_B=42528 valueRead_B=29680 write_B=25696 encodes=0
+opaqueRoute stage=B endpoints=1413 hidden=1000 mixed=413 mixedSteps=3304 mixedReads=653 visible=2966 edgeSites=168 copiedEdges=493 lightFields=9 materialHits=0 metal=0 stockLit=3027 mixedArrays_B=6868 driverBound_B=9648
+scatterViewer stage=B delivered=1413 colourChanges=1352 tagChanges=1233 both=1180 recipient_B=518424
+scatterSource stage=B sites=755 endpoints=1413 records=12080 changeBits=10452 storeLookups=0 rawCompares=12080 tapTests=6544 rawChanges=1636 literalChanges=0 raw_B=14724 opening_B=2920 lists=179 fans=515 ends_B=716 edges_B=20600 payload_B=38960 directory_B=34944 pages=3 pageHeaders_B=96 slack_B=10192 headerGrowth_B=72 streamed=1 batch_B=84496 decodedSitePeak_B=0 namedScratch_B=72 buildBound_B=84616 borrowedDelta_B=0 withDeltaBound_B=84616
+scatterSourceMasks stage=B sites=755 reusedAlphaTests=12080 reusedRawCompares=12080 visibilityPacks=12080 maskWrite_B=3020 maskCapacity_B=8736 visibleCalls=1413 rawStartsCalls=1413 routingMaskRead_B=5652 rawRankRead_B=5186 maskRead_B=10838
+scatterSourceRead stage=B pixels=3259 slots=2543 active=4530 openings=1413 reads=2425 implicit=364 hard=2966 edgeRequests=168 lists=168 fans=493 raw_B=18549 opening_B=4180 ends_B=1028 edgeCopy_B=19720 returnedEdgePeak_B=200
+scatterSealed stage=B source_B=633612 picture_B=687104 retained_B=1320716 staged_B=84496
+scatterDisplay B published=33813 lookups=33815 hits=16459 transfers=17356 invalidations=17356 display_B=52800 auditOnly_B=16
+scatterPicture B sites=16200 endpoints=32400 coralDistinct=2 wide=0 extensions=2 paletteRGB=16770 capacityRGB=16896 freeRGB=1 block_B=141960 extra_B=528 buckets_B=16384 page_B=7968 allPages_B=525888 totalBytes=687104 peakBytes=687104 cumulativeWrites=33813 changedLinear=1360 hashes=34348 paletteProbes=43927 maxProbes=8 oldRGBTests=1413 materialTests=33813 unlinkProbes=1294 shared=16406 slotReuse=585 released=586 extraAlloc=2 extraFree=0 movedRGB=0 relinks=0 checkedWrites=0 linearWrites=33813 linearInputsRGB=33815 checkEncodesRGB=0 reads=33813 readEncodesRGB=17356 pickOnlyReads=375 auditReads=64800 auditEncodesRGB=64804
+scatterStage label=C
+patchStage count=636 header_B=24 pending_B=49272 replacements_B=29414 updatePeak_B=2696 donorPeak_B=3136 writer_B=1136 packet_B=51431 oldStore_B=633612
+scatterFilm stage=C frame=200 sites=121 singleRun=61 opaqueSteps=229 opaqueHeld=139 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=154 finalEncodes=0 clearKeys=105 sharedKeys=130 privateSites=42 sums=121 prefixes=60 slot_B=10 total_B=16498 stockRuns_B=21296
+scatterFilmAccess stage=C frame=200 openVisits=968 submitVisits=739 finishVisits=121 slotVisit_B=18280 startWrites=171 keyWrites=292 idWrites=223 finishMarkers=121 slotWrite_B=1030 paintProbes=138 paintRead_B=70784 paintWrite_B=6784 sumRead_B=23648 sumWrite_B=23648 prefixRead_B=4104 prefixWrite_B=4104 editRead_B=0 editWrite_B=0
+timeResolve C pixels=121 steps=968 comparisons=171 runs=292 singleton=138 longest=8 opaque=90 clear=105 skyOnly=0 viewsPerColour=202 repeats=676 checked8=0 audit8ViewsPerColour=0
+tinyView path=C r=-1 frame=200 n=8 slots=16 storage_B=816 base=202 hits=23 fresh=179 evictions=163 keyCompare_B=4464 write_B=8592 hitValue_B=552 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=C frame=200 total=202 probed=202 bypass=0 bypassEdit=0 baseFresh=179
+scatterFilm stage=C frame=201 sites=119 singleRun=62 opaqueSteps=155 opaqueHeld=115 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=132 finalEncodes=0 clearKeys=107 sharedKeys=94 privateSites=38 sums=119 prefixes=57 slot_B=10 total_B=16478 stockRuns_B=20944
+scatterFilmAccess stage=C frame=201 openVisits=952 submitVisits=797 finishVisits=119 slotVisit_B=18680 startWrites=152 keyWrites=271 idWrites=214 finishMarkers=119 slotWrite_B=970 paintProbes=111 paintRead_B=68032 paintWrite_B=7872 sumRead_B=25504 sumWrite_B=25504 prefixRead_B=3648 prefixWrite_B=3648 editRead_B=0 editWrite_B=0
+timeResolve C pixels=119 steps=952 comparisons=152 runs=271 singleton=139 longest=8 opaque=40 clear=107 skyOnly=0 viewsPerColour=231 repeats=681 checked8=0 audit8ViewsPerColour=0
+tinyView path=C r=-1 frame=201 n=8 slots=16 storage_B=816 base=231 hits=19 fresh=212 evictions=196 keyCompare_B=5160 write_B=10176 hitValue_B=456 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=C frame=201 total=231 probed=231 bypass=0 bypassEdit=0 baseFresh=212
+polygonPacked calls=16 empty=0 sites=1536 alphaChecks=1536 avoidedMapWrite_B=18432 avoidedBackRead_B=6144
+scatterRowBuild stage=C grids=16 sites=1536 walks=0 walkVisits=0 rowsRead=2674 wordsRead=3586 bitVisits=3072 prefixCells=31308 buildRead_B=140264 buildWrite_B=134448 peakDirectory_B=4093 object_B=240 masks_B=136 pending_B=20
+scatterRowWork stage=C probes=12759 noRows=8093 bands=14883 occupied=5512 offsetReads=29766 laneReads=108081 probeRead_B=167613 popcounts=14883 candidateRows=23026 normals=4666 degenerateRows=0 setups=4666 bounds=5640 constantPass=2567 rows=23026 gates=67276
+scatterGrid stage=C slots=1536 events=6406 stockRows=23372 rows=23026 stockGates=102753 gates=67276 stockRanks=28350 ranks=27666 stockPopcounts=2247 mismatches=0
+scatterShade stage=C visible=1536 boundary=239 owners=1958 sky=0 metal=0 dark=705 targets=0 litTargets=0 sideTests=1958 faceProbes=2292 builds=125 evictions=36 normalNormalizations=250 sunDots=185 materialReads=1958 uploads=10 lambdaL=81 ggx=1253 directRGB=1253 axisSide=1477 axisLit=949 oneTermDots=3375 scalarF=1253 gray=1125 fresnelChannels=1253 diffuseChannels=1509 sharedAdds=1958 unitAdds=1294 dualAdds=0 face_B=22528 material_B=9600 totalWithCounters_B=32296
+scatterPick stage=C calls=2 empty=0 rays=119 sky=0 packets=10 boxes=19714 hullBoxes=8500 hullAxes=22340 leafPackets=976 leafChecks=11214 entered=3549 candidates=17609 flat=57 signRejected=15017 tests=2535 hits=280 writes=136 ties=0 edges=0
+scatterPickWork stage=C partitionPoints=272 rankTests=778 capChecks=231 faces=2183 faceSetups=2178 ranges=1744 signDots=8708 testDots=6245 peakIndex_B=264 packet_B=792 peakOutput_B=1056 counters_B=312 retainedHits_B=0
+opaquePick stage=C frames=2 scanned=1272 active=1145 screen=945 priorReads=200 inherited=81 inheritedSky=0 cold=0 reveals=119 rays=119 sky=0 batches=2 limit=512 reads=1145 scalarBoxes=77155 scalarTests=17609
+opaquePickStorage stage=C object_B=192 scalarAuditOnly_B=24 pagePeak_B=1600 extensionPeak_B=0 queue_B=1048 requestPeak_B=4096 returnedPeak_B=1080 held_B=1792 heldPeak_B=1792 preparePeak_B=8016 retainedHits_B=0
+opaqueFilm stage=C endpoints=905 steps=7240 reads=1646 comparisons=741 selfChecks=974 extraAdds=0 merged=0 runs=1646 single=623 linearChannels=0 powerHits=3407 powerFresh=1531 evictions=1277 table_B=4096 total_B=4184 keyRead_B=39504 valueRead_B=27256 write_B=24496 encodes=0
+opaqueRoute stage=C endpoints=1145 hidden=905 mixed=240 mixedSteps=1920 mixedReads=563 visible=1536 edgeSites=239 copiedEdges=677 lightFields=9 materialHits=0 metal=0 stockLit=1253 mixedArrays_B=4738 driverBound_B=8016
+scatterViewer stage=C delivered=1145 colourChanges=1086 tagChanges=887 both=847 recipient_B=518424
+scatterSource stage=C sites=636 endpoints=1145 records=10176 changeBits=7845 storeLookups=0 rawCompares=10176 tapTests=6632 rawChanges=1658 literalChanges=0 raw_B=14922 opening_B=2800 lists=248 fans=693 ends_B=992 edges_B=27720 payload_B=46434 directory_B=32832 pages=3 pageHeaders_B=96 slack_B=2718 headerGrowth_B=72 streamed=1 batch_B=82384 decodedSitePeak_B=0 namedScratch_B=72 buildBound_B=82504 borrowedDelta_B=0 withDeltaBound_B=82504
+scatterSourceMasks stage=C sites=636 reusedAlphaTests=10176 reusedRawCompares=10176 visibilityPacks=10176 maskWrite_B=2544 maskCapacity_B=8208 visibleCalls=1145 rawStartsCalls=1145 routingMaskRead_B=4580 rawRankRead_B=4896 maskRead_B=9476
+scatterSourceRead stage=C pixels=1655 slots=1981 active=3816 openings=1145 reads=2209 implicit=179 hard=1536 edgeRequests=239 lists=239 fans=677 raw_B=18270 opening_B=3816 ends_B=1528 edgeCopy_B=27080 returnedEdgePeak_B=200
+scatterSealed stage=C source_B=636528 picture_B=687104 retained_B=1323632 staged_B=82384
+scatterDisplay C published=34958 lookups=34960 hits=17137 transfers=17823 invalidations=17823 display_B=52800 auditOnly_B=16
+scatterPicture C sites=16200 endpoints=32400 coralDistinct=2 wide=0 extensions=2 paletteRGB=16652 capacityRGB=16896 freeRGB=119 block_B=141960 extra_B=528 buckets_B=16384 page_B=7968 allPages_B=525888 totalBytes=687104 peakBytes=687104 cumulativeWrites=34958 changedLinear=2457 hashes=36030 paletteProbes=47659 maxProbes=8 oldRGBTests=2558 materialTests=34958 unlinkProbes=1945 shared=17036 slotReuse=1052 released=1171 extraAlloc=2 extraFree=0 movedRGB=0 relinks=0 checkedWrites=0 linearWrites=34958 linearInputsRGB=34960 checkEncodesRGB=0 reads=34958 readEncodesRGB=17823 pickOnlyReads=575 auditReads=97200 auditEncodesRGB=97206
+refillAuditOnly A visited=32400 exactIDDepth=16728 eventBytes=16 heldBytes=524336
+scatterExact stage=A sites=16200 selected=16200 records=259200 endpoints=32400 replayed=32400 colourFields=12 tags=1 mismatches=0
+viewerExact stage=A checked=32400 colours=2 tags=1 mismatches=0
+refillAuditOnly B visited=32400 exactIDDepth=293 eventBytes=16 heldBytes=8240
+scatterExact stage=B sites=16200 selected=755 records=259200 endpoints=32400 replayed=1413 colourFields=12 tags=1 mismatches=0
+viewerExact stage=B checked=32400 colours=2 tags=1 mismatches=0
+refillAuditOnly C visited=32400 exactIDDepth=119 eventBytes=16 heldBytes=2096
+scatterExact stage=C sites=16200 selected=636 records=259200 endpoints=32400 replayed=1145 colourFields=12 tags=1 mismatches=0
+viewerExact stage=C checked=32400 colours=2 tags=1 mismatches=0
+polygonPackedControls sites=3 projected=1 borrowed=1 order=1 empty=1 rejected=3 exact=1
+PASS scatter sites=16200 versions=3 peak_KiB=96820
+scatterBegin dense
+CHAIN BOUND COLD PATCH1 PATCH2 FRESH1 FRESH2 manifest_sha256 7ee0e905820feafa574ac5b071c9d2dad1b08d1c8cd7bb38ed3648e7958fd6ec manifest_B 3780 recheck_B 3634196 grid window clip True stream True
+scatterPin COLD fc40a57028e7f8b3bf664d05febba1af86dbfe235c849842a868d5714fe92080
+scatterPin PATCH1 2452ad07efd6b444cb21fe410bf57abe9864b9334923f0c7e70a731caf9738a5
+scatterPin PATCH2 5c8bd7c76f151c1e88a1273bb4009931b03e03b439697646e5444d5d8c060f27
+scatterPin FRESH1 5fc0fe5d2ff990be54916c98c03c779a253c437910f5d749317f395a5eabf2c3
+scatterPin FRESH2 bd5d0a9ed6dc76c646e445a128bc2dd5c80924694d8f0b598f11c08b13dc1509
+scatterPlayback dense
+storeStagedControls suffix=1 truncated=1 empty=1 unchanged=1 masks=1 bodies=1
+scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1 density=1 disjoint=1
+scatterSourceControls address=1 endpoint=1 zero=1 alpha=1 taps=1 literal=1 visible=1 rawStarts=1 crossHold=1 inactive=1 signed=1 hidden=1 page=1 mask=1 order=1 exact=1
+scatterShadeControls collision=1 axis=1 colored=1 gray=1 coral=1 ordered=1
+scatterPickControls empty=1 order=1 duplicate=1 sky=1 edge=1 tie=1 gap=1 tiny=1 clip=1 sign=1 axis=1 depthCap=1
+scatterFilmControls mixed=1 nanTap=1 bypass=1 sites=136 pointSplit=1 spill=1 lateFork=1 reverseFinish=1
+scatterPictureControls display=1 distinct=516 swap=1 shared=1 partial=1 wide=1 tagOnly=1 signedZero=1 invalidCodes=1 reuse=1 linearOnly=1 invalidLinear=1 checkedRGB=1 playbackRGB=3 auditRGB=5
+opaqueControls pointSplit=1 signedZero=1 nanTap=1 carry=1 allStarts=1 visibleRejected=1 collision=1
+opaquePickControls sky=1 collision=1 wide=1 slot=1 reveal=1 opaque=1 reset=1
+scatterStage label=A
+scatterFilm stage=A frame=200 sites=3854 singleRun=3204 opaqueSteps=1958 opaqueHeld=1401 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=4039 finalEncodes=0 clearKeys=3692 sharedKeys=748 privateSites=595 sums=3854 prefixes=650 slot_B=10 total_B=227620 stockRuns_B=678304
+scatterFilmAccess stage=A frame=200 openVisits=30832 submitVisits=28874 finishVisits=3854 slotVisit_B=635600 startWrites=1666 keyWrites=5520 idWrites=5099 finishMarkers=3854 slotWrite_B=21238 paintProbes=1764 paintRead_B=2086144 paintWrite_B=73216 sumRead_B=923968 sumWrite_B=923968 prefixRead_B=39984 prefixWrite_B=39984 editRead_B=0 editWrite_B=0
+timeResolve A pixels=3854 steps=30832 comparisons=1666 runs=5520 singleton=1481 longest=8 opaque=557 clear=3692 skyOnly=0 viewsPerColour=4963 repeats=25312 checked8=0 audit8ViewsPerColour=0
+tinyView path=A r=-1 frame=200 n=8 slots=16 storage_B=816 base=64 hits=0 fresh=64 evictions=48 keyCompare_B=1152 write_B=3072 hitValue_B=0 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=A frame=200 total=4963 probed=64 bypass=4899 bypassEdit=0 baseFresh=4963
+scatterFilm stage=A frame=201 sites=4356 singleRun=3751 opaqueSteps=1730 opaqueHeld=1263 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=4504 finalEncodes=0 clearKeys=4191 sharedKeys=724 privateSites=538 sums=4356 prefixes=605 slot_B=10 total_B=243904 stockRuns_B=766656
+scatterFilmAccess stage=A frame=201 openVisits=34848 submitVisits=33118 finishVisits=4356 slotVisit_B=723220 startWrites=1600 keyWrites=5956 idWrites=5499 finishMarkers=4356 slotWrite_B=22910 paintProbes=1701 paintRead_B=2339136 paintWrite_B=70720 sumRead_B=1059776 sumWrite_B=1059776 prefixRead_B=38400 prefixWrite_B=38400 editRead_B=0 editWrite_B=0
+timeResolve A pixels=4356 steps=34848 comparisons=1600 runs=5956 singleton=1452 longest=8 opaque=467 clear=4191 skyOnly=0 viewsPerColour=5489 repeats=28892 checked8=0 audit8ViewsPerColour=0
+tinyView path=A r=-1 frame=201 n=8 slots=16 storage_B=816 base=64 hits=0 fresh=64 evictions=48 keyCompare_B=1152 write_B=3072 hitValue_B=0 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=A frame=201 total=5489 probed=64 bypass=5425 bypassEdit=0 baseFresh=5489
+polygonPacked calls=16 empty=0 sites=61992 alphaChecks=61992 avoidedMapWrite_B=743904 avoidedBackRead_B=247968
+scatterRowBuild stage=A grids=0 sites=0 walks=16 walkVisits=11520 rowsRead=0 wordsRead=0 bitVisits=0 prefixCells=0 buildRead_B=0 buildWrite_B=0 peakDirectory_B=0 object_B=240 masks_B=136 pending_B=20
+scatterRowWork stage=A probes=128 noRows=0 bands=0 occupied=0 offsetReads=0 laneReads=0 probeRead_B=0 popcounts=0 candidateRows=11520 normals=128 degenerateRows=0 setups=128 bounds=640 constantPass=352 rows=11520 gates=18720
+scatterGrid stage=A slots=61992 events=5021 stockRows=11520 rows=11520 stockGates=46080 gates=18720 stockRanks=74474 ranks=74474 stockPopcounts=61825 mismatches=0
+scatterShade stage=A visible=61992 boundary=2688 owners=63120 sky=0 metal=0 dark=0 targets=0 litTargets=0 sideTests=63120 faceProbes=63123 builds=3 evictions=0 normalNormalizations=6 sunDots=3 materialReads=63120 uploads=2 lambdaL=3 ggx=63120 directRGB=63120 axisSide=63120 axisLit=63120 oneTermDots=189360 scalarF=63120 gray=62791 fresnelChannels=63120 diffuseChannels=63778 sharedAdds=63120 unitAdds=61193 dualAdds=0 face_B=22528 material_B=9600 totalWithCounters_B=32296
+scatterPick stage=A calls=15 empty=0 rays=7198 sky=0 packets=464 boxes=497250 hullBoxes=296340 hullAxes=746458 leafPackets=12992 leafChecks=200910 entered=199776 candidates=993953 flat=0 signRejected=971771 tests=22182 hits=14357 writes=7198 ties=0 edges=0
+scatterPickWork stage=A partitionPoints=35741 rankTests=104484 capChecks=7261 faces=64703 faceSetups=64703 ranges=64663 signDots=313350 testDots=66244 peakIndex_B=2048 packet_B=792 peakOutput_B=8192 counters_B=312 retainedHits_B=0
+opaquePick stage=A frames=2 scanned=32400 active=32400 screen=25202 priorReads=0 inherited=0 inheritedSky=0 cold=7198 reveals=0 rays=7198 sky=0 batches=15 limit=512 reads=32400 scalarBoxes=4583340 scalarTests=993953
+opaquePickStorage stage=A object_B=192 scalarAuditOnly_B=24 pagePeak_B=40640 extensionPeak_B=0 queue_B=1048 requestPeak_B=4096 returnedPeak_B=8216 held_B=40832 heldPeak_B=40832 preparePeak_B=54192 retainedHits_B=0
+opaqueFilm stage=A endpoints=24190 steps=193520 reads=41461 comparisons=17271 selfChecks=26038 extraAdds=0 merged=0 runs=41461 single=17523 linearChannels=0 powerHits=97693 powerFresh=26690 evictions=26434 table_B=4096 total_B=4184 keyRead_B=995064 valueRead_B=781544 write_B=427040 encodes=0
+opaqueRoute stage=A endpoints=32400 hidden=24190 mixed=8210 mixedSteps=65680 mixedReads=11476 visible=61992 edgeSites=2688 copiedEdges=6100 lightFields=9 materialHits=0 metal=0 stockLit=63120 mixedArrays_B=143760 driverBound_B=184592
+scatterViewer stage=A delivered=32400 colourChanges=0 tagChanges=0 both=0 recipient_B=518424
+scatterSource stage=A sites=16200 endpoints=32400 records=259200 changeBits=259200 storeLookups=16200 rawCompares=259200 tapTests=139900 rawChanges=34975 literalChanges=0 raw_B=314775 opening_B=65432 lists=2787 fans=6216 ends_B=11148 edges_B=248640 payload_B=639995 directory_B=259200 pages=40 pageHeaders_B=1536 slack_B=15365 headerGrowth_B=1512 streamed=0 batch_B=916400 decodedSitePeak_B=1456 namedScratch_B=384 buildBound_B=919008 borrowedDelta_B=0 withDeltaBound_B=919008
+scatterSourceMasks stage=A sites=16200 reusedAlphaTests=259200 reusedRawCompares=259200 visibilityPacks=259200 maskWrite_B=64800 maskCapacity_B=64800 visibleCalls=32400 rawStartsCalls=32400 routingMaskRead_B=129600 rawRankRead_B=111250 maskRead_B=240850
+scatterSourceRead stage=A pixels=69190 slots=48600 active=97200 openings=32400 reads=52937 implicit=6408 hard=61992 edgeRequests=2688 lists=2688 fans=6100 raw_B=418761 opening_B=103032 ends_B=17248 edgeCopy_B=244000 returnedEdgePeak_B=200
+scatterSealed stage=A source_B=820656 picture_B=590960 retained_B=1411616 staged_B=916400
+scatterDisplay A published=32400 lookups=32400 hits=18769 transfers=13631 invalidations=13631 display_B=43200 auditOnly_B=16
+scatterPicture A sites=16200 endpoints=32400 coralDistinct=0 wide=0 extensions=0 paletteRGB=13631 capacityRGB=13824 freeRGB=0 block_B=141960 extra_B=0 buckets_B=16384 page_B=7968 allPages_B=430272 totalBytes=590960 peakBytes=590960 cumulativeWrites=32400 changedLinear=0 hashes=32400 paletteProbes=55368 maxProbes=7 oldRGBTests=0 materialTests=32400 unlinkProbes=0 shared=18769 slotReuse=0 released=0 extraAlloc=0 extraFree=0 movedRGB=0 relinks=0 checkedWrites=0 linearWrites=32400 linearInputsRGB=32400 checkEncodesRGB=0 reads=32400 readEncodesRGB=13631 pickOnlyReads=0 auditReads=32400 auditEncodesRGB=32400
+scatterStage label=B
+patchStage count=13391 header_B=24 pending_B=388824 replacements_B=589514 updatePeak_B=2016 donorPeak_B=1456 writer_B=1136 packet_B=913911 oldStore_B=820656
+scatterFilm stage=B frame=200 sites=1903 singleRun=1005 opaqueSteps=3236 opaqueHeld=2189 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=2185 finalEncodes=0 clearKeys=1631 sharedKeys=1131 privateSites=837 sums=1903 prefixes=898 slot_B=10 total_B=166894 stockRuns_B=334928
+scatterFilmAccess stage=B frame=200 openVisits=15224 submitVisits=11988 finishVisits=1903 slotVisit_B=291150 startWrites=2610 keyWrites=4513 idWrites=3638 finishMarkers=1903 slotWrite_B=16302 paintProbes=2818 paintRead_B=1154688 paintWrite_B=116160 sumRead_B=383616 sumWrite_B=383616 prefixRead_B=62640 prefixWrite_B=62640 editRead_B=0 editWrite_B=0
+timeResolve B pixels=1903 steps=15224 comparisons=2610 runs=4513 singleton=2328 longest=8 opaque=1047 clear=1631 skyOnly=0 viewsPerColour=3466 repeats=10711 checked8=0 audit8ViewsPerColour=0
+tinyView path=B r=-1 frame=200 n=8 slots=16 storage_B=816 base=64 hits=0 fresh=64 evictions=48 keyCompare_B=1152 write_B=3072 hitValue_B=0 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=B frame=200 total=3466 probed=64 bypass=3402 bypassEdit=0 baseFresh=3466
+scatterFilm stage=B frame=201 sites=1452 singleRun=781 opaqueSteps=2102 opaqueHeld=1620 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=1598 finalEncodes=0 clearKeys=1247 sharedKeys=872 privateSites=593 sums=1452 prefixes=671 slot_B=10 total_B=125520 stockRuns_B=255552
+scatterFilmAccess stage=B frame=201 openVisits=11616 submitVisits=9514 finishVisits=1452 slotVisit_B=225820 startWrites=1861 keyWrites=3313 idWrites=2716 finishMarkers=1452 slotWrite_B=12058 paintProbes=2002 paintRead_B=871552 paintWrite_B=80512 sumRead_B=304448 sumWrite_B=304448 prefixRead_B=44664 prefixWrite_B=44664 editRead_B=0 editWrite_B=0
+timeResolve B pixels=1452 steps=11616 comparisons=1861 runs=3313 singleton=1715 longest=8 opaque=482 clear=1247 skyOnly=0 viewsPerColour=2831 repeats=8303 checked8=0 audit8ViewsPerColour=0
+tinyView path=B r=-1 frame=201 n=8 slots=16 storage_B=816 base=64 hits=0 fresh=64 evictions=48 keyCompare_B=1152 write_B=3072 hitValue_B=0 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=B frame=201 total=2831 probed=64 bypass=2767 bypassEdit=0 baseFresh=2831
+polygonPacked calls=16 empty=0 sites=21502 alphaChecks=21502 avoidedMapWrite_B=258024 avoidedBackRead_B=86008
+scatterRowBuild stage=B grids=0 sites=0 walks=16 walkVisits=11520 rowsRead=0 wordsRead=0 bitVisits=0 prefixCells=0 buildRead_B=0 buildWrite_B=0 peakDirectory_B=0 object_B=240 masks_B=136 pending_B=20
+scatterRowWork stage=B probes=128 noRows=0 bands=0 occupied=0 offsetReads=0 laneReads=0 probeRead_B=0 popcounts=0 candidateRows=11520 normals=128 degenerateRows=0 setups=128 bounds=640 constantPass=352 rows=11520 gates=18720
+scatterGrid stage=B slots=21502 events=5574 stockRows=11520 rows=11520 stockGates=46080 gates=18720 stockRanks=32886 ranks=32886 stockPopcounts=22448 mismatches=0
+scatterShade stage=B visible=21502 boundary=3571 owners=21716 sky=0 metal=0 dark=0 targets=0 litTargets=0 sideTests=21716 faceProbes=21720 builds=4 evictions=0 normalNormalizations=8 sunDots=4 materialReads=21716 uploads=2 lambdaL=4 ggx=21716 directRGB=21716 axisSide=21716 axisLit=21716 oneTermDots=65148 scalarF=21716 gray=21650 fresnelChannels=21716 diffuseChannels=21848 sharedAdds=21716 unitAdds=21354 dualAdds=0 face_B=22528 material_B=9600 totalWithCounters_B=32296
+scatterPick stage=B calls=5 empty=0 rays=2350 sky=0 packets=160 boxes=174825 hullBoxes=105338 hullAxes=264930 leafPackets=4752 leafChecks=69487 entered=68717 candidates=343441 flat=0 signRejected=335992 tests=7449 hits=4659 writes=2350 ties=0 edges=0
+scatterPickWork stage=B partitionPoints=11750 rankTests=32777 capChecks=2376 faces=23742 faceSetups=23742 ranges=23688 signDots=115236 testDots=22134 peakIndex_B=2048 packet_B=792 peakOutput_B=8192 counters_B=312 retainedHits_B=0
+opaquePick stage=B frames=2 scanned=26782 active=25027 screen=22538 priorReads=2489 inherited=139 inheritedSky=0 cold=0 reveals=2350 rays=2350 sky=0 batches=5 limit=512 reads=25027 scalarBoxes=1537098 scalarTests=343441
+opaquePickStorage stage=B object_B=192 scalarAuditOnly_B=24 pagePeak_B=33600 extensionPeak_B=0 queue_B=1048 requestPeak_B=4096 returnedPeak_B=8216 held_B=33792 heldPeak_B=33792 preparePeak_B=47152 retainedHits_B=0
+opaqueFilm stage=B endpoints=21672 steps=173376 reads=39814 comparisons=18142 selfChecks=23391 extraAdds=0 merged=0 runs=39814 single=14863 linearChannels=0 powerHits=90489 powerFresh=28953 evictions=28697 table_B=4096 total_B=4184 keyRead_B=955536 valueRead_B=723912 write_B=463248 encodes=0
+opaqueRoute stage=B endpoints=25027 hidden=21672 mixed=3355 mixedSteps=26840 mixedReads=7826 visible=21502 edgeSites=3571 copiedEdges=9817 lightFields=9 materialHits=0 metal=0 stockLit=21716 mixedArrays_B=88058 driverBound_B=121850
+scatterViewer stage=B delivered=25027 colourChanges=24553 tagChanges=21889 both=21512 recipient_B=518424
+scatterSource stage=B sites=13391 endpoints=25027 records=214256 changeBits=181117 storeLookups=0 rawCompares=214256 tapTests=144452 rawChanges=36113 literalChanges=0 raw_B=325017 opening_B=62328 lists=3751 fans=10221 ends_B=15004 edges_B=408840 payload_B=811189 directory_B=259200 pages=51 pageHeaders_B=1536 slack_B=24395 headerGrowth_B=1512 streamed=1 batch_B=1096624 decodedSitePeak_B=0 namedScratch_B=72 buildBound_B=1097464 borrowedDelta_B=0 withDeltaBound_B=1097464
+scatterSourceMasks stage=B sites=13391 reusedAlphaTests=214256 reusedRawCompares=214256 visibilityPacks=214256 maskWrite_B=53564 maskCapacity_B=64800 visibleCalls=25027 rawStartsCalls=25027 routingMaskRead_B=100108 rawRankRead_B=102422 maskRead_B=202530
+scatterSourceRead stage=B pixels=23852 slots=40907 active=80346 openings=25027 reads=47640 implicit=2253 hard=21502 edgeRequests=3571 lists=3571 fans=9817 raw_B=408483 opening_B=90476 ends_B=23456 edgeCopy_B=392680 returnedEdgePeak_B=200
+scatterSealed stage=B source_B=864743 picture_B=598928 retained_B=1463671 staged_B=1096624
+scatterDisplay B published=57427 lookups=57427 hits=35204 transfers=22223 invalidations=22223 display_B=44000 auditOnly_B=16
+scatterPicture B sites=16200 endpoints=32400 coralDistinct=0 wide=0 extensions=0 paletteRGB=13525 capacityRGB=14080 freeRGB=478 block_B=141960 extra_B=0 buckets_B=16384 page_B=7968 allPages_B=438240 totalBytes=598928 peakBytes=598928 cumulativeWrites=57427 changedLinear=24651 hashes=65749 paletteProbes=132452 maxProbes=9 oldRGBTests=25027 materialTests=57427 unlinkProbes=18901 shared=34828 slotReuse=8220 released=8698 extraAlloc=0 extraFree=0 movedRGB=0 relinks=0 checkedWrites=0 linearWrites=57427 linearInputsRGB=57427 checkEncodesRGB=0 reads=57427 readEncodesRGB=22223 pickOnlyReads=2489 auditReads=64800 auditEncodesRGB=64800
+scatterStage label=C
+patchStage count=12013 header_B=24 pending_B=388824 replacements_B=527481 updatePeak_B=2096 donorPeak_B=2016 writer_B=1136 packet_B=886938 oldStore_B=864743
+scatterFilm stage=C frame=200 sites=783 singleRun=272 opaqueSteps=1660 opaqueHeld=1198 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=916 finalEncodes=0 clearKeys=624 sharedKeys=662 privateSites=462 sums=783 prefixes=511 slot_B=10 total_B=85294 stockRuns_B=137808
+scatterFilmAccess stage=C frame=200 openVisits=6264 submitVisits=4604 finishVisits=783 slotVisit_B=116510 startWrites=1431 keyWrites=2214 idWrites=1756 finishMarkers=783 slotWrite_B=7940 paintProbes=1526 paintRead_B=498560 paintWrite_B=63488 sumRead_B=147328 sumWrite_B=147328 prefixRead_B=34344 prefixWrite_B=34344 editRead_B=0 editWrite_B=0
+timeResolve C pixels=783 steps=6264 comparisons=1431 runs=2214 singleton=1298 longest=8 opaque=462 clear=624 skyOnly=0 viewsPerColour=1752 repeats=4050 checked8=0 audit8ViewsPerColour=0
+tinyView path=C r=-1 frame=200 n=8 slots=16 storage_B=816 base=64 hits=0 fresh=64 evictions=48 keyCompare_B=1152 write_B=3072 hitValue_B=0 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=C frame=200 total=1752 probed=64 bypass=1688 bypassEdit=0 baseFresh=1752
+scatterFilm stage=C frame=201 sites=795 singleRun=329 opaqueSteps=1462 opaqueHeld=1102 skySkipped=0 splitSteps=0 forkSites=0 selfChecks=913 finalEncodes=0 clearKeys=658 sharedKeys=602 privateSites=405 sums=795 prefixes=466 slot_B=10 total_B=81318 stockRuns_B=139920
+scatterFilmAccess stage=C frame=201 openVisits=6360 submitVisits=4898 finishVisits=795 slotVisit_B=120530 startWrites=1214 keyWrites=2009 idWrites=1666 finishMarkers=795 slotWrite_B=7350 paintProbes=1288 paintRead_B=489472 paintWrite_B=51968 sumRead_B=156736 sumWrite_B=156736 prefixRead_B=29136 prefixWrite_B=29136 editRead_B=0 editWrite_B=0
+timeResolve C pixels=795 steps=6360 comparisons=1214 runs=2009 singleton=1096 longest=8 opaque=360 clear=658 skyOnly=0 viewsPerColour=1649 repeats=4351 checked8=0 audit8ViewsPerColour=0
+tinyView path=C r=-1 frame=201 n=8 slots=16 storage_B=816 base=64 hits=0 fresh=64 evictions=48 keyCompare_B=1152 write_B=3072 hitValue_B=0 auxiliaryFresh=0 audit8PerColour=0
+scatterView stage=C frame=201 total=1649 probed=64 bypass=1585 bypassEdit=0 baseFresh=1649
+polygonPacked calls=16 empty=0 sites=9502 alphaChecks=9502 avoidedMapWrite_B=114024 avoidedBackRead_B=38008
+scatterRowBuild stage=C grids=0 sites=0 walks=16 walkVisits=11520 rowsRead=0 wordsRead=0 bitVisits=0 prefixCells=0 buildRead_B=0 buildWrite_B=0 peakDirectory_B=0 object_B=240 masks_B=136 pending_B=20
+scatterRowWork stage=C probes=128 noRows=0 bands=0 occupied=0 offsetReads=0 laneReads=0 probeRead_B=0 popcounts=0 candidateRows=11520 normals=128 degenerateRows=0 setups=128 bounds=640 constantPass=352 rows=11520 gates=18720
+scatterGrid stage=C slots=9502 events=4741 stockRows=11520 rows=11520 stockGates=46080 gates=18720 stockRanks=20886 ranks=20886 stockPopcounts=8746 mismatches=0
+scatterShade stage=C visible=9502 boundary=2207 owners=9617 sky=0 metal=0 dark=0 targets=0 litTargets=0 sideTests=9617 faceProbes=9620 builds=3 evictions=0 normalNormalizations=6 sunDots=3 materialReads=9617 uploads=2 lambdaL=3 ggx=9617 directRGB=9617 axisSide=9617 axisLit=9617 oneTermDots=28851 scalarF=9617 gray=9582 fresnelChannels=9617 diffuseChannels=9687 sharedAdds=9617 unitAdds=9422 dualAdds=0 face_B=22528 material_B=9600 totalWithCounters_B=32296
+scatterPick stage=C calls=2 empty=0 rays=616 sky=0 packets=64 boxes=58279 hullBoxes=41182 hullAxes=103967 leafPackets=1773 leafChecks=17097 entered=16836 candidates=83342 flat=0 signRejected=81353 tests=1989 hits=1232 writes=616 ties=0 edges=0
+scatterPickWork stage=C partitionPoints=3080 rankTests=9347 capChecks=616 faces=8786 faceSetups=8786 ranges=8690 signDots=42106 testDots=5880 peakIndex_B=1340 packet_B=792 peakOutput_B=5360 counters_B=312 retainedHits_B=0
+opaquePick stage=C frames=2 scanned=24026 active=20995 screen=20179 priorReads=816 inherited=200 inheritedSky=0 cold=0 reveals=616 rays=616 sky=0 batches=2 limit=512 reads=20995 scalarBoxes=394628 scalarTests=83342
+opaquePickStorage stage=C object_B=192 scalarAuditOnly_B=24 pagePeak_B=30080 extensionPeak_B=0 queue_B=1048 requestPeak_B=4096 returnedPeak_B=5384 held_B=30272 heldPeak_B=30272 preparePeak_B=40800 retainedHits_B=0
+opaqueFilm stage=C endpoints=19417 steps=155336 reads=38234 comparisons=18817 selfChecks=21364 extraAdds=0 merged=0 runs=38234 single=12180 linearChannels=0 powerHits=86009 powerFresh=28693 evictions=28437 table_B=4096 total_B=4184 keyRead_B=917616 valueRead_B=688072 write_B=459088 encodes=0
+opaqueRoute stage=C endpoints=20995 hidden=19417 mixed=1578 mixedSteps=12624 mixedReads=4223 visible=9502 edgeSites=2207 copiedEdges=5422 lightFields=9 materialHits=0 metal=0 stockLit=9617 mixedArrays_B=62466 driverBound_B=92738
+scatterViewer stage=C delivered=20995 colourChanges=20837 tagChanges=16035 both=16033 recipient_B=518424
+scatterSource stage=C sites=12013 endpoints=20995 records=192208 changeBits=138906 storeLookups=0 rawCompares=192208 tapTests=138656 rawChanges=34664 literalChanges=0 raw_B=311976 opening_B=60468 lists=2317 fans=5600 ends_B=9268 edges_B=224000 payload_B=605712 directory_B=259200 pages=38 pageHeaders_B=1536 slack_B=16880 headerGrowth_B=1512 streamed=1 batch_B=883632 decodedSitePeak_B=0 namedScratch_B=72 buildBound_B=884472 borrowedDelta_B=0 withDeltaBound_B=884472
+scatterSourceMasks stage=C sites=12013 reusedAlphaTests=192208 reusedRawCompares=192208 visibilityPacks=192208 maskWrite_B=48052 maskCapacity_B=64800 visibleCalls=20995 rawStartsCalls=20995 routingMaskRead_B=83980 rawRankRead_B=89328 maskRead_B=173308
+scatterSourceRead stage=C pixels=10118 slots=33824 active=72078 openings=20995 reads=42457 implicit=455 hard=9502 edgeRequests=2207 lists=2207 fans=5422 raw_B=378018 opening_B=81656 ends_B=14448 edgeCopy_B=216880 returnedEdgePeak_B=200
+scatterSealed stage=C source_B=828393 picture_B=598928 retained_B=1427321 staged_B=883632
+scatterDisplay C published=78422 lookups=78422 hits=49220 transfers=29202 invalidations=29202 display_B=44000 auditOnly_B=16
+scatterPicture C sites=16200 endpoints=32400 coralDistinct=0 wide=0 extensions=0 paletteRGB=12261 capacityRGB=14080 freeRGB=1742 block_B=141960 extra_B=0 buckets_B=16384 page_B=7968 allPages_B=438240 totalBytes=598928 peakBytes=598928 cumulativeWrites=78422 changedLinear=45639 hashes=94980 paletteProbes=201253 maxProbes=9 oldRGBTests=46022 materialTests=78422 unlinkProbes=34152 shared=48837 slotReuse=15199 released=16941 extraAlloc=0 extraFree=0 movedRGB=0 relinks=0 checkedWrites=0 linearWrites=78422 linearInputsRGB=78422 checkEncodesRGB=0 reads=78422 readEncodesRGB=29202 pickOnlyReads=3305 auditReads=97200 auditEncodesRGB=97200
+refillAuditOnly A visited=32400 exactIDDepth=7198 eventBytes=16 heldBytes=131120
+scatterExact stage=A sites=16200 selected=16200 records=259200 endpoints=32400 replayed=32400 colourFields=12 tags=1 mismatches=0
+viewerExact stage=A checked=32400 colours=2 tags=1 mismatches=0
+refillAuditOnly B visited=32400 exactIDDepth=2350 eventBytes=16 heldBytes=65584
+scatterExact stage=B sites=16200 selected=13391 records=259200 endpoints=32400 replayed=25027 colourFields=12 tags=1 mismatches=0
+viewerExact stage=B checked=32400 colours=2 tags=1 mismatches=0
+refillAuditOnly C visited=32400 exactIDDepth=616 eventBytes=16 heldBytes=16432
+scatterExact stage=C sites=16200 selected=12013 records=259200 endpoints=32400 replayed=20995 colourFields=12 tags=1 mismatches=0
+viewerExact stage=C checked=32400 colours=2 tags=1 mismatches=0
+polygonPackedControls sites=3 projected=1 borrowed=1 order=1 empty=1 rejected=3 exact=1
+PASS scatter sites=16200 versions=3 peak_KiB=92672

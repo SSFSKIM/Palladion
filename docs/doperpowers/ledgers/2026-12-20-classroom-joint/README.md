@@ -1,5 +1,9 @@
 # Mixed 2D and 3D: what to carry through the shutter
 
+For the [display-ready revision](OPAQUE.md), separate covered
+exposures from mixed poses before constructing any geometry arrays.
+The measured result includes both rounded pictures and opening tags.
+
 For a wider population, start with [dispersed and contiguous stock
 replay](SCATTER.md). The large view-cache gain on the narrow panel
 does **not** transfer to either of those inputs.

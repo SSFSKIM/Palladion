@@ -1,5 +1,8 @@
 # Stock mixed edits beyond the reflection panel
 
+For the next consumer, see [opaque routing and actual RGB8 delivery](OPAQUE.md).
+The counts below refer to the earlier pinned revisions.
+
 **Use request density to decide which work to skip.** Empty-row
 rejection removed most of the dispersed discovery work. It saved no
 row visits in a contiguous window. Conversely the tiny AgX table
