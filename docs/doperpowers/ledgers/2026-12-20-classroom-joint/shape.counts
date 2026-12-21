@@ -1,0 +1,63 @@
+# 77d56bf0b5ac876dc713c2914fd54586c01d9d0a Linux release, pq-shape illustration 116, 1 GiB AS, one pinned CPU nice 18. Differences diagnostic only.
+shapeCase illustration 116
+629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff  perf/c11/library/illustration/scene.py
+holdSDK illustration 116 117 fps 60 source 629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff package 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_SHA256 80a452395c2e5657d75b841ec53e1e55f60deddd0d851917c14cb6d786457f62 left_keys 7bdacdaa088628f7eddc9080cca38f616f37cf8d5945bd688e840b02043958a8 4315fbb0b76ff11e11f34e3b39e73c6f26f73345fd14ef9630f4d387a828978a driver 4db128d49fb8bb0793029782eb0d96889ab7e2f5f65d8857a9dc18c6a8e75496
+shapeWork arm=shape frame=116 opening=1 builds=1 resolved_pixels=2073600 draws=2217 point_visits=124114 strokes=1184 outline_point_visits=85363 segments=140045 commands=46145 overflows=0 snapshot=5b3ab4762af963934edc71cd774c5b6ec1b52148553b7f61a9c0f5716920e239
+shapeWork arm=shape frame=116 opening=0 builds=16 resolved_pixels=33177600 draws=35472 point_visits=1985884 strokes=18944 outline_point_visits=1365868 segments=2240418 commands=737850 overflows=0 snapshot=d5b852875eba0bbc789233621e7a0d9611dd51ce7aab71762f3b9d64f188832f
+shapeFrame arm=shape frame=116 RGB=a8b88c9aeca5dea052b415e08aefe0046cc510c60a60ffc0a72b31be22ba30d2 owners=c94ad258840d7b895d3bb12778ff3594bbe5e3dd9691a2504963684a3ad29a1c
+shapeWork arm=shape frame=117 opening=1 builds=1 resolved_pixels=2073600 draws=2217 point_visits=124121 strokes=1184 outline_point_visits=85370 segments=140035 commands=45951 overflows=0 snapshot=ba60b722468914af2927e9912a54c947023b091ac6cb1137bc252338d6578811
+shapeWork arm=shape frame=117 opening=0 builds=16 resolved_pixels=33177600 draws=35472 point_visits=1985917 strokes=18944 outline_point_visits=1365901 segments=2240533 commands=732869 overflows=0 snapshot=39e10ddb5ff509a64ea864fda89d3045fc2bc1451dc2a0f21e90bf2cfd6c5a80
+shapeFrame arm=shape frame=117 RGB=dfc9af3e6362d3ac4fbfdcf77ad7bb2e1f03bce685e9177e9bc16b9ac1b361ea owners=927dabfa5e90754c469b8919c67b09f0b0374b19a89b2b9e583329df4c5fa6bc
+holdoutLight shape pixels=4147200 steps=66355200 submitted=66355200 held=0 packedTests=62208000 runs=7351497 singleton=3003623 pointOnlySplits=208 clear=2138836 opaque=4419507 partial=793154 finalEncodes=4147200 floatVsDoubleRoundChannels=0
+shapeCache strokes=40256 hits=38874 entries=1382 canonicalAttempts=1382 failed=0 rejected=0 seamBypass=0 extremeBypass=0 stockExpansions=0 expansions=1382 inputPoints=200464 canonicalMapped=8074 stockMapped=0 closures=40256 endpointPairs=272 handlePairs=0
+shapeCachePoints created=114629 reused=2787873 stock=0 discarded=0 drawVisits=2902502 generated=114629
+shapeCacheIndex keyWritten_B=3920064 compareCalls=474888 compared_B=27414768 peakKey_B=228 peakClosures_B=40 keys_B=158024 paths_B=1510144 entries_B=121616 cache_B=240
+shapeSealed frames=2 pair_B=116121600 before_audit_KiB=465432
+shapeCacheControls seam24_8=1 handle=1 scene=1 extreme=3 order=1 content=1 linear=1 style=1 tolerance=1
+holdScoreControls order=1 partial=1 wrap=1 motion=1 ridge=1 trough=1 held=1 rounding=1
+shapeControls signedZero=1 endpointRounding=1 invisiblePick=1 outlier=1
+holdoutLightControls rates=8,16,64 packedPointSplit=1 variation=1 repeat=1 linearAverage=188 shortRejected=1 fold_B=32 backdrop_B=784
+shapeWork arm=stock frame=116 opening=1 builds=1 resolved_pixels=2073600 draws=2217 point_visits=124090 strokes=1184 outline_point_visits=85339 segments=140059 commands=46143 overflows=0 snapshot=5b3ab4762af963934edc71cd774c5b6ec1b52148553b7f61a9c0f5716920e239
+shapeWork arm=stock frame=116 opening=0 builds=16 resolved_pixels=33177600 draws=35472 point_visits=1985445 strokes=18944 outline_point_visits=1365429 segments=2240643 commands=737826 overflows=0 snapshot=d5b852875eba0bbc789233621e7a0d9611dd51ce7aab71762f3b9d64f188832f
+shapeFrame arm=stock frame=116 RGB=0e9f19c6353707a7f1d61c7693241538ce594242a38b56fb8f7f0811337eacee owners=29b1c8e0832f52beb3af4811d8bd5192e547c162ddbd65f7a26cae3e441c4902
+shapeWork arm=stock frame=117 opening=1 builds=1 resolved_pixels=2073600 draws=2217 point_visits=124088 strokes=1184 outline_point_visits=85337 segments=140047 commands=45950 overflows=0 snapshot=ba60b722468914af2927e9912a54c947023b091ac6cb1137bc252338d6578811
+shapeWork arm=stock frame=117 opening=0 builds=16 resolved_pixels=33177600 draws=35472 point_visits=1985481 strokes=18944 outline_point_visits=1365465 segments=2240768 commands=732815 overflows=0 snapshot=39e10ddb5ff509a64ea864fda89d3045fc2bc1451dc2a0f21e90bf2cfd6c5a80
+shapeFrame arm=stock frame=117 RGB=d1796f1458a07f681386e944b9cad4c9234510696ddb896d6d3abfc752284ae9 owners=927dabfa5e90754c469b8919c67b09f0b0374b19a89b2b9e583329df4c5fa6bc
+holdoutLight stock pixels=4147200 steps=66355200 submitted=66355200 held=0 packedTests=62208000 runs=7351725 singleton=3003950 pointOnlySplits=208 clear=2138836 opaque=4419731 partial=793158 finalEncodes=4147200 floatVsDoubleRoundChannels=0
+holdMotion shape-stock pixels=2073600 refDynamic=250583 testDynamic=250585 both=250582 missing=1 false=3 staticBoth=1823014 scoreBytes=554400
+holdScore shape-stock first full n=2073600 sse=31.1872739948121 rms=0.00223905926235526 peak=1.11964416503906 signed=-1.11964416503906 at=798,588,R different=142 over1=0 rmsByte=0.00527351192124746 signedByte=1 atByte=527,102,B
+holdScore shape-stock first dx n=2072520 sse=61.2027968522962 rms=0.00313744153782763 peak=1.11964416503906 signed=-1.11964416503906 at=797,588,R different=268 over1=4 rmsByte=0.00745981499353536 signedByte=2 atByte=586,386,R
+holdScore shape-stock first dy n=2071680 sse=62.4988062087286 rms=0.00317112890980045 peak=1.21753692626953 signed=1.21753692626953 at=768,290,R different=271 over1=2 rmsByte=0.0074180727633112 signedByte=-2 atByte=557,466,B
+holdScore shape-stock first static n=1823017 sse=0.164042219210387 rms=0.000173189608833029 peak=0.251937866210938 signed=-0.251937866210938 at=718,507,R different=2 over1=0 rmsByte=0.00074063569780409 signedByte=1 atByte=628,222,G
+holdScore shape-stock first dynamic n=250583 sse=31.0232317756017 rms=0.00642402303004021 peak=1.11964416503906 signed=-1.11964416503906 at=798,588,R different=140 over1=0 rmsByte=0.0150379290394729 signedByte=1 atByte=527,102,B
+holdScore shape-stock second full n=2073600 sse=42.0422538834137 rms=0.00259967989666158 peak=1.59577560424805 signed=-1.59577560424805 at=882,498,G different=101 over1=2 rmsByte=0.00472698561496809 signedByte=2 atByte=883,498,R
+holdScore shape-stock second dx n=2072520 sse=86.864442912065 rms=0.00373775668499145 peak=3.08168411254883 signed=3.08168411254883 at=882,498,G different=195 over1=3 rmsByte=0.00666261239700134 signedByte=3 atByte=882,498,R
+holdScore shape-stock second dy n=2071680 sse=85.1170072242239 rms=0.00370071984063622 peak=1.59577560424805 signed=-1.59577560424805 at=882,497,G different=201 over1=5 rmsByte=0.00671207887940303 signedByte=-2 atByte=595,389,B
+holdScore shape-stock second static n=1823017 sse=0.0162060497532366 rms=5.44355477492526e-05 peak=0.062042236328125 signed=0.062042236328125 at=349,957,G different=1 over1=0 rmsByte=0.000427606219498638 signedByte=1 atByte=677,173,G
+holdScore shape-stock second dynamic n=250583 sse=42.0260478336604 rms=0.00747692192509213 peak=1.59577560424805 signed=-1.59577560424805 at=882,498,G different=100 over1=2 rmsByte=0.0135488711819534 signedByte=2 atByte=883,498,R
+holdScore shape-stock jump full n=2073600 sse=73.1512188326597 rms=0.00342915932639556 peak=1.59577560424805 signed=-1.59577560424805 at=882,498,G different=241 over1=2 rmsByte=0.00703642784887531 signedByte=2 atByte=883,498,R
+holdScore shape-stock jump dx n=2072520 sse=148.330953814115 rms=0.00488434016374005 peak=3.08168411254883 signed=3.08168411254883 at=882,498,G different=458 over1=8 rmsByte=0.00995360411654347 signedByte=3 atByte=882,498,R
+holdScore shape-stock jump dy n=2071680 sse=147.355894547967 rms=0.00486924685656623 peak=1.59577560424805 signed=-1.59577560424805 at=882,497,G different=467 over1=6 rmsByte=0.00992324575439566 signedByte=-2 atByte=595,389,B
+holdScore shape-stock jump static n=1823017 sse=0.17993071881574 rms=0.000181383037656603 peak=0.251937866210938 signed=0.251937866210938 at=718,507,R different=3 over1=0 rmsByte=0.000855212438997276 signedByte=1 atByte=677,173,G
+holdScore shape-stock jump dynamic n=250583 sse=72.9712881138439 rms=0.00985234422060107 peak=1.59577560424805 signed=-1.59577560424805 at=882,498,G different=238 over1=2 rmsByte=0.0201094578535824 signedByte=2 atByte=883,498,R
+holdRidge shape-stock f=0 min=1 ref=32378 lost=12 atMostHalf=18 centerAtBackground=0 new=10
+holdRidge shape-stock f=0 min=16 ref=4508 lost=0 atMostHalf=0 centerAtBackground=0 new=0
+holdRidge shape-stock f=1 min=1 ref=35821 lost=6 atMostHalf=17 centerAtBackground=0 new=5
+holdRidge shape-stock f=1 min=16 ref=4455 lost=0 atMostHalf=0 centerAtBackground=0 new=0
+holdScore shape-stock jump suppressed n=1 sse=0.0211149253882468 rms=0.0838946271387443 peak=0.106552124023438 signed=0.106552124023438 at=425,605,G different=1 over1=0 rmsByte=0.816496580927726 signedByte=1 atByte=425,605,G
+holdScore shape-stock jump introduced n=3 sse=0.145619070739485 rms=0.127200223069111 peak=0.251937866210938 signed=0.251937866210938 at=718,507,R different=3 over1=0 rmsByte=0.666666666666667 signedByte=1 atByte=677,173,G
+shapeWitness jump suppressed xy=425,605 f=116 test=254.999984741211,241.054672241211,216.02783203125 ref=254.999984741211,241.054672241211,216.02783203125 opening=2195:2195 f=117 test=254.999984741211,240.575073242188,215.594665527344 ref=254.999984741211,240.468521118164,215.495864868164 opening=2195:2195
+shapeDelta 116 n=2073600 nonzero=1495 subHalf=1486 subHalfRounded=133 rounded=142 over1=0 over4=0 over16=0
+shapeOutput frame=116 bitChangedPixels=1495 bitChangedChannels=3645 openingChecked=2073600 wrongOpening=2 lost=0 gained=0 retagged=2 wrongWithoutByteChange=2 wrongWithoutBitChange=2
+shapeWitness 116 peak xy=798,588 f=116 test=93.7606201171875,106.945236206055,126.467063903809 ref=94.8802642822266,107.686531066895,126.664421081543 opening=2557:2557 f=117 test=35.9967002868652,73.013313293457,116.990173339844 ref=35.9967002868652,73.013313293457,116.990173339844 opening=0:0
+shapeWitness 116 bytePeak xy=527,102 f=116 test=50.5854835510254,101.685302734375,143.508361816406 ref=50.5562553405762,101.658042907715,143.469390869141 opening=254:254 f=117 test=52.7100791931152,104.157661437988,145.244369506836 ref=52.7101173400879,104.149841308594,145.244323730469 opening=254:254
+shapeWitness 116 firstWrongOpening xy=1620,51 f=116 test=53.010383605957,104.503036499023,145.500778198242 ref=53.010383605957,104.503036499023,145.500778198242 opening=565:573 f=117 test=51.3679847717285,102.602333068848,144.138198852539 ref=51.3679847717285,102.602333068848,144.138198852539 opening=573:573
+shapeDelta 117 n=2073600 nonzero=1454 subHalf=1433 subHalfRounded=85 rounded=101 over1=2 over4=0 over16=0
+shapeOutput frame=117 bitChangedPixels=1454 bitChangedChannels=3605 openingChecked=2073600 wrongOpening=0 lost=0 gained=0 retagged=0 wrongWithoutByteChange=0 wrongWithoutBitChange=0
+shapeWitness 117 peak xy=882,498 f=116 test=36.0150146484375,22.0074481964111,52.0147705078125 ref=36.0150146484375,22.0074481964111,52.0147705078125 opening=2549:2549 f=117 test=52.7725257873535,41.5003700256348,59.3083724975586 ref=54.2006874084473,43.0961456298828,59.9029960632324 opening=2549:2549
+shapeWitness 117 bytePeak xy=883,498 f=116 test=36.0150146484375,22.0074481964111,52.0147705078125 ref=36.0150146484375,22.0074481964111,52.0147705078125 opening=2549:2549 f=117 test=78.5052719116211,69.7118225097656,70.5051422119141 ref=77.0786819458008,68.2259140014648,69.8686065673828 opening=2549:2549
+shapeDelta jump n=2073600 nonzero=2832 subHalf=2802 subHalfRounded=216 rounded=241 over1=2 over4=0 over16=0
+shapeWitness jump peak xy=882,498 f=116 test=36.0150146484375,22.0074481964111,52.0147705078125 ref=36.0150146484375,22.0074481964111,52.0147705078125 opening=2549:2549 f=117 test=52.7725257873535,41.5003700256348,59.3083724975586 ref=54.2006874084473,43.0961456298828,59.9029960632324 opening=2549:2549
+shapeWitness jump bytePeak xy=883,498 f=116 test=36.0150146484375,22.0074481964111,52.0147705078125 ref=36.0150146484375,22.0074481964111,52.0147705078125 opening=2549:2549 f=117 test=78.5052719116211,69.7118225097656,70.5051422119141 ref=77.0786819458008,68.2259140014648,69.8686065673828 opening=2549:2549
+PASS shape first=116 frames=2 sites=2073600 stock_hashes=4 audit_peak_KiB=582480 diagnostic_only=1
+PASS holdSDK illustration 116 children_peak_KiB 582480
