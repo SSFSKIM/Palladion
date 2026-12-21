@@ -1,8 +1,8 @@
 # One subpixel square in five path coordinate systems
 
-**The normal support loses visible ink on Vulkan.** The path and
-inverse draw transform cancel, giving the same square at five pixel
-centres. The ordinary result varies from invisible to the correct
+**The normal support loses visible ink on both Vulkan and Metal.**
+The path and inverse draw transform cancel, giving the same square
+at five pixel centres. The ordinary result varies from invisible to the correct
 grey. Launching the original coverage shader from an expanded
 card-plane rectangle makes all five agree on this affine witness.
 
@@ -34,7 +34,8 @@ The remedy here is **test-only**: post-transform hulls expanded by
 one screen pixel via the inverse affine plane map, same curve
 shading, separate implementation identity. It declines perspective,
 animation, out-of-domain clipping and non-display material. No
-inference of speed, Metal parity or general picking semantics.
+inference of speed, cross-device bit identity beyond the asserted
+fixture or general picking semantics.
 
 ## CPU transfer: motion and perspective
 
@@ -137,7 +138,7 @@ Reproduce as above at `35c2f4f22`, with viewport.h beside
 projective.cpp. The same run also checks the original cases, both
 horizons and the positive-denominator footprint pole.
 
-## Separate Vulkan control: generated ink over a view
+## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
 of the test-only card expansion. Operator receipt
@@ -151,12 +152,27 @@ IDs). `RegionsGpu.LocalInkOverStaticAndMovingViews` separately
 exercises generated ink, including a brief interior shutter change.
 This is opt-in support inference for the eligible Tier 0 shapes,
 not arbitrary overlay provenance, projective cards or a speed test.
-Metal is still outstanding for both pins.
 
-### Metal provenance
+### Metal results and provenance
 
-The later comparison pins are `1c8d596a6` (card) and `21a74ce4f`
-(ink), after merging the sync limit fix and the thirty-seventh
+Both independent Metal jobs passed. Verified the two local gate
+summaries against Git, passing build and device statuses and all
+nine executed Metal XML cases, with no skip, failure, lost job,
+dirty checkout or change during the runs. The earlier L4 results
+above are operator receipts, not locally retained pixel dumps.
+
+* Card: `20261221-060110-c12-s3-card-1c8d596-8445`,
+  `n4-view3d-pixels`. The five grey and ID pairs at top are also
+  asserted on Metal by `FourMoversWithFixedCameraAndCards`.
+* Ink: `20261221-060603-c12-s3-ink-21a74ce-14646`,
+  `n4-view3d-pixels` and `n4-motion`. The captured comparisons
+  run inside `LegacyOverlayAfterOverlayFree`; the separate
+  `LocalInkOverStaticAndMovingViews` also executed.
+
+These are separate experiments. The new card arm uses the whole
+fold; the overlay comparison uses ordinary cards. Neither measured
+the viewport transfer above. The later comparison pins are
+`1c8d596a6` (card) and `21a74ce4f` (ink), after merging the sync limit fix and the thirty-seventh
 landing, `347e50be3`. They are **not** the Vulkan trees. In
 particular, the intervening view3d change touched pool sizing,
 tail pages and retry handling. The shared pixels.cpp change uses
