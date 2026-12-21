@@ -60,6 +60,19 @@ Record each family as better, equal or worse, with the evidence. The aim is met 
 
 The narrated lessons below remain the test of transfer to unseen work, after and beside this comparison.
 
+**The eight workstreams of the owner's wider goal, as they stand on 2026-12-22.** "Open" names work with no owner or plan yet; keep this table current instead of listing the goal again.
+
+| Workstream | Working today | In progress | Open |
+|---|---|---|---|
+| 1. One native architecture | One timeline in both notations; explicit bakes; most unsupported cases refused by name | Reads after a play (generated matrix); removal of the unused release-parity code | Old clock (11 benchmark scenes; 9 have replacements); whether to replace the script-side state model |
+| 2. Mathematical vocabulary | Geometry, calculus, 2D linear algebra, declared gaps, vector fields, planes | One reader for every graph query (done, not landed); trails next | Differential equations beyond fields, statistics, complex mappings, multivariable (with `C5`) |
+| 3. Transformations and identity | Repeated terms, split and merge, matrix slots, changing topology | Replaced members, saved copies | Correspondence between unlike objects; many simultaneous writers |
+| 4. Adaptive layout | Flex, Grid, swept label clearance, routed links | Numbers in containers; links that follow a moved vertex | Refitting after a revision; hierarchy; camera-aware composition |
+| 5. Data and diagrams | Ranked bars, line, scatter, pie, graphs, flowcharts | — | Histograms and distributions, time series, filtering and aggregation, legends |
+| 6. Ergonomics | Guide with executable examples; named remedies; `--rehearse` (not landed) | Frictions from each trial | Inspecting solved times, cues and dependencies; faster edits |
+| 7. Evaluation | Four trials, one with real speech | Decay revision; design of the CE comparison | The comparison; the twelve lessons; owner productions |
+| 8. Hardening | Cold seeks, 18-scene Metal/Vulkan sweep, build timings | — | Long lessons, thousands of objects, memory, incremental builds |
+
 **Completion bar for this wider goal (owner, 2026-12-22: "go ahead").** Twelve unseen narrated lessons across geometry and proof, calculus, linear algebra, differential equations, complex functions, probability and statistics, discrete mathematics and multivariable calculus, each with a substantial revision. All from the public guide alone, with no engine or SDK change and no manual repair of dependent animation; the owner judges the finished videos good enough to publish. A lesson that forces an engine or SDK change is fixed, becomes regression evidence, and is replaced by a new unseen one. The number and the areas are the owner's to change. This does not alter Phase 1 acceptance below. Order of work: the integration defects of the final review, then narrated lessons, breadth found by those lessons, layout that adapts to changed content, and guide, diagnostics and latency; the last four overlap. Ordinary 3D scenes depend on `C5`, and the finished audio on `C7`.
 
 ### Generalization pilot — registered before comparison
