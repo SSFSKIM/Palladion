@@ -36,12 +36,12 @@ template<class T> struct Pool {
     return n;
   }
   void release(T* p,U power){
-    std::memcpy(p,&free[power],sizeof(p));
+    std::memcpy(p,&free[power],sizeof(T*));
     free[power]=p;
   }
   T* take(U power,auto& bill){
     if(T* p=free[power]){
-      std::memcpy(&free[power],p,sizeof(p));
+      std::memcpy(&free[power],p,sizeof(T*));
       ++bill.recycles;
       return p;
     }
@@ -61,17 +61,14 @@ template<class T> struct Pool {
 
 struct Bill {
   static constexpr size_t budget=64u<<20;
-#if PQ_ORDER_FUSED
-  bool temporal=false;
-#else
   bool temporal=true;
-#endif
   Pool<B> small;
   Pool<H> medium;
   Pool<U> large;
   size_t live=0,peak=0,grows=0,moved=0,blocks=0,recycles=0;
   size_t items=0,inactive=0,bucket_hits=0,segs=0,reused_segs=0,reused_slots=0;
   size_t key_reads=0,key_writes=0,key_replay=0,rebased=0;
+  size_t rebuilt_slots=0;
   size_t rows=0,pieces=0,links=0,deltas=0,link_hits=0,delta_hits=0,shifted=0;
   size_t link_checks=0,delta_checks=0,link_reads=0,delta_reads=0;
   size_t link_writes=0,delta_writes=0,contact=0,gather=0;
@@ -101,6 +98,7 @@ struct Bill {
              <<" items="<<items<<" inactive="<<inactive<<" bucket_hits="<<bucket_hits
              <<" bucket_segs="<<segs<<" reused_segs="<<reused_segs
              <<" rebased="<<rebased<<" reused_bucket_slots="<<reused_slots
+             <<" rebuilt_bucket_slots="<<rebuilt_slots
              <<" stock_span_tests="<<2*segs<<" actual_span_tests="<<segs
              <<" rows="<<rows<<" pieces="<<pieces<<" links="<<links<<" deltas="<<deltas
              <<" link_hits="<<link_hits<<" delta_hits="<<delta_hits<<" shifted="<<shifted<<'\n';
@@ -120,6 +118,7 @@ struct Bill {
              <<" link_write_B="<<link_writes<<" delta_write_B="<<delta_writes
              <<" contact_index_B="<<contact<<" delta_gather_index_B="<<gather
              <<" block_requests="<<blocks<<" recycled="<<recycles<<" grows="<<grows
+             <<" slab_pages="<<small.pages.size()+medium.pages.size()+large.pages.size()
              <<" relocated_B="<<moved<<" arena_B="<<bytes()<<" live_B="<<live<<" peak_B="<<peak<<'\n';
   }
 };
@@ -140,6 +139,11 @@ struct Block {
   void* data=nullptr;
   U count=0;
   B stride=0,power=0;
+  Block()=default;
+  Block(const Block&)=delete;
+  Block& operator=(const Block&)=delete;
+  Block(Block&&)=default;
+  Block& operator=(Block&&)=default;
 
   template<class T> std::span<T> reset(size_t n,Bill& bill){
     if(n>Bill::budget/sizeof(T))throw std::length_error("compact order range");
@@ -219,7 +223,7 @@ class Row {
       if(same)for(U x:dst){
         ++bill.link_checks; bill.link_reads+=sizeof(T);
         const U i=x&((1u<<bits)-1);
-        const int t=tile+int(x>>bits);
+        const int t=first+int(x>>bits);
         if(i>=pieces.size() || t<lo(pieces[i]) || t>hi(pieces[i])){same=false;break;}
       }
       if(same){
@@ -360,6 +364,7 @@ class Plan {
         off[r]+=off[r-1];
       }
       refs.resize(off[nr]);
+      bill.rebuilt_slots+=refs.size();
       for(U i=U(n);i;--i){
         const U key=keys[i-1];
         for(U r=key>>shift;r<=(key&mask);++r)refs[--off[r]]=i-1;
