@@ -224,8 +224,13 @@ class ParametricFunction(Mobject):
         # discontinuities (`_curve_node` refuses them), so its pieces are its ends.
         # `_pieces`: the parameter spans, ascending, to sample instead of the whole range (a
         # sampled plot's derivative, which has no data in its source's gaps: `graphing.py`).
-        self._times = (tuple(self._piece_times(_pieces)) if discontinuities is None or not self._ranged()
-                       else None)
+        self._times = (self.t_min, self.t_max)
+        self._has_cuts = False
+        if (_pieces is not None or discontinuities is not None) and not self._ranged():
+            times = self._piece_times(_pieces)
+            self._has_cuts = times != self._times
+            self._times = times
+            self.t_min, self.t_max = times[0], times[-1]
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
@@ -261,19 +266,51 @@ class ParametricFunction(Mobject):
         sampled, whatever the list of discontinuities given (held, not copied) holds since."""
         return list(self._times)
 
-    def _piece_times(self, spans=None) -> list:
+    def _piece_times(self, spans=None) -> tuple:
+        """Subtract the union of the open holes from the source spans.
+
+        Work in ascending parameter order, before scaling. A hole meeting
+        an end shortens the domain. Overlapping or touching holes cannot
+        create a drawable island. Preserve the original direction at exit.
+        """
+        lo, hi = sorted((self.t_min, self.t_max))
         if spans is None:
-            if self.discontinuities is None:
-                return [self.t_min, self.t_max]
-            spans = [sorted((self.t_min, self.t_max))]
+            spans = [(lo, hi)]
+        breaks = () if self.discontinuities is None else self.discontinuities
+        holes = []
+        for t in sorted(set(map(float, breaks))):
+            if not math.isfinite(t):
+                raise ValueError("discontinuities must be finite parameter values")
+            if not lo <= t <= hi:
+                continue
+            if not math.isfinite(self.dt) or self.dt <= 0:
+                raise ValueError("discontinuities need a finite positive dt; set dt or drop the cuts")
+            a, b = t - self.dt, t + self.dt
+            if not a < t < b:
+                raise ValueError(f"discontinuity at {t}: widen the hole with a larger dt or drop the cut")
+            if holes and a <= holes[-1][1]:
+                holes[-1] = (holes[-1][0], b)
+            else:
+                holes.append((a, b))
+
         times = []
-        breaks = () if self.discontinuities is None else tuple(self.discontinuities)
-        for lo, hi in spans:
-            inside = np.array([t for t in breaks if lo <= t <= hi])
-            piece = np.array([lo, hi, *(inside - self.dt), *(inside + self.dt)])
-            piece.sort()
-            times.extend(piece)
-        return list(times if self.t_min <= self.t_max else times[::-1])
+        for start, end in spans:
+            if not holes:
+                times.extend((start, end))
+                continue
+            for a, b in holes:
+                if a >= end:
+                    break
+                if b <= start:
+                    continue
+                if start < a:
+                    times.extend((start, a))
+                start = b
+            if start < end:
+                times.extend((start, end))
+        if not times:
+            raise ValueError("discontinuities leave no drawable piece; reduce dt or drop a cut")
+        return tuple(times if self.t_min <= self.t_max else reversed(times))
 
     def _ranged(self) -> bool:
         """Whether an end of the range varies (a tracker's value: the reveal)."""
@@ -294,9 +331,12 @@ class ParametricFunction(Mobject):
             return CoreCurve(lambda u: _planar(self.function(scale(a + u * (b - a))), name), (0.0, 1.0), key=key,
                              type_name=name, **stroke)
         if samples is None:
+            cuts = self._times[1:-1]
+            if cuts and self.t_min > self.t_max:
+                cuts = cuts[::-1]
             try:
                 return CoreCurve(lambda u: _planar(self.function(scale(u)), name), (self.t_min, self.t_max), key=key,
-                                 type_name=name, **stroke)
+                                 type_name=name, cuts=cuts, **stroke)
             except _ZRefused:
                 raise
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
@@ -452,7 +492,7 @@ class ParametricFunction(Mobject):
         if self._reads_varying:
             return varying
         name = type(self).__name__
-        calc = VMobject()
+        pieces, slices, offset = [], [], 0
         times = self._boundary_times()
         count = sum(abs(t2 - t1) for t1, t2 in zip(times[0::2], times[1::2], strict=True)) / abs(self.t_step)
         if not count <= _PLACEMENT_LIMIT:
@@ -475,11 +515,19 @@ class ParametricFunction(Mobject):
                     return varying
                 else:
                     points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
+            # Geometry proximity is not connectivity. Smooth each run alone
+            # even if its endpoints are within the path join tolerance.
+            calc = VMobject()
             calc.start_new_path(points[0])
             calc.add_points_as_corners(points[1:])
-        if self.use_smoothing:
-            calc.make_smooth()
-        return np.array(calc.points, dtype=float)
+            if self.use_smoothing:
+                calc.make_smooth()
+            piece = np.array(calc.points, dtype=float)
+            pieces.append(piece)
+            slices.append(slice(offset, offset + len(piece)))
+            offset += len(piece)
+        self._piece_slices = tuple(slices)
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
 
     def _varies(self) -> bool:
         """Whether the function or the range reads a value that varies (no constant points):
