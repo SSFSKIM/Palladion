@@ -5,6 +5,8 @@
 namespace residual {
 struct Plate {
     using Word=uint32_t;
+    const bool lazy;
+    explicit Plate(bool lazy=false):lazy(lazy){}
     static constexpr int columns=width/8,tiles=columns*((height+7)/8);
     static_assert(width%8==0&&siteCount<=65536);
     array<vector<Word>,8> still,end,moving;
@@ -51,6 +53,7 @@ struct Plate {
             curved::insist(stops.size()==siteCount+1,"plate coverage");
             refs+=list.size();balls+=moving[j].size();
         }
+        curved::insist(!lazy||!refs,"cached static faces outside edit demand");
         cout<<"plateCold tests="<<tile.traceCount()<<" static="<<refs<<" sphere="<<balls
             <<" payload_B="<<(refs+balls+8*(siteCount+1))*sizeof(Word)
             <<" retained_B="<<bytes()<<'\n';

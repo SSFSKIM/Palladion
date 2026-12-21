@@ -46,6 +46,9 @@ inline void moveStudy(const World& world,int frame){
     Picture replay(siteCount);
     plate.cold(world,frame,replay);
     for(int i=0;i<siteCount;++i)curved::insist(same(replay[i],original[i]),"cold plate mismatch");
+    Plate sparse(true);
+    Picture local(siteCount);
+    sparse.cold(world,frame,local);
     EditIndex index(replay);
     int prior=0;
     for(int next:{1,2,3,3,0}){
@@ -72,6 +75,11 @@ inline void moveStudy(const World& world,int frame){
             },&request);
         }
         const Dirty active=plate.patch(world,frame,prior,next,replay);
+        const Dirty lazy=sparse.patch(world,frame,prior,next,local);
+        curved::insist(lazy.size()==active.size(),"mover-only request count");
+        for(size_t i=0;i<lazy.size();++i)
+            curved::insist(lazy[i].tile==active[i].tile&&lazy[i].bits==active[i].bits,
+                           "mover-only request mask");
         repost(index,replay,active);
         // The no-op and return have existing whole-frame witnesses.
         const auto fresh=next==0?original:prior==next?before:snapshot(world,frame,next);
@@ -105,6 +113,8 @@ inline void moveStudy(const World& world,int frame){
                            "motion film mismatch");
             curved::insist(same(replay[i],fresh[i])&&same(replay[i].exposure.code(),fresh[i].exposure.code()),
                            "plate film mismatch");
+            curved::insist(same(local[i],fresh[i])&&same(local[i].exposure.code(),fresh[i].exposure.code()),
+                           "lazy plate film mismatch");
         }
         const EditIndex expected(fresh);
         curved::insist(index.posted==expected.posted,"motion census mismatch");
