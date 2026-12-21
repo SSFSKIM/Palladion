@@ -314,10 +314,11 @@ class FrameRenderer {
   // Frees a read's buffer without mapping it (its copy may still run: a later copy into the buffer is
   // ordered after it). Once per PendingRead, instead of map_read.
   void cancel_read(const PendingRead&);
-  // Blocks until some read buffer is free, or none is held (returns at once then): for a caller that
-  // read_async refused and that holds no PendingRead it could map instead.
-  void wait_read_released();
-  // Destroys the free read buffers (read_async makes them again when needed). Every ReadPixels is
+  // Blocks until read_async(…, buffers) could take a buffer, or none of them is held (returns at once
+  // then): for a caller that read_async refused and that holds no PendingRead it could map instead.
+  void wait_read_released(std::uint32_t buffers);
+  // Destroys the free read buffers (read_async makes them again when needed, up to its new limit).
+  // Every ReadPixels is
   // released before the renderer is destroyed; one still held then keeps its buffer, which is not
   // destroyed (its memory stays readable, and is leaked).
   void trim_reads();

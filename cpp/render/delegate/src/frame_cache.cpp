@@ -352,15 +352,20 @@ void EntryWriter::work() {
     FrameCache::WriteCost cost;
     std::span<const std::uint8_t> rgba8(item.data.get(), item.bytes);
     const std::size_t tight = std::size_t(width_) * 4;
-    if (item.row_bytes != tight) {
-      // Rows of a GPU read buffer: the entry's are tightly packed (this thread's scratch, reused).
-      thread_local std::vector<std::uint8_t> packed;
-      packed.resize(tight * height_);
-      for (std::uint32_t y = 0; y < height_; ++y)
-        std::memcpy(packed.data() + y * tight, item.data.get() + y * item.row_bytes, tight);
-      rgba8 = packed;
+    std::optional<std::filesystem::path> tmp;
+    try {
+      if (item.row_bytes != tight) {
+        // Rows of a GPU read buffer: the entry's are tightly packed (this thread's scratch, reused).
+        thread_local std::vector<std::uint8_t> packed;
+        packed.resize(tight * height_);
+        for (std::uint32_t y = 0; y < height_; ++y)
+          std::memcpy(packed.data() + y * tight, item.data.get() + y * item.row_bytes, tight);
+        rgba8 = packed;
+      }
+      tmp = cache_.stage(item.key, width_, height_, rgba8, &error, &cost);
+    } catch (const std::exception& e) {  // the scratch's allocation: a failed entry, as stage's own
+      error = e.what();
     }
-    std::optional<std::filesystem::path> tmp = cache_.stage(item.key, width_, height_, rgba8, &error, &cost);
     item.data.reset();  // the pixels go back (a read buffer, to its renderer) as soon as they are encoded
     std::lock_guard<std::mutex> l(m_);
     counts_.writers.hash_ms += cost.hash_ms;

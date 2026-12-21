@@ -912,7 +912,7 @@ std::optional<PendingRead> FrameRenderer::read_async(const FrameOutput& o, std::
   uint32_t index = ~0u;
   {
     std::lock_guard<std::mutex> l(I.ring->m);
-    for (uint32_t i = 0; i < I.ring->state.size(); ++i)
+    for (uint32_t i = 0; i < std::min<size_t>(I.ring->state.size(), buffers); ++i)
       if (I.ring->state[i] == State::Free) {
         index = i;
         break;
@@ -931,8 +931,9 @@ std::optional<PendingRead> FrameRenderer::read_async(const FrameOutput& o, std::
   p.height = o.height;
   p.row_bytes = row;
   try {
-    // Exactly one frame's rows: every copy writes the whole buffer, so an earlier copy's failure is
-    // never the next one's (rhi.h, mapRead).
+    // One frame's rows. A copy writes the whole buffer only when its rows are tightly packed (rhi.h,
+    // mapRead): with row padding an earlier failed copy into it is refused again, as read()'s
+    // buffer is, but such a failure has already spent the renderer (its window holds it).
     if (!I.ring_buffers[index])
       I.ring_buffers[index] = I.buffer(uint64_t(row) * o.height, kBufReadback | kBufCopyDst, "frame.read.async");
     CommandEncoder* enc = I.dev.beginCommands();
@@ -1004,24 +1005,31 @@ void FrameRenderer::cancel_read(const PendingRead& p) {
   I.free_read(p.buffer);
 }
 
-void FrameRenderer::wait_read_released() {
+void FrameRenderer::wait_read_released(std::uint32_t buffers) {
   Impl::ReadRing& R = *impl_->ring;
   using State = Impl::ReadRing::State;
   std::unique_lock<std::mutex> l(R.m);
   R.released.wait(l, [&] {
-    return std::find(R.state.begin(), R.state.end(), State::Free) != R.state.end() ||
-           std::find(R.state.begin(), R.state.end(), State::Held) == R.state.end();
+    const auto end = R.state.begin() + std::min<size_t>(R.state.size(), buffers);
+    return R.state.size() < buffers || std::find(R.state.begin(), end, State::Free) != end ||
+           std::find(R.state.begin(), end, State::Held) == end;
   });
 }
 
 void FrameRenderer::trim_reads() {
   Impl& I = *impl_;
+  using State = Impl::ReadRing::State;
   std::lock_guard<std::mutex> l(I.ring->m);
   for (size_t i = 0; i < I.ring_buffers.size(); ++i)
-    if (I.ring_buffers[i] && I.ring->state[i] == Impl::ReadRing::State::Free) {
+    if (I.ring_buffers[i] && I.ring->state[i] == State::Free) {
       I.dev.destroy(I.ring_buffers[i]);
       I.ring_buffers[i] = nullptr;
     }
+  // A ring with none in use starts over, so a later call's limit counts from nothing.
+  while (!I.ring->state.empty() && I.ring->state.back() == State::Free) {
+    I.ring->state.pop_back();
+    I.ring_buffers.pop_back();
+  }
 }
 
 }  // namespace palladion::render::frame
