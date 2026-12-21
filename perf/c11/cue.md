@@ -56,6 +56,11 @@ maximum sample difference 24 codes across both files
 ([per-position data](cue-run/frames.json.gz)). Not an audio, whole-clip
 quality or device-only speed claim.
 
+A separate [software reconstruction control](cue-run/reconstruction.md)
+found changes in decoded samples up to eleven frames **before** the
+first edited source position. The L4 record cannot determine whether
+that also happened in its prefix.
+
 ## Before the hardware comparison
 
 The [CPU build](cue.json) records both verified packages on Linux at

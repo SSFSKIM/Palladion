@@ -13,6 +13,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import numpy as np
+
 from . import picture_identity
 from .evidence import require
 
@@ -70,8 +72,13 @@ def hashes(path):
         require(not f.read(1), "trailing NV12")
 
 
-def encode(source, mode, folder):
-    movie, decoded = folder/"movie.mp4", folder/"decoded.nv12"
+def sample_delta(a, b):
+    delta = np.abs(np.frombuffer(a, np.uint8).astype(np.int32) - np.frombuffer(b, np.uint8))
+    return dict(changed=int(np.count_nonzero(delta)), peak=int(delta.max()),
+                squared=int((delta*delta).sum(dtype=np.int64)))
+
+
+def encode(source, mode, movie, decoded):
     subprocess.run([*FFMPEG, *RAW, "nv12", "-i", source, "-pix_fmt", "yuv420p", "-c:v", "libx265",
                     "-preset", "medium", "-"+mode, "23", "-forced-idr", "1",
                     "-force_key_frames", "expr:gte(n,n_forced*60)", "-x265-params", PARAMS,
@@ -86,7 +93,7 @@ def encode(source, mode, folder):
 
 def run(path):
     result = dict(rgb24=RGB, params=PARAMS, trials={mode: {} for mode in ("crf", "qp")})
-    with gzip.open(path, "rb") as stream:
+    with gzip.open(path, "rb") as stream, tempfile.TemporaryDirectory() as work:
         for phase, expected in RGB.items():
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -104,8 +111,13 @@ def run(path):
                             proc.stdin.write(frame)
                     require(proc.wait() == 0 and sha.hexdigest() == expected, "different source or failed conversion")
                 for mode, trial in result["trials"].items():
-                    with tempfile.TemporaryDirectory(dir=root) as folder:
-                        trial[phase] = encode(src, mode, Path(folder))
+                    first = Path(work)/(mode+".nv12")
+                    decoded = first if phase == "first" else root/(mode+".nv12")
+                    trial[phase] = encode(src, mode, root/(mode+".mp4"), decoded)
+                    if phase == "edit":
+                        with first.open("rb") as a, decoded.open("rb") as b:
+                            size = PIXELS*3//2
+                            trial["differences"] = [sample_delta(a.read(size), b.read(size)) for _ in range(FRAMES)]
         require(not stream.read(1), "trailing RGB")
     for trial in result["trials"].values():
         trial["changes"] = picture_identity.changes(trial["first"]["pictures"], trial["edit"]["pictures"])

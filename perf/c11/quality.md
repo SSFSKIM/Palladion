@@ -229,6 +229,15 @@ label the result a native high-depth comparison.
   in the decoded image. Record these positions without declaring a
   perceptual threshold. Across cuts or motion this is not a measure of
   motion-compensated flicker.
+- New paired validation records retain a SHA-256 per position of
+  **tight NV12** (active Y rows followed by active interleaved UV),
+  first for the staged source replay, then the decoded output. These
+  are not a capture of the hardware encoder's pitched input surface.
+  The archive preserves each pair as `nv12_sha256` in the frame data
+  and reports half-open change ranges in `picture_changes`. Older pairs
+  omit these fields; never infer equality from matching error scores.
+  See the [cue control](cue-run/reconstruction.md) for a case where the
+  unchanged prefix and suffix both matter.
 - The gate's normal output without detail remains readable. Missing
   local and temporal measurements are not inferred from PSNR. Inspect
   source and result around flagged positions before attributing a

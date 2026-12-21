@@ -37,6 +37,41 @@ def test_record_the_actual_hevc_picture_type_not_the_keyframe_flag():
             vcl_type(malformed)
 
 
+def test_decode_difference_counts_chroma_and_does_not_wrap():
+    from perf.c11.cue_reconstruction import sample_delta
+
+    # 2x2 NV12: four Y and two interleaved chroma codes.
+    a, b = bytes([255, 1, 0, 0, 100, 108]), bytes([0, 1, 2, 0, 108, 100])
+    assert sample_delta(a, b) == dict(changed=4, peak=255, squared=65157)
+    assert sample_delta(a, a) == dict(changed=0, peak=0, squared=0)
+
+
+def test_software_reconstructions_replay_the_exact_cue_move_and_decode_differences():
+    import gzip
+    import json
+    from pathlib import Path
+    from perf.c11 import cue, cue_reconstruction as experiment, picture_identity
+
+    raw = gzip.decompress((Path(__file__).parent/"cue-run/reconstruction.json.gz").read_bytes())
+    record = json.loads(raw)
+    assert record["rgb24"] == experiment.RGB and record["params"] == experiment.PARAMS
+    reference = {}
+    for mode, differences in (("crf", [[60, 180]]), ("qp", [[69, 180]])):
+        trial = record["trials"][mode]
+        for phase in ("first", "edit"):
+            source, decoded = zip(*trial[phase]["pictures"], strict=True)
+            assert reference.setdefault(phase, source) == source
+            assert [i for i, k in enumerate(trial[phase]["vcl_types"]) if k in (19, 20)] == list(range(0, 331, 60))
+        assert cue.movement(reference["first"], reference["edit"])["changed"] == 75
+        a, b = trial["first"]["pictures"], trial["edit"]["pictures"]
+        result = picture_identity.changes(a, b)
+        assert result == trial["changes"]
+        assert result["decoded_changed"] == differences
+        assert not any(x[1] == y[1] for x, y in zip(a[70:125], b[92:147], strict=True))
+        for x, y, d in zip(a, b, trial["differences"], strict=True):
+            assert (x[1] != y[1]) == bool(d["changed"]) == bool(d["peak"]) == bool(d["squared"])
+
+
 def test_cpu_rgb24_is_tight_and_retains_color_on_black():
     tool = suite.BIN/"pld-picture-pairs"
     if not all(p.exists() for p in [*suite.TOOLS, tool]):
