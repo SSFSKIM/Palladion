@@ -25,7 +25,7 @@ perf::pdl::File capture() {
   f.paths.push_back(curve::Path::from(
       std::vector<curve::Verb>{curve::Verb::Move, curve::Verb::Cubic, curve::Verb::Line, curve::Verb::Close},
       std::vector<curve::Point>{{-10, -10}, {30, -40}, {70, 40}, {10, 10}, {-10, 20}}));
-  f.solid = {{230, 40, 20, 255}, {20, 140, 250, 128}};
+  f.solid = {{230 / 255.f, 40 / 255.f, 20 / 255.f, 1.f}, {20 / 255.f, 140 / 255.f, 250 / 255.f, 128 / 255.f}};
   for (std::uint32_t n = 0; n < 4; ++n) {
     perf::pdl::DrawNode d;
     d.node = 10 + n;

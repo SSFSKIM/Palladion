@@ -1,4 +1,4 @@
-// D20: a PDL v1 capture (W-math) as a run of N1 frame descriptions, one overlay step a frame.
+// D20: a PDL capture (W-math) as a run of N1 frame descriptions, one overlay step a frame.
 //
 // Each draw is a generated Path32 of the capture's local points, placed Direct, its colour the paint's (sRGB-encoded,
 // straight alpha), its opacity the draw's times its group's (multiplied as the PDL replay multiplies them), its entity
@@ -62,8 +62,8 @@ class PdlDescriptions {
       out.place = scene::Place::Direct;
       const D6 t = mul(unmap_, mul(of(g[d.group].m), of(d.local)));
       out.transform = {float(t[0]), float(t[1]), float(t[2]), float(t[3]), float(t[4]), float(t[5])};
-      const auto& rgba = f_.solid[d.paint];
-      out.color = {float(rgba[0]) / 255.f, float(rgba[1]) / 255.f, float(rgba[2]) / 255.f, float(rgba[3]) / 255.f};
+      const auto& rgba = f_.solid[d.paint];  // straight sRGB and alpha in [0, 1] (pdl.h)
+      out.color = {rgba[0], rgba[1], rgba[2], rgba[3]};
       out.opacity = d.opacity * g[d.group].opacity;
       out.fill_rule = d.rule == tier0::FillRule::EvenOdd ? schema::FillRule::EvenOdd : schema::FillRule::NonZero;
       out.entity = d.node + 1;
