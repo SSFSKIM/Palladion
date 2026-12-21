@@ -1,0 +1,90 @@
+groupControls abut=255/255/255/191 rounding=1/1/0/0
+spikes/s1/data/W-illus.pdl frame=0 scale=1
+geometry paths=10055 layers=52 blur=9 shadow=41 gradients=4890 clips=2 clipFull=276208 clipEdge=3206 localSimple=211689 promote=47912 childSimple=190517 childPromote=47912
+sidecar tiles=5592 masks=147145 requested=47912 body=1356104 directory=141344 areaChanged=45820 sum16=27525968 max16=2882 clipTiles=196 clipDenseRows=38192 all=13519451
+arm=0 boxPixels=11445851 rich=284831 liveSlots=562112 fixedBytes=219591984 packedBytes=192067008 overflows=0 occupancyTiles=46068 mixedTiles=11893 dirBytes=1706576
+arm=1 boxPixels=11445851 rich=284831 liveSlots=499261 fixedBytes=219591984 packedBytes=190558584 overflows=2688 occupancyTiles=46068 mixedTiles=11893 dirBytes=1706576
+diff=1 fixed=229 fixedPeak=494425 rgb=109 peak=7 sum=222 gt1=48 edge=109 edgePeak=7 xy=1382,739 rgb=157,166,180 rgb=150,162,175
+arm=2 boxPixels=11445851 rich=87581 liveSlots=154948 fixedBytes=194343984 packedBytes=185451072 overflows=2687 occupancyTiles=46068 mixedTiles=8353 dirBytes=1253456
+diff=2 fixed=28306 fixedPeak=494425 rgb=109 peak=7 sum=222 gt1=48 edge=109 edgePeak=7 xy=1382,739 rgb=157,166,180 rgb=150,162,175
+diff=12 fixed=28080 fixedPeak=3 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+arm=3 boxPixels=11445851 rich=0 liveSlots=0 fixedBytes=183133616 packedBytes=183133616 overflows=2655 occupancyTiles=46068 mixedTiles=0 dirBytes=184272
+diff=3 fixed=38353 fixedPeak=2284838 rgb=2665 peak=35 sum=9187 gt1=1387 edge=2665 edgePeak=35 xy=1632,702 rgb=141,76,61 rgb=106,63,70
+diff=13 fixed=38141 fixedPeak=2284838 rgb=2567 peak=35 sum=9007 gt1=1349 edge=2567 edgePeak=35 xy=1632,702 rgb=141,76,61 rgb=106,63,70
+groupControls abut=255/255/255/191 rounding=1/1/0/0
+spikes/s1/data/W-illus.pdl frame=0 scale=2
+geometry paths=10055 layers=52 blur=9 shadow=41 gradients=4890 clips=2 clipFull=1108368 clipEdge=6406 localSimple=458431 promote=55992 childSimple=414014 childPromote=55992
+sidecar tiles=10762 masks=246862 requested=55992 body=2319280 directory=540156 areaChanged=54110 sum16=32137597 max16=3272 clipTiles=396 clipDenseRows=76592 all=53997278
+arm=0 boxPixels=45702878 rich=554996 liveSlots=1053707 fixedBytes=802285536 packedBytes=747655080 overflows=0 occupancyTiles=181656 mixedTiles=28502 dirBytes=4374880
+arm=1 boxPixels=45702878 rich=554996 liveSlots=935798 fixedBytes=802285536 packedBytes=744825264 overflows=2209 occupancyTiles=181656 mixedTiles=28502 dirBytes=4374880
+diff=1 fixed=241 fixedPeak=524645 rgb=74 peak=8 sum=162 gt1=39 edge=74 edgePeak=8 xy=875,494 rgb=185,224,191 rgb=193,228,197
+arm=2 boxPixels=45702878 rich=100766 liveSlots=174760 fixedBytes=744144096 packedBytes=733828032 overflows=2209 occupancyTiles=181656 mixedTiles=17084 dirBytes=2913376
+diff=2 fixed=60747 fixedPeak=524645 rgb=75 peak=8 sum=163 gt1=39 edge=75 edgePeak=8 xy=875,494 rgb=185,224,191 rgb=193,228,197
+diff=12 fixed=60511 fixedPeak=3 rgb=1 peak=1 sum=1 gt1=0 edge=1 edgePeak=1 xy=2224,1979 rgb=121,142,129 rgb=120,142,129
+arm=3 boxPixels=45702878 rich=0 liveSlots=0 fixedBytes=731246048 packedBytes=731246048 overflows=2182 occupancyTiles=181656 mixedTiles=0 dirBytes=726624
+diff=3 fixed=71868 fixedPeak=2394015 rgb=2576 peak=36 sum=8518 gt1=1350 edge=2576 edgePeak=36 xy=299,1450 rgb=190,169,162 rgb=154,139,144
+diff=13 fixed=71646 fixedPeak=2394015 rgb=2517 peak=36 sum=8395 gt1=1323 edge=2517 edgePeak=36 xy=299,1450 rgb=190,169,162 rgb=154,139,144
+groupControls abut=255/255/255/191 rounding=1/1/0/0
+spikes/s1/data/F-abut-white.pdl frame=0 scale=1
+geometry paths=1087 layers=544 blur=0 shadow=0 gradients=0 clips=0 clipFull=0 clipEdge=0 localSimple=130410 promote=115371 childSimple=122768 childPromote=115371
+sidecar tiles=6381 masks=119458 requested=115371 body=1159856 directory=47144 areaChanged=112994 sum16=69979322 max16=3472 clipTiles=0 clipDenseRows=0 all=4056679
+arm=0 boxPixels=1983079 rich=115371 liveSlots=220613 fixedBytes=46496752 packedBytes=35178040 overflows=0 occupancyTiles=9653 mixedTiles=5585 dirBytes=753492
+arm=1 boxPixels=1983079 rich=115371 liveSlots=220613 fixedBytes=46496752 packedBytes=35178040 overflows=0 occupancyTiles=9653 mixedTiles=5585 dirBytes=753492
+diff=1 fixed=0 fixedPeak=0 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+arm=2 boxPixels=1983079 rich=115371 liveSlots=220613 fixedBytes=46496752 packedBytes=35178040 overflows=0 occupancyTiles=9653 mixedTiles=5585 dirBytes=753492
+diff=2 fixed=0 fixedPeak=0 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+diff=12 fixed=0 fixedPeak=0 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+arm=3 boxPixels=1983079 rich=0 liveSlots=0 fixedBytes=31729264 packedBytes=31729264 overflows=0 occupancyTiles=9653 mixedTiles=0 dirBytes=38612
+diff=3 fixed=94649 fixedPeak=5451264 rgb=94644 peak=83 sum=3607725 gt1=94634 edge=94644 edgePeak=83 xy=1717,212 rgb=255,255,255 rgb=172,172,172
+diff=13 fixed=94649 fixedPeak=5451264 rgb=94644 peak=83 sum=3607725 gt1=94634 edge=94644 edgePeak=83 xy=1717,212 rgb=255,255,255 rgb=172,172,172
+groupControls abut=255/255/255/191 rounding=1/1/0/0
+spikes/s1/data/F-abut-color.pdl frame=0 scale=1
+geometry paths=1087 layers=544 blur=0 shadow=0 gradients=0 clips=0 clipFull=0 clipEdge=0 localSimple=130410 promote=115371 childSimple=122768 childPromote=115371
+sidecar tiles=6381 masks=119458 requested=115371 body=1159856 directory=47144 areaChanged=112994 sum16=69979322 max16=3472 clipTiles=0 clipDenseRows=0 all=4056679
+arm=0 boxPixels=1983079 rich=115371 liveSlots=220613 fixedBytes=46496752 packedBytes=35178040 overflows=0 occupancyTiles=9653 mixedTiles=5585 dirBytes=753492
+arm=1 boxPixels=1983079 rich=115371 liveSlots=220613 fixedBytes=46496752 packedBytes=35178040 overflows=215 occupancyTiles=9653 mixedTiles=5585 dirBytes=753492
+diff=1 fixed=15 fixedPeak=1 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+arm=2 boxPixels=1983079 rich=115371 liveSlots=220613 fixedBytes=46496752 packedBytes=35178040 overflows=215 occupancyTiles=9653 mixedTiles=5585 dirBytes=753492
+diff=2 fixed=15 fixedPeak=1 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+diff=12 fixed=0 fixedPeak=0 rgb=0 peak=0 sum=0 gt1=0 edge=0 edgePeak=0
+arm=3 boxPixels=1983079 rich=0 liveSlots=0 fixedBytes=31729264 packedBytes=31729264 overflows=33 occupancyTiles=9653 mixedTiles=0 dirBytes=38612
+diff=3 fixed=94649 fixedPeak=4648413 rgb=94645 peak=71 sum=3127800 gt1=94629 edge=94645 edgePeak=71 xy=1792,275 rgb=228,200,44 rgb=162,129,28
+diff=13 fixed=94649 fixedPeak=4648413 rgb=94645 peak=71 sum=3127800 gt1=94629 edge=94645 edgePeak=71 xy=1792,275 rgb=228,200,44 rgb=162,129,28
+step=0 changed=0 peak=0
+step=1 changed=0 peak=0
+step=2 changed=15686 peak=11
+step=3 changed=0 peak=0
+step=4 changed=0 peak=0
+step=5 changed=0 peak=0
+step=6 changed=0 peak=0
+step=7 changed=0 peak=0
+step=8 changed=0 peak=0
+step=9 changed=0 peak=0
+step=10 changed=0 peak=0
+step=11 changed=0 peak=0
+step=12 changed=0 peak=0
+step=13 changed=0 peak=0
+step=14 changed=0 peak=0
+step=15 changed=0 peak=0
+step=16 changed=0 peak=0
+step=17 changed=0 peak=0
+step=18 changed=0 peak=0
+step=19 changed=0 peak=0
+step=20 changed=0 peak=0
+step=21 changed=0 peak=0
+step=22 changed=0 peak=0
+step=23 changed=0 peak=0
+step=24 changed=0 peak=0
+step=25 changed=0 peak=0
+step=26 changed=0 peak=0
+step=27 changed=0 peak=0
+step=28 changed=0 peak=0
+step=29 changed=0 peak=0
+step=30 changed=0 peak=0
+step=31 changed=0 peak=0
+step=32 changed=0 peak=0
+step=33 changed=0 peak=0
+step=34 changed=0 peak=0
+step=35 changed=15686 peak=11
+step=36 changed=0 peak=0
+motion frames=37 anchors=16512 flips=33024 changes=31372 peak=11 first=2 xy=361,129 mismatch=0
