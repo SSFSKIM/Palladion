@@ -80,6 +80,20 @@ def sampler(graph):
         return [(lo, hi, table(t, vs)) for t, vs, lo, hi in pieces]
 
     def at(x):
+        if isinstance(x, np.ndarray) and x.ndim:
+            # Trapezoid grid inside one continuous piece. Only scale in
+            # bulk on linear axes, where the conversions are elementwise.
+            if type(sx) is LinearBase and type(sy) is LinearBase:
+                for ts, vs, lo, hi in pieces:
+                    if np.all((x >= lo) & (x <= hi)):
+                        u = np.clip(sx.inverse_function(x), ts[0], ts[-1])
+                        k = np.clip(np.searchsorted(ts, u, side="right") - 1, 0, len(ts) - 2)
+                        with np.errstate(all="ignore"):
+                            w = (u - ts[k]) / (ts[k + 1] - ts[k])
+                            v = vs[k] + w * (vs[k + 1] - vs[k])
+                        v = np.where(u == ts[k], vs[k], np.where(u == ts[k + 1], vs[k + 1], v))
+                        return sy.function(v)
+            return np.asarray([at(v) for v in x.flat]).reshape(x.shape)
         if isinstance(x, Expr):
             c = constant(x)
             if c is None:

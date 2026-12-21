@@ -21,7 +21,9 @@ units is not cut again.
 at each frame, not clipped, placed at its box at the base values. Three differences from
 Manim, named:
 
-- *The edge is a second approximation of the drawn graph.* The area's edge is the
+- *The edge of a traced plot is a second approximation.* A sampled plot instead
+  keeps its actual straight segments, cutting the boundary segments at the bounds.
+  A single polygon cannot fill across a sampled gap. For a trace the area's edge is the
   graph's function at n + 1 fixed fractions of the moving interval, x_i = a + (i/n)(b - a),
   joined by straight lines, while the graph is drawn from the engine's own sampling: the
   two agree within the chord error, not exactly. (Manim's area takes the graph's own
@@ -227,9 +229,12 @@ def _placed_points(graph, points) -> np.ndarray:
     from palladion.mobject.membership import to_scene
     from palladion.mobject.placement import _stack
 
-    rows = np.empty((len(points), 3), dtype=object)
-    for i, p in enumerate(points):
-        rows[i] = _xyz(p)
+    if isinstance(points, np.ndarray) and points.ndim == 2 and points.shape[1] == 2:
+        rows = np.column_stack((points, np.zeros(len(points))))
+    else:
+        rows = np.empty((len(points), 3), dtype=object)
+        for i, p in enumerate(points):
+            rows[i] = _xyz(p)
     return _stack(to_scene(graph, frame_of(graph).map_groups([(rows, (None, None, None))])))
 
 
@@ -265,7 +270,12 @@ def _ordinate(graph):
     Other paths (e.g. polar plots) have no distinguished Cartesian ordinate."""
     formula = getattr(graph, "_formula", None)
     if formula is not None:
+        fixed = not (formula.has_time or formula.has_runtime_input or formula.has_loop)
+
         def height(x):
+            if fixed and _plain(x):
+                with np.errstate(all="ignore"):  # as `fold`'s evaluation, without building the substitute
+                    return float(_AtNumber(x).value(formula, None))
             value, = X.substitute((formula,), {0: x})
             return fold(value)
         return height
@@ -274,6 +284,40 @@ def _ordinate(graph):
         return sampler(graph)
 
     return None
+
+
+class _AtNumber(X._Eval):
+    """A traced formula at a number: its parameter bound in place, the value
+    `fold(substitute(...))` gives, an order of magnitude sooner (a read per trapezoid
+    point of an antiderivative's every sample)."""
+
+    def __init__(self, x) -> None:
+        super().__init__()
+        self.x = np.float64(x)
+
+    def value(self, e, frame):
+        if e.op == X.Op.Param and e.index == 0:
+            return self.x
+        return super().value(e, frame)
+
+
+def _batchable(formula):
+    """Only the evaluator's elementwise IEEE operations. Its scalar libm
+    rules cannot be replaced by numpy's vector functions, even for sin."""
+    if formula is None:
+        return False
+    op = X.Op
+    allowed = {op.Add, op.Sub, op.Mul, op.Div, op.Neg, op.Sqrt, op.Abs, op.Floor, op.Ceil, op.Param, op.Const}
+    stack, seen = [formula], set()
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        if e.op not in allowed:
+            return False
+        seen.add(id(e))
+        stack.extend(e.args)
+    return True
 
 
 def _values_at(read, x):
@@ -291,6 +335,13 @@ def _graph_point(graph, read, x):
     if isinstance(x, np.ndarray) and x.ndim:
         return x, y, np.zeros_like(x, dtype=float)
     return _point(x, y)
+
+
+def _area_reader(graph):
+    read = _ordinate(graph)
+    if read is None:
+        return graph.function
+    return lambda x: _graph_point(graph, read, x)
 
 
 def _strip_reader(axes, graph):
@@ -716,27 +767,38 @@ class GraphMethods:
         from palladion.geometry import Polygon
 
         if x_range is None:
-            a, b = graph.t_min, graph.t_max
+            a, b = _plotted_ends(graph)
         else:
             a, b = x_range
+        if reads_samples(graph):
+            # Clamp before ordering. An end fixed at the support boundary
+            # then stays a number, even if the other one moves past it.
+            lo, hi = sorted(_plotted_ends(graph))
+            a, b = (_ordered(lo, _ordered(end, hi, True), False) for end in (a, b))
+            if constant(b) == lo or constant(a) == hi:
+                a, b = b, a
+            elif constant(a) != lo and constant(b) != hi:
+                a, b = _ordered(a, b, True), _ordered(a, b, False)
+        elif reads_samples(bounded_graph):
+            a, b = _ordered(a, b, True), _ordered(a, b, False)
         if varies((a, b)) or _moving(graph, bounded_graph):
             return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
         a, b = constant(a), constant(b)
-        if bounded_graph is not None:
-            if bounded_graph.t_min > b:
-                raise ValueError(f"Ranges not matching: {bounded_graph.t_min} < {b}")
-            if bounded_graph.t_max < a:
-                raise ValueError(f"Ranges not matching: {bounded_graph.t_max} > {a}")
-            a = max(a, bounded_graph.t_min)
-            b = min(b, bounded_graph.t_max)
+
+        def edge(g):
+            if reads_samples(g):
+                return self._sampled_edge(g, a, b)
+            point = _area_reader(g)
+            return [point(a), *(p for p in g.points if a <= self.p2c(p)[0] <= b), point(b)]
+
         if bounded_graph is None:
-            points = ([self.c2p(a), graph.function(a)] + [p for p in graph.points if a <= self.p2c(p)[0] <= b]
-                      + [graph.function(b), self.c2p(b)])
+            points = [self.c2p(a), *edge(graph), self.c2p(b)]
         else:
-            graph_points, bounded_graph_points = (
-                [g.function(a)] + [p for p in g.points if a <= self.p2c(p)[0] <= b] + [g.function(b)]
-                for g in (graph, bounded_graph))
-            points = graph_points + bounded_graph_points[::-1]
+            lo, hi = sorted(_plotted_ends(bounded_graph))
+            if lo > b or hi < a:
+                raise ValueError(f"Ranges not matching: [{a}, {b}] and [{lo}, {hi}]")
+            a, b = max(a, lo), min(b, hi)
+            points = edge(graph) + edge(bounded_graph)[::-1]
         points = clip_to_box(points)
         if _colour_sequence(color):
             color = _midpoint_colour(color)
@@ -745,10 +807,8 @@ class GraphMethods:
         return region.set_opacity(opacity).set_color(color)
 
     def _moving_area(self, graph, a, b, color, opacity, bounded_graph, **kwargs) -> MovingRegion:
-        """get_area where a bound or a graph varies: one closed polygon, the graph's function
-        at fixed fractions of the interval, closed along the axis or back along
-        `bounded_graph` at the same fractions (module docstring: the edge, the count, a
-        pole). Not clipped."""
+        """One closed polygon: fixed fractions for a trace and clipped knots for
+        sampled data, returning along the axis or the lower graph. No frame clip."""
         what = "get_area"
         for g in (graph, bounded_graph):
             if g is not None and not isinstance(g, ParametricFunction):
@@ -756,7 +816,8 @@ class GraphMethods:
                                 f"functions, and {type(g).__name__} has none: give a plotted graph")
         empty = None
         if bounded_graph is not None:  # Manim's interval: the bounds within the bounded graph's range
-            lo, hi = bounded_graph.t_min, bounded_graph.t_max
+            u, v = _plotted_ends(bounded_graph)
+            lo, hi = _ordered(u, v, True), _ordered(u, v, False)
             try:  # Manim's refusals, where the interval's base values are knowable at build
                 at = {k: float(at_base([v], what)[0]) for k, v in (("a", a), ("b", b), ("lo", lo), ("hi", hi))}
             except NotImplementedError:  # an end that reads geometry or a run-time input: the engine's test below
@@ -771,8 +832,10 @@ class GraphMethods:
                 # the lower, and the bounded edge on the graph's, so every vertex is one point.
                 empty = _number_or_expr(b) < _number_or_expr(a)
                 b = _ordered(b, a, False)
-        n = self._region_count(graph, bounded_graph, a, b)
-        xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
+        xs = None
+        if not reads_samples(graph) or (bounded_graph is not None and not reads_samples(bounded_graph)):
+            n = self._region_count(graph, bounded_graph, a, b)
+            xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
         edge = self._drawn_edge(graph, a, b, xs, what)
         if bounded_graph is None:
             points = [self.c2p(a), *edge, self.c2p(b)]
@@ -784,6 +847,52 @@ class GraphMethods:
             color = _midpoint_colour(color)
         return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
 
+    def _sampled_edge(self, graph, a, b):
+        """Retain every interior knot, even where a moving cut crosses a kink.
+        Outside knots collapse onto the cut ends; only the ends interpolate.
+        Two endpoints alone cannot identify a fill across disjoint pieces."""
+        times = graph._boundary_times()
+        pieces = list(zip(times[::2], times[1::2], strict=True))
+        moving = varies((a, b))
+        if len(pieces) > 1:
+            if moving:
+                raise ValueError("get_area: a moving edge cannot cross a sampled discontinuity; "
+                                 "plot each continuous piece separately")
+            for index, pair in enumerate(pieces):
+                lo, hi = sorted(map(graph.scaling.function, pair))
+                if lo <= min(a, b) and max(a, b) <= hi:
+                    break
+            else:
+                raise ValueError("get_area: interval crosses a sampled gap; fill each piece separately")
+        else:
+            index = 0
+        rows = graph.node.values
+        n = (len(rows) + 1) // len(pieces) - 1
+        start = index * (n + 1)
+        placed = _placed_points(graph, np.asarray(rows[start:start+n], dtype=float))
+        point = _area_reader(graph)
+        first, last = point(a), point(b)
+        # The same placement rule as traced edges: if the drawing was
+        # shifted relative to its axes, select knots in their new positions.
+        drawn = self._drawn_map(graph, "get_area")
+        if drawn is None and getattr(graph, "_plotted_on", None) is not None:
+            xs = [float(graph.scaling.function(t)) for t in np.linspace(*pieces[index], n)]
+            if xs[0] > xs[-1]:
+                xs, placed = xs[::-1], placed[::-1]
+        else:
+            xs = [_number_or_expr(self.p2c(p)[0]) for p in placed]
+        inside = []
+        for x, p in zip(xs, placed, strict=True):
+            before, after = x <= a, x >= b
+            if (not isinstance(before, X.Expr) and before) or (not isinstance(after, X.Expr) and after):
+                continue
+            if isinstance(after, X.Expr):
+                p = [X.where(after, last[i], p[i]) for i in range(2)]
+            if isinstance(before, X.Expr):
+                p = [X.where(before, first[i], p[i]) for i in range(2)]
+            inside.append(p)
+        return [first, *inside, last]
+
     def _drawn_edge(self, graph, a, b, xs, what: str) -> list:
         """The graph as drawn over the interval, at the inputs `xs` (fixed fractions of
         [a, b]), in the scene. On the axes it was plotted on, unmoved relative to them, its
@@ -794,18 +903,21 @@ class GraphMethods:
         takes the graph's points; a sample whose parameter is outside the graph's range,
         where nothing is drawn, is not a point of the edge (it sits on the end it is
         beyond, so it adds nothing)."""
+        if reads_samples(graph):
+            return self._sampled_edge(graph, a, b)
+        point = _area_reader(graph)
         drawn = self._drawn_map(graph, what)
         if drawn is None:
-            return [_xyz(_traced(graph.function, x, what)) for x in xs]
+            return [_xyz(_traced(point, x, what)) for x in xs]
         M, c, x0, slope = drawn
-        start, end = _xyz(_traced(graph.function, a, what)), _xyz(_traced(graph.function, b, what))
+        start, end = _xyz(_traced(point, a, what)), _xyz(_traced(point, b, what))
         ts = [(x - x0) / slope for x in xs]
         if slope < 0:  # the drawn x falls as the parameter rises: the parameter's order, as Manim's points
             ts = ts[::-1]
         lo, hi = _ordered(graph.t_min, graph.t_max, True), _ordered(graph.t_min, graph.t_max, False)
         rows = np.empty((len(ts), 3), dtype=object)
         for i, t in enumerate(ts):
-            rows[i] = _xyz(_traced(graph.function, _ordered(_ordered(t, lo, False), hi, True), what))
+            rows[i] = _xyz(_traced(point, _ordered(_ordered(t, lo, False), hi, True), what))
         from palladion.mobject.frame import map_rows
 
         inside = []
@@ -944,27 +1056,72 @@ class GraphMethods:
         frame on which it moves pays a sampling of about ten times a plain graph's (some 70
         to 110 ms against 8 to 10 for k x^2 with its 50 terms, process start included).
         Fewer terms (`samples=`) cost less; where nothing it reads varies it is Manim's
-        numbers, sampled once at build."""
+        numbers, sampled once at build.
+
+        The function summed is the graph as captured (`_ordinate`): its traced formula, or
+        the chords of its samples, never its Python function called again (a name it reads
+        rebound since would give another curve than the one drawn). A sampled graph's is
+        plotted over the graph's data unless `x_range` says otherwise, and has no value where
+        [0, x] leaves the samples (beyond them, or across a discontinuity's gap): refused at
+        build, not a number where traced. A graph with neither (a bare curve) is Manim's."""
         from palladion.expr import summation
 
         traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or varies(y_intercept)
                   or varies(kwargs.get("x_range")))
-        f = graph.underlying_function
+        f = _ordinate(graph)
+        formula = getattr(graph, "_formula", None)
+        batch = not traced and _batchable(formula)
+        limits = None
+        if f is None:
+            f = graph.underlying_function
+        elif reads_samples(graph):
+            # Both ends of every trapezoid can lie on the graph and still
+            # bridge a gap. The entire integral must stay in the piece at 0.
+            times = graph._boundary_times()
+            for a, b in zip(times[::2], times[1::2], strict=True):
+                lo, hi = sorted((graph.scaling.function(a), graph.scaling.function(b)))
+                if lo <= 0 <= hi:
+                    limits = (float(lo), float(hi))
+                    break
+            if limits is None:
+                raise OutsideSamples("plot_antiderivative_graph: the samples do not cover the integration origin 0")
+            if kwargs.get("x_range") is None:
+                kwargs["x_range"] = tuple(self.x_axis.scaling.inverse_function(x) for x in limits)
         if not traced:
             y_intercept = constant(y_intercept)
+            # Evaluate bounded batches, never a potentially huge grid of
+            # samples times ordinates. The curve's own grid has 1024 rows.
+            if (batch or limits is not None) and samples <= 256:
+                use_vectorized = True
 
         def antideriv(x):
             if traced:
                 h = x / (samples - 1)  # numpy.linspace's step, its last value x itself
 
                 def term(k):
-                    return h * (f(k * h) + f((k + 1) * h)) / 2
+                    right = (k + 1) * h
+                    if limits is not None:
+                        right = X.where(X.eq(k, samples - 2), x, right)
+                    return h * (f(k * h) + f(right)) / 2
 
-                return summation(samples - 1, term) + y_intercept
+                total = summation(samples - 1, term) + y_intercept
+                if limits is not None:
+                    return X.where((x >= limits[0]) & (x <= limits[1]), total, math.nan)
+                return total
             if contains_expr(x):
                 raise TypeError("a constant graph's antiderivative is sampled at build")
-            x_vals = np.linspace(0, x, samples, axis=1 if use_vectorized else 0)
-            y_vals = np.vectorize(f)(x_vals)
+            if limits is not None and (np.any(x < limits[0]) or np.any(x > limits[1])):
+                raise OutsideSamples(f"plot_antiderivative_graph: the sum from 0 must stay inside the "
+                                     f"sampled piece {limits}; give an x_range inside that interval")
+            x_vals = np.linspace(0, x, samples, axis=-1)
+            if batch:
+                with np.errstate(all="ignore"):
+                    ys = _AtNumber(x_vals).value(formula, None)
+                y_vals = np.broadcast_to(ys, x_vals.shape)
+            elif limits is not None:
+                y_vals = f(x_vals)
+            else:
+                y_vals = _values_at(f, x_vals)
             return np.trapezoid(y_vals, x_vals) + y_intercept
 
         return self.plot(antideriv, use_vectorized=use_vectorized, **kwargs)
