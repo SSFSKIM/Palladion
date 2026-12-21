@@ -19,7 +19,8 @@ One exclusive sitting on the replacement `palladion-l4-spot2`,
 one boot for validation and timing. All 18 takes retained and
 strictly collected. Same inputs, device key sequences and decoded
 outputs across arms for each version; even the container hashes
-matched. Each file has 227 adjacent repeats.
+matched. Each file has 227 adjacent source holds. At every one the
+HEVC decode changed at least one sample from the previous position.
 
 | Route, original → edit | Typical pair, s | Six pairs, s | Positions/s |
 |---|---:|---:|---:|

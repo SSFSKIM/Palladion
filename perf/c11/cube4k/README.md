@@ -27,8 +27,9 @@ Four takes per row. Rate = 1,440 positions / sum of both file times,
 including holds and startup. Not GPU throughput. The cache cost an
 extra 0.694–0.720 s at 1080p and 3.733–4.039 s at 4K across the
 two mirrored comparisons per size. This includes the 8.060 s take.
-Both sizes had 59 adjacent repeats per file and only **one** prior
-key hit on the edit. Cache readbacks across the pair grew from
+Both sizes had 59 adjacent source holds per file and only **one**
+prior key hit on the edit. None of these holds had identical successive
+decoded pictures. Cache readbacks across the pair grew from
 1,998,950,400 to 7,995,801,600 bytes. The counter describes traffic,
 not how much of the difference it caused.
 
