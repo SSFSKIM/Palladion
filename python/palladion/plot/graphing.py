@@ -81,7 +81,7 @@ from ._values import constant, contains_expr, varies
 from .functions import ImplicitFunction, ParametricFunction, _GraphFormula, _point
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
-from ._strip_sample import OutsideSamples, reads_samples, sampler
+from ._strip_sample import OutsideSamples, chord, reads_samples, sampler, spans
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
 
@@ -305,19 +305,108 @@ def _strip_reader(axes, graph):
     return from_point
 
 
-def _secant(read, x, dx, *, sampled=True):
+def _formula_slope(formula):
+    """dy/dx of a traced plot's captured formula, in its parameter; NaN where the formula
+    is not finite (differentiation can drop a domain restriction: log(x) -> 1/x)."""
+    from ._derivative import derivative
+
+    slope, = derivative((formula,))
+    return X.where(abs(formula) < float("inf"), slope, float("nan"))
+
+
+def _at(expr, x):
+    value, = X.substitute((expr,), {0: x})
+    return fold(value)
+
+
+def _tangent(graph, dx):
+    """`x -> (run, rise)`, `graph`'s direction at data x, read from what it captured.
+    Without `dx` the tangent itself: a traced plot's formula differentiated, a sampled
+    plot's drawn chord (`chord`), neither a step that rounds away at any scale of x. With
+    `dx`, Manim's secant to x + dx, which on a sampled plot stays inside the piece that
+    holds x (`_secant`). A curve with neither (no Cartesian ordinate, or a formula that
+    does not differentiate) takes Manim's secant of 1e-8."""
+    sampled = reads_samples(graph)
+    if dx is None:
+        formula = getattr(graph, "_formula", None)
+        if formula is not None:
+            try:
+                slope = _formula_slope(formula)
+            except NotImplementedError:
+                pass
+            else:
+                return lambda x: (1.0, _at(slope, x))
+        elif sampled:
+            return chord(graph)
+        dx = 1e-8
+    read = _ordinate(graph) or graph.underlying_function
+    held = spans(graph) if sampled else None
+    return lambda x: _secant(read, x, dx, held)
+
+
+def _secant(read, x, dx, held=None):
+    """`(run, rise)` from x to x + dx, or where that leaves the sampled piece that holds x
+    (`held`: a sampled plot's pieces in data x) from x - dx: a secant joins two points of
+    one piece or is refused (NaN where x varies), never bridging a gap."""
+    def fits(a, b):
+        if held is None:
+            return True
+        lo, hi = _ordered(a, b, True), _ordered(a, b, False)
+        return reduce(lambda p, q: p | q, [(lo >= s) & (hi <= e) for s, e in held])
+
+    forward, backward = fits(x, x + dx), fits(x - dx, x)
+    if not (isinstance(forward, X.Expr) or isinstance(backward, X.Expr)):
+        if forward:
+            return x + dx - x, read(x + dx) - read(x)
+        if backward:
+            return x - (x - dx), read(x) - read(x - dx)
+        raise OutsideSamples(f"no secant of width {dx} at x={x} lies inside one piece of the sampled plot (its "
+                             f"pieces, in data x, are {held}): give a smaller dx, or omit it for the drawn chord")
     y = read(x)
-    try:
-        next_y = read(x + dx)
-    except OutsideSamples:
-        # At a sampled piece's end only the inward difference exists.
-        return np.array([x - (x - dx), y - read(x - dx)])
-    if sampled and isinstance(next_y, X.Expr):
-        # A live query outside a piece returns NaN rather than raising.
-        forward = abs(next_y) < math.inf
-        return np.array([X.where(forward, x + dx - x, x - (x - dx)),
-                         X.where(forward, next_y - y, y - read(x - dx))])
-    return np.array([x + dx - x, next_y - y])
+    return (X.where(forward, x + dx - x, x - (x - dx)),
+            X.where(forward, read(x + dx) - y, X.where(backward, y - read(x - dx), math.nan)))
+
+
+def _rise_over_run(vector):
+    run, rise = vector
+    if isinstance(run, X.Expr) or isinstance(rise, X.Expr):
+        return rise / run
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return float(np.float64(rise) / np.float64(run))
+
+
+def _derivative_pieces(held, scaling, x_range):
+    """The parameter pieces, on an x axis of `scaling`, of a sampled plot's derivative:
+    the plot's pieces (`held`, data x), clipped to `x_range` (parameters) where given. Each
+    end is a parameter whose x lies inside its piece: the round trip through a scaling need
+    not land on it (log10(1000.) is 2.9999999999999996)."""
+    def inside(v, up):
+        u = float(scaling.inverse_function(v))
+        for _ in range(8):
+            w = float(scaling.function(u))
+            if (w >= v) if up else (w <= v):
+                return u
+            u = math.nextafter(u, math.inf if up else -math.inf)
+        raise ValueError(f"plot_derivative_graph: x={v} has no parameter on these axes inside the sampled piece")
+
+    if x_range is not None:
+        ua, ub = sorted(float(constant(v)) for v in x_range[:2])
+        a, b = float(scaling.function(ua)), float(scaling.function(ub))
+    pieces = []
+    for lo, hi in held:
+        if x_range is None:
+            u1, u2 = inside(lo, True), inside(hi, False)
+        elif b < lo or a > hi:
+            continue
+        else:
+            u1 = ua if a >= lo else inside(lo, True)
+            u2 = ub if b <= hi else inside(hi, False)
+        if u1 <= u2:
+            pieces.append((u1, u2))
+    if not pieces:
+        raise ValueError(f"plot_derivative_graph: x_range={x_range} holds none of the sampled plot's pieces "
+                         f"(in data x, {held})")
+    return pieces
 
 
 def _strip_samples(edges, sample, factor):
@@ -445,7 +534,8 @@ class GraphMethods:
         line_config["color"] = color
         line_config["stroke_width"] = stroke_width
         axis = self.get_axis(index)
-        return line_func(axis.get_projection(point), point, **line_config)
+        foot = axis.get_projection(point)
+        return line_func(foot, point, **line_config)
 
     def get_vertical_line(self, point, **kwargs):
         return self.get_line_from_axis_to_point(0, point, **kwargs)
@@ -572,6 +662,9 @@ class GraphMethods:
 
     def get_graph_label(self, graph, label="f(x)", x_val=None, direction=RIGHT, buff: float = MED_SMALL_BUFF,
                         color=None, dot: bool = False, dot_config: dict | None = None):
+        """Manim's label. Without `x_val` it stands at the first of 100 inputs, right to
+        left over the plot, whose point is below the top of the frame (`_label_point`).
+        An `x_val` a sampled plot does not draw is refused."""
         from palladion.geometry import Dot
 
         from .axes import _shift_onto_screen
@@ -582,13 +675,7 @@ class GraphMethods:
             color = graph.get_color()
         label_object = self.x_axis._create_label_tex(label).set_color(color)
         if x_val is None:
-            # Search within the plot, not an extrapolation to the edge of the axes.
-            read = _ordinate(graph)
-            span = _plotted_ends(graph) if read is not None else self.x_range[:2]
-            for x in np.linspace(max(span), min(span), 100):
-                point = _graph_point(graph, read, x) if read is not None else self.input_to_graph_point(x, graph)
-                if point[1] < current_theme().frame_y_radius:
-                    break
+            point = _label_point(self, graph)
         else:
             point = self.input_to_graph_point(x_val, graph)
         label_object.next_to(point, direction, buff=buff)
@@ -888,51 +975,52 @@ class GraphMethods:
                 return max(1, min(_REGION_VERTICES_MAX, int(np.ceil(abs(hi - lo) / step))))
         raise AssertionError("the x axis's range is numbers")
 
-    def angle_of_tangent(self, x, graph, dx: float = 1e-8):
+    def angle_of_tangent(self, x, graph, dx: float | None = None):
+        """The angle of `graph`'s tangent at x (each of an array's), in its data
+        coordinates (`_tangent`): the derivative of a traced plot's formula, the chord a
+        sampled plot draws there. A given `dx` is Manim's secant to x + dx, kept inside
+        a sampled plot's piece; a sampled plot has no tangent outside its pieces."""
         from palladion.geometry._space import angle_of_vector
 
-        read = _ordinate(graph)
-        if read is None:
-            read = graph.underlying_function
-        return angle_of_vector(_secant(read, x, dx, sampled=reads_samples(graph)))
+        tangent = _tangent(graph, dx)
+        return _values_at(lambda v: angle_of_vector(np.array(tangent(v))), x)
 
-    def slope_of_tangent(self, x, graph, **kwargs):
-        return np.tan(self.angle_of_tangent(x, graph, **kwargs))
+    def slope_of_tangent(self, x, graph, dx: float | None = None):
+        """dy/dx of the direction `angle_of_tangent` takes, as its rise over its run (Manim
+        takes the tangent of the angle, which loses the slope's digits where it is steep)."""
+        tangent = _tangent(graph, dx)
+        return _values_at(lambda v: _rise_over_run(tangent(v)), x)
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
         """Plot dy/dx from the original graph's trace, independently of the axes.
 
         The derivative has a gap wherever the traced value is nonfinite.
-        A numbers-only function has no trace. Its derivative remains a sampled
-        secant; it cannot supply a live graph without an explicit formula.
+        A numbers-only function has no trace. Its derivative is sampled from the
+        chords the plot draws, over the pieces it sampled (within `x_range` where
+        given, split again at `discontinuities` where given); it cannot supply a live
+        graph without an explicit formula.
         """
-        from ._derivative import derivative
-
         formula = getattr(graph, "_formula", None)
         if formula is not None:
-            slope, = derivative((formula,))
-            # Differentiation can drop a domain restriction (log(x) -> 1/x).
-            slope = X.where(abs(formula) < float("inf"), slope, float("nan"))
+            slope = _formula_slope(formula)
 
             def deriv(x):
-                value, = X.substitute((slope,), {0: x})
-                return fold(value)
+                return _values_at(lambda v: _at(slope, v), x)
         else:
-            read = _ordinate(graph)
-            if read is not None and kwargs.get("x_range") is None:
-                scale = self.x_axis.scaling
-                if scale is graph.scaling:
-                    kwargs["x_range"] = (graph.t_min, graph.t_max)
-                else:
-                    kwargs["x_range"] = tuple(scale.inverse_function(x) for x in _plotted_ends(graph))
+            tangent = _tangent(graph, None)
+            x_range = kwargs.get("x_range")
+            if reads_samples(graph) and not varies(x_range):
+                pieces = _derivative_pieces(spans(graph), self.x_axis.scaling, x_range)
+                ends = (pieces[0][0], pieces[-1][1])
+                if x_range is not None and constant(x_range[0]) > constant(x_range[1]):
+                    ends = ends[::-1]
+                kwargs["x_range"] = (*ends, *([] if x_range is None else list(x_range)[2:]))
+                kwargs["_pieces"] = pieces
 
             def deriv(x):
                 if contains_expr(x):
                     raise TypeError("a sampled graph needs a numeric domain; plot its derivative explicitly")
-                if read is None:
-                    return self.slope_of_tangent(x, graph)
-                dx, dy = _secant(read, x, 1e-8)
-                return dy / dx
+                return _values_at(lambda v: _rise_over_run(tangent(v)), x)
 
         return self.plot(deriv, color=color, **kwargs)
 
@@ -1012,15 +1100,24 @@ class GraphMethods:
         return group
 
     def get_vertical_lines_to_graph(self, graph, x_range=None, num_lines: int = 20, **kwargs) -> VGroup:
+        """Manim's `num_lines` lines at evenly spaced inputs. Without `x_range` a plot's
+        lines spread evenly over the length of its drawn pieces, `num_lines` of them
+        whatever its gaps (one piece: Manim's linspace over it); ends that move give
+        lines at fixed fractions between them. An explicit `x_range` is Manim's
+        linspace, and an input a sampled plot does not draw is refused."""
         read = _ordinate(graph)
-        if x_range is None:
-            x_range = _plotted_ends(graph) if read is not None else self.x_range
+        if x_range is None and read is not None:
+            xs = _spread(_plotted_pieces(graph), num_lines)
+        else:
+            if x_range is None:
+                x_range = self.x_range
+            xs = _fractions(_fixed(x_range[0]), _fixed(x_range[1]), num_lines)
 
         def line(x):
             tip = _graph_point(graph, read, x) if read is not None else self.i2gp(x, graph)
             return self.get_vertical_line(tip, **kwargs)
 
-        return VGroup(*(line(x) for x in np.linspace(x_range[0], x_range[1], num_lines)))
+        return VGroup(*(line(x) for x in xs))
 
     def get_T_label(self, x_val, graph, label=None, label_color=None, triangle_size: float = MED_SMALL_BUFF,
                     triangle_color=WHITE, line_func=None, line_color=PURE_YELLOW) -> VGroup:
@@ -1039,6 +1136,101 @@ class GraphMethods:
                                         line_func=Line if line_func is None else line_func)
         T_label_group.add(triangle, v_line)
         return T_label_group
+
+
+_LABEL_CANDIDATES = 100  # Manim's get_graph_label search
+
+
+def _plotted_pieces(graph) -> list:
+    """A plot's drawn pieces in plotted x, each `(start, end)` in the graph's direction:
+    its range less each discontinuity's gap, as sampled (`_boundary_times`), through its
+    scaling as `_plotted_ends`."""
+    scaling = getattr(graph, "scaling", None)
+    identity = scaling is None or (type(scaling) is LinearBase and scaling.scale_factor == 1)
+    ends = [_fixed(t if identity else scaling.function(_fixed(t))) for t in graph._boundary_times()]
+    return list(zip(ends[0::2], ends[1::2], strict=True))
+
+
+def _on_pieces(pieces, x):
+    """Whether input `x` is drawn: a bool, or a condition where `x` is an expression."""
+    spans = [(_ordered(a, b, True), _ordered(a, b, False)) for a, b in pieces]
+    if not isinstance(x, X.Expr):
+        return any(lo <= x <= hi for lo, hi in spans)
+    return reduce(X.logical_or, [(x >= lo) & (x <= hi) for lo, hi in spans])
+
+
+def _fractions(a, b, n) -> list:
+    """`np.linspace(a, b, n)` where both ends are numbers; else the inputs at the same
+    fixed fractions of the moving interval, its ends exactly `a` and `b`."""
+    if not varies((a, b)):
+        return list(np.linspace(a, b, n))
+    fs = np.linspace(0., 1., n)
+    return [a if i == 0 else b if i == len(fs) - 1 else a + (b - a) * float(f) for i, f in enumerate(fs)]
+
+
+def _spread(pieces, n) -> list:
+    """`n` inputs evenly spaced along the drawn pieces laid end to end (a gap takes none),
+    in the graph's direction. Pieces that are more than one are fixed (a moving range
+    takes no discontinuities)."""
+    if len(pieces) == 1:
+        return _fractions(*pieces[0], n)
+    widths = [abs(b - a) for a, b in pieces]
+    xs = []
+    for s in np.linspace(0., sum(widths), n):
+        for k, ((a, b), w) in enumerate(zip(pieces, widths, strict=True)):
+            if s <= w or k == len(pieces) - 1:
+                break
+            s -= w
+        xs.append(b if s >= w else a + math.copysign(s, b - a))
+    return xs
+
+
+def _label_point(axes, graph):
+    """Manim's default label point: the first of 100 inputs, from the plot's right end to
+    its left, whose point is below the top of the frame, else the last tried. A plot is
+    searched over its own span (not an extrapolation to the axes' edge) and a gap's
+    inputs are skipped. Where the ends or the heights vary the choice is made at each
+    frame by one loop over the same candidates (inputs at fixed fractions of the moving
+    span), not 100 unrolled ones."""
+    read = _ordinate(graph)
+    radius = current_theme().frame_y_radius
+    if read is None:
+        pieces, (a, b) = None, axes.x_range[:2]
+
+        def at(x):
+            return _traced(lambda v: axes.input_to_graph_point(v, graph), x, "get_graph_label")
+    else:
+        pieces, (a, b) = _plotted_pieces(graph), _plotted_ends(graph)
+        pieces = pieces if len(pieces) > 1 else None
+
+        def at(x):
+            return _graph_point(graph, read, x)
+
+    hi, lo = _ordered(a, b, False), _ordered(a, b, True)
+    if not varies((hi, lo)):
+        point = None
+        for x in np.linspace(hi, lo, _LABEL_CANDIDATES):
+            if pieces is not None and not _on_pieces(pieces, x):
+                continue
+            point = at(x)
+            if isinstance(point[1], X.Expr):
+                break  # the heights vary: chosen at each frame, below
+            if point[1] < radius:
+                return point
+        else:
+            return point
+
+    last = _LABEL_CANDIDATES - 1
+
+    def candidate(k, chosen, found):
+        x = hi + (lo - hi) * (k / last)
+        below = at(x)[1] < radius
+        if pieces is not None:
+            below = X.logical_and(below, _on_pieces(pieces, x))
+        return X.where(found, chosen, x), X.logical_or(found, below)
+
+    chosen, _ = X.loop(_LABEL_CANDIDATES, (X.lift(hi), False), candidate)
+    return at(chosen)
 
 
 def plot_line_graph(axes, x_values, y_values, z_values=None, line_color=PURE_YELLOW, add_vertex_dots: bool = True,

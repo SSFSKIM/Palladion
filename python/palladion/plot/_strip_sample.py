@@ -37,7 +37,7 @@ from palladion.expr import Expr
 from ._values import constant
 from .scale import LinearBase
 
-__all__ = ["sampler", "reads_samples", "OutsideSamples"]
+__all__ = ["sampler", "chord", "spans", "reads_samples", "OutsideSamples"]
 
 
 class OutsideSamples(ValueError):
@@ -64,9 +64,7 @@ def sampler(graph):
     and the callable raises ValueError for a number `x` outside the sampled pieces
     (beyond the range, or inside a declared discontinuity's gap)."""
     pieces, sx, sy = _pieces(graph)
-
-    standalone = getattr(graph, "_plotted_on", None) is None
-    spacing = graph.scaling if standalone and type(graph.scaling) is not LinearBase else None
+    spacing = _spacing(graph)
 
     @cache
     def tables():
@@ -88,6 +86,46 @@ def sampler(graph):
         return float(sy.function(_fixed(pieces, sx, float(x))))
 
     return at
+
+
+def chord(graph):
+    """`x -> (run, rise)` of sampled plot `graph` at data x: the drawn segment that holds
+    `x`, between its two samples in data coordinates (the right one at an interior sample,
+    the inward one at a piece's end). Floats for a number `x`, expressions for one that
+    varies (NaN outside the pieces), the same numbers either way. It is the tangent of what
+    is drawn whatever the scale of x: no difference step to round away, or to reach across
+    a gap. Raises as `sampler` does."""
+    pieces, sx, sy = _pieces(graph)
+    spacing = _spacing(graph)
+    uniform = (sx if getattr(graph, "_plotted_on", None) is not None else spacing or sx).inverse_function
+    segs = [(np.array([float(sx.function(t)) for t in ts]), np.array([float(sy.function(v)) for v in vs]), lo, hi)
+            for ts, vs, lo, hi in pieces]
+
+    def at(x):
+        if isinstance(x, Expr):
+            c = constant(x)
+            if c is None:
+                return _moving_chord(segs, x, uniform)
+            x = c
+        x = float(x)
+        for xs, ys, lo, hi in segs:
+            if lo <= x <= hi:
+                k = min(max(int(np.searchsorted(xs, x, side="right")) - 1, 0), len(xs) - 2)
+                return float(xs[k + 1] - xs[k]), float(ys[k + 1] - ys[k])
+        raise _outside(pieces, x)
+
+    return at
+
+
+def spans(graph) -> list:
+    """The data x of sampled plot `graph`'s pieces, `(lo, hi)` each, ascending."""
+    return [(lo, hi) for *_, lo, hi in _pieces(graph)[0]]
+
+
+def _spacing(graph):
+    """A standalone graph's scaling, where its samples are uniform in it and not in x."""
+    standalone = getattr(graph, "_plotted_on", None) is None
+    return graph.scaling if standalone and type(graph.scaling) is not LinearBase else None
 
 
 def _pieces(graph):
@@ -170,9 +208,38 @@ def _fixed(pieces, sx, x: float) -> float:
             return float(vs[k] if u == ts[k] else vs[k + 1])
         w = (u - ts[k]) / (ts[k + 1] - ts[k])
         return float(vs[k] + w * (vs[k + 1] - vs[k]))
-    spans = ", ".join(f"[{lo:g}, {hi:g}]" for *_, lo, hi in pieces)
-    raise OutsideSamples(f"x={x} is outside the samples of the sampled plot (its pieces, in data x, are "
-                     f"{spans}): sample inside its range, or plot it over a range that holds x")
+    raise _outside(pieces, x)
+
+
+def _outside(pieces, x) -> OutsideSamples:
+    held = ", ".join(f"[{lo:g}, {hi:g}]" for *_, lo, hi in pieces)
+    return OutsideSamples(f"x={x} is outside the samples of the sampled plot (its pieces, in data x, are "
+                          f"{held}): sample inside its range, or plot it over a range that holds x")
+
+
+def _moving_chord(segs, x: Expr, uniform) -> tuple:
+    """`chord` at an `x` that varies. Per piece a table of its segments, each held over two
+    entries so a read inside one is that segment's numbers exactly (an interpolated read
+    of a sample need not be, `X.sampled`); the segment is located by the samples' spacing
+    (uniform in `uniform(x)`), then corrected by one against the samples' own x."""
+    run = rise = X.lift(math.nan)
+    w = uniform(x)
+    for xs, ys, lo, hi in reversed(segs):
+        m = len(xs) - 1
+        rows = np.repeat(np.column_stack((xs[:-1], xs[1:], ys[:-1], ys[1:])), 2, axis=0)
+        table = X.SampledTable(0, 2 * m - 1, rows)
+
+        def seg(i, c, table=table):
+            return X.sampled(table, 2 * i + .5, c)
+
+        a, b = float(uniform(xs[0])), float(uniform(xs[-1]))
+        i = X.lift(0.) if a == b else X.minimum(m - 1, X.maximum(0, X.floor((w - a) * (m / (b - a)))))
+        i = X.where((i < m - 1) & (x >= seg(i, 1)), i + 1, i)
+        i = X.where((i > 0) & (x < seg(i, 0)), i - 1, i)
+        inside = (x >= lo) & (x <= hi)
+        run = X.where(inside, seg(i, 1) - seg(i, 0), run)
+        rise = X.where(inside, seg(i, 3) - seg(i, 2), rise)
+    return run, rise
 
 
 def _moving(tables, x: Expr, u: Expr, spacing) -> Expr:
