@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The initial 23 timelines covered **31,668 positions**, and the edits
+The 26 timelines cover **36,177 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 17 origin groups and eight asset labels
+used by W-illus) visible. The 18 origin groups and eight asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -160,10 +160,9 @@ Keep fidelity issues visible when picking shots:
 
 ### Mixed camera and deformation
 
-[Volume](volume/README.md) adds 1,103 positions to the initial 31,668,
-for 32,771 across those 24 shots. Count the determinant origin once
-across Volume, area_scale and row_swap. The comparisons below predate
-this addition.
+[Volume](volume/README.md) adds 1,103 positions. Count the determinant
+origin once across Volume, area_scale and row_swap. The comparisons
+below predate this addition.
 
 ## How much would a retained picture help?
 
@@ -250,6 +249,6 @@ edited cuts as holdouts.
 
 ## Unfiltered chapter sample
 
-[The chain rule](../panel/chain/README.md) adds a lesson chosen without
-filtering for engine support. Keep the chapter together when counting
-origins. It is development material, not a new holdout.
+[The chain rule](../panel/chain/README.md) adds two shots chosen without
+filtering for engine support. Its 3,406 positions count as one origin.
+It is development material, not a new holdout.
