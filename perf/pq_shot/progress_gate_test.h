@@ -5,6 +5,9 @@
 
 namespace pqprogress {
 inline void gateControls() {
+#if PQ_STROKE_REPLAY
+  palladion::pq::cubic::controls();
+#endif
   namespace s=palladion::schema;
   namespace t=palladion::render::tier0;
   using tier0_test::Outline;
