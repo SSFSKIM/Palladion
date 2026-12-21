@@ -170,10 +170,10 @@ def edit(shot, dest):
     dest.write_text(source.replace(old, new))
 
 
-def _build(shot, dest, out, env):
+def _build(shot, dest, out, env, *, args=()):
     from palladion.ir import container, schema_fb as fb
 
-    proc = subprocess.run([sys.executable, str(dest), "--build", "--no-cache", "--out", str(out)],
+    proc = subprocess.run([sys.executable, str(dest), *args, "--build", "--no-cache", "--out", str(out)],
                           env=env, cwd=ROOT, capture_output=True, timeout=180)
     evidence.require(proc.returncode != 4, "missing locked asset")
     evidence.require(proc.returncode == 0, f"scene build exit {proc.returncode}")
