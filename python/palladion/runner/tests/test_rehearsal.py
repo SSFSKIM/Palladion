@@ -119,7 +119,9 @@ def test_the_same_script_rehearses_from_its_command_line(tmp_path, runtime):  # 
     project(tmp_path)
     script = tmp_path / "scene.py"
     script.write_text(SCRIPT)
-    env = {**os.environ, "PYTHONPATH": str(ROOT / "python"), "PALLADION_BLOB_ROOT": str(tmp_path / "blobs")}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (
+        ROOT / "python", ROOT / "python/palladion_materializer/src"))),
+           "PALLADION_BLOB_ROOT": str(tmp_path / "blobs")}
 
     def go(*flags):
         return subprocess.run([sys.executable, str(script), *flags], env=env, capture_output=True, text=True)
