@@ -1528,7 +1528,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         // short, and N3 refuses the instance by name ("has no surface to bind"). A surface that does not fit the form
         // (its planes, formats, usage or extent) fails the attempt by name below, before N3 reads a plane of it.
         Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
-        const graph::Form* form = surface >= 0 ? surfaceRoot(ds, *j.job.registry) : nullptr;
+        // A job without a registry is left to instantiate's own refusal of it.
+        const graph::Form* form = surface >= 0 && j.job.registry ? surfaceRoot(ds, *j.job.registry) : nullptr;
         if (sink && form)
           if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface))) {
             const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;

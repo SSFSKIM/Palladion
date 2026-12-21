@@ -715,9 +715,9 @@ TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
 // A ring whose surfaces do not fit the surface form: the engine refuses each by name before N3 reads a plane of it, and
 // the job fails without a throw reaching a pool thread (this test catches nothing).
 TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
-  const auto plane = [](gpu::Format f, U width, U height, std::uint32_t usage = gpu::kTexStorage) {
+  const auto plane = [](gpu::Format f, U width, U height, std::uint32_t usage = gpu::kTexStorage, U layers = 1) {
     gpu::PlaneDesc p;
-    p.texture = {f, width, height, 1, 1, 1, usage};
+    p.texture = {f, width, height, layers, 1, 1, usage};
     return p;
   };
   const auto make = [](std::vector<gpu::PlaneDesc> planes) -> MakeSurface {
@@ -738,6 +738,8 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
                                      plane(gpu::Format::R8Unorm, e.width / 2, e.height / 2)}), "is of format"},
       {"no storage usage", make({plane(gpu::Format::R8Unorm, e.width, e.height, gpu::kTexSampled),
                                  plane(gpu::Format::RG8Unorm, e.width / 2, e.height / 2)}), "lacks the component's usage"},
+      {"an array plane", make({plane(gpu::Format::R8Unorm, e.width, e.height, gpu::kTexStorage, 2),
+                               plane(gpu::Format::RG8Unorm, e.width / 2, e.height / 2)}), "2 layers"},
       {"another extent", make({plane(gpu::Format::R8Unorm, 2 * e.width, e.height),
                                plane(gpu::Format::RG8Unorm, e.width, e.height / 2)}), "not the picture's even extent"},
   };

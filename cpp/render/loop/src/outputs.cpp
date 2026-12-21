@@ -312,6 +312,11 @@ std::string surface_refusal(const Form& form, const gpu::Surface& surface, U wid
       return plane + " is of format " + std::to_string(int(p.texture.format)) + ", not the component's " +
              std::to_string(int(c.format));
     if ((p.texture.usage & c.usage) != c.usage) return plane + " lacks the component's usage";
+    // A component is one 2D texture of one level and one sample (the kernels' RWTexture2D): an array, a mip chain or
+    // a multisampled plane would bind a view of another type.
+    if (p.texture.layers != 1 || p.texture.levels != 1 || p.texture.samples != 1)
+      return plane + " has " + std::to_string(p.texture.layers) + " layers, " + std::to_string(p.texture.levels) +
+             " levels and " + std::to_string(p.texture.samples) + " samples, not one of each";
   }
   if (form.id == kSurfaceForm) {
     const Extent x = even_extent(width, height);
