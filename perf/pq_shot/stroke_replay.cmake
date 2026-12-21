@@ -1,12 +1,9 @@
 # Opt-in single-TU CPU experiment. The ordinary bridge, opening and
 # independent linked stock library remain available and unmodified.
-if(NOT TARGET pq-stroke24)
-  return()
-endif()
+cmake_minimum_required(VERSION 3.20)
 
 function(pq_stroke_replay)
-  set(source "${CMAKE_SOURCE_DIR}/cpp/curve/src/stroke.cpp")
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+  set(source "${root}/cpp/curve/src/stroke.cpp")
   file(SHA256 "${source}" sha)
   if(NOT sha STREQUAL "2038384e1d07bff051a0fe056120538e471a5c3f51fbb6192ada8290c78aae8e")
     message(FATAL_ERROR "Review exact cubic replay predicates against stroke.cpp")
