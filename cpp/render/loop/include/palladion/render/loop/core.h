@@ -222,6 +222,12 @@ enum class Mutation : std::uint8_t {
   CancelKillsCommitting,     // an attempt's cancel stamps and kills it while its commit is in flight  -> delivered
   StopLeavesRefusedOpen,     // a stopped job's commit refused after the stop leaves its position unended -> stopped
   StopRefusalUnstamped,      // ... its live attempt falls through to Superseded with no cause       -> stopped
+  // The kept readback hold's (S4, "The core accounts a kept hold as a holding of its own").
+  HoldUncounted,             // a released frame's kept hold is not accounted                            -> progress
+  HoldAsReturning,           // a kept hold is taken for a return under way                              -> progress
+  HoldForgottenAtCommit,     // ... is forgotten at the commit's answer, its sink's I/O still to end     -> progress
+  HoldDropStale,             // a hold's drop is no fresh evidence for the device judgement              -> progress
+  HoldMayBorrow,             // a position whose hold was refused is readmitted with a loan              -> progress
   LostDeliveredOnStop,       // a stopped job's winning commit never ends Delivered (the sink's answer lost) -> delivered
 };
 const char* name(Mutation);
@@ -464,6 +470,8 @@ struct Event {
     RangeRetired,    // att: a Device-pressure victim's retirement effect has run
     Fail,            // job; value = Failure; text; att (0: none): the engine fails the job by name (a readback hold
                      // refused for good, ignored once that attempt is dead; a sink's failed I/O)
+    HoldReleased,    // att; value = the charge that came back: readback holds it kept for its output are dropped (its
+                     // commit's I/O ended, or DiscardHold ran), reported after the drop
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -484,6 +492,9 @@ struct Event {
   std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
+  // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
+  // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
+  bool holdRefused = false;
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
   JobSpec spec;
@@ -649,6 +660,7 @@ enum class Cause : std::uint8_t {
   RecordTooLarge,  // a cold placement refused for good
   HolderEnds,      // a placement answered OwnEvent(AHolderEnds): its scope stalled, this frame ended
   LoansEnd,        // a placement answered OwnEvent(LoansEnd): redone without loans
+  HoldRefused,     // its output's readback hold was refused in the hook, its chunk lent: redone without a loan
 
 };
 const char* name(Source);
@@ -818,6 +830,10 @@ class Core {
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   Phase phase(AttemptId) const;
+  std::uint64_t holdCharged(AttemptId a) const {  // what its kept holds are counted at, their frame released
+    const auto it = holds_.find(a);
+    return it == holds_.end() ? 0 : it->second.bytes;
+  }
   bool needsInstance(AttemptId) const;  // source pins end once every reader and trust check is done
   std::uint32_t attemptLeases(AttemptId) const;
   JobId jobOf(AttemptId) const;
@@ -878,6 +894,7 @@ class Core {
     Req postponed;  // first Device ticket on which a pending free was given one more retry
     enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone, Placement } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
+    bool noLoanAsked = false;                  // its admission was asked without a loan (Effect::noLoan)
     bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
     bool granted = false;                      // a growth of its frame was granted (a grant's guarantee is owed)
     std::uint8_t regrows = 0;                  // budget-kind refusals after a grant answered by growing again
@@ -891,6 +908,7 @@ class Core {
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
     bool retry = false, reject = false;
+    std::string holdRefused;  // its output's readback hold was refused in the hook: which, by name
     std::uint64_t demand = 0;
     std::uint64_t countBefore = 0;
     bool trustAsked = false, trusted = false;
@@ -965,6 +983,9 @@ class Core {
     // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
     // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
     std::set<std::uint64_t> noLoanUnits;
+    // The units whose output's readback hold was refused with a loan (S4), by role: each is admitted without one until
+    // the position commits. Not noLoanUnits, which a recorded round clears: the hook that asks runs after that.
+    std::set<std::uint64_t> holdNoLoan;
     bool exactReplay = false;  // fresh Device replay, including any newly required producer
   };
   struct Stream {
@@ -1022,6 +1043,15 @@ class Core {
     bool releasing = false;
     std::uint32_t recordings = 0;  // live recordings on it
     bool child = false;            // admitted on the master class's child budget
+    bool noLoan = false;           // admitted without a loan (Effect::noLoan)
+  };
+  // What an attempt's kept readback holds leave charged once their frame is released (S4), from Released to
+  // HoldReleased: a holding of the attempt, revocable while it is Final or Eligible, a return under way once its
+  // commit or its discard is out. The attempt is not Gone while it has one.
+  struct HoldRec {
+    std::uint64_t bytes = 0;
+    bool child = false;       // on the master class's child
+    bool discarding = false;  // DiscardHold is out
   };
   struct Pending {  // an effect in flight that names a request, for matching its answer
     AttemptId att = 0;
@@ -1041,6 +1071,14 @@ class Core {
   void onAddJob(const Event&);
   void onCancel(const Event&);
   void onFail(const Event&);
+  void onHoldReleased(const Event&);
+  void discardHold(Attempt& a);  // drops what an attempt keeps for its output (once)
+  bool holdReturning() const;    // a kept hold's return is under way, whatever the winner does
+  std::uint64_t childHeldBytes() const;
+  std::uint64_t childHeldBy(const Attempt&) const;
+  static bool noLoanRole(const Position& p, std::uint64_t role) {
+    return p.noLoanUnits.count(role) || p.holdNoLoan.count(role);
+  }
   void onDescribed(const Event&);
   void onInstantiated(const Event&);
   void restartSuperseded(Attempt&, Effect::Kind, Req obsolete);
@@ -1188,6 +1226,7 @@ class Core {
   std::map<RangeId, Range> ranges_;
   std::map<Serial, Submission> submissions_;
   std::map<FrameId, FrameRec> frames_;
+  std::map<AttemptId, HoldRec> holds_;
   std::map<Req, Pending> pending_;
   std::map<Req, bool> earlyRoom_;  // room waiters that ran before their request's answer was processed
   Ledger ledger_;

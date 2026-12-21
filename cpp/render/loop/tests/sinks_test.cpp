@@ -125,6 +125,36 @@ TEST(LoopSinks, RawSinkTakesPositionsInOrderAndFailsByName) {
   EXPECT_NE(why, "");
 }
 
+// A position is committed before its I/O (sink.h, 5 and 7): one whose I/O fails counts among finish()'s, undelivered.
+TEST(LoopSinks, AFailedDeliveryStaysCommitted) {
+  media::LoopRawSinkOptions o;
+  o.format = format();
+  std::uint32_t asked = 0;
+  o.deliver = [&](std::uint32_t p, std::span<const std::uint8_t>) { return ++asked, p != 1; };
+  std::string why;
+  auto sink = media::createLoopRawSink(o, &why);
+  ASSERT_TRUE(sink) << why;
+  for (std::uint32_t p = 0; p < 3; ++p) sink->commit(output(p, pattern(p)));
+  EXPECT_NE(sink->failure().find("position 1 could not be delivered"), std::string::npos) << sink->failure();
+  EXPECT_EQ(asked, 2u) << "a failed stream was handed another position";
+  EXPECT_EQ(sink->finish(), 2u);
+}
+
+// A frame is delivered once the child's pipe took all of it: a child that ends without reading fails the position it
+// was handed (a frame larger than the pipe's buffer), not a later one or the finish.
+TEST(LoopSinks, AChildThatNeverReadsFailsItsOwnPosition) {
+  media::LoopReadbackSinkOptions o;
+  o.format = {512, 512, {30, 1}};
+  o.ffmpeg = "false";
+  o.output = "unused.mkv";
+  std::string why;
+  auto sink = media::createLoopReadbackSink(o, &why);
+  ASSERT_TRUE(sink) << why;
+  sink->commit(output(0, std::vector<std::uint8_t>(512 * 512 * 4, 7)));
+  EXPECT_NE(sink->failure().find("position 0"), std::string::npos) << sink->failure();
+  EXPECT_EQ(sink->finish(), 1u);
+}
+
 // ---- The engine on the trace device -------------------------------------------------------------------------------
 
 // The output kind's implementation (the stand-in's, or t.encode's) wrapped, test-only, to copy its product into an own
@@ -206,6 +236,8 @@ class Gpu {
   // A submission that overflows waits (up to 1 s) for this many submissions pending before it completes: the ones behind
   // it then complete right after it, before its retry is made.
   std::size_t overflowBehind = 0;
+  // True: that submission is not completed yet (asked again).
+  std::function<bool(const std::vector<SubmittedSegment>&)> pause;
   void submitted(gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
     std::lock_guard l(m_);
     subs_[s] = segs;
@@ -242,6 +274,10 @@ class Gpu {
       }
       if (segs.empty()) {
         std::this_thread::sleep_for(10us);
+        continue;
+      }
+      if (pause && pause(segs)) {
+        std::this_thread::sleep_for(50us);
         continue;
       }
       if (overflowBehind && overflow && p.size() < overflowBehind &&
@@ -611,12 +647,16 @@ TEST(SinkLoop, HoldRefusedForGoodEndsTheJob) {
   EXPECT_EQ(r.counts().retries, 0u) << "a hold refused for good was retried";
 }
 
-// A hold refused, not for good (the layer's OwnEvent(ReadsInHook)): the segment is rejected by name and the attempt
-// retries; the retry's output is held and delivered.
-TEST(SinkLoop, HoldRefusedInTheHookRetries) {
-  std::atomic<std::uint32_t> refused{0};
+// A hold refused in its hook (the layer's OwnEvent(ReadsInHook)) is a room condition (S4): its chunk was lent, so the
+// position goes cold once and is admitted without a loan; no retry is counted, and every position is delivered.
+TEST(SinkLoop, HoldRefusedInTheHookGoesColdWithoutALoan) {
+  std::atomic<std::uint32_t> lent{0}, unlent{0};
   Rig r(true, 0, 0, [&](EngineOptions& o) {
-    o.refuseHold = [&](std::uint32_t pos, std::uint32_t) { return pos == 1 && refused.fetch_add(1) == 0; };
+    o.refuseHold = [&](std::uint32_t pos, std::uint32_t, bool noLoan) {
+      if (pos != 1) return false;
+      ++(noLoan ? unlent : lent);
+      return !noLoan;
+    };
   });
   Collected c;
   r.start(4, 2, c.sink());
@@ -624,19 +664,62 @@ TEST(SinkLoop, HoldRefusedInTheHookRetries) {
   const CoreCounters k = r.counts();
   std::printf("[sinks] hold refused in the hook: attempts %llu retries %llu cold %llu\n", (unsigned long long)k.attempts,
               (unsigned long long)k.retries, (unsigned long long)k.cold);
-  EXPECT_GE(refused.load(), 2u);
-  EXPECT_EQ(k.retries, 1u) << "the refused hold's segment was not retried in its attempt";
+  EXPECT_EQ(lent.load(), 1u) << "the position borrowed again";
+  EXPECT_EQ(unlent.load(), 1u);
+  EXPECT_EQ(k.retries, 0u) << "a refused hold was counted as a retry";
+  EXPECT_EQ(k.cold, 1u);
   expectFrames(c, 4);
   expectDelivered(r, 4);
 }
 
-// ... and past the retry bound, the job ends by name.
-TEST(SinkLoop, HoldRefusedEveryTimeEndsAtTheRetryBound) {
-  Rig r(true, 0, 0, [](EngineOptions& o) { o.refuseHold = [](std::uint32_t pos, std::uint32_t) { return pos == 1; }; });
+// ... and refused again in the attempt admitted without a loan, the job ends by name: the position, slot and action.
+TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
+  std::atomic<std::uint32_t> asked{0}, slot{0};
+  Rig r(true, 0, 0, [&](EngineOptions& o) {
+    o.refuseHold = [&](std::uint32_t pos, std::uint32_t, bool) { return pos == 1 && ++asked; };
+    o.outputSlots = [&](AttemptId, std::uint32_t, const graph::Unit& u) {
+      std::vector<std::uint32_t> s = u.kind == graph::Unit::Kind::Frame ? heldSlotOf(u) : std::vector<std::uint32_t>{};
+      if (!s.empty()) slot = s.front();
+      return s;
+    };
+  });
   Collected c;
   r.start(4, 2, c.sink());
-  ASSERT_EQ(r.end(), Failure::RetryLimit) << r.text();
+  ASSERT_EQ(r.end(), Failure::HoldRefused) << r.text();
+  EXPECT_EQ(r.text(), "a readback hold was refused in an attempt admitted without loans: position 1: the readback hold "
+                      "of output slot " + std::to_string(slot.load()) + " was refused (ReadsInHook)");
+  EXPECT_EQ(asked.load(), 2u) << "one turn without a loan, then the end";
+  EXPECT_EQ(r.counts().retries, 0u);
   for (std::uint32_t p : c.got()) EXPECT_EQ(p, 0u) << "a position at or past the refused one reached the sink";
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(r.engine->holding().holds, 0u);
+}
+
+// A position whose work is final and whose products still wait for trust has released its frame: its output's hold is
+// kept, and the core counts its chunk (S4), until the commit. Its mark waits on the submission behind it, held here.
+TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
+  Rig r;
+  std::atomic<bool> seen{false};
+  std::atomic<std::uint64_t> charged{0};
+  const auto until = std::chrono::steady_clock::now() + 5s;
+  Engine* engine = r.engine.get();
+  r.gpu->pause = [&](const std::vector<SubmittedSegment>& segs) {
+    if (seen || std::chrono::steady_clock::now() > until) return false;
+    const bool first = std::any_of(segs.begin(), segs.end(), [](const SubmittedSegment& s) { return s.pos == 0; });
+    if (first) return r.w.td->pending().size() < 2;  // the mark is made behind another position's submission
+    engine->read([&](const Core& core) {
+      for (const auto& [id, a] : core.attemptRecords())
+        if (a.pos == 0 && core.phase(id) == Phase::Final && core.holdCharged(id)) charged = core.holdCharged(id), seen = true;
+    });
+    return !seen;
+  };
+  Collected c;
+  r.start(4, 3, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  EXPECT_TRUE(seen.load()) << "position 0 was never final with its hold counted";
+  EXPECT_GE(charged.load(), kFrame) << "the hold's charge is less than the output it keeps";
+  expectFrames(c, 4);
+  expectDelivered(r, 4);
 }
 
 // A readback hold the loop keeps is revoked when a placement behind it waits (the plan's "A readback hold the loop

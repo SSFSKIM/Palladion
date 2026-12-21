@@ -29,10 +29,12 @@
 // root's Readback slot (Recording::holdReadback) and keeps it with the attempt's unit; the commit hands it to the
 // stream's sink (Output::bytes) and drops it when the sink's commit returns; DiscardHold (a position never committed: a
 // revoked, superseded or stopped attempt) drops it on the stream's thread. Holds are dropped outside every engine lock,
-// never in a hook. A hold refused for good (Never: not a readback slot readable there, a slot its frame keeps, a
-// frame finished) fails the job by name at once (Failure::HoldRefused); any other refusal (OwnEvent: ReadsInHook, or
-// AHolderEnds) rejects the segment by name, and the attempt retries within the retry bound. A sink's failed I/O fails
-// the job by name (Failure::Sink) and refuses every later commit check of the job.
+// never in a hook. A hold outlives its frame's release: its chunk stays charged, so Released tells the core that charge
+// and HoldReleased, once the holds are dropped, that it came back (S4). A hold refused for good (Never: not a readback
+// slot readable there, a slot its frame keeps, a frame finished) fails the job by name at once (Failure::HoldRefused);
+// any other refusal (OwnEvent: ReadsInHook, or AHolderEnds) is told to the core, which goes cold and admits the unit
+// without a loan, once a position. A sink's failed I/O fails the job by name (Failure::Sink) and refuses every later
+// commit check of the job.
 //
 // Stand-ins (the plan's names; each replaced in one place when its owner lands):
 //   - standin::FrameContext is regions::FrameContext (S11, #393): the loop holds it per attempt from its start until its
@@ -51,6 +53,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -150,10 +153,10 @@ struct EngineOptions {
   // Tests only: told, at record, the output slots of each unit of an attempt's round that has any (the GPU a test plays
   // writes the output there).
   std::function<void(AttemptId att, std::uint32_t round, const std::vector<std::uint32_t>& slots)> onOutputSlots;
-  // Tests only: true answers that position's hold in that round as refused and not final, without asking the layer
-  // (the trace device's OwnEvent(ReadsInHook) needs a lent chunk larger than its charge and a budget without room for
-  // the rest, which nothing outside the layer can arrange).
-  std::function<bool(std::uint32_t pos, std::uint32_t round)> refuseHold;
+  // Tests only: true answers that position's hold in that round as the layer's OwnEvent(ReadsInHook), without asking the
+  // layer (which refuses so only over a lent chunk larger than its charge, in a budget without room for the rest);
+  // `noLoan`: its frame was admitted without a loan.
+  std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
 };
 
 class Engine {
@@ -258,20 +261,36 @@ class Engine {
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
-  // The slots of unit `u` (of a position described by `d`) holding its output, each with the segment of its last write.
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> outputSlots(const Described* d, const graph::Unit& u, AttemptId att,
-                                                                   std::uint32_t round) const;
-  // What an attempt keeps for its output: its readback holds, its latest round's first (the output a commit hands its
-  // sink), and the frames whose release waits on them.
-  struct Kept {
-    std::vector<std::unique_ptr<gpu::ReadbackHold>> holds;
-    std::vector<std::pair<FrameId, std::shared_ptr<gpu::Frame>>> frames;
+  // One output slot of a unit: the segment of its last write, the slot, and the output's node (one output in every
+  // round of the attempt, whose slot can move).
+  struct OutputSlot {
+    std::uint32_t segment = 0, slot = 0, node = 0;
   };
-  Kept takeHolds(AttemptId att);
-  // Drops the holds, then releases the frames that waited on them (posting their Released): outside every lock.
-  void letGo(Kept kept);
-  std::vector<std::unique_ptr<gpu::ReadbackHold>> collectHolds(AttRt& a);
-  bool keepsHolds(AttemptId att);  // under eM_
+  // The slots of unit `u` (of a position described by `d`) holding its output.
+  std::vector<OutputSlot> outputSlots(const Described* d, const graph::Unit& u, AttemptId att, std::uint32_t round) const;
+  // A readback hold of an output, with the chunk it keeps charged (holds of one chunk share its charge).
+  struct Held {
+    std::unique_ptr<gpu::ReadbackHold> hold;
+    std::uint64_t chunk = 0, charge = 0;
+    std::uint32_t round = 0, unit = 0, node = 0;
+  };
+  static std::uint64_t chargeOf(const std::vector<Held>& holds);  // each chunk once
+  // What an attempt keeps for its output of one frame, out of its units' tracks: from the frame's release, or from a
+  // take (below), until the holds are dropped. `holds` is the taker's alone once taken; the rest is under eM_.
+  struct Kept {
+    FrameId frame = 0;
+    std::vector<Held> holds;
+    std::size_t count = 0;     // the holds it was made with
+    std::uint64_t charge = 0;
+    bool announced = false;    // its charge went out with the frame's Released: HoldReleased gives it back
+    bool taken = false;        // by the commit or DiscardHold, which drops it
+  };
+  using KeptSet = std::vector<std::shared_ptr<Kept>>;
+  // Under eM_: moves the holds of an attempt's units into kept_, one record a frame (all, or one frame's).
+  void keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame = {});
+  KeptSet takeHolds(AttemptId att);
+  // Drops what was taken, outside every lock, then tells the core the charge that came back.
+  void dropHolds(AttemptId att, KeptSet kept);
   // A job's failure by name from the stream's thread (a sink's failed I/O): no later commit check of it passes.
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
@@ -346,12 +365,7 @@ class Engine {
   };
   std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   std::atomic<std::size_t> discardedHolds_{0};
-  // Under eM_: the output holds of attempts whose instance went before their commit (Eligible or committing).
-  std::map<AttemptId, std::vector<std::unique_ptr<gpu::ReadbackHold>>> outputHolds_;
-  // Under eM_: frames the core released while their attempt kept its output's holds (Eligible or committing): released,
-  // and their Released posted, when the holds go (the core counts such a frame as the attempt's, so a winner that needs
-  // its room revokes the attempt, S4, and the hold is discarded: the plan's "A readback hold the loop keeps").
-  std::map<AttemptId, std::vector<std::pair<FrameId, std::shared_ptr<gpu::Frame>>>> releaseAfterHolds_;
+  std::multimap<AttemptId, std::shared_ptr<Kept>> kept_;  // under eM_: output holds out of their units' tracks
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;

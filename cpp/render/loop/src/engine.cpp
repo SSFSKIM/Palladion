@@ -218,10 +218,15 @@ struct Engine::UnitTrack {
   Estimates::Key key;                // its shape, for the estimate its completion teaches (S6)
   bool recordedPosted = false;
   std::vector<std::pair<gpu::Serial, Event>> held;  // events made before its Recorded was posted
-  // Its output slots, each (segment of its last write, slot), and the readback holds its hooks took of them (S2), kept
-  // until the commit hands them to the sink or DiscardHold drops them.
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> outputs;
-  std::vector<std::unique_ptr<gpu::ReadbackHold>> holds;
+  // Its output slots, and the readback holds its hooks took of them (S2), kept until its frame's release moves them to
+  // the engine (kept_), or the commit or DiscardHold takes them.
+  std::vector<OutputSlot> outputs;
+  std::vector<Held> holds;
+  FrameId frame = 0;
+  bool noLoan = false;               // its frame was admitted without a loan
+  bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
+  std::weak_ptr<gpu::Frame> charged;  // its frame, and what its readback part was charged at (the hook's Held)
+  std::uint64_t readbackCharge = 0;
 };
 
 namespace {
@@ -257,6 +262,7 @@ struct Engine::AttRt {
   std::vector<std::shared_ptr<const graph::Instance>> rounds;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<UnitTrack>> tracks;  // (round, unit)
   std::map<std::pair<std::uint32_t, std::uint32_t>, FrameId> frames;                    // (round, unit)
+  std::set<FrameId> noLoan;  // of those, the ones admitted without a loan
 };
 
 struct Engine::JobRt {
@@ -700,17 +706,15 @@ Engine::Holding Engine::holding() {
       std::lock_guard tl(t->m);
       h.holds += t->holds.size();
     }
-  for (const auto& [id, fs] : releaseAfterHolds_) h.frames += fs.size();
-  for (const auto& [id, held] : outputHolds_)
-    for (const auto& x : held) h.holds += x != nullptr;
+  for (const auto& [id, k] : kept_) h.holds += k->count;
   h.discarded = discardedHolds_.load();
   return h;
 }
 
 // The production rule: each Output root's Readback product slot of the unit (the output kinds write their bytes there;
 // S16). A slot written nowhere in the unit (a retry that carries it) has no segment and takes no hold.
-std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const Described* d, const graph::Unit& u,
-                                                                         AttemptId att, std::uint32_t round) const {
+std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, const graph::Unit& u, AttemptId att,
+                                                    std::uint32_t round) const {
   std::vector<std::uint32_t> slots;
   if (options_.outputSlots) {
     slots = options_.outputSlots(att, round, u);
@@ -726,73 +730,70 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const D
         slots.push_back(s);
     }
   }
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+  std::vector<OutputSlot> out;
   std::vector<std::uint32_t> written;
   for (std::uint32_t s : slots)
     if (s < u.slots.size() && u.slots[s].last_segment >= 0) {
-      out.emplace_back(std::uint32_t(u.slots[s].last_segment), s);
+      out.push_back({std::uint32_t(u.slots[s].last_segment), s, u.slots[s].node});
       written.push_back(s);
     }
   if (options_.onOutputSlots && !written.empty()) options_.onOutputSlots(att, round, written);
   return out;
 }
 
-// An attempt's holds, the output a commit hands its sink first: the latest round's unit that writes the output (a round
-// that rewrote it supersedes what an earlier round held). With none there, the first is no output at all (the sink then
-// fails by name), never an earlier round's bytes. Under the engine's lock, then each track's.
-std::vector<std::unique_ptr<gpu::ReadbackHold>> Engine::collectHolds(AttRt& a) {
-  std::vector<std::unique_ptr<gpu::ReadbackHold>> out;
-  bool first = true;
-  for (auto t = a.tracks.rbegin(); t != a.tracks.rend(); ++t) {
-    UnitTrack& u = *t->second;
-    std::lock_guard l(u.m);
-    if (first && !u.outputs.empty()) {
-      first = false;
-      if (u.holds.empty()) out.push_back(nullptr);  // the writer took none: no bytes to hand
-    }
-    for (auto& h : u.holds) out.push_back(std::move(h));
-    u.holds.clear();
+std::uint64_t Engine::chargeOf(const std::vector<Held>& holds) {
+  std::map<std::uint64_t, std::uint64_t> chunks;
+  for (const Held& h : holds) chunks[h.chunk] = std::max(chunks[h.chunk], h.charge);
+  std::uint64_t b = 0;
+  for (const auto& [chunk, charge] : chunks) b += charge;
+  return b;
+}
+
+void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
+  std::map<FrameId, std::shared_ptr<Kept>> made;
+  for (auto& [ru, t] : a.tracks) {
+    std::lock_guard l(t->m);
+    if ((frame && t->frame != *frame) || t->holds.empty()) continue;
+    auto& k = made[t->frame];
+    if (!k) k = std::make_shared<Kept>();
+    k->frame = t->frame;
+    for (Held& h : t->holds) k->holds.push_back(std::move(h));
+    t->holds.clear();
   }
+  for (auto& [id, k] : made) {
+    k->count = k->holds.size();
+    k->charge = chargeOf(k->holds);
+    kept_.emplace(att, std::move(k));
+  }
+}
+
+Engine::KeptSet Engine::takeHolds(AttemptId att) {
+  std::lock_guard l(eM_);
+  if (auto a = atts_.find(att); a != atts_.end()) keepHolds(att, *a->second);
+  KeptSet out;
+  for (auto [it, end] = kept_.equal_range(att); it != end; ++it)
+    if (!it->second->taken) {
+      it->second->taken = true;
+      out.push_back(it->second);
+    }
   return out;
 }
 
-// What an attempt keeps for its output: in its units' tracks while the engine holds its instance, then (an Eligible or
-// committing attempt whose instance went first) in outputHolds_; and the frames whose release waits on the holds.
-Engine::Kept Engine::takeHolds(AttemptId att) {
-  std::lock_guard l(eM_);
-  Kept k;
-  if (auto it = outputHolds_.find(att); it != outputHolds_.end()) {
-    k.holds = std::move(it->second);
-    outputHolds_.erase(it);
-  } else if (auto a = atts_.find(att); a != atts_.end()) {
-    k.holds = collectHolds(*a->second);
-  }
-  if (auto it = releaseAfterHolds_.find(att); it != releaseAfterHolds_.end()) {
-    k.frames = std::move(it->second);
-    releaseAfterHolds_.erase(it);
-  }
-  return k;
-}
-
-bool Engine::keepsHolds(AttemptId att) {
-  if (auto it = outputHolds_.find(att); it != outputHolds_.end())
-    for (const auto& h : it->second)
-      if (h) return true;
-  if (auto a = atts_.find(att); a != atts_.end())
-    for (const auto& [ru, t] : a->second->tracks) {
-      std::lock_guard tl(t->m);
-      if (!t->holds.empty()) return true;
-    }
-  return false;
-}
-
-void Engine::letGo(Kept kept) {
-  kept.holds.clear();
-  for (auto& [id, f] : kept.frames) {
-    if (f) f->release();
+void Engine::dropHolds(AttemptId att, KeptSet kept) {
+  for (auto& k : kept) {
+    k->holds.clear();
+    // Its frame's release may be announcing its charge now: whichever of the two comes second finds the other's mark.
+    std::lock_guard l(eM_);
+    for (auto [it, end] = kept_.equal_range(att); it != end; ++it)
+      if (it->second == k) {
+        kept_.erase(it);
+        break;
+      }
+    if (!k->announced) continue;
     Event r;
-    r.kind = Event::Kind::Released;
-    r.frame = id;
+    r.kind = Event::Kind::HoldReleased;
+    r.att = att;
+    r.value = k->charge;
     post(r);
   }
 }
@@ -1012,15 +1013,10 @@ void Engine::reclaim() {
   std::vector<AttemptId> gone;
   std::map<Key, std::pair<std::uint64_t, ClaimState>> claims;
   std::set<JobId> finished;
-  std::set<AttemptId> awaitingCommit;  // of those, the ones whose output may still be committed
   {
     std::lock_guard l(coreM_);
     for (AttemptId id : ids)
-      if (!core_.needsInstance(id)) {
-        gone.push_back(id);
-        const Phase p = core_.phase(id);
-        if (p == Phase::Eligible || p == Phase::Committing) awaitingCommit.insert(id);
-      }
+      if (!core_.needsInstance(id)) gone.push_back(id);
     for (const auto& [k, c] : core_.claims()) claims[k] = {c.gen, c.state};
     for (auto& [j, head] : heads) {
       head = core_.committed(j, 0);
@@ -1034,10 +1030,7 @@ void Engine::reclaim() {
     std::lock_guard l(eM_);
     for (AttemptId id : gone) {
       if (auto it = atts_.find(id); it != atts_.end()) {
-        // Its instance goes before its commit: the output's holds stay until the commit takes them or the core discards
-        // them (DiscardHold); any other attempt's go with its instance, outside the lock.
-        if (awaitingCommit.count(id))
-          if (auto held = collectHolds(*it->second); !held.empty()) outputHolds_[id] = std::move(held);
+        keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
         drop.push_back(std::move(it->second));
         atts_.erase(it);
       }
@@ -1154,7 +1147,10 @@ void Engine::execSched(const Effect& e) {
         a.frame = ++nextFrame_;
         a.value = adm.frame->reserved();  // what the budget charged: the layer's, not the core's estimate of it
         frames_[a.frame] = adm.frame;
-        if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = a.frame;
+        if (auto it = atts_.find(e.att); it != atts_.end()) {
+          it->second->frames[{e.round, e.unit}] = a.frame;
+          if (e.noLoan) it->second->noLoan.insert(a.frame);
+        }
         post(a);
       } else if (adm.refused.waits() && budget.whenRoom(adm.refused.ticket(), [in = inbox_, req = e.req] {
                    Event r;
@@ -1216,14 +1212,6 @@ void Engine::execSched(const Effect& e) {
       return;
     }
     case Effect::Kind::Release: {
-      // A frame of an attempt that keeps its output's holds for its commit is released when the holds go (letGo): until
-      // then the core counts it as the attempt's, a revocable holding (S4).
-      bool awaiting = false;
-      if (e.att) {
-        std::lock_guard l(coreM_);
-        const Phase p = core_.phase(e.att);
-        awaiting = p == Phase::Eligible || p == Phase::Committing;
-      }
       std::shared_ptr<gpu::Frame> f;
       {
         std::lock_guard l(eM_);
@@ -1231,15 +1219,24 @@ void Engine::execSched(const Effect& e) {
           f = std::move(it->second);
           frames_.erase(it);
         }
-        if (awaiting && keepsHolds(e.att)) {
-          releaseAfterHolds_[e.att].emplace_back(e.frame, std::move(f));
-          return;
+        if (auto a = atts_.find(e.att); a != atts_.end()) {
+          for (auto& [ru, t] : a->second->tracks)
+            if (std::lock_guard tl(t->m); t->frame == e.frame) t->frameReleased = true;
+          keepHolds(e.att, *a->second, e.frame);
         }
       }
       if (f) f->release();
       Event r;
       r.kind = Event::Kind::Released;
       r.frame = e.frame;
+      // The charge its output's holds leave past its finish: until here the frame's own, from here the core's to count
+      // until HoldReleased, which a drop posts only once the charge has been announced (one lock for both).
+      std::lock_guard l(eM_);
+      for (auto [it, end] = kept_.equal_range(e.att); it != end; ++it)
+        if (Kept& k = *it->second; k.frame == e.frame && !k.announced) {
+          k.announced = true;
+          r.value += k.charge;
+        }
       post(r);
       return;
     }
@@ -1868,6 +1865,8 @@ void Engine::doRecord(const Effect& e) {
       if (keep && keep->plan && inst && e.unit < inst->units.size()) t->key = estimateKey(keep->plan, *inst, e.unit);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
+      t->frame = e.frame;
+      t->noLoan = a.noLoan.count(e.frame) > 0;
     }
     if (auto f = frames_.find(e.frame); f != frames_.end()) frame = f->second;
   }
@@ -1881,7 +1880,30 @@ void Engine::doRecord(const Effect& e) {
   t->unit = e.unit;
   t->round = e.round;
   t->inst = inst;
-  if (readsBytes) t->outputs = outputSlots(keep.get(), u, e.att, e.round);
+  if (readsBytes) {
+    t->outputs = outputSlots(keep.get(), u, e.att, e.round);
+    t->charged = frame;
+    t->readbackCharge = frameCharge(gpu::Reservation{.readback = u.reservation.readback});
+    // This round writes these outputs again: what an earlier one held of them goes first, before the placement that
+    // may need its chunk. The frame is the attempt's still, so the charge is the frame's again (nothing to tell).
+    std::vector<Held> superseded;
+    std::lock_guard l(eM_);
+    if (auto it = atts_.find(e.att); it != atts_.end() && !t->outputs.empty())
+      for (auto& [ru, other] : it->second->tracks) {
+        if (ru.first >= e.round) continue;
+        std::lock_guard tl(other->m);
+        for (auto h = other->holds.begin(); h != other->holds.end();) {
+          const bool again = std::any_of(t->outputs.begin(), t->outputs.end(),
+                                         [&](const OutputSlot& o) { return o.node == h->node; });
+          if (!again) {
+            ++h;
+            continue;
+          }
+          superseded.push_back(std::move(*h));
+          h = other->holds.erase(h);
+        }
+      }
+  }
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
   const std::uint64_t before = dev_.errorCount();
   // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's
@@ -1912,49 +1934,53 @@ void Engine::doRecord(const Effect& e) {
     const gpu::Completion& c = ev.completion();
     graph::SegmentOutcome so{true, c.outcome, {}};
     std::optional<Event> fail;
+    std::string holdRefused;
     if (c.outcome == gpu::Outcome::Completed) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {
         // The output's readback holds (S2): constant work, no copy. A hold refused for good ends the job by name; any
-        // other refusal rejects the segment by name, so the attempt retries from it within the retry bound.
-        std::vector<std::unique_ptr<gpu::ReadbackHold>> got;
-        std::string retry;
-        for (const auto& [seg, slot] : tr->outputs) {
-          if (seg != ev.segment()) continue;
-          if (refuse && refuse(tr->pos, tr->round)) {
-            retry = "the readback hold of output slot " + std::to_string(slot) + " was refused (a test's)";
+        // other refusal is a room condition the core answers (S4). Under the track's lock, which the frame's release
+        // takes first: past it nothing would account a hold. A round that is retried makes the output again.
+        std::lock_guard l(tr->m);
+        bool again = so.verdict.retry || tr->frameReleased;
+        for (const graph::SegmentOutcome& o : tr->out) again |= o.verdict.retry || o.verdict.reject;
+        for (const OutputSlot& o : tr->outputs) {
+          if (again || o.segment != ev.segment()) continue;
+          const auto named = [&] {
+            return "position " + std::to_string(tr->pos) + ": the readback hold of output slot " +
+                   std::to_string(o.slot) + " was refused";
+          };
+          if (refuse && refuse(tr->pos, tr->round, tr->noLoan)) {
+            holdRefused = named() + " (ReadsInHook)";
             break;
           }
-          gpu::Recording::ReadbackAnswer a = raw->holdReadback(slot);
+          const auto f = tr->charged.lock();
+          const std::uint64_t before = f ? f->reserved() : 0;
+          gpu::Recording::ReadbackAnswer a = raw->holdReadback(o.slot);
           if (a.hold) {
-            got.push_back(std::move(a.hold));
+            // The charge of the hold's chunk (chargeOf): its readback part, and what the hold topped it up by. One
+            // chunk a frame, until the layer names both (ReadbackHold::chunk, chunkCharge: c12/n2-hold-charge).
+            const std::uint64_t rise = f ? f->reserved() - std::min(before, f->reserved()) : 0;
+            tr->holds.push_back({std::move(a.hold), tr->frame, tr->readbackCharge + rise, tr->round, tr->unit, o.node});
           } else if (a.refused.never()) {
-            Event f;
-            f.kind = Event::Kind::Fail;
-            f.job = tr->job;
-            f.att = tr->att;
-            f.value = std::uint64_t(Failure::HoldRefused);
-            f.text = "position " + std::to_string(tr->pos) + ": the readback hold of output slot " +
-                     std::to_string(slot) + " was refused for good (Never: not a Readback slot readable in its hook, "
-                     "a slot its frame keeps, or its frame finished)";
-            fail = std::move(f);
+            Event x;
+            x.kind = Event::Kind::Fail;
+            x.job = tr->job;
+            x.att = tr->att;
+            x.value = std::uint64_t(Failure::HoldRefused);
+            x.text = named() + " for good (Never: not a Readback slot readable in its hook, a slot its frame keeps, or "
+                               "its frame finished)";
+            fail = std::move(x);
             break;
           } else {
-            retry = "the readback hold of output slot " + std::to_string(slot) + " was refused (" +
-                    (a.refused.action() == gpu::Refusal::Action::ReadsInHook ? "ReadsInHook" : "an own event") + ")";
+            const auto action = a.refused.action();
+            holdRefused = named() + (action == gpu::Refusal::Action::ReadsInHook     ? " (ReadsInHook)"
+                                     : action == gpu::Refusal::Action::AHolderEnds ? " (AHolderEnds)"
+                                                                                  : " (an own event)");
             break;
           }
-        }
-        if (!retry.empty()) {
-          ev.reject(retry);
-          so.verdict.retry = so.verdict.reject = true;
-          got.clear();  // the attempt's retry produces the output again
-        }
-        if (!got.empty()) {
-          std::lock_guard l(tr->m);
-          for (auto& h : got) tr->holds.push_back(std::move(h));
         }
       }
     }
@@ -1968,6 +1994,8 @@ void Engine::doRecord(const Effect& e) {
     d.outcome = outcomeOf(c.outcome);
     d.retry = so.verdict.retry;
     d.reject = so.verdict.reject;
+    d.holdRefused = !holdRefused.empty();
+    d.text = std::move(holdRefused);
     for (std::uint8_t k = 0; k < so.verdict.count; ++k) d.demand = std::max(d.demand, so.verdict.demands[k].second);
     {
       std::lock_guard l(tr->m);
@@ -2200,11 +2228,9 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
   switch (e.kind) {
     case Effect::Kind::Commit: doCommit(s, e); return;
     case Effect::Kind::DiscardHold: {  // dropped here, outside every engine lock
-      std::size_t n = 0;
-      Kept kept = takeHolds(e.att);
-      for (const auto& h : kept.holds) n += h != nullptr;
-      discardedHolds_ += n;
-      letGo(std::move(kept));
+      KeptSet kept = takeHolds(e.att);
+      for (const auto& k : kept) discardedHolds_ += k->count;
+      dropHolds(e.att, std::move(kept));
       return;
     }
     case Effect::Kind::Drain: {
@@ -2274,33 +2300,38 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       }
     }
   }
+  // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
+  // attempt can go.
+  KeptSet kept;
+  if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   post(c);
   if (c.commit != CommitResult::Done) return;
-  // The position's output hold, from the attempt's latest round that took one (an earlier round's was superseded by its
-  // retry); every hold the attempt kept, and the frames that waited on them, go when the sink's commit returns.
-  Kept kept = takeHolds(e.att);
   if (s.sink) {
-    std::vector<std::unique_ptr<gpu::ReadbackHold>>& holds = kept.holds;
+    // The output: of the latest round (and unit) that wrote it. The holds go when the sink's commit returns.
+    const Held* output = nullptr;
+    for (const auto& k : kept)
+      for (const Held& h : k->holds)
+        if (!output || std::pair(h.round, h.unit) >= std::pair(output->round, output->unit)) output = &h;
     Output o;
     o.position = e.pos;
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
-    if (!holds.empty() && holds.front()) {
+    if (output) {
       struct Held final : OutputHold {
         const gpu::ReadbackHold* h;
         std::span<const std::byte> bytes() const override { return h->bytes(); }
       };
       auto held = std::make_shared<Held>();
-      held->h = holds.front().get();
+      held->h = output->hold.get();
       o.bytes = std::move(held);
     }
     s.sink->commit(o);
     o.bytes.reset();
   }
-  letGo(std::move(kept));
+  dropHolds(e.att, std::move(kept));
   if (s.sink) {
     // A failed I/O: the position is committed and never delivered; the job fails by name and nothing later of it is
     // committed (S7's sinks).

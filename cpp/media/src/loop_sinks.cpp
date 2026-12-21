@@ -32,6 +32,8 @@ public:
             if (o.position != next_)
                 why = "position " + std::to_string(o.position) + " was committed where " + std::to_string(next_) +
                       " was next";
+            else
+                ++next_;  // committed from here, whether or not its I/O succeeds (loop/sink.h, 5 and 7)
         }
         const std::span<const std::byte> b = o.bytes ? o.bytes->bytes() : std::span<const std::byte>{};
         if (why.empty() && b.size() != frameBytes_)
@@ -40,11 +42,7 @@ public:
         // The I/O, outside the sink's lock: failure() never waits behind a slow consumer.
         if (why.empty()) why = consume(o.position, {reinterpret_cast<const uint8_t*>(b.data()), b.size()});
         std::lock_guard l(m_);
-        if (!why.empty()) {
-            failure_ = why;
-            return;
-        }
-        ++next_;
+        if (!why.empty()) failure_ = why;
     }
 
     bool drain() override { return false; }  // no surfaces, so nothing to release
@@ -75,7 +73,7 @@ protected:
 private:
     const uint64_t frameBytes_;
     mutable std::mutex m_;
-    uint32_t next_ = 0;  // positions delivered, so the next one expected
+    uint32_t next_ = 0;  // positions committed, so the next one expected
     bool finished_ = false;
     std::string failure_;
 };
@@ -101,9 +99,9 @@ public:
 
 private:
     std::string consume(uint32_t position, std::span<const uint8_t> bytes) override {
-        // Queued for the child's pipe, which its writer thread writes; it blocks while ChildProcess::maxQueued writes
-        // wait: the stream thread's back-pressure from a slow child, never a hook's.
-        if (child_->write(std::vector<uint8_t>(bytes.begin(), bytes.end()))) return {};
+        // Until the child's pipe has taken the whole frame, so a frame the child never read is this position's failure
+        // and not a later one's: the stream thread's back-pressure from a slow child, never a hook's.
+        if (child_->writeThrough(bytes)) return {};
         return "position " + std::to_string(position) + ": ffmpeg stopped reading: " + child_->diagnostics();
     }
     std::string close() override {
