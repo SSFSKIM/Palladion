@@ -615,6 +615,23 @@ The rulings are in `~/.local/share/palladion-archrev/tmp/crosslane-rulings-1217.
   - Only the graph side is `N3`'s. The loop's call sites are the loop author's (`cpp/render/loop`, routed there as R19): `Yield` everywhere, and `Wait` on the winner's kept-frame retry.
   - It is built once form 2's API names are fixed on a branch. It is independent of the held `#455` companion edit (`20d439776`), which changes only that stream call's result (`.bytes`) and not `prepare`'s signature. The two touch the same line, so whichever lands second takes the other's form of it.
 
+### `N5`'s requests of the graph (ruled by `C12`'s writer, 2026-12-21)
+
+`N5`'s design (`docs/doperpowers/specs/2026-12-22-c12-n5-2d-function-design.md`) asks five things of the graph. `A` and `C` are built, in that order, after the reader's region grant (`c12/n3-needed-region`).
+
+- **`A`, a fused form that needs an input absent.** A chain link may list input ports whose every element must be absent. The registry checks the ports at registration (they exist, are not the link's own port, and can be absent) and puts the list in the form's identity; a form that lists none keeps its item, so no plan hash moves. A chain or a reduction matches only where the list holds.
+  - **An unread input is a refusal.** Where a fused form matches and its fragment names no use of a present input from outside the chain, the lowering refuses it by name. Such a form would draw the frame without that input and report nothing, and a guard that each author must remember does not prevent that. Every registered form is run against the check before it lands; one that it catches goes to `C12`'s writer.
+  - Tests: graphs alike but for the 3D view, with and without ids.
+- **`C`, an executable that says whether it fits a frame.** One optional callback on `Executable`, so an implementation and a fused form both have it. It sees the node's values, the frame's data, the raster and the dispatch bound, and neither learned capacities nor demands.
+  - Members that do not fit are dropped before the chooser is asked, so before anything is sized. A fused form that does not fit is not taken. There is no separate veto, because it could disagree with the pick.
+  - Where no member fits, the frame is refused by name as `DispatchBound`.
+  - A retry keeps its instance's picks: stream regions are keyed by node and slot, and another member could want other bytes under the same key.
+  - The implementation's answer is conservative, so the GPU never finds a frame inadmissible after it was admitted.
+  - Left out: giving frames to the CPU for throughput, which needs the chooser to see the node and a fused form to respect its pick.
+- **`E`, exact stream sizes, needs nothing here.** `sizes` runs after the resolver has answered, only for the member picked and never under a hit. An implementation may build its data there, keep it in the frame's data behind a once-only lock, return exact lengths and copy it out in `cpu`.
+- **`B`, a reduction that ends in an output, is accepted for when `O.steps` nears.** One ordinary link after an exact reduction, with the step count taken from the reduction and not from the output node. First `N5` measures composite to output fused over stored `Y5`s, which needs nothing new and lets the steps share storage.
+- **`D`, a store for kept coverage, is designed when `R`'s GPU half nears.** The starting form: at instantiation the loop hands a work at most one completed store to read and one new store to fill. Nobody waits for either, either may be missing, and the new one is visible only after the frame's last accepted verdict. Open: the new store is sized from a learned capacity, and what an overflow there does. The CPU executor's records can be kept in host memory without it.
+
 ### Design note: declared carry identity (for the cut after the thirty-sixth; not ruled, no code; asked for by `C12`'s writer, 2026-12-19)
 
 **The problem.** A retry decides what to carry in `retry_prefix` (instance.cpp, on `c12/n3-carry-judged`), and it has no declared record to read. It rebuilds each product's logical identity, its writers and its readers from emitted template uses, fused links, port wiring, repetitions and the shadow flag, because compaction can put unrelated lifetimes in one physical slot. It infers which judgment governs what from segments and the cutoff. Every carry fix wave so far has been a missed case in that reconstruction:
