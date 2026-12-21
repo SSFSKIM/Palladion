@@ -1,7 +1,7 @@
 #pragma once
-// Private progressive CPU study. Each stream starts from transparency;
-// no pilot program, mask or colour can seed the complement. The caller
-// owns two immutable strip pages and proves any omitted whole poses.
+// Private progressive CPU study. A chronological stream starts from
+// transparency. The separate anchored experiment compares each side
+// against a supplied centre. No masks or sample values cross calls.
 #include "skip_proof.h"
 #include "skip_resolve.h"
 #include "skip_check.h"
@@ -29,7 +29,7 @@ inline void check(bool ok,const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-template<int W,int H,int Limit=16> class Pass {
+template<int W,int H,int Limit=16,bool Anchored=false> class Pass {
     static_assert(W>0&&W%64==0&&H>0&&H%4==0&&t::kTileRows==4&&t::kTileWords==4);
     static constexpr size_t cols=W/64,tiles=cols*(H/4),pixels=size_t(W)*H;
     static constexpr size_t maskBytes=tiles*sizeof(Rows);
@@ -63,10 +63,7 @@ template<int W,int H,int Limit=16> class Pass {
             mask[i].fill(active);
         }
     }
-public:
-    void step(const Buffer* old,const Buffer& now,int j,auto&& submit) {
-        check(j>last&&j<Limit&&(j==0)==(poses==0)&&(old!=nullptr)==(poses!=0)&&old!=&now,
-              "invalid progressive stream order");
+    void replay(const Buffer* old,const Buffer& now,int j,auto& submit) {
         check(now.width==W&&now.height==H&&now.paints.size()<=t::kMaxPaints&&
               pqskip::proof_detail::supported(now),"unexpected progressive stock profile");
         pqskip::proof_detail::extent(now,tiles);
@@ -114,8 +111,33 @@ public:
         ++poses;
         last=j;
     }
+public:
+    void step(const Buffer* old,const Buffer& now,int j,auto&& submit) requires (!Anchored) {
+        check(j>last&&j<Limit&&(j==0)==(poses==0)&&(old!=nullptr)==(poses!=0)&&old!=&now,
+              "invalid progressive stream order");
+        replay(old,now,j,submit);
+    }
+    void step(const Buffer& centre,const Buffer& side,int k,auto&& submit) requires Anchored {
+        // Even k=0 has a reference. Every omitted lane inherits that
+        // centre, so repeat the comparison at every logical ordinal.
+        check(k==last+1&&k<Limit,"invalid centre-relative side order");
+        replay(&centre,side,k,submit);
+    }
     size_t bytes() const { return sizeof(*this)+maskBytes+rankCapacity; }
     void report(int frame,const char* arm) const {
+        if constexpr (Anchored) {
+            check(poses==Limit&&emitted==work.pixels&&intoEmpty<=laterBlank&&
+                  emitted<=poses*pixels&&!seedScan&&!seedBlank,"anchor replay accounting");
+            std::cout<<"anchorReplay frame="<<frame<<" arm="<<arm<<" pairs="<<poses
+                     <<" inherited="<<poses*pixels-emitted<<" emitted="<<emitted
+                     <<" blankWrites="<<laterBlank<<" intoEmpty="<<intoEmpty
+                     <<" maskRead_B="<<poses*maskBytes<<" bandEntries="<<work.tiles
+                     <<" band_B="<<sizeof(Band)<<" mask_B="<<maskBytes
+                     <<" resident_B="<<bytes()<<'\n';
+            proof.report();
+            work.print(arm,frame);
+            return;
+        }
         check(poses&&first<=nonempty*256&&seedBlank<=first&&intoEmpty<=laterBlank&&
               emitted+seedBlank==work.pixels&&work.pixels<=poses*pixels,
               "progressive replay accounting");
