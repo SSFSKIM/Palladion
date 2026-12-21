@@ -22,6 +22,7 @@ DRIVER = sdk.BUILD / "bin/pq-lift24"
 PACKAGES = (
     "9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd",
     "cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3",
+    "230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035",
 )
 
 
@@ -43,14 +44,18 @@ def run(root):
     need(digest(SCRIPT) == SOURCE and src.count(lift) == 1, "unexpected original")
     script = root / "scene.py"
     versions = []
-    for name, data in (("base", src), ("lift", src.replace(lift, b"APPROACH_LIFT = 105"))):
+    sources = [("base", src), ("lift", src.replace(lift, b"APPROACH_LIFT = 105"))]
+    if sys.argv[1:] == ["--chain"]:
+        sources.append(("second", src.replace(lift, b"APPROACH_LIFT = 70")))
+    for name, data in sources:
         script.write_bytes(data)
         try:
             versions.append(build(root, script, name))
         finally:
             client.stop(wait=30)
-    need(tuple(pin[0] for _, pin in versions) == PACKAGES, "wrong trajectory packages")
-    need(not set(versions[0][1][2]).intersection(versions[1][1][2]), "expected changed keys")
+    need(tuple(pin[0] for _, pin in versions) == PACKAGES[:len(sources)], "wrong trajectory packages")
+    for (_, before), (_, after) in zip(versions, versions[1:]):
+        need(not set(before[2]).intersection(after[2]), "expected changed keys")
     args = [DRIVER]
     for pkg, (identity, sha, _) in versions:
         need(digest(pkg) == sha, "mutated input")
@@ -63,7 +68,7 @@ def run(root):
 
 
 if __name__ == "__main__":
-    need(len(sys.argv) == 1 and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
+    need(sys.argv[1:] in ([], ["--chain"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
          os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned CPU, nice 18")
     limit = resource.getrlimit(resource.RLIMIT_AS)[0]
     need(0 < limit <= 1 << 30, "expected 1 GiB AS ceiling")

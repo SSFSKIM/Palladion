@@ -31,6 +31,7 @@
 #include "lift24_support.h"
 #include "lift24_replay.h"
 #include "lift24_delivery.h"
+#include "lift24_store.h"
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -198,6 +199,7 @@ struct Output {
     std::optional<l::Support> support;
     View scene;
     ir::Hash openingHash,pilotHash;
+    Output()=default;
     explicit Output(const Input& x):scene(x.scene),openingHash(x.opening.hash),pilotHash(x.pilot.hash){}
     size_t images()const{return bytes(owners)+bytes(pilot)+bytes(final);}
 };
@@ -307,8 +309,7 @@ void materialize(const Output& a,Output& b){
 
 // build(k) returns a full A or compact B strip, valid to the next call.
 // The slot binding is opening, pilots 0..7, then chronological sides 0..15.
-void publish(Output& out,const Output* donor,auto build){
-    const char* arm=donor?"B":"A";
+void publish(Output& out,const Output* donor,const char* arm,auto build){
     const size_t n=donor?256*out.tiles.size():P;
     if(!n){
         need(donor,"empty original");
@@ -373,7 +374,7 @@ Output cold(const eval::SceneEvaluator& e){
     t::StripBuffer fb;
     t::OverlayLists lists;
     size_t draws=0,expanded=0,strokes=0,points=0;
-    publish(out,nullptr,[&](unsigned k)->const t::StripBuffer&{
+    publish(out,nullptr,"A",[&](unsigned k)->const t::StripBuffer&{
         const auto& batch=k==0?input.opening:k<=8?input.pilot:input.sides;
         const unsigned j=k==0?0:k<=8?k-1:k-9;
         if(!j){
@@ -403,9 +404,10 @@ Output cold(const eval::SceneEvaluator& e){
     return out;
 }
 
-Output repair(const eval::SceneEvaluator& e,const Output& a){
-    admit("B",maxLocal*siteBytes+bankBudget+(128+128)*MiB);
-    Input input(e,"B");
+Output repair(const eval::SceneEvaluator& e,const Output& a,const char* arm="B",
+              const ir::Hash* predecessor=nullptr){
+    admit(arm,maxLocal*siteBytes+bankBudget+(128+128)*MiB);
+    Input input(e,arm);
     need(input.scene==a.scene&&a.support.has_value(),"unbound donor");
     const auto groups=input.groups();
     Resources resources(e);
@@ -418,11 +420,12 @@ Output repair(const eval::SceneEvaluator& e,const Output& a){
     need(b.tiles.size()<=maxLocal/256&&
          std::includes(b.tiles.begin(),b.tiles.end(),b.oldOnly.begin(),b.oldOnly.end()),"bad damage plan");
     t::StripBuffer local;
-    publish(b,&a,[&](unsigned k)->const t::StripBuffer&{
+    publish(b,&a,arm,[&](unsigned k)->const t::StripBuffer&{
         local=t::StripBuffer{};
         local=plan.build(k);
         return local;
     });
+    if(predecessor)b.support.emplace(plan.successor(*predecessor));
     plan.report();
     std::cout<<"lift24Repair tiles="<<b.tiles.size()<<" departure="<<b.oldOnly.size()
              <<" selection_B="<<bytes(b.tiles)+bytes(b.oldOnly)<<" plan_B="<<plan.bytes()
@@ -563,9 +566,96 @@ void controls(){
     need(reject,"duplicate repair tile accepted");
     std::cout<<"lift24Controls mapped="<<local.size()<<" clear=1 outside=1 wrap=1 duplicate=1\n";
 }
+
+// This is a resident-state experiment, not a delivery measurement.
+// Keep only the current package identity, support, binding and tile store.
+// No reference evaluator or decoded full plane survives an audit.
+void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
+                  const char* path,const char* arm){
+    admit("store audit",P*(siteBytes+1)+400*MiB);
+    Output decoded;
+    decoded.scene=state.scene;
+    decoded.openingHash=state.openingHash;
+    decoded.pilotHash=state.pilotHash;
+    decoded.pilot.resize(P);decoded.final.resize(P);decoded.owners.resize(P);
+    std::vector<uint8_t> seen(P);
+    size_t visits=0;
+    store.visit(key,[&](uint32_t i,const RGB& low,const RGB& high,uint32_t owner){
+        need(i<P&&!seen[i],"duplicate or misplaced resident sample");
+        seen[i]=1;++visits;
+        decoded.pilot[i]=low;decoded.final[i]=high;decoded.owners[i]=owner;
+    });
+    need(visits==P,"incomplete resident raster");
+    withSDK(path,key.hex().c_str(),[&](const auto& e){
+        Resources resources(e);
+        {
+            Input input(e,"checkSupport");
+            state.support->verifyFresh(input.groups(),resources.fetch);
+        }
+        audit(e,decoded,arm);
+    });
+    std::cout<<"liftStoreAudit arm="<<arm<<" visited="<<visits<<" decoded_B="<<decoded.images()
+             <<" seen_B="<<bytes(seen)<<" fetch_support_B="<<resources.fetched<<'\n';
+}
+
+void chain(char** argv){
+    controls();
+    l::storeControls();
+    l::Store store;
+    Output state;
+    ir::Hash package{},support{};
+    const char* names[]={"A","B","C"};
+    for(int step=0;step<3;++step){
+        const auto path=argv[1+2*step],hash=argv[2+2*step];
+        const auto key=ir::Hash::from_hex(hash).value();
+        const char* arm=names[step];
+        std::cout<<"liftStoreBegin arm="<<arm<<" package="<<hash<<std::endl;
+        {
+            auto candidate=withSDK(path,hash,[&](const auto& e){
+                if(!step)return cold(e);
+                need(!state.images()&&state.support&&state.support->key()==support,
+                     "stale support or a dense donor survived");
+                return repair(e,state,arm,&support);
+            });
+            need(candidate.support.has_value(),"missing next support");
+            auto next=candidate.support->key();
+            admit("store commit",96*MiB);
+            if(step){
+                need(package!=key&&next!=support&&!candidate.tiles.empty()&&!candidate.oldOnly.empty(),
+                     "expected a real trajectory change");
+                store.replace(package,key,candidate.tiles,candidate.pilot,candidate.final,candidate.owners);
+            }else store.seed(key,candidate.pilot,candidate.final,candidate.owners);
+            store.report(arm);
+            std::cout<<"liftStoreInput arm="<<arm<<" planes_B="<<candidate.images()
+                     <<" selection_B="<<bytes(candidate.tiles)+bytes(candidate.oldOnly)
+                     <<" previous_support_B="<<(state.support?state.support->bytes():0)
+                     <<" next_support_B="<<candidate.support->bytes()<<'\n';
+            state.support=std::move(candidate.support);
+            state.scene=candidate.scene;
+            state.openingHash=candidate.openingHash;
+            state.pilotHash=candidate.pilotHash;
+            package=key;support=next;
+        }
+        const size_t binding=sizeof(state)-sizeof(l::Support)+2*sizeof(ir::Hash);
+        need(!state.images()&&store.peakBytes()<=96*MiB,"resident state cap");
+        std::cout<<"liftStoreSealed arm="<<arm<<" binding_B="<<binding
+                 <<" support_B="<<state.support->bytes()<<" store_B="<<store.bytes()
+                 <<" total_B="<<binding+store.bytes()+state.support->bytes()
+                 <<" support="<<support.hex()<<" peak_KiB="<<peak()<<std::endl;
+        auditCurrent(store,package,state,path,arm);
+    }
+    std::cout<<"PASS liftChain frame=200 states=3 schedules=8,24 sites="<<P
+             <<" peak_KiB="<<peak()<<'\n';
+}
 } // namespace
 
 int main(int argc,char** argv)try{
+    if(argc==8){
+        need(palladion::ir::self_check()&&std::string(argv[7])=="200","wrong chain job");
+        std::cout<<std::setprecision(15);
+        chain(argv);
+        return 0;
+    }
     need(argc==6&&palladion::ir::self_check()&&std::string(argv[5])=="200"&&
          std::string(argv[2])!=argv[4],"expected A.pkg HASH_A B.pkg HASH_B 200 and self-check");
     std::cout<<std::setprecision(15);
