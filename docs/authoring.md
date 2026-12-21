@@ -33,6 +33,49 @@ Change `.5 * u**2` to `.25 * u**2` and the sweep from `run_time=2` to `run_time=
 
 At 30 fps, the original crosses the vertex at frame 30 and reaches the right end at frame 60. The revision crosses at 45 and reaches the end at 90. Both fades finish at frame 15. Watch the first half-second: a stationary point that jumps onto the curve at frame 15 would give the right final still and the wrong explanation.
 
+## Keep the observations when a filter changes
+
+When you filter a grid, key each mark by the observation, not by its position. Here each ordered roll of two independent fair dice has its own label. The first die determines the column. Fade the excluded rolls **before** moving the survivors so a moving pair never passes through a discarded one.
+
+```python
+import palladion as P
+
+threshold = 10  # 3 to 12; try 8
+faces = range(1, 7)
+scene = P.Scene(fps=30)
+question = P.Text(f"Two fair dice: sum at least {threshold}", font_size=43).shift(3 * P.UP)
+scene.add(question)
+pairs = {}
+for a in faces:
+    for b in faces:
+        pair = P.Text(f"({a}, {b})", font_size=30, key=f"roll_{a}_{b}")
+        pairs[a, b] = pair.move_to(((a - 3.5)*1.65, (3.5 - b)*.76, 0))
+scene.add(*pairs.values())
+scene.wait(1)
+
+keep = {(a, b) for a, b in pairs if a + b >= threshold}
+excluded = [item for roll, item in pairs.items() if roll not in keep]
+scene.play(P.FadeOut(*excluded, run_time=.5))
+
+columns = [[pairs[a, b] for b in faces if (a, b) in keep] for a in faces]
+columns = [col for col in columns if col]
+moves = []
+for i, col in enumerate(columns):
+    x = (i - (len(columns) - 1)/2) * 1.65
+    for j, item in enumerate(col):
+        y = ((len(col) - 1)/2 - j) * .76
+        moves.append(item.animate(run_time=1.2).move_to((x, y, 0)))
+scene.play(*moves)
+answer = P.Text(f"{len(keep)} out of 36", font_size=43).shift(3 * P.DOWN)
+scene.play(P.FadeIn(answer, run_time=.4))
+scene.wait(1.5)
+P.run(scene)
+```
+
+Change only `threshold` from 10 to 8. Six surviving rolls in three columns become fifteen in five. Watch `(5, 5)`: it stays visible as its column moves. The number of occupied columns determines the first column’s x coordinate. Each column’s length determines its own top y coordinate. No new labels are needed for the survivors.
+
+Why don’t they cross? Different columns stay ordered horizontally. In a column, the second die stays ordered vertically. Every pair moves along a straight line with the same easing and duration, so the gap on the separating axis stays between its starting and ending values. Stagger those moves, change the label widths or wrap the rolls into new columns and you need to check the paths again.
+
 ## Choose when a value is read
 
 - **As authored:** `.base` ignores timeline edits. A static square's base center is a number vector. Here `point.base.get_center()` still contains expressions because the point was defined in terms of a tracker. It is not a snapshot of frame zero. A plain read after a play may instead describe a pose the earlier plays left. If the builder cannot prove that pose, it will not guess it.
