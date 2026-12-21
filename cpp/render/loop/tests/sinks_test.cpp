@@ -311,8 +311,8 @@ class Gpu {
   // Whether that segment's judged readbacks report an overflow (`peek`: asked again later, nothing to record).
   std::function<bool(const SubmittedSegment&, bool peek)> overflow;
   std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
-  // A submission that overflows waits (up to 1 s) for this many submissions pending before it completes: the ones behind
-  // it then complete right after it, before its retry is made.
+  // A submission that overflows waits (up to 10 s) for this many submissions, itself among them, pending or completed
+  // before it: the ones behind it then complete right after it, before its retry is made.
   std::size_t overflowBehind = 0;
   // True: that submission is not completed yet (asked again).
   std::function<bool(const std::vector<SubmittedSegment>&)> pause;
@@ -330,7 +330,7 @@ class Gpu {
     outputs_[{att, round}] = std::move(slots);
   }
   void start() {
-    waitUntil_ = std::chrono::steady_clock::now() + 1s;
+    waitUntil_ = std::chrono::steady_clock::now() + 10s;
     th_ = std::thread([this] { run(); });
   }
   void stop() {
@@ -341,6 +341,7 @@ class Gpu {
  private:
   std::chrono::steady_clock::time_point waitUntil_;
   void run() {
+    std::size_t done = 0;
     while (!stop_) {
       const std::vector<gpu::Serial> p = td_.pending();
       if (p.empty()) {
@@ -362,7 +363,7 @@ class Gpu {
         std::this_thread::sleep_for(50us);
         continue;
       }
-      if (overflowBehind && overflow && p.size() < overflowBehind &&
+      if (overflowBehind && overflow && p.size() + done < overflowBehind &&
           std::chrono::steady_clock::now() < waitUntil_) {
         bool over = false;
         for (const SubmittedSegment& s : segs) over |= overflow(s, true);
@@ -393,6 +394,7 @@ class Gpu {
         around(segs, complete);
       else
         complete();
+      ++done;
       if (jitter_) std::this_thread::sleep_for(std::chrono::microseconds(rng_() % jitter_));
     }
   }
@@ -997,7 +999,13 @@ TEST(SinkLoop, HoldRefusedInTheHookGoesColdWithoutALoan) {
   EXPECT_EQ(lent.load(), 1u) << "the position borrowed again";
   EXPECT_EQ(unlent.load(), 1u);
   EXPECT_EQ(k.retries, 0u) << "a refused hold was counted as a retry";
-  EXPECT_EQ(k.cold, 1u);
+  // Its producer's death can cost a reader of the shared product a turn too (LostSource): counted apart.
+  std::vector<std::uint32_t> refused;
+  r.engine->read([&](const Core& core) {
+    for (const auto& [id, a] : core.attemptRecords())
+      if (a.cause == Cause::HoldRefused) refused.push_back(a.pos);
+  });
+  EXPECT_EQ(refused, std::vector<std::uint32_t>{1});
   expectFrames(c, 4);
   expectDelivered(r, 4);
 }
@@ -1216,6 +1224,7 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
     return s.pos == 0 && s.round == 0 && !s.readbacks.empty() && !(peek ? forced.load() : forced.exchange(true));
   };
   r.gpu->overflowBehind = 2;  // position 1 completes (and keeps its hold) right after position 0's overflow
+  r.estimateNs = 1000;        // ... so both are in flight at once
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();
