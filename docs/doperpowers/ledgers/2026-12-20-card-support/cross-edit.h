@@ -123,7 +123,7 @@ private:
     // For a row of pixel centres intersect the two affine strips. Use
     // the whole pixel, not the lane-zero point or the moving centre. At
     // this bounded fixture scale 1e-7 is outward guard space, not a
-    // visibility tolerance: the uncertain strip goes to Samples. A
+    // visibility tolerance: the uncertain strip goes to the lane solver. A
     // fully contained parallelogram is uncut; its area normalizes to
     // one within slab::threshold even under the mirrored determinant.
     static Cover cover(const Ink& ink,int y,Meter& m){
@@ -198,7 +198,7 @@ private:
     }
 
     static void update(const Schedule& a,const Schedule& b,const Route& plan,int y,
-                       Row& row,const Word& priorUniform,Samples& before,Samples& after,Meter& m){
+                       Row& row,const Word& priorUniform,CrossFold& direct,Meter& m){
         Word any=0;
         std::array<Word,8> sites{};
         for(int k=0;k<8;++k){
@@ -219,8 +219,7 @@ private:
             int id=tag(old);
             if(ids&bit){
                 ++m.tagReads;
-                after.solve(Crossing::local(b[8],p));
-                id=after.pick();
+                id=direct.opening(Crossing::local(b[8],p));
             }
             if(any&bit){
                 unsigned steps=0;
@@ -240,11 +239,11 @@ private:
                     const int k=std::countr_zero(steps);
                     if(subtract){
                         ++m.oldReads;
-                        const auto c=before.solve(Crossing::local(a[k],p));
+                        const auto c=direct.one(Crossing::local(a[k],p));
                         r-=units(c.red);g-=units(c.green);
                     }
                     ++m.newReads;
-                    const auto c=after.solve(Crossing::local(b[k],p));
+                    const auto c=direct.one(Crossing::local(b[k],p));
                     r+=units(c.red);g+=units(c.green);
                 }
             }
@@ -303,8 +302,8 @@ private:
         Route plan{};
         Meter m;
         plan[8]=route(a,b,m);
-        Samples before,after;
-        update(old,now,plan,3,row,full,before,after,m);
+        CrossFold direct;
+        update(old,now,plan,3,row,full,direct,m);
         slab::require(row[2]==pack(0,4*unit,0)&&row[3]==pack(0,0,2)&&
                       !m.oldReads&&!m.newReads&&!m.colour&&m.pickOnly==2,"cross opening not repaired");
         // A movement smaller than a footprint can expose a previously
@@ -316,7 +315,7 @@ private:
         // zero -> .125 at site 3. Neither opening moves.
         now=old;now[2]=b;
         plan={};plan[2]=r;row={};row[2]=pack(0,4*unit,2);
-        update(old,now,plan,3,row,full,before,after,m);
+        update(old,now,plan,3,row,full,direct,m);
         slab::require(row[3]==pack(0,unit/8,0)&&row[2]==pack(0,4*unit-unit/8,2),
                       "cross fractional shutter repair");
         // Vary the donor. Four selected poses use paired replacement;
@@ -327,7 +326,7 @@ private:
             row[2]=pack(0,4*unit-unit/8,2);row[3]=pack(0,unit/8,0);
             for(int k=0;k<n;++k){now[k]=b;plan[k]=r;}
             Meter cost;
-            update(old,now,plan,3,row,0,before,after,cost);
+            update(old,now,plan,3,row,0,direct,cost);
             const I lost=(n+1)*unit/8;
             slab::require(row[2]==pack(0,4*unit-lost,2)&&row[3]==pack(0,lost,0)&&
                           cost.oldReads==(n==4?8:0)&&cost.newReads==(n==4?8:16),
@@ -460,7 +459,7 @@ private:
         int current=-1;
         for(int target:{1,2,3,2,2,1,0,2}){
             Meter m;
-            Samples before,after;
+            CrossFold direct;
             long rebuilds=0,skips=0,repairs=0,sites=0,holes=0;
             const auto prefix=build.prefix;
             const auto starts=build.spans;
@@ -480,7 +479,7 @@ private:
                 for(int y=0;y<h;++y){
                     auto& row=film[f*h+y];
                     if(!rebuild){
-                        update(prior,next,plan,y,row,0,before,after,m);
+                        update(prior,next,plan,y,row,0,direct,m);
                         continue;
                     }
                     Word mask=current<0?full:0;
@@ -513,6 +512,7 @@ private:
                      <<" foldWrites="<<sites<<" holes="<<holes<<" prefix="<<build.prefix-prefix
                      <<" shapeAxes="<<m.axes<<" walls="<<m.walls<<" divisions="<<m.divisions
                      <<" image_B="<<sizeof(film)<<" exact="<<frames*w*h<<'\n';
+            if(solves)direct.patchReport(solves);
             current=target;
         }
         folded.print();
@@ -542,7 +542,7 @@ public:
         }
         const Film auditOnly=image;
         Meter m;
-        Samples before,after;
+        CrossFold direct;
         for(int f=0;f<frames;++f){
             const auto a=worlds(1,f),b=worlds(2,f);
             Route plan;
@@ -554,7 +554,7 @@ public:
             if(!active)continue;
             for(int y=0;y<h;++y){
                 const int i=f*h+y;
-                update(a,b,plan,y,image[i],holds[i],before,after,m);
+                update(a,b,plan,y,image[i],holds[i],direct,m);
             }
         }
         constexpr long total=9*frames*h*w;
@@ -577,11 +577,11 @@ public:
                  <<" colourOnly="<<m.colour-m.both<<" both="<<m.both<<" pickOnly="<<m.pickOnly
                  <<" heldReads_B="<<m.holdRows*sizeof(Word)<<" endpointRead_B="<<m.visits*sizeof(Word)
                  <<" endpointWrite_B="<<m.words*sizeof(Word)<<'\n';
-        before.print();after.print();
+        direct.patchReport(solves);
         std::cout<<"crossEditStorage endpoint_B="<<sizeof(Word)<<" image_B="<<sizeof(image)
                  <<" coldHolds_B="<<sizeof(holds)<<" coldRow_B="<<(w+1)*sizeof(Acc)+w*sizeof(int)
                  <<" editMasks_B="<<9*sizeof(Word)<<" schedules_B="<<2*sizeof(Schedule)
-                 <<" plan_B="<<sizeof(Route)<<" solvers_B="<<2*sizeof(Samples)
+                 <<" plan_B="<<sizeof(Route)<<" solvers_B="<<sizeof(direct)
                  <<" meter_B="<<sizeof(m)<<'\n';
         verify(auditOnly,image,holds,m);
         std::cout<<"crossEditPASS variants=1,2\n";

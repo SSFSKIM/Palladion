@@ -106,7 +106,8 @@ private:
         return halfStore(float(r)*float(a.opacity));
     }
 
-    Result pixel(const Scene& s){
+    long tagOnly=0;
+    Result pixel(const Scene& s,bool tag=false){
         ++detailed;
         auto block=[&](P p,double& z){
             ++blockTests;
@@ -124,7 +125,7 @@ private:
         }
         unsigned m[2]{},green=0;
         bool first=false;
-        for(int k=0;k<4;++k){
+        for(int k=0;k<(tag?1:4);++k){
             P p=offsets[k];
             double b=0,z[2]{};
             bool solid=block(p,b);
@@ -153,6 +154,7 @@ private:
         unsigned both=m[0]&m[1];
         green&=both;
         int id=(green&1)?2:(m[0]&1)?1:(m[1]&1)?2:first?3:0;
+        if(tag){++tagOnly;return {{},id};}
         // Pre-round a rear contribution once per distinct order. Keep
         // the scalar lane accumulation order even with repeated colours.
         float r=0,g=0;
@@ -180,7 +182,7 @@ public:
     int opening(const Scene& local){
         ++requested;
         const auto prev=inkZ;
-        const auto id=pixel(local).id;
+        const auto id=pixel(local,true).id;
         slab::require(inkZ-prev<=2,"pick computed off-lane depths");
         return id;
     }
@@ -216,8 +218,16 @@ public:
         });
         flush();
     }
+    void patchReport(long solves)const{
+        slab::require(requested==solves&&detailed==solves&&!rows&&edge.streamed+edge.multi==fractions&&
+                      means+flatLanes+noInk+tagOnly==solves,"cross patch census");
+        std::cout<<"crossPatch solves="<<solves<<" axes="<<axes<<" blockTests="<<blockTests
+                 <<" inkDepths="<<inkZ<<" stores="<<stores<<" fractions="<<fractions
+                 <<" tagsWithInkCandidate="<<tagOnly<<" noInk="<<noInk
+                 <<" streamed="<<edge.streamed<<" multi="<<edge.multi<<" walls="<<edge.walls<<'\n';
+    }
     void print()const{
-        slab::require(requested==uniform+rescued+detailed&&means+flatLanes+noInk==detailed,
+        slab::require(requested==uniform+rescued+detailed&&means+flatLanes+noInk+tagOnly==detailed,
                       "cross fold census");
         cuts.print();
         slab::require(edge.streamed+edge.multi==fractions,"cross edge census");
