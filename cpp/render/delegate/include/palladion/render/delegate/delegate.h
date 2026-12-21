@@ -149,7 +149,7 @@ class RenderDelegate {
   bool read_completed(const frame::PendingRead& read);
   frame::ReadPixels map_read(const frame::PendingRead& read);
   void cancel_read(const frame::PendingRead& read);
-  void wait_read_released();
+  void wait_read_released(std::uint32_t buffers);
   void trim_reads();
 
  private:

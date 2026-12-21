@@ -343,7 +343,17 @@ class WatchedDevice final : public rhi::Device {
   rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_.createTexture(x); }
   rhi::Texture* createTextureView(rhi::Texture* t, const rhi::TextureViewDesc& x) override { return d_.createTextureView(t, x); }
   rhi::Texture* importTexture(const rhi::TextureDesc& x, const rhi::ExternalImage& e) override { return d_.importTexture(x, e); }
-  rhi::Buffer* createBuffer(const rhi::BufferDesc& x) override { return d_.createBuffer(x); }
+  // The renderer's asynchronous read buffers alive, and the most alive at once since `peak` was reset.
+  std::set<const rhi::Buffer*> async_reads;
+  std::size_t peak = 0;
+  rhi::Buffer* createBuffer(const rhi::BufferDesc& x) override {
+    rhi::Buffer* b = d_.createBuffer(x);
+    if (b && x.label && std::string(x.label) == "frame.read.async") {
+      async_reads.insert(b);
+      peak = std::max(peak, async_reads.size());
+    }
+    return b;
+  }
   rhi::ExportedMemory exportMemory(rhi::Buffer* b) override { return d_.exportMemory(b); }
   int exportTimeline() override { return d_.exportTimeline(); }
   rhi::Sampler* createSampler(const rhi::SamplerDesc& x) override { return d_.createSampler(x); }
@@ -353,7 +363,10 @@ class WatchedDevice final : public rhi::Device {
   rhi::RenderPipeline* createRenderPipeline(const rhi::RenderPipelineDesc& x) override { return d_.createRenderPipeline(x); }
   rhi::ComputePipeline* createComputePipeline(const rhi::ComputePipelineDesc& x) override { return d_.createComputePipeline(x); }
   void destroy(rhi::Texture* x) override { d_.destroy(x); }
-  void destroy(rhi::Buffer* x) override { d_.destroy(x); }
+  void destroy(rhi::Buffer* x) override {
+    async_reads.erase(x);
+    d_.destroy(x);
+  }
   void destroy(rhi::Sampler* x) override { d_.destroy(x); }
   void destroy(rhi::BindGroupLayout* x) override { d_.destroy(x); }
   void destroy(rhi::BindGroup* x) override { d_.destroy(x); }
@@ -576,6 +589,41 @@ TEST_F(CacheGpu, AFailedCopyEndsPublicationAtItsFrame) {
       EXPECT_EQ(public_entries(), entries()) << "a staged temporary was left";
     }
     EXPECT_GT(reported, 0u);
+  }
+}
+
+TEST_F(CacheGpu, ACallKeepsToItsOwnNumberOfReadBuffers) {
+  const auto package = skeleton_package();
+  FOR_EACH_DEVICE(dev) {
+    SCOPED_TRACE(rhi::backendName(dev->caps().backend));
+    WatchedDevice watched(*dev);
+    ir::Diagnostics d;
+    auto pkg = dl::PackageFrames::open(std::vector<std::uint8_t>(package), d);
+    std::string error;
+    auto preset = dl::resolve_builtin("preview", dev->caps(), 160, 90, &error);
+    ASSERT_TRUE(preset) << error;
+    dl::RenderDelegate delegate(watched, std::move(*preset));
+    std::vector<std::int64_t> frames;
+    for (std::int64_t f = 0; f < pkg->frame_count(); ++f) frames.push_back(f);
+    // The same delegate, four writers (up to 6 read buffers) and then one (up to 3): each call's own
+    // limit holds, and none is kept between calls.
+    for (unsigned writers : {4u, 1u}) {
+      SCOPED_TRACE(std::to_string(writers) + " writer(s)");
+      fs::remove_all(root);
+      const dl::FrameCache cache(root / "frames", epoch);
+      dl::RenderOptions o;
+      o.epoch = epoch;
+      o.cache = &cache;
+      o.cache_writers = writers;
+      watched.peak = 0;
+      const dl::RenderStats stats = dl::render_frames(delegate, *pkg, frames, [](const dl::FrameResult&) {}, o);
+      EXPECT_EQ(stats.cache_async_copies, 10u);
+      EXPECT_EQ(stats.stored, 10u);
+      EXPECT_GE(watched.peak, 1u);
+      EXPECT_LE(watched.peak, writers + 2);
+      EXPECT_TRUE(watched.async_reads.empty()) << "read buffers kept after the call";
+    }
+    EXPECT_EQ(dev->errorCount(), 0u);
   }
 }
 

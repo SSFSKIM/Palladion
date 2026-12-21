@@ -264,7 +264,7 @@ std::optional<frame::PendingRead> RenderDelegate::read_async(const frame::FrameO
 bool RenderDelegate::read_completed(const frame::PendingRead& read) { return renderer_->read_completed(read); }
 frame::ReadPixels RenderDelegate::map_read(const frame::PendingRead& read) { return renderer_->map_read(read); }
 void RenderDelegate::cancel_read(const frame::PendingRead& read) { renderer_->cancel_read(read); }
-void RenderDelegate::wait_read_released() { renderer_->wait_read_released(); }
+void RenderDelegate::wait_read_released(std::uint32_t buffers) { renderer_->wait_read_released(buffers); }
 void RenderDelegate::trim_reads() { renderer_->trim_reads(); }
 
 // ------------------------------------------------------------------ render_frames
@@ -429,7 +429,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
           if (!stores.empty())
             retire_store();
           else
-            delegate.wait_read_released();
+            delegate.wait_read_released(ring);
         }
       }
     }
