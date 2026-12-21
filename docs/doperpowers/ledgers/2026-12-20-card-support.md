@@ -409,7 +409,7 @@ has identical source poses at all eight midpoints and a different
 opening ID at one pixel.
 
 Private CPU variant of projective.cpp, same stock.inc, add
-`-DCROSSING_STUDY`. Two moving 48×32 marks over 16 frames with a
+`-DCROSSING_STUDY`. Two moving marks on a 48×32 canvas over 16 frames with a
 sloped black blocker. Case 0: opaque crossing. Case 1: translucent
 red and mirrored green, both clipped by depth. Case 2: same depth
 fields, green shifted 3/8 pixel during frames 4–11 and half a pixel
@@ -465,6 +465,48 @@ The true front is red; even a separate oracle given that local
 input picks the green ordering. The negative control compares
 before and after losing that separation. Do not generalize local
 agreement to arbitrary global depth precision.
+
+### Visibility before repair, then a second edit
+
+**Prefer the single-film route for consecutive edits here.** A bit
+certifying that the eight old colours were constant need not survive
+a change. Reusing that bit without updating it passed 1→2 but failed
+the very next 2→3 edit at `2d276cc20`. Dropping all these bits
+cost only 52 additional scalar solves on 1→2 once visibility was
+tested. It also removes the second moment from the initial fold.
+This is a work/storage choice on this fixture, not an elapsed win.
+
+[Receipt](2026-12-20-card-support/cross-chain.counts) at `036dceb18`,
+same command as above. Compare the three 1→2 routes:
+
+| Route | Scalar solves | Packed writes | Retained image + holds, B |
+|---|---:|---:|---:|
+| Swept rim only, certified donor | 7,857 | 354 | 200,704 |
+| Rim and depth, certified donor | 2,628 | 354 | 200,704 |
+| Rim and depth, no certificates | 2,680 | 354 | 196,608 |
+
+On this translation the four depth tests do not change between
+versions. [Intersect the rim](2026-12-20-card-support/cross-edit.h)
+with the possible slab and remove sites where the blocker certainly
+covers and precedes the moving ink. Use the extrema over the two
+antipodal lane pairs for colour, only lane zero for the opening.
+Charge 5,678 half-plane tests and 4,053 divisions to reject 3,980
+clipped and 1,201 blocked candidates. The one-step control now reads
+388 old endpoints instead of 1,219. For each omitted midpoint check
+both colour and pick; for each omitted opening check the pick.
+Off-lane opening colours are not outputs.
+
+Replay 1→2→3→2→2→1→0→2 in one buffer. Variant 3 changes part of
+the displacement and the red opacity in frame 10. Both directions
+between 2 and 3 leave 11 frames alone, patch four with 757 scalar
+solves and 93 writes, and redo one with a full fold (1,905 spans
+forward, 1,903 back, 1,536 writes either way). The no-op writes
+nothing. Moving to or from case 0 rebuilds all 16 frames. Across
+eight states, 196,608 packed colour/ID results matched fresh folds.
+All four variants separately matched the scalar and area references
+within their respective criteria. The revision retains no earlier
+film; it still requires the source descriptions to regenerate the
+prior and current schedules. No persistence or crash-recovery claim.
 
 ## Separate native control: generated ink over a view
 
