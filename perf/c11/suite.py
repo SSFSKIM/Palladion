@@ -90,6 +90,12 @@ SHOTS = {
                  "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
     "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
                    "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+    "impulse": ("illustration", "ap1-u4c01-momentum-impulse", "science-diagrams", 2722, 30,
+                "cart-motion equations morph live-readouts bars flashes holds",
+                "push-force", "PUSH_F = 6.0", "PUSH_F = 5.0"),
+    "squeeze": ("illustration", "apchem-u7c05-le-chatelier-q-vs-k", "science-diagrams", 1933, 30,
+                "baked-collisions reactions compression live-readouts equations flashes",
+                "reaction-halo", "FLASH_LIFE = 0.5", "FLASH_LIFE = 0.8"),
     "thin_film": ("illustration", "ap2-u14c05-thin-film", "science-diagrams", 1207, 30,
                   "waves expression-paths refraction morph equations holds",
                   "inverted-stroke", "FLIP_WIDTH = 7", "FLIP_WIDTH = 10"),
@@ -97,7 +103,7 @@ SHOTS = {
                       "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
 }
 
-SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz"}
+SIDECARS = {"squeeze": "checkpoints.json", "flask": "input.json", "discs": "geometry.json.gz"}
 
 
 def _inputs(path):
