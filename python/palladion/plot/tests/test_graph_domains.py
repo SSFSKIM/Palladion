@@ -316,3 +316,15 @@ def test_cut_vectorized_queries_mask_only_the_moving_column_in_a_gap(ax):
     reads = [*points[:2, 1], *np.asarray(coords)[:, 1]]
     assert all(math.isnan(float(v)) for v in X.substitute(reads, {0: 1.}))
     assert list(map(float, X.substitute(reads, {0: .75}))) == pytest.approx([*ax.c2p(.75, 1.)[:2], .75, 1.])
+
+
+@pytest.mark.parametrize("radius", [lambda t: np.ones_like(t), lambda t: 1.])
+def test_vectorized_polar_radii_are_one_value_per_parameter(ax, radius):
+    g = ax.plot_polar_graph(radius, theta_range=(0., 2.), samples=4, use_vectorized=True,
+                            discontinuities=[1.], dt=.25)
+    inputs = np.array([.5, X.param(), 1.5], dtype=object)
+    values = ax.i2gc(inputs, g)[1]
+    assert values.shape == (3,)
+    assert values[0] == values[2] == 1.
+    assert math.isnan(float(X.substitute([values[1]], {0: 1.})[0]))
+    assert float(X.substitute([values[1]], {0: .75})[0]) == 1.

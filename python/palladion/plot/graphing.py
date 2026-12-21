@@ -279,7 +279,7 @@ def _spans(graph):
     return [(min(a, b), max(a, b)) for a, b in _plotted_pieces(graph)]
 
 
-def _on_trace(graph, read, *, vectorized=False):
+def _on_trace(graph, read, *, vectorized=False, radius=False):
     """Keep analytic reads on the captured support. Ordinary traces extrapolate."""
     if not _has_cuts(graph):
         return read
@@ -303,13 +303,18 @@ def _on_trace(graph, read, *, vectorized=False):
                     if isinstance(inside, X.Expr):
                         moving[index] = inside
                 value = read(x)
+                if radius:
+                    value = np.broadcast_to(value, x.shape)
                 if not moving:
                     return value
-                rows = np.array([np.broadcast_to(row, x.shape) for row in value], dtype=object)
+                # Coordinates of a polar plot have one radius per angle,
+                # not one component row per item in the input batch.
+                components = (value,) if radius else value
+                rows = np.array([np.broadcast_to(row, x.shape) for row in components], dtype=object)
                 for index, inside in moving.items():
                     for row in rows[:2]:
                         row[index] = X.where(inside, row[index], math.nan)
-                return pack(rows)
+                return pack(rows[0] if radius else rows)
             # Parametric points have one row per component, as in c2p.
             rows = np.asarray([checked(t) for t in x.flat]).T
             return pack(rows.reshape(*rows.shape[:-1], *x.shape))
@@ -335,7 +340,8 @@ def _path_reader(graph, *, coords=False):
             raise NotImplementedError("no unambiguous input for this curve; use axes.plot_parametric_curve "
                                       "and supply its parameter")
         return None  # an uncut bare curve can still be searched by x
-    return _on_trace(graph, raw if coords else graph.function, vectorized=getattr(graph, "use_vectorized", False))
+    return _on_trace(graph, raw if coords else graph.function, vectorized=getattr(graph, "use_vectorized", False),
+                     radius=coords and getattr(graph, "_polar", False))
 
 
 def _ordinate(graph):
@@ -807,6 +813,7 @@ class GraphMethods:
     def plot_polar_graph(self, r_func, theta_range=None, **kwargs) -> ParametricFunction:
         theta_range = theta_range if theta_range is not None else [0, 2 * PI]
         graph = ParametricFunction(function=lambda th: self.pr2pt(r_func(th), th), t_range=theta_range, **kwargs)
+        graph._polar = True
         graph.underlying_function = r_func
         return graph
 
