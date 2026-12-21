@@ -67,12 +67,14 @@ enum PropertyId : ushort {
   Choice = 30,        // 1: which item a Glyph draws (C3 AD9): a value that is finite and equal to an
                       // integer k with 0 <= k <= the number of its alternates selects choice k; any
                       // other value, NaN included, is the empty choice: the node draws nothing and has
-                      // no geometry. Base 0. On a Path2D whose source is a PathChoice (a redraw slot,
+                      // no geometry. Base 0. -1 selects no item (empty), constant or animated.
+                      // On a Path2D whose source is a PathChoice (a redraw slot,
                       // C3's redraw floor), choice 0 is the empty choice (a slot has no item of its
                       // own) and k selects alternates[k - 1]; PathChoice states what is refused there.
                       // Refused at validation on every other node kind, and when its binding time is
                       // Time on a Glyph whose Geometry track has a Warp clip (the clip's geometry
-                      // holds after it); a constant that is not such an integer is refused at build.
+                      // holds after it); a constant Glyph choice other than -1 or an item index
+                      // is refused at build.
   PaintRank = 31,     // 1: 2D paint order among siblings of equal ZIndex (NaN as 0, as ZIndex reads
                       // it); ties keep node order. Base 0. Only the SDK's presence pass writes it
                       // (Manim's place in the scene list); it is not an authoring name.

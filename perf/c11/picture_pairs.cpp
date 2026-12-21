@@ -1,5 +1,6 @@
 // Compare adjacent or original/edit float buffers in memory. Never substitute a thumbnail,
 // encoded movie, quantized digest, or a composited 2D proxy for Tier 1.
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -89,8 +90,9 @@ static void compare_edits(Scene& before, Scene& after, ir::Diagnostics& diagnost
 int main(int argc, char** argv) try {
   const bool edits = argc == 4 && !std::strcmp(argv[2], "edits");
   const bool digests = argc == 3 && !std::strcmp(argv[2], "overlay-digests");
-  if (!edits && !digests && (argc != 3 || (std::strcmp(argv[2], "exact") && std::strcmp(argv[2], "overlay"))))
-    throw std::invalid_argument("usage: pld-picture-pairs PACKAGE exact|overlay|overlay-digests|edits REVISION");
+  const bool luma = argc == 3 && !std::strcmp(argv[2], "luma");
+  if (!edits && !digests && !luma && (argc != 3 || (std::strcmp(argv[2], "exact") && std::strcmp(argv[2], "overlay"))))
+    throw std::invalid_argument("usage: pld-picture-pairs PACKAGE exact|overlay|overlay-digests|luma|edits REVISION");
   const bool exact = std::strcmp(argv[2], "exact") == 0;
   std::string error;
   auto bytes = ir::read_file(argv[1], error);
@@ -117,6 +119,7 @@ int main(int argc, char** argv) try {
   t0::StripBuffer strips;
   t0::Overlay overlay;
   std::vector<float> previous;
+  std::vector<std::uint8_t> plane(luma ? kWidth*kHeight : 0);
   for (std::int64_t i = 0; i < scene->duration(); ++i) {
     auto snapshot = scene->snapshot(i, 1, diagnostics);
     if (!snapshot) throw std::runtime_error("snapshot failed at " + std::to_string(i));
@@ -125,7 +128,7 @@ int main(int argc, char** argv) try {
       std::printf("[%lld,\"%s\",\"%s\"]\n", static_cast<long long>(i), ir::frame_key(frame).hex().c_str(), status);
     };
     if (has_tier1(frame)) {
-      if (digests) throw std::invalid_argument("expected a 2D-only package");
+      if (digests || luma) throw std::invalid_argument("expected a 2D-only package");
       previous.clear();
       emit("tier1");
       continue;
@@ -155,10 +158,26 @@ int main(int argc, char** argv) try {
                .hex().c_str());
       continue;
     }
+    if (luma) {
+      // Nominal studio-range Y'601 from premultiplied display RGB over black.
+      // Quantize after compositing, never the paints or the equality probe.
+      const auto* bg = frame.view() ? frame.view()->background() : nullptr;
+      if (!bg || bg->x() != 0 || bg->y() != 0 || bg->z() != 0)
+        throw std::invalid_argument("luma needs a black background");
+      for (std::size_t j = 0; j < plane.size(); ++j) {
+        const float* p = pixels.data() + 4*j;
+        const double y = 65.481*p[0] + 128.553*p[1] + 24.966*p[2];
+        plane[j] = static_cast<std::uint8_t>(16.5 + std::clamp(y, 0., 219.));
+      }
+      if (std::fwrite(plane.data(), 1, plane.size(), stdout) != plane.size())
+        throw std::runtime_error("failed to stream luma");
+      continue;
+    }
     emit(previous.empty() ? "start" :
          std::memcmp(pixels.data(), previous.data(), pixels.size()*sizeof(float)) == 0 ? "equal" : "different");
     previous.swap(overlay.rgba);
   }
+  if (luma && std::fflush(stdout)) throw std::runtime_error("failed to flush luma");
   return 0;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "pld-picture-pairs: %s\n", e.what());
