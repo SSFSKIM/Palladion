@@ -85,7 +85,7 @@ std::vector<Tick> complement(Clock pilot,Clock full){
     need(pilot.size()==8&&full.size()==24,"bad nested shutter sizes");
     std::vector<Tick> extra;
     for(size_t j=0;j<24;++j)
-        if(j%3!=0)extra.push_back(full[j]);
+        if(j%3!=1)extra.push_back(full[j]);
     size_t k=0;
     for(size_t i=0;i<8;++i){
         need(extra.at(k++)==full[3*i]&&pilot[i]==full[3*i+1]&&extra.at(k++)==full[3*i+2],
