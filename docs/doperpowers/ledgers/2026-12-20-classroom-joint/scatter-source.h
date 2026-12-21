@@ -40,7 +40,7 @@ class Source {
     size_t capacity=0,payload=0,growth=0,overlap=0,borrowed=0,decodedPeak=0;
     size_t starts=0,activeHalves=0,changes=0,tapChecks=0,updates=0,full=0;
     size_t lists=0,fans=0,compares=0;
-    bool coldInput=false,loaded=false;
+    bool coldInput=false,loaded=false,streamed=false;
     struct Access {
         size_t pixels=0,slots=0,active=0,owners=0,ownerBytes=0;
         size_t reads=0,implicit=0,rawBytes=0,hard=0,edges=0,lists=0,fans=0,endBytes=0,peak=0;
@@ -124,7 +124,7 @@ class Source {
             edgeHeap+=r.edges.capacity()*sizeof(pqbeam::Edge);
         }
         if(coldInput)decodedPeak=std::max(decodedPeak,sizeof(s)+edgeHeap);
-        else borrowed+=edgeHeap;
+        else if(!streamed)borrowed+=edgeHeap;
         check(edgeCount<=limit/sizeof(boundary::Edge),"scatter edge budget");
         const U runs=std::popcount(e.raw),groups=std::popcount(e.hard);
         updates+=runs;
@@ -165,6 +165,16 @@ class Source {
     }
 
 public:
+    // Store::applyStaged owns this empty batch until patch validation
+    // finishes. Neither the borrowed site nor its edge vectors survive.
+    void reserve(size_t bound){
+        begin(bound,false);
+        streamed=true;
+    }
+    void put(const pqbeam::Site& site,size_t pos,H bits){
+        check(streamed&&index.size()<index.capacity(),"unreserved scatter append");
+        append(site,pos,bits);
+    }
     void cold(const pqbeam::Store& store){
         begin(store.size(),true);
         // Exactly one Store lookup per address. The returned Site and
@@ -262,7 +272,7 @@ public:
                  <<" edges_B="<<fans*sizeof(boundary::Edge)<<" payload_B="<<payload
                  <<" directory_B="<<index.capacity()*sizeof(Entry)<<" pages="<<pages.size()
                  <<" pageHeaders_B="<<pages.capacity()*sizeof(Page)<<" slack_B="<<capacity-payload
-                 <<" headerGrowth_B="<<growth<<" batch_B="<<bytes()
+                 <<" headerGrowth_B="<<growth<<" streamed="<<streamed<<" batch_B="<<bytes()
                  <<" decodedSitePeak_B="<<decodedPeak<<" namedScratch_B="<<scratch
                  <<" buildBound_B="<<bytes()+overlap+decodedPeak+scratch
                  <<" borrowedDelta_B="<<borrowed<<" withDeltaBound_B="<<bytes()+overlap+decodedPeak+scratch+borrowed<<'\n';

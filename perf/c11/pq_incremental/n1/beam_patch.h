@@ -175,15 +175,18 @@ struct Bill {
 // Directory is already strictly ordered. Fetch may return a reference
 // into a dense donor, or decompress one indexed body by value.
 template<class Directory,class Address,class Fetch>
-inline Delta mergeIndexed(std::span<const uint8_t> bytes,const Directory& prior,
-                          Address address,Fetch fetch,bool log){
+inline void visitIndexed(std::span<const uint8_t> bytes,const Directory& prior,
+                         Address address,Fetch fetch,bool log,auto reserve,auto stage,
+                         const Delta* expanded=nullptr){
+    // stage() only receives scratch entries. Even after the last change
+    // the packet can still fail its extent check. Publish on return only.
     tape::Reader r{bytes,{}};
     demand(r.get(4)==magic);
     U remaining[2]={U(r.get(2)),U(r.get(2))};
     demand(remaining[0]<=prior.size()&&remaining[1]<=prior.size()&&prior.size()<=16200);
     const size_t bound=std::min(prior.size(),size_t(remaining[0]+remaining[1]));
-    Delta result;
-    result.changed.reserve(bound);result.bits.reserve(bound);result.index.reserve(bound);
+    reserve(bound);
+    size_t n=0;
     U next=0;
     size_t cursor=0,addresses=0,lookups=0;
     Bill bill;
@@ -224,12 +227,10 @@ inline Delta mergeIndexed(std::span<const uint8_t> bytes,const Directory& prior,
             }
             bill.edgeStorage+=update.steps[k].edges.capacity()*sizeof(Edge);
         }
-        result.changed.push_back(std::move(update));
-        result.index.push_back(pos);
-        result.bits.push_back(uint16_t(bits));
+        stage(pos,uint16_t(bits),std::move(update));
+        ++n;
     }
     demand(r.data.empty());
-    const size_t n=result.changed.size();
     if(log)std::cout<<"patchApply packet_B="<<bytes.size()<<" prior_positions="<<prior.size()
         <<" search_tests="<<lookups<<" supplied_sites="<<addresses
         <<" compared="<<bill.checked<<" compared_fans="<<r.cost.compares
@@ -242,10 +243,23 @@ inline Delta mergeIndexed(std::span<const uint8_t> bytes,const Directory& prior,
         <<" whole_site_poses="<<16*n<<" inherited_poses="<<bill.borrowed
         <<" inherited_fans="<<bill.copiedFans<<" decoded_fans="<<r.cost.fans
         <<" copied_fans="<<r.cost.copied<<" labels_and_raw_B="<<20*bill.checked
-        <<" delta_B="<<result.changed.capacity()*sizeof(Site)+bill.edgeStorage+
-            result.index.capacity()*sizeof(size_t)+result.bits.capacity()*sizeof(uint16_t)
+        <<" delta_B="<<(expanded?expanded->changed.capacity()*sizeof(Site)+bill.edgeStorage+
+            expanded->index.capacity()*sizeof(size_t)+expanded->bits.capacity()*sizeof(uint16_t):0)
         <<" scratch_B="<<sizeof(r)+sizeof(Site)+sizeof(tape::Fans)+sizeof(Bill)+
             16*bill.decodedPeak*sizeof(Edge)+sizeof(tape::Words)<<std::endl;
+}
+
+template<class Directory,class Address,class Fetch>
+inline Delta mergeIndexed(std::span<const uint8_t> bytes,const Directory& prior,
+                          Address address,Fetch fetch,bool log){
+    Delta result;
+    visitIndexed(bytes,prior,address,fetch,log,[&](size_t bound){
+        result.changed.reserve(bound);result.bits.reserve(bound);result.index.reserve(bound);
+    },[&](size_t pos,uint16_t bits,Site&& update){
+        result.changed.push_back(std::move(update));
+        result.index.push_back(pos);
+        result.bits.push_back(bits);
+    },&result);
     return result;
 }
 

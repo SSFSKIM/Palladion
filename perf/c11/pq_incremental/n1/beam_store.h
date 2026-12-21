@@ -2,6 +2,7 @@
 #pragma once
 #include "beam_patch.h"
 #include <memory>
+#include <type_traits>
 
 namespace pqbeam {
 
@@ -119,6 +120,62 @@ class Store {
         work.tableTests=writer.cost.tests;
         return result;
     }
+    // Stream the same full-site decoder into two private destinations.
+    // The new playback batch is never an alias of caller state. Keep only
+    // the compressed replacements until every site and suffix validates.
+    template<class Batch> Batch stage(View packet,bool log=true){
+        static_assert(std::is_nothrow_move_constructible_v<Batch>);
+        struct Pending {size_t pos;Slot entry;};
+        std::vector<Pending> pending;
+        tape::Writer writer;
+        Work next{};
+        Batch batch;
+        size_t bytesAdded=0,updatePeak=0;
+        next.packet=packet.size();
+        repair::visitIndexed(packet,directory,[](const Slot& s){return s.key();},
+            [&](size_t pos){return read(pos,next.prior);},log,[&](size_t bound){
+                pending.reserve(bound);
+                batch.reserve(bound);
+            },[&](size_t pos,uint16_t bits,const Site& site){
+                const auto& original=directory.at(pos);
+                demand(original.key()==repair::key(site));
+                size_t scratch=sizeof(site);
+                for(const auto& rec:site.steps)scratch+=rec.edges.capacity()*sizeof(Edge);
+                updatePeak=std::max(updatePeak,scratch);
+                batch.put(site,pos,bits);
+                writer.out.clear();
+                tape::writeBody(writer,site);
+                const auto body=View(writer.out).subspan(1);
+                pending.push_back({pos,Slot(original.key(),writer.out.front(),body)});
+                bytesAdded+=body.size();
+                ++next.writes;
+                next.written+=writer.out.size();
+                next.allocated+=!body.empty();
+                next.released+=original.length!=0;
+            });
+        next.peakResident=bytes()+bytesAdded;
+        next.encoderPeak=sizeof(writer)+writer.cost.allocated+
+            sizeof(tape::Plan)+sizeof(tape::Fans)+sizeof(tape::Words)+sizeof(Slot);
+        next.growth=writer.cost.moved;
+        next.fanTests=writer.cost.compares;
+        next.tableTests=writer.cost.tests;
+        if(log)std::cout<<"patchStage count="<<pending.size()<<" header_B="<<sizeof(Pending)
+            <<" pending_B="<<sizeof(pending)+pending.capacity()*sizeof(Pending)
+            <<" replacements_B="<<bytesAdded<<" updatePeak_B="<<updatePeak
+            <<" donorPeak_B="<<sizeof(Site)+next.prior.peak<<" writer_B="<<next.encoderPeak
+            <<" packet_B="<<packet.size()<<" oldStore_B="<<bytes()<<std::endl;
+        // Sorted keys were matched to live slots while decoding; moves
+        // and the return cannot allocate or throw after this point.
+        for(auto& replace:pending){
+            auto& old=directory[replace.pos];
+            payload=payload-old.length+replace.entry.length;
+            tails=tails-(old.length!=0)+(replace.entry.length!=0);
+            old=std::move(replace.entry);
+        }
+        work=next;
+        external={};
+        return batch;
+    }
     friend void storeControls();
     explicit Store(View data){index(data);}
 public:
@@ -139,6 +196,9 @@ public:
     size_t bytes()const{return sizeof(*this)+directory.capacity()*sizeof(Slot)+payload;}
     Site at(size_t i)const{return read(i,external);}
     Delta apply(const char* path){return revise(repairPacket(path),true);}
+    template<class Batch> Batch applyStaged(const char* path){
+        return stage<Batch>(repairPacket(path));
+    }
     void report(const char* label)const{
         const auto& w=work;
         auto scratch=[](const Reads& r){
@@ -216,7 +276,38 @@ inline void storeControls(){
     try{source.revise(bad);}catch(const std::runtime_error&){caught=true;}
     demand(caught);
     compare(b,all(source));
+    struct Batch {
+        Delta delta;
+        void reserve(size_t){}
+        void put(const Site& site,size_t pos,uint16_t mask){
+            delta.index.push_back(pos);
+            delta.bits.push_back(mask);
+            delta.changed.push_back(site);
+        }
+    };
+    Store staged=source;
+    const auto retained=staged.bytes();
+    auto reject=[&](const auto& input){
+        try{(void)staged.stage<Batch>(input,false);}
+        catch(const std::runtime_error&){
+            compare(b,all(staged));
+            demand(staged.bytes()==retained);
+            return;
+        }
+        throw std::logic_error("accepted incomplete patch");
+    };
+    reject(bad);
+    bad=second;
+    bad.pop_back();
+    reject(bad);
+    demand(staged.stage<Batch>(first,false).delta.changed.empty());
+    demand(staged.stage<Batch>(repair::encodeRows({},false),false).delta.changed.empty());
+    auto checked=staged.stage<Batch>(second,false);
     d=source.revise(second);
+    compare(c,all(staged));
+    compare(d.changed,checked.delta.changed);
+    demand(d.index==checked.delta.index&&d.bits==checked.delta.bits);
+    std::cout<<"storeStagedControls suffix=1 truncated=1 empty=1 unchanged=1 masks=1 bodies=1\n";
     demand(d.index==std::vector<size_t>({1,2,3}));
     demand(d.bits==std::vector<uint16_t>({0x4000,2,0x8000}));
     compare({c[1],c[2],c[3]},d.changed);

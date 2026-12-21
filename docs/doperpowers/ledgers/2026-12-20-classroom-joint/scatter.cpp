@@ -244,7 +244,7 @@ inline void run(const World& w,char** files){
         auto& a=audit[r];
         auto& input=a.input;
         if(!r)input.cold(store);
-        else input.edit(store.apply(files[r]));
+        else input=store.applyStaged<Source>(files[r]);
         {
             Render work;
             work.play(w,label,input,picture,!r,a.openings.queried);
@@ -269,6 +269,7 @@ int main(int argc,char** argv)try{
     using namespace room::scatter;
     room::check(argc==6,"expected COLD PATCH1 PATCH2 FRESH1 FRESH2");
     std::cout<<std::setprecision(15);
+    pqbeam::storeControls();
     room::refine::tinyControls();
     rowControls();sourceControls();shadeControls();pickControls();filmControls();pictureControls();
     const room::World w(std::cin);
