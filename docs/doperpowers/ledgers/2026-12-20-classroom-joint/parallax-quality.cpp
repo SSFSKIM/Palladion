@@ -39,6 +39,7 @@
 #include "parallax-camera.h"
 #include "parallax-light.h"
 #include "parallax-exact-light.h"
+#include "parallax-geometry.h"
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -112,7 +113,7 @@ struct Frame {
 };
 using Pair=array<Frame,2>;
 struct Work {
-    boundary::Geometry geometry;
+    parallax::Geometry geometry;
     bt::Cost cost;
     ink::TimeBill runs;
     long visible=0,cuts=0,geometric=0,transmitted=0,crossings=0,offset=0;
@@ -428,6 +429,7 @@ inline void run(const World& w,const Reader& src){
     parallax::lightControls();
     parallax::exactLightControls();
     parallax::admit(w,src);
+    parallax::geometryControls(w);
     vector<Pixel> sites;
     for(int i=0;i<count;++i)sites.push_back(pixel(i));
     array<Pair,Rules> images;
