@@ -707,3 +707,12 @@ run, not continuity with the prior landing's machine or validation
 by the next premerge. It establishes neither a merge nor a Metal
 run on this composed tree. The card witness and opt-in ink scope
 are unchanged.
+
+### Landed
+
+#612 is on main through #623, merge `3cea7ff97`, tested head
+`793133054`. Checked in git: `9136ec64b` is an ancestor of main and
+its eleven paths are identical there. The coordinator reports the
+premerge 55/55 and graph-check passing on L4 and Mac; those receipts
+were not inspected here. The production card bug is still open: what
+landed is its witness test, and the ink path stays opt-in.
