@@ -29,7 +29,7 @@ inline void check(bool ok,const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-template<int W,int H> class Pass {
+template<int W,int H,int Limit=16> class Pass {
     static_assert(W>0&&W%64==0&&H>0&&H%4==0&&t::kTileRows==4&&t::kTileWords==4);
     static constexpr size_t cols=W/64,tiles=cols*(H/4),pixels=size_t(W)*H;
     static constexpr size_t maskBytes=tiles*sizeof(Rows);
@@ -65,7 +65,7 @@ template<int W,int H> class Pass {
     }
 public:
     void step(const Buffer* old,const Buffer& now,int j,auto&& submit) {
-        check(j>last&&j<16&&(j==0)==(poses==0)&&(old!=nullptr)==(poses!=0)&&old!=&now,
+        check(j>last&&j<Limit&&(j==0)==(poses==0)&&(old!=nullptr)==(poses!=0)&&old!=&now,
               "invalid progressive stream order");
         check(now.width==W&&now.height==H&&now.paints.size()<=t::kMaxPaints&&
               pqskip::proof_detail::supported(now),"unexpected progressive stock profile");
