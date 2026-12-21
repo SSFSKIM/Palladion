@@ -196,3 +196,81 @@ The front end still feeds 659,677 local depth dots, 490,643 clipping
 pairs and 242,886 splits. These are separate types of work, not a
 combined speedup. Stock and additional discovery in the receipt
 are audits, not work silently omitted on a fallback.
+
+## Refine the moving scene without reshading the preview
+
+**Retain linear light before grouping, not the displayed preview.**
+At the same physical midpoint we can reuse that response exactly,
+even when a different neighbouring Screen word splits the old run.
+At a new time neither matching Screen nor matching surface ID is a
+lighting proof. The [consumer](parallax-refine.cpp) computes eight
+midpoints, publishes the pilot, then shades only the remaining
+sixteen instants. It replays the centre responses and original
+Screen states in timestamp order through a new unbroken 24-step
+resolve. Illumination and the [swept plan](parallax-geometry.h) start
+cold per exposure and survive the two passes.
+
+[Two-frame receipt](parallax-refine.counts), `a5e65ccd4`. A separate
+48-left SDK grid is necessary: most 24mid instants do not occur on
+the 128-left clock. The eight centres are slots 6j+3 on the new
+grid, the final all odd slots. All 46,080 shared site records
+(including 23,040 pilot records) agreed on packed Screen, owners
+and transmission fields. No synthesized or interpolated records.
+Both streams were already bound and decoded before the preview;
+this measures **backdrop** refinement, not progressive delivery of
+the Screen packet or latency to first display.
+
+| Across both frames | Visible site-poses | Weighted owners | Lit GGX calls | Film views per colour |
+|---|---:|---:|---:|---:|
+| Preview | 14,016 | 16,848 | 1,742 | 3,081 |
+| Additional work for final | 28,015 | 33,884 | 3,488 | 5,614 |
+| Independent final alone | 42,031 | 50,732 | 5,230 | 5,614 |
+
+The final uses **all** its film views. No second centre discovery or
+shading, but 1,009,152 B of centre writes and as many reads, plus
+23,040 centre state rereads. Retained lights peaked at 574,024 B for
+one exposure; the run array used another 529,920 B. The new packet
+was 327,692 B, decoded to 7,437,240 B. Keep the 128-left reference
+and stock geometry audits out of the candidate bill. All four outputs
+matched independent chronological All solves on all 1,440 sites,
+including both base and edit, linear and continuous display bits.
+
+### Exact reuse versus a change of lighting rule
+
+On this crop the frame-jump RMS against All64 fell from 1.0451 at
+8mid to .1635 at 24mid, with 242 → 6 jumps off by more than a
+rounded code. The two independent drivers reproduced all six All
+scores (two endpoints and jump, two rates). The additional clock
+also reproduced the previous 312 curvature scores for 8 and 64.
+
+[Selective integration](parallax-curvature-light.h) instead implements
+the **different** litQ2 policy. It checks the ordinary visibility
+cuts, retains selected constant-region polygons and all necessary
+boundary pieces, and partitions only selected supports. At 24mid it
+matched full litQ2 on all nine response fields at 42,031 visible
+site-poses. The positive partition used 13,042 rather than 111,963
+triangles, 8,649 rather than 71,433 splits. Still pay for 50,732
+anchor evaluations, 182,008 corner dots, and 39,126 quadrature
+samples. This is a separate experiment: no combined efficiency
+claim with the chronological pilot replay.
+
+Against Fine24, All24 changed 106 rounded jumps; litQ2 changed none
+(continuous peak .00118). Against Fine64, switching All24 to litQ2
+improved 89 jumps and worsened 11; RMS .17863 → .16352. Both still
+missed six jumps by more than one code. The support caveat remains:
+15 step perturbations unresolved at 24mid, no raw ID mismatches.
+This is a reason to test spatial and temporal integration together,
+not a guarantee that 24 beats 32 or a reason to change presets.
+
+### Reproduce the nested cut
+
+Under the same Linux CPU guard and original credited room staging,
+build `pq-beam-clock48` alongside `pq-beam-clock`, `pq-beam-revision`,
+`palladiond` and `pld-ir`. Use separate fresh `PLD_CUT_EXPORT`
+directories. In the second one prefix both `beam_clock.py` calls
+with `--nested`, including `--nested --verify CLOCK FRESH1` with
+the absolute ordered paths. Compare both FRESH1 files, check both
+CLOCK hashes against the receipts, then run `parallax-refine` and
+`parallax-curvature` built separately with the strict flags above.
+Both receive the 128-left CLOCK path first and the 48-left CLOCK
+path second, with the same room on stdin.
