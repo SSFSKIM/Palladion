@@ -154,3 +154,82 @@ def test_dash_breaks_do_not_add_distance_or_ink(ax):
     a, b = math.hypot(.75, .75**2), math.hypot(.75, 4 - 1.25**2)
     np.testing.assert_allclose(g.point_from_proportion((a+b/2)/(a+b)),
                                [1.625, (4+1.25**2)/2, 0.], atol=1e-10)
+
+
+def test_a_live_input_cannot_survive_a_morph_as_stale_data(ax):
+    g = ax.plot(lambda x: x*x)
+    dot = P.Dot(ax.live.i2gp(1., g.live))
+    scene = P.Scene()
+    scene.add(ax, g, dot)
+    scene.play(P.Transform(g, ax.plot(lambda x: 2*x)))
+    with pytest.raises(NotImplementedError, match="TRANSFORM_LIVE"):
+        scene.to_wire()
+
+
+def test_live_guide_on_a_sampled_path_keeps_the_pen_on_the_chord(ax, executable, tmp_path):
+    k = 1.
+    g = ax.plot_parametric_curve(lambda t: (t, k*t*t), t_range=(0., 2.), samples=3)
+    k = 3.
+    pair = P.VGroup(ax, g)
+    line, = ax.live.get_vertical_lines_to_graph(g.live, x_range=(.5, 1.), num_lines=1,
+                                               line_func=lambda *a, **kw: P.Line(*a, key="guide", **kw))
+    scene = P.Scene(fps=10)
+    scene.add(pair, line)
+    scene.play(pair.animate(run_time=1., rate_func=P.linear).shift(P.UP))
+    ev = Evaluated(executable, scene, tmp_path)
+    for frame in (0, 5, 10):
+        y = frame/10
+        np.testing.assert_allclose(ev.points("guide", frame)[[0, -1]],
+                                   [[.5, y, 0.], [.5, y + .5, 0.]], atol=1e-6)
+
+
+def test_an_uncut_paths_default_projections_use_its_parameter_span(ax):
+    g = ax.plot_parametric_curve(lambda t: (t*t, t), t_range=(.25, 1.25))
+    lines = ax.get_vertical_lines_to_graph(g, num_lines=3, line_func=P.Line)
+    for line, t in zip(lines, (.25, .75, 1.25), strict=True):
+        np.testing.assert_allclose(line.get_end(), [t*t, t, 0.], atol=1e-10)
+
+
+def test_a_moving_reversed_interval_stays_between_both_graphs(ax, executable, tmp_path):
+    end = P.ValueTracker(1.)
+    upper = ax.plot(lambda x: 2., x_range=(end.value, 0.))
+    lower = ax.plot(lambda x: 1., x_range=(0., 2.))
+    area = ax.get_area(upper, bounded_graph=lower, key="area")
+    scene = P.Scene(fps=10)
+    scene.add(end, area)
+    scene.play(end.animate(run_time=1., rate_func=P.linear).set_value(2.))
+    ev = Evaluated(executable, scene, tmp_path)
+    for frame in (0, 5, 10):
+        assert abs(_signed_area(ev.points("area", frame))) == pytest.approx(1 + frame/10, abs=1e-6)
+
+
+def test_a_live_strips_paint_stops_at_the_gap(ax, executable, tmp_path):
+    g = ax.plot(lambda x: 1., x_range=(0., 2.), discontinuities=[1.], dt=.25)
+    end = P.ValueTracker(.5)
+    cell, = ax.get_riemann_rectangles(g, x_range=(0., end.value), count=1, input_sample_type="left")
+    cell.node.key = "strip"
+    scene = P.Scene(fps=10)
+    scene.add(end, cell)
+    scene.play(end.animate(run_time=1., rate_func=P.linear).set_value(1.5))
+    ev = Evaluated(executable, scene, tmp_path)
+    for frame in (0, 5, 10):
+        assert max(ev.points("strip", frame)[:, 0]) == pytest.approx(min(.75, .5 + frame/10))
+
+
+def test_a_moved_sampled_fill_tracks_the_whole_pose(ax):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=3)
+    pair = P.VGroup(ax, g)
+    scene = P.Scene()
+    scene.add(pair)
+    scene.play(pair.animate.shift(P.UP))
+    area = ax.get_area(g)
+    assert abs(_signed_area(area.get_vertices())) == pytest.approx(3.)
+    scene.to_wire()
+
+
+@pytest.mark.parametrize("samples, slope", [(None, 1.), (3, 1.)])
+def test_radius_secants_cannot_call_a_later_binding(ax, samples, slope):
+    k = 1.
+    g = ax.plot_polar_graph(lambda t: k*t*t, theta_range=(0., 2.), samples=samples)
+    k = 3.
+    assert ax.slope_of_tangent(.25, g, dx=.5) == pytest.approx(slope)

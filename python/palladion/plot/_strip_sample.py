@@ -50,6 +50,7 @@ def reads_samples(graph) -> bool:
     from .functions import FunctionGraph
 
     return (isinstance(getattr(graph, "node", None), SampledCurve)
+            and not hasattr(graph, "_path_data")
             and (getattr(graph, "_plotted_on", None) is not None or isinstance(graph, FunctionGraph)))
 
 
@@ -64,8 +65,36 @@ def sampler(graph):
     and the callable raises ValueError for a number `x` outside the sampled pieces
     (beyond the range, or inside a declared discontinuity's gap)."""
     pieces, sx, sy = _pieces(graph)
-    spacing = _spacing(graph)
+    return _interpolator(pieces, sx, sy, _spacing(graph))
 
+
+def path_samples(graph):
+    """Read a sampled path at a parameter, not a Cartesian x. Interpolate the
+    components in axis units so the point stays on the drawn chord, even on a
+    log axis. Polar coordinates additionally retain the signed radius samples."""
+    axes = graph._plotted_on[0]
+    sx, sy = axes.x_axis.scaling, axes.y_axis.scaling
+    scales = [sx, sy] + [LinearBase()] * (1 if graph._polar else graph._path_data.shape[1] - 2)
+    pieces = [[] for _ in scales]
+    offset = 0
+    for a, b, span in graph._sample_runs():
+        n = span.stop - span.start
+        ts = np.linspace(a, b, n)
+        rows = graph._path_data[offset:offset+n]
+        offset += n
+        if a > b:
+            ts, rows = ts[::-1], rows[::-1]
+        ends = sorted(float(graph.scaling.function(t)) for t in (a, b))
+        if graph._polar:
+            theta = graph.scaling.function(ts)
+            r = rows[:, 0]
+            rows = np.column_stack((r*np.cos(theta), r*np.sin(theta), r))
+        for col, scale, held in zip(rows.T, scales, pieces, strict=True):
+            held.append((ts, scale.inverse_function(col), *ends))
+    return tuple(_interpolator(held, graph.scaling, scale) for held, scale in zip(pieces, scales, strict=True))
+
+
+def _interpolator(pieces, sx, sy, spacing=None):
     @cache
     def tables():
         def table(t, vs):

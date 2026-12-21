@@ -193,6 +193,40 @@ def _sample_share(pieces: list, t: float) -> float:
     raise ValueError(f"{t} lies in no piece of the plot")
 
 
+class _PathCapture:
+    """Trace or record data before axes map them, during the drawing's own
+    evaluation. In particular a signed polar radius cannot be recovered from
+    the scene point. Placement's later evaluations do not revise the data."""
+
+    def __init__(self, axes, function, polar):
+        self.axes, self.function, self.polar = axes, function, polar
+        self.rows = []
+
+    def __call__(self, t):
+        def data(x):
+            raw = self.function(x)
+            return (raw,) if self.polar else tuple(raw)
+
+        if self.rows is not None and isinstance(t, Expr) and t.has_param:
+            self.formula = tuple(map(X.lift, data(X.param())))
+            values = X.substitute(self.formula, {0: t})
+        else:
+            values = data(t)
+            if self.rows is not None:
+                if np.ndim(t):
+                    self.rows.extend(np.column_stack([np.broadcast_to(c, np.shape(t)) for c in values]))
+                else:
+                    self.rows.append(values)
+        if self.polar:
+            return self.axes.pr2pt(values[0], t)
+        return self.axes.coords_to_point(*values[:self.axes.dimension])
+
+    def finish(self, node):
+        data = self.formula if isinstance(node, CoreCurve) else np.asarray(self.rows, dtype=float)
+        self.rows = None
+        return data
+
+
 class ParametricFunction(Mobject):
     """A parametric curve `function(t) -> (x, y, z)` over `t_range` (Manim's)."""
 
@@ -233,6 +267,9 @@ class ParametricFunction(Mobject):
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
         node = self._curve_node(samples, key, None if use_vectorized else _held)
+        if isinstance(function, _PathCapture):
+            self._path_data = function.finish(node)
+            self._polar = function.polar
         self._reads_varying = self._ranged() or _reads_varying(node)
         # What placement reads, fixed now: a function that reads another handle (a plot's
         # axes, through c2p) gives the points it gives at construction, as in Manim. A

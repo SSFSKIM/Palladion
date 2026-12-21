@@ -1235,6 +1235,8 @@ def _where(site) -> str:
 def _read(name: str) -> str:
     from palladion.mobject.plain_reads import PROPERTIES, PROPERTY_READS
 
+    if name == "_plot_pose":
+        return "plot data"
     return name if name in PROPERTIES or name in PROPERTY_READS else f"{name}(...)"
 
 
@@ -1248,6 +1250,9 @@ LIVE_READS = ("get_center", "get_critical_point", "get_edge_center", "get_corner
 
 
 def _remedy(h, name: str) -> str:
+    if name == "_plot_pose":
+        return ("Read the target graph for its data after a Transform; a morph has no input function. "
+                "For a changing formula, animate a tracker in one plot instead")
     place = (f"To place another object where {h!r} stands at this line, write that placement as an animation here, "
              f"whose reads are the engine's state when it starts (`s.play(other.animate(run_time=0).next_to({h!r}, "
              f"UP))`)")

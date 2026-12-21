@@ -64,12 +64,13 @@ difference closes with the gradient paint.
 from __future__ import annotations
 
 import math
-from functools import reduce
+from functools import cached_property, reduce
 from itertools import pairwise
 
 import numpy as np
 
 from palladion import expr as X
+from palladion.core import SampledCurve
 from palladion.geometry.line import DashedLine
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
@@ -80,10 +81,10 @@ from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
-from .functions import ImplicitFunction, ParametricFunction, _GraphFormula, _point
+from .functions import ImplicitFunction, ParametricFunction, _GraphFormula, _PathCapture, _point
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
-from ._strip_sample import OutsideSamples, chord, reads_samples, sampler, spans
+from ._strip_sample import OutsideSamples, chord, path_samples, reads_samples, sampler, spans
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
 
@@ -271,7 +272,7 @@ def _has_cuts(graph):
 
 
 def _restricted(graph):
-    return _has_cuts(graph) or reads_samples(graph)
+    return _has_cuts(graph) or isinstance(getattr(graph, "node", None), SampledCurve)
 
 
 def _spans(graph):
@@ -279,90 +280,122 @@ def _spans(graph):
     return [(min(a, b), max(a, b)) for a, b in _plotted_pieces(graph)]
 
 
-def _on_trace(graph, read, *, vectorized=False, radius=False):
+def _on_trace(graph, read):
     """Keep analytic reads on the captured support. Ordinary traces extrapolate."""
     if not _has_cuts(graph):
         return read
     held = _spans(graph)
 
-    def guard(x):
+    def checked(x):
+        x = _fixed(x)
         inside = _on_pieces(held, x)
-        if not isinstance(inside, X.Expr) and not inside:
+        if isinstance(inside, X.Expr):
+            return X.where(inside, read(x), math.nan)
+        if not inside:
             raise OutsideSamples(f"input {x} is outside the plot's pieces {held}: "
                                  "choose an input inside one piece")
-        return inside
-
-    def checked(x):
-        if isinstance(x, np.ndarray) and x.ndim:
-            if vectorized:
-                # Validate the whole batch before calling the function. Its
-                # contract is arrays, not one scalar call per parameter.
-                moving = {}
-                for index, t in np.ndenumerate(x):
-                    inside = guard(_fixed(t))
-                    if isinstance(inside, X.Expr):
-                        moving[index] = inside
-                value = read(x)
-                if radius:
-                    value = np.broadcast_to(value, x.shape)
-                if not moving:
-                    return value
-                # Coordinates of a polar plot have one radius per angle,
-                # not one component row per item in the input batch.
-                components = (value,) if radius else value
-                rows = np.array([np.broadcast_to(row, x.shape) for row in components], dtype=object)
-                for index, inside in moving.items():
-                    for row in rows[:2]:
-                        row[index] = X.where(inside, row[index], math.nan)
-                return pack(rows[0] if radius else rows)
-            # Parametric points have one row per component, as in c2p.
-            rows = np.asarray([checked(t) for t in x.flat]).T
-            return pack(rows.reshape(*rows.shape[:-1], *x.shape))
-        x = _fixed(x)
-        inside = guard(x)
-        if isinstance(inside, X.Expr):
-            value = read(x)
-            if isinstance(value, (tuple, list, np.ndarray)):
-                # Mask the result, not the argument: even a constant height
-                # disappears in a gap. Keep the planar z coordinate zero.
-                return pack([X.where(inside, c, math.nan) for c in value[:2]] + list(value[2:]))
-            return X.where(inside, value, math.nan)
         return read(x)
 
     return checked
 
 
-def _path_reader(graph, *, coords=False):
-    """A parametric or polar plot takes its parameter, not a Cartesian x to invert."""
-    raw = getattr(graph, "underlying_function", None)
-    if raw is None:
-        if _has_cuts(graph) or coords:
+class _PlotReader:
+    """One operation's view of the data and its coordinate frame. A plain
+    query maps data through the original axes at this script line. A live
+    attachment takes that same frame at plot time through the curve node's
+    world matrix, like CurveAnchor (including the morph safety check)."""
+
+    def __init__(self, graph, axes=None):
+        self.graph = graph
+        if isinstance(graph, ParametricFunction):
+            graph._plot_pose()  # refuse a script-line read whose dataset is no longer known
+        self.formula = getattr(graph, "_formula", None)
+        self.path = hasattr(graph, "_path_data")
+        plotted = getattr(graph, "_plotted_on", None)
+        self.axes, self.probe = plotted if plotted is not None else (None, None)
+        self.view = getattr(graph, "_vs", None) or getattr(axes, "_vs", None)
+
+    @cached_property
+    def ordinate(self):
+        graph, formula = self.graph, self.formula
+        if formula is not None:
+            fixed = not (formula.has_time or formula.has_runtime_input or formula.has_loop)
+
+            def height(x):
+                if fixed and _plain(x):
+                    with np.errstate(all="ignore"):  # as `fold`'s evaluation, without building the substitute
+                        return float(_AtNumber(x).value(formula, None))
+                value, = X.substitute((formula,), {0: x})
+                return fold(value)
+            return _on_trace(graph, height)
+
+        if reads_samples(graph):  # a sampled plot, or a sampled FunctionGraph's own (x, f(x))
+            return sampler(graph)
+
+        return None
+
+    @cached_property
+    def components(self):
+        graph = self.graph
+        if not self.path:
             raise NotImplementedError("no unambiguous input for this curve; use axes.plot_parametric_curve "
                                       "and supply its parameter")
-        return None  # an uncut bare curve can still be searched by x
-    return _on_trace(graph, raw if coords else graph.function, vectorized=getattr(graph, "use_vectorized", False),
-                     radius=coords and getattr(graph, "_polar", False))
+        if isinstance(graph.node, SampledCurve):
+            return path_samples(graph)
+        return tuple(_on_trace(graph, lambda t, e=e: _at(e, t)) for e in graph._path_data)
 
+    def scalar(self, what):
+        """Manim's scalar input function: height, or an uncut polar radius."""
+        if self.ordinate is not None:
+            return self.ordinate
+        if self.path and self.graph._polar and not _has_cuts(self.graph):
+            return self.components[-1]
+        raise NotImplementedError(f"{what}: no Cartesian ordinate for this parameterized curve; "
+                                  "use axes.plot to give y as a function of x with its discontinuities")
 
-def _ordinate(graph):
-    """One read of the captured graph data per operation, never a revised closure.
-    Other paths (e.g. polar plots) have no distinguished Cartesian ordinate."""
-    formula = getattr(graph, "_formula", None)
-    if formula is not None:
-        fixed = not (formula.has_time or formula.has_runtime_input or formula.has_loop)
+    def coords(self, x):
+        if self.ordinate is not None:
+            return _values_at(self.ordinate, x)
+        if self.path and self.graph._polar:
+            return _values_at(self.components[-1], x)
+        return pack([_values_at(c, x) for c in self.components])
 
-        def height(x):
-            if fixed and _plain(x):
-                with np.errstate(all="ignore"):  # as `fold`'s evaluation, without building the substitute
-                    return float(_AtNumber(x).value(formula, None))
-            value, = X.substitute((formula,), {0: x})
-            return fold(value)
-        return _on_trace(graph, height)
+    def xy(self, x):
+        if self.ordinate is not None:
+            return x, self.ordinate(x)
+        if self.path and self.graph._polar and not isinstance(self.graph.node, SampledCurve):
+            r = self.components[0](x)
+            return r * np.cos(x), r * np.sin(x)
+        return tuple(c(x) for c in self.components[:2])
 
-    if reads_samples(graph):  # a sampled plot, or a sampled FunctionGraph's own (x, f(x))
-        return sampler(graph)
+    def map(self, x, y):
+        if self.view is None:
+            return self.axes.c2p(x, y) if self.axes is not None else _point(x, y)
+        if self.axes is not None:
+            if self.probe is None:
+                raise NotImplementedError("live plot: no frame at the axes' range ends; "
+                                          "plot on axes with finite ends")
+            _, (p, q, r) = self.probe
+            # The probe's basis spans the axes' ranges *before* scaling.
+            def fraction(axis, value):
+                a, b = axis.x_range[:2]
+                return (axis.scaling.inverse_function(value) - a) / (b - a)
 
-    return None
+            u, v = fraction(self.axes.x_axis, x), fraction(self.axes.y_axis, y)
+            x, y = (p[i] + u * _diff(q[i], p[i]) + v * _diff(r[i], p[i]) for i in (0, 1))
+        node = self.graph.node
+
+        def w(i):
+            return node.read_world(i, captured=self.view.captured)
+
+        return _point(*(w(i)*x + w(4+i)*y + w(12+i) for i in (0, 1)))
+
+    def point(self, x):
+        if isinstance(x, np.ndarray) and x.ndim:
+            if self.ordinate is not None and self.view is None and self.axes is not None:
+                return self.axes.c2p(x, self.coords(x))
+            return pack(np.asarray([self.point(t) for t in x.flat]).T.reshape(3, *x.shape))
+        return self.map(*self.xy(x))
 
 
 class _AtNumber(X._Eval):
@@ -390,6 +423,20 @@ _SCALAR = {X.Op.Sin, X.Op.Cos, X.Op.Tan, X.Op.Exp, X.Op.Log, X.Op.Pow, X.Op.Asin
            X.Op.Atan2, X.Op.Sinh, X.Op.Cosh, X.Op.Tanh}
 
 
+def _reads_x_in_loop(e):
+    """A loop index cannot be substituted for x under a second binder."""
+    stack, seen = [e], set()
+    while stack:
+        e = stack.pop()
+        if id(e) in seen or not e.has_param:
+            continue
+        seen.add(id(e))
+        if e.op == X.Op.Loop and any(u.has_param for u in e.args[len(e.args) // 2:]):
+            return True
+        stack.extend(e.args)
+    return False
+
+
 def _batchable(formula):
     """Batch IEEE arithmetic; apply the scalar evaluator per libm element.
     Vector approximations may differ by ulps and on exceptional inputs."""
@@ -415,17 +462,6 @@ def _values_at(read, x):
     return read(x)
 
 
-def _graph_point(graph, read, x):
-    # Input queries are in data space, not a probe of a later graph transform.
-    plotted = getattr(graph, "_plotted_on", None)
-    y = _values_at(read, x)
-    if plotted is not None:
-        return plotted[0].c2p(x, y)
-    if isinstance(x, np.ndarray) and x.ndim:
-        return x, y, np.zeros_like(x, dtype=float)
-    return _point(x, y)
-
-
 def _edge_piece(graph, a, b):
     """A single closed fill needs one continuous piece for its entire edge."""
     pieces = _spans(graph)
@@ -441,30 +477,24 @@ def _edge_piece(graph, a, b):
 
 
 def _area_reader(graph):
-    read = _ordinate(graph)
-    if read is None:
-        return graph.function
-    return lambda x: _graph_point(graph, read, x)
+    reader = _PlotReader(graph)
+    if reader.path or reader.ordinate is not None:
+        return reader.point
+    return graph.function
 
 
 def _strip_reader(axes, graph):
-    read = _ordinate(graph)
-    if read is not None:
-        return read
+    reader = _PlotReader(graph, axes)
+    if reader.ordinate is not None:
+        return reader.ordinate
+    if reader.path:
+        return lambda t: reader.xy(t)[1]
 
     def from_point(x):
         tip = _traced(lambda t: axes.input_to_graph_point(t, graph), x, "get_riemann_rectangles")
         return axes.p2c(tip)[1]
 
     return from_point
-
-
-def _bare_function(graph, what):
-    """Manim's fallback has no way to turn parameter cuts into Cartesian x intervals."""
-    if _has_cuts(graph):
-        raise NotImplementedError(f"{what}: this curve has parameter cuts but no Cartesian ordinate; "
-                                  "use axes.plot to give y as a function of x with its discontinuities")
-    return graph.underlying_function
 
 
 def _formula_slope(formula):
@@ -489,9 +519,10 @@ def _tangent(graph, dx):
     holds x (`_secant`). A curve with neither (no Cartesian ordinate, or a formula that
     does not differentiate) takes Manim's secant of 1e-8, unless its cuts
     are in a parameter other than Cartesian x."""
+    reader = _PlotReader(graph)
     sampled = reads_samples(graph)
     if dx is None:
-        formula = getattr(graph, "_formula", None)
+        formula = reader.formula
         if formula is not None:
             try:
                 slope = _formula_slope(formula)
@@ -503,8 +534,8 @@ def _tangent(graph, dx):
         elif sampled:
             return chord(graph)
         dx = 1e-8
-    read = _ordinate(graph) or _bare_function(graph, "slope")
-    held = _spans(graph) if sampled or _has_cuts(graph) else None
+    read = reader.scalar("slope")
+    held = _spans(graph) if _restricted(graph) else None
     return lambda x: _secant(read, x, dx, held)
 
 
@@ -709,6 +740,11 @@ class GraphMethods:
                                     stroke_width: float = 2):
         """A line from the projection of `point` on axis `index` to the point (Manim's
         default is a `DashedLine`)."""
+        foot = self.get_axis(index).get_projection(point)
+        return self._projection_line(foot, point, line_func, line_config, color, stroke_width)
+
+    @staticmethod
+    def _projection_line(foot, point, line_func=None, line_config=None, color=None, stroke_width=2):
         if line_func is None:
             line_func = DashedLine
         line_config = dict(line_config) if line_config is not None else {}
@@ -716,8 +752,6 @@ class GraphMethods:
             color = current_theme().color
         line_config["color"] = color
         line_config["stroke_width"] = stroke_width
-        axis = self.get_axis(index)
-        foot = axis.get_projection(point)
         return line_func(foot, point, **line_config)
 
     def get_vertical_line(self, point, **kwargs):
@@ -804,16 +838,15 @@ class GraphMethods:
         return graph
 
     def plot_parametric_curve(self, function, use_vectorized: bool = False, **kwargs) -> ParametricFunction:
-        dim = self.dimension
-        graph = ParametricFunction(lambda t: self.coords_to_point(*function(t)[:dim]), use_vectorized=use_vectorized,
-                                   **kwargs)
+        graph = ParametricFunction(_PathCapture(self, function, False), use_vectorized=use_vectorized, **kwargs)
         graph.underlying_function = function
+        graph._plotted_on = (self, self._probe())
         return graph
 
     def plot_polar_graph(self, r_func, theta_range=None, **kwargs) -> ParametricFunction:
         theta_range = theta_range if theta_range is not None else [0, 2 * PI]
-        graph = ParametricFunction(function=lambda th: self.pr2pt(r_func(th), th), t_range=theta_range, **kwargs)
-        graph._polar = True
+        graph = ParametricFunction(_PathCapture(self, r_func, True), t_range=theta_range, **kwargs)
+        graph._plotted_on = (self, self._probe())
         graph.underlying_function = r_func
         return graph
 
@@ -823,12 +856,9 @@ class GraphMethods:
         A transform of the graph alone does not change its input function.
         On a parametric or polar plot x is the parameter. Sampled plots
         and cut traces have no value outside their pieces."""
-        read = _ordinate(graph)
-        if read is not None:
-            return _graph_point(graph, read, x)
-        point = _path_reader(graph)
-        if point is not None:
-            return point(x)
+        reader = _PlotReader(graph, self)
+        if reader.ordinate is not None or reader.path or _has_cuts(graph):
+            return reader.point(x)
         alpha = binary_search(function=lambda a: self.point_to_coords(graph.point_from_proportion(a))[0], target=x,
                               lower_bound=0, upper_bound=1)
         if alpha is not None:
@@ -837,8 +867,7 @@ class GraphMethods:
                          f"{self.p2c(graph.get_end())[0]}])")
 
     def input_to_graph_coords(self, x, graph) -> tuple:
-        read = _ordinate(graph)
-        return x, _values_at(read, x) if read is not None else _path_reader(graph, coords=True)(x)
+        return x, _PlotReader(graph, self).coords(x)
 
     def i2gc(self, x, graph) -> tuple:
         return self.input_to_graph_coords(x, graph)
@@ -1290,7 +1319,7 @@ class GraphMethods:
         given, split again at `discontinuities` where given); it cannot supply a live
         graph without an explicit formula.
         """
-        formula = getattr(graph, "_formula", None)
+        formula = _PlotReader(graph).formula
         if formula is not None:
             slope = _formula_slope(formula)
 
@@ -1309,7 +1338,7 @@ class GraphMethods:
             if varies(x_range):
                 raise ValueError("plot_derivative_graph: to keep the source pieces, give a fixed x_range "
                                  "or omit it and reveal the derivative instead")
-            held = _spans(graph) if formula is not None else spans(graph)
+            held = spans(graph) if reads_samples(graph) else _spans(graph)
             pieces = _derived_pieces(held, self.x_axis.scaling, x_range, "plot_derivative_graph")
             ends = (pieces[0][0], pieces[-1][1])
             if x_range is not None and constant(x_range[0]) > constant(x_range[1]):
@@ -1328,13 +1357,13 @@ class GraphMethods:
         Fewer terms (`samples=`) cost less; where nothing it reads varies it is Manim's
         numbers, sampled once at build.
 
-        The function summed is the graph as captured (`_ordinate`): its traced formula, or
+        The function summed is the graph as captured (`_PlotReader`): its traced formula, or
         the chords of its samples, never its Python function called again (a name it reads
         rebound since would give another curve than the one drawn). A sampled plot or
         cut trace defaults to the piece containing zero, and has no value where [0, x]
         leaves that piece: refused at build, not a number where traced. A graph with
-        neither (a bare curve) is Manim's unless it has parameter cuts,
-        which do not define a Cartesian integration interval.
+        neither needs a scalar input function: an uncut polar plot
+        supplies its radius, a parameterized pair is ambiguous.
 
         A traced formula whose own loop reads x (a summation of x, an antiderivative's
         antiderivative) takes no loop index there (`substitute`): where it varies its trapezoid
@@ -1346,28 +1375,14 @@ class GraphMethods:
             raise ValueError("plot_antiderivative_graph: samples must be an integer of at least 2")
         samples = int(samples)
 
-        def reads_x_in_loop(e):
-            stack, seen = [e], set()
-            while stack:
-                e = stack.pop()
-                if id(e) in seen or not e.has_param:
-                    continue
-                seen.add(id(e))
-                if e.op == X.Op.Loop and any(u.has_param for u in e.args[len(e.args) // 2:]):
-                    return True
-                stack.extend(e.args)
-            return False
-
         traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or varies(y_intercept)
                   or varies(kwargs.get("x_range")))
-        f = _ordinate(graph)
-        formula = getattr(graph, "_formula", None)
+        reader = _PlotReader(graph)
+        f, formula = reader.scalar("plot_antiderivative_graph"), reader.formula
         batch = not traced and _batchable(formula)
-        unrolled = traced and formula is not None and reads_x_in_loop(formula)
+        unrolled = traced and formula is not None and _reads_x_in_loop(formula)
         limits = None
-        if f is None:
-            f = _bare_function(graph, "plot_antiderivative_graph")
-        elif _restricted(graph):
+        if _restricted(graph):
             # Both ends of every trapezoid can lie on the graph and still
             # bridge a gap. The entire integral must stay in the piece at 0.
             limits = next(((lo, hi) for lo, hi in _spans(graph) if lo <= 0 <= hi), None)
@@ -1450,9 +1465,16 @@ class GraphMethods:
                 raise OutsideSamples("get_secant_slope_group: choose x and dx so x and x + dx "
                                      "lie in one piece of the plot")
         dy_line_color = dy_line_color or graph.get_color()
-        p1 = self.input_to_graph_point(x, graph)
-        p2 = self.input_to_graph_point(x + dx, graph)
-        interim_point = p2[0] * RIGHT + p1[1] * UP
+        reader = _PlotReader(graph, self)
+        if reader.path or reader.ordinate is not None:
+            u, v = reader.xy(x)
+            r, s = reader.xy(x + dx)
+            p1, p2 = reader.map(u, v), reader.map(r, s)
+            interim_point = reader.map(r, v)
+        else:
+            p1 = self.input_to_graph_point(x, graph)
+            p2 = self.input_to_graph_point(x + dx, graph)
+            interim_point = self.c2p(self.p2c(p2)[0], self.p2c(p1)[1])
         group.dx_line = Line(p1, interim_point, color=dx_line_color)
         group.df_line = Line(interim_point, p2, color=dy_line_color)
         group.add(group.dx_line, group.df_line)
@@ -1490,8 +1512,9 @@ class GraphMethods:
         whatever its gaps (one piece: Manim's linspace over it); ends that move give
         lines at fixed fractions between them. An explicit `x_range` is Manim's
         linspace, and an input outside a sampled plot's or cut trace's pieces is refused."""
-        read = _ordinate(graph)
-        if x_range is None and (read is not None or _has_cuts(graph)):
+        reader = _PlotReader(graph, self)
+        plotted = reader.ordinate is not None or reader.path
+        if x_range is None and (plotted or _has_cuts(graph)):
             xs = _spread(_plotted_pieces(graph), num_lines)
         else:
             if x_range is None:
@@ -1499,8 +1522,12 @@ class GraphMethods:
             xs = _fractions(_fixed(x_range[0]), _fixed(x_range[1]), num_lines)
 
         def line(x):
-            tip = _graph_point(graph, read, x) if read is not None else self.i2gp(x, graph)
-            return self.get_vertical_line(tip, **kwargs)
+            if plotted and reader.view is not None and reader.axes is not None:
+                u, v = reader.xy(x)
+                y = reader.axes.y_axis
+                foot = reader.map(u, self._origin_shift([y.x_min, y.x_max]))
+                return self._projection_line(foot, reader.map(u, v), **kwargs)
+            return self.get_vertical_line(reader.point(x) if plotted else self.i2gp(x, graph), **kwargs)
 
         return VGroup(*(line(x) for x in xs))
 
@@ -1576,20 +1603,17 @@ def _label_point(axes, graph):
     inputs are skipped. Where the ends or the heights vary the choice is made at each
     frame by one loop over the same candidates (inputs at fixed fractions of the moving
     span), not 100 unrolled ones."""
-    read = _ordinate(graph)
+    reader = _PlotReader(graph, axes)
     radius = current_theme().frame_y_radius
-    if read is None and not _has_cuts(graph):
+    if reader.ordinate is None and not reader.path:
         pieces, (a, b) = None, axes.x_range[:2]
-    else:
-        a, b = _plotted_ends(graph)
-        pieces = _spans(graph) if len(graph._boundary_times()) > 2 else None
 
-    if read is None:
         def at(x):
             return _traced(lambda v: axes.input_to_graph_point(v, graph), x, "get_graph_label")
     else:
-        def at(x):
-            return _graph_point(graph, read, x)
+        a, b = _plotted_ends(graph)
+        pieces = _spans(graph) if len(graph._boundary_times()) > 2 else None
+        at = reader.point
 
     hi, lo = _ordered(a, b, False), _ordered(a, b, True)
     if not varies((hi, lo)):
@@ -1606,6 +1630,16 @@ def _label_point(axes, graph):
             return point
 
     last = _LABEL_CANDIDATES - 1
+
+    # A trapezoid sum (or another formula with a loop over x) binds
+    # its own index. Keep that loop intact; write out just the search.
+    if any(_reads_x_in_loop(c) for c in getattr(graph.node, "components", ())):
+        chosen = lo
+        for k in reversed(range(last)):
+            x = hi + (lo - hi) * (k / last)
+            if pieces is None or _on_pieces(pieces, x):
+                chosen = X.where(at(x)[1] < radius, x, chosen)
+        return at(chosen)
 
     def candidate(k, chosen, found):
         x = hi + (lo - hi) * (k / last)
