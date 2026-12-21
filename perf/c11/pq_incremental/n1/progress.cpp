@@ -191,7 +191,9 @@ struct Source {
         size_t draws=0,segments=0,commands=0,capacity=0,payload=0,overflows=0;
         int previous=-1;
         for(size_t run=0;run<runs;++run){
-            const int j=int(run);
+            // Page parity follows physical builds. Shutter time follows
+            // the *first logical index* of the run (e.g. 0,4 not 0,1).
+            const int j=history?int(gate->index(run)):int(run);
             need(j>previous&&j<int(stored)&&(run||j==0),"lost or reordered event");
             previous=j;
             const auto& list=lists.steps[run];
