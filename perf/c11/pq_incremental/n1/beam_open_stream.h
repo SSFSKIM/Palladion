@@ -21,7 +21,7 @@ struct Packet : eight::detail::LabelWriter {
         w.put(magic,4);w.put(200,4);
         for(auto v:domain)w.put(v,2);
         demand(w.out.size()==prefix);
-        for(int f=0;f<2;++f)appendLabels(f,times[f],input[0]);
+        for(int f=0;f<2;++f)appendLabels(f,times[f],input[f]);
         demand(w.out.size()==prefix+labelBytes&&w.out.size()<=limit);
     }
 };
