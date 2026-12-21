@@ -23,7 +23,7 @@ fix = "Materialize the external TeX the build lists first, or pass the read itse
 [BASE_EDIT_AFTER_TIMELINE]
 severity = "error"
 summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
-fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form."
+fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form; a change the message names another form for (visibility, z-order, avoidance) takes that form."
 
 [READ_ONLY_HANDLE]
 severity = "error"
@@ -247,12 +247,12 @@ fix = "Build one scene per script, or hand the first scene over (first.to_wire()
 [PLAY_COWRITE]
 severity = "error"
 summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames."
-fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or build on the default clock, where each keeps its own change (PLAY_COWRITE_COMPOSED); the message names a rewrite where one is proved."
+fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or use the default clock to compose independent channels in parallel."
 
-[PLAY_COWRITE_COMPOSED]
-severity = "warning"
-summary = "Two animations write one object in one play, at its own level or nested in a group or a branch of it (overlapping, the later-listed one rewriting its whole object); the exact clock keeps each change where Manim overwrites an earlier one (a named difference, the owner's ruling on AD18). The scene builds; the warning names the play, the object and the two animations."
-fix = "To show both animations, put them in separate plays, one after the other in a root Sequential; for a nested pair, play the two branches of their nearest container one after the other (a Succession inside a group, a Sequential in the play). This changes the frames."
+[GROUP_INSTANT_JOIN]
+severity = "error"
+summary = "An instant edit in a remapped or staggered group needs a separate interval to settle before other members take their start state."
+fix = "Use Parallel for a shared start, or Sequential for edits that play in turn."
 
 # -- The SDK's Manim surface: a Manim form, or a value of one, the SDK does not draw as the
 # pinned release draws it, refused where it is written rather than drawn differently.

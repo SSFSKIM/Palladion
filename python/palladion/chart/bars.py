@@ -73,6 +73,7 @@ class RankedBars(PhasedChart):
         gutter = max(m.width for m in self.labels.values()) + .18 + 2 * radius
         passing = {k for paths in routes for k, knots in paths.items() if any(lane for _, lane, _ in knots)}
         self.bars = {}
+        layers = {}
         for rank, k in enumerate(keys):
             row, lane, alpha = placement(k, routes, t) if routes else (rank, 0., 1.)
             level = _sample([stage.get(k, 0.) for stage in stages], t)
@@ -93,7 +94,7 @@ class RankedBars(PhasedChart):
             if routes:
                 label.node.visible = bar.node.visible = X.where(alpha > 0., 1., 0.)
             self.bars[k] = bar
-            self.add(bar, label)
+            layers[k] = [bar, label]
             if k in passing:
                 # A dark seam separates even two equal, same-colour values.
                 # The diamond marks the measured x, not a padded bar end.
@@ -107,4 +108,10 @@ class RankedBars(PhasedChart):
                                    key=self.child_key(f"{role}.{k}"))
                     mark.z_index = lane
                     mark.node.visible = X.where(lane > 0., 1., 0.)
-                    self.add(mark)
+                    layers[k].append(mark)
+        # The crossing foreground is explicit (lane), so the tie order
+        # of separate rows can be independent of when a name first
+        # appeared. Preserve the order inside each row, including pins.
+        # Reordering the observations can then reuse a revisited hold.
+        for k in sorted(layers):
+            self.add(*layers[k])

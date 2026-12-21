@@ -415,6 +415,7 @@ class Node:
         which the engine refuses when it validates the package. Returns self."""
         if candidates is None:
             self.avoid = None
+            AVOIDS[0] += 1
             return self
         if isinstance(self, _Container):
             raise TypeError(f"a Flex or a Grid cannot avoid: its size is solved by the layout, and avoidance "
@@ -444,6 +445,7 @@ class Node:
         if not (math.isfinite(clearance) and clearance > 0):
             raise ValueError(f"avoidance's clearance is finite and positive, not {clearance}")
         self.avoid = Avoid(tuple(cands), obs, float(clearance))
+        AVOIDS[0] += 1
         return self
 
     def _prop(self, name: str) -> Prop:
@@ -1281,6 +1283,11 @@ def field_id(table: str, member: str) -> int:
     r = _SlotRecorder()
     add(r, 0)
     return r.slot
+
+
+# Counts the avoidance statements `Node.set_avoid` has made on any node: a read kept while it is
+# the same (the play form's script state, `ScriptState.answer`) knows which objects the build places.
+AVOIDS = [0]
 
 
 @dataclass(frozen=True, eq=False)

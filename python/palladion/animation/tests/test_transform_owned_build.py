@@ -24,17 +24,18 @@ from .test_transform_typeset_build import daemon, release  # noqa: F401 (fixture
 FT_TMS = ["FadeTransform", "TransformMatchingShapes"]
 
 
-def _run(scene, tmp: Path, pld_ir: str):
-    """The package the run built from `scene`, evaluated at each frame (`golden.Evaluated`'s
+def _run(scene, tmp: Path, pld_ir: str, *, script=None, frames=None):
+    """The package the run built from `scene`, evaluated at selected or all frames (`golden.Evaluated`'s
     reading, of the daemon's package)."""
     from palladion import runner
     from palladion.ir import container
 
     out = tmp / "out"
-    status = runner.run(scene, ["--build", "--out", str(out)], script=tmp / "cell.py")
+    script = script or tmp / "cell.py"
+    status = runner.run(scene, ["--build", "--out", str(out)], script=script)
     assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
     ev = golden.Evaluated.__new__(golden.Evaluated)
-    ev.package = out / "cell.pldn"
+    ev.package = out / script.with_suffix(".pldn").name
     dump = json.loads(subprocess.run([pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
                                      check=True).stdout)
     ev.nodes = dump["composition"]["nodes"]
@@ -42,8 +43,12 @@ def _run(scene, tmp: Path, pld_ir: str):
     labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
     ev.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}
     ev.resources = {h.hex(): data for h, data in container.read(ev.package.read_bytes()).resources}
-    out = subprocess.run([pld_ir, "evaluate", str(ev.package)], capture_output=True, text=True, check=True)
-    ev.frames = [json.loads(line)["nodes"] for line in out.stdout.splitlines()]
+    evaluate = [pld_ir, "evaluate", str(ev.package)]
+    if frames is None:
+        ev.frames = [json.loads(line)["nodes"] for line in subprocess.check_output(evaluate).splitlines()]
+    else:
+        ev.frames = {f: json.loads(subprocess.check_output([*evaluate, "--frames", f"{f}:{f+1}"]))["nodes"]
+                     for f in frames}
     return ev
 
 

@@ -394,6 +394,9 @@ class Change:
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
+    # Preserve a conflict hidden by a group's single clip. The compiler lets
+    # more specific checks (e.g. two reveals) give their own remedies first.
+    conflict: DiagnosticError | None = None
 
 
 class Animation(Item):

@@ -25,7 +25,7 @@ R = S.core.runtime_input("slider", 0.0, min=-5, max=5)
 BOXES = RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b,
-        Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Log: math.log, Op.Pow: lambda a, b: a**b}
+        Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Log: math.log, Op.Sin: math.sin, Op.Pow: lambda a, b: a**b}
 
 
 def ev(e, value: float):

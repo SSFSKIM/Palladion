@@ -989,6 +989,10 @@ _NOT_RECORDED = {
                 "animation of it is made"),
     "z_index": "z_index is not interpolated: set it before the first animation of it is made",
     "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
+              "the label may take, and its obstacles, before the timeline names it, and to move it to another "
+              "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "
+              "clear for the interval that follows"),
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).

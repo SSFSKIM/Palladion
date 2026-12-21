@@ -52,6 +52,7 @@ import itertools as it
 
 import numpy as np
 
+from palladion.mobject.typeset import _grid_measurements
 from palladion.mobject import VGroup
 from palladion.mobject.handle import is_view
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
@@ -181,7 +182,8 @@ class Matrix(KeyedGroup):
         self.stretch_brackets = stretch_brackets
         super().__init__(key=key, **kwargs)
         mob_matrix = self._matrix_to_mob_matrix(matrix)
-        self._organize_mob_matrix(mob_matrix)
+        with _grid_measurements(mob_matrix):
+            self._organize_mob_matrix(mob_matrix)
         self.elements = VGroup(*it.chain(*mob_matrix))
         self.add(self.elements)
         self._add_brackets(self.left_bracket, self.right_bracket, **({} if bracket_config is None else bracket_config))
