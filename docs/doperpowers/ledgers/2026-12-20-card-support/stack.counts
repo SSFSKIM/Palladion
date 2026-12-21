@@ -1,0 +1,41 @@
+# 25e52fed4f845532c7731f812e79a7e8a111fb5d strict private CPU control, not a native render.
+stackReferenceControls cases=13 coincident=1 block=1 mirror=1 slab=1 sliver=1 exact=1
+stackClipControls tie=1 block=1 crossing=1 slab=1 sliver=1 disjoint=1 mirror=1 diamond=1
+stackSampleControls disjoint=1 coincident=1 mirror=1 slab=1 crossing=1 blockTie=1 hidden=1 opacity=1 snap=1 layerHalf=1 laneHalf=1 meanHalf=1
+stackWitness same=0 modelR=0.25 modelG=0.5 modelPick=2 pointPick=1 areaR=0.5 areaG=0.5 modelRedCode=137 areaRedCode=188
+stackWitness same=1 modelR=0.25 modelG=0.5 modelPick=2 pointPick=2 areaR=0 areaG=0.5 modelRedCode=137 areaRedCode=0
+stackBlock hidden=0 modelR=0.25 areaR=0.5 pick=3
+stackBlock hidden=1 modelR=0.25 areaR=0 pick=3
+stackSweep path=slide frames=96 steps=8 poseGap=0 posePickDiff=384 modelDiff=96 modelRms=0.10608 modelMax=0.244822 pointDiff=96 pointRms=0.0883116 pointMax=0.239583 clipDiff=0 clipRms=0 clipMax=0
+stackClip scenes=768 transparent=0 emptyDomains=0 fullDomains=0 rangeTests=10752 always=6912 never=1536 boundsVertices=6144 disjointBoxes=384 activePairs=384 planeTies=768 unblockedPieces=1536 attenuatedPieces=384 unitAreas=0 measuredAreas=1536 fanTriangles=3072 peakVertices=4 scratch_B=11600 cutDistances_B=768 counters_B=304
+stackClipCuts role=ink cuts=2304 vertexTests=9216 inside=0 outside=0 splits=2304 intersections=4608 emittedVertices=9216
+stackClipCuts role=block cuts=0 vertexTests=0 inside=0 outside=0 splits=0 intersections=0 emittedVertices=0
+stackClipCuts role=pair cuts=768 vertexTests=3072 inside=384 outside=0 splits=384 intersections=768 emittedVertices=3072
+stackReference scenes=768 constants=6912 verticals=3840 nonverticalPairs=11520 parallel=11520 xCuts=3840 strips=3072 yEvents=18432 cells=3072 orderTests=384 over=2304 worstAreaError=0
+stackSamples policy=centre pixels=768 blockTests=3072 blockDepths=0 blocks=0 inkDepths=6144 outside=0 occluded=0 eligible=6144 pointTests=0 pointMiss=0 fractions=1536 layerStores=1536 dropped=0 laneLayers=6144 orderTests=3072 depthTies=3072 greenFirst=3072 laneHalfRG=3072 meanHalfRG=0
+stackSamples policy=point pixels=768 blockTests=3072 blockDepths=0 blocks=0 inkDepths=6144 outside=0 occluded=0 eligible=6144 pointTests=6144 pointMiss=3456 fractions=0 layerStores=1536 dropped=0 laneLayers=2688 orderTests=384 depthTies=384 greenFirst=384 laneHalfRG=3072 meanHalfRG=768
+stackSweep path=thin frames=96 steps=8 poseGap=0 posePickDiff=768 modelDiff=95 modelRms=0.004009 modelMax=0.010752 pointDiff=96 pointRms=0.122739 pointMax=0.334556 clipDiff=0 clipRms=0 clipMax=0
+stackClip scenes=768 transparent=0 emptyDomains=0 fullDomains=0 rangeTests=11952 always=4849 never=1536 boundsVertices=6692 disjointBoxes=168 activePairs=600 planeTies=0 unblockedPieces=1536 attenuatedPieces=382 unitAreas=0 measuredAreas=3245 fanTriangles=7038 peakVertices=6 scratch_B=11600 cutDistances_B=768 counters_B=304
+stackClipCuts role=ink cuts=4367 vertexTests=17804 inside=585 outside=0 splits=3782 intersections=7564 emittedVertices=15902
+stackClipCuts role=block cuts=0 vertexTests=0 inside=0 outside=0 splits=0 intersections=0 emittedVertices=0
+stackClipCuts role=pair cuts=3000 vertexTests=12507 inside=473 outside=818 splits=1709 intersections=3418 emittedVertices=14072
+stackReference scenes=768 constants=1536 verticals=768 nonverticalPairs=104448 parallel=8448 xCuts=28132 strips=27364 yEvents=465188 cells=114754 orderTests=2355 over=46702 worstAreaError=6.50521e-19
+stackSamples policy=centre pixels=768 blockTests=3072 blockDepths=0 blocks=0 inkDepths=6144 outside=0 occluded=0 eligible=6144 pointTests=0 pointMiss=0 fractions=1536 layerStores=1536 dropped=0 laneLayers=6144 orderTests=3072 depthTies=0 greenFirst=1536 laneHalfRG=3072 meanHalfRG=768
+stackSamples policy=point pixels=768 blockTests=3072 blockDepths=0 blocks=0 inkDepths=6144 outside=0 occluded=0 eligible=6144 pointTests=6144 pointMiss=5156 fractions=0 layerStores=837 dropped=0 laneLayers=988 orderTests=0 depthTies=0 greenFirst=0 laneHalfRG=3072 meanHalfRG=699
+stackSweep path=block frames=96 steps=8 poseGap=4.33681e-19 posePickDiff=365 modelDiff=96 modelRms=0.0723239 modelMax=0.12311 pointDiff=94 pointRms=0.0589515 pointMax=0.170834 clipDiff=0 clipRms=6.25964e-20 clipMax=8.67362e-19
+stackClip scenes=768 transparent=0 emptyDomains=0 fullDomains=0 rangeTests=15084 always=5760 never=0 boundsVertices=6796 disjointBoxes=138 activePairs=630 planeTies=0 unblockedPieces=1408 attenuatedPieces=467 unitAreas=0 measuredAreas=2141 fanTriangles=4205 peakVertices=6 scratch_B=11600 cutDistances_B=768 counters_B=304
+stackClipCuts role=ink cuts=4992 vertexTests=21643 inside=0 outside=0 splits=4992 intersections=9984 emittedVertices=22295
+stackClipCuts role=block cuts=2751 vertexTests=12205 inside=1343 outside=338 splits=1070 intersections=2140 emittedVertices=8911
+stackClipCuts role=pair cuts=3144 vertexTests=11426 inside=1540 outside=665 splits=939 intersections=1878 emittedVertices=7398
+stackReference scenes=768 constants=1536 verticals=1536 nonverticalPairs=92160 parallel=10752 xCuts=33113 strips=32345 yEvents=517520 cells=230658 orderTests=66461 over=219233 worstAreaError=7.04731e-19
+stackSamples policy=centre pixels=768 blockTests=3072 blockDepths=1536 blocks=1536 inkDepths=6144 outside=0 occluded=2074 eligible=4070 pointTests=0 pointMiss=0 fractions=1536 layerStores=1536 dropped=0 laneLayers=4070 orderTests=2035 depthTies=0 greenFirst=1536 laneHalfRG=3072 meanHalfRG=768
+stackSamples policy=point pixels=768 blockTests=3072 blockDepths=1536 blocks=1536 inkDepths=6144 outside=0 occluded=2074 eligible=4070 pointTests=4070 pointMiss=3264 fractions=0 layerStores=614 dropped=0 laneLayers=806 orderTests=0 depthTies=0 greenFirst=0 laneHalfRG=3072 meanHalfRG=480
+stackSweep path=crossing frames=96 steps=8 poseGap=2.77556e-17 posePickDiff=297 modelDiff=96 modelRms=0.090675 modelMax=0.238438 pointDiff=96 pointRms=0.103682 pointMax=0.318182 clipDiff=0 clipRms=5.96966e-26 clipMax=8.27181e-25
+stackClip scenes=768 transparent=0 emptyDomains=45 fullDomains=0 rangeTests=15135 always=3360 never=747 boundsVertices=8292 disjointBoxes=0 activePairs=723 planeTies=0 unblockedPieces=2134 attenuatedPieces=723 unitAreas=0 measuredAreas=2530 fanTriangles=6730 peakVertices=8 scratch_B=11600 cutDistances_B=768 counters_B=304
+stackClipCuts role=ink cuts=7038 vertexTests=34235 inside=110 outside=45 splits=6883 intersections=13766 emittedVertices=36090
+stackClipCuts role=block cuts=3632 vertexTests=18375 inside=1522 outside=447 splits=1663 intersections=3326 emittedVertices=16361
+stackClipCuts role=pair cuts=3615 vertexTests=14685 inside=2496 outside=0 splits=1119 intersections=2238 emittedVertices=9103
+stackReference scenes=768 constants=0 verticals=0 nonverticalPairs=145920 parallel=6144 xCuts=58011 strips=54999 yEvents=1099980 cells=364370 orderTests=78824 over=312533 worstAreaError=9.75782e-19
+stackSamples policy=centre pixels=768 blockTests=3072 blockDepths=1176 blocks=1176 inkDepths=6144 outside=3072 occluded=1176 eligible=1896 pointTests=0 pointMiss=0 fractions=948 layerStores=948 dropped=0 laneLayers=1896 orderTests=276 depthTies=0 greenFirst=0 laneHalfRG=3072 meanHalfRG=684
+stackSamples policy=point pixels=768 blockTests=3072 blockDepths=1176 blocks=1176 inkDepths=6144 outside=3072 occluded=1176 eligible=1896 pointTests=1896 pointMiss=703 fractions=0 layerStores=806 dropped=0 laneLayers=1193 orderTests=122 depthTies=0 greenFirst=0 laneHalfRG=3072 meanHalfRG=684
+stackPASS sweeps=4 poses=3072

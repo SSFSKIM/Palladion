@@ -237,6 +237,58 @@ frequency estimate. Neither policy is a new production decision.
 Reproduce with the same projective.cpp command at `529d622d5`,
 including slab.h; no GPU, lit cards, occluders or shutter resolve.
 
+### Even away from depth clipping, overlap matters
+
+**Giving every covered pixel all its samples does not restore the
+relative positions of two marks.** These CPU comparisons deliberately
+assume ample launch. They compare a model of independent analytic
+footprints plus lane ordering with a different quality policy:
+integrate the ordered stack of layers at each point in a pixel.
+There is no change to native rendering or picking.
+
+Inside one pixel let opaque red occupy the left half and opaque green
+the right half. Alternatively put both on the left. Green wins a
+depth tie. In either case each mark covers half a pixel. The
+[sample model](2026-12-20-card-support/stack-samples.h) presents
+both half-coverages everywhere and returns red = 0.25, green = 0.5,
+opening ID 2. The joint area instead gives red = 0.5 or 0, green =
+0.5. On black the red codes are **188 or 0 instead of 137**.
+A black opaque foreground covering the left half gives a second
+witness with just one red mark: red 0.25 in the sample model
+whether it is fully hidden or fully visible. Neither witness relies
+on a near/far intersection. Four point tests distinguish the two
+half-pixel arrangements but are a poor substitute for narrow ink.
+
+[Constructed sweeps](2026-12-20-card-support/stack-study.h) use
+96 successive groups of eight equally spaced midpoints per path.
+Average linear red and green within each group before display.
+The comparator is [an independent vertical sweep](2026-12-20-card-support/stack-reference.h)
+at the same poses, not continuous shutter time. It integrates affine
+gaps between boundary intersections. A [bounded alternative](2026-12-20-card-support/stack-clip.h)
+partitions by the block, then attenuates each surviving piece where
+the other mark is in front. It adds positive contributions, rather
+than subtracting nearly equal areas. The block is black over black;
+only its occlusion matters. Equal depths select the later draw.
+
+| Path | Independent footprint RMS | Four-point RMS | Joint clip max pose error |
+|---|---:|---:|---:|
+| Sliding halves | .106080 | .088312 | 0 |
+| Thin rotating marks | .004009 | .122739 | 0 |
+| Moving foreground | .072324 | .058952 | 4.34e-19 |
+| Mirroring and depth crossings | .090675 | .103682 | 2.78e-17 |
+
+RMS is over both linear channels of the 96 averaged pixels.
+[Receipt](2026-12-20-card-support/stack.counts): all 3,072 joint
+poses agreed with the independent solution within 2e-11, and all
+384 rounded pairs agreed. This does not make the solver cheap:
+the extended-precision clipper reserves 11,600 B of named scratch
+plus 768 B for two nested distance arrays. The largest polygon
+observed had eight vertices. These are two affine rectangles,
+one half-plane blocker and a unit pixel, not arbitrary Slug paths.
+Area alone defines no sample-zero pick; the recorded ID differences
+compare the full-footprint and four-point models only. Reproduce
+as above with projective.cpp at `25e52fed4`.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
