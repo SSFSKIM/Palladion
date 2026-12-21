@@ -378,6 +378,11 @@ struct Location {
 
 namespace detail {
 struct TicketAccess;  // the core builds and judges tickets and refusals; callers only pass them back
+struct LineageShape {
+    uint64_t digest = 0, operation = 0;
+    uint64_t fields[7] = {};  // the largest fixed shape is a TextureDesc; a list uses its count and second digest
+    bool operator==(const LineageShape&) const = default;
+};
 }
 
 // The obstacle a waiting refusal met (RoomTicket::obstacle, Refusal::obstacle): what kind of room its ticket waits for.
@@ -454,7 +459,9 @@ private:
 // count and loan policy; a range's bytes or texture description; a staged copy's range bytes; a resize's product,
 // component and new bytes. Sizes are as asked, not as charged. For product components and surface planes the count
 // compares exactly and the list contents (kinds and requested bytes or texture descriptions, in order) compare by
-// two independent 64-bit hashes: the lineage stays a fixed-size, trivially copyable value whatever the list length.
+// two separately computed 64-bit hashes: the lineage stays a fixed-size, trivially copyable value whatever the list length.
+// A double collision could wrongly answer Wait or even Never when nothing can come back. Its estimated chance
+// per pair is 2^-128 if the hashes behave as independent uniform functions.
 // Empty unless a gated entry was made. A call presenting none, or one whose device, root or shape does not match
 // the call, is an arrival, not an error. A frame keeps its own lineage in the layer, with no argument: record's
 // placed-slot list or Frame::stream's key and bytes, and the fresh part's kind and size, all compared exactly.
@@ -468,11 +475,7 @@ private:
     bool entered_ = false;
     uint64_t device_ = 0;
     const void* root_ = nullptr;
-    struct Shape {
-        uint64_t digest = 0, operation = 0;
-        uint64_t fields[7] = {};  // the largest fixed shape is a TextureDesc; a list uses its count and second digest
-        bool operator==(const Shape&) const = default;
-    } shape_;
+    detail::LineageShape shape_;
     uint64_t returnGen_ = 0, credits_ = 0;
 };
 

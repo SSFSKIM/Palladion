@@ -8,6 +8,7 @@
 // Objects (frames, ranges, products, surfaces, recordings) refer to their device by pointer: they must be released
 // before it.
 #include "core.h"
+#include "lineage.h"
 
 #include <algorithm>
 #include <cassert>
@@ -415,14 +416,14 @@ struct TicketAccess {
         if (r.state_ == Refusal::State::Wait) r.ticket_.serial_ = serial;
     }
     // Lineage (gpu.h): an admission's or a creation's gated entry, and what its retry presents.
-    using Shape = Lineage::Shape;
-    static Lineage lineage(uint64_t device, const void* root, const Shape& shape, uint64_t returnGen, uint64_t credits) {
+    static Lineage lineage(uint64_t device, const void* root, const LineageShape& shape, uint64_t returnGen,
+                           uint64_t credits) {
         Lineage l;
         l.entered_ = true, l.device_ = device, l.root_ = root, l.shape_ = shape;
         l.returnGen_ = returnGen, l.credits_ = credits;
         return l;
     }
-    static bool matches(const Lineage& l, uint64_t device, const void* root, const Shape& shape) {
+    static bool matches(const Lineage& l, uint64_t device, const void* root, const LineageShape& shape) {
         return l.entered_ && l.device_ == device && l.root_ == root && l.shape_ == shape;
     }
     static uint64_t returnGen(const Lineage& l) { return l.returnGen_; }
@@ -495,7 +496,7 @@ struct LineageCall {
     bool active = false;
     Lineage presented;
     const BudgetImpl* root = nullptr;
-    TA::Shape shape;
+    LineageShape shape;
 };
 thread_local LineageCall tlLineage;
 struct LineageOutside {
@@ -984,25 +985,6 @@ struct Arena {
 struct Place {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, align = kAlign;
-};
-
-// A frame's request stays inside the layer. Share one immutable placement list with the recording (a later pass
-// refusal needs that recording's own list), the frame and any in-flight call or wait that names it. The list is the
-// exact sequence of placed descriptors, not graph identity: independently built equal graphs can be retries.
-struct FrameRequest {
-    uint32_t streamKey = 0;
-    uint64_t bytes = 0;
-    struct Placements {
-        uint64_t digest = 0;
-        std::vector<uint64_t> words;
-        bool operator==(const Placements&) const = default;
-    };
-    std::shared_ptr<const Placements> record;
-    explicit operator bool() const { return record || bytes; }
-    bool operator==(const FrameRequest& r) const {
-        if (record != r.record) return record && r.record && *record == *r.record;
-        return streamKey == r.streamKey && bytes == r.bytes;
-    }
 };
 
 // Why FrameImpl::allocBlock placed nothing: the frame's reservation had no room (a growth answers it: a Frame ticket);
@@ -2008,7 +1990,7 @@ public:
     // non-speculative return generation; E3, the root's credits).
     struct LineageScope {
         LineageCall prev;
-        LineageScope(const Lineage& l, const TA::Shape& shape) : prev(tlLineage) {
+        LineageScope(const Lineage& l, const LineageShape& shape) : prev(tlLineage) {
             tlLineage = {true, l, nullptr, shape};
         }
         void at(const BudgetImpl* b) { tlLineage.root = b ? b->root() : nullptr; }
@@ -2016,50 +1998,6 @@ public:
         LineageScope(const LineageScope&) = delete;
         LineageScope& operator=(const LineageScope&) = delete;
     };
-    static uint64_t shapeMix(uint64_t h, uint64_t v) {
-        h = (h ^ v) * 0x100000001b3ull;
-        return h ^ (h >> 31);
-    }
-    enum class Operation : uint8_t { Admit = 3, Allocate, Texture, Stage, Product, Surface, Resize };
-    // A full round for the tag before the first word: XORing them directly made (allocate, 256) and (stage, 258)
-    // indistinguishable. The digest is only a filter on fixed shapes; Shape equality checks every field after it.
-    template <size_t N>
-    static TA::Shape fixedShape(Operation op, const std::array<uint64_t, N>& words) {
-        TA::Shape shape;
-        static_assert(N <= std::size(shape.fields));
-        shape.operation = uint64_t(op);
-        shape.digest = shapeMix(0xcbf29ce484222325ull, shape.operation);
-        for (size_t i = 0; i < N; ++i) {
-            shape.fields[i] = words[i];
-            shape.digest = shapeMix(shape.digest, words[i]);
-        }
-        return shape;
-    }
-    static std::array<uint64_t, 7> textureWords(const TextureDesc& t) {
-        return {uint64_t(t.format), t.width, t.height, t.layers, t.levels, t.samples, t.usage};
-    }
-    // Component and plane lists have no length bound. Keep their count exactly and hash their words two ways:
-    // FNV-1a with a high-bit fold (shapeMix), and an additive accumulator with the SplitMix64 finalizer.
-    template <class Part>
-    static TA::Shape listShape(Operation op, const std::vector<Part>& parts) {
-        auto shape = fixedShape(op, std::array<uint64_t, 0>{});
-        shape.fields[0] = parts.size();
-        uint64_t second = 0x6a09e667f3bcc909ull;
-        const auto mix = [&](uint64_t v) {
-            shape.digest = shapeMix(shape.digest, v);
-            second += v + 0x9e3779b97f4a7c15ull;
-            second = (second ^ (second >> 30)) * 0xbf58476d1ce4e5b9ull;
-            second = (second ^ (second >> 27)) * 0x94d049bb133111ebull;
-            second ^= second >> 31;
-        };
-        for (const Part& part : parts) {
-            mix(part.kind == SlotKind::Bytes ? 1 : 2);
-            if (part.kind == SlotKind::Bytes) mix(part.bytes);
-            else for (uint64_t v : textureWords(part.texture)) mix(v);
-        }
-        shape.fields[1] = second;
-        return shape;
-    }
     bool presentedMatches() const {
         return tlLineage.active && tlLineage.root &&
                TA::matches(tlLineage.presented, id_, tlLineage.root, tlLineage.shape);
@@ -4257,7 +4195,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     bool wasHeld = false;
     MakerEntry entry;
     DeviceImpl::AtCommit at;
-    DeviceImpl::LineageScope lineage(retryOf, DeviceImpl::fixedShape(DeviceImpl::Operation::Resize,
+    DeviceImpl::LineageScope lineage(retryOf, fixedShape(LineageOp::Resize,
         std::array<uint64_t, 3>{reinterpret_cast<uintptr_t>(this), i, bytes}));
     lineage.at(budget_);
     {
@@ -6071,7 +6009,7 @@ Reservation DeviceImpl::need(const PassGraph& g) {
 Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     RoleScope role_(Role::Admitting);
     BudgetImpl* b = ours(budget);
-    LineageScope lineage(r.retryOf, fixedShape(Operation::Admit, std::array<uint64_t, 6>{
+    LineageScope lineage(r.retryOf, fixedShape(LineageOp::Admit, std::array<uint64_t, 6>{
         r.noLoan, r.surfaces.size(), r.scratch, r.stream, r.readback, r.textures}));
     lineage.at(b);
     if (!b) {
@@ -7587,7 +7525,7 @@ struct DeviceImpl::CreationGuard {
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf) {
     const uint64_t size = alignUp(bytes);
-    LineageScope lineage(retryOf, fixedShape(Operation::Allocate, std::array{bytes}));
+    LineageScope lineage(retryOf, fixedShape(LineageOp::Allocate, std::array{bytes}));
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     CreationGuard guard{this, nullptr, size, {}};
@@ -7654,7 +7592,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label,
                                                            Lineage retryOf) {
     const uint64_t bytes = textureBytes(t), size = alignUp(bytes);
-    LineageScope lineage(retryOf, fixedShape(Operation::Texture, textureWords(t)));
+    LineageScope lineage(retryOf, fixedShape(LineageOp::Texture, textureWords(t)));
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     std::vector<Allocation> made;
@@ -7732,7 +7670,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
 std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range, Lineage retryOf) {
     RoleScope role_(Role::Committing);
     auto r = std::static_pointer_cast<RangeImpl>(range);
-    LineageScope lineage(retryOf, fixedShape(Operation::Stage, std::array{r ? r->bytes_ : 0}));
+    LineageScope lineage(retryOf, fixedShape(LineageOp::Stage, std::array{r ? r->bytes_ : 0}));
     lineage.at(resident_.get());
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0, charge = 0;
@@ -7859,7 +7797,7 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
 // before it is returned.
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label,
                                              Lineage retryOf) {
-    LineageScope lineage(retryOf, listShape(Operation::Product, comps));
+    LineageScope lineage(retryOf, listShape(LineageOp::Product, comps));
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
@@ -7963,7 +7901,7 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
             return out;
         }
-    LineageScope lineage(retryOf, listShape(Operation::Surface, planes));
+    LineageScope lineage(retryOf, listShape(LineageOp::Surface, planes));
     lineage.at(surface_.get());
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
