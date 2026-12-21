@@ -30,6 +30,7 @@
 #include "integral.h"
 #include "directscore.h"
 #include "directpath.h"
+#include "revision-check.h"
 #include "quality-score.h"
 #include "chair-glint.h"
 #include "time-camera.h"
@@ -38,6 +39,7 @@
 #include "time-view.h"
 #include "parallax-camera.h"
 #include "parallax-curvature-light.h"
+#include <optional>
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -52,6 +54,7 @@ using sweep::height;
 using sweep::pixel;
 using sweep::duration;
 using Reader=pqbeam::time::Reader;
+using Reader48=pqbeam::time::Reader48;
 namespace bt=beam_trial;
 namespace q=quality;
 enum Arm {All,Q2,Tensor,Fine,Arms};
@@ -74,6 +77,33 @@ inline void clock(const Reader& src){
     cout<<"curvatureClock sites="<<count<<" ticks=256 first="<<src.tick(0,0)
         <<" last="<<src.tick(1,127)<<" decodedBytes="<<src.bytes()<<'\n';
 }
+// The two left-edge grids intersect at 16 instants per frame. Check
+// every packed word, label and signed edge bit, not just decoded colour.
+inline void common(const Reader& src,const Reader48& extra){
+    static_assert(duration%48==0);
+    for(int f=0;f<2;++f){
+        long checked=0,pilot=0,raw=0,owners=0,fields=0;
+        for(int j=0;j<48;++j){
+            auto tick=extra.tick(f,j);
+            check(tick==(200+f)*duration+j*(duration/48)&&extra.index(f,tick)==j,
+                  "wrong CLOCK48 grid");
+            if(j%3)continue;
+            int k=8*(j/3);
+            check(src.tick(f,k)==tick&&src.index(f,tick)==k,"common instant drift");
+            for(int i=0;i<count;++i){
+                const auto& a=src.at(i,f,k);
+                const auto& b=extra.at(i,f,j);
+                ++checked;pilot+=j%2;
+                raw+=a.raw!=b.raw;owners+=a.owner!=b.owner;fields+=!revision::sameField(a,b);
+            }
+        }
+        cout<<"curvatureCommon frame="<<200+f<<" records="<<checked<<" nested8mid="<<pilot
+            <<" wrongRaw="<<raw<<" wrongOwners="<<owners<<" wrongFields="<<fields
+            <<" first="<<extra.tick(f,0)<<" last="<<extra.tick(f,47)
+            <<" decodedBytes48="<<extra.bytes()<<std::endl;
+        check(checked==16*count&&pilot==8*count&&!raw&&!owners&&!fields,"CLOCK48 record drift");
+    }
+}
 inline bool exact(double a,double b){
     return std::bit_cast<std::uint64_t>(a)==std::bit_cast<std::uint64_t>(b);
 }
@@ -86,23 +116,24 @@ inline void invariant(const Light& l,const Light& original){
 // Standard discovery requests pieces only for nonopaque Boundary.
 // Keep a separate bill for retaining Constant polygons as well. All
 // shades the standard cut; no auxiliary cell may alter its result.
-inline void render(const World& w,const Reader& src,const vector<Pixel>& sites,
+inline void render(const World& w,const auto& src,const vector<Pixel>& sites,
                    int f,int n,Frame& out){
     boundary::Geometry standard,expanded;
     bt::Cost cost;
     parallax::Curvature curve;
+    parallax::Selective selective;
     array<ink::TimeBill,Arms> bills{};
     array<vector<ink::TimeRuns>,Arms> streams;
     for(auto& s:streams)s.assign(count,ink::TimeRuns(n));
     vector<joint::Input> rows(count);
     vector<bool> hard(count),visible(count);
     long seen=0,cuts=0,metal=0,metalCuts=0,rail=0,railCuts=0;
-    const char* label=n==8?"8mid":"64mid";
+    const char* label=n==8?"8mid":n==24?"24mid":"64mid";
     for(int j=0;j<n;++j){
         auto requested=src.tick(f,0)+(2*j+1)*(duration/(2*n));
-        int k=src.index(f,requested);
+        int k=n==24?2*j+1:src.index(f,requested);
         auto t=src.tick(f,k);
-        check(t==requested&&k==(2*j+1)*(64/n),"not synchronized midpoints");
+        check(t==requested&&k*2*n==(2*j+1)*(n==24?48:128),"not synchronized midpoints");
         auto c=parallax::pose(w,t,src.tick(0,0));
         for(int i=0;i<count;++i){
             const auto& r=src.at(i,f,k);
@@ -113,6 +144,11 @@ inline void render(const World& w,const Reader& src,const vector<Pixel>& sites,
                   "invalid curvature input");
         }
         auto base=standard.solve(w,c,sites,rows,hard);
+        // Selective runs independently; base is its bit audit, not a
+        // source of expanded polygons. Account the reference separately.
+        auto reduced=selective.solve(w,c,sites,rows,hard,base,
+                                    [&](int i){return sweep::edges(src.at(i,f,k));});
+        check(reduced.size()==count,"incomplete selective result");
         auto cells=expanded.solve(w,c,sites,rows,visible);
         check(base.size()==count&&cells.size()==count,"incomplete discovery");
         for(int i=0;i<count;++i)try{
@@ -140,7 +176,8 @@ inline void render(const World& w,const Reader& src,const vector<Pixel>& sites,
                     if(hard[i]){out.flags[i]|=Crossing;++railCuts;}
                 }
                 auto response=curve.shade(w,c,p,cell,edges,hard[i]?&m:nullptr,light[All]);
-                light[Q2]=response.q2;light[Tensor]=response.tensor;light[Fine]=response.fine;
+                selective.compare(reduced[i],response.q2);
+                light[Q2]=reduced[i];light[Tensor]=response.tensor;light[Fine]=response.fine;
                 if(response.litMetal){
                     out.flags[i]|=Lit;++metal;metalCuts+=hard[i];
                 }
@@ -172,6 +209,7 @@ inline void render(const World& w,const Reader& src,const vector<Pixel>& sites,
     cout<<"curvatureGeometry expanded\n";expanded.print();
     cost.print(bt::All,seen,0);
     curve.print(label,200+f);
+    selective.print(label,200+f,curve);
     for(int arm=0;arm<Arms;++arm){
         auto& b=bills[arm];
         check(b.pixels==count&&b.steps==n*count&&b.runs==bills[All].runs&&
@@ -221,7 +259,7 @@ inline void compare(const string& label,const Pair& ref,auto difference){
 
 // A correction can worsen the finite-clock comparison by removing
 // cancellation. Count improvements and regressions pixel by pixel.
-inline void paired(const Pair& x,const Pair& y,const char* label){
+inline void paired(const Pair& x,const Pair& y,const string& label){
     for(int t=0;t<3;++t){
         long better=0,worse=0,tie=0;
         double largest=0;
@@ -241,50 +279,58 @@ inline void paired(const Pair& x,const Pair& y,const char* label){
             <<" maxExtraLevels="<<largest<<" at="<<at.first<<","<<at.second<<'\n';
     }
 }
-inline void report(const Pair& lo,const Pair& hi){
-    for(int j=0;j<2;++j){
-        const auto& images=j?hi:lo;
-        string clock=j?"64mid":"8mid";
-        for(int arm:{All,Q2,Tensor})
-            compare(clock+" "+names[arm]+"-Fine",hi,[&](int f,int i){
-                return images[f].field[arm][i]-images[f].field[Fine][i];
-            });
-        paired(images,images,j?"64mid-Fine64":"8mid-Fine8");
-    }
+inline void report(const Pair& lo,const Pair& hi,int n){
+    const string rate=std::to_string(n),label=rate+"mid";
+    for(int arm:{All,Q2,Tensor})
+        compare(label+" "+names[arm]+"-Fine",hi,[&](int f,int i){
+            return lo[f].field[arm][i]-lo[f].field[Fine][i];
+        });
+    paired(lo,lo,label+"-Fine"+rate);
+    if(n==64)return;
     for(int arm:{All,Q2,Fine})
-        compare(string("8mid-64mid ")+names[arm],hi,[&](int f,int i){
+        compare(label+"-64mid "+names[arm],hi,[&](int f,int i){
             return lo[f].field[arm][i]-hi[f].field[arm][i];
         });
     for(int arm:{All,Q2}){
-        compare(string(names[arm])+"8-Fine64",hi,[&](int f,int i){
+        compare(string(names[arm])+rate+"-Fine64",hi,[&](int f,int i){
             return lo[f].field[arm][i]-hi[f].field[Fine][i];
         });
-        compare(string("interaction ")+names[arm],hi,[&](int f,int i){
+        compare(string(n==8?"interaction ":"interaction24 ")+names[arm],hi,[&](int f,int i){
             auto bias=[&](const Pair& s){return s[f].field[arm][i]-s[f].field[Fine][i];};
             return bias(lo)-bias(hi);
         });
     }
-    paired(lo,hi,"8mid-Fine64");
+    paired(lo,hi,label+"-Fine64");
 }
 
-inline void run(const World& w,const Reader& src){
+inline void run(const World& w,const Reader& src,const Reader48* extra){
     clock(src);
+    if(extra)common(src,*extra);
     parallax::admit(w,src);
     parallax::curvatureControls(w);
     vector<Pixel> sites;
     for(int i=0;i<count;++i)sites.push_back(pixel(i));
     Pair lo,hi;
+    std::optional<Pair> mid;
+    if(extra)mid.emplace();
     for(int f=0;f<2;++f){
         render(w,src,sites,f,8,lo[f]);
+        if(extra)render(w,*extra,sites,f,24,(*mid)[f]);
         render(w,src,sites,f,64,hi[f]);
-        for(int i=0;i<count;++i)for(int j=0;j<128;++j){
-            const auto& r=src.at(i,f,j);
-            if(r.type!=bt::Type::Constant||!(sweep::read(r).screen==ink::State{})){
-                hi[f].flags[i]|=NotClear;break;
+        auto mark=[&](const auto& packet,int slots){
+            for(int i=0;i<count;++i)for(int j=0;j<slots;++j){
+                const auto& r=packet.at(i,f,j);
+                if(r.type!=bt::Type::Constant||!(sweep::read(r).screen==ink::State{})){
+                    hi[f].flags[i]|=NotClear;break;
+                }
             }
-        }
+        };
+        mark(src,128);
+        if(extra)mark(*extra,48);
     }
-    report(lo,hi);
+    report(lo,hi,8);
+    if(mid)report(*mid,hi,24);
+    report(hi,hi,64);
 }
 } // namespace room::curvature_trial
 
@@ -301,21 +347,27 @@ int main(int argc,char** argv)try{
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     std::cout<<std::setprecision(15);
-    room::check(argc==2,"expected CLOCK < room.txt");
+    room::check(argc==2||argc==3,"expected CLOCK [CLOCK48] < room.txt");
     pqbeam::time::controls();
+    if(argc==3){
+        pqbeam::time::controls48();
+        room::revision::checkControls(); // includes a signed-zero edge mismatch
+    }
     room::ink::timeControls();
     room::joint::sparseControls();
     room::joint::rankControls();
     room::boundary::polygonControls();
     const room::World w(std::cin);
     const pqbeam::time::Reader src(argv[1]);
-    room::curvature_trial::run(w,src);
+    std::optional<pqbeam::time::Reader48> extra;
+    if(argc==3)extra.emplace(argv[2]);
+    room::curvature_trial::run(w,src,extra?&*extra:nullptr);
 #ifdef __linux__
     rusage usage{};
     room::check(getrusage(RUSAGE_SELF,&usage)==0&&usage.ru_maxrss>0,"missing peak RSS");
     std::cout<<"curvatureProcess softASBytes="<<limit.rlim_cur<<" peakRSSBytes="<<1024L*usage.ru_maxrss<<'\n';
 #endif
-    std::cout<<"PASS parallax-curvature sites=1440 clocks=8,64"
+    std::cout<<"PASS parallax-curvature sites=1440 clocks="<<(extra?"8,24,64":"8,64")
              <<" scope=conditional-light absoluteSupport=not-assessed\n";
 }catch(const std::exception& e){
     std::cerr<<"FAIL parallax-curvature: "<<e.what()<<'\n';
