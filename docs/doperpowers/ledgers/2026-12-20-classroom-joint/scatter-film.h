@@ -81,7 +81,8 @@ class Film {
     refine::Tiny<16> view;
     long bypass=0,bypassEdit=0;
     ink::TimeBill bill;
-    size_t next=0,finished=0;
+    size_t next=0,finished=0,waiting=0,after=0,encodes=0;
+    long repeats=0;
     int pose=0;
     long opaqueSteps=0,opaqueHeld=0,skySkipped=0,singleRun=0,distinct=0;
     long sumRead=0,sumWrite=0,prefixRead=0,prefixWrite=0,altRead=0,altWrite=0;
@@ -169,29 +170,59 @@ class Film {
 
 public:
     explicit Film(size_t n):slots(n){check(n<=UINT16_MAX,"scatter film capacity");}
-    void add(size_t i,const ink::State& state,const Light& x){
+    // Accept one state per actual raw change. A null pointer proves
+    // the entire preceding tuple repeats, not that its light repeats.
+    double open(size_t i,const ink::State* change){
         check(pose<8&&i==next&&i<slots.size(),"scatter film pose order");
         Slot& s=slots[i];
-        if(pose){
-            ++bill.comparisons;
+        if(!pose){
+            check(change,"missing first paint");
+            paint.open(s,*change);
+        }else{
             const auto& prev=paint.get(s);
-            if(!(state==prev)){
-                close(s,prev);
-                s.start=static_cast<unsigned char>(pose);
-                paint.open(s,state);
-            }else opaqueHeld+=state.a==1;
-        }else paint.open(s,state);
-        if(state.a==1)++opaqueSteps;
-        else accumulate(s,x);
-        ++bill.steps;
-        if(++next==slots.size()){next=0;++pose;}
+            if(!change){
+                ++repeats;
+                change=&prev;
+                opaqueHeld+=prev.a==1;
+            }else{
+                ++bill.comparisons;
+                if(!(*change==prev)){
+                    close(s,prev);
+                    s.start=static_cast<unsigned char>(pose);
+                    paint.open(s,*change);
+                }else opaqueHeld+=prev.a==1;
+            }
+        }
+        if(change->a==1)++opaqueSteps;
+        else ++waiting;
+        ++bill.steps;++next;
+        return change->a;
     }
-    revision::Frame finish(size_t i){
+    void submit(size_t i,const Light& x){
+        check(waiting&&i>=after&&i<next,"unexpected light");
+        accumulate(slots[i],x);
+        --waiting;after=i+1;
+    }
+    void endPose(){
+        check(next==slots.size()&&!waiting&&pose<8,"incomplete mixed pose");
+        next=after=0;++pose;
+    }
+    void add(size_t i,const ink::State& state,const Light& x){
+        if(open(i,&state)<1)submit(i,x);
+        if(next==slots.size())endPose();
+    }
+    ink::Value finishLinear(size_t i){
         check(pose==8&&i<slots.size()&&slots[i].key!=255,"missing or finished scatter film");
         Slot& s=slots[i];
         auto linear=close(s,paint.get(s));
         singleRun+=!s.start;
         s.key=255;++finished;++bill.pixels;bill.expected+=8;
+        return linear;
+    }
+    revision::Frame finish(size_t i){
+        const auto linear=finishLinear(i);
+        const auto& s=slots[i];
+        encodes+=1+bool(s.alt);
         auto base=ink::transfer_detail::codes(linear.base);
         auto edit=s.alt?ink::transfer_detail::codes(linear.edit):base;
         return {{base,edit},linear,{}};
@@ -207,7 +238,7 @@ public:
         std::cout<<"scatterFilm stage="<<label<<" frame="<<200+f<<" sites="<<finished
             <<" singleRun="<<singleRun<<" opaqueSteps="<<opaqueSteps<<" opaqueHeld="<<opaqueHeld
             <<" skySkipped="<<skySkipped<<" splitSteps="<<distinct<<" forkSites="<<edits.used
-            <<" finalEncodes="<<finished+edits.used<<" clearKeys="<<paint.clear
+            <<" finalEncodes="<<encodes<<" clearKeys="<<paint.clear
             <<" sharedKeys="<<paint.shared<<" privateSites="<<paint.spill.used
             <<" sums="<<sums.used<<" prefixes="<<prefixes.used<<" slot_B="<<sizeof(Slot)
             <<" total_B="<<bytes()<<" stockRuns_B="<<finished*sizeof(ink::Runs)<<'\n';
@@ -222,7 +253,7 @@ public:
             <<" sumRead_B="<<sumRead*sizeof(Sum)<<" sumWrite_B="<<sumWrite*sizeof(Sum)
             <<" prefixRead_B="<<prefixRead*sizeof(V)<<" prefixWrite_B="<<prefixWrite*sizeof(V)
             <<" editRead_B="<<altRead*sizeof(V)<<" editWrite_B="<<altWrite*sizeof(V)<<'\n';
-        bill.print(label);
+        bill.print(label,repeats);
         ink::TimeBill probed=bill;
         probed.views-=bypass;
         view.report(-1,f,8,probed,label);
@@ -278,8 +309,11 @@ inline void filmControls(){
             x.alpha=1;x.base=x.edit={.25*j,.5*k,.125};
             if(j==1&&k==1)x.edit.z=1;
             ref[k].add(s,x,rb);
-            pair.add(k,s,x);
+            const bool start=j==0||j==2||j==4-k||j==5;
+            check(pair.open(k,start?&s:nullptr)==s.a,"mixed alpha drift");
         }
+        for(int k=0;k<2;++k)if(states[k].a<1)pair.submit(k,values[k]);
+        pair.endPose();
     }
     for(int k=0;k<2;++k){
         auto expected=ref[k].finish(rb);
@@ -303,6 +337,6 @@ inline void filmControls(){
               "view bypass drift");
     }
     check(misses.bypass==n-64&&misses.bypassEdit==1&&!misses.view.matches(),"view probe cutoff");
-    std::cout<<"scatterFilmControls bypass=1 sites="<<n<<" pointSplit=1 spill=1 lateFork=1 reverseFinish=1\n";
+    std::cout<<"scatterFilmControls mixed=1 bypass=1 sites="<<n<<" pointSplit=1 spill=1 lateFork=1 reverseFinish=1\n";
 }
 } // namespace room::scatter

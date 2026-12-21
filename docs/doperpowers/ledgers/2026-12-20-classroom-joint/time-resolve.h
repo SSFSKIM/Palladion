@@ -10,15 +10,15 @@ struct TimeBill {
     long pixels=0,steps=0,comparisons=0,runs=0,opaque=0,clear=0,views=0;
     long expected=0,singletons=0,longest=0;
     RunBill audit8;
-    void print(const char* label)const{
-        check(steps==expected&&comparisons==steps-pixels&&pixels<=runs&&runs<=steps&&
+    void print(const char* label,long repeats=0)const{
+        check(steps==expected&&comparisons+repeats==steps-pixels&&pixels<=runs&&runs<=steps&&
               views+opaque<=runs&&clear+opaque<=runs&&singletons<=runs&&
               audit8.steps==8*audit8.pixels&&audit8.pixels<=pixels,"time resolve accounting");
         std::cout<<"timeResolve "<<label<<" pixels="<<pixels<<" steps="<<steps
                  <<" comparisons="<<comparisons<<" runs="<<runs<<" singleton="<<singletons
                  <<" longest="<<longest<<" opaque="<<opaque<<" clear="<<clear
                  <<" skyOnly="<<runs-opaque-views<<" viewsPerColour="<<views
-                 <<" checked8="<<audit8.pixels<<" audit8ViewsPerColour="<<audit8.views<<'\n';
+                 <<" repeats="<<repeats<<" checked8="<<audit8.pixels<<" audit8ViewsPerColour="<<audit8.views<<'\n';
     }
 };
 
