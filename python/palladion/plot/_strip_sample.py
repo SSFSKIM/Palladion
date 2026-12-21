@@ -168,15 +168,9 @@ def _pieces(graph):
         us_all, vs_all = rows[:, 0], rows[:, 1]
     else:
         sx, sy, us_all, vs_all = _plotted_units(graph, name, plotted, rows)
-    times = graph._boundary_times()  # the pieces sampled (`functions.py`)
-    count = len(times) // 2
-    n = (len(rows) + 1) // count - 1
-    if n < 2 or count * (n + 1) - 1 != len(rows):
-        raise NotImplementedError(f"{name}: its samples do not match its range's pieces (its node was replaced "
-                                  "since the plot): plot it again")
     pieces = []
-    for j, (t1, t2) in enumerate(zip(times[0::2], times[1::2], strict=True)):
-        rows_j = slice(j * (n + 1), j * (n + 1) + n)
+    for t1, t2, rows_j in graph._sample_runs():
+        n = rows_j.stop - rows_j.start
         # the parameters the plot sampled (`functions.py` `_curve_node`), or a standalone graph's own x
         ts = np.linspace(t1, t2, n) if us_all is None else us_all[rows_j]
         vs = vs_all[rows_j]

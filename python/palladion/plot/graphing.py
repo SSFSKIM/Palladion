@@ -1092,14 +1092,10 @@ class GraphMethods:
         """Retain every interior knot, even where a moving cut crosses a kink.
         Outside knots collapse onto the cut ends; only the ends interpolate.
         Two endpoints alone cannot identify a fill across disjoint pieces."""
-        times = graph._boundary_times()
-        pieces = list(zip(times[::2], times[1::2], strict=True))
         moving = varies((a, b))
         index, _ = _edge_piece(graph, a, b)
-        rows = graph.node.values
-        n = (len(rows) + 1) // len(pieces) - 1
-        start = index * (n + 1)
-        placed = _placed_points(graph, np.asarray(rows[start:start+n], dtype=float))
+        t1, t2, span = graph._sample_runs()[index]
+        placed = _placed_points(graph._plot_pose(), graph.node.values[span])
         point = _area_reader(graph)
         first, last = point(a), point(b)
         # Knots are selected where they are drawn on these axes, as traced edges' points.
@@ -1115,7 +1111,7 @@ class GraphMethods:
             except NotImplementedError:
                 unmoved = False
         if unmoved and getattr(graph, "_plotted_on", None) is not None:
-            xs = [float(graph.scaling.function(t)) for t in np.linspace(*pieces[index], n)]
+            xs = [float(graph.scaling.function(t)) for t in np.linspace(t1, t2, len(placed))]
         else:
             xs = self._drawn_xs(placed)
         if unmoved and self._descending(graph):

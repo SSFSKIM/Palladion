@@ -604,10 +604,42 @@ class ParametricFunction(Mobject):
         calc = VMobject()
         return [path for piece in self._piece_slices for path in calc.get_subpaths_from_points(points[piece])]
 
+    def _plot_pose(self):
+        """The placed drawing at the script line (a points read in plain_reads).
+        A Transform can leave a known box but no equation or samples to read."""
+        return self
+
+    def _sample_runs(self):
+        """(start, end, row slice) per piece, in drawing order, excluding pen lifts."""
+        times = self._times
+        count = len(times) // 2
+        stride, remainder = divmod(len(self.node.values) + 1, count)
+        if remainder or stride < 3:
+            raise NotImplementedError("The sampled curve's rows no longer match its pieces: plot it again")
+        return [(a, b, slice(i * stride, (i+1) * stride - 1))
+                for i, (a, b) in enumerate(zip(times[::2], times[1::2], strict=True))]
+
+    def _drawn_path(self):
+        """The path for distance and dashes. Sampled ink consists of straight
+        segments, independent of the step and smoothing of the placement grid."""
+        if not isinstance(self.node, SampledCurve):
+            points = self.points
+            breaks = tuple(piece.start for piece in self._piece_slices[1:])
+        else:
+            from .graphing import _placed_points
+
+            if "_vs" in self.__dict__:
+                raise NotImplementedError("A live sampled path has no fixed lengths: "
+                                          "use axes.i2gp(x, graph.live) to follow a data input")
+            runs = self._sample_runs()
+            rows = _placed_points(self._plot_pose(), self.node.values)
+            pieces = [VMobject().set_points_as_corners(rows[span]).points for _, _, span in runs]
+            points = np.concatenate(pieces)
+            breaks = tuple(np.cumsum([len(piece) for piece in pieces[:-1]]))
+        return VMobject()._set_points(points, breaks=breaks)
+
     def point_from_proportion(self, alpha: float):
-        calc = VMobject()
-        calc._set_points(self.points)
-        return calc.point_from_proportion(alpha)
+        return self._drawn_path().point_from_proportion(alpha)
 
 
 ParametricCurve = ParametricFunction
