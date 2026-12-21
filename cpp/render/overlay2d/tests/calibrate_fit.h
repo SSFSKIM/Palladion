@@ -15,6 +15,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/check/calibrate.h"
@@ -41,24 +42,44 @@ inline void hold_to_status(graph::check::CostCalibration& fit, const graph::chec
     graph::check::withhold_calibration(fit, why);
 }
 
-/// The sitting's preflight samples as its artifacts' sealed notes carry them (the live sweep's `preflight_sample` lines,
-/// written as each execution of the preflight's tight point ran): each execution whose hand-over, empty and work brackets
-/// were all answered, in order, which is exactly the set the live sweep hands judge_preflight. None where the notes hold
-/// no preflight (a sitting without one, a refit of an artifact written before the preflight).
-inline std::vector<graph::check::AwakeSample> preflight_samples_of(std::span<const std::string> notes) {
-  std::vector<graph::check::AwakeSample> out;
-  const auto field = [](const std::string& n, const char* key) -> std::optional<std::uint64_t> {
+/// The sitting's preflight as its artifacts' notes carry it (the live sweep's `preflight_sample` lines, one for each
+/// execution of the preflight's tight point, in order). `samples` are the executions whose hand-over, empty and work
+/// brackets were all answered, which is exactly the set the live sweep hands judge_preflight. `lines` counts the records
+/// (0: the notes hold no preflight). `error` names a malformed preflight (an execution recorded twice, an index past the
+/// preflight's executions or missing, a field neither a whole number nor null), which no band may come of.
+struct PreflightNotes {
+  std::vector<graph::check::AwakeSample> samples;
+  std::size_t lines = 0;
+  std::string error;
+};
+inline PreflightNotes preflight_of(std::span<const std::string> notes) {
+  PreflightNotes out;
+  // A field's value: a whole number, or null (unanswered); anything else is malformed.
+  const auto field = [&](const std::string& n, const char* key, bool& bad) -> std::optional<std::uint64_t> {
     const std::string k = std::string("\"") + key + "\": ";
     const std::size_t at = n.find(k);
-    if (at == std::string::npos) return std::nullopt;
+    if (at == std::string::npos) return bad = true, std::nullopt;
     const char* v = n.c_str() + at + k.size();
-    if (*v < '0' || *v > '9') return std::nullopt;  // null: unanswered
-    return std::strtoull(v, nullptr, 10);
+    if (std::string_view(v).starts_with("null")) return std::nullopt;
+    char* stop = nullptr;
+    if (*v < '0' || *v > '9') return bad = true, std::nullopt;
+    const std::uint64_t x = std::strtoull(v, &stop, 10);
+    if (*stop != ',' && *stop != '}') return bad = true, std::nullopt;
+    return x;
   };
+  std::vector<bool> seen(graph::check::kPreflightExecutions, false);
   for (const std::string& n : notes) {
     if (n.find("\"calibrate\": \"preflight_sample\"") == std::string::npos) continue;
-    const auto h = field(n, "handover_ns"), e = field(n, "empty_ns"), w = field(n, "work_ns");
-    if (h && e && w) out.push_back({*h, *e, *w});
+    ++out.lines;
+    bool bad = false;
+    const auto i = field(n, "sample", bad);
+    const auto h = field(n, "handover_ns", bad), e = field(n, "empty_ns", bad), w = field(n, "work_ns", bad);
+    if (bad || !i) out.error = "a malformed preflight record: " + n;
+    else if (*i >= seen.size()) out.error = "a preflight execution past its " + std::to_string(seen.size()) + ": " + n;
+    else if (seen[*i]) out.error = "preflight execution " + std::to_string(*i) + " recorded twice";
+    if (!out.error.empty()) return out;
+    seen[*i] = true;
+    if (h && e && w) out.samples.push_back({*h, *e, *w});
   }
   return out;
 }
@@ -67,7 +88,7 @@ inline std::vector<graph::check::AwakeSample> preflight_samples_of(std::span<con
 /// judge_sitting caps at kAwakeBandNs. Nothing else widens it: no factor, floor or margin. 0, the relative bar alone,
 /// where the preflight is not 50 answered executions (judge_preflight's sample-count). The live sweep and the refit
 /// both take the width from here, the sweep from the samples it measured and the refit from the same samples in the
-/// artifact's notes (preflight_samples_of), so the two judge one sitting alike.
+/// artifact's notes (preflight_of), so the two judge one sitting alike.
 inline std::uint64_t preflight_band_ns(std::span<const graph::check::AwakeSample> samples) {
   return graph::check::judge_preflight(samples).work_spread_ns;
 }

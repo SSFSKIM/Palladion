@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
   std::map<Row, check::CalibrationArtifact> rows;
   std::vector<check::SweepPoint> all_points;
   std::optional<check::CalibrationArtifact> run;  // the first artifact read: the run and class every other must share
-  std::optional<std::vector<check::AwakeSample>> preflight;  // the sitting's preflight samples, from the artifacts' notes
+  std::optional<PreflightNotes> preflight;  // the sitting's preflight, from the artifacts' notes
   check::CalibrationStatus standing{check::CalibrationState::Calibrated, ""};
   for (int i = first; i < argc; ++i) {
     const char* path = argv[i];
@@ -97,17 +97,25 @@ int main(int argc, char** argv) {
       return 2;
     }
     for (const std::string& n : a->notes) std::printf("refit note: %s\n", n.c_str());
-    // The sitting's preflight, as this artifact's notes carry it: one sitting's artifacts carry one preflight.
-    if (std::vector<check::AwakeSample> s = preflight_samples_of(a->notes); !s.empty()) {
+    // The sitting's preflight, as this artifact's notes carry it: one sitting's artifacts carry one preflight, every
+    // artifact the same records or none of them any.
+    {
+      PreflightNotes pf = preflight_of(a->notes);
+      if (!pf.error.empty()) {
+        std::fprintf(stderr, "pld-overlay2d-refit: %s: %s\n", path, pf.error.c_str());
+        return 2;
+      }
       const auto same = [](const check::AwakeSample& x, const check::AwakeSample& y) {
         return x.handover_ns == y.handover_ns && x.empty_ns == y.empty_ns && x.work_ns == y.work_ns;
       };
-      if (preflight && !std::equal(preflight->begin(), preflight->end(), s.begin(), s.end(), same)) {
-        std::fprintf(stderr, "pld-overlay2d-refit: %s carries other preflight samples than %s: not one sitting's\n", path,
-                     argv[first]);
+      if (preflight && (preflight->lines != pf.lines ||
+                        !std::equal(preflight->samples.begin(), preflight->samples.end(), pf.samples.begin(),
+                                    pf.samples.end(), same))) {
+        std::fprintf(stderr, "pld-overlay2d-refit: %s carries %s preflight than %s: not one sitting's\n", path,
+                     pf.lines ? (preflight->lines ? "another" : "a") : "no", argv[first]);
         return 2;
       }
-      preflight = std::move(s);
+      preflight = std::move(pf);
     }
     if (a->refused) {
       std::printf("refit refused: the sitting was refused %s it measured (gpu-quiet %s: %s); no fit is run\n",
@@ -186,10 +194,10 @@ int main(int argc, char** argv) {
   // The sitting's verdict, once over every pair of the run across every artifact: it, not any one fit's points, says
   // whether a row may come of it; each fit takes it.
   std::string why;
-  const std::uint64_t band = preflight ? preflight_band_ns(*preflight) : 0;
+  const std::uint64_t band = preflight ? preflight_band_ns(preflight->samples) : 0;
   std::printf("refit band: %llu ns from %zu answered preflight samples (preflight_band_ns: their work spread; judge_sitting "
               "caps it at %llu ns; 0 is the relative bar alone)\n",
-              (unsigned long long)band, preflight ? preflight->size() : std::size_t(0),
+              (unsigned long long)band, preflight ? preflight->samples.size() : std::size_t(0),
               (unsigned long long)check::kAwakeBandNs);
   const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(all_points, &why, band);
   if (!pooled) {

@@ -1269,17 +1269,34 @@ TEST(Overlay2dCalibratePlan, TheBandIsTheSittingsOwnMeasuredPreflightSpread) {
     const std::vector<check::AwakeSample> s = preflight_with_spread(3'000);
     std::vector<std::string> notes{"{\"calibrate\": \"warm_up\", \"round\": 0}"};
     for (std::size_t i = 0; i < s.size(); ++i) notes.push_back(preflight_note(i, s[i]));
-    const std::vector<check::AwakeSample> back = preflight_samples_of(notes);
-    ASSERT_EQ(back.size(), s.size());
+    const PreflightNotes back = preflight_of(notes);
+    ASSERT_EQ(back.error, "");
+    EXPECT_EQ(back.lines, s.size());
+    ASSERT_EQ(back.samples.size(), s.size());
     for (std::size_t i = 0; i < s.size(); ++i)
-      EXPECT_TRUE(back[i].handover_ns == s[i].handover_ns && back[i].empty_ns == s[i].empty_ns &&
-                  back[i].work_ns == s[i].work_ns)
+      EXPECT_TRUE(back.samples[i].handover_ns == s[i].handover_ns && back.samples[i].empty_ns == s[i].empty_ns &&
+                  back.samples[i].work_ns == s[i].work_ns)
           << i;
-    EXPECT_EQ(preflight_band_ns(back), 3'000u);
-    notes[8] = preflight_note(7, s[7], false);
-    EXPECT_EQ(preflight_samples_of(notes).size(), 49u);
-    EXPECT_EQ(preflight_band_ns(preflight_samples_of(notes)), 0u) << "short of 50: the relative bar alone";
-    EXPECT_TRUE(preflight_samples_of(std::vector<std::string>{}).empty());
+    EXPECT_EQ(preflight_band_ns(back.samples), 3'000u);
+    std::vector<std::string> short_one = notes;
+    short_one[8] = preflight_note(7, s[7], false);
+    EXPECT_EQ(preflight_of(short_one).samples.size(), 49u);
+    EXPECT_EQ(preflight_band_ns(preflight_of(short_one).samples), 0u) << "short of 50: the relative bar alone";
+    const PreflightNotes none = preflight_of(std::vector<std::string>{});
+    EXPECT_TRUE(none.samples.empty() && none.lines == 0 && none.error.empty());
+    // A malformed preflight gives no band at all: an execution recorded twice (a 51st record, say a copy of one with a
+    // slower work bracket, which would otherwise widen the band), an index past the 50, a field not a whole number.
+    std::vector<std::string> twice = notes;
+    twice.push_back(preflight_note(0, {30'000, 2'500, 40'000}));
+    EXPECT_NE(preflight_of(twice).error.find("preflight execution 0 recorded twice"), std::string::npos)
+        << preflight_of(twice).error;
+    std::vector<std::string> past = notes;
+    past.back() = preflight_note(50, s[49]);
+    EXPECT_NE(preflight_of(past).error.find("past its 50"), std::string::npos) << preflight_of(past).error;
+    std::vector<std::string> garbled = notes;
+    garbled[3] = "{\"calibrate\": \"preflight_sample\", \"sample\": 2, \"handover_ns\": 30000, \"empty_ns\": 2500, "
+                 "\"work_ns\": 11000x}";
+    EXPECT_NE(preflight_of(garbled).error.find("malformed"), std::string::npos) << preflight_of(garbled).error;
   }
 }
 
@@ -1332,6 +1349,42 @@ TEST(Overlay2dCalibratePlan, TheRefitTakesTheBandFromTheArtifactsPreflight) {
     EXPECT_NE(t.out.find("\"a\": \"(a) " + std::to_string(apart.size()) + " of "), std::string::npos) << name << ": " << t.out;
     std::remove(path.c_str());
   }
+}
+
+// A boundary sitting's two artifacts carry one preflight: both the same records (the band taken once), or neither any
+// (the relative bar alone); one without them, or with others, is not one sitting's (exit 2), so a row never borrows a
+// band its sitting did not measure.
+TEST(Overlay2dCalibratePlan, TheBoundaryPairCarriesOnePreflight) {
+  namespace check = graph::check;
+  const std::string run = "pair-band";
+  const auto write = [&](Row row, const std::string& name, std::optional<std::uint64_t> spread) {
+    const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, row);
+    const std::string path = temp_path(name);
+    check::CalibrationArtifactWriter w;
+    std::string e;
+    EXPECT_TRUE(w.open(path, specs, publishable_candidates(specs), &e)) << name << ": " << e;
+    for (const check::SweepPoint& p : synthetic_sitting_points(run, row)) EXPECT_TRUE(w.add(p, &e)) << name << ": " << e;
+    if (spread) {
+      const std::vector<check::AwakeSample> s = preflight_with_spread(*spread);
+      for (std::size_t i = 0; i < s.size(); ++i) EXPECT_TRUE(w.note(preflight_note(i, s[i]), &e)) << name << ": " << e;
+    }
+    EXPECT_TRUE(w.close(&e)) << name << ": " << e;
+    return path;
+  };
+  const std::string simple = write(Row::Simple, "pair-simple", 3'000), complex = write(Row::Complex, "pair-complex", 3'000);
+  const std::string bare = write(Row::Complex, "pair-complex-bare", std::nullopt);
+  const std::string other = write(Row::Complex, "pair-complex-other", 4'000);
+  {
+    const ToolRun t = run_refit({simple, complex});
+    EXPECT_NE(t.out.find("refit band: 3000 ns from 50 answered preflight samples"), std::string::npos) << t.out;
+    EXPECT_NE(t.out.find("\"band_ns\": 3000}"), std::string::npos) << t.out;
+  }
+  for (const std::string& second : {bare, other}) {
+    const ToolRun t = run_refit({simple, second});
+    EXPECT_EQ(t.exit, 2) << second << ": " << t.out;
+    EXPECT_NE(t.out.find("preflight than"), std::string::npos) << second << ": " << t.out;
+  }
+  for (const std::string& p : {simple, complex, bare, other}) std::remove(p.c_str());
 }
 
 TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
