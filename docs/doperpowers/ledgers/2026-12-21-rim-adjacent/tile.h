@@ -104,6 +104,7 @@ class Tile {
     array<vector<unsigned>,64> links;
     long nodes=0,scalarNodes=0,leaf=0,scalarLeaf=0,started=0,culled=0;
     long nodePlanes=0,facePlanes=0,points=0,prepared=0;
+    long minTests=0,boxReuse=0,faceReuse=0;
     size_t peakPool=0,peakLinks=0,peakTiles=0;
 
     // In camera-local space the two x walls of the pixel cone
@@ -240,6 +241,9 @@ public:
     void print()const{
         curved::insist(verified==bill.tests,"incomplete ray audit");
         bill.print();
+        cout<<"tileInherited extraMin="<<minTests<<" skippedBoxes="<<boxReuse
+            <<" skippedFaces="<<faceReuse<<" totalPlaneDots="<<minTests+nodePlanes+points<<'\n';
+        curved::insist(boxReuse&&faceReuse,"no inherited plane proof");
         cout<<"tileWork scalarNodes="<<scalarNodes<<" nodes="<<nodes
             <<" scalarFaceBuilds="<<scalarLeaf<<" leafVisits="<<leaf
             <<" starts="<<started<<" backCulled="<<culled<<" prepared="<<prepared
