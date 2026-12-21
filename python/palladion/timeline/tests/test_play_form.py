@@ -349,18 +349,35 @@ def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once
     assert not [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
 
 
-def test_two_writers_of_one_object_in_a_play_name_only_the_actual_composition():
+@pytest.mark.parametrize("form", ["play", "tree"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed", "reversed"])
+def test_two_writers_of_one_object_in_a_play_compose_without_a_warning(pld_ir, tmp_path, form, reverse):
+    """`s.play(Write(z), FadeIn(z))` and the same play as a tree, either listed first: no warning,
+    and the dot is outlined and then filled (a linear Write over 1 s at 10 fps) with every channel
+    multiplied by the FadeIn's opacity."""
     from palladion import Write
+    from palladion.animation.tests.golden import Evaluated
+    from palladion.rate import smooth
 
     s = Scene(fps=10)
     z = Dot([2, 2, 0], key="z")
     s.add(z)
-    s.play(Write(z, run_time=1), FadeIn(z, run_time=1))
-    s.wait(1)
+    items = (Write(z, run_time=1), FadeIn(z, run_time=1))
+    items = items[::-1] if reverse else items
+    if form == "play":
+        s.play(*items)
+        s.wait(1)
+    else:
+        s.timeline = Sequential(Parallel(*items), Wait(1))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        s.to_wire()
-    assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
+        ev = Evaluated(pld_ir.exe, s, tmp_path)
+    assert not caught, [str(w.message) for w in caught]
+    assert len(ev.frames) == 21
+    for f in range(21):
+        t = min(f / 10, 1)
+        want = [max(0.0, 2 * t - 1) * smooth(t), smooth(t), 2 * min(1.0, 2 * (1 - t))]
+        np.testing.assert_allclose(ev.style("z", f)[[3, 7, 8]], want, atol=1e-9, err_msg=f)
 
 
 def _owners_pair(**clock):
@@ -661,3 +678,46 @@ def test_play_preflights_every_argument_before_overriding_any():
     assert (fresh.run_time, fresh.rate_func, fresh._run_time_given) == (1, linear, False)
     s.play(fresh)
     s.to_wire()
+
+
+@pytest.mark.parametrize("change", ["move", "paint", "owner"])
+def test_play_can_animate_a_readout_without_taking_an_independent_copy(fake, change):
+    from palladion import BLUE, DecimalNumber, VGroup
+    from palladion.expr import time
+
+    def wire(play):
+        scene = Scene(fps=30)
+        readout = DecimalNumber(time(), value_range=(0, 4))
+        subject = VGroup(readout, Square()) if change == "owner" else readout
+        scene.add(subject)
+        move = subject.animate.set_color(BLUE) if change == "paint" else subject.animate.shift(RIGHT)
+        if play:
+            scene.play(move)
+            _refused(lambda: readout.get_center(), "PLAY_READ_UNKNOWN", "following", ".live")
+        else:
+            scene.timeline = Sequential(move)
+        return scene.to_wire()
+
+    from .wiremodel import Model
+
+    # A failed private snapshot cannot change the declarations or lose
+    # an edit. The scripts' provenance may differ.
+    play, tree = Model(wire(True)), Model(wire(False))
+    assert tree.tracks and play.tracks == tree.tracks
+    assert play.base == tree.base and play.parents == tree.parents
+
+
+def test_failed_readout_snapshot_does_not_poison_an_independent_end(fake):
+    from palladion import DecimalNumber
+    from palladion.expr import time
+
+    s = Scene(fps=30)
+    value = DecimalNumber(time(), value_range=(0, 4))
+    box = Square()
+    s.add(box, value)
+    s.play(value.animate.shift(UP), box.animate.shift(RIGHT))
+    assert np.allclose(box.get_center(), RIGHT)
+    _refused(lambda: value.get_center(), "PLAY_READ_UNKNOWN", "following")
+    s.to_wire()
+    with pytest.raises(NotImplementedError, match="same value tracker"):
+        value.copy()

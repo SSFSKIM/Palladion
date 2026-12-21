@@ -753,6 +753,7 @@ struct Tap {
     bool settled(std::uint32_t s) const override { return in->settled(s); }
     std::string refusal() const override { return in->refusal(); }
     gpu::RefusalKind refusalKind() const override { return in->refusalKind(); }
+    gpu::Refusal refused() const override { return in->refused(); }
     std::uint64_t refusalShortfall() const override { return in->refusalShortfall(); }
     std::uint32_t lists() const override { return in->lists(); }
     std::uint32_t segments() const override { return in->segments(); }
@@ -769,7 +770,7 @@ struct Tap {
     void onSegment(std::function<void(gpu::SegmentEvent&)> fn) override { in->onSegment(std::move(fn)); }
     void onDone(std::function<void(const gpu::Completion&)> fn) override { in->onDone(std::move(fn)); }
     std::span<const std::byte> readback(std::uint32_t s) const override { return in->readback(s); }
-    std::unique_ptr<gpu::ReadbackHold> holdReadback(std::uint32_t s) override { return in->holdReadback(s); }
+    ReadbackAnswer holdReadback(std::uint32_t s) override { return in->holdReadback(s); }
     std::optional<std::uint64_t> timestamp(std::uint32_t p) const override { return in->timestamp(p); }
     void drop() override { in->drop(); }
     std::string* log = nullptr;
@@ -1567,7 +1568,7 @@ TEST(Prepare, AnUnchangedWorkOfAContinuedUnitMakesNoCpuCall) {
   EXPECT_EQ(all_completed(again), "");
   EXPECT_EQ(*s.calls, 1u);
   const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
-  const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+  const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes).bytes;
   ASSERT_GE(region.size(), d.bytes);
   EXPECT_TRUE(std::all_of(region.begin(), region.begin() + std::ptrdiff_t(d.bytes),
                           [](std::byte b) { return b == std::byte{0x5A}; }));
@@ -1707,7 +1708,7 @@ TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
     const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
     ASSERT_GE(uniforms, 0);
     const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
-    const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+    const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes).bytes;
     ASSERT_GE(region.size(), d.bytes);
     EXPECT_EQ(region[0], std::byte{0x5A});
     run.release();
@@ -3137,19 +3138,24 @@ class CountingDevice final : public gpu::Device {
   gpu::Serial mark() override { return d_->mark(); }
   gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
   gpu::Serial finished() const override { return d_->finished(); }
-  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l) override {
+  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l,
+                                               gpu::Lineage retryOf = {}) override {
     ++created;
-    return d_->allocate(b, n, std::move(l));
+    return d_->allocate(b, n, std::move(l), retryOf);
   }
-  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l) override {
+  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l,
+                                                      gpu::Lineage retryOf = {}) override {
     ++created;
-    return d_->allocateTexture(b, t, std::move(l));
+    return d_->allocateTexture(b, t, std::move(l), retryOf);
   }
-  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r) override { return d_->stage(r); }
+  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
+    return d_->stage(r, retryOf);
+  }
   gpu::Serial flushUploads() override { return d_->flushUploads(); }
-  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l) override {
+  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l,
+                                        gpu::Lineage retryOf = {}) override {
     ++created;
-    return d_->product(b, std::move(c), std::move(l));
+    return d_->product(b, std::move(c), std::move(l), retryOf);
   }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
     ++created;
@@ -3159,7 +3165,8 @@ class CountingDevice final : public gpu::Device {
     ++created;
     return d_->renderPipeline(d);
   }
-  bool reclaim() override { return d_->reclaim(); }
+  gpu::Reclaimed reclaim() override { return d_->reclaim(); }
+  gpu::Outstanding outstanding() const override { return d_->outstanding(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
   gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
   std::uint64_t tableAddress() const override { return d_->tableAddress(); }

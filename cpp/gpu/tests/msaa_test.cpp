@@ -254,11 +254,11 @@ TEST_P(Msaa, AResidentTextureAProductAndASurfaceAreRefusedByNameWhereMade) {
 
         PlaneDesc plane;
         plane.kind = SlotKind::Texture, plane.texture = desc(f);
-        uint64_t ticket = 7;
-        std::string why;
         const uint64_t before = dev.d().errorCount();
-        EXPECT_EQ(dev.t->surface({plane}, "surface", &ticket, &why), nullptr) << f.name;
-        EXPECT_EQ(ticket, 0u) << "nothing to wait for";
+        const detail::SurfaceAnswer sa = dev.t->surface({plane}, "surface");
+        EXPECT_EQ(sa.surface, nullptr) << f.name;
+        EXPECT_TRUE(sa.refused.never()) << "nothing to wait for";
+        const std::string& why = sa.what;
         EXPECT_TRUE(has(why, "surface 'surface' plane 0: a 4x ") && has(why, fact)) << why;
         EXPECT_EQ(dev.d().errorCount(), before) << "told to its caller, raised against nothing";
 
@@ -320,9 +320,9 @@ TEST_P(Msaa, ASurfaceRefusedForItsPlaneLeavesWorkInFlightAlone) {
 
     PlaneDesc plane;
     plane.kind = SlotKind::Texture, plane.texture = desc(kFacts[1]);
-    std::string why;
-    EXPECT_EQ(dev.t->surface({plane}, "unstated", nullptr, &why), nullptr);
-    EXPECT_TRUE(has(why, "sampledTargetRGBA16Float lacks 4x")) << why;
+    const detail::SurfaceAnswer sa = dev.t->surface({plane}, "unstated");
+    EXPECT_EQ(sa.surface, nullptr);
+    EXPECT_TRUE(has(sa.what, "sampledTargetRGBA16Float lacks 4x")) << sa.what;
 
     ASSERT_TRUE(dev.t->complete(serial));
     const Completion c = dev.d().wait(serial);
@@ -337,9 +337,8 @@ TEST_P(Msaa, ASlotBindsAStatedPlaneForPartOfItsUsage) {
     Device1 dev(GetParam(), trace::factsFor(GetParam()));
     PlaneDesc plane;
     plane.kind = SlotKind::Texture, plane.texture = desc(kFacts[1]);  // 4x RGBA16Float, colour target and sampled
-    std::string why;
-    auto surface = dev.t->surface({plane}, "planes", nullptr, &why);
-    ASSERT_TRUE(surface) << why;
+    auto surface = dev.t->surface({plane}, "planes").surface;
+    ASSERT_TRUE(surface) << "a stated plane was refused";
     Builder b;
     SlotDecl sd;
     sd.own = Ownership::EncoderSurface, sd.kind = SlotKind::Texture, sd.texture = plane.texture;

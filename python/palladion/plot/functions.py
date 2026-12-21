@@ -203,7 +203,7 @@ class ParametricFunction(Mobject):
 
     def __init__(self, function: Callable, t_range=(0, 1), scaling=LinearBase(), dt: float = 1e-8,
                  discontinuities=None, use_smoothing: bool = True, use_vectorized: bool = False, *,
-                 samples: int | None = None, key: str | None = None, _held=None, **style):
+                 samples: int | None = None, key: str | None = None, _held=None, _pieces=None, **style):
         def internal_parametric_function(t):
             out = function(t)
             # A vectorized function's rows may mix arrays and a number (a constant z).
@@ -220,6 +220,12 @@ class ParametricFunction(Mobject):
         t_min, t_max, self.t_step = t_range
         # A constant expression at an end is its number.
         self.t_min, self.t_max = (v if constant(v) is None else constant(v) for v in (t_min, t_max))
+        # The pieces, fixed now (`_boundary_times`). A range whose end varies takes no
+        # discontinuities (`_curve_node` refuses them), so its pieces are its ends.
+        # `_pieces`: the parameter spans, ascending, to sample instead of the whole range (a
+        # sampled plot's derivative, which has no data in its source's gaps: `graphing.py`).
+        self._times = (tuple(self._piece_times(_pieces)) if discontinuities is None or not self._ranged()
+                       else None)
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
@@ -250,13 +256,23 @@ class ParametricFunction(Mobject):
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:
         """Manim's pieces: the range, less `dt` either side of each discontinuity in it, in
-        the direction the range is given."""
-        if self.discontinuities is None:
-            return [self.t_min, self.t_max]
-        lo, hi = sorted((self.t_min, self.t_max))
-        inside = np.array([t for t in self.discontinuities if lo <= t <= hi])
-        times = np.array([lo, hi, *(inside - self.dt), *(inside + self.dt)])
-        times.sort()
+        the direction the range is given. Taken when the curve is made, as its samples are:
+        every read of the pieces (the samples, the reveal, a strip's heights) is of the pieces
+        sampled, whatever the list of discontinuities given (held, not copied) holds since."""
+        return list(self._times)
+
+    def _piece_times(self, spans=None) -> list:
+        if spans is None:
+            if self.discontinuities is None:
+                return [self.t_min, self.t_max]
+            spans = [sorted((self.t_min, self.t_max))]
+        times = []
+        breaks = () if self.discontinuities is None else tuple(self.discontinuities)
+        for lo, hi in spans:
+            inside = np.array([t for t in breaks if lo <= t <= hi])
+            piece = np.array([lo, hi, *(inside - self.dt), *(inside + self.dt)])
+            piece.sort()
+            times.extend(piece)
         return list(times if self.t_min <= self.t_max else times[::-1])
 
     def _ranged(self) -> bool:

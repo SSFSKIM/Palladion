@@ -113,7 +113,7 @@ class Source:
     included, as Manim's group holds it) and in the author's bytes (`author_spans`). A
     paragraph's source is the author's string (`paragraph=True`)."""
 
-    def __init__(self, parts: list[str], separator: str, *, paragraph: bool = False):
+    def __init__(self, parts: list[str], separator: str, *, paragraph: bool = False, external: bool = False):
         self.parts = list(parts)
         self.separator = separator
         self.author = separator.join(self.parts)
@@ -136,6 +136,17 @@ class Source:
         self.part_spans = [self.to_source(s, e) if e > s else Span(self._at(s), self._at(s))
                            for s, e in zip(starts, ends, strict=True)]
 
+        # Real TeX receives specials around parts and selections. A marker
+        # ends a control word even with no separator. Within each part,
+        # don't split a command (e.g. the a in \frac is not an atom).
+        self._author_bytes = self.author.encode()
+        self._interior = set()
+        if external:
+            control = re.compile(rb"\\(?:[a-zA-Z]+|.)")
+            for part in self.part_spans:
+                for token in control.finditer(w.out, part.start, part.end):
+                    self._interior.update(range(token.start() + 1, token.end()))
+
     def _at(self, a: int) -> int:
         return self._pos[a] if a < len(self._pos) else len(self.source.encode())
 
@@ -146,14 +157,23 @@ class Source:
             return Span(0, 0)
         return Span(self._pos[a0], self._pos[a1 - 1] + 1)
 
+    def find(self, needle: bytes, start: int, end: int) -> int:
+        """Next whole match in author bytes; external markers must fall between tokens."""
+        while needle and (at := self._author_bytes.find(needle, start, end)) >= 0:
+            if not self._interior or (self._at(at) not in self._interior and
+                                      self._at(at + len(needle) - 1) + 1 not in self._interior):
+                return at
+            start = at + 1
+        return -1
+
     def occurrences(self, tex: str) -> list[Span]:
         """Where `tex` occurs in the author's string, left to right and not overlapping, as
         source spans."""
-        needle, hay = tex.encode(), self.author.encode()
+        needle = tex.encode()
         out, i = [], 0
         if not needle:
             return out
-        while (k := hay.find(needle, i)) >= 0:
+        while (k := self.find(needle, i, len(self._author_bytes))) >= 0:
             out.append(self.to_source(k, k + len(needle)))
             i = k + len(needle)
         return out

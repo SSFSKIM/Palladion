@@ -113,6 +113,14 @@ class Text(GlyphTypeset):
         return not self.text.isspace() and bool(self.text)
 
     # -- a wrapped text (the module docstring) ----------------------------------------------
+    def _placement_ink(self):
+        if self._in_container():
+            from palladion.layout.measure import placed_ink
+            ink = placed_ink(self)
+            if ink is not None:
+                return ink
+        return super()._placement_ink()
+
     def _letter_read(self) -> None:
         """A letter's geometry is read: refused if a layout width reaches the text now,
         else the first such read's line is kept for the hand-over and the compile."""

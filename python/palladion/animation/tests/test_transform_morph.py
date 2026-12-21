@@ -126,10 +126,11 @@ def _same_opacity(ev, key: str, first: int, case: dict, member: int = 0) -> floa
                for k in range(case["frames"]))
 
 
-def test_a_chain_of_two_plays_leaves_the_last_target_alone(pld_ir, tmp_path) -> None:
-    """`ReplacementTransform(a, b)` then `ReplacementTransform(b, c)` as two plays: each
-    play's frames are Manim's play of it, and only `c` is on screen after both."""
-    from palladion import ReplacementTransform
+@pytest.mark.parametrize("succession", [False, True])
+def test_a_chain_of_two_plays_leaves_the_last_target_alone(pld_ir, tmp_path, succession) -> None:
+    """At the join, b is already the next morph's source. No frame
+    should show it on top of either morph or leave it beside c."""
+    from palladion import ReplacementTransform, Succession
     from palladion.timeline import Sequential, Wait
 
     first, second = (COMPOSED[f"a chain, {w} play: {s}"] for w, s in
@@ -139,8 +140,10 @@ def test_a_chain_of_two_plays_leaves_the_last_target_alone(pld_ir, tmp_path) -> 
     a, b, c = objs["a"], objs["b"], objs["c"]
     _keyed(objs, "a", "b", "c")
     scene = _scene(a)
-    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, b, run_time=0.5, key="r1"),
-                                ReplacementTransform(b, c, run_time=0.5, key="r2"), Wait(1 / 30))
+    steps = (ReplacementTransform(a, b, run_time=0.5, key="r1"),
+             ReplacementTransform(b, c, run_time=0.5, key="r2"))
+    chain = Succession(*steps) if succession else Sequential(*steps)
+    scene.timeline = Sequential(Wait(1 / 30), chain, Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     _same_points(ev, "r1.morph", 1, first)
     _same_points(ev, "r2.morph", 16, second)
@@ -150,26 +153,6 @@ def test_a_chain_of_two_plays_leaves_the_last_target_alone(pld_ir, tmp_path) -> 
                   "c": [False, False, False, False, False, True],
                   "r1.morph": [False, True, True, False, False, False],
                   "r2.morph": [False, False, False, True, True, False]}
-
-
-def test_a_chain_as_a_succession_is_refused_naming_the_sequential(pld_ir, tmp_path) -> None:
-    """Manim's `Succession` cleans its members up at its end, and its play shows the group
-    of its members' subjects from its start: `b` stands still while `a` morphs onto it,
-    and `a`'s result stays while `b` morphs (the golden's record). The second morph's
-    source is put on screen only at the group's end, after the morph took it off, so the
-    chain is refused, naming the form that plays as two plays do (the test above)."""
-    from palladion import ReplacementTransform, Succession
-    from palladion.timeline import Sequential
-
-    case = COMPOSED["a chain as a Succession"]
-    assert case["present"]["during"] == [[0, [True, True, False]]]  # Manim: b on screen from the start
-    objs = _program(case)
-    scene = _scene(objs["a"])
-    scene.timeline = Sequential(Succession(ReplacementTransform(objs["a"], objs["b"], run_time=0.5),
-                                           ReplacementTransform(objs["b"], objs["c"], run_time=0.5)))
-    with pytest.raises(NotImplementedError) as refused:
-        scene.to_wire()
-    assert refused.match(r"only when the Succession .* ends.*write the two in a Sequential")
 
 
 def test_two_morphs_in_one_animation_group_equal_manim(pld_ir, tmp_path) -> None:

@@ -54,7 +54,8 @@ makes a glyph node for every item (all or none, AD9), each with the paint the
 equation has then, and its members become its parts. An operation on the members
 (`submobjects`, `split`, `arrange`, `sort`, `shuffle`, `invert`, `remove` of a part)
 declares them first, so it acts on the parts as Manim's does; a style or placement
-of the whole equation never asks for structure. A handle does not follow an edit of
+of the whole equation needs no structure unless it depends on deferred external
+options. A handle does not follow an edit of
 its node's source: resolving a selection refuses an equation whose source changed.
 
 **A mobject added to an equation** (Title's underline) is drawn in the equation's
@@ -121,10 +122,12 @@ import numbers
 import numpy as np
 
 from palladion.core import Equation, TextStyle
-from palladion.expr import call_site
+from palladion.expr import Expr, call_site
 from palladion.glyphs.typeset import GlyphTypeset
-from palladion.mobject.handle import _guard_edit
-from palladion.mobject.style import apply_style
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.frame import authored, frame_of, mul
+from palladion.mobject.handle import _guard_edit, settling
+from palladion.mobject.style import _paint_color, apply_style
 from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
@@ -139,9 +142,26 @@ def _norm(s: str) -> str:
     return "".join(s.split())
 
 
+def _check_external_source(strings):
+    if any(isinstance(t, Expr) and t.has_runtime_input for t in strings):
+        raise DiagnosticError("RUNTIME_INPUT_IN_BAKED_SINK",
+                              "external TeX source is fixed when the page is materialized; "
+                              "use a live DecimalNumber for a changing value", *call_site())
+
+
 class SingleStringMathTex(GlyphTypeset):
     """One TeX string as one equation node; its members, once declared, are its glyphs
     (`palladion.glyphs.typeset.GlyphTypeset`, the lazy base it shares with `Text`).
+
+    The default engine needs no TeX installation. With engine="tex", run
+    in a project: the builder binds a monochrome LaTeX page in the scene
+    lock. Only a cold build needs latex and dvisvgm. Pass an extra preamble
+    string as tex_template, and call scene.materialize_tex(eq) before
+    measuring a cold equation or reading mapped glyph colours (fade_to,
+    match_style's source). Size, colour-map and left-to-right options take
+    effect when the page is bound. Use separate arguments or substrings_to_isolate
+    for addressable groups; external pages have no native syntax tree.
+
     A mobject added to it: the supported surface is stated in the module docstring."""
 
     _KIND = "math"
@@ -157,14 +177,15 @@ class SingleStringMathTex(GlyphTypeset):
     def __init__(self, tex_string: str, *, stroke_width: float = 0, should_center: bool = True, height=None,
                  organize_left_to_right: bool = False, tex_environment: str | None = "align*", tex_template=None,
                  font_size: float = 48, color=WHITE, engine: str = "typst", key: str | None = None, **kwargs):
+        if engine == "tex":
+            _check_external_source([tex_string])
         if not isinstance(tex_string, str):
             raise TypeError("SingleStringMathTex takes one TeX string")
         self._setup([tex_string], "", (), stroke_width=stroke_width, should_center=should_center, height=height,
                     organize_left_to_right=organize_left_to_right, tex_environment=tex_environment,
                     tex_template=tex_template, font_size=font_size, color=color, engine=engine, key=key, **kwargs)
-        if organize_left_to_right:
-            self._resolve_for_view()
-            self.sort(lambda p: p[0])
+        if engine != "tex" and organize_left_to_right:
+            self._sort_left_to_right()
 
     # -- construction ---------------------------------------------------------------------
     def _setup(self, strings: list[str], separator: str, isolate, *, stroke_width=0, should_center=True, height=None,
@@ -178,7 +199,7 @@ class SingleStringMathTex(GlyphTypeset):
         if tex_template is not None and engine != "tex":
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
-        self._source = Source(strings, separator, paragraph=self._PARAGRAPH)
+        self._source = Source(strings, separator, paragraph=self._PARAGRAPH, external=engine == "tex")
         # The one resolution of Manim's groups (`resolution.py`): the markers, the
         # constructor's painting and the parts all come from it.
         self._resolution = resolve(self._source, list(isolate or ()))
@@ -194,6 +215,10 @@ class SingleStringMathTex(GlyphTypeset):
         self.tex_string = self._source.author
         self.tex_environment = tex_environment
         self.tex_template = tex_template
+        if engine == "tex":
+            from . import external  # make the external hand-over available only when used
+
+            self._external_tex = True
         self.organize_left_to_right = organize_left_to_right
         self.name = name or type(self).__name__
         self._font_size = font_size
@@ -206,13 +231,153 @@ class SingleStringMathTex(GlyphTypeset):
             self.z_index = z_index
         if not should_center:
             self._waive_centring()
+        if engine == "tex":
+            # Keep values, not bound methods or selections: a cold copy settles its own page.
+            colors = self.__dict__.get("tex_to_color_map", {})
+            if height is not None or width is not None or colors or organize_left_to_right:
+                self._tex_options = dict(height=height, width=width, colors=colors.copy(),
+                                         organize=organize_left_to_right, overridden=frozenset())
+        else:
+            self._initial_size(height, width)
+        self._selections_hear = True
+
+    def _initial_size(self, height, width):
         # Manim's move_into_position, then its font size: a given height is kept; a given
         # width is scaled by font_size / 960 after it (as the pinned release executes it).
+        if width is not None and height is None:
+            width = width * self._font_size / 960
+        if self.__dict__.get("_external_tex"):
+            if height is not None or width is not None:
+                self._size_external(height, width)
+            return
         if height is not None:
             self.height = height
         if width is not None:
-            self.width = width if height is not None else width * font_size / 960
-        self._selections_hear = True
+            self.width = width
+
+    def _size_external(self, height, width):
+        # Constructor sizing precedes any authored transform and the layout that
+        # will place this node. Its input is the page alone, not a scene extent.
+        x0, y0, x1, y1 = self._ink_box()
+        factor = 1.0
+        for target, extent in ((height, y1 - y0), (width, x1 - x0)):
+            if target is not None and extent:
+                factor *= float(target / (abs(factor) * extent))
+                if not factor:
+                    raise ValueError(f"{type(self).__name__}: a scale by 0 leaves nothing to draw")
+        # Centring will be composed beneath this scale at first need. When
+        # waived, retain the natural ink centre as the size setters do.
+        if self.__dict__.get("_centring_waived"):
+            frame = frame_of(self)
+            centre = frame.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
+            frame.edit(np.identity(3), None, (1 - factor) * centre)
+        # Do not decompose the authored transform: that would wrap a multi-turn angle.
+        self.node.scale = tuple(mul(k, factor) for k in authored(self.node, "scale"))
+
+    def _sort_left_to_right(self):
+        self._resolve_for_view()
+        if not self.__dict__.get("_external_tex"):
+            self.sort(lambda p: p[0])
+            return
+
+        def centre(member):
+            # Use the union of each part's ink, before any placement or turn.
+            glyphs = member._submobjects if self._PARTS else (member,)
+            boxes = [g.item.ink for g in glyphs if g.item.ink is not None]
+            if not boxes:  # empty parts are at the origin of the unplaced equation
+                x0, _, x1, _ = self._structure.ink
+                return 0.0 if self.__dict__.get("_centring_waived") else (x0 + x1) / 2
+            return (min(b[0] for b in boxes) + max(b[2] for b in boxes)) / 2
+
+        own = self._parts if self._PARTS else self._glyphs
+        self._set_members(sorted(own, key=centre) + [m for m in self._submobjects if not self._is_own(m)])
+
+    def _check_external(self):
+        if "_tex_failure" in self.__dict__:
+            raise DiagnosticError("TYPESET_INVALID", f"external TeX: {self._tex_failure}", *self.node.site)
+
+    def _finish_external(self):
+        # Consume before re-entry: selection and ink reads ask for the page.
+        # If a later option fails, the bound page is not a usable construction.
+        self._check_external()
+        options = self.__dict__.pop("_tex_options", None)
+        if options is not None:
+            try:
+                with settling():  # even if a timeline item has already taken this handle
+                    self._initial_size(options["height"], options["width"])
+                    if options["colors"]:
+                        self._paint_tex_map(options["colors"], options["overridden"])
+                    if options["organize"]:
+                        self._sort_left_to_right()
+            except Exception as error:
+                self._tex_failure = str(error)
+                self._tex_options = options
+                raise
+
+    def _check_page(self):
+        # A cached measurement, including structure, can drive an unrelated
+        # shape without this equation ever reaching the scene's hand-over.
+        if self.__dict__.get("_external_tex"):
+            from .external import page
+
+            page(self)  # lock lookup only; binding finishes construction
+
+    def _check_structure(self):
+        if self._glyphs is not None:
+            self._check_page()
+
+    def _check_source(self):
+        # A count (Write's defaults) can walk cached glyphs without declaring.
+        self._check_structure()
+        super()._check_source()
+
+    def _prepare_family_paint(self):
+        self._check_structure()
+        options = self.__dict__.get("_tex_options")
+        if options and options["colors"] and not {"fill_color", "stroke_color"} <= options["overridden"]:
+            self._check_page()
+
+    def _need_options(self):
+        if "_tex_options" in self.__dict__ or self._glyphs is not None:
+            self._check_page()
+
+    # Finish before the lazy base tests whether it has centred or declared:
+    # the options themselves can do either, including on a first selection read.
+    def _center_on_ink(self):
+        self._need_options()
+        super()._center_on_ink()
+
+    def _declare(self, **kwargs):
+        self._need_options()
+        super()._declare(**kwargs)
+
+    def _found(self, find, memo=None):
+        self._need_options()
+        return super()._found(find, memo)
+
+    def get_family(self, recurse=True):
+        self._check_structure()
+        return super().get_family(recurse)
+
+    def get_num_points(self):
+        self._check_structure()
+        return super().get_num_points()
+
+    def split(self):
+        self._check_external()
+        self._check_structure()
+        options = self.__dict__.get("_tex_options")
+        if options and options["organize"]:
+            self._need_options()  # indices refer to sorted parts
+        return super().split()
+
+    @GlyphTypeset.font_size.getter
+    def font_size(self):
+        options = self.__dict__.get("_tex_options")
+        sized = options and (options["height"] is not None or options["width"] is not None)
+        if sized or (self.__dict__.get("_external_tex") and "_tex_page" in vars(self.node)):
+            self._check_page()  # the base can read a scale derived from ink without reading the ink again
+        return super().font_size
 
     @property
     def _isolated(self):
@@ -220,6 +385,32 @@ class SingleStringMathTex(GlyphTypeset):
         return self._resolution.isolated
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
+    @property
+    def intrinsic_width(self):
+        """The typeset ink width before placement, layout and animated transforms."""
+        x0, _, x1, _ = self.ink_box()
+        return x1 - x0
+
+    def _ink_box(self):
+        if self.__dict__.get("_external_tex"):
+            from .external import page
+
+            return tuple(v * self.node.style.font_size for v in page(self).structure.ink)
+        return super()._ink_box()
+
+    def _member_groups(self, member, groups):
+        # Declared glyphs carry their own ink. Once centered, neither they
+        # nor a whole-equation width need _ink_box again.
+        self._check_structure()
+        return super()._member_groups(member, groups)
+
+    def _ask_structure(self):
+        if self.__dict__.get("_external_tex"):
+            from .external import page
+
+            return page(self).structure
+        return super()._ask_structure()
+
     def _typeset_label(self) -> str:
         return f"{type(self).__name__} {self.tex_string!r}"
 
@@ -240,7 +431,7 @@ class SingleStringMathTex(GlyphTypeset):
         """Each part's items. A paragraph's go by the part rule (`resolution.ship_parts`:
         the group open when TeX ships the item). An equation's: those whose range starts
         in its span; an item with no range goes with the item before it."""
-        if self._PARAGRAPH:
+        if self._PARAGRAPH and not self.__dict__.get("_external_tex"):
             return ship_parts(structure, self._source.part_spans)
         src = self._source
         out: list[list[int]] = [[] for _ in self._parts]
@@ -268,6 +459,8 @@ class SingleStringMathTex(GlyphTypeset):
     def select_term(self, term: str, occurrence: int | None = None) -> TexSelection:
         """The glyphs under the syntax node whose source text is `term`, spaces aside (or
         only its `occurrence`-th, from 1, in source order), resolved when first needed."""
+        if self.__dict__.get("_external_tex"):
+            raise LookupError("external TeX has no syntax tree; select an isolated part or use the native engine")
         site = call_site()
         return TexSelection(self, _term_finder(term, occurrence, site), tex_string=term, what=f"term {term!r}",
                             requery=_term_requery(term, occurrence, site))
@@ -289,6 +482,8 @@ class MathTex(SingleStringMathTex):
     def __init__(self, *tex_strings: str, arg_separator: str = " ", substrings_to_isolate=None, tex_to_color_map=None,
                  tex_environment: str | None = "align*", font_size: float = 48, color=WHITE, engine: str = "typst",
                  key: str | None = None, **kwargs):
+        if engine == "tex":
+            _check_external_source(tex_strings)
         if not tex_strings or not all(isinstance(t, (str, numbers.Real)) and not isinstance(t, (bool, np.bool_))
                                       for t in tex_strings):
             raise TypeError(f"{type(self).__name__} takes one or more TeX strings")
@@ -305,10 +500,17 @@ class MathTex(SingleStringMathTex):
         self._setup(strings, arg_separator, self.substrings_to_isolate,
                     tex_environment=tex_environment, font_size=font_size, color=color, engine=engine, key=key,
                     organize_left_to_right=organize, **kwargs)
-        self.set_color_by_tex_to_color_map(self.tex_to_color_map)
-        if organize:
-            self._resolve_for_view()
-            self.sort(lambda p: p[0])
+        if engine != "tex":
+            self.set_color_by_tex_to_color_map(self.tex_to_color_map)
+            if organize:
+                self._sort_left_to_right()
+
+    def _paint_written(self, props):
+        super()._paint_written(props)
+        options = self.__dict__.get("_tex_options")
+        if options and options["colors"]:
+            # Later whole-family colour edits win, independently for fill and stroke.
+            self._tex_options = dict(options, overridden=options["overridden"].union(props))
 
     # -- Manim's `tex` family -------------------------------------------------------------------
     def _manim_groups(self, tex: str) -> list:
@@ -364,15 +566,28 @@ class MathTex(SingleStringMathTex):
         `{{ }}` groups and isolated substrings equal to it), as Manim's colours only the
         ids it matched: a key that lost every occurrence to another key's earlier or
         longer match paints nothing, and no key falls back to its occurrences."""
+        return self._paint_tex_map(texs_to_color_map, ())
+
+    def _paint_tex_map(self, texs_to_color_map, overridden):
         plan = []
         for tex, color in list(texs_to_color_map.items()):
             groups = self._manim_groups(tex)
             if groups:
+                # Validate before declaring: even a part held before a failed
+                # construction must not expose partially painted glyphs.
+                if color is not None and not {"fill_color", "stroke_color"}.issubset(overridden):
+                    color = _paint_color(color)
                 plan.append((TexSelection(self, _group_finder(groups), tex_string=tex, what=f"tex {tex!r}"), color))
         for sel, _ in plan:
             sel._submobjects  # every selection resolved before any is painted
         for sel, color in plan:
-            sel.set_color(color)
+            if not overridden:
+                sel.set_color(color)
+            else:
+                if "fill_color" not in overridden:
+                    sel.set_fill(color)
+                if "stroke_color" not in overridden:
+                    sel.set_stroke(color)
         return self
 
     def index_of_part(self, part) -> int:
@@ -480,6 +695,12 @@ def _refuse_cut(tex: str, spans, eq) -> None:
 
 def _find_tex(tex: str, spans, first: bool, eq) -> list[int]:
     items = eq._structure.items
+    if eq.__dict__.get("_external_tex"):
+        marked = {span.start: span for group in eq._resolution.groups(tex)
+                  for span in [eq._resolution.part_spans[group] if isinstance(group, int) else group]}
+        if any(sp.start not in marked for sp in spans):
+            raise LookupError(f"{tex!r} was not isolated; use substrings_to_isolate for an external equation")
+        spans = [marked[sp.start] for sp in spans]
     if first:
         # the first occurrence holding glyphs is the selection, and only it is validated
         for sp in spans:

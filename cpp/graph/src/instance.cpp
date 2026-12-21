@@ -3508,7 +3508,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     }
     if (was == u.written.end() || was->second != stream_write(inst.works[u.slots[s].index], d.bytes))
       fresh.insert(u.slots[s].index);
-    std::span<std::byte> r = frame.stream(d.key, d.bytes);
+    std::span<std::byte> r = frame.stream(d.key, d.bytes).bytes;
     if (r.size() < d.bytes) {
       if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
                           (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s));

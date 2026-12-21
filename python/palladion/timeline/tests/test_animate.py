@@ -1117,13 +1117,14 @@ def test_a_stretch_before_every_turn_in_a_sequential_is_kept() -> None:
 @pytest.mark.parametrize("timeline", [
     lambda sq: TL.Sequential(TL.AnimationGroup(sq.animate.rotate(0.5)), TL.AnimationGroup(sq.animate.stretch(2, 0))),
     lambda sq: TL.AnimationGroup(sq.animate.rotate(0.5), sq.animate.stretch(2, 0)),
-    lambda sq: TL.AnimationGroup(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), lag_ratio=1),
+    lambda sq: TL.AnimationGroup(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), lag_ratio=0.5),
+    lambda sq: TL.LaggedStart(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), lag_ratio=1),
     lambda sq: TL.Succession(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), rate_func=smooth),
     lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(1)),
     lambda sq: TL.Sequential(TL.Parallel(sq.animate.stretch(2, 0), TL.Wait(1)), sq.animate.rotate(0.5),
                              sq.animate.stretch(3, 1)),
-], ids=["groups in a Sequential", "a group", "a lagged group", "a remapped Succession", "a Parallel",
-        "a stretch after the turn"])
+], ids=["groups in a Sequential", "a group", "an overlapping lagged group", "a lag-one group turning first",
+        "a remapped Succession", "a Parallel", "a stretch after the turn"])
 def test_a_stretch_whose_order_before_the_turns_is_not_proved_is_refused(timeline) -> None:
     sq = square()
     s = TL.Scene(fps=30)
@@ -1131,6 +1132,38 @@ def test_a_stretch_whose_order_before_the_turns_is_not_proved_is_refused(timelin
     s.timeline = timeline(sq)
     with pytest.raises(NotImplementedError, match="shear"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("lag", [1, 1.5])
+def test_a_stretch_before_the_turn_in_a_lag_one_group_is_kept_in_turn(lag, pld_ir, tmp_path) -> None:
+    """Lag at least one: the members play in turn (a Succession), so the stretch is proved
+    to come before the turn. The square is stretched alone up to the join, held through
+    any gap, then turned stretched about its centre; Manim's group would end on the turn
+    of the square as it stood at the group's start (its target is built before the
+    stretch)."""
+    from palladion.animation.tests.golden import Evaluated
+
+    sq = square()
+    sq.node.key = "sq"
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.Sequential(TL.AnimationGroup(sq.animate(rate_func=linear).stretch(2, 0),
+                                                 sq.animate(rate_func=linear).rotate(0.5), lag_ratio=lag),
+                               TL.Wait(1 / 30))
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]], dtype=float)
+    c = np.array([0.5, 0.5])
+
+    def drawn(f):
+        return ev.points("sq", f)[[0, 4, 8, 12, 15], :2]  # each line's start, then the last end
+
+    def turned(w, angle):
+        R = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
+        return c + ((corners - c) * [w, 1]) @ R.T
+
+    join = int(lag * 30)
+    for f, w, angle in [(15, 1.5, 0), (30, 2, 0), (join, 2, 0), (join + 15, 2, 0.25), (join + 30, 2, 0.5)]:
+        np.testing.assert_allclose(drawn(f), turned(w, angle), atol=1e-9, err_msg=str(f))
 
 
 def test_a_stretch_before_the_turn_in_a_remapped_succession_is_kept() -> None:

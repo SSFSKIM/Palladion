@@ -35,7 +35,9 @@ against a `.live` view or a point that varies), follow the value. Where Python c
 the start (a run-time input, another node's geometry), the value is laid out about the
 origin at every frame and its box reads follow the value. A read of one slot, a turn or
 scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
-placement and a background rectangle are refused by name.
+placement (in its flow, or beneath a group item in it: at a static read of its tree and at
+the hand-over, since the build would lay out every glyph the slots can show) and a
+background rectangle are refused by name.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
@@ -453,13 +455,17 @@ class DecimalNumber(SingleStringMathTex):
         self._refuse_following(f"select_term({term!r})")
         return super().select_term(term, occurrence)
 
+    def _copy_refusal(self) -> str | None:
+        if self.__dict__.get("_follow") is not None:
+            return (f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
+                    "so an animation of the original's value would move the copy's digits too")
+        return None
+
     def _copied(self) -> None:
         super()._copied()
-        if self.__dict__.get("_follow") is not None:
-            raise NotImplementedError(
-                f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
-                "so an animation of the original's value would move the copy's digits too: make a second number "
-                "of the same value (DecimalNumber(number.get_value()))")
+        if why := self._copy_refusal():
+            raise NotImplementedError(why + ": make a second number of the same value "
+                                      "(DecimalNumber(number.get_value()))")
 
     def _following_box(self) -> tuple:
         """`(left, right, bottom, top)` of the following number, in its own coordinates:
@@ -469,10 +475,35 @@ class DecimalNumber(SingleStringMathTex):
 
     def _ink_box(self):
         if self.__dict__.get("_follow") is not None:
-            raise NotImplementedError(
-                f"{type(self).__name__} following {self._describe()}: its ink changes with the value, so a layout "
-                "container cannot place it at build; place it with next_to or move_to, which follow the value")
+            raise self._unplaceable("a layout container")
         return super()._ink_box()
+
+    def _unplaceable(self, container: str) -> NotImplementedError:
+        """The refusal of a following number as a layout item of `container` (named)."""
+        return NotImplementedError(
+            f"{type(self).__name__} following {self._describe()}: it follows a value, so its ink changes with the "
+            f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
+            "character it can show, not the box of the value shown: a layout cannot place it at build. Place it "
+            "by the container instead with next_to or move_to, which follow the value (`number.next_to(row, "
+            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); a number "
+            "of one value (`DecimalNumber(3.25)`) is an item like any other")
+
+    def _check_layout_item(self, container) -> None:
+        if self.__dict__.get("_follow") is not None:
+            from palladion.layout.measure import label
+
+            raise self._unplaceable(label(container))
+
+    def _hand_over(self) -> None:
+        """A following number a layout would measure is refused here, read or not: the build
+        would lay out every character it can show (`_unplaceable`)."""
+        super()._hand_over()
+        if self.__dict__.get("_follow") is not None:
+            from palladion.layout.measure import label, laid_out_by
+
+            container = laid_out_by(self.node)
+            if container is not None:
+                raise self._unplaceable(label(container))
 
     def _point_groups(self, anchors: bool) -> list:
         """A following number's extent: its box at its value as it stands now (every read at

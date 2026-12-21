@@ -151,6 +151,8 @@ SAMPLES = {
     "DashedVMobject": lambda cls: cls(_path()),
     # V7's curves
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
+    "ArrowVectorField": lambda cls: cls(lambda p: (-p[1], p[0]), x_range=(0, 1), y_range=(0, 1)),
+    "VectorField": lambda cls: cls(lambda p: (p[0], -p[1]), x_range=(0, 1), y_range=(0, 1)),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
     "ImplicitFunction": lambda cls: cls(lambda x, y: x * x + y * y - 4, max_quads=200),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
@@ -229,6 +231,8 @@ CALLS = {
     "class:Axes.plot_line_graph": lambda m: m([0.0, 1.0, 2.0], [1.0, 0.0, 1.0]),
     "class:FunctionGraph.get_point_from_function": lambda m: m(0.5),
     "class:ParametricFunction.get_point_from_function": lambda m: m(0.5),
+    "class:ArrowVectorField.get_vector": lambda m: m((1., 2.)),
+    "class:ArrowVectorField.scale_func": lambda m: m(lambda p: p, 2.),
     "class:NumberPlane.get_vector": lambda m: m((1.0, 1.0)),
     "class:ComplexPlane.n2p": lambda m: m(1 + 1j),
     "class:ComplexPlane.number_to_point": lambda m: m(1 + 1j),

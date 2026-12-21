@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 import tempfile
 import weakref
 from fractions import Fraction
@@ -28,7 +29,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import scene_script
+from palladion.core.invocation import scene_scope, scene_script
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping as _stepping
@@ -135,12 +136,14 @@ class Scene:
         # beside the scene's script, the one the runner and the materializer name); set it
         # before `narrate` to read another.
         self._lock_read = False
-        self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        self._explicit_lock = False
+        self._lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+        self._tex_measurements: dict = {}  # construct runs once; its measured literals survive every hand-over
         _made.append(weakref.ref(self, _made.remove))
 
     @property
@@ -164,6 +167,7 @@ class Scene:
             raise ValueError(f"scene.lock_dir = {os.fspath(value)!r}: a narration of this scene has read its lock "
                              f"directory, {os.fspath(self._lock_dir)!r}; every narration of a scene reads one: set "
                              "lock_dir before the first narrate")
+        self._explicit_lock = True
         self._lock_dir = value
 
     def _lock_dir_read(self):
@@ -301,16 +305,14 @@ class Scene:
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
         _guard_score("Scene.wait")
-        from palladion.compat import idioms as _idioms
 
         from .animation import Wait
 
         self._require_active_script("wait")
         if stop_condition is not None:
-            r = _idioms.row("Scene", "wait_until")
+            r = idioms.scene_row(self, idioms.row("Scene", "wait_until"))
             file, line = call_site()
-            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)` is Python asked at each frame, "
-                                                 f"which a package does not run: {r.form}.", file, line)
+            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {r.form}.", file, line)
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
         self._append(Wait(duration, frozen_frame=frozen_frame), call_site())
@@ -622,6 +624,15 @@ class Scene:
         groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
         return [m for it in items for m in it._handles()] + groups
 
+    def materialize_tex(self, *equations) -> None:
+        """Bind external equations in this scene before reading their concrete sizes."""
+        _guard_score("Scene.materialize_tex")
+        from palladion.tex.external import bind_scene
+
+        if not all(vars(eq).get("_external_tex") for eq in equations):
+            raise TypeError('materialize_tex takes external equations (engine="tex")')
+        bind_scene(self, equations, compile_missing=True)
+
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
         returns its `Narration`, a timeline leaf. `key` labels it in the scene and is not
@@ -752,9 +763,11 @@ class Scene:
         """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
         build's solve must give and that finds no solver to answer is refused
         (`solve.NoSolverAnswered`), where a compile for a test answers from the tree.
+        Only the build materializes missing external TeX at hand-over.
         This ends the active play script. Serializing again is fine; append
         all plays and waits before the first hand-over."""
-        return self._to_wire(for_build=for_build)
+        with scene_scope(self):
+            return self._to_wire(for_build=for_build)
 
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
@@ -795,7 +808,7 @@ class Scene:
         adopted: list = []
         compiling = COMPILE.set(object())  # a matching transform's shape maps: once per compile
         try:
-            self._hand_over(adopted)
+            self._hand_over(adopted, for_build=for_build)
             with emitting():
                 out = wire(self, arm, for_build=for_build)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
@@ -821,7 +834,8 @@ class Scene:
             def construct(self, *args, **kw):
                 self.__dict__["_constructed"] = True  # first: a body that raises has still run
                 try:
-                    return fn(self, *args, **kw)
+                    with scene_scope(self, constructing=True):  # also covers a manual construct()
+                        return fn(self, *args, **kw)
                 except BaseException as e:
                     self._construct_failed(e)
                     raise
@@ -849,15 +863,16 @@ class Scene:
                 "it has not run, and beside a timeline it would play into it. Write the scene in one form: put "
                 "its plays in construct and set no timeline, or build the timeline and rename construct",
                 file, line)
-        for name in ("setup", "construct", "tear_down"):
-            hook = getattr(cls, name, None)
-            if name == "construct" or callable(hook) and name in _defined_below(cls, name):
-                try:
-                    getattr(self, name)()
-                except BaseException as e:
-                    self.__dict__["_constructed"] = True  # a setup that raises has run its part too
-                    self._construct_failed(e, name)
-                    raise
+        with scene_scope(self, constructing=True):
+            for name in ("setup", "construct", "tear_down"):
+                hook = getattr(cls, name, None)
+                if name == "construct" or callable(hook) and name in _defined_below(cls, name):
+                    try:
+                        getattr(self, name)()
+                    except BaseException as e:
+                        self.__dict__["_constructed"] = True  # a setup that raises has run its part too
+                        self._construct_failed(e, name)
+                        raise
 
     def _construct_failed(self, e: BaseException, name: str = "construct") -> None:
         """A body (or its setup or tear_down) that raised: the scene holds only what it did
@@ -910,7 +925,7 @@ class Scene:
                 self._sync_root()
         return errors
 
-    def _hand_over(self, adopted: list | None = None) -> None:
+    def _hand_over(self, adopted: list | None = None, *, for_build: bool = False) -> None:
         """Declares the members every item of the timeline needs (`Item._members_needed`),
         settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
@@ -923,6 +938,10 @@ class Scene:
         from palladion.mobject.membership import reachable
 
         with settling():
+            if "palladion.tex.external" in sys.modules:
+                from palladion.tex.external import prepare
+
+                prepare(self, [*self._handles, *self._timeline_handles()], for_build=for_build)
             on_scene = frozenset(id(h) for h in reachable(list(self._handles)))
             for item in self._timeline_items():
                 adopt = getattr(item, "_adopt", None)
