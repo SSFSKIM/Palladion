@@ -594,8 +594,8 @@ void Engine::add(EngineJob job) {
     rt->job = std::move(job);
     accepted_.push_back(e.spec.id);
     jobs_[e.spec.id] = std::move(rt);
+    post(e);  // under the lock: the core numbers streams as it hears of jobs, and must number them as streams_ does
   }
-  post(e);
 }
 
 void Engine::cancel(JobId job) {

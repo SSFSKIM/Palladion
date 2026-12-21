@@ -599,12 +599,12 @@ TEST(SinkLoop, ARefusedDescriptionFailsItsJobAlone) {
   };
   for (const auto& [reason, bad] : cases) {
     SCOPED_TRACE(reason);
+    Collected refused, good;
     Rig r(true, /*jitterUs=*/200, /*shuffle=*/13);
     auto source = std::make_shared<Refusing>();
     source->rest = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
     source->bad = bad;
     r.source = source;
-    Collected refused, good;
     r.start(8, 4, refused.sink());
     EngineJob j;
     j.spec.id = kJob + 1;
@@ -636,13 +636,13 @@ TEST(SinkLoop, EachStreamsSinkGetsItsOwnBytes) {
   constexpr std::uint32_t kOther = 100;
   for (const std::uint64_t shuffle : {0, 17, 18}) {
     SCOPED_TRACE(shuffle);
+    Collected first, second;
     Rig r(true, /*jitterUs=*/200, shuffle);
     r.gpu->picture = [&r](const SubmittedSegment& s) {
       std::uint32_t stream = 0;
       r.engine->read([&](const Core& c) { stream = c.attemptRecords().at(s.att).stream; });
       return stream * kOther + s.pos;
     };
-    Collected first, second;
     EngineJob j;
     j.spec.id = kJob;
     j.spec.window = 3;
