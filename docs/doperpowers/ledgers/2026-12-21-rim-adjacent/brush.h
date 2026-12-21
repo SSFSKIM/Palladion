@@ -52,6 +52,17 @@ struct Brush {
     bool accepts(int id,Material m)const{
         return id==target&&m.rough==initial.rough&&eligible(initial,m);
     }
+    static void controls(){
+        Material m{{1,.5,.25},{.1,0,0},.5,.35};
+        Brush test(12,m,1,3);
+        constexpr V view{0,0,1};
+        test.begin({0,0});
+        test.capture(0,13,m,view,view);
+        test.capture(0,12,m,view,view);
+        test.capture(0,1,m,view*(-1),view);
+        test.end();
+        curved::insist(test.terms.size()==1&&test.ops.size()==4,"redundant coplanar or unlit factors");
+    }
     void report(long changed)const{
         cout<<"brush id="<<target<<" selected="<<count<<" changed="<<changed
             <<" terms="<<terms.size()<<" opBytes="<<ops.size()

@@ -61,6 +61,7 @@ inline bool eligible(Material a,Material b){
 #include "brush.h"
 namespace residual {
 inline void revise(World& world,int frame){
+    Brush::controls();
     Picture film(siteCount);
     Tile cold;
     for(int j=0;j<8;++j){
