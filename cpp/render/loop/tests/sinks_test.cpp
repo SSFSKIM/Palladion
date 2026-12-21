@@ -126,14 +126,17 @@ TEST(LoopSinks, RawSinkTakesPositionsInOrderAndFailsByName) {
 
 // ---- The engine on the trace device -------------------------------------------------------------------------------
 
-// The stand-in output kind wrapped (test-only) to copy its product into an own Readback slot, `held_frame`, which no
-// frame keeps: the slot the hook holds until N3's readback-root row makes the root's own slot holdable.
+// The output kind's implementation (the stand-in's, or t.encode's) wrapped, test-only, to copy its product into an own
+// Readback slot, `held_frame`, which no frame keeps: the slot the hook holds until N3's readback-root row makes the root's
+// own slot holdable.
 void heldFrameSlot(const std::string& id, graph::Executable& x) {
-  if (id != "standin.encode") return;
+  if (id != "standin.encode" && id != "t.encode") return;
+  auto at = std::make_shared<std::atomic<std::uint32_t>>(0);  // the held slot's index among the fragment's own slots
   auto plan = x.plan;
-  x.plan = [plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+  x.plan = [plan, at](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
     graph::Fragment f = plan(s, c);
-    const std::uint32_t n = std::uint32_t(f.slots.size());  // 0: the generic fragment has no own slot
+    const std::uint32_t n = std::uint32_t(f.slots.size());
+    *at = n;
     f.slots.push_back(graph::test::bytes("held_frame", gpu::Memory::Readback));
     f.passes.push_back(graph::test::pass(
         "copy_frame", gpu::PassKind::Copy,
@@ -142,10 +145,11 @@ void heldFrameSlot(const std::string& id, graph::Executable& x) {
     return f;
   };
   auto sizes = x.sizes;
-  x.sizes = [sizes](const graph::SizeContext& c) {
+  x.sizes = [sizes, at](const graph::SizeContext& c) {
     graph::Sizes s = sizes ? sizes(c) : graph::Sizes{};
-    s.slots.resize(1);
-    s.slots[0] = std::uint64_t(c.width) * c.height * 4;
+    const std::uint32_t n = *at;
+    if (s.slots.size() < n + 1) s.slots.resize(n + 1, 0);
+    s.slots[n] = std::uint64_t(c.width) * c.height * 4;
     return s;
   };
 }
@@ -196,6 +200,7 @@ class Gpu {
   Gpu(gpu::trace::TraceDevice& td, std::uint32_t jitterUs, std::uint32_t seed) : td_(td), jitter_(jitterUs), rng_(seed) {}
   ~Gpu() { stop(); }
   std::function<bool(const SubmittedSegment&)> overflow;
+  std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
   void submitted(gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
     std::lock_guard l(m_);
     subs_[s] = segs;
@@ -238,7 +243,7 @@ class Gpu {
           std::span<std::byte> b = td_.bytes(*s.recording, slot);
           std::memset(b.data(), 0, b.size());
           if (over && b.size() >= sizeof(gpu::BumpCounterWords)) {
-            const gpu::BumpCounterWords w{4096, 256, 256, 0};  // used past its capacity, more refused
+            const gpu::BumpCounterWords w{1024 * scale, 256, 64 * scale, 0};  // used past its capacity
             std::memcpy(b.data(), &w, sizeof w);
           }
         }
@@ -272,13 +277,18 @@ struct Rig {
   std::unique_ptr<Engine> engine;
 
   // `held`: the hook holds the wrapped held_frame slot (the default); false: the production rule, the output root.
-  // `tune` adjusts the engine's options; `device` the trace device's.
+  // `tune` adjusts the engine's options; `device` the trace device's. `pool`: the test kinds' chain t.fill -> t.pool ->
+  // t.encode, whose frame unit is judged (an overflow forced per position), in place of today's 3D frame over the
+  // stand-ins (whose one judged work is a product every position shares).
   explicit Rig(bool held = true, std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0,
-               const std::function<void(EngineOptions&)>& tune = {}, std::optional<gpu::DeviceOptions> device = {})
-      : w(true, gpu::DeviceClass::VulkanCore, held ? heldOptions() : graph::test::ExecOptions{}) {
+               const std::function<void(EngineOptions&)>& tune = {}, std::optional<gpu::DeviceOptions> device = {},
+               bool pool = false)
+      : w(!pool, gpu::DeviceClass::VulkanCore, held ? heldOptions() : graph::test::ExecOptions{}) {
     if (device) w.td = gpu::trace::TraceDevice::create(w.cls, gpu::trace::factsFor(w.cls), *device);
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
-    g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*w.snapshot(), 1, false, false)));
+    g = std::make_shared<const graph::Graph>(
+        pool ? graph::test::chain(*w.snapshot(), {{"t.pool", graph::test::seed(1)}})
+             : graph::test::built(graph::test::today_3d(*w.snapshot(), 1, false, false)));
     graph::test::Planned p = graph::test::plan_of(*g, *preset, w.r);
     EXPECT_TRUE(p.plan) << p.error;
     canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
@@ -609,6 +619,48 @@ TEST(SinkLoop, HoldRefusedEveryTimeEndsAtTheRetryBound) {
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::RetryLimit) << r.text();
   for (std::uint32_t p : c.got()) EXPECT_EQ(p, 0u) << "a position at or past the refused one reached the sink";
+}
+
+// A readback hold the loop keeps is revoked when a placement behind it waits (the plan's "A readback hold the loop
+// keeps"): position 1 finishes first and keeps its output's hold until it commits, which waits on position 0; position
+// 0's first try overflows, and its retry grows its frame into room that position 1's frame and held chunk take. The core
+// revokes position 1 (Eligible is revocable, S4), the engine drops its hold (DiscardHold), and position 1 is produced
+// again: every position is delivered in order with its own bytes. Kept instead, the growth would wait for ever (the
+// model's readback-hold-kept-until-commit and its mutant show the circle).
+std::uint64_t poolFrameBytes() {
+  Rig probe(true, 0, 0, {}, {}, true);
+  Collected c;
+  probe.start(1, 1, c.sink());
+  EXPECT_EQ(probe.end(), Failure::None) << probe.text();
+  EXPECT_TRUE(probe.engine->settle(10s));
+  const gpu::trace::TraceDevice::FramePool fp = probe.w.td->framePool();
+  return fp.idleBytes ? fp.idleBytes : fp.bytes;
+}
+TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
+  const std::uint64_t one = poolFrameBytes();
+  ASSERT_GT(one, 0u);
+  gpu::DeviceOptions d;
+  d.budgets.frame = 2 * one;  // two frames: position 0's grown retry fits only once position 1's frame and hold go
+  Rig r(true, 0, 0, {}, d, true);
+  std::atomic<bool> forced{false};
+  r.gpu->scale = 64;
+  r.gpu->overflow = [&](const SubmittedSegment& s) {
+    return s.pos == 0 && s.round == 0 && !s.readbacks.empty() && !forced.exchange(true);
+  };
+  Collected c;
+  r.start(4, 2, c.sink());
+  ASSERT_EQ(r.end(), Failure::None) << r.text();
+  EXPECT_TRUE(forced.load());
+  expectFrames(c, 4);
+  std::uint32_t revoked = 0;
+  r.engine->read([&](const Core& core) {
+    for (const auto& [id, a] : core.attemptRecords()) revoked += a.pos >= 1 && a.cause == Cause::Revoked;
+  });
+  std::printf("[sinks] frame %llu: revoked %u, holds discarded %zu, retries %llu\n", (unsigned long long)one, revoked,
+              r.engine->holding().discarded, (unsigned long long)r.counts().retries);
+  EXPECT_GE(revoked, 1u) << "no position holding its output was revoked for the waiting growth";
+  EXPECT_GE(r.engine->holding().discarded, 1u) << "no kept hold was discarded";
+  expectDelivered(r, 4);
 }
 
 // The same raw and FFV1 runs with the production rule: the hook holds the output root's own Readback slot. Disabled
