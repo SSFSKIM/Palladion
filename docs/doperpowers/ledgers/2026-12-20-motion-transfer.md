@@ -631,3 +631,33 @@ than a megabyte. Lighting and all other materials remain fixed
 during each capture/replay pair. Roughness and opacity class changes
 at the target are refused (negative control at `3a9c2b6bf`).
 This is not a persistent cache with cross-job invalidation.
+
+### Keep the unlit operation, not its two factors
+
+When the normal points away from the sun the frozen shader returns
+only emission and ambient. Encode that case with an unused opcode
+bit. Still recompute it from the revised material and preserve its
+lane and transmission. A separate repeat-literal code saved **zero**
+lit pairs on either frame or material, even with coplanar panes.
+Removed it. [First compact arm](2026-12-21-rim-adjacent/factor.counts)
+at `badc46c85` allocated an upper bound then compacted by copying,
+so peak allocation for factors alone reached 1,995,120 B.
+
+[Final arm](2026-12-21-rim-adjacent/reserve.counts), `38b2252cc`,
+same two revise runs. Size the literal array from the previous
+positive-light counts, not old light values. It needs an additional
+normal–sun dot test per shaded layer during cold collection and
+sparse capture, plus the count in each output word (still 48 B).
+No second array to seal. Assert the population and compare fresh
+whole frames as before, also checking the restored counts.
+
+| Frame, target | Lit pairs | Ambient/emission only | Total tape, B |
+|---|---:|---:|---:|
+| 31, sphere | 19,197 | 8,751 | 342,076 |
+| 32, sphere | 17,495 | 8,622 | 312,943 |
+| 31, pane | 35,247 | 46,257 | 653,542 |
+| 32, pane | 37,099 | 50,497 | 689,876 |
+
+This is a smaller repeated-edit option, not evidence to record
+every draw eagerly. The 26 KB inverse index alone can drive a
+first edit without retaining any of these tapes.
