@@ -10,6 +10,8 @@
 #include "scatter-light.h"
 #include "scatter-film.h"
 #include "scatter-picture.h"
+#include "opaque-pick.h"
+#include "opaque-film.h"
 #include <sys/resource.h>
 
 namespace room::scatter {
@@ -30,7 +32,7 @@ struct Discovery {
     size_t events=0,slots=0;
 
     auto solve(const World& w,const Camera& c,const vector<Pixel>& sites,
-               const vector<joint::Input>& source,const vector<bool>& hard){
+               const auto& source,const vector<bool>& hard){
         std::optional<rd::Grid> ref;
         return geometry.solveWith(w,c,sites,source,hard,[&](const auto& keys,auto& q){
             rows.begin(q);
@@ -51,7 +53,7 @@ struct Discovery {
             }
             events+=q.spans.size();
             slots+=q.slots.size();
-        });
+        },true);
     }
     void print(const char* label)const{
         geometry.print();
@@ -104,6 +106,10 @@ struct Audit {
                 check(input.owner(cursor,f)==src.step(i,f,0).owner,"opening label mismatch");
                 for(int j=0;j<8;++j){
                     const auto x=input.read(cursor,f,j),y=src.read(i,f,j);
+                    check(bool(input.visibleMask(cursor,f)&(1u<<j))==(y.screen.a<1),
+                          "packed visibility mismatch");
+                    const bool change=!j||src.step(i,f,j).raw!=src.step(i,f,j-1).raw;
+                    check(bool(input.rawStarts(cursor,f)&(1u<<j))==change,"packed transition mismatch");
                     check(rv::same(x.screen.o,y.screen.o)&&rv::same(x.screen.a,y.screen.a)&&
                           x.cut==y.cut&&rv::same(x.line.x,y.line.x)&&rv::same(x.line.y,y.line.y)&&
                           rv::same(x.line.b,y.line.b),"packed state mismatch");
@@ -129,105 +135,122 @@ struct Audit {
     }
 };
 
+// A beam step always supplies the whole aperture to geometry. The
+// ordered fan (if any) is applied separately, never reduced to a line.
+struct Projection {
+    struct {double a;} screen;
+    static constexpr bool cut=false;
+    static constexpr motion_detail::Line line{0,0,-1};
+};
+
 struct Render {
+    struct Work {uint16_t i;uint8_t visible,starts;};
     Discovery grid;
     Open picker;
+    Openings openings;
+    OpaqueFilm opaque;
     Shade shader;
     boundary::Integrator integrator;
-    size_t visible=0,boundaries=0,copied=0,workPeak=0;
-    size_t screen=0,inherited=0,queried=0;
+    size_t visible=0,boundaries=0,copied=0,workPeak=0,driverBound=0;
+    size_t hidden=0,mixed=0,transitions=0;
     bt::Cost oracle;
-    RayBill scalar;
 
     void play(const World& w,const char* label,const Source& input,Picture& picture,
               bool cold,rv::RefillAudit& log){
+        check(input.size()<=UINT16_MAX,"oversized playback batch");
         for(int f=0;f<2;++f){
-            vector<size_t> local;
-            vector<Pixel> sites;
-            vector<rv::Pick> picked;
-            vector<size_t> pending;
-            vector<Pixel> request;
+            // All tag dependencies must be consumed before replacing
+            // any colours, including the fully hidden endpoints.
+            openings.prepare(picker,w,input,picture,f,cold,log);
+            vector<Work> jobs;
+            jobs.reserve(input.size());
             for(size_t i=0;i<input.size();++i)if(input.active(i,f)){
-                local.push_back(i);
-                sites.push_back(input.pixel(i));
-                const auto owner=input.owner(i,f);
-                if(owner){picked.push_back({owner,true});++screen;continue;}
-                if(!cold){
-                    auto tag=picture.selected(input.slot(i),f);
-                    if(!tag.screen){picked.push_back(tag);++inherited;continue;}
+                const auto mask=input.visibleMask(i,f);
+                if(!mask){
+                    picture.putLinear(input.slot(i),f,opaque.resolve(input,i,f),openings.get(i));
+                    ++hidden;
+                }else{
+                    const auto changes=input.rawStarts(i,f);
+                    check(mask<256&&changes<256&&(changes&1),"invalid work masks");
+                    jobs.push_back({uint16_t(i),uint8_t(mask),uint8_t(changes)});
+                    ++mixed;
                 }
-                pending.push_back(picked.size());
-                request.push_back(sites.back());
-                picked.push_back({});
             }
-            const size_t n=local.size();
-            auto hits=picker.solve(w,f,request);
-            check(hits.size()==pending.size(),"wrong opening count");
-            const Camera eye(59+f);
-            for(size_t j=0;j<hits.size();++j){
-                const auto h=hits[j];
-                picked[pending[j]]={uint32_t(h.face+1),false};
-                ++queried;
-                log.record(request[j],f,h);
-                auto ref=nearest(w,eye,motion_detail::rayAt(eye,request[j],motion_detail::lanes[0]),scalar);
-                check(h.face==ref.face&&rv::same(h.depth,ref.depth),"wrong primary depth");
-            }
+            // Bound scratch by mixed endpoints; no allocation per pose.
+            const size_t n=jobs.size();
+            vector<Pixel> sites;
+            vector<Projection> rows;
+            vector<uint16_t> back;
+            vector<bool> hard;
+            sites.reserve(n);rows.reserve(n);back.reserve(n);hard.reserve(n);
+            const size_t scratch=jobs.capacity()*sizeof(Work)+sites.capacity()*sizeof(Pixel)+
+                rows.capacity()*sizeof(Projection)+back.capacity()*sizeof(uint16_t)+(hard.capacity()+7)/8;
+            workPeak=std::max(workPeak,scratch);
+            driverBound=std::max(driverBound,scratch+openings.bytes());
             if(!n)continue;
             Film film(n);
-            vector<joint::Input> rows(n);
-            vector<bool> hard(n);
-            workPeak=std::max(workPeak,sizeof(size_t)*(local.capacity()+pending.capacity())+
-                sizeof(Pixel)*(sites.capacity()+request.capacity())+sizeof(Hit)*hits.capacity()+
-                sizeof(rv::Pick)*picked.capacity()+sizeof(joint::Input)*rows.capacity()+(hard.capacity()+7)/8);
             for(int j=0;j<8;++j){
+                sites.clear();rows.clear();back.clear();hard.clear();
+                const auto bit=1u<<j;
+                for(size_t k=0;k<n;++k){
+                    const auto job=jobs[k];
+                    double a;
+                    if(job.starts&bit){
+                        ++transitions;
+                        auto state=input.read(job.i,f,j).screen;
+                        a=film.open(k,&state);
+                    }else a=film.open(k,nullptr);
+                    check((a<1)==bool(job.visible&bit),"mixed visibility mask drift");
+                    if(a==1)continue;
+                    sites.push_back(input.pixel(job.i));
+                    rows.push_back({{a}});
+                    hard.push_back(input.hard(job.i,f,j));
+                    back.push_back(uint16_t(k));
+                }
                 const auto c=bt::pose(f,j);
-                for(size_t k=0;k<n;++k){
-                    rows[k]=input.read(local[k],f,j);
-                    hard[k]=rows[k].screen.a<1&&input.hard(local[k],f,j);
-                }
                 auto cells=grid.solve(w,c,sites,rows,hard);
-                for(size_t k=0;k<n;++k){
-                    const auto& s=rows[k].screen;
-                    Light light;
-                    if(s.a<1){
-                        ++visible;
-                        auto& cell=cells[k];
-                        boundary::Mass m{};
-                        Light expected;
-                        if(hard[k]){
-                            ++boundaries;
-                            auto e=input.edges(local[k],f,j);
-                            copied+=e.size();
-                            m=integrator.solve(e,cell.pieces);
-                            boundary::Mass audit{};
-                            expected=oracle.apply(w,c,sites[k],e,cell.pieces,audit);
-                        }else expected=oracle.whole(w,c,sites[k],cell.cut.whole);
-                        light=shader.shade(w,c,sites[k],cell.cut.whole,hard[k]?&m:nullptr);
-                        check(parallax::sameLight(light,expected),"scatter light drift");
-                    }
-                    film.add(k,s,light);
+                for(size_t t=0;t<sites.size();++t){
+                    const auto k=back[t];
+                    ++visible;
+                    auto& cell=cells[t];
+                    boundary::Mass m{};
+                    Light expected;
+                    if(hard[t]){
+                        ++boundaries;
+                        auto e=input.edges(jobs[k].i,f,j);
+                        copied+=e.size();
+                        m=integrator.solve(e,cell.pieces);
+                        boundary::Mass audit{};
+                        expected=oracle.apply(w,c,sites[t],e,cell.pieces,audit);
+                    }else expected=oracle.whole(w,c,sites[t],cell.cut.whole);
+                    auto light=shader.shade(w,c,sites[t],cell.cut.whole,hard[t]?&m:nullptr);
+                    check(parallax::sameLight(light,expected),"scatter light drift");
+                    film.submit(k,light);
                 }
+                film.endPose();
             }
             for(size_t k=0;k<n;++k){
-                auto frame=film.finish(k);
-                frame.selected=picked[k];
-                picture.put(input.slot(local[k]),f,frame);
+                auto i=jobs[k].i;
+                picture.putLinear(input.slot(i),f,film.finishLinear(k),openings.get(i));
             }
             film.print(label,f);
         }
         grid.print(label);
         shader.print(label);
         picker.print(label);
+        openings.print(label);
+        opaque.print(label);
         integrator.print();
         check(visible==size_t(grid.geometry.visible)&&boundaries==size_t(oracle.conditioned)&&
-              screen+inherited+queried==size_t(grid.geometry.scans)/8&&
-              queried==size_t(scalar.rays),"scatter accounting");
-        cout<<"scatterCosts stage="<<label<<" endpoints="<<screen+inherited+queried
-            <<" labels="<<screen<<" inherited="<<inherited<<" queries="<<queried
-            <<" stockRayBoxes="<<scalar.boxes<<" stockRayTests="<<scalar.tests
+              visible==size_t(grid.geometry.scans)&&visible==size_t(grid.geometry.packedSites)&&
+              mixed<=visible&&visible<=8*mixed&&mixed<=transitions&&transitions<=8*mixed,
+              "opaque routing accounting");
+        cout<<"opaqueRoute stage="<<label<<" endpoints="<<hidden+mixed<<" hidden="<<hidden
+            <<" mixed="<<mixed<<" mixedSteps="<<8*mixed<<" mixedReads="<<transitions
             <<" visible="<<visible<<" edgeSites="<<boundaries<<" copiedEdges="<<copied
             <<" lightFields=9 materialHits="<<oracle.lights.eraser<<" metal="<<oracle.lights.metal
-            <<" stockLit="<<oracle.lights.lit<<" driverArrays_B="<<workPeak<<'\n';
+            <<" stockLit="<<oracle.lights.lit<<" mixedArrays_B="<<workPeak
+            <<" driverBound_B="<<std::max(openings.peak(),driverBound)<<'\n';
     }
 };
 
@@ -250,12 +273,12 @@ inline void run(const World& w,char** files){
             work.play(w,label,input,picture,!r,a.openings.queried);
         }
         input.print(label);
-        picture.print(label);
         store.report(label);
         cout<<"scatterSealed stage="<<label<<" source_B="<<store.bytes()<<" picture_B="<<picture.bytes()
             <<" retained_B="<<store.bytes()+picture.bytes()
             <<" staged_B="<<input.bytes()<<std::endl;
         a.freeze(picture,store);
+        picture.print(label);
     }
     // Only now load FRESH1/FRESH2; never reuse the old consumer's
     // sparse mask or compressed picture to decide what is correct.
@@ -272,8 +295,10 @@ int main(int argc,char** argv)try{
     pqbeam::storeControls();
     room::refine::tinyControls();
     rowControls();sourceControls();shadeControls();pickControls();filmControls();pictureControls();
+    opaqueControls();openingControls();
     const room::World w(std::cin);
     run(w,argv+1);
+    room::boundary::packedControls(w);
     rusage usage{};
     room::check(!getrusage(RUSAGE_SELF,&usage),"scatter RSS");
     auto peakKiB=usage.ru_maxrss;
