@@ -154,6 +154,38 @@ only, constant QP and disabled lookahead do **not** establish an
 observed restart or a safe splice. Do not infer packet boundaries,
 a codec mechanism or perceptual harm from these numbers.
 
+### Even an ideal donor lookup by source picture misses
+
+Separate CPU diagnostic, not L4 or a reconstruction of missing L4
+samples. Use `bc8db6618:perf/c11/cue-run/reconstruction.json.gz`:
+same two packages, CPU overlay, RGB24 to NV12, software x265.
+The archive retains tight source and decode hashes at every position.
+For each mode separately, map each original source hash to the set
+of **all** decoded hashes it ever produced. All 104 input pictures
+recur in the revision. Seven original inputs have multiple distinct
+decodes (up to ten each for CRF, 33 for QP).
+
+| Revised positions / 331 | CRF 23 | QP 23 |
+|---|---:|---:|
+| Match original decode at the same position | 211 | 220 |
+| Match some original decode for that source, any position | 211 | 221 |
+| Best one original decode per source, chosen with hindsight | 157 | 90 |
+| No matching original decode even without requiring same source | 120 | 110 |
+
+For the third row, for each original source choose the most frequent
+**available** decode paired with it in the revision, counting zero
+if none; sum those frequencies. The second row gives every position
+its own choice. The only extra match from searching other positions
+was revised QP position 72 against original 70. **None of the 55
+moved poses** has any matching original reconstruction in either
+mode. In CRF, eleven positions already differ before the first changed
+source; in QP, two. Keep the prefix in exact comparisons too.
+
+This bounds a bank of *decoded pictures* targeting the precise
+reconstruction of each fresh encode. It says nothing against reusing
+all 104 lossless source pictures, and a matching decoded picture
+does not grant permission to transplant an inter-coded packet.
+
 ## What the counters omit in the Metal pairs
 
 - The retained cache has 104 entries totalling **4,413,155 B**
