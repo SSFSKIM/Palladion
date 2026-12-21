@@ -5,7 +5,10 @@ namespace residual {
 struct FilmRun {
     Film exposure;
     int opening=-1;
-    uint16_t layers=0;
+    uint16_t layers=0,lit=0;
+    void countLight(V n){
+        if(dot(n,sun)>0){curved::insist(lit<65535,"lighting census overflow");++lit;}
+    }
     long shades=0;
     static V normalShade(int,int,Material m,V n,V view){return ::shade(m,n,view).total();}
     template<class Apply=decltype(&normalShade)>
@@ -21,6 +24,7 @@ struct FilmRun {
                 const auto& draw=*c.poses.at(h.draw-1).d;
                 curved::insist(draw.id==h.draw,"material key changed");
                 layers|=uint16_t(1u<<h.draw);
+                countLight(h.normal);
                 const auto& m=draw.m;
                 pose.add({apply(k,h.draw,m,h.normal,view),1},.25*through*m.opacity);
                 ++shades;
@@ -42,6 +46,7 @@ struct FilmRun {
             double through=1;
             for(const auto& h:hits){
                 layers|=uint16_t(1u<<h.draw);
+                countLight(h.normal);
                 const auto& m=faces[h.at].draw->m;
                 pose.add({::shade(m,h.normal,view).total(),1},.25*through*m.opacity);
                 ++shades;

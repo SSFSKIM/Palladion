@@ -5,7 +5,7 @@ using Picture=vector<FilmRun>;
 inline int site(Pixel p){return p.first+width*p.second;}
 inline bool same(V a,V b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
 inline bool same(const FilmRun& a,const FilmRun& b){
-    return a.opening==b.opening&&a.layers==b.layers&&a.shades==b.shades&&a.exposure.w==b.exposure.w&&
+    return a.opening==b.opening&&a.layers==b.layers&&a.lit==b.lit&&a.shades==b.shades&&a.exposure.w==b.exposure.w&&
            same(a.exposure.L,b.exposure.L);
 }
 inline Picture reference(const World& world,int frame){
@@ -86,17 +86,17 @@ inline void revise(World& world,int frame){
         d.m=m;
         // Reset only the affected output words; re-evaluate each in
         // order from all eight poses, without a previous-pose cache.
-        long selected=0,shades=0,entries=0,priorShades=0;
+        long selected=0,shades=0,entries=0,priorShades=0,priorLit=0;
         const auto& requests=index.list.at(id);
         for(auto item:requests)for(auto bits=item.bits;bits;bits&=bits-1){
             const int j=std::countr_zero(bits);
             auto& prior=film.at(item.tile+j%8+width*(j/8));
-            priorShades+=prior.shades;
+            priorShades+=prior.shades;priorLit+=prior.lit;
             prior={};
             ++selected;
         }
         Tile patch;
-        Brush brush(id,m,selected,priorShades);
+        Brush brush(id,m,selected,priorShades,priorLit);
         for(int j=0;j<8;++j){
             Camera c(world,width,frame+j/15.);
             patch.fixed(c,[&](Pixel p,auto& row){
