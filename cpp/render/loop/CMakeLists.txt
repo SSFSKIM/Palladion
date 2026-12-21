@@ -117,7 +117,8 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads)
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads
+  DEPS pld_loop_outputs)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 
 # The same core end to end on the trace device with N3's stand-in kinds (M1's trace-device runs): the concurrency tests
@@ -166,3 +167,44 @@ pld_test(pld_loop_sinks_test SOURCES tests/sinks_test.cpp
 target_include_directories(pld_loop_sinks_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_sinks_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_sinks_test PROPERTIES TIMEOUT 300)
+
+# The output kinds (S16): engine.out.rgba8, engine.out.nv12 and engine.out.surface, their kernels in shaders/loop. They
+# read the composite's picture form by name (pld_render_context's header) and link no producer.
+pld_library(pld_loop_outputs SOURCES src/outputs.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context)
+target_compile_options(pld_loop_outputs PRIVATE ${_pld_loop_prefix_map})
+
+# The kinds' independent CPU reference (tests/output_reference.h), in no production library.
+add_library(pld_loop_output_reference STATIC tests/output_reference.cpp)
+target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+
+# On the trace device and the CPU: the kinds' registration, their Costs against what they dispatch (the drift tests),
+# the surface binding and its HandOff, the engine's surface for a surface root, and the proof of the sRGB threshold
+# table against the reference over every binary32 in [0, 1] (in release; a stride and every threshold's neighbours under
+# the sanitizers).
+pld_test(pld_loop_output_test SOURCES tests/output_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_shaders pld_loop_engine pld_motion_composite pld_render_context
+       pld_gpu_trace pld_graph_exec_kinds pld_graph_test_kinds Threads::Threads)
+target_include_directories(pld_loop_output_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_output_test PRIVATE ${_pld_loop_prefix_map})
+target_compile_definitions(pld_loop_output_test PRIVATE
+  PLD_LOOP_SRGB_THRESHOLDS="${CMAKE_SOURCE_DIR}/shaders/loop/srgb_thresholds.slang")
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  target_compile_definitions(pld_loop_output_test PRIVATE PLD_LOOP_OUTPUT_WALK_STRIDE=97)
+endif()
+set_tests_properties(pld_loop_output_test PROPERTIES TIMEOUT 300)
+
+# On a GPU (lavapipe, the mini, the L4): each kind's bytes equal the reference's exactly, at the fixture extents (1366
+# wide, odd widths and heights, the last chunk's guard), whole and cut into chunks.
+pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders pld_loop_present_shaders pld_render_context
+       pld_gpu_testkit LABELS gpu)
+target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)
+
+# The conversion's identity case, the one test here that links the present path (pld_media, and through it cpp/rhi), as
+# a baseline only ("Beside, not on top"): the kinds' matrix rows held to kVideoTags (gated), and the present Converter's
+# NV12 against the kinds' bytes on a GPU (reported, not gated).
+pld_test(pld_loop_output_baseline_test SOURCES tests/output_baseline_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_media LABELS gpu)
+target_include_directories(pld_loop_output_baseline_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/media/src")
+target_compile_options(pld_loop_output_baseline_test PRIVATE ${_pld_loop_prefix_map})

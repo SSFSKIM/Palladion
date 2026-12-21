@@ -842,6 +842,9 @@ class Core {
   }
   bool needsInstance(AttemptId) const;  // source pins end once every reader and trust check is done
   std::uint32_t attemptLeases(AttemptId) const;
+  // The ring surface the attempt took as a candidate (its stream's sink's index), -1 for none: what the engine binds to
+  // a surface output root (InstanceContext::surfaces).
+  std::int32_t surfaceOf(AttemptId) const;
   JobId jobOf(AttemptId) const;
   AttemptId current(JobId, std::uint32_t stream, std::uint32_t pos) const;
   std::uint32_t liveAttempts() const;  // attempts neither dead nor committed
