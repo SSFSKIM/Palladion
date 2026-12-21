@@ -137,8 +137,16 @@ void compare(const World& world){
                    "changed comparison population");
 }
 } // namespace residual
-int main()try{
+#include "frame.h"
+int main(int argc,char** argv)try{
     const World world;
+    if(argc==2){
+        const string f=argv[1];
+        curved::insist(f=="31"||f=="32","expected mesh frame 31 or 32");
+        residual::fullFrame(world,stoi(f));
+        return 0;
+    }
+    curved::insist(argc==1,"unexpected arguments");
     residual::compare(world);
     cout<<"adjacentPASS\n";
 }catch(const std::exception& e){

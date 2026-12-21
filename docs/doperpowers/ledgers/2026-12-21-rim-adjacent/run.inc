@@ -23,5 +23,5 @@ sed -n '17,18s|#include "|#include "../2026-12-20-rim-transfer/|;1,146p' "$t/stu
 } > "$tmp/list.inc"
 one clang++-20 -std=c++20 -O2 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off \
     -I"$r" -I"$s" -I"$t" -I"$tmp" -I"$b" docs/doperpowers/ledgers/2026-12-21-rim-adjacent/study.cpp -o "$tmp/adjacent"
-one "$tmp/adjacent"
+one "$tmp/adjacent" "$@"
 guard
