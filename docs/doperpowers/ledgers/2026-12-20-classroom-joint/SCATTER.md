@@ -64,10 +64,14 @@ tests and packet setup separately.
 In the dispersed case, transpose construction read 8,967,548 and
 wrote 3,181,286 logical bytes. Probing read 14,660,481 B. In the
 window, those three costs were 624,632 / 605,992 / 747,040 B.
-The bound test is separable from the transpose. On the window,
-prefer the original row walk with the bound alone as a next comparison;
-these measurements are for both together. [Retaining the immutable
-window](RIBBON.md) is another option under a fixed camera schedule.
+The [adaptive follow-up](scatter-adaptive.counts) kept the bounds
+but walked occupied rows when at least one in 64 cells in the request
+bounding box was occupied. All 48 window grids took the walk: 34,560
+row visits, no transpose construction or probes. All 48 dispersed
+grids still transposed. Gate, rank and event counts matched the table.
+This removes the directory cost, not the row reads or temporary masks.
+[Retaining the immutable window](RIBBON.md) is another option under
+a fixed camera schedule.
 
 ## Lighting and storage
 
@@ -87,6 +91,15 @@ On dispersed frame 200 cold, film capacity fell from 2,851,200 to
 poorly: just 1,878 hits on 20,218 requests dispersed; zero on 20,150
 in the window. Matching the second material to the first is a
 separate benefit, not a base hit.
+
+Stop probing a frame when the first 64 base lookups all miss. This
+preserved every dispersed hit and reduced the window to 384 probes
+(19,766 bypasses). Logical window key comparisons fell from 481,296
+to 6,912 B and entry writes from 967,200 to 18,432 B. **No window
+view transforms were removed:** the bypass still evaluates AgX,
+including any distinct second material. Late repeats after a unique
+prefix would lose hits, not precision. This is a heuristic for the
+CPU study, not a measured timing crossover.
 
 The [resident picture](scatter-picture.h) interns exact RGB triples
 in fixed pages. Shared values have stable handles; the last user frees
@@ -139,7 +152,7 @@ The packet itself is 913,911 B. This is not a process peak.
 
 ## Reproduction and limits
 
-[Final two-population run](scatter.counts), `137fc3d6e`. Across the
+[Staged two-population run](scatter.counts), `137fc3d6e`. Across the
 two grids all 1,555,200 source records and 194,400 endpoints passed.
 Controls cover a bad suffix, truncation, no-op and mixed updates,
 visible zero transmission, explicit tag clear, wide IDs, signed
@@ -147,6 +160,15 @@ zeros and the first real material divergence. An isolated copy
 without the alpha guard failed with `invalid scatter source accepted`.
 The final verifier checks each 16-bit mask, not just each affected
 half. Full snapshot reads for the audit do not count as viewer work.
+
+The adaptive playback at `796c669f3` passed both grids again on
+identical packet bytes. Separate focused controls at `69a06787b`
+exercise the first distinct material after a zero-hit pilot and
+charge dense disjoint visits to the same counters as the stock
+walker. Before the accounting fix only walkVisits charged those
+rejections. The full window had none: every walked row entered the
+gates. These controls call filmControls and rowControls directly;
+the full chain was not repeated for the counter fix.
 
 Follow [the original fixture and credit](COMPACT.md#coordinator-staging)
 and the guarded Linux CPU environment, including the Japanese
