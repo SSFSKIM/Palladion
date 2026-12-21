@@ -110,3 +110,36 @@ def test_a_copy_and_a_pickle_keep_the_box_and_hold_no_provider() -> None:
         c.node.style = dataclasses.replace(c.node.style, font_size=2 * _em(c))
         assert c.width == pytest.approx(2 * w) and t.width == pytest.approx(w) and p.calls == 2
     assert all(v is not p for v in vars(t).values())
+
+
+def test_a_provider_change_replaces_only_the_automatic_part_of_the_translation():
+    with using_measure_provider(Counting()):
+        t = Text("words").shift((2., 1., 0.)).scale(1.5)
+        direct = Text("words")
+        direct.width
+        direct.node.translation = (7., 8., 0.)
+    with using_measure_provider(Counting(3.)):
+        # A separate intrinsic read can refresh the box before any placement.
+        t.ink_box()
+        assert tuple(t.get_center()) == pytest.approx((2., 1., 0.))
+        assert tuple(t.get_center()) == pytest.approx((2., 1., 0.))
+        assert direct.width == pytest.approx(3 * _em(direct))
+        assert tuple(direct.node.translation) == (7., 8., 0.)
+
+
+def test_handover_after_an_em_edit_does_not_depend_on_an_earlier_read():
+    from palladion import Scene
+
+    def position(read):
+        s = Scene(fps=30)
+        t = Text("words", key="words", font_size=24)
+        if read:
+            t.width
+        t.node.style = dataclasses.replace(t.node.style, font_size=2 * _em(t))
+        s.add(t)
+        s.wait(.5)
+        s.to_wire()
+        return tuple(t.node.translation)
+
+    with using_measure_provider(Counting()):
+        assert position(True) == position(False)

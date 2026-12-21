@@ -121,3 +121,48 @@ def test_a_pose_cannot_put_a_following_number_into_the_flow(layouts, kind):
     scene.timeline = TL.Sequential(row.animate.add(item) if kind == "added" else row.animate.layout(item, in_flow=True))
     with pytest.raises(NotImplementedError, match=REFUSED):
         scene.to_wire()
+
+
+def labelled_table():
+    """A table whose one cell is an equation holding a following number below it: the
+    stage measures the table, a group item, over its whole subtree, equations included."""
+    from palladion.tex import MathTex
+
+    eq = MathTex("x")
+    eq.add(DecimalNumber(expr.time()))
+    return MobjectTable([[eq]])
+
+
+def test_a_following_number_below_an_equation_in_a_group_item_is_refused(layouts) -> None:
+    row = Flex(labelled_table(), Square(side_length=1), key="row")
+    with pytest.raises(NotImplementedError, match=REFUSED):
+        row.width
+    with pytest.raises(NotImplementedError, match=REFUSED):
+        handed_over(Flex(labelled_table(), Square(side_length=1), key="row"))
+    table = labelled_table()
+    row = Flex(table, Square(side_length=1), key="row")
+    row.layout(table, in_flow=False)
+    row.width
+    handed_over(row)
+
+
+@pytest.mark.parametrize("kind", ["added", "in_flow"])
+def test_a_pose_cannot_put_such_a_group_into_the_flow(layouts, kind):
+    table = labelled_table()
+    row = Flex(Square(side_length=1), key="row")
+    scene = TL.Scene(fps=30)
+    if kind == "in_flow":
+        row.add(table).layout(table, in_flow=False)
+    scene.add(row)
+    scene.timeline = TL.Sequential(row.animate.add(table) if kind == "added" else row.animate.layout(table, in_flow=True))
+    with pytest.raises(NotImplementedError, match=REFUSED):
+        scene.to_wire()
+
+
+def test_the_stated_remedy_builds(layouts) -> None:
+    """The refusal names `DecimalNumber(3.25)`, a number of one value; it is an item."""
+    row = Flex(DecimalNumber(expr.time()), Square(side_length=1), key="row")
+    with pytest.raises(NotImplementedError, match=r"DecimalNumber\(3\.25\)") as e:
+        row.width
+    assert "get_value" not in str(e.value)
+    handed_over(Flex(DecimalNumber(3.25), Square(side_length=1), key="row"))

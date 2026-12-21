@@ -152,3 +152,16 @@ def test_chunks_are_bounded_and_unrelated_reads_prefetch_nothing(client, calls):
         P.MobjectMatrix([cells])
         assert [len(batch) for batch in calls[:2]] == [64, 1]
         assert all(len(batch) == 1 and not batch[0].source.startswith("c") for batch in calls[2:])  # the brackets
+
+
+@needs_daemon
+def test_cells_measured_by_a_different_provider_still_batch_together(client, calls):
+    from palladion.mobject import RecordedBoxes
+
+    cells = [P.Text(f"cell{i}") for i in range(8)]
+    with using_measure_provider(RecordedBoxes(default=(0., 0., 30., 1.))):
+        assert all(c.width > 10 for c in cells)
+    with using_measure_provider(DaemonMeasure(lambda: client)):
+        P.MobjectMatrix([cells])
+        assert [q.source for q in calls[0]] == [c.text for c in cells]
+        assert all(c.width < 5 for c in cells)

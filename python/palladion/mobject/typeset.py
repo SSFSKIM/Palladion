@@ -326,7 +326,7 @@ class Typeset(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _KIND = "math"
-    _READ_SETTLED = ("_correction", "_ink", "_ink_for")  # a read centres it at first need, and keeps its ink box
+    _READ_SETTLED = ("_correction", "_centred_ink", "_ink", "_ink_for")
 
     def _request(self) -> TypesetRequest:
         return node_request(self.node, self._KIND)
@@ -428,23 +428,33 @@ class Typeset(VectorFamily, Mobject):
         return vector
 
     def _center_on_ink(self) -> None:
-        """Centres the node on its ink box, once: before any edit it was given (Manim
-        centres at construction), so the centring is composed beneath them. A failed
-        measurement changes nothing, and the next need asks again."""
-        if "_correction" in self.__dict__:
+        """Compose the automatic centring beneath authored edits. A different
+        measurement replaces only the vector we last put there."""
+        if not self._centring_pending():
             return
         from .handle import settling
 
-        x0, y0, x1, y1 = self._ink_box()
+        ink = self._ink_box()
+        previous = self._correction_now()
+        if previous is not None and self.__dict__.get("_centred_ink") == ink:
+            return
+        x0, y0, x1, y1 = ink
         f = frame_of(self)
         vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
         with settling():  # Manim's construction, not an edit of the author's
-            f.edit(np.identity(3), None, vector)
+            f.edit(np.identity(3), None, vector if previous is None else vector - previous)
         self._correction = (vector, self._mark())
+        self._centred_ink = ink
 
     def _centring_pending(self) -> bool:
-        """Whether the node is still to be centred on its ink box (at its first need)."""
-        return "_correction" not in self.__dict__
+        """A first measurement or an automatic correction whose ink has changed."""
+        if "_correction" not in self.__dict__:
+            return True
+        if self._correction_now() is None:  # waived or explicitly positioned
+            return False
+        ink = self.__dict__.get("_ink")
+        return self.__dict__.get("_ink_for") is not None and (
+            self.__dict__.get("_centred_ink") != ink or not self._ink_current(ink))
 
     def _waive_centring(self) -> None:
         """Never centres the node on its ink (Manim's `should_center=False`): what

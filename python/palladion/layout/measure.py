@@ -507,17 +507,20 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
 
 def laid_out_by(node: Node, *, entering: set[int] | None = None) -> Node | None:
     """The container whose layout measures `node` on the base (or among the items
-    entering flow in one pose, by node id): its parent, where it is an
-    item in the flow, or the container of the item in the flow that is a group above it (the
-    stage measures a group item as one box over its subtree); else None."""
+    entering flow in one pose, by node id): the nearest container above it, where the
+    item in the flow that holds it is `node` itself or a group (the stage measures a
+    group item as one box over its whole subtree, through equations and paths too);
+    else None."""
     n = node
     while n.parent is not None and n.parent.KIND not in _CONTAINERS:
-        if n.parent.KIND != fb.NodeKind.Group:
-            return None
         n = n.parent
+    if n.parent is None:
+        return None
+    if n is not node and n.KIND != fb.NodeKind.Group:
+        return None  # the item is a text or equation, measured as itself, not over what is inside it
     if entering is not None:
         return n.parent if id(n) in entering else None
-    return n.parent if n.parent is not None and flowing(n) else None
+    return n.parent if flowing(n) else None
 
 
 def out_of_flow(node: Node, subject: str) -> TypeError:

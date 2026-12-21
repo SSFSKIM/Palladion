@@ -71,7 +71,8 @@ class DaemonMeasure:
             for cell in row:
                 if type(cell) not in (Text, MathTex, SingleStringMathTex, Tex):
                     continue
-                if cell.__dict__.get("_ink") is not None or cell.__dict__.get("_external_tex"):
+                ink = cell.__dict__.get("_ink")
+                if cell.__dict__.get("_external_tex") or (ink is not None and cell._ink_current(ink)):
                     continue
                 key = _wire_key(cell._request())
                 if key is not None:
