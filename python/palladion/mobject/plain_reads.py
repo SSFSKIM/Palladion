@@ -87,7 +87,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_anchors_and_handles", "get_points_defining_boundary", "get_last_point", "get_num_curves",
                 "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
-                "get_direction", "proportion_from_point", "get_subcurve", "_plot_pose")
+                "get_direction", "proportion_from_point", "get_subcurve", "_plot_pose", "_plot_data")
 PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.

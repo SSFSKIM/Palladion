@@ -646,6 +646,10 @@ class ParametricFunction(Mobject):
         calc = VMobject()
         return [path for piece in self._piece_slices for path in calc.get_subpaths_from_points(points[piece])]
 
+    def _plot_data(self):
+        """A script-line dataset read: no placement needed, but no morph either."""
+        return self
+
     def _plot_pose(self):
         """The placed drawing at the script line (a points read in plain_reads).
         A Transform can leave a known box but no equation or samples to read."""
