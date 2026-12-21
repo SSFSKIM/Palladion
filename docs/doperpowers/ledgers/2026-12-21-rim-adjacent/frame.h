@@ -33,7 +33,7 @@ inline void fullFrame(const World& world,int frame){
     for(int y=0;y<height;++y)for(int x=0;x<width;++x)sites.emplace_back(x,y);
     vector<FilmRun> actual(n),control(n);
     Tile tile;
-    long lookups=0;
+    long lookups=0,scalarEntries=0;
     for(int j=0;j<8;++j){
         Camera camera(world,width,frame+j/15.);
         tile.each(camera,sites,[&](Pixel p,const FaceList& faces){
@@ -45,6 +45,7 @@ inline void fullFrame(const World& world,int frame){
         vector<Face> faces;
         for(auto p:sites){
             camera.collect(p.first,p.second,faces);
+            scalarEntries+=long(faces.size());
             control[p.second*width+p.first].add(camera,p,j,faces);
         }
     }
@@ -67,7 +68,7 @@ inline void fullFrame(const World& world,int frame){
     cout<<"mesh frame="<<frame<<" pixels="<<n<<" poses="<<8*n<<" rays="<<32*n
         <<" shades="<<shades<<" empty="<<empty<<" partial="<<partial<<" openingMask="<<mask
         <<" sums="<<sums[0]<<","<<sums[1]<<","<<sums[2]<<" lookups="<<lookups<<'\n';
-    tile.print();
+    tile.print(8*n,scalarEntries,4*scalarEntries);
     cout<<"meshPASS frame="<<frame<<'\n';
 }
 } // namespace residual

@@ -7,7 +7,7 @@ struct TraceBill {
         cout<<"tileTrace tests="<<tests<<" hits="<<hits<<" normals="<<normals
             <<" parallel="<<parallel<<" rejectS="<<sReject<<" rejectT="<<tReject
             <<" barycentricDivides="<<divides<<" depthDivides="<<depth<<'\n';
-        curved::insist(tests==387006&&normals==3*hits&&
+        curved::insist(tests>0&&normals==3*hits&&
                        2*(tests-parallel-sReject-tReject)==divides,"direct work mismatch");
     }
 };
@@ -308,8 +308,8 @@ public:
             unique+=long(distinct.size());
         }
     }
-    void print()const{
-        curved::insist(verified==bill.tests,"incomplete ray audit");
+    void print(long expectSites=3016,long expectFaces=149917,long expectTests=387006)const{
+        curved::insist(verified==bill.tests&&verified==expectTests,"incomplete ray audit");
         bill.print();
         curved::insist(vertexHits+points==vertexQueries&&vertexHits>0,"vertex test accounting");
         cout<<"tileVertex queries="<<vertexQueries<<" reused="<<vertexHits<<" computed="<<points
@@ -328,7 +328,7 @@ public:
             <<" peakTiles="<<peakTiles<<" refWrites_B="<<entries*sizeof(unsigned)<<'\n';
         cout<<"tile count="<<tiles<<" sites="<<sites<<" entries="<<entries
             <<" built="<<built<<" distinct="<<unique<<" view_B="<<sizeof(FaceList)<<'\n';
-        curved::insist(sites==3016&&entries==149917&&built==unique,"duplicate tile face build");
+        curved::insist(sites==expectSites&&entries==expectFaces&&built==unique,"duplicate tile face build");
     }
 };
 } // namespace residual
