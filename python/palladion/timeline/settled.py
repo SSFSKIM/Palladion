@@ -80,6 +80,15 @@ class Cut:
         historical = self.state._scene().frame_clock == "manim"
         for v in self.item._views.views.values():
             h = v._real
+            if h.node is None:
+                for prop in v.__dict__.get("_undrawn_paint", ()):
+                    value = v._style[prop]
+                    try:
+                        result = self._numbers(value if prop.endswith("color") else (value,))
+                    except plain_reads._NotNumbers:
+                        result = None
+                    writes.append((h, prop, result))
+                continue
             if not (v._ops or v._paint):
                 continue
             current = self.state.state(h).node

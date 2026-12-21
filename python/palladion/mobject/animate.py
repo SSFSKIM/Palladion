@@ -1642,6 +1642,9 @@ class _View:
                                       "package draws: paint the shapes it holds instead")
         else:
             self._style[name] = value
+            # A collection has no clip of its own, but a script can read
+            # its paint record. Record actual writes, including resets.
+            self.__dict__.setdefault("_undrawn_paint", set()).add(name)
 
     @property
     def z_index(self):

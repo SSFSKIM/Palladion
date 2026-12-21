@@ -386,3 +386,21 @@ def test_repeated_path_reads_do_not_freeze_later_cuts(pld_ir):
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     for frame, end in enumerate(ends, 1):
         np.testing.assert_allclose(end, ev.points("a", 10 * frame)[-1], atol=1e-9)
+
+
+def test_a_known_stroke_and_a_later_overwrite_survive_unknown_fill(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Dot(key="a")
+    g = P.VGroup(a)
+    s.add(g, t)
+    s.play(a.animate.set_fill(opacity=t.value))
+    s.play(a.animate.set_stroke(color=P.BLUE))
+    stroke = a.get_stroke_color()
+    s.play(g.animate.set_fill(opacity=.45))
+    assert a.get_fill_opacity() == pytest.approx(.45)
+    assert g.copy().get_fill_opacity() == pytest.approx(.45)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(stroke, ev.prop("a", "stroke_color", -1))
+    assert ev.prop("a", "fill_opacity", -1) == [.45]

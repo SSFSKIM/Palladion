@@ -308,8 +308,11 @@ class _Unknown:
         kind = _category(name)
         if self.fields and kind == "paint":
             prop = name.removeprefix("get_")
+            prop = prop.replace("opacities", "opacity").removesuffix("s")
             if prop in ("fill_opacity", "stroke_opacity", "stroke_width"):
                 return prop in self.fields
+            if prop in ("fill_color", "stroke_color"):
+                return prop in self.fields or prop.replace("color", "opacity") in self.fields
         return kind == "whole" or kind in self.reads
 
 
@@ -1008,7 +1011,12 @@ class ScriptState:
         fields = mark.fields if mark is not None else frozenset()
         if result is not None:
             shadow = self.memo[id(h)]
-            setattr(shadow.node, prop, result if len(result) > 1 else result[0])
+            if shadow.node is None:
+                from palladion.theme.colors import _computed
+
+                shadow._style[prop] = _computed(result) if prop.endswith("color") else result[0]
+            else:
+                setattr(shadow.node, prop, result if len(result) > 1 else result[0])
             if prop in TRANSFORM:
                 shadow._cut_view = None
             if prop not in fields:
