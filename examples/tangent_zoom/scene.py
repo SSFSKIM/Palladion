@@ -19,6 +19,8 @@ def build():
     unit = frame.live.height / 8.
     plane = P.NumberPlane(background_line_style={"stroke_color": "#274057"},
                           axis_config={"stroke_color": "#577083"}, key="plane")
+    for axis in (plane.x_axis, plane.y_axis):
+        axis.add_numbers([1], font_size=32, color="#adbdce")
     extent = .51 * frame.live.width
     tangent = plane.plot(X.tan, x_range=(-extent, extent), color=GOLD, stroke_width=4, key="tangent")
     line = P.Line((-7, -7, 0), (7, 7, 0), color=BLUE, stroke_width=10, key="linear")

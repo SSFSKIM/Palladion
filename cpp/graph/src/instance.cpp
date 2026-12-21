@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 
 #include "palladion/graph/key.h"
@@ -604,6 +605,12 @@ class Build {
     for (std::uint32_t c : w.capacities) caps.push_back(I_.capacities[c]);
     std::vector<std::optional<std::uint64_t>> l;
     std::vector<std::uint8_t> dm;
+    // A row quantum its height breaks: no rectangle of its rows could start and end on the quantum (Fragment::row_quantum).
+    if (const std::uint32_t q = w.fragment->row_quantum; q > 1 && w.height % q)
+      return refuse(Refusal::Kind::Unsizable, w.node,
+                    who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: its height of " +
+                        std::to_string(w.height) + " rows is not a multiple of its row quantum of " + std::to_string(q) +
+                        " (Fragment::row_quantum), so no band or dispatch of it could start and end on the quantum");
     // The learned values are read whether or not the work has a `sizes` callback: the terminal check below needs them.
     const SizeContext sc = size_context(w, l, dm, caps);
     w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
@@ -751,7 +758,11 @@ class Build {
                              " with no estimate, against dispatch_ns " + std::to_string(bound_ps_ / 1000));
         continue;
       }
-      const std::uint64_t step = c.axis == PassCut::Axis::Own ? pt.cut->finest : 1;
+      // A regional work's finest chunk is its row quantum (Fragment::row_quantum): rows per dispatch come in multiples
+      // of it, at least one, and a quantum above the bound is one over-bound chunk.
+      const std::uint64_t step = c.axis == PassCut::Axis::Own    ? pt.cut->finest
+                                 : c.axis == PassCut::Axis::Rows ? std::max<std::uint32_t>(f.row_quantum, 1)
+                                                                 : 1;
       const std::uint64_t steps = c.axis == PassCut::Axis::None ? 1 : (extent + step - 1) / step;
       const auto units = [&](std::uint64_t k) { return std::min<std::uint64_t>(k * step, extent); };
       if (c.single(units(1)) > bound_ps_) {
@@ -858,6 +869,7 @@ class Build {
       for (const Node* n : W.nodes) reach += n->reach;
       x.reaches = {std::uint32_t(std::min<std::uint64_t>(reach, x.height))};
       x.lags = {0};
+      x.quanta = {std::max<std::uint32_t>(W.fragment->row_quantum, 1)};
       x.cut_rows = {rows};
       x.band_rows = rows;
       x.bands = (x.height + rows - 1) / rows;
@@ -1561,15 +1573,21 @@ class Build {
     x.works = stages;
     x.width = I_.works[stages.front()].width;
     x.height = I_.works[stages.front()].height;
-    std::uint64_t lag = 0, bytes = 0;
+    // `quantum`: the least common multiple of the stages' row quanta (Fragment::row_quantum), at most the raster's
+    // height (each quantum divides it: sizing refuses one that does not, so their multiple does too).
+    std::uint64_t lag = 0, bytes = 0, quantum = 1;
     for (std::size_t k = 0; k < stages.size(); ++k) {
       const Work& W = I_.works[stages[k]];
+      const std::uint64_t rq = std::max<std::uint32_t>(W.fragment->row_quantum, 1);
+      quantum = std::min<std::uint64_t>(std::lcm(quantum, rq), std::max<std::uint32_t>(x.height, 1));
       std::uint64_t reach = 0;
       for (const Node* n : W.nodes) reach += n->reach;
       reach = std::min<std::uint64_t>(reach, x.height);
-      if (k) lag = std::min<std::uint64_t>(lag + reach, x.height);
+      // A lagged stage's band starts on its quantum: its lag, the one before it plus its reach, rounded up to it.
+      if (k) lag = std::min<std::uint64_t>((lag + reach + rq - 1) / rq * rq, x.height);
       x.reaches.push_back(std::uint32_t(reach));
       x.lags.push_back(std::uint32_t(lag));
+      x.quanta.push_back(std::uint32_t(rq));
       bytes += row_bytes(W, x.height);
       x.cut_rows.push_back(cut_rows(W));
       const std::uint32_t q = *P.nodes[W.node].main;
@@ -1580,10 +1598,12 @@ class Build {
         x.order.push_back(q);
     }
     // The band height: the smaller of the bytes rule (band_bytes over a row of the run's products) and the time rule
-    // (the most rows one dispatch of each stage may compute within dispatch_ns).
+    // (the most rows one dispatch of each stage may compute within dispatch_ns), rounded down to the run's quantum and
+    // at least one (a stage's rectangle taller than its time rule is cut again, at multiples of its own quantum).
     std::uint64_t rows = std::clamp<std::uint64_t>(P.context.tuning_value("band_bytes") / std::max<std::uint64_t>(bytes, 1),
                                                    1, std::max<std::uint32_t>(x.height, 1));
     for (std::uint32_t c : x.cut_rows) rows = std::min<std::uint64_t>(rows, std::max<std::uint32_t>(c, 1));
+    rows = std::max<std::uint64_t>(rows / quantum * quantum, quantum);
     x.band_rows = std::uint32_t(rows);
     x.bands = std::uint32_t((x.height + rows - 1) / rows);
     return x;
@@ -4179,7 +4199,8 @@ std::string Instance::print() const {
       o += "  run " + (r.run == RunSite::kAlone ? std::string("alone") : std::to_string(r.run)) + " stages";
       for (std::size_t k = 0; k < r.works.size(); ++k)
         o += " " + std::to_string(works[r.works[k]].node) + "(reach " + std::to_string(r.reaches[k]) + " lag " +
-             std::to_string(r.lags[k]) + ")";
+             std::to_string(r.lags[k]) +
+             (k < r.quanta.size() && r.quanta[k] != 1 ? " quantum " + std::to_string(r.quanta[k]) : std::string()) + ")";
       o += " bands " + std::to_string(r.bands) + " of " + std::to_string(r.band_rows) + " rows of " +
            std::to_string(r.height) + "\n";
     }

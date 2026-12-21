@@ -121,12 +121,14 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "Path", embedding);
   }
-  std::uint32_t curve(std::uint32_t parent, E x, E y, double t0, double t1) {
+  std::uint32_t curve(std::uint32_t parent, E x, E y, double t0, double t1,
+                      std::vector<double> cuts = {}) {
     S::ParametricCurveT c;
     c.x = x.id;
     c.y = y.id;
     c.t_min = t0;
     c.t_max = t1;
+    c.cuts = std::move(cuts);
     S::Path2DT p;
     p.source.Set(std::move(c));
     S::NodeKindUnion k;

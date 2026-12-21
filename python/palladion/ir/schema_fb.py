@@ -1560,8 +1560,42 @@ class ParametricCurve(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # Optional open gaps (left, right) in Param 0, before the plot's scaling.
+    # Absent or empty: no declared gaps. Otherwise an even number of finite
+    # endpoints, strictly increasing and strictly inside the domain, even for
+    # t_min > t_max. Both endpoints of each gap belong to the drawing: one
+    # run ends there and the next starts at the other end, in traversal order.
+    # The SDK applies any margin (t - dt, t + dt) before writing the pair.
+    # Automatic breaks and chord certification apply within each retained run.
+    # ParametricCurve
+    def Cuts(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # ParametricCurve
+    def CutsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # ParametricCurve
+    def CutsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ParametricCurve
+    def CutsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def ParametricCurveStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def ParametricCurveAddX(builder, x):
     builder.PrependUint32Slot(0, x, 0)
@@ -1577,6 +1611,12 @@ def ParametricCurveAddTMin(builder, tMin):
 
 def ParametricCurveAddTMax(builder, tMax):
     builder.PrependFloat64Slot(4, tMax, 0.0)
+
+def ParametricCurveAddCuts(builder, cuts):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(cuts), 0)
+
+def ParametricCurveStartCutsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def ParametricCurveEnd(builder):
     return builder.EndObject()

@@ -2944,6 +2944,34 @@ TEST(RangeEvaluator, FunctionCurveFootprint) {
   ASSERT_TRUE(disc && disc->size() == 1) << messages(d);
 }
 
+TEST(RangeEvaluator, CurveCutsExcludeThePoleFromBothChordsAndTheZeroScaleBound) {
+  Package s;
+  const auto iv = s.frames(4);
+  s.t().root = s.seq({iv, s.frames(1)});
+  const E u = s.b.param(0);
+  const auto plot = s.curve(0, u, 1.0 / u, 1, -1, {-0.5, 0.5});
+  s.tween(plot, P::Scale, iv, constant({0, 0, 1}), constant({1, 1, 1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto fixed = t.r->footprint(plot, 4 * s.frame, 5 * s.frame, d);
+  ASSERT_TRUE(fixed && !fixed->empty()) << messages(d);
+  bool left = false, right = false, gap = false;
+  for (const auto& box : *fixed) {
+    left |= box.max[0] < -0.4;
+    right |= box.min[0] > 0.4;
+    gap |= box.max[0] >= -0.4 && box.min[0] <= 0.4;
+  }
+  EXPECT_TRUE(left && right);
+  EXPECT_FALSE(gap);
+  const auto growing = t.r->footprint(plot, 0, 4 * s.frame, d);
+  ASSERT_TRUE(growing && !growing->empty()) << messages(d);
+  for (const auto& box : *growing) {
+    EXPECT_GE(box.min[1], -2.1);
+    EXPECT_LE(box.max[1], 2.1);
+  }
+}
+
 TEST(RangeRefusals, AFunctionCurveWhosePointsMoveIsRefused) {
   // Time, a tracker or a runtime input in x or y: refused by name, at the curve.
   Package s;

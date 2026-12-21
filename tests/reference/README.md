@@ -8,7 +8,7 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 | What | Where |
 |---|---|
 | Exact-area 2D reference (root `I4` reference strategy 1; a port of `S1`'s `exact_render`, bit-identical to it on `S1`'s fixtures) | `pld-exact`, `exact.h` |
-| PDL v1, the display-list format of the 2D fixtures | `PDL-FORMAT.md`, `pdl.h`, `fixtures/pdl.py` |
+| PDL v1 fixtures and v2 float-solid display lists | `PDL-FORMAT.md`, `pdl.h`, `fixtures/pdl.py` |
 | Generators of `S1`'s `F-abut-white`, `F-abut-color`, `F-axis`, and of `F-coverage` with its text line in a GUST-licensed face | `fixtures/generate.py` |
 | Comparison measures and `FD15`'s tolerances as profiles | `pld-compare`, `compare.h` |
 | OpenColorIO CPU comparison on the registered patch set | `pld-ocio-check`, `ocio_check.h` |

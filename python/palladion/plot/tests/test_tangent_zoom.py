@@ -18,6 +18,19 @@ from .test_plane import _f32
 def test_three_decades_of_magnification(release, executable, tmp_path):
     src = Path(__file__).resolve().parents[4] / "examples/tangent_zoom/scene.py"
     ev = _run(runpy.run_path(str(src))["build"](), tmp_path, executable)
+    # The unit labels live on the axes, unlike the screen-space zoom readout.
+    # NumberPlane puts the upper-left of each numeral down and right from
+    # its coordinate by the small buffer. Check ink, not the text node origin.
+    for key, corner in (("x_axis.number0", (1.1, -.1)), ("y_axis.number0", (.1, .9))):
+        base = ev.points(key, 0)[:, :2]
+        np.testing.assert_allclose([base[:, 0].min(), base[:, 1].max()], corner, atol=1/135)
+        for f in range(len(ev.frames)):
+            z = float.fromhex(ev.node("tangent", f)["world"][0])
+            ink = ev.points(key, f)[:, :2]
+            np.testing.assert_allclose(ink, base * z, atol=1/135)
+            if (np.abs(ink) < [64/9, 4]).all():
+                assert ev.visible(key, f) and ev.style(key, f)[3] > 0
+
     # One unit maps to 135 pixels at rest. Sample the tangent curve
     # 1.25 screen units to the right of the origin at every stop.
     for frame, z in ((0, 1), (66, 10), (126, 100), (186, 1000)):

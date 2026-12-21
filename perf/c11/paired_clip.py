@@ -80,6 +80,7 @@ def compare_streams(source, decoded, extent, rate, n, source_pts, decoded_pts, r
     out.mkdir()
     frames, windows = [], []
     digests = [hashlib.sha256(), hashlib.sha256()]
+    pictures = []
     previous = [b"", b""]
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         a, b, ta, tb = [Path(tmp)/name for name in ("a", "b", "a.pts", "b.pts")]
@@ -96,6 +97,7 @@ def compare_streams(source, decoded, extent, rate, n, source_pts, decoded_pts, r
                         previous[j] = _read_frame(stream, stride)
                         digests[j].update(previous[j])
                         dest.write(previous[j])
+                    pictures.append([hashlib.sha256(raw).hexdigest() for raw in previous])
             times = (i/clock for i in range(start, end))
             stamps = "".join(f"{t.numerator}/{t.denominator}\n" for t in times)
             ta.write_text(stamps)
@@ -119,7 +121,7 @@ def compare_streams(source, decoded, extent, rate, n, source_pts, decoded_pts, r
                   source_timestamps=n, decoded_timestamps=n, timestamps_equal=True,
                   min_plane_psnr_db=minimum, bit_exact=minimum is None)
     return dict(source_sha256=digests[0].hexdigest(), decoded_nv12_sha256=digests[1].hexdigest(),
-                metrics=quality.reduce_clip(merged, reused), windows=windows,
+                pictures=pictures, metrics=quality.reduce_clip(merged, reused), windows=windows,
                 all_windows_pass=all(p["passed"] for p in windows))
 
 

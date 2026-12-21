@@ -345,7 +345,7 @@ struct NodeInfo {
   EvaluatedPath polyline;  // Sampled; Lattice: the read path; Expr: fixed coordinates
   bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
   std::shared_ptr<const Program> curve;  // Curve: x, y of Param 0 over [t_min, t_max]
-  double t_min = 0, t_max = 0;
+  const S::ParametricCurve* curve_source = nullptr;
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
   bool morph = false;  // a Morph path: its fill and stroke are its bake's at its progress (morph_style)
   std::uint32_t choices = 1;  // a Glyph's: its own item and its alternates (Choice k < choices draws one)
@@ -926,8 +926,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           auto program = Program::compile(graph, outputs, 1, std::uint32_t(inputs.size()), error);
           if (!program) return refused(ir::code("PACKAGE_INVALID"), "its curve: " + error);
           p.curve = std::make_shared<const Program>(std::move(*program));
-          p.t_min = c.t_min();
-          p.t_max = c.t_max();
+          p.curve_source = &c;
           p.geo = Geo::Curve;
           return;
         }
@@ -2439,7 +2438,7 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   // - Where tr < 2^-1000 (a scale through 0: a stretch of 0 takes the fallback too),
   //   sigma < 2^-499.9: every point drawn, and every point of this node's chords, lies
   //   within sigma * R of the translation, R a bound of the curve's local points
-  //   (Program::evaluate(Box) over its whole parameter range, enclosing every f64
+  //   (Program::evaluate(Box) over each retained parameter span, enclosing every f64
   //   evaluation): within 2^-498 * R of each other.
   const Interval tr = add(add(mul(w[0], w[0]), mul(w[1], w[1])), add(mul(w[4], w[4]), mul(w[5], w[5])));
   if (!finite(w[2]) || !finite(w[6]) || !finite(tr) || tr.hi > 0x1p510)
@@ -2455,9 +2454,12 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   int exponent = 0;
   std::frexp(std::max(target, 0x1p-1000), &exponent);
   const double mine = std::ldexp(1.0, exponent - 1);
+  const auto& source = *n.curve_source;
+  const auto cuts = curve_cuts(source);
   auto& slot = curve_samples[{node, exponent}];
   if (!slot)
-    slot = std::make_shared<const EvaluatedPath>(sample_curve(*n.curve, n.t_min, n.t_max, 0.0, inputs, {}, mine));
+    slot = std::make_shared<const EvaluatedPath>(
+        sample_curve(*n.curve, source.t_min(), source.t_max(), 0.0, inputs, {}, mine, nullptr, cuts));
   if (!slot->complete)
     return unsupported(d, node,
                        "its curve's sampling at tolerance " + std::to_string(mine) +
@@ -2469,11 +2471,16 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   // scale may pass near 0, within 2^-498 R of every chord point.
   double slack = above(above(mine * stretch) + above(above(curve_tolerance * 1.5) + above(0x1p-1000 * stretch)));
   if (tr.lo < 0x1p-1000) {
-    Interval xy[2];
-    const Interval t[1] = {Interval::of(std::min(n.t_min, n.t_max), std::max(n.t_min, n.t_max))};
-    n.curve->evaluate(Box{Interval::point(0), input_box, t, {}}, std::span<Interval>(xy, 2));
     double r = 0;
-    for (const Interval& c : xy) r = finite(c) ? above(r + std::max(std::abs(c.lo), std::abs(c.hi))) : kInf;
+    retained_spans(source.t_min(), source.t_max(), cuts, [&](double lo, double hi) {
+      Interval xy[2];
+      const Interval t[1] = {Interval::of(lo, hi)};
+      n.curve->evaluate(Box{Interval::point(0), input_box, t, {}}, std::span<Interval>(xy, 2));
+      double radius = 0;
+      for (const Interval& c : xy)
+        radius = finite(c) ? above(radius + std::max(std::abs(c.lo), std::abs(c.hi))) : kInf;
+      r = std::max(r, radius);
+    });
     if (!std::isfinite(r))
       return unsupported(d, node,
                          "its scale may pass through 0, and its curve's points are not bounded over its parameter "

@@ -89,8 +89,9 @@
 //     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
 //     The band height is the smaller of the bytes rule, `band_bytes` (per class, tuning) over the bytes a row of the
 //     run's products holds, and the time rule, the most rows one dispatch of each stage may compute within
-//     `dispatch_ns` (exec.h, Cost), at least one row; the last band's rectangle of a lagged stage is cut again to the
-//     time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     `dispatch_ns` (exec.h, Cost), rounded down to a multiple of the stages' row quanta and at least one
+//     (Fragment::row_quantum, whose multiples a lagged stage's lag and its rows per dispatch are too); the last band's
+//     rectangle of a lagged stage is cut again to the time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
@@ -507,7 +508,8 @@ struct RunSite {
   std::uint32_t run = 0;                // the plan's run, or kAlone
   std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
   std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
-  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
+  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first), a multiple of its quantum
+  std::vector<std::uint32_t> quanta;    // per stage: its row quantum (Fragment::row_quantum); band_rows is a multiple of each
   std::uint32_t width = 0, height = 0;  // the stages' raster
   std::uint32_t band_rows = 0, bands = 0;
   /// Per stage: the most rows one dispatch of it may compute within dispatch_ns (the time rule; the raster's height

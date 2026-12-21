@@ -844,14 +844,16 @@ class StepTrail(_Path2D):
 
 
 class ParametricCurve(_Path2D):
-    """A curve traced to ExprIR: `fn(t) -> (x, y)` or `(x, y, z)` over `t_range`."""
+    """A curve traced to ExprIR over `t_range`. The optional flat `cuts` sequence
+    gives ascending endpoint pairs of open holes, strictly inside the domain."""
 
-    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node, **kw):
+    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node, cuts=(), **kw):
         super().__init__(*children, **kw)
         self.components = trace(fn)
         if len(self.components) not in (2, 3):
             raise ValueError("a curve has 2 or 3 components")
         self.t_range = (float(t_range[0]), float(t_range[1]))
+        self.cuts = tuple(map(float, cuts))
 
 
 class LatticeLines(_Path2D):

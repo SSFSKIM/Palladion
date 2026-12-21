@@ -14,15 +14,28 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 26 timelines cover **36,177 positions**, and the edits
+The 30 timelines cover **42,339 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 18 origin groups and eight asset labels
+used by W-illus) visible. The 22 origin groups and nine asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
 certify fidelity.
+
+[Native replacements](native-cuts.md) preserve duration and edit, not
+necessarily every picture. Append `_native` to `area_scale`, `row_swap`,
+`standing_wave`, `recap`, `mvt`, `linearity`, `tangent`, `tetrahedron`
+or `projectile` in place of the original name.
+The historical limitations below refer to the original scores. The native
+row swap restores the white arc and the standing wave keeps arrowheads
+attached through the fades.
+
+The [opaque classroom](classroom/README.md) adds one artist-built set
+and a moving camera. The development subset now covers 26 timelines
+and 1,126.1 seconds. Keep earlier coverage fractions with the inventories
+they measured.
 
 ## What the edits exercise
 
@@ -252,3 +265,9 @@ edited cuts as holdouts.
 [The chain rule](../panel/chain/README.md) adds two shots chosen without
 filtering for engine support. Its 3,406 positions count as one origin.
 It is development material, not a new holdout.
+
+[The science draw](../panel/science.md) adds three other origins and
+5,862 positions: an impulse derivation and cart, a thin-film optics
+lesson, and a compression experiment with reacting gas. The complete
+motion comparisons concern the originals. The revisions change force,
+line weight and reaction emphasis respectively.

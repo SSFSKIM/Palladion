@@ -1,4 +1,4 @@
-# PDL v1 — the replayable 2D display list
+# PDL — the replayable 2D display list
 
 `S1` defined this format so that every candidate renderer and its 2D coverage reference
 render the same file (`spike/s1`, `spikes/s1/common/PDL-FORMAT.md`; this is that text,
@@ -6,6 +6,13 @@ kept here unchanged in substance). The reference harness reads it
 (`include/palladion/reference/pdl.h`) and its fixture generators write it
 (`fixtures/pdl.py`); a renderer under test keeps its own reader (`perf/tools/pdl/` for
 Tier 0). The exact-area reference renders the subset named at the end.
+
+Version 2 adds one paint kind for solid RGB values between byte codes,
+for example a continuous concentration indicator. The evaluated overlay
+exporter emits v1 unchanged when all paints fit, including non-integral
+opacity. In a mixed v2 file only the off-grid solids need the new kind.
+Older readers reject the version rather than judge rounded colours.
+The magic and record sizes stay the same.
 
 ## Semantics
 
@@ -22,7 +29,8 @@ Tier 0). The exact-area reference renders the subset named at the end.
 - **Draw opacity** = `node.opacity * G[f][group].opacity`; it multiplies the paint's alpha.
   **Layer opacity** = `layer.opacity * G[f][layer.group].opacity` (so a layer can be faded by
   animating its group).
-- **Colour.** 8-bit sRGB-encoded, straight alpha, bytes in order `r g b a`. All blending,
+- **Colour.** sRGB-encoded, straight alpha, `r g b a` order. Channels are
+  8-bit codes divided by 255, or normalized float32 for paint kind 3. All blending,
   antialiasing coverage and gradient interpolation happen in sRGB-encoded values
   (no linearisation), premultiplied, source-over (Phase 1 Decision Record: 2D layers blend
   in sRGB-encoded values). Gradients interpolate premultiplied colour.
@@ -57,7 +65,7 @@ Header, 64 bytes:
 | off | type | field |
 |---|---|---|
 | 0 | char[4] | magic `"PDL1"` |
-| 4 | u32 | version = 1 |
+| 4 | u32 | version = 1 or 2 |
 | 8 | f32 | width (units) |
 | 12 | f32 | height (units) |
 | 16 | u32 | frame_count |
@@ -82,9 +90,11 @@ Sections follow in this order:
    u32 point_count, f32 bbox[4]` (minx, miny, maxx, maxy of the control points, local).
 4. **stops**: `n_stops` x 8 bytes: `f32 offset, u8 rgba[4]`.
 5. **paints**: `n_paints` x 72 bytes:
-   `u32 kind` (0 solid, 1 linear, 2 radial), `u8 rgba[4]` (solid colour),
+   `u32 kind` (0 byte solid, 1 linear, 2 radial, 3 float solid in v2 only),
+   `u8 rgba[4]` (colour for kind 0; ignored for kind 3),
    `f32 geom[6]` (linear: `x0 y0 x1 y1 0 0`; radial (SVG two-point conical):
-   `cx cy r fx fy fr`), `f32 xform[6]` (gradient space -> path-local),
+   `cx cy r fx fy fr`; float solid: `r g b a 0 0`, each colour and alpha
+   finite and in [0, 1]), `f32 xform[6]` (gradient space -> path-local),
    `u32 stop_start, u32 stop_count, u32 spread` (0 pad, 1 reflect, 2 repeat), `u32 pad`.
 6. **nodes**: `n_nodes` x 64 bytes, preorder; `u32 type` at offset 0.
    - `type 0 DRAW`: `u32 path, u32 paint, u32 fill_rule (0 nonzero, 1 even-odd),

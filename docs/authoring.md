@@ -113,12 +113,35 @@ moves the guide reveal without retiming the sums.
 
 `get_area` makes a fill. `plot_antiderivative_graph` plots a numerical
 integral from zero using your requested number of trapezoid points.
-Keep the interval inside one continuous piece of a sampled plot. A gap is
-not a line segment.
+Keep the interval inside one continuous piece. An integral cannot skip a
+gap just because none of its trapezoid vertices fall in it.
+
+### Leave part of the domain out
+
+For a function defined on two intervals, keep one graph:
+
+```python
+g = ax.plot(lambda x: x*x, x_range=(0, 2), discontinuities=[1], dt=.25)
+left = ax.get_area(g, x_range=(0, .75))
+right = ax.get_area(g, x_range=(1.25, 2))
+```
+
+Here the graph ends at .75 and resumes at 1.25. Both endpoints are included.
+The same cuts apply to a changing formula and to its derivative. A fixed
+`ax.i2gp(1, g)` raises instead of inventing a point; a live input inside the
+gap gives nonfinite coordinates. For a marker following the **drawn end**,
+use `g.reveal_tip.point` on a traced graph: when a trim lands in the gap
+the pen stays at the preceding endpoint in drawing order.
+
+Each cut removes the interval from `t - dt` to `t + dt` in the same units
+as the range, **before** axis scaling. On a base-10 log axis those are
+exponents. Overlapping holes combine; one at a range end shortens it.
+Use a positive, representable `dt` and fixed range ends. For a moving
+fill on a disconnected domain, plot and fill each piece separately.
 
 ## Choose the timeline notation
 
-Each `scene.play` starts its arguments together. Successive calls run in order. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
+In `scene.play`, unanchored actions start together. An anchor such as `.at(fade.end)` can place an action later in the same play. The next play starts when the last action finishes. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
 
 ```python
 scene.timeline = P.Sequential(
@@ -129,6 +152,24 @@ scene.timeline = P.Sequential(
 ```
 
 Use one notation per scene. Put actions that must see a previous result in sequence rather than relying on their argument order. For narration, name the word that matters instead of estimating a delay. [The circle proof](../examples/circle_area/scene.py) starts its formula at `narration.cue("pi r squared")`.
+
+### Remember where the point was when the fade finished
+
+In the first example, replace the lines from `label =` through the `scene.play` call with this. The lower dot records the moving point’s x coordinate once:
+
+```python
+saved = P.ValueTracker(-2)
+marker = P.Dot((saved.value, -1.5, 0.), key="marker")
+scene.add(curve, x, saved, marker)
+fade = P.FadeIn(point, run_time=.5)
+sweep = x.animate(run_time=2, rate_func=P.linear).set_value(2)
+snap = saved.animate(run_time=0).set_value(point.live.get_center()[0]).at(fade.end)
+scene.play(fade, sweep, snap)
+```
+
+The marker jumps to x = −1 at frame 15 and stays there as the point continues to x = 2. Change only the fade to one second and the marker records x = 0 at frame 30. An unanchored snapshot in the next play would always record x = 2, at the end of the sweep.
+
+A wait advances time. Use `P.expr.time()` for elapsed scene seconds, including waits. To keep a position fixed, save the coordinate at the cut, as above, rather than trying to freeze the clock.
 
 ## Replace a member, then move the group
 

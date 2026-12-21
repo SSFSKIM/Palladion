@@ -18,6 +18,34 @@ using test::B;
 
 namespace {
 
+TEST(Exact, FloatSolidMatchesBytePaintWithoutQuantizing) {
+  B b(8, 8, 19);
+  b.draw(b.rect(1.25f, 1, 4, 4), b.solid(17, 128, 239, 179), .7f);
+  auto old = render_exact(b.d, 0, 1);
+  auto& paint = b.d.paints[0];
+  paint.kind = 3;
+  for (int i = 0; i < 4; ++i) {
+    paint.geom[i] = paint.rgba[i] / 255.f;
+    paint.rgba[i] = 0;
+  }
+  auto bytes = b.bytes();
+  try {
+    (void)pdl::parse(bytes.data(), bytes.size());
+    FAIL() << "PDL v1 accepted a float solid";
+  } catch (const std::runtime_error& e) {
+    EXPECT_STREQ(e.what(), "pdl: float solid requires PDL v2");
+  }
+  bytes[4] = 2;
+  const auto list = pdl::parse(bytes.data(), bytes.size());
+  EXPECT_EQ(render_exact(list, 0, 1).px, old.px);
+  for (float invalid : {-.1f, 1.1f, std::nanf("")}) {
+    paint.geom[3] = invalid;
+    bytes = b.bytes();
+    bytes[4] = 2;
+    EXPECT_THROW(pdl::parse(bytes.data(), bytes.size()), std::runtime_error);
+  }
+}
+
 constexpr double kPi = 3.14159265358979323846;
 
 RgbaImage render(const pdl::DisplayList& dl, double s = 1, uint32_t frame = 0) { return render_exact(dl, frame, s); }
