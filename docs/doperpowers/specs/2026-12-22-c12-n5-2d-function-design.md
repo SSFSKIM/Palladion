@@ -170,7 +170,7 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 
 - **Production is slower than the prototype.** Clearing, checked sizes and dispatch cuts all cost something. G.2 is timed on `W-math` first, where fixed costs dominate.
 - **Two devices round the composite's `pow` differently.** The encode's thresholds are exact, but the composite still uses the driver's `pow`. If final bytes differ, find the first stage that differs and pin it in the stored and fused paths together.
-- **A pixel shifts when it gains samples.** Going from exact area to 64 samples moved coverage by up to 5% in the group study. It is being measured in motion.
+- **A still edge can jump slightly when another edge enters its pixel,** because the pixel goes from exact area to 64 samples. In a stress case (a black parent edge sliding over still white edges at 1/32 px a frame, 16,512 pixels) the jump was at most 11 codes, once on entry and once on exit. Groups add nothing to it: the same shapes drawn flat give identical output. It belongs to the function as ruled. Today's renderer switches to samples too, for a whole 4 by 4 pixel tile at a time. S checks it in moving clips, and a visible case comes back to this document's writer.
 
 ## Deferred / Out of Scope
 
