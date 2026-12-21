@@ -321,6 +321,53 @@ ring reserves 24 rather than treating that observation as a limit.
   results. That is a sensitivity test, not a failure rate. A
   smaller working set is not a proof of identical output codes.
 
+### What the overlap error looks like in a moving picture
+
+Two solid marks, the same rotation and shutter, a black foreground
+edge passing over both. At **left**, the independent footprint
+model assuming ample launch. At **right**, the alternative joint
+area result. These are actual CPU outputs from frame 8 at 48×32,
+magnified 8× without filtering; the vertical bar is a separator.
+Neither is a native screenshot.
+
+When the opaque green rectangle lies exactly over the red one,
+the underlying red must contribute nothing to the joint area.
+The left image shows a yellow fringe where red leaks through.
+
+![Coincident marks: the green rectangle has a yellow edge at left, a clean edge at right](2026-12-20-card-support/coincident.png)
+
+When the rectangles touch instead, both colours belong at the
+seam. The independent model darkens it.
+
+![Touching marks: the diagonal seam is dark at left and filled at right](2026-12-20-card-support/touching.png)
+
+[The selection control](2026-12-20-card-support/stack-sheet.h)
+is specific to these opaque, fixed-depth drawings. Reject black
+or uniform pixels by affine bounds. Away from the block a single
+partial mark needs only its own area when the other is constant.
+Use the double rings when both vary or a block edge could intersect.
+This is a shortcut **within** the alternative policy, not a way to
+obtain it for free from existing resolved colour.
+
+| 16 frames × 8 steps | Coincident | Touching |
+|---|---:|---:|
+| Joint solves / pixel-poses | 10,394 / 196,608 | 7,673 / 196,608 |
+| Pixel-poses actually occluded | 12,586 | 16,038 |
+| Rounded pixels different between policies / 24,576 | 1,437 | 1,057 |
+| Largest channel gap, codes | 137 | 70 |
+| Selected policy vs independent area, different rounded pixels | 0 | 0 |
+
+[Receipt](2026-12-20-card-support/scene.counts), `f6c32bd5f`.
+A separate unblocked sweep verifies foreground interaction;
+the first placement at `752b0b023` failed this check even though
+its conservative routing selected some blocker work. The selected
+path matched the independent sweep within 2.89e-15 linear at each
+pose. Count the classification and single-ink work too; these
+ratios are not speedups. In the same projective.cpp run, sceneRow
+prints frame 8 in row order, four hex bytes per pixel: left R/G
+then right R/G. Blue is zero. The two runs use same=1 and same=0
+respectively.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently

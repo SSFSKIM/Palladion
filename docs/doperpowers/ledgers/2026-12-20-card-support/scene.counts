@@ -1,0 +1,7 @@
+# f6c32bd5fc4b5be0e4c01945ba3187377fa32996 CPU image witnesses. For each sceneCase, the next line gives route counts.
+# 752b0b02303ccb4f64e6901d849329cbbc6ad131 negative: blocker never occluded ink
+sceneCase same=0 width=48 height=32 frames=16 poses=196608 maxGap=2.88658e-15 blockedPoses=16038 changed=1057 spuriousRed=0 maxCode=70 changedAt8=67
+sceneRoute black=117829 constant=60137 single=10969 pair=2919 blocker=4754 joint=7673 axes=405727
+sceneCase same=1 width=48 height=32 frames=16 poses=196608 maxGap=2.05391e-15 blockedPoses=12586 changed=1437 spuriousRed=1105 maxCode=137 changedAt8=89
+sceneRoute black=159516 constant=26698 single=0 pair=7700 blocker=2694 joint=10394 axes=412140
+scenePASS frame=8
