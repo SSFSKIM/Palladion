@@ -41,8 +41,10 @@ constexpr char kPlanesForm[] = "loop.check.planes";  // the surface kind's plane
 // L4's readback envelope; a test pass, never a node's estimate.
 Cost fixture_cost(const PlanContext& pc) {
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-  return Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {},
-              {{std::string(kTexels), Cost::Fs::fs(apple ? 320'000 : 19'000'000)}}};
+  Cost c;
+  c.fixed = Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
+  c.counts = {{std::string(kTexels), Cost::Fs::fs(apple ? 320'000 : 19'000'000)}};
+  return c;
 }
 
 // The picture, from the test's stream data: its frame data is a reference::Picture.
@@ -336,8 +338,17 @@ struct Extents {
 };
 constexpr Extents kExtents[] = {{64, 48}, {1366, 10}, {65, 33}, {1, 1}, {2, 2}, {130, 7}, {17, 9}};
 
+// Says in the log whether the device validated, and holds it to what the run asked for (check_outputs.sh reads the line).
+void expectValidated(const gpu::Device& d) {
+  std::printf("[outputs] device %s\n", tk::validationTag(d).c_str());
+  if (!tk::options().validation) return;
+  EXPECT_TRUE(d.validationState().api) << tk::validationTag(d);
+  if (d.facts().backend == gpu::Backend::Metal) EXPECT_TRUE(d.validationState().shader) << tk::validationTag(d);
+}
+
 TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
   PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
   const auto reg = registry(World::Production);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
@@ -375,6 +386,7 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
 // and the column order (Y 148, Cb 109), the planes division and the row order (Cb 108), as the reference does.
 TEST(OutputKindsGpu, RoundingWitnesses) {
   PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
   const auto reg = registry(World::Production);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
@@ -401,6 +413,7 @@ TEST(OutputKindsGpu, RoundingWitnesses) {
 // every threshold (4,096 values each side), where alone the two can differ (pow's error is a few ulps of its result).
 TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {
   PLD_GPU_OPEN(dev, tk::options());
+  expectValidated(*dev);
   const auto reg = registry(World::Present);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
