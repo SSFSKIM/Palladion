@@ -417,8 +417,66 @@ private:
                  <<" mismatches=0\n";
     }
 
+    // Negative control: carry the original cold hold certificate
+    // forward unchanged into subsequent edits.
+    static void chain(){
+        Film film;
+        Holds original{};
+        CrossFold folded,oracle;
+        FoldCost build,checks;
+        int current=-1;
+        for(int target:{1,2,3,2,2,1,0,2}){
+            Meter m;
+            Samples before,after;
+            long rebuilds=0,skips=0,repairs=0;
+            const auto starts=build.spans;
+            for(int f=0;f<frames;++f){
+                const auto next=worlds(target,f);
+                const auto prior=worlds(current<0?target:current,f);
+                Route plan{};
+                bool rebuild=current<0,changed=false;
+                if(!rebuild)for(int k=0;k<=8;++k){
+                    plan[k]=route(prior[k],next[k],m);
+                    rebuild|=plan[k]==All;
+                    changed|=plan[k]!=Same;
+                }
+                if(rebuild)++rebuilds;
+                else if(changed)++repairs;
+                else {++skips;continue;}
+                for(int y=0;y<h;++y){
+                    auto& row=film[f*h+y];
+                    if(rebuild)original[f*h+y]=foldRow<true>(folded,next,y,row,build);
+                    else update(prior,next,plan,y,row,original[f*h+y],before,after,m);
+                }
+            }
+            // Check only once all writes are complete. No reference
+            // state, per-pose samples or certificates survive an edge.
+            for(int f=0;f<frames;++f){
+                const auto next=worlds(target,f);
+                for(int y=0;y<h;++y){
+                    Row expected;
+                    foldRow<false>(oracle,next,y,expected,checks);
+                    slab::require(expected==film[f*h+y],"cross chain stale output");
+                }
+            }
+            const long solves=m.oldReads+m.newReads+m.tagReads;
+            slab::require(rebuilds+repairs+skips==frames,"cross chain accounting");
+            if(current==target)slab::require(skips==frames&&!solves&&!m.words,"cross no-op");
+            if(target==3)slab::require(repairs&&rebuilds&&skips,"missing mixed edit");
+            std::cout<<"crossChain from="<<current<<" to="<<target<<" reuseFrames="<<skips
+                     <<" repaired="<<repairs<<" rebuilt="<<rebuilds<<" foldSpans="<<build.spans-starts
+                     <<" old="<<m.oldReads<<" new="<<m.newReads<<" tags="<<m.tagReads
+                     <<" solves="<<solves<<" patchWrites="<<m.words<<" pickOnly="<<m.pickOnly
+                     <<" wholeWrites="<<w*h*rebuilds<<" walls="<<m.walls<<" divisions="<<m.divisions
+                     <<" image_B="<<sizeof(film)<<" exact="<<frames*w*h<<'\n';
+            current=target;
+        }
+        folded.print();
+    }
+
 public:
     void run(){
+        chain();
         controls();
         Film image;
         Holds holds; // donor only, never a hold certificate for the edited version

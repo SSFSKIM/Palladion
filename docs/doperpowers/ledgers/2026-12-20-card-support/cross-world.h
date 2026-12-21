@@ -26,6 +26,13 @@ struct Crossing {
             if(t>=.25&&t<.75)s.ink[1].centre.x+=.375;
             if(t==.75)s.ink[1].centre.x+=.5;
         }
+        // Relative to variant 2: retain the early edit, move a
+        // shorter section differently and change one frame's paint.
+        if(variant==3){
+            if(t>=.25&&t<.5)s.ink[1].centre.x+=.375;
+            if(t>=.5&&t<.625)s.ink[1].centre.x-=.25;
+            if(t>=.625&&t<.6875)s.ink[0].opacity=.5;
+        }
         s.normal={.25,-1};
         s.limit=-14+9*t;
         s.block=plane({-1./128,1./64},.625);
