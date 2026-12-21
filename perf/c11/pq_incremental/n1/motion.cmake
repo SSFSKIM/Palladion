@@ -103,6 +103,24 @@ function(pq_motion_target)
     math(EXPR length "${finish}-${start}")
     string(SUBSTRING "${source}" ${start} ${length} decode)
     string(REPLACE "void overlay_lists(" "void Gate::decode(" decode "${decode}")
+    # Cold panel jobs need no placeholder at a rejected rank. Preserve
+    # the order of all surviving draws and the bridge's validation.
+    string(REPLACE "        try {" "        if (miss(*local,to_px,&style)) {
+          ++work.skip_stroke;
+          continue;
+        }
+        try {" cold "${decode}")
+    string(REPLACE "        draw.path = &out.paths.back();" "        draw.path = &out.paths.back();
+        ++work.expanded;
+        work.device_points+=local->points().size();
+        work.points+=draw.path->points().size();" cold "${cold}")
+    string(REPLACE "      list.draws.push_back(draw);" "      if (!d->stroke() && miss(*local,to_px,nullptr)) {
+        ++work.skip_fill;
+        continue;
+      }
+      emit(list,draw);" cold "${cold}")
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/cold-decode.inc" CONTENT "@cold@" @ONLY)
+
     string(REPLACE "        try {" "        if (defer(si,di,*local,to_px,curve::scene_map(*d),style)) {
           draw.path=local;
           draw.transform=to_px;

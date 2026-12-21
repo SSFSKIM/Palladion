@@ -11,8 +11,8 @@ using namespace render::tier0;
 struct Cost {
   size_t inputs=0,paths=0,local_points=0,corners=0,tight_points=0;
   size_t broad=0,tight=0,fallback=0,skip_stroke=0,skip_fill=0;
-  size_t expanded=0,device_points=0,points=0; // charged by motion-decode.inc
-  size_t selected=0,peak_desc=0,peak_box_payload=0,peak_tags=0;
+  size_t expanded=0,device_points=0,points=0; // charged by cold-decode.inc
+  size_t selected=0,peak_desc=0,peak_box_payload=0,grows=0;
   void report(const char* role) const {
     std::cout<<"coldGate role="<<role<<" input_draws="<<inputs<<" local_paths="<<paths
              <<" local_points="<<local_points<<" corner_tests="<<corners
@@ -21,7 +21,7 @@ struct Cost {
              <<" expanded_strokes="<<expanded<<" device_points="<<device_points
              <<" outline_points="<<points<<" selected="<<selected
              <<" peak_decoded_draw_B="<<peak_desc<<" peak_box_payload_B="<<peak_box_payload
-             <<" peak_tag_B="<<peak_tags<<'\n';
+             <<" descriptor_grows="<<grows<<" peak_tag_B=0"<<'\n';
   }
 };
 
@@ -30,8 +30,8 @@ class Gate {
   // Scoped to one decode. The bridge keeps paths in a deque, including
   // the narrowed PathData shared by multiple poses of this batch.
   std::map<const curve::Path*,curve::Bounds> boxes;
-  enum Tag : uint8_t { Fill, KeepStroke, DropStroke };
-  std::vector<std::vector<Tag>> tags;
+  size_t live=0;
+  bool started=false;
 
   static bool clear(const curve::Bounds& b,double margin) {
     // All 23 complete 64x4 tiles, not just covered pixels or the panel
@@ -84,58 +84,45 @@ class Gate {
     return true;
   }
 
-  bool defer(size_t k,size_t i,const curve::Path& path,const curve::Affine& px,
-             const curve::Affine&,const curve::StrokeStyle& style) {
-    const bool skip=miss(path,px,&style);
-    tags.at(k).at(i)=skip ? DropStroke : KeepStroke;
-    work.skip_stroke+=skip;
-    return skip;
+  void emit(DisplayList& list,const Draw& draw) {
+    const auto before=list.draws.capacity();
+    list.draws.push_back(draw);
+    ++work.selected;
+    if (list.draws.capacity()!=before) {
+      ++work.grows;
+      const auto added=list.draws.capacity()*sizeof(Draw);
+      work.peak_desc=std::max(work.peak_desc,live+added); // old and new during growth
+      live+=added-before*sizeof(Draw);
+    }
   }
   void decode(const schema::FrameSnapshot&,int,int,const PathResource&,float,OverlayLists&);
   friend void controls();
  public:
   explicit Gate(Cost& c):work(c) {}
   void gather(const schema::FrameSnapshot& snap,const PathResource& fetch,OverlayLists& lists) {
-    pqbeam::demand(tags.empty());
+    pqbeam::demand(!started);
+    started=true;
     const auto& steps=*snap.overlay()->steps();
-    tags.resize(steps.size());
-    size_t tag_bytes=0;
-    for (size_t k=0;k<steps.size();++k) {
-      const auto n=steps.Get(k)->draws()->size();
+    const auto previous=work.selected;
+    for (const auto* step:steps) {
+      const auto n=step->draws()->size();
       pqbeam::demand(n<=kMaxPaints);
-      tags[k].resize(n,Fill);
-      tag_bytes+=tags[k].capacity()*sizeof(Tag);
       work.inputs+=n;
     }
-    work.peak_tags=std::max(work.peak_tags,tag_bytes+tags.capacity()*sizeof(tags.front()));
     decode(snap,1920,1080,fetch,kFlattenTolerance,lists);
-    pqbeam::demand(lists.steps.size()==tags.size());
-    size_t desc=0;
-    for (const auto& list:lists.steps) desc+=list.draws.capacity()*sizeof(Draw);
-    work.peak_desc=std::max(work.peak_desc,desc);
-    for (size_t k=0;k<tags.size();++k) {
-      auto& draws=lists.steps[k].draws;
-      pqbeam::demand(draws.size()==tags[k].size());
-      std::vector<Draw> selected;
-      for (size_t i=0;i<draws.size();++i) {
-        const auto& d=draws[i];
-        if (tags[k][i]==DropStroke) continue; // placeholder is a centreline, never render it
-        if (tags[k][i]==Fill && miss(*d.path,d.transform,nullptr)) { ++work.skip_fill; continue; }
-        selected.push_back(d);
-      }
-      work.selected+=selected.size();
-      work.peak_desc=std::max(work.peak_desc,desc+selected.capacity()*sizeof(Draw));
-      desc-=draws.capacity()*sizeof(Draw);
-      desc+=selected.capacity()*sizeof(Draw);
-      draws.swap(selected);
+    size_t retained=0,count=0;
+    for (const auto& list:lists.steps) {
+      retained+=list.draws.capacity()*sizeof(Draw);
+      count+=list.draws.size();
     }
+    pqbeam::demand(lists.steps.size()==steps.size()&&retained==live&&previous+count==work.selected);
     work.peak_box_payload=std::max(work.peak_box_payload,boxes.size()*sizeof(decltype(boxes)::value_type));
     pqbeam::demand(work.inputs==work.selected+work.skip_fill+work.skip_stroke &&
                    work.broad+work.tight==work.skip_fill+work.skip_stroke);
   }
 };
 
-#include "motion-decode.inc"
+#include "cold-decode.inc"
 
 // Standalone post-seal controls. Exercise exact stroke routing with
 // geometry that a centreline + radius shortcut would wrongly discard.
