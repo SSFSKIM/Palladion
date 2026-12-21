@@ -357,3 +357,18 @@ def test_base_slots_respect_an_open_sibling_and_out_of_flow_ancestor(layouts):
     with pytest.raises(TypeError, match="out of the flow"):
         inner.base_slots()
     assert not layouts.asked
+
+
+def test_base_slots_are_not_a_live_or_captured_read_even_if_membership_changes(layouts):
+    from palladion.mobject import at_start
+
+    a, b = rect(2, 1, "a"), rect(1, 1, "b")
+    row = Flex(a, b, gap=.5, key="row")
+    views = row.live, at_start(row)
+    row.remove(a)
+    for view in views:
+        with pytest.raises(TypeError, match=r"original.*base_slots"):
+            view.base_slots()
+    assert not layouts.asked
+    row.add_to_back(a)
+    assert [item for item, box in row.base_slots()] == [a, b]
