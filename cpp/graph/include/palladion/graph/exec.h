@@ -20,6 +20,9 @@
 //                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
 //                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
 //                 reproduction), after the resolver has answered: a node under a hit is never sized.
+//   Input region  optional: the rectangle of one input its passes may read this frame (Executable::input_region), from the
+//                 same inputs as Sizes. The lowering may hand it to that input's producer as what is needed of its
+//                 product (RecordContext::needed), so the reader owns the rule and the producer learns a rectangle only.
 //   Cost          per pass, an estimate of one dispatch's GPU time from the work's counts, and optionally an axis of its
 //                 own it is cut along (CutAxis; a regional implementation's passes are cut by rows): the lowering cuts
 //                 a pass into the fewest dispatches within `dispatch_ns`, never changing a byte.
@@ -624,6 +627,13 @@ struct RecordContext {
   /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
   /// Any other pass: {0, 0, 0, 1}.
   Chunk chunk{};
+  /// The rectangle of its node's main product that anything reads this frame, in the units of `region`: the whole
+  /// raster, {0, 0, width, height}, unless the lowering granted less (Executable::input_region; Unit::needed says which
+  /// and why not). Zero in width or height: nothing is read. A producer may skip work outside it, and still writes
+  /// every texel `region` and `chunk` give it: what it writes outside is a defined value nothing reads. It speaks of
+  /// the main product only (never granted where the work writes ids), and only here: sizes, output layout, CPU work,
+  /// estimates and cuts are those of the whole raster.
+  Region needed{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -679,6 +689,14 @@ struct Executable {
   /// capacities, the frame's data) and agrees with what `sizes` and `record` assume of the products. Read of an
   /// implementation only: a fused form's products are laid out by its links' own implementations.
   std::function<std::vector<std::vector<std::uint64_t>>(const SizeContext&)> outputs;
+  /// Optional: the rectangle its passes may read of the main product at element `element` of input port `port`, in that
+  /// product's own raster (Region); none, the whole of it. Zero in width or height: it reads nothing of it. One that
+  /// does not lie inside the product's raster is refused by name (Defect).
+  /// It is a promise: a texel outside may hold anything its producer finds cheap, so every pass of the work, in every
+  /// path it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked once
+  /// per input when a unit's assembly ends, and only for an input the lowering may grant (a recycled product whose ids
+  /// are not demanded; Unit::needed). Read of an implementation only: a fused form is never asked.
+  std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;

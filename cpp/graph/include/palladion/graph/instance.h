@@ -40,6 +40,11 @@
 //     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
 //     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
 //     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
+//     A reader that states what it may read of an input (Executable::input_region) has that rectangle granted to the
+//     input's producer (RecordContext::needed) where the input is a recycled product whose producer writes no ids. The
+//     grant is the assembly's last decision, after every check that can still decline a group, and is never changed: a
+//     retry's instance decides again. It moves no size, estimate, cut, order or plan, and a granted slot is never kept
+//     (Defect); every other product is needed whole, with the reason in Unit::needed.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
@@ -440,6 +445,8 @@ struct PassSite {
   std::uint32_t band = 0;  // inside a run: its band
   /// Its range of its template's own cut axis, or a combine's count (RecordContext::chunk).
   Chunk chunk;
+  /// What is needed of its work's main product (RecordContext::needed): the whole raster, or what was granted.
+  Region needed;
   /// Its template's estimate of this dispatch's GPU time (Cost), at its rectangle's rows or its chunk's extent, in
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
@@ -550,6 +557,26 @@ struct Recycling {
   std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
 };
 
+/// What a unit granted of one input of a work whose implementation states what it reads (Executable::input_region): one
+/// entry per element of its ports that names a product, in the order of the unit's works, their ports and elements. A
+/// shadow production is no reader here: it reads for ids alone.
+struct NeededInput {
+  enum class Verdict : std::uint8_t {
+    Granted,       // `region` is handed to the producer's record callbacks (RecordContext::needed)
+    AnsweredWhole, // the reader answered none, or the product's whole raster
+    IdsDemanded,   // its producer writes its ids too
+    NotRecycled,   // declared recyclable, and its group was declined: `why` is recycling's own reason
+    NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable)
+    ProducedElsewhere,  // no work of this unit produces it: read from the store, published by another unit, or carried
+  };
+  Verdict verdict = Verdict::AnsweredWhole;
+  std::uint32_t reader = 0, port = 0, element = 0;  // the reading work (Instance::works), its port and element
+  std::uint32_t product = 0;                        // the plan's
+  Region region;    // Granted: the rectangle; else zero
+  std::string why;  // not Granted: the reason, in words
+};
+const char* name(NeededInput::Verdict);
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
@@ -584,6 +611,9 @@ struct Unit {
   /// The products its works declare recyclable: how many it recycled, or why not (Recycling). Printed only where a work
   /// of the unit declares one, so it moves no instance's print that declares nothing.
   Recycling recycling;
+  /// Per input of the works that state what they read, what was granted of it, or why the whole is needed. Empty, and not
+  /// printed, where no work of the unit states it.
+  std::vector<NeededInput> needed;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
