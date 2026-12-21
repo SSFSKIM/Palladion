@@ -78,7 +78,7 @@ struct Audit {
         picture.resize(store.size());
         full.reserve(store.size());
         for(size_t i=0;i<store.size();++i){
-            for(int f=0;f<2;++f)picture[i][f]=result.get(i,f);
+            for(int f=0;f<2;++f)picture[i][f]=result.snapshot(i,f);
             full.push_back(store.at(i));
         }
     }
@@ -95,6 +95,7 @@ struct Audit {
             if(!mask)continue;
             check(cursor<input.size()&&input.slot(cursor)==i&&input.pixel(cursor)==src.sites[i],
                   "moved replay address");
+            check(input.auditBits(cursor)==mask,"damage sample mask mismatch");
             for(int f=0;f<2;++f){
                 const bool active=(mask&(255u<<(8*f)))!=0;
                 check(input.active(cursor,f)==active,"damage half mismatch");
@@ -274,7 +275,11 @@ int main(int argc,char** argv)try{
     run(w,argv+1);
     rusage usage{};
     room::check(!getrusage(RUSAGE_SELF,&usage),"scatter RSS");
-    std::cout<<"PASS scatter sites=16200 versions=3 peak_KiB="<<usage.ru_maxrss<<'\n';
+    auto peakKiB=usage.ru_maxrss;
+#ifdef __APPLE__
+    peakKiB/=1024; // Darwin reports bytes; Linux reports KiB.
+#endif
+    std::cout<<"PASS scatter sites=16200 versions=3 peak_KiB="<<peakKiB<<'\n';
 }catch(const std::exception& e){
     std::cerr<<"FAIL scatter: "<<e.what()<<'\n';
     return 1;

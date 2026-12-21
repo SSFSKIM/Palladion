@@ -120,6 +120,19 @@ class Picture {
         auto base=ink::transfer_detail::codes(v.base);
         return {base,split?ink::transfer_detail::codes(v.edit):base};
     }
+    Frame read(size_t i,int f,bool account)const{
+        const auto a=address(i,f),k=a%lanes;
+        const auto& b=blocks[a/lanes];
+        const auto pick=tag(b,k);
+        const H edit=b.extra?b.extra->edit[k]:0;
+        const V base=value(b.data[k].base);
+        const ink::Value linear{base,edit?value(edit):base};
+        if(account){
+            ++reads;
+            readCodes+=1+bool(edit);
+        }
+        return {encode(linear,edit!=0),linear,pick};
+    }
     size_t capacity()const{return ((issued+pageSize-1)/pageSize)*pageSize;}
 
 public:
@@ -191,17 +204,9 @@ public:
         ++picks;
         return result;
     }
-    Frame get(size_t i,int f)const{
-        const auto a=address(i,f),k=a%lanes;
-        const auto& b=blocks[a/lanes];
-        const auto pick=tag(b,k);
-        const H edit=b.extra?b.extra->edit[k]:0;
-        const V base=value(b.data[k].base);
-        const ink::Value linear{base,edit?value(edit):base};
-        ++reads;
-        readCodes+=1+bool(edit);
-        return {encode(linear,edit!=0),linear,pick};
-    }
+    Frame get(size_t i,int f)const{return read(i,f,true);}
+    // Verification snapshots are not playback reads or encodes.
+    Frame snapshot(size_t i,int f)const{return read(i,f,false);}
     // Same capacity accounting as LightStore (no allocator headers).
     // Keep freed slots for later edits; count every page at high water,
     // not just occupied entries. No page or colour is ever relocated.
@@ -252,6 +257,7 @@ inline void pictureControls(){
         for(size_t i=0;i<expected.size();++i){
             auto got=picture.get(i/2,int(i%2));
             const auto& want=expected[i];
+            check(chain::equal(picture.snapshot(i/2,int(i%2)),want),"picture snapshot drift");
             check(revision::same(got.codes,want.codes) && revision::same(got.linear,want.linear) &&
                   got.selected==want.selected && picture.selected(i/2,int(i%2))==want.selected,
                   "picture endpoint drift");
