@@ -146,6 +146,11 @@ class EntryWriter {
   void push(std::int64_t frame, const ir::Hash& render_key, std::vector<std::uint8_t> rgba8) {
     push(frame, render_key, std::make_shared<const std::vector<std::uint8_t>>(std::move(rgba8)));
   }
+  /// The same from the frame's rows `row_bytes` apart (at least width x 4) from `top_row`, each
+  /// row's padding left out of the entry (by the writer thread): a GPU read buffer, held until the
+  /// entry is written or dropped, and released on whichever thread lets it go.
+  void push(std::int64_t frame, const ir::Hash& render_key, std::shared_ptr<const std::uint8_t> top_row,
+            std::size_t row_bytes);
   /// `frame` is not known good: publication stops when it reaches this point, and nothing more is
   /// queued.
   void end_before(std::int64_t frame);
@@ -175,8 +180,12 @@ class EntryWriter {
   struct Item {
     std::uint64_t seq;
     ir::Hash key;
-    std::shared_ptr<const std::vector<std::uint8_t>> rgba8;
+    std::shared_ptr<const std::uint8_t> data;  // the top row
+    std::size_t bytes = 0;                     // from `data`
+    std::size_t row_bytes = 0;                 // between rows (width x 4: tightly packed)
   };
+  void push_item(std::int64_t frame, const ir::Hash& render_key, std::shared_ptr<const std::uint8_t> data,
+                 std::size_t bytes, std::size_t row_bytes);
   enum class State : std::uint8_t { Writing, Staged, Failed, End };
   struct Slot {
     std::int64_t frame = 0;
