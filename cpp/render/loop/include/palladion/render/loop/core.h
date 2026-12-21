@@ -143,6 +143,10 @@ enum class Mutation : std::uint8_t {
   EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
   RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
+  RevokeResolversOnly,     // leave product holders parked behind the edit submit gate         -> return
+  AcquireAfterWait,        // a Keep retains more products after a refused acquisition          -> return
+  HandlesAfterPost,        // worker retains product handles past its lease answer             -> return
   BlockedResolver,          // wait on the winner from an outstanding resolver                 -> return
   DestroyResolving,         // retire an instance while its resolver lease is still out          -> lease
   UnpinResolving,           // drop a passed generation still held by that worker               -> product

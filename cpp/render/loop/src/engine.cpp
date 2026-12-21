@@ -308,7 +308,9 @@ class Engine::Resolver final : public graph::Resolver {
   bool never = false;
   graph::Resolution resolve(const graph::ProductRequest& r) override { return product(r, false); }
   graph::Resolution product(const graph::ProductRequest& r, bool renewing) {
-    if (r.fresh) return {graph::Answer::Keep, nullptr, {}};
+    if (r.fresh || (!renewing && obstacle(waitOn.obstacle()) == Obstacle::Root &&
+                    e_.options_.core.mutation != Mutation::AcquireAfterWait))
+      return {graph::Answer::Keep, nullptr, {}};
     const Key k = e_.keyOf(r.key);
     Resolved res;
     std::shared_ptr<gpu::Product> p;
@@ -1423,9 +1425,33 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   d.kind = Event::Kind::Instantiated;
   d.req = e.req;
   d.att = e.att;
+  // Returning the lease is the last access to the instance, including
+  // worker-local references: a later shared_ptr drop cannot wake a ticket
+  // when the store still owns the generation.
+  const gpu::RoomTicket ticket = buildInstance(e, retry, d);
+  post(d);
+  if (ticket) {
+    productTickets_->registered.fetch_add(1);
+    const bool kept = dev_.derivedBudget().whenRoom(ticket, [in = inbox_, req = e.req, n = productTickets_] {
+      n->called.fetch_add(1);
+      Event x;
+      x.kind = Event::Kind::Room;
+      x.req = req;
+      in->post(x);
+    });
+    if (!kept) {
+      productTickets_->called.fetch_add(1);
+      Event x;  // none to keep: the retry is due now (a spurious call is allowed)
+      x.kind = Event::Kind::Room;
+      x.req = e.req;
+      post(x);
+    }
+  }
+}
+
+gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   if (dead(e.att)) {
-    post(d);
-    return;
+    return {};
   }
   // The attempt's effect lease (held until this answers) keeps its runtime: the reclaim drops only gone attempts.
   Resolver* resolver = nullptr;
@@ -1504,19 +1530,16 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   retired.clear();  // release handles outside the runtime lock
   if (missing) {
     if (!dead(e.att)) d.text = "the description of position " + std::to_string(e.pos) + " is gone";
-    post(d);
-    return;
+    return {};
   }
   if (!desc) {
     d.text = "a retry of an attempt the engine does not hold";
-    post(d);
-    return;
+    return {};
   }
   // A description with no graph or plan fails by name, before anything reads them.
   if (!desc->graph || !desc->canonical || !desc->plan) {
     d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
-    post(d);
-    return;
+    return {};
   }
   // A node of another frame would be produced from this frame's data while frame_at is unset (N3 hands the current
   // frame for every offset): refused by name until neighbour contexts exist (S11), never rendered wrong.
@@ -1524,8 +1547,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     if (n.frame != 0) {
       d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) +
                ", and the loop builds no neighbour frame context yet (S11)";
-      post(d);
-      return;
+      return {};
     }
   graph::Instantiated made;
   resolver->accepted.clear();
@@ -1539,8 +1561,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     if (retry) {
       if (!prev) {
         d.text = "a retry with no earlier instance";
-        post(d);
-        return;
+        return {};
       }
       made = graph::retry(*prev, outcomes, ctx);
     } else {
@@ -1561,33 +1582,15 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       d.productLimit = dev_.derivedBudget().limit();
     }
     d.answer = Answer::Wait;
-    post(d);
-    productTickets_->registered.fetch_add(1);
-    const bool kept = dev_.derivedBudget().whenRoom(ticket, [in = inbox_, req = e.req, n = productTickets_] {
-      n->called.fetch_add(1);
-      Event x;
-      x.kind = Event::Kind::Room;
-      x.req = req;
-      in->post(x);
-    });
-    if (!kept) {
-      productTickets_->called.fetch_add(1);
-      Event x;  // none to keep: the retry is due now (a spurious call is allowed)
-      x.kind = Event::Kind::Room;
-      x.req = e.req;
-      post(x);
-    }
-    return;
+    return ticket;
   }
   if (!resolver->refused.empty()) {
     d.text = resolver->refused;  // a refused product is never bound: the instantiation fails by its name
-    post(d);
-    return;
+    return {};
   }
   if (!made.instance) {
     d.text = made.error.empty() ? "the instance could not be made" : made.error;
-    post(d);
-    return;
+    return {};
   }
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) capacities_->learn(id, demand);
@@ -1620,7 +1623,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       }
     }
   }
-  post(d);
+  return {};
 }
 
 // Pass-open refusal comes after binding: settleBad failed the producer's outputs, not its inputs. Rebuild

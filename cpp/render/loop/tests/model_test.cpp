@@ -3399,6 +3399,108 @@ TEST(DeviceRoom, CommitBehindWinner) {
     EXPECT_TRUE(fault.violation.starts_with("return: stranded product ticket")) << fault.violation;
   }
 }
+void checkProductFix(WorldConfig w, const std::vector<Action>& prefix, Mutation mutation, std::string_view check) {
+  if (coverageRun()) return;
+  w.core.mutation = mutation;
+  const auto fault = explore(w, prefix);
+  const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
+  std::printf("[mutant] %s -> %s\n", name(mutation), first.c_str());
+  EXPECT_TRUE(first.starts_with(check)) << first;
+}
+
+// Y and Z need not coexist: after the head takes X over, the later
+// position reads X and the walk never descends to its input Z.
+TEST(DeviceRoom, SupersededResolution) {
+  WorldConfig w = derivedPressure(false);
+  w.name = "product/superseded-resolution";
+  // If X is spontaneously evicted before re-resolution, a genuinely
+  // fresh X+Y+Z no longer fits. The superseded walk never decides either end.
+  w.impossibleAllowed = true;
+  w.derivedLimit = 2;
+  w.jobs[0].spec.window = 2;
+  w.jobs[0].positions[1].reads = {kK, kK + 1};
+  w.productInputs[kK] = {kK + 2};
+  w.products[kK + 2] = UnitPlan{};
+  const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      if (acts[i].kind != Action::Kind::Pool) continue;
+      const auto& e = x.pool[acts[i].index];
+      if (e.pos == 1 || !x.productWaiters.empty()) return i;
+    }
+    return std::size_t(0);
+  }, [](const World& x, const Core& c) {
+    return x.events.size() == 2 && x.events.front().answer == Answer::Wait &&
+           x.events.front().productHeld == 2 && counters(c).takeovers > 0;
+  });
+  ASSERT_TRUE(prefix);
+  const auto r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, (std::set<std::string>{"none;", "impossible;"}));
+  checkProductFix(w, *prefix, Mutation::SupersededVerdict, "return: false product finality: superseded");
+}
+
+// The edit arrives after the master's final record was issued but before
+// it answered. No submit is allowed to carry the master past this wait.
+TEST(DeviceRoom, GatedProduct) {
+  WorldConfig w = world("product/gated-master", 8);
+  w.pooled = true;
+  w.derivedLimit = w.productBytes = 1;
+  w.jobs = {job(1, 1), editJob(2, 1, 1, true)};
+  for (int i : {0, 1}) {
+    w.jobs[i].positions[0].reads = {kK + i};
+    w.products[kK + i] = UnitPlan{};
+  }
+  const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
+    if (!x.pool.empty() && x.pool.front().kind == Effect::Kind::Record && x.pool.front().unit == 1)
+      for (std::size_t i = 0; i < acts.size(); ++i)
+        if (acts[i].kind == Action::Kind::AddJob) return i;
+    return std::size_t(0);
+  }, [](const World&, const Core& c) {
+    return c.phase(c.current(1, 0, 0)) == Phase::Recorded && c.current(2, 0, 0) != 0;
+  });
+  ASSERT_TRUE(prefix);
+  const auto r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  checkProductFix(w, *prefix, Mutation::RevokeResolversOnly, "return: stranded product");
+}
+
+// The first position leaves a 256-byte store entry. A and B then fit
+// exactly after eviction. The resolver still visits C after B's Keep.
+WorldConfig continuationAfterKeep() {
+  WorldConfig w = derivedPressure(false);
+  w.name = "product/continue-after-keep";
+  w.derivedLimit = 1024;
+  w.productBytes = 256;
+  w.productSizes[kK + 2] = 768;
+  w.jobs[0].positions[1].reads = {kK + 1, kK + 2, kK + 3};
+  w.products[kK + 2] = w.products[kK + 3] = UnitPlan{};
+  w.impossibleAllowed = true;
+  return w;
+}
+TEST(DeviceRoom, ContinuationAfterKeep) {
+  const auto r = run(continuationAfterKeep());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_GT(r.witness.productEvictions, 0u);
+  checkProductFix(continuationAfterKeep(), {}, Mutation::AcquireAfterWait, "return: stranded product");
+}
+
+TEST(DeviceRoom, WorkerReturn) {
+  auto w = derivedPressure(false);
+  w.name = "product/worker-return";
+  w.delayWorkerReturn = true;
+  const auto r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  checkProductFix(w, {}, Mutation::HandlesAfterPost, "return: stranded product");
+}
+
 TEST(DeviceRoom, KeepOldRead) {
   expectRed(derivedPressure(true), Mutation::KeepOldRead, "return: stranded product ticket");
 }

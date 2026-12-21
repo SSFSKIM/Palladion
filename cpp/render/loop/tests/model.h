@@ -132,6 +132,9 @@ struct WorldConfig {
   std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
   std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
+  std::map<Key, std::uint64_t> productSizes;   // differing whole creation charges, in bytes
+  std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
+  bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
   bool delayTrust = false;  // a completed mark's callback races the head's reclaim
   bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
@@ -182,6 +185,7 @@ struct Action {
     DeviceLost,  // the layer's watchdog (WorldConfig::watchdog): a submission withheld past its deadline ends lost
     ExpireReserve,  // the linger timer fires once nothing else can end the wait
     EvictProduct,  // optional store eviction after the last reader
+    WorkerReturn,  // after publishing the answer, no new scheduler event
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -438,6 +442,9 @@ class World {
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
   std::map<std::pair<Key, std::uint64_t>, Product> products;
+  using Generation = std::pair<Key, std::uint64_t>;
+  std::map<Req, std::vector<Generation>> workerTails;
+  std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::set<Req> productWaiters;
   std::set<Req> resolving;  // partial insts whose next key has not been asked yet
   std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
@@ -492,6 +499,7 @@ class World {
     bool child;
     bool growth;
     std::uint64_t generation;
+    Req request;
   };
   std::map<Req, Ticket> tickets;
   std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
@@ -499,6 +507,9 @@ class World {
   void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
   std::map<NeedKey, unsigned> frontier;
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
+  std::uint64_t productSize(Key key) const;
+  std::uint64_t productUsed() const;
+  bool workerPin(Generation kg) const;
   bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
   bool workerRuns(const Core&, const Effect&) const;
   void observeWait(const Core&, const Event&);

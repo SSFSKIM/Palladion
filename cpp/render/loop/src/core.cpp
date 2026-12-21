@@ -62,6 +62,10 @@ const char* name(Mutation m) {
     case Mutation::EvictPinned: return "evict-pinned";
     case Mutation::RetryAfterEligible: return "retry-after-eligible";
     case Mutation::PinUntilCommit: return "pin-until-commit";
+    case Mutation::SupersededVerdict: return "superseded-verdict";
+    case Mutation::RevokeResolversOnly: return "revoke-resolvers-only";
+    case Mutation::AcquireAfterWait: return "acquire-after-wait";
+    case Mutation::HandlesAfterPost: return "handles-after-post";
     case Mutation::BlockedResolver: return "blocked-resolver";
     case Mutation::DestroyResolving: return "destroy-resolving";
     case Mutation::UnpinResolving: return "unpin-resolving";
@@ -555,6 +559,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
     if (Attempt* former = attempt(c.producer)) {
       if (former->phase == Phase::WaitingClaims) tally_.add(&CoreCounters::chainTakeovers);  // it waited on a claim of its own
       former->reresolve = true;
+      former->adopted.erase(key);
       std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
     }
     tally_.add(&CoreCounters::takeovers);
@@ -1008,14 +1013,17 @@ void Core::coverWinner() {
   if (config_.mutation == Mutation::CoverAtAnswerOnly) return;
   Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None) return;
-  // S4: a partial resolution is revocable. Neither an unbound claim nor
-  // a pin of an instance waiting on another claim is an independent return.
+  // S4, holdings "Admitted frame, unsubmitted recordings" and the
+  // "Derived product memory" wait. A master's recorded work behind the
+  // edit gate cannot drain. Drop its recordings and release after leases;
+  // never revoke submitted work or a completed output for a source pin.
   if (w->productWait && config_.mutation != Mutation::KeepPartialClaims) {
     const auto order = priority();
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
       Attempt* a = attempt(*it);
-      if (a == w || !revocableAttempt(*a) ||
-          (a->phase != Phase::Instantiating && a->phase != Phase::WaitingClaims) ||
+      if (a == w || a->phase >= Phase::Submitted || !revocableAttempt(*a) ||
+          (config_.mutation == Mutation::RevokeResolversOnly &&
+           a->phase != Phase::Instantiating && a->phase != Phase::WaitingClaims) ||
           (a->claims.empty() && a->reads.empty() && a->ownReads.empty())) continue;
       if (config_.mutation != Mutation::RetakePartialClaims) productTurn_ = w->id;
       lostToWinner(*a);
@@ -1233,6 +1241,31 @@ void Core::onInstantiated(const Event& e) {
   if (a->leases) --a->leases;
   if (a->req == e.req) a->req = Req{};
   if (productTurn_ == a->id && e.answer != Answer::Wait) productTurn_ = 0;
+  // S3: the subset visited by a resolution changes at a takeover. A
+  // previous walk may have followed a producer edge that is now a hit.
+  // Its registered ticket still drains but cannot answer another walk.
+  if (a->death == Death::None && a->reresolve && config_.mutation != Mutation::SupersededVerdict) {
+    if (e.answer == Answer::Wait) {
+      pending_.at(e.req).att = 0;
+      // The takeover can have queued the winner's own refusal already.
+      // Do not re-take the returned products ahead of its pending walk.
+      if (const Attempt* head = attempt(winnerAttempt());
+          head && head != a && head->phase == Phase::Instantiating)
+        productTurn_ = head->id;
+    }
+    if (kind == Effect::Kind::Retry) {
+      cause(*a, Cause::LostSource);
+      tally_.add(&CoreCounters::cold);
+      kill(*a, Death::Cold);  // a fresh round cannot inherit the carry
+    } else {
+      a->reresolve = false;
+      a->reads.clear();
+      a->ownReads.clear();
+      dropClaimsKeepingAdopted(*a);
+      a->phase = Phase::Candidate;
+    }
+    return;
+  }
   if (e.answer == Answer::Wait && a->death == Death::None) {
     // M2 “An instance’s finality”: only the direct derived root is a hard
     // limit. A temporary reduction, if introduced, must wait as WhileLive does.
@@ -1332,23 +1365,6 @@ void Core::onInstantiated(const Event& e) {
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1) {
     failJob(jobs_.at(a->job), Failure::Impossible,
             "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
-    return;
-  }
-  if (a->reresolve && a->rounds.size() > 1) {
-    // A retry whose claims changed while it was instantiating: its round numbering and carried frames cannot be kept
-    // in step with a fresh instance, so it retires and its position starts cold.
-    cause(*a, Cause::LostSource);
-    tally_.add(&CoreCounters::cold);
-    kill(*a, Death::Cold);
-    return;
-  }
-  if (a->reresolve) {  // a claim changed while it was instantiating
-    a->reresolve = false;
-    a->rounds.pop_back();
-    a->reads.clear();
-    a->ownReads.clear();
-    dropClaimsKeepingAdopted(*a);
-    a->phase = Phase::Candidate;
     return;
   }
   // Its adoptions are ordinary claims now; one the instance does not publish (its graph reads it instead) is given up:

@@ -41,6 +41,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::DeviceLost: return "device-lost";
     case Action::Kind::ExpireReserve: return "expire-reserve";
     case Action::Kind::EvictProduct: return "evict-product";
+    case Action::Kind::WorkerReturn: return "worker-return";
   }
   return "?";
 }
@@ -382,6 +383,7 @@ std::vector<Action> World::actions(const Core& core) const {
     if (workerRuns(core, pool[i])) v.push_back({Action::Kind::Pool, i});
   // Plan holdings :202, residency :354. A store MAY evict after the last
   // reader. Never rely on this optional action to satisfy a winner's wait.
+  for (std::uint32_t i = 0; i < workerTails.size(); ++i) v.push_back({Action::Kind::WorkerReturn, i});
   if (cfg.productBytes) {
     std::uint32_t i = 0;
     for (const auto& [kg, product] : products) {
@@ -397,7 +399,7 @@ std::vector<Action> World::actions(const Core& core) const {
         Core trial = core;
         free = trial.evictProduct(kg.first, kg.second);
       }
-      if (free) v.push_back({Action::Kind::EvictProduct, i});
+      if (free && !workerPin(kg)) v.push_back({Action::Kind::EvictProduct, i});
       ++i;
     }
   }
@@ -703,6 +705,23 @@ bool World::workerRuns(const Core& core, const Effect& x) const {
          x.att == core.winnerAttempt() || productWaiters.empty();
 }
 
+std::uint64_t World::productSize(Key key) const {
+  const auto it = cfg.productSizes.find(key);
+  return it != cfg.productSizes.end() ? it->second : cfg.productBytes;
+}
+
+std::uint64_t World::productUsed() const {
+  std::uint64_t total = 0;
+  for (const auto& [kg, p] : products) total += productSize(kg.first);
+  return total;
+}
+
+bool World::workerPin(Generation kg) const {
+  for (const auto& [q, handles] : workerTails)
+    if (std::ranges::find(handles, kg) != handles.end()) return true;
+  return false;
+}
+
 // S4 :117 and the wait table :218. Pressure MUST evict unpinned generations,
 // whether the winner needs the derived root or the device. A passed generation
 // is distinct from its replacement: it is not a holding of the new producer.
@@ -720,7 +739,8 @@ bool World::collectProducts(Core& core, std::optional<std::uint32_t> spontaneous
     bool live = false;
     for (const auto& [att, inst] : insts)
       if (core.needsInstance(att) && std::ranges::find(inst.reads, it->first) != inst.reads.end()) live = true;
-    if (passed ? live && cfg.core.mutation != Mutation::UnpinResolving : !core.evictProduct(key, gen)) {
+    if (workerPin(it->first) ||
+        (passed ? live && cfg.core.mutation != Mutation::UnpinResolving : !core.evictProduct(key, gen))) {
       if (!spontaneous && !productWaiters.empty()) ++witness_.pinnedDuringPressure;
       ++it;
       continue;
@@ -955,7 +975,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           }
           if (cfg.productBytes) {
             evicted = collectProducts(core);
-            room.pinnedProducts = products.size() * cfg.productBytes;
+            room.pinnedProducts = productUsed();
           }
           if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
@@ -1323,28 +1343,47 @@ void World::execPool(Core& core, const Effect& e) {
         roundsOf[e.att] = 0;
         if (resume) inst = insts.at(e.att);
         else if (cfg.core.mutation != Mutation::KeepOldRead) insts.erase(e.att);
-        for (std::size_t i = inst.reads.size(); i < pp.reads.size(); ++i) {
-          if (cfg.splitProducts && !resume && i) {
+        // N3 L2: start at the frame's roots. A hit prunes its inputs;
+        // a published product queues its producer unit. Keep continues
+        // through the inputs in this unit. Each shared key is asked once.
+        std::vector<Key> walk = pp.reads;
+        std::set<Key> seen;
+        std::uint64_t held = 0;
+        for (const auto& [k, gen] : inst.reads) seen.insert(k), held += productSize(k);
+        for (std::size_t i = inst.reads.size(); i < walk.size(); ++i) {
+          if (cfg.splitProducts && !resume && i && d.answer != Answer::Wait) {
             resolving.insert(e.req);
             insts[e.att] = inst;
             pool.push_back(e);
             return;
           }
-          const Key key = pp.reads[i];
+          const Key key = walk[i];
+          if (!seen.insert(key).second) continue;
+          const auto inputs = [&](bool keep) {
+            if (const auto children = cfg.productInputs.find(key); children != cfg.productInputs.end())
+              walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
+          };
+          if (d.answer == Answer::Wait && cfg.core.mutation != Mutation::AcquireAfterWait) {
+            inputs(true);
+            continue;
+          }
           const Resolved r = core.resolve(e.att, key);
           const std::uint64_t gen = core.claims().at(key).gen;
           if (cfg.derivedLimit && !products.contains({key, gen})) {
-            if ((products.size() + 1) * cfg.productBytes > cfg.derivedLimit) {
-              ++witness_.productWaits;
-              productWaiters.insert(e.req);
-              d.answer = Answer::Wait;
-              d.unit = std::uint32_t(i);
-              d.demand = gen;  // model identity of the requested generation
-              d.obstacle = Obstacle::Root;
-              d.value = cfg.productBytes;
-              d.productHeld = inst.reads.size() * cfg.productBytes;
-              d.productLimit = cfg.derivedLimit;
-              break;
+            if (productUsed() + productSize(key) > cfg.derivedLimit) {
+              if (d.answer != Answer::Wait) {
+                ++witness_.productWaits;
+                productWaiters.insert(e.req);
+                asked[e.req] = inst.reads;
+                asked[e.req].emplace_back(key, gen);
+                d.answer = Answer::Wait;
+                d.obstacle = Obstacle::Root;
+                d.value = productSize(key);
+                d.productHeld = held;
+                d.productLimit = cfg.derivedLimit;
+              }
+              inputs(true);
+              continue;
             }
             auto kg = std::pair{key, gen};
             if (cfg.core.mutation == Mutation::ReplaceSharedGeneration && !retryTurns.empty() &&
@@ -1352,7 +1391,9 @@ void World::execPool(Core& core, const Effect& e) {
             acquisition(core, e, kg);
             products.emplace(kg, Product{});
           }
+          held += productSize(key);
           if (r == Resolved::Publish) {
+            inputs(false);
             UnitPlan up = cfg.products.at(key);
             if (e.flag || e.value) up.overflow = false;
             inst.plans.push_back(up);
@@ -1363,6 +1404,8 @@ void World::execPool(Core& core, const Effect& e) {
           inst.reads.emplace_back(key, gen);
           inst.external.push_back(r == Resolved::Read && core.claims().at(key).producer != e.att);
         }
+        if (cfg.delayWorkerReturn)
+          workerTails[e.req] = cfg.core.mutation == Mutation::HandlesAfterPost ? inst.reads : std::vector<Generation>{};
         if (d.answer == Answer::Wait) {
           if (resume) insts.erase(e.att);  // the resolver returned no instance
           post(d);
@@ -1671,7 +1714,7 @@ void World::execPool(Core& core, const Effect& e) {
         for (const auto& [fid, fr] : frames) growthWaits |= bool(fr.growReq);
         const Part chunk{partsOf(e.att, e.unit, 0).front().first, extra};
         if (cfg.deviceLimit && !growthWaits && credit3(extra, fr.master) &&
-            held3() + residentUsed + pendingDevice + products.size() * cfg.productBytes + extra > cfg.deviceLimit) {
+            held3() + residentUsed + pendingDevice + productUsed() + extra > cfg.deviceLimit) {
           placementRefusal(Refusal::Bind, Obstacle::Device, fr.bytes + extra);
           break;
         }
@@ -2273,6 +2316,7 @@ void World::apply(Core& core, const Action& a) {
         }
       }
       core.step(e, out);
+      if (e.kind == Event::Kind::Room) asked.erase(e.req);
       if (judged && !badEnd.empty() && core.failure(judged) == Failure::Impossible && violation.empty())
         violation = badEnd;
       if (!tickets.empty() || !retryTurns.empty()) retryTurn(core, e, out);
@@ -2590,6 +2634,9 @@ void World::apply(Core& core, const Action& a) {
       }
       memoryReturned();
       break;
+    case Action::Kind::WorkerReturn:
+      workerTails.erase(std::next(workerTails.begin(), a.index));
+      break;
     case Action::Kind::EvictProduct:
       if (collectProducts(core, a.index)) memoryReturned();
       break;
@@ -2797,7 +2844,7 @@ void World::acquisition(const Core& core, const Effect& x, std::optional<std::pa
     if (product && scope == Derived && product->first == std::get<2>(t.key) && product->second == t.generation)
       return false;
     if (queued) return true;
-    if (product) return scope == Derived && (products.size() + 1) * cfg.productBytes + t.bytes > cfg.derivedLimit;
+    if (product) return scope == Derived && productUsed() + productSize(product->first) + t.bytes > cfg.derivedLimit;
     if (scope == MasterChild && !x.flag) return false;
     const auto held = t.frame && !t.growth && frames.contains(t.frame) ? frames.at(t.frame).bytes : 0;
     const auto add = t.bytes - std::min(t.bytes, held);
@@ -2857,14 +2904,14 @@ void World::observeWait(const Core& core, const Event& e) {
   if (place && !frames.contains(e.frame)) return;
   const auto& a = core.attemptRecords().at(e.att);
   const auto pos = pk(a.job, a.stream, a.pos);
-  const auto role = product ? positionPlan(a.job, a.pos).reads.at(e.unit) : std::get<2>(ownerOf(e.att, e.unit, nullptr));
+  const auto role = product ? asked.at(e.req).back().first : std::get<2>(ownerOf(e.att, e.unit, nullptr));
   const bool child = admit ? masterWaiters.contains(e.req) : e.frame && frames.at(e.frame).master;
-  const auto bytes = product ? cfg.productBytes : admit ? insts.at(e.att).plans.at(e.unit).bytes :
+  const auto bytes = product ? productSize(role) : admit ? insts.at(e.att).plans.at(e.unit).bytes :
                      grow ? frames.at(e.frame).growBytes : e.placementBytes;
   const auto added = place ? bytes - std::min(bytes, frames.at(e.frame).bytes) : bytes;
   const Scope scope = product ? Derived : e.obstacle == Obstacle::Device ? Device :
                       child && masterUsed() + added > masterLim() ? MasterChild : FrameRoot;
-  const Ticket t{e.att, {scope, pos, role}, e.frame, bytes, child, grow, product ? e.demand : 0};
+  const Ticket t{e.att, {scope, pos, role}, e.frame, bytes, child, grow, product ? asked.at(e.req).back().second : 0, e.req};
   tickets.emplace(e.req, t);
   if (place && frames.at(e.frame).placement != e.req) return;
   if (e.att != core.winnerAttempt() || enabled(core, t, false)) return;
@@ -3016,12 +3063,12 @@ std::string World::returnCheck(const Core& core) const {
 std::string World::finalError(const Core& core, const Ticket& t) const {
   const auto& [scope, pos, role] = t.key;
   if (scope == Derived) {
-    std::set<Key> keys;
-    for (Key k : positionPlan(std::get<0>(pos), std::get<2>(pos)).reads) {
-      keys.insert(k);
-      if (k == role) break;
+    std::uint64_t sum = 0;
+    for (const auto& [key, gen] : asked.at(t.request)) {
+      if (core.claims().at(key).gen != gen) return "return: false product finality: superseded resolution";
+      sum += productSize(key);
     }
-    if (keys.size() * cfg.productBytes <= cfg.derivedLimit)
+    if (sum <= cfg.derivedLimit)
       return "return: false product finality: the required generations fit";
     return {};
   }
@@ -3433,6 +3480,16 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   w.push_back(0x7777);
   for (Req r : residentWaiters) R(r);
   for (Req r : resolving) w.push_back(0x7787), R(r);
+  for (const auto& [req, keys] : asked) {
+    w.push_back(0x7790);
+    R(req);
+    for (const auto& [key, gen] : keys) w.insert(w.end(), {key, gen});
+  }
+  for (const auto& [req, keys] : workerTails) {
+    w.push_back(0x7791);
+    R(req);
+    for (const auto& [key, gen] : keys) w.insert(w.end(), {key, gen});
+  }
   for (Req r : productWaiters) w.push_back(0x7788), R(r);
   for (AttemptId id : retiredInstances) w.push_back(0x7799000000000000ull ^ id);
   for (const auto& [k, gen] : evictedTrusted) w.insert(w.end(), {0x7789, k, gen});

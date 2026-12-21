@@ -216,6 +216,7 @@ class Engine {
   void execStream(StreamRt& s, const Effect& e);
 
   void doInstantiate(const Effect& e, bool retry);
+  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
