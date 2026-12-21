@@ -4,3 +4,4 @@ pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp DEPS pld_coverage2d_
 add_executable(pld-n5-cpu-check tests/cpu_check.cpp)
 target_link_libraries(pld-n5-cpu-check PRIVATE pld_coverage2d_cpu pld_perf_pdl)
 set_target_properties(pld-n5-cpu-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+include(tests/cpu_bench.cmake)
