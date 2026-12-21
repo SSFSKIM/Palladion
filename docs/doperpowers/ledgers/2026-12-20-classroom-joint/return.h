@@ -121,6 +121,12 @@ public:
             <<" picture_B="<<picture.bytes()<<" viewer_B="<<sink<<" delivered="<<viewer.delivered
             <<" total_B="<<bytes()+store.bytes()+picture.bytes()+sink
             <<" recorderScratch_B="<<sizeof(Recorder)<<'\n';
+        for(unsigned i=0;i<built;++i){
+            const auto& edge=edges[i];
+            cout<<"returnSides publication="<<serial<<" edge="<<i
+                <<" source_B="<<edge.source.bytes()<<" light_B="<<edge.light.bytes()
+                <<" total_B="<<edge.bytes()<<'\n';
+        }
     }
     void finish(const Viewer& viewer)const{
         check(current==2&&built==2&&serial==6,"incomplete history");
@@ -183,14 +189,22 @@ inline void run(const World& w,char** files){
         viewer.verify(a.picture);
         picture.print(label);
     }
-    const size_t held=book.bytes()+store.bytes();
+    // A compressed log may hold a different side after a flip.
+    // Compare retained sizes at the same cursor after a round trip,
+    // not the A and C payloads as if their encoded sizes must agree.
+    auto weight=[&]{return book.bytes()+store.bytes();};
+    std::array<size_t,3> observed{0,0,weight()};
     check(!book.move(book.request(0),store,picture,viewer),"accepted jump");
     for(unsigned to:{1u,0u,1u,2u}){
         const auto move=book.request(to);
         check(book.move(move,store,picture,viewer),"refused adjacent return");
         check(!book.move(move,store,picture,viewer),"accepted duplicate");
         if(!to)check(!book.move(original,store,picture,viewer),"accepted stale command after round trip");
-        check(book.bytes()+store.bytes()==held,"history grew during return");
+        if(!observed[to])observed[to]=weight();
+        check(weight()==observed[to],"history grew on a round trip");
+#ifndef PQ_ARCHIVE
+        check(weight()==observed[2],"slot exchange changed total bytes");
+#endif
         const auto label=labels[to];
         book.report(store,picture,viewer);
         store.report(label);
