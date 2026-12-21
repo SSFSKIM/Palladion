@@ -315,3 +315,79 @@ The driver uses the checkout as the playback working directory
 for the pinned AgX files. Check the ordinary 128-left job separately.
 For the explicit swapped negative pass SIDES before CENTRES to
 `pq-beam-stream check-split CLOCK CENTRES SIDES` in the nested export.
+
+## An interactive panel from a cold request
+
+**Send the viewer the resolved image and frame-start selections.**
+Keep the heavier Screen records only where a consumer must compute
+the mixed result. The [end-to-end trial](parallax-panel.counts)
+at `99950ebb7` includes both receivers, synchronously in one CPU
+process, for the 16×90 panel in frames 200 and 201. The first
+publication includes real picks. No old picture is needed.
+
+1. Take one separate SDK snapshot at each true frame opening.
+   Cull conservatively over whole stock tiles, compute the labels
+   and seal the [opening packet](../../../../perf/c11/pq_incremental/n1/beam_open_stream.h).
+2. Realize only the eight colour centres per frame. The
+   [cold gate](PREVIEW.md#cold-close-up-before-the-first-edit) keeps
+   whole paths and touching draws. Raster and transmission use the
+   same live segments. At the moving eye, compute tagged picks and
+   resolve both previews. Decode and verify each viewer's image and
+   picks **before requesting the other sixteen poses**.
+3. Gather the remaining times using the same gate. Resolve again with
+   the retained linear pilot responses. Send a modular RGB8 correction
+   bound to the opening-tag receipt, itself bound to the pilot.
+
+| Both exposures | Full display preparation | Panel preparation |
+|---|---:|---:|
+| Display draws submitted | 106,416 | 240 |
+| Segments, centres | 2,241,237 | 13,026 |
+| Segments, sides | 4,482,497 | 26,058 |
+| Extra display draws flattened for transmission | 106,416 | 0 |
+
+The [full preparation](parallax-stream.counts) did not compute
+opening picks. Add two snapshots (526,960 B), two expanded opening
+strokes and 599 opening segments to the panel arm. Display selection
+still reads all 106,416 draw descriptions, performs 425,664 corner
+tests and decodes 12,631,728 B of display snapshots. The two display
+packets were byte-identical across preparations. The dense CLOCK48
+audit matched all 69,120 records, 10,005 edges and 2,880 labels.
+These are CPU work counts for a tiny crop, not a full-frame speedup.
+
+### What the viewer received
+
+| Both frames together | Into the mixed renderer | Into the RGB8 viewer |
+|---|---:|---:|
+| Opening selection | 281 B | 516 B |
+| Preview colour inputs or result | 86,447 B | 4,536 B |
+| Additional colour inputs or correction | 136,378 B | 1,861 B |
+
+The columns serve different consumers. The first opening contains
+Screen labels only. The second contains **tagged** Screen or 3D
+selections. The [viewer](parallax-display.h) cannot relight, move
+the camera or recover continuous RGB. It holds 23,248 B for both
+frames. The sender retains 8,704 B of RGB donors and receipts.
+All 5,760 RGB8 pixels across the two rates and both frames and all
+opening picks round-tripped. Foreign previews and stale corrections
+were refused. The 6,913 B viewer total excludes a network protocol,
+audio and the intermediate Screen handoff.
+
+### Opening is neither a centre nor a colour test
+
+[Read Screen first](parallax-pick.h). On 1,423 sites its label
+decided the pick. On the other 1,457, query the actual opening eye
+at lane zero. The grouped traversal used 14,296 triangle tests and
+102,152 sign dots, compared to 223,237 triangle tests for independent
+nearest queries on those same rays. All tags and queried depths
+matched the four-lane rebuild. Substituting the first midpoint for
+Screen alone would change 47 picks, the eye alone 89 and both 136.
+Another 1,368 queried rays kept the triangle but changed depth.
+No midpoint colour or ownership shortcut was used.
+
+Reproduce as in the preceding section at this pin. Verify with
+`beam_clock.py --nested --stream --verify` on the same fresh export;
+the manifest now binds CENTRES.open, CENTRES, SIDES and the stream
+binary in addition to CLOCK and FRESH1. The deliberate negative
+check supplies CENTRES again in place of SIDES. The signed edge
+packet, selection and display tests remain private, with no preset,
+device or production protocol change.

@@ -1,6 +1,13 @@
 # Mixed 2D and 3D: what to carry through the shutter
 
-**Start with the [full direct comparison](DIRECT.md#all-site-result-and-price).**
+**For a cold request, start with the [interactive moving-eye panel](PARALLAX-QUALITY.md#an-interactive-panel-from-a-cold-request).**
+It delivers the two eight-sample previews and tagged frame-start
+picks before evaluating the remaining colour poses. The 24-sample
+final reuses the centre lighting. This is exact for the two chosen
+midpoint schedules; [integrating a reflection within a pixel](PARALLAX-QUALITY.md#integrating-a-moving-glint-within-a-pixel)
+is a separate quality choice.
+
+For the underlying visibility test, see the [full direct comparison](DIRECT.md#all-site-result-and-price).
 The [same packed overlay can require different backdrop colour](../2026-12-20-screen-edge.md).
 Keep the ordered stock words and owner for colour, run boundaries
 and picking; transmit discontinuities of the fraction of light that
@@ -47,7 +54,7 @@ not infer reuse of 3D light or transmission from them.
 ## How far these results transfer
 
 These are private test targets. The full-frame and pan measurements
-used package schema **33** on this branch. At main `63e85d7e0`, the
+used package schema **33** on this branch. At main `f7e248e16`, the
 same three scene files, snapshot schema, frame realizer, stroke,
 flatten, overlay and resolve sources were unchanged, but the SDK
 and evaluator had moved to package schema **34**. Rebuild inputs
