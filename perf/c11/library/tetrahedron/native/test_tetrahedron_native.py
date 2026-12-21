@@ -1,6 +1,36 @@
 """Geometry and zero-based observations of S04_Tetrahedron (1080p30)."""
+import json
+import subprocess
+
 import numpy as np
 import pytest
+
+from perf.c11 import suite
+
+
+@pytest.mark.skipif(not all(p.exists() for p in suite.TOOLS), reason="release tools")
+def test_release_number_and_orientation_share_the_movie_boundaries():
+    from palladion.ir import container, schema_fb as fb
+
+    shot, = suite.catalog(["tetrahedron_native"])["shots"]
+    with suite.private_build(shot) as (root, script, env):
+        _, keys = suite._build(shot, script, root/"first", env)
+        package = root/"first/scene.pldn"
+        comp = fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition()
+        ids = {n.Key(): str(n.Id()) for i in range(comp.NodesLength()) if (n := comp.Nodes(i)).Key()}
+
+        def read(frame, key):
+            data = subprocess.check_output([suite.IR, "evaluate", package, "--frames",
+                                            f"{frame}:{frame+1}"], env=env)
+            return float.fromhex(json.loads(data)["nodes"][ids[key]]["properties"]["value"][0])
+
+        for frame, angle in [(55, 28.8), (321, 90.), (322, 90.8), (343, 90.8),
+                             (410, 100.5), (500, 109.1), (588, 109.5)]:
+            assert round(read(frame, b"angle"), 1) == angle, frame
+        for frame, turn in [(343, 0), (587, 244), (588, 244), (762, 415),
+                            (798, 450), (820, 471), (840, 490)]:
+            assert read(frame, b"turn") == pytest.approx(turn), frame
+        assert len(set(keys[861:])) == 1
 
 
 def test_smallest_angle_through_both_relaxations():
