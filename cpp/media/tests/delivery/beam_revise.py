@@ -1,0 +1,87 @@
+"""Private mixed editing check. Same guarded Linux environment and room.txt
+on stdin as beam_clock.py --nested --stream. All three publications precede
+the independent full-panel draws, including the opening labels.
+"""
+import os
+from pathlib import Path
+import resource
+import subprocess as sp
+import sys
+from tempfile import TemporaryDirectory
+
+from beam_revision import (BUILD, DAEMON, IR, ROOT, SCRIPT, SOURCE, build, digest,
+                           fingerprint, need)
+
+STREAM = BUILD / "bin/pq-beam-stream"
+DENSE = BUILD / "bin/pq-beam-clock48"
+# Package identities from the fixed-backdrop lift24 test on this branch.
+VERSIONS = (
+    (35, "9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd"),
+    (105, "cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3"),
+    (70, "230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035"),
+)
+# The B stream is also known independently from the single cold trial.
+B_HASHES = (
+    "b3b07f6978f2dcb6b35ddeb2a2834b2b27c7562f9d1da9ef7054a7340e740a2a",
+    "b4ca8c80601bc847110408bf2a36987b3d1007e01c51eedd38ae66aea39587ab",
+    "781e221b289bb27eb57208a5056c66ed875688e88277d75bb175944af8d75ac3",
+    "86cce6e3fbb6746725d49bee70ad651fa5234bbe362f447c0117f9d808115d3c",
+)
+
+
+def exercise(root):
+    token = b"APPROACH_LIFT = 35"
+    source = SCRIPT.read_bytes()
+    need(digest(SCRIPT) == SOURCE and source.count(token) == 1, "unexpected illustration")
+    runtime = root / "r"
+    runtime.mkdir(mode=0o700)
+    os.environ.update(PALLADION_RUNTIME_DIR=str(runtime), PALLADION_CACHE_DIR=str(root/"cache"),
+                      PALLADION_BLOB_ROOT=str(root/"blobs"), PALLADION_DAEMON=str(DAEMON),
+                      PALLADION_DAEMON_IDLE_EXIT="60", PALLADION_SELF_CHECK="1", PALLADION_PLD_IR=str(IR),
+                      TMPDIR=str(root), PYTHONDONTWRITEBYTECODE="1",
+                      OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+    sys.path.insert(0, str(ROOT / "python"))
+    from palladion.client import Client
+    client = Client(daemon=DAEMON)
+    need(client.socket.parent == runtime, "shared runtime")
+    script = root / "scene.py"
+    packages, paths = [], []
+    args = [STREAM, "revise"]
+    for r, (lift, identity) in enumerate(VERSIONS):
+        script.write_bytes(source.replace(token, f"APPROACH_LIFT = {lift}".encode()))
+        try:
+            pkg, pin = build(root, script, f"lift{lift}")
+        finally:
+            client.stop(wait=30)
+        need(identity == pin[0] and digest(pkg) == pin[1], "wrong trajectory")
+        packages.append((pkg, pin))
+        files = [root / f"{r}.{suffix}" for suffix in ("pilot", "sides", "pilot.open", "dense")]
+        paths.append(files)
+        args.extend([pkg, identity, *files[:2]])
+    print("revisionSDK source", SOURCE, "sender", digest(STREAM), "dense", digest(DENSE), flush=True)
+    sp.run(args, cwd=ROOT, check=True, timeout=240)
+    sealed = [[fingerprint(p) for p in files[:3]] for files in paths]
+    need(all(not os.path.lexists(files[3]) for files in paths), "premature dense audit")
+    for r, ((pkg, pin), files) in enumerate(zip(packages, paths)):
+        need(digest(pkg) == pin[1], "package changed")
+        pilot, sides, _, dense = files
+        sp.run([DENSE, "send", pkg, pin[0], dense], cwd=root, check=True, timeout=90)
+        sp.run([STREAM, "check-split", dense, pilot, sides], cwd=ROOT, check=True, timeout=60)
+        hashes = [fingerprint(p) for p in files]
+        need(hashes[:3] == sealed[r], "Screen packets changed after publication")
+        if r == 1:
+            need(tuple(h for _, h in hashes) == B_HASHES, "B differs from cold stream")
+        print("revisionBound", r, *[f"{n}:{h}" for n, h in hashes], flush=True)
+    print("PASS mixed revisions", len(paths), "children_maxrss_KiB",
+          resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+
+
+if __name__ == "__main__":
+    need(len(sys.argv) == 1 and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
+         and os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned Linux CPU, nice 18")
+    need(0 < resource.getrlimit(resource.RLIMIT_AS)[0] <= 1 << 30, "expected 1 GiB AS ceiling")
+    tmp = Path(os.environ["TMPDIR"])
+    need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
+    need(all(p.is_file() for p in (DAEMON, IR, STREAM, DENSE)), "missing binaries")
+    with TemporaryDirectory(prefix="rev-", dir=tmp.resolve()) as scratch:
+        exercise(Path(scratch))
