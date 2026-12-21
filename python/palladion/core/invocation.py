@@ -16,7 +16,54 @@ way names the script it means, `run(scene, script=...)`, and sets its measure pr
 from __future__ import annotations
 
 import sys
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from weakref import WeakKeyDictionary
+
+
+# The runner also accepts a script explicitly (tests, notebooks). A
+# locked external measurement and the subsequent build need the same
+# script and blob store, even during construct or a nested run.
+@dataclass
+class _Build:
+    scene: object
+    script: Path | None  # None for a direct wire build: use the scene's own lock
+    blob_root: Path | None
+    constructing: bool = False
+    # A copied node must check its own provenance, but all nodes using a
+    # request in one lock and store share its checked bytes until the next build.
+    tex_files: dict[tuple[Path, Path], dict[str, bytes]] = field(default_factory=dict)
+    tex_pages: WeakKeyDictionary = field(default_factory=WeakKeyDictionary)
+
+
+build_scope = ContextVar("build_scope", default=None)
+
+
+def building(scene, script=None, blob_root=None):
+    root = Path(blob_root) if blob_root is not None else None
+    return _using(_Build(scene, script, root))
+
+
+def scene_scope(scene, *, constructing=False):
+    """Join this scene's run, or temporarily select its own lock and store.
+    Construction shares the run's caches but marks reads that survive hand-over."""
+    scope = build_scope.get()
+    if scope is None or scope.scene is not scene:
+        return _using(_Build(scene, None, None, constructing))
+    if constructing and not scope.constructing:
+        return _using(replace(scope, constructing=True))
+    return nullcontext(scope)
+
+
+@contextmanager
+def _using(scope):
+    token = build_scope.set(scope)
+    try:
+        yield scope
+    finally:
+        build_scope.reset(token)
 
 
 def scene_script() -> Path | None:

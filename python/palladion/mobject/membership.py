@@ -62,8 +62,8 @@ def owner_of(handle):
 
 
 def placed_by_layout(handle) -> bool:
-    """Whether a layout container (`LayoutOwner`) in the chain of owners above `handle`
-    sets its place in the scene: the slot is solved at build, so where the handle is
+    """Whether a container slot or avoidance sets this handle's place in the scene,
+    directly or through an owner. Placement is solved at build, so where the handle is
     drawn is not a function of node properties Python holds (a check that reads its
     transforms, or snapshots its points, cannot know it). A collection, which has no node
     of its own, is placed by layout when any of its members is."""
@@ -72,10 +72,12 @@ def placed_by_layout(handle) -> bool:
     if handle.node is None:
         return any(placed_by_layout(m) for m in handle._submobjects)
     h = handle
-    while (o := owner_of(h)) is not None:
-        if isinstance(o, LayoutOwner):
+    while h is not None:
+        if h.node.avoid is not None:
             return True
-        h = o
+        h = owner_of(h)
+        if isinstance(h, LayoutOwner):
+            return True
     return False
 
 

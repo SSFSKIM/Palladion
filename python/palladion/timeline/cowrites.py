@@ -108,6 +108,7 @@ WRITES = {
     "SpringTo": None,  # SDK only: animation/spring.py:61
     "Hold": None,  # SDK only: timeline/animation.py:591
     "Do": None,  # SDK instant: animation/do.py:21
+    "Rechoose": None,  # SDK only: layout/avoidance.py:32 (a re-choice of placement, no authored translation)
     "AddUpdater": None,  # SDK instant: animation/updaters.py:844
     "RemoveUpdater": None,  # SDK instant: animation/updaters.py:860
     "ClearUpdaters": None,  # SDK instant: animation/updaters.py:873

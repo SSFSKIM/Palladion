@@ -630,12 +630,14 @@ class GlyphTypeset(Typeset):
                 getattr(s, method)(*args, family=False)
 
     def fade_to(self, color, alpha: float, family: bool = True):
+        if family and self._glyphs is None:
+            _guard_edit(self)
+            self._prepare_family_paint()  # may declare differently painted glyphs
         if self._glyphs is None:
             # Manim's parent has no points: its own colour stays, and only its glyphs (the
             # node's paint) and its members blend, each from its own colour.
             if not family:
                 return self
-            _guard_edit(self)
             with self._painting(family), self._whole():
                 if self._has_own_points():
                     self._keep_own("fill_color", "stroke_color")
@@ -660,6 +662,7 @@ class GlyphTypeset(Typeset):
         if not family:
             uniform = True  # Manim's non-recursive match reads only the source's own style
         elif isinstance(vmobject, GlyphTypeset):
+            vmobject._prepare_family_paint()
             uniform = vmobject._glyphs is None and not vmobject._submobjects
         else:
             uniform = not vmobject.submobjects

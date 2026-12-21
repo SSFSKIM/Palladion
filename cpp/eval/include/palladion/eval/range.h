@@ -169,13 +169,16 @@ class RangeEvaluator {
   /// for every value the answer reaches: a read of the node's world or box, in its
   /// subtree or anywhere the subtree reads, sees the trial too; a value a clip takes
   /// once that may read it is refused (no scene holds a trial). Refused where a value
-  /// may be NaN or a point may leave the finite range.
+  /// may be NaN or a point may leave the finite range. ExprPath points are enclosed
+  /// separately before taking minima and maxima; for a trim or dash the source points
+  /// as well as the cut must hold over the range to use the evaluator's own cut.
   std::optional<SweptBox> box(std::uint32_t node, std::int64_t t0, std::int64_t t1, ir::Diagnostics& diagnostics,
                               const std::array<Interval, 2>* origin = nullptr) const;
 
   /// What `node`'s subtree may draw over [t0, t1): an obstacle's footprint, as
   /// FootprintBoxes. A path counts by its untrimmed points (a trimmed or dashed piece
-  /// lies in the hull of the segment it is cut from); the snapshot's draw tests
+  /// lies in the hull of the segment it is cut from), including an ExprPath whose
+  /// coordinates are enclosed over time and live reads; the snapshot's draw tests
   /// (scene.h opacity_shows, fill_shows, stroke_shows), applied to upper bounds, decide
   /// whether a node, its fill and its stroke may draw, the stroke test asked of the width
   /// the stroke is drawn at (scene.h stroke_width: StrokeWidth times the inherited
