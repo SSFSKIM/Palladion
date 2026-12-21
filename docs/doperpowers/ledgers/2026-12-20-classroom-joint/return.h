@@ -6,6 +6,9 @@
 #include "return-order.h"
 #include "return-pick.h"
 #include "return-view.h"
+#ifdef PQ_SCRUB
+#include "return-seek.h"
+#endif
 #include <bitset>
 
 namespace room::scatter {
@@ -128,6 +131,34 @@ public:
                 <<" total_B="<<edge.bytes()<<'\n';
         }
     }
+#ifdef PQ_SCRUB
+    // An optional temporary scrub on the already published
+    // C recipient. No write access to the live picture or source.
+    // A cursor here names the preview only; on exit it must be back at C.
+    void scrub(Viewer& viewer,auto&& inspect){
+        check(current==2&&serial==6&&built==2,"unexpected preview origin");
+        const size_t before=bytes();
+        SeekLog direct;
+        direct.build(edges[0].order,edges[0].view,edges[1].order,edges[1].view);
+        check(before==bytes(),"composition retained input scratch");
+        size_t generation=0;
+        unsigned showing=current;
+        auto seek=[&](size_t ticket,unsigned to){
+            if(ticket!=generation||to!=2-showing)return false;
+            direct.apply(viewer.display);
+            showing=to;++generation;
+            return true;
+        };
+        check(!seek(0,1)&&seek(0,0)&&!seek(0,2),"stale preview accepted");
+        inspect(0);
+        check(seek(1,2)&&!seek(0,0)&&showing==current,"preview round trip");
+        inspect(2);
+        direct.print("AC");
+        cout<<"scrubExact previews="<<generation<<" examined="<<generation*viewer.display.size()
+            <<" direct_B="<<direct.bytes()<<" book_B="<<before<<" stale=1"
+            <<" inputViewPassesAdded=2 inputOrderPassesAdded=2\n";
+    }
+#endif
     void finish(const Viewer& viewer)const{
         check(current==2&&built==2&&serial==6,"incomplete history");
         check(viewer.delivered==viewer.display.size()+3*(edges[0].order.size()+edges[1].order.size()),
@@ -149,6 +180,9 @@ inline void verifyReturn(const Audit& ref,const Store& store,const Picture& pict
 
 inline void run(const World& w,char** files){
     orderLogControls();lightLogControls();pickLogControls();viewLogControls();
+#ifdef PQ_SCRUB
+    seekLogControls();
+#endif
     int first=-1;
     Store store(files[0],first);
     check(first==200&&store.size()==16200,"wrong history root");
@@ -214,6 +248,31 @@ inline void run(const World& w,char** files){
             <<" steps="<<16*store.size()<<" linear=1 codes=1 picks=1 viewer=1\n";
     }
     book.finish(viewer);
+#ifdef PQ_SCRUB
+    // Independent post-publication census: it never chooses a record
+    // or dictates the order in which either side is decoded.
+    book.scrub(viewer,[&](unsigned v){viewer.verify(audit[v].picture);});
+    size_t net=0,tagOnly=0,both=0,returned=0;
+    auto sameRGB=[](V x,V y){
+        const auto a=motion_detail::rounded(x),b=motion_detail::rounded(y);
+        return a.x==b.x&&a.y==b.y&&a.z==b.z;
+    };
+    for(size_t i=0;i<store.size();++i)for(int f=0;f<2;++f){
+        const auto& a=audit[0].picture[i][f];
+        const auto& b=audit[1].picture[i][f];
+        const auto& c=audit[2].picture[i][f];
+        auto colour=[&](const auto& x,const auto& y){
+            return !sameRGB(x.codes.base,y.codes.base)||!sameRGB(x.codes.edit,y.codes.edit);
+        };
+        bool changed=colour(a,c),tag=a.selected!=c.selected;
+        net+=changed||tag;
+        tagOnly+=!changed&&tag;
+        both+=changed&&tag;
+        returned+=!(changed||tag)&&(colour(a,b)||a.selected!=b.selected);
+    }
+    cout<<"scrubAuditOnly net="<<net<<" tagOnly="<<tagOnly<<" both="<<both
+        <<" changedThenRestored="<<returned<<'\n';
+#endif
     cout<<"returnControls missing=1 jump=1 duplicate=1 stale=1 stable=1\n";
     cout<<"scatterAudit snapshots=3"<<std::endl;
     for(int r=0;r<3;++r)
