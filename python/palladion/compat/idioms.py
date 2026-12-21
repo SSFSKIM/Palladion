@@ -55,7 +55,7 @@ _HISTORICAL = {
     "wait_until": "for a measured wait of F frames use `Wait((F - 0.5) / fps, frozen_frame=False)`",
     "pause": "for a pause of d seconds use `Wait(d, frozen_frame=True)`",
     "renderer": (
-        "keep the time in the script, under `Scene(frame_clock=\"manim\")`, each length raised to one frame "
+        "skip zero-length plays and waits. Count each positive duration raised to one frame "
         "(`1 / fps`) where it is shorter, as Manim's `validate_run_time` raises it: add "
         "`len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static "
         "`Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene "
