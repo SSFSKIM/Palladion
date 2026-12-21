@@ -3766,7 +3766,8 @@ TEST(DeviceRoom, WaitOnYield) {
   expectRed(passOpen(WorldConfig::PassOpen::Always, true), Mutation::WaitOnYield, "return: stranded Device ticket");
 }
 TEST(DeviceRoom, ReaderKeepsFailedBinding) {
-  // gpu.h:1118–20 allows a Failed output to be rebound for production. The hazard is the reader
+  // gpu.h, ProductState::Failed ("a later recording may produce it again") allows a Failed output
+  // to be rebound for production. The hazard is the reader
   // retaining that old Failed handle after the producer got its replacement (instance.h:154–56).
   expectRed(passOpen(WorldConfig::PassOpen::Once), Mutation::ReaderKeepsFailedBinding, "product: reader kept");
 }

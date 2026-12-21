@@ -623,7 +623,8 @@ void World::serveReturned() {
     // A waiter whose retry the pool now serves is called; the calls are actions of their own, in no order.
     for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
       const auto w = waits3.find(it->first);
-      // gpu.h:800–805: any marked root credit calls the registered
+      // gpu.h, Refusals ("its root's room ... on a marked change under its root since the
+      // refusal"): any marked root credit calls the registered
       // ticket, even after the position ended and its need disappeared.
       const bool retired = w != waits3.end() && !needs.contains(w->second.owner);
       const bool further = retired || (!growWaiting && w != waits3.end() && credit3(it->second, w->second.master) &&

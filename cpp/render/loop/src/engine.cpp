@@ -1875,7 +1875,8 @@ void Engine::registerPlacement(Req req, gpu::RoomTicket ticket, bool product) {
       ticket = it->second.ticket;
     }
   }
-  // gpu.h:478–480,568–581,1657–1663. Product tickets have device
+  // gpu.h: the Wait tickets' guarantee (refusal list), Budget::whenRoom
+  // ("Room") and Device's closing ("calls no room waiter"). Product tickets have device
   // scope. The layer owns the callback until its event, which may never
   // come; close calls no waiter. Neither the first registration nor a
   // recheck may require a live inbox after interest has ended.
