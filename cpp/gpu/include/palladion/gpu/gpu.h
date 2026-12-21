@@ -790,8 +790,8 @@ struct SurfaceAnswer {
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit:
 // each part takes an exact idle chunk of its shape when there is one, else fresh memory, else (Reservation::noLoan
 // clear: for an admission, its own; for a placement's chunk, its frame's admission's) the smallest larger idle chunk
-// of its kind, lent. Commit when some combination fits, held + fresh <= L (the
-// fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
+// of its kind, lent. Commit when some combination fits: it makes nothing new (fresh == 0: exact matches and loans
+// only, which a pool over a lowered limit still serves) or held + fresh <= L (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
 // idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the
 // shortfall to their free, the least recently used first, and returns holding nothing. Else Wait.
 // A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
