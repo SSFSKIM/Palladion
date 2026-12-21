@@ -2,7 +2,9 @@
 Generate CLOCK before the earlier dense eight-tick control FRESH1. Recheck
 --verify [CLOCK FRESH1] on the same ordered paths before launching playback.
 For the independent 48-left stream, use a separate fresh PLD_CUT_EXPORT
-and prefix both generation and verification with --nested.
+and prefix both generation and verification with --nested. Add --stream
+after --nested to resolve two mixed previews before realizing their side
+samples (read room.txt from stdin); --stream --verify requires this export.
 """
 import json
 import os
@@ -18,6 +20,8 @@ from beam_revision import (ROOT, BUILD, CPU, IR, DAEMON, EXPORT, SCRIPT, SOURCE,
 
 SENDER = BUILD / "bin/pq-beam-clock"
 FILES = ("CLOCK", "FRESH1")
+SPLIT = ("CENTRES", "SIDES", "CENTRES.open")
+STREAM = BUILD / "bin/pq-beam-stream"
 BIND = "CLOCK-BINDING.json"
 # SDK B and the independent 8-left full panel from 199d5fc2a and fba7efefe.
 B = ("cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3",
@@ -44,7 +48,7 @@ def ordered(paths):
          "wrong order or export instance")
 
 
-def verify(paths):
+def verify(paths, require_split=False):
     ordered(paths)
     binding = EXPORT/BIND
     need(binding.is_file() and not binding.is_symlink(), "missing clock binding")
@@ -55,6 +59,13 @@ def verify(paths):
     need(pins == meta["streams"] and pins["FRESH1"] == CONTROL, "changed clock or wrong control")
     need(meta["sent"] == meta["read"] and len(meta["sent"]["records"]) == 2 and
          len(meta["sent"]["steps"]) == 2, "unverified clock")
+    need(not require_split or "split" in meta, "not a mixed stream export")
+    if "split" in meta:
+        need(SETTINGS["poses"] == 48 and digest(STREAM) == meta["stream_sender"],
+             "wrong mixed producer or clock")
+        actual = {name: fingerprint(EXPORT/name) for name in SPLIT}
+        need(actual == meta["split"], "mixed publication changed")
+        print("splitBound", *SPLIT, "recheck_B", sum(v[0] for v in actual.values()), flush=True)
     print("CLOCK BOUND", *FILES, "manifest_sha256", digest(binding),
           "manifest_B", binding.stat().st_size, "recheck_B", sum(v[0] for v in pins.values()), flush=True)
 
@@ -103,16 +114,16 @@ def main(root, stream=False):
     # In this mode publish the actual mixed images before even creating
     # the dense reference. Use the same verified package in both processes.
     if stream:
-        stages = (EXPORT/"CENTRES", EXPORT/"SIDES")
-        need(all(not os.path.lexists(p) for p in stages), "occupied stream paths")
-        sender = BUILD / "bin/pq-beam-stream"
-        print("splitSender", digest(sender), "package", B[0], flush=True)
+        stages = [EXPORT/name for name in SPLIT[:2]]
+        need(all(not os.path.lexists(EXPORT/name) for name in SPLIT), "occupied stream paths")
+        stream_hash = digest(STREAM)
+        print("splitSender", stream_hash, "package", B[0], flush=True)
         # The mixed CPU film reads its pinned AgX files relative to the checkout.
-        sp.run([sender, "stream", pkg, B[0], *stages], cwd=ROOT, check=True, timeout=180)
-        sealed = [fingerprint(p) for p in stages]
+        sp.run([STREAM, "stream", pkg, B[0], *stages], cwd=ROOT, check=True, timeout=180)
+        sealed = {name: fingerprint(EXPORT/name) for name in SPLIT}
         need(not os.path.lexists(EXPORT/"CLOCK") and digest(pkg) == B[1],
              "premature reference or changed SDK input")
-        print("splitSealed", *sealed, flush=True)
+        print("splitSealed", json.dumps(sealed, sort_keys=True), flush=True)
     # No monolithic 128-pose key: the reference path exceeded the guard
     # even for one exposure. Compare all poses under a second grouping.
     clock, fresh = paths = [EXPORT/name for name in FILES]
@@ -147,14 +158,17 @@ def main(root, stream=False):
         print("REFUSED reversed CLOCK FRESH1")
     else:
         raise AssertionError("wrong order accepted")
+    if stream:
+        need(digest(STREAM) == stream_hash and
+             {name: fingerprint(EXPORT/name) for name in SPLIT} == sealed, "changed mixed packet")
+        sp.run([STREAM, "check-split", clock, *stages], cwd=root, check=True, timeout=60)
+        meta.update(stream_sender=stream_hash, split=sealed)
     with (EXPORT/BIND).open("x") as out:
         json.dump(meta, out, sort_keys=True)
-    verify(paths)
-    if stream:
-        need([fingerprint(p) for p in stages] == sealed, "changed mixed packet")
-        sp.run([sender, "check-split", clock, *stages], cwd=root, check=True, timeout=60)
+    verify(paths, stream)
     print("PASS clock sender wire_B", pins["CLOCK"][0], "control_B", pins["FRESH1"][0],
-          "stream_hash_reads_B", 3*pins["CLOCK"][0]+2*pins["FRESH1"][0],
+          "stream_hash_reads_B", 3*pins["CLOCK"][0]+2*pins["FRESH1"][0]+
+          (3*sum(v[0] for v in sealed.values()) if stream else 0),
           "children_maxrss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
 
 
@@ -168,11 +182,13 @@ if __name__ == "__main__":
         args = args[1:]
         SENDER = BUILD / "bin/pq-beam-clock48"
         SETTINGS = dict(SETTINGS, poses=48)
+    stream = args[:1] == ["--stream"] and SETTINGS["poses"] == 48
+    if stream:
+        args = args[1:]
     if args[:1] == ["--verify"]:
-        verify(args[1:] or [EXPORT/name for name in FILES])
+        verify(args[1:] or [EXPORT/name for name in FILES], stream)
     else:
-        stream = args == ["--stream"] and SETTINGS["poses"] == 48
-        need(not args or stream, "usage: beam_clock.py [--nested [--stream < room.txt]] [--verify [CLOCK FRESH1]]")
+        need(not args, "usage: beam_clock.py [--nested [--stream]] [--verify [CLOCK FRESH1]]")
         tmp = Path(os.environ["TMPDIR"])
         need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
         need(all(p.is_file() for p in (CPU, SENDER, DAEMON, IR)), "missing binaries")

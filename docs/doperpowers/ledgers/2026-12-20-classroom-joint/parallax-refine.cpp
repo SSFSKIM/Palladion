@@ -40,6 +40,10 @@
 #include "parallax-light.h"
 #include "parallax-exact-light.h"
 #include "parallax-geometry.h"
+#ifdef PQ_STREAM_CLOCK
+#include "../../../../perf/c11/pq_incremental/n1/beam_open_stream.h"
+#include "parallax-pick.h"
+#endif
 #include <functional>
 #include <cstring>
 #include <filesystem>
@@ -116,8 +120,15 @@ struct Split {
     }
 };
 
+#ifdef PQ_STREAM_CLOCK
 void verifyPackets(const char* full,const char* centre,const char* side){
     Reader48 dense(full);
+    const pqbeam::OpeningStream open(string(centre)+".open");
+    for(int f=0;f<2;++f){
+        check(open.opening(f)==dense.tick(f,0),"wrong opening time");
+        for(int i=0;i<count;++i)
+            check(open.label(i,f)==dense.at(i,f,0).owner,"opening label differs from stock");
+    }
     Split src(centre);
     src.sides.emplace(side);
     long fans=0;
@@ -134,8 +145,10 @@ void verifyPackets(const char* full,const char* centre,const char* side){
             }
         }
     }
-    cout<<"splitAgreement records="<<2*24*count<<" edges="<<fans<<" mismatches=0\n";
+    cout<<"splitAgreement records="<<2*24*count<<" edges="<<fans
+        <<" labels="<<2*count<<" mismatches=0\n";
 }
+#endif
 
 // Chronological control: independent stock geometry, current All and
 // unbroken resolve, with no path table, lighting cache or stored centres.
@@ -319,6 +332,7 @@ void run(const World& w,const Reader& reference,const Reader48& src){
 } // namespace room::refine
 
 #ifdef PQ_STREAM_CLOCK
+#include "parallax-display.h"
 void streamPlayback(const char* centres,const char* sides,const std::function<void(bool)>& emit){
     using namespace room::refine;
     const room::World w(std::cin);
@@ -327,17 +341,31 @@ void streamPlayback(const char* centres,const char* sides,const std::function<vo
     std::array<Stage,2> stages;
     std::array<Pair,2> images;
     emit(false);
+    const auto labelPath=std::string(centres)+".open";
+    const pqbeam::OpeningStream open(labelPath);
+    const room::parallax::OpeningPicks picks(w,open);
     Split src(centres);
-    for(int f=0;f<2;++f)images[f].preview=stages[f].preview(w,src,sites,f);
+    std::array<display::Delivery,2> receivers{display::Delivery(0),display::Delivery(1)};
+    for(int f=0;f<2;++f){
+        images[f].preview=stages[f].preview(w,src,sites,f);
+        receivers[f].preview(images[f].preview,picks,f);
+    }
     room::check(!std::filesystem::exists(sides),"premature side packet");
     std::cout<<"splitReady frames=2 poses=16 pilot_B="<<std::filesystem::file_size(centres)
+             <<" opening_B="<<std::filesystem::file_size(labelPath)<<" openingDecoded_B="<<open.bytes()
+             <<" picks_B="<<picks.bytes()<<" auditDepth_B="<<picks.auditBytes()
              <<" decoded_B="<<src.centres.bytes()<<" side_B=0 retainedLight_B="
              <<stages[0].pilot.bytes()+stages[1].pilot.bytes()<<std::endl;
     emit(true);
     src.sides.emplace(sides);
-    for(int f=0;f<2;++f)images[f].final=stages[f].finish(w,src,sites,f);
+    for(int f=0;f<2;++f){
+        images[f].final=stages[f].finish(w,src,sites,f);
+        receivers[f].finish(images[f].final,picks,f);
+    }
     std::cout<<"splitComplete frames=2 newPoses=32 side_B="<<std::filesystem::file_size(sides)
              <<" decodedSide_B="<<src.sides->bytes()<<std::endl;
+    picks.verify(w,open,src.centres);
+    pqbeam::openingStreamControls();
     for(int f=0;f<2;++f){
         images[f].preview.compare(fresh(w,src,sites,f,8,"stock8"));
         images[f].final.compare(fresh(w,src,sites,f,24,"stock24"));

@@ -1,4 +1,4 @@
-// Private dense Screen clock. No camera, 3D, donor or reference input to send.
+// Private Screen clock. No camera, 3D, donor or reference input to send.
 // Realize bounded groups of the actual SDK ticks. No 128-step frame key.
 #include <algorithm>
 #include <array>
@@ -29,6 +29,13 @@
 #include "geometry_local.h"
 #include "perf/pq_shot/beam_clock.h"
 #include "perf/c11/pq_incremental/n1/beam_time.h"
+#ifdef PQ_STREAM_CLOCK
+#include "palladion/ir/self_check.h"
+#include "perf/pq_shot/beam_opening.h"
+#include "perf/c11/pq_incremental/n1/beam_open_stream.h"
+#include "perf/pq_shot/beam_panel.h"
+#include "beam_cold.h"
+#endif
 
 namespace palladion::eval {
 std::vector<std::uint8_t> clock_slice(const SceneEvaluator&,std::span<const std::int64_t>);
@@ -171,6 +178,9 @@ template<int Count> struct Steps {
   std::array<ir::Hash,Count> values{};
   ir::Hash view{},tier{};
   size_t groups=0,bytes=0,max_bytes=0,draws=0;
+#ifdef PQ_STREAM_CLOCK
+  size_t strokes=0;
+#endif
   const schema::FrameSnapshot& accept(const std::vector<uint8_t>& data,
                                      std::span<const Tick> ticks,int start,int stride) {
     const auto& snap=*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
@@ -192,6 +202,9 @@ template<int Count> struct Steps {
       std::memcpy(words.data()+8,hash.bytes.data(),32);
       size_t p=40;
       for (const auto* d:*step.draws()) {
+#ifdef PQ_STREAM_CLOCK
+        strokes+=d->stroke()!=nullptr;
+#endif
         const uint32_t entity=d->entity();
         std::memcpy(words.data()+p,&entity,4);
         p+=4;
@@ -220,27 +233,101 @@ template<int Count> struct Steps {
   }
 };
 
+auto resourceFor(const eval::SceneEvaluator& e,size_t& fetch) {
+  return [&](const schema::Hash256& h) {
+    ir::Hash hash;
+    std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
+    auto value=e.resource(hash).value();
+    fetch+=value.size();
+    return value;
+  };
+}
+
+#ifdef PQ_STREAM_CLOCK
+// One gate per checked snapshot. Its support covers complete 64x4
+// tiles, not merely the 16 visible columns. Count original steps and
+// owners before this selection, but only admitted geometry afterwards.
+template<int Count>
+void coldLists(const schema::FrameSnapshot& snap,const t::PathResource& resource,
+               t::OverlayLists& lists,const char* role,int frame,const Steps<Count>& input) {
+  pq::cold::Cost cost;
+  pq::cold::Gate(cost).gather(snap,resource,lists);
+  size_t selected=0,paths=0,descriptors=lists.steps.capacity()*sizeof(t::DisplayList);
+  for (const auto& p:lists.paths)
+    paths+=sizeof(p)+p.points().capacity()*sizeof(curve::Point)+p.verbs().capacity()*sizeof(curve::Verb);
+  for (const auto& list:lists.steps) {
+    need(list.width==W && list.height==H,"panel viewport");
+    selected+=list.draws.size();
+    descriptors+=list.draws.capacity()*sizeof(t::Draw);
+  }
+  need(input.groups==1 && cost.inputs==input.draws && cost.expanded+cost.skip_stroke==input.strokes &&
+       cost.selected==selected && lists.steps.size()==Count,
+       "cold selection accounting");
+  std::cout<<"clockPanel frame="<<frame<<" role="<<role<<" poses="<<lists.steps.size()
+           <<" selected="<<selected<<" paths_B="<<paths<<" descriptors_B="<<descriptors
+           <<" lists_B="<<sizeof(lists)+paths+descriptors<<'\n';
+  cost.report(role);
+}
+
+size_t openings(const eval::SceneEvaluator& e,const char* path,auto& views,auto& tiers) {
+  need(ir::self_check(),"opening requires SDK self-check");
+  std::array<Tick,N> ticks;
+  std::array<std::array<uint32_t,M>,N> labels;
+  pqbeam::OpeningLabels picks;
+  std::cout<<"clockOpeningBegin frames="<<N<<std::endl;
+  for (int f=0;f<N;++f) {
+    const int frame=A+f;
+    // A real S=1 SDK snapshot. No centre colour, tap proxy, display
+    // strip build or transmission evaluation enters the opening query.
+    ticks[f]=clock_for(e,frame,1).front();
+    ir::Diagnostics diag;
+    const auto data=e.snapshot(frame,1,diag);
+    need(data && !diag.has_errors(),"SDK opening snapshot");
+    Steps<1> step;
+    const auto& snap=step.accept(*data,std::span<const Tick>(&ticks[f],1),0,1);
+    views[f]=step.view;
+    tiers[f]=step.tier;
+    size_t fetch=0;
+    t::OverlayLists lists;
+    coldLists(snap,resourceFor(e,fetch),lists,"opening",frame,step);
+    const auto owners=picks.gather(lists.steps.at(0));
+    need(owners.size()==M,"wrong opening extent");
+    std::copy(owners.begin(),owners.end(),labels[f].begin());
+    std::cout<<"clockOpeningFrame frame="<<frame<<" tick="<<ticks[f]<<" step="<<step.values[0].hex()
+             <<" snapshot_B="<<data->size()<<" resource_B="<<fetch<<" labels="<<owners.size()<<'\n';
+  }
+  picks.report();
+  const auto n=pqbeam::writeOpening(path,ticks,labels);
+  need(n && n==std::filesystem::file_size(path),"opening file size");
+  std::cout<<"clockOpeningSealed bytes="<<n<<" labels="<<N*M<<" ticks_B="<<sizeof(ticks)
+           <<" labels_B="<<sizeof(labels)<<" picker_B="<<sizeof(picks)<<std::endl;
+  return n;
+}
+#endif
+
 template<int Count,int Group>
 size_t send(const eval::SceneEvaluator& e,const char* path,auto schedule,auto bind) {
   static_assert(Count%Group==0 && (Group==8 || Group==16));
   need(!std::filesystem::exists(path),"existing CLOCK");
   wire::ClockWriter<Count> out(path);
+#ifdef PQ_STREAM_CLOCK
+  static_assert(Count==Group);
+  pqbeam::PanelHistory history;
+#else
   pqbeam::TimeHistory history;
   t::ThreadPool pool(1);
   t::StripBuilder builder(pool);
   t::StripBuffer stock;
+#endif
   for (int f=0;f<N;++f) {
     const int frame=A+f;
     const auto ticks=schedule(frame);
     need(ticks.size()==Count,"wrong packet schedule");
-    size_t fetch=0,draws=0,segments=0,commands=0,points=0;
-    auto resource=[&](const schema::Hash256& h) {
-      ir::Hash hash;
-      std::memcpy(hash.bytes.data(),h.bytes()->data(),32);
-      auto value=e.resource(hash).value();
-      fetch+=value.size();
-      return value;
-    };
+    size_t fetch=0,draws=0,points=0;
+#ifndef PQ_STREAM_CLOCK
+    size_t segments=0,commands=0;
+#endif
+    auto resource=resourceFor(e,fetch);
     Proof proof;
     Steps<Count> steps;
     for (int start=0;start<Count;start+=Group) {
@@ -249,20 +336,29 @@ size_t send(const eval::SceneEvaluator& e,const char* path,auto schedule,auto bi
       const auto& snap=steps.accept(bytes,group,start,1);
       bind(f,steps.view,steps.tier);
       t::OverlayLists lists;
+#ifdef PQ_STREAM_CLOCK
+      coldLists(snap,resource,lists,Count==K?"centres":"sides",frame,steps);
+#else
       t::overlay_lists(snap,W,H,resource,t::kFlattenTolerance,lists);
+#endif
       need(lists.steps.size()==Group,"missing expanded steps");
       for (const auto& p:lists.paths) points+=p.points().size();
       for (int k=0;k<Group;++k) {
         const int j=start+k;
         const auto& list=lists.steps[k];
+        draws+=list.draws.size();
+#ifdef PQ_STREAM_CLOCK
+        // An empty selection is a clear slab, not a missing step.
+        const auto rows=history.gather(list);
+#else
         need(!list.draws.empty() && list.width==W && list.height==H,"display list");
         builder.build(list,{},stock);
         need(stock.width==W && stock.height==H && stock.mode==t::Mode::Hybrid64 &&
              !stock.stats.gap_violations,"stock mode or gap");
-        draws+=list.draws.size();
         segments+=stock.stats.segments;
         commands+=stock.commands.size()/2;
         const auto rows=history.gather(list,stock);
+#endif
         need(rows.size()==M,"wrong slab");
         proof.add(ticks[j],[&](int i)->const Record&{return rows[i];});
         out.add(f,j,ticks[j],rows);
@@ -272,8 +368,12 @@ size_t send(const eval::SceneEvaluator& e,const char* path,auto schedule,auto bi
     std::cout<<"clockFrame frame="<<frame<<" count="<<ticks.size()<<" first="<<ticks.front()
              <<" last="<<ticks.back()<<" end="<<e.grid().frame_start(frame+1)
              <<" resource_B="<<fetch
+#ifdef PQ_STREAM_CLOCK
+             <<" selected_draws="<<draws<<" points="<<points<<'\n';
+#else
              <<" expanded_draws="<<draws<<" points="<<points<<" segments="<<segments
              <<" commands="<<commands<<'\n';
+#endif
     proof.report(frame,Count);
   }
   const auto n=out.finish();
@@ -295,7 +395,9 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
     absent(name);
     return fs::canonical(p.parent_path())/p.filename();
   };
-  need(target(centres)!=target(sides),"aliased stream outputs");
+  const auto opening=std::string(centres)+".open";
+  const auto c=target(centres),s=target(sides),o=target(opening.c_str());
+  need(c!=s && c!=o && s!=o,"aliased stream outputs");
 
   // SDK timestamps only. No snapshot, drawing or complementary packet
   // is prepared before the corresponding playback request.
@@ -310,8 +412,7 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
       return ticks;
     };
     auto bind=[&](int f,const ir::Hash& view,const ir::Hash& tier) {
-      if constexpr (pilot) { views[f]=view; tiers[f]=tier; }
-      else need(views[f]==view && tiers[f]==tier,"changed view or Tier 1 across stream");
+      need(views[f]==view && tiers[f]==tier,"changed view or Tier 1 since opening");
     };
     std::cout<<"clockStreamBegin packet="<<(pilot?"centres":"sides")
              <<" frames="<<N<<" poses_per_frame="<<Count<<std::endl;
@@ -320,7 +421,7 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
   };
 
   Delivery order;
-  size_t centreBytes=0,sideBytes=0;
+  size_t openingBytes=0,centreBytes=0,sideBytes=0;
   auto present=[](const char* path,size_t bytes) {
     need(fs::symlink_status(path).type()==fs::file_type::regular && bytes && fs::file_size(path)==bytes,
          "absent stream output or wrong size");
@@ -330,10 +431,16 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
     absent(sides);
     if (!extra) {
       absent(centres);
+      absent(opening.c_str());
+      openingBytes=openings(e,opening.c_str(),views,tiers);
+      present(opening.c_str(),openingBytes);
+      absent(centres);
+      absent(sides);
       centreBytes=produce.template operator()<K>(centres);
       present(centres,centreBytes);
       absent(sides);
     } else {
+      present(opening.c_str(),openingBytes);
       present(centres,centreBytes);
       sideBytes=produce.template operator()<2*K>(sides);
       present(sides,sideBytes);
@@ -343,11 +450,13 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
              <<" bytes="<<(extra?sideBytes:centreBytes)<<" records="<<N*M*(extra?2*K:K)<<std::endl;
   });
   order.complete();
+  present(opening.c_str(),openingBytes);
   present(centres,centreBytes);
   present(sides,sideBytes);
   orderControls();
   std::cout<<"clockStreamTotal groups="<<2*N<<" poses="<<N*3*K<<" records="<<N*3*K*M
            <<" centres_B="<<centreBytes<<" sides_B="<<sideBytes
+           <<" opening_groups="<<N<<" opening_labels="<<N*M<<" opening_B="<<openingBytes
            <<" grid_capacity_B="<<(grid[0].capacity()+grid[1].capacity())*sizeof(Tick)
            <<" section_hashes_B="<<sizeof(views)+sizeof(tiers)<<'\n';
 }
@@ -429,6 +538,11 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control,ch
 int main(int argc,char** argv) try {
 #ifdef PQ_STREAM_CLOCK
   if(argc==5 && std::string_view(argv[1])=="check-split"){
+    // Only in the post-seal process: challenge the producer's cold
+    // rejection, class contacts and label-only query against stock.
+    palladion::pq::cold::controls();
+    pqbeam::panelControls();
+    pqbeam::openingControls();
     room::refine::verifyPackets(argv[2],argv[3],argv[4]);
     return 0;
   }
