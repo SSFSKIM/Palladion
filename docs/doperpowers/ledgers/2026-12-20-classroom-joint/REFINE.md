@@ -95,6 +95,29 @@ were outside the mask. On zoom, misses were 580 vs 424; on pulse,
 [metric definitions](../../../../perf/c11/pq_incremental/n1/refine_score.md)
 separate lost motion, rate switches, and spatial boundaries.
 
+### Does it beat a new sixteen-sample image?
+
+For a one-pass render, [16mid](HOLDOUT.md) is another alternative.
+For an editor already holding the eight pilot instants, **24mid
+needs the same sixteen new times by count**, but at different
+locations. It preserves all eight earlier evaluations. This does not
+hold for a preview that started on the legacy eight left edges.
+
+| Pair | Jump RMS on moving sites: 16 / mixed / 24 | Peak on all sites: 16 / mixed / 24 |
+|---|---:|---:|
+| Parallax | .567 / .261 / .234 | 11.54 / 22.81 / 5.18 |
+| Zoom | 1.389 / .784 / .530 | 11.94 / 21.67 / 4.75 |
+| Pulse | .566 / .360 / .360 | 5.22 / 3.16 / 3.16 |
+
+All use the same rounded motion cohort from 64mid. The first two
+mixed results improve the typical error but **roughly double the
+worst error** versus uniform sixteen. Of 214 and 109 rounded jump
+differences from uniform 24, 159 and 80 were at sites that switched
+rates. The rest stayed at the pilot rate in both frames. In
+particular, on zoom, the worst residual versus 24mid was 18.31
+while the switch-only peak was 15.77. Protecting switch sites
+alone would still miss that pixel.
+
 ### Adding one ring
 
 After seeing the [first three results](refine-first.counts), we
@@ -161,7 +184,7 @@ added variation checks, separate comparison charges, logical strip
 sizes and single-slab held admission. The first three cases retained
 identical pilot, mixed and dense hashes, score lines and delivery
 rows. The 24-tick resource audit uses the entire ordered grid,
-not just the contiguous eighths or the extra subset.
+not just contiguous groups of eight or the extra subset.
 
 ## Exact alternative: two independent change histories
 
