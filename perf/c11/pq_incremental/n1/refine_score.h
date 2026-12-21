@@ -121,6 +121,51 @@ struct Switches {
         stableRef+=!p&&!q&&m&&staticReference;
     }
 };
+// Diagnostic only, after every arm is sealed. Model adding one 4x4
+// ring to the pilot mask without consulting any reference to select it.
+// This is an error and sample-count comparison, not replay work.
+inline bool neighbour(Flags mask,int x,int y){
+    for(int j=std::max(0,y-1);j<=std::min(height/4-1,y+1);++j)
+        for(int i=std::max(0,x-1);i<=std::min(width/4-1,x+1);++i)
+            if(mask[j*(width/4)+i])return true;
+    return false;
+}
+
+inline void halo(Image pilot,Image full24,Image reference,Flags flags){
+    Stat gap[3],error[3];
+    std::array<std::size_t,2> selected{},added{};
+    Switches switches;
+    for(int y=0;y<height;y+=4)for(int x=0;x<width;x+=4){
+        bool high[2];
+        for(int f=0;f<2;++f){
+            auto mask=flags.subspan(f*blocks,blocks);
+            high[f]=neighbour(mask,x/4,y/4);
+            require(!mask[block(x,y)]||high[f],"lost refinement seed");
+            selected[f]+=high[f];
+            added[f]+=high[f]&&!mask[block(x,y)];
+        }
+        for(int j=y;j<y+4;++j)for(int i=x;i<x+4;++i){
+            const int p=j*width+i,q=p+count;
+            const auto& a=high[0]?full24[p]:pilot[p];
+            const auto& b=high[1]?full24[q]:pilot[q];
+            const Sample ga(a,full24[p]),gb(b,full24[q]);
+            const Sample ea(a,reference[p]),eb(b,reference[q]);
+            gap[0].add(i,j,ga.error);gap[1].add(i,j,gb.error);
+            gap[2].add(i,j,gb.error-ga.error);
+            error[0].add(i,j,ea.error);error[1].add(i,j,eb.error);
+            error[2].add(i,j,eb.error-ea.error);
+            switches.add(i,j,high[0],high[1],{pilot[q],pilot[p]},ga,gb,ea.ref==eb.ref);
+        }
+    }
+    std::cout<<"refineHalo model=1 blocks="<<selected[0]+selected[1]
+             <<" added="<<added[0]+added[1]<<" switches="<<switches.transitions
+             <<" introducedStatic="<<switches.stableRef<<" erased="<<switches.erased<<'\n';
+    const char* field[]{"first","second","jump"};
+    for(int k=0;k<3;++k){
+        gap[k].print("halo-24mid",field[k],"full");
+        error[k].print("halo",field[k],"full");
+    }
+}
 } // namespace metric
 
 inline void selectMask(const auto& p,std::span<std::uint8_t> mask){
@@ -159,11 +204,18 @@ inline void score(metric::Image pilot,metric::Image mixed,metric::Image full24,m
     std::cout<<"refineSwitch pixels="<<s.transitions<<" blocks="<<s.transitions/16
              <<" movingOnlyMixed="<<s.introduced<<" movingOnlyMixedStatic64="<<s.stableRef
              <<" staticOnlyMixed="<<s.erased<<'\n';
+    m::halo(pilot,full24,ref64,maskPair);
     std::cout.precision(precision);
 }
 
 inline void scoreControls(){
     pqhold::scoreControls();
+    std::vector<uint8_t> edge(metric::blocks);
+    edge[0]=1;
+    edge.back()=1;
+    metric::require(metric::neighbour(edge,1,1)&&!metric::neighbour(edge,2,0)&&
+                    !metric::neighbour(edge,479,0)&&metric::neighbour(edge,478,268),
+                    "halo boundary or recursive expansion");
     namespace m=metric;
     // The last lane of a 4x4 cell changes only point alpha and returns;
     // another across a 64-column boundary changes at the final sample.
