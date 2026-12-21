@@ -49,7 +49,33 @@ def test_summary_counts_reviewed_edits_once_not_sampled_positions():
         audit.score(record)
 
 
-@pytest.mark.skipif(not all(p.exists() for p in suite.TOOLS), reason="release tools")
+def test_chapter_cells_can_move_without_new_content_or_miss_a_new_frame():
+    a = list(range(24))
+    shifted = audit.repair(a, [0]+a)
+    assert shifted["different_cells"] > 0
+    assert shifted["novel_positions"] == shifted["novel_cells"] == 0
+    a2 = a.copy()
+    a2[11] = 99
+    hidden = audit.repair(a, a2)
+    assert hidden["novel_positions"] == 1
+    assert hidden["different_cells"] == hidden["novel_cells"] == 0
+
+
+def test_frozen_panel_replays_every_selected_pair():
+    rows = audit.recorded()
+    assert len({r["name"] for r in rows}) == len(rows) == 21
+    assert sum(len(r["samples"]) for r in rows) == 255
+    for r in rows:
+        report = audit.score(r)
+        assert report["targeted"]["cell"] >= max(1, report["uniform"]["cell"])
+        for s in r["samples"].values():
+            assert s["cell"][0] <= s["frame"][0]
+            assert s["cell"][1] <= s["frame"][1]
+
+
+@pytest.mark.skipif(not all(p.exists() for p in [
+    *suite.TOOLS, suite.BIN/"pld-overlay-pdl", suite.BIN/"pld-tier0"
+]), reason="release and CPU raster tools")
 def test_real_contact_sheet_samples_keep_the_short_highlight():
     row = audit.measure("linearity_native")
     assert len(row["changed"]) == 57

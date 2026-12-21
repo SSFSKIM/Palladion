@@ -15,11 +15,25 @@ from . import parts, suite
 from .evidence import require
 
 
-def _choices(n, changed):
-    require(n >= 12 and changed and sorted(set(changed)) == changed
-            and 0 <= changed[0] <= changed[-1] < n, "need changed positions on a full sheet")
+def spread(n):
     # jobs.cpp spread(), nearest of k*(n-1)/11; no ties with this denominator.
-    uniform = [(k*(n-1) + 5)//11 for k in range(12)]
+    require(n >= 12, "need a full sheet")
+    return [(k*(n-1) + 5)//11 for k in range(12)]
+
+
+def repair(before, after):
+    """Decoded full pictures, each version sampled at its own length. Not downscaled."""
+    old, new = spread(len(before)), spread(len(after))
+    prior = set(before)
+    return dict(novel_positions=sum(k not in prior for k in after),
+                novel_cells=sum(after[i] not in prior for i in new),
+                different_cells=sum(before[i] != after[j] for i, j in zip(old, new, strict=True)))
+
+
+def _choices(n, changed):
+    require(changed and sorted(set(changed)) == changed
+            and 0 <= changed[0] <= changed[-1] < n, "need changed positions on a full sheet")
+    uniform = spread(n)
     targeted = uniform.copy()
     if not set(uniform).intersection(changed):
         mid = changed[(len(changed)-1)//2]
@@ -104,7 +118,14 @@ def score(row):
     return report
 
 
+def recorded():
+    path = Path(__file__).with_name("sheet-audit.json.gz")
+    return json.loads(gzip.decompress(path.read_bytes()))
+
+
 if __name__ == "__main__":
+    from .panel import ripple
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, help="write a fresh panel instead of reading the archive")
     args = parser.parse_args()
@@ -113,7 +134,8 @@ if __name__ == "__main__":
         with args.build.open("xb") as f:
             f.write(gzip.compress(json.dumps(rows, separators=(",", ":")).encode(), mtime=0))
     else:
-        path = Path(__file__).with_name("sheet-audit.json.gz")
-        rows = json.loads(gzip.decompress(path.read_bytes()))
+        rows = recorded()
     for r in rows:
         print(json.dumps(dict(name=r["name"], **score(r))))
+    for r in ripple.load():
+        print(json.dumps(dict(project=r["project"], **repair(r["before"], r["final"]))))
