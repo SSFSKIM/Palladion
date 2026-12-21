@@ -82,7 +82,7 @@ class Film {
     long bypass=0,bypassEdit=0;
     ink::TimeBill bill;
     size_t next=0,finished=0,waiting=0,after=0,encodes=0;
-    long repeats=0;
+    long repeats=0,selfChecks=0;
     int pose=0;
     long opaqueSteps=0,opaqueHeld=0,skySkipped=0,singleRun=0,distinct=0;
     long sumRead=0,sumWrite=0,prefixRead=0,prefixWrite=0,altRead=0,altWrite=0;
@@ -183,7 +183,13 @@ public:
             if(!change){
                 ++repeats;
                 change=&prev;
-                opaqueHeld+=prev.a==1;
+                // At the first hold only, prove reflexivity. A NaN
+                // point tap would split even a bit-identical tuple.
+                selfChecks+=pose==s.start+1;
+                if(pose==s.start+1&&!(prev==prev)){
+                    close(s,prev);
+                    s.start=static_cast<unsigned char>(pose);
+                }else opaqueHeld+=prev.a==1;
             }else{
                 ++bill.comparisons;
                 if(!(*change==prev)){
@@ -238,7 +244,7 @@ public:
         std::cout<<"scatterFilm stage="<<label<<" frame="<<200+f<<" sites="<<finished
             <<" singleRun="<<singleRun<<" opaqueSteps="<<opaqueSteps<<" opaqueHeld="<<opaqueHeld
             <<" skySkipped="<<skySkipped<<" splitSteps="<<distinct<<" forkSites="<<edits.used
-            <<" finalEncodes="<<encodes<<" clearKeys="<<paint.clear
+            <<" selfChecks="<<selfChecks<<" finalEncodes="<<encodes<<" clearKeys="<<paint.clear
             <<" sharedKeys="<<paint.shared<<" privateSites="<<paint.spill.used
             <<" sums="<<sums.used<<" prefixes="<<prefixes.used<<" slot_B="<<sizeof(Slot)
             <<" total_B="<<bytes()<<" stockRuns_B="<<finished*sizeof(ink::Runs)<<'\n';
@@ -355,6 +361,6 @@ inline void filmControls(){
               "view bypass drift");
     }
     check(misses.bypass==n-64&&misses.bypassEdit==1&&!misses.view.matches(),"view probe cutoff");
-    std::cout<<"scatterFilmControls mixed=1 bypass=1 sites="<<n<<" pointSplit=1 spill=1 lateFork=1 reverseFinish=1\n";
+    std::cout<<"scatterFilmControls mixed=1 nanTap=1 bypass=1 sites="<<n<<" pointSplit=1 spill=1 lateFork=1 reverseFinish=1\n";
 }
 } // namespace room::scatter
