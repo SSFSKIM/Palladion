@@ -43,7 +43,7 @@ class Source {
     bool coldInput=false,loaded=false;
     struct Access {
         size_t pixels=0,slots=0,active=0,owners=0,ownerBytes=0;
-        size_t reads=0,implicit=0,rawBytes=0,hard=0,edges=0,lists=0,fans=0,peak=0;
+        size_t reads=0,implicit=0,rawBytes=0,hard=0,edges=0,lists=0,fans=0,endBytes=0,peak=0;
     };
     mutable Access access;
 
@@ -147,7 +147,7 @@ class Source {
                 }
             }
             // Cumulative ends in boundary rank order. Plain binary64
-            // edges: no second fan decoder or per-step heap at replay.
+            // edges: no second fan decoder or stored vector per step.
             U end=0;
             for(U mask=e.hard;mask;mask&=mask-1){
                 end+=U(s.steps[std::countr_zero(mask)].edges.size());
@@ -194,7 +194,7 @@ public:
     U owner(size_t i,int f)const{
         frame(f);++access.owners;
         const auto& e=item(i);
-        const bool second=f&&(e.address&label1)&&load<U>(body(e)+(e.address&label0?4:0));
+        const bool second=f&&(e.address&label1);
         if(!second&&!(e.address&label0))return 0;
         access.ownerBytes+=4;
         return load<U>(body(e)+(second&&(e.address&label0)?4:0));
@@ -228,6 +228,7 @@ public:
         if(!(e.hard&b))return {};
         const U rank=std::popcount(e.hard&(b-1));
         const Byte* ends=body(e)+e.directory();
+        access.endBytes+=rank?8:4;
         const U first=rank?load<U>(ends+4*(rank-1)):0;
         const U end=load<U>(ends+4*rank);
         const Byte* data=ends+4*std::popcount(e.hard);
@@ -241,6 +242,12 @@ public:
     }
     void print(const char* label)const{
         const size_t raw=9*(updates-full)+16*full;
+        // The active Store::at decoder and append scratch do not
+        // overlap; charge both here as a conservative upper bound.
+        // Pages count requested bytes, not allocator overhead.
+        const size_t scratch=sizeof(Entry)+sizeof(Raw)+sizeof(boundary::Edge)+
+            (coldInput?sizeof(pqbeam::tape::Reader)+sizeof(pqbeam::tape::Fans)+
+                       sizeof(pqbeam::tape::Words):0);
         check(loaded&&compares==16*size()&&
               payload==4*starts+raw+4*lists+fans*sizeof(boundary::Edge),"scatter source accounting");
         std::cout<<"scatterSource stage="<<label<<" sites="<<size()<<" endpoints="<<activeHalves
@@ -252,14 +259,16 @@ public:
                  <<" directory_B="<<index.capacity()*sizeof(Entry)<<" pages="<<pages.size()
                  <<" pageHeaders_B="<<pages.capacity()*sizeof(Page)<<" slack_B="<<capacity-payload
                  <<" headerGrowth_B="<<growth<<" batch_B="<<bytes()
-                 <<" decodedSitePeak_B="<<decodedPeak<<" buildBound_B="<<bytes()+overlap+decodedPeak
-                 <<" borrowedDelta_B="<<borrowed<<'\n';
+                 <<" decodedSitePeak_B="<<decodedPeak<<" namedScratch_B="<<scratch
+                 <<" buildBound_B="<<bytes()+overlap+decodedPeak+scratch
+                 <<" borrowedDelta_B="<<borrowed<<" withDeltaBound_B="<<bytes()+overlap+decodedPeak+scratch+borrowed<<'\n';
         const auto& a=access;
         std::cout<<"scatterSourceRead stage="<<label<<" pixels="<<a.pixels<<" slots="<<a.slots
                  <<" active="<<a.active<<" openings="<<a.owners<<" reads="<<a.reads
                  <<" implicit="<<a.implicit<<" hard="<<a.hard<<" edgeRequests="<<a.edges
                  <<" lists="<<a.lists<<" fans="<<a.fans<<" raw_B="<<a.rawBytes
-                 <<" opening_B="<<a.ownerBytes<<" edgeCopy_B="<<a.fans*sizeof(boundary::Edge)
+                 <<" opening_B="<<a.ownerBytes<<" ends_B="<<a.endBytes
+                 <<" edgeCopy_B="<<a.fans*sizeof(boundary::Edge)
                  <<" returnedEdgePeak_B="<<a.peak<<'\n';
     }
 };
@@ -303,7 +312,7 @@ inline void sourceControls(){
     sample.edit(d);
     const auto bits=d.bits;
     const auto slots=d.index;
-    beam::Pair expected(std::move(d.changed),200);
+    beam::Pair expected(std::vector<pqbeam::Site>(d.changed),200);
     d={};
     check(sample.size()==4,"scatter site count");
     for(size_t i=0;i<sample.size();++i){
