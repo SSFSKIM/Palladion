@@ -51,6 +51,13 @@ constexpr size_t block(size_t i){return i/(4*W)*(W/4)+(i%W)/4;}
 
 void need(bool ok,const char* what){if(!ok)throw std::runtime_error(what);}
 template<class T>size_t bytes(const std::vector<T>& v){return v.capacity()*sizeof(T);}
+size_t stripBytes(const t::StripBuffer& s,bool capacity){
+    auto measure=[&]<class T>(const std::vector<T>& v){
+        return capacity?bytes(v):v.size()*sizeof(T);
+    };
+    return measure(s.tiles)+measure(s.commands)+measure(s.data)+measure(s.paints)+
+           measure(s.positions)+measure(s.simple)+measure(s.complex);
+}
 template<class T>std::string digest(std::span<const T> v){
     return ir::blake3({reinterpret_cast<const uint8_t*>(v.data()),v.size_bytes()}).hex();
 }
@@ -96,6 +103,38 @@ std::vector<Tick> complement(Clock pilot,Clock full){
     return extra;
 }
 
+// One byte per site, for one exposure only. These flags describe
+// instantaneous linear light, not the packed changes used by the policy.
+constexpr uint8_t At8=1,At24=2,At64=4;
+struct Within {
+    struct Counts {
+        size_t both=0,missed=0,extra=0,flat=0;
+        void add(bool test,bool ref){
+            if(ref)++(test?both:missed);
+            else ++(test?extra:flat);
+        }
+        void report(int frame,bool selected,const char* arm)const{
+            std::cout<<"refineWithin frame="<<frame<<" selected="<<selected<<" arm="<<arm
+                     <<" pixels="<<both+missed+extra+flat<<" refVaries="<<both+missed
+                     <<" testVaries="<<both+extra<<" both="<<both<<" missed="<<missed
+                     <<" extra="<<extra<<" flatBoth="<<flat<<'\n';
+        }
+    };
+    Counts low[2],high[2];
+    void add(uint8_t flags,bool selected){
+        low[selected].add(flags&At8,flags&At64);
+        high[selected].add(flags&At24,flags&At64);
+    }
+    const Counts& mixed(bool selected)const{return selected?high[1]:low[0];}
+    void report(int frame)const{
+        for(bool selected:{false,true}){
+            low[selected].report(frame,selected,"8mid");
+            high[selected].report(frame,selected,"24mid");
+            mixed(selected).report(frame,selected,"mixed");
+        }
+    }
+};
+
 void controls(){
     // Hand-built tick order; a retained pilot endpoint shifted by a
     // single Flick must fail, even if it was part of an SDK hold.
@@ -113,7 +152,16 @@ void controls(){
         try{(void)complement(small,full);}catch(const std::runtime_error&){rejected=true;}
         need(rejected,"accepted inexact nested pilot");
     }
-    std::cout<<"refineClockControls rates=2 shifted=2\n";
+    Within w;
+    for(bool selected:{false,true}){
+        w.add(At24|At64,selected); // a flash the pilot missed
+        w.add(At24,selected);      // 64 is not a superset of 24
+        w.add(At8|At24|At64,selected);
+    }
+    need(w.mixed(false).missed==1&&w.mixed(false).flat==1&&w.mixed(false).both==1&&
+         w.mixed(true).missed==0&&w.mixed(true).extra==1&&w.mixed(true).both==2,
+         "wrong intra-exposure cohorts");
+    std::cout<<"refineClockControls rates=2 shifted=2 variation=1\n";
     pq::holdout::openingControls();
     pqhold::lightControls();
     r::lightControls();
@@ -198,6 +246,7 @@ struct Source {
             points+=path.points().size();
             expanded+=bytes(path.points())+bytes(path.verbs());
         }
+        size_t peakPayload=0;
         int j=0;
         for(const auto& list:lists.steps){
             expanded+=bytes(list.draws);
@@ -207,6 +256,7 @@ struct Source {
                  strip.wide_w==64&&!strip.stats.gap_violations,"invalid stock geometry");
             commands+=strip.stats.commands;
             segments+=strip.stats.segments;
+            peakPayload=std::max(peakPayload,stripBytes(strip,false));
             if(dense){
                 t::resolve(strip,pool,layer);
                 need(layer.rgba.size()==4*P&&layer.alpha_at.size()==4*P&&layer.entity.size()==P,
@@ -224,8 +274,8 @@ struct Source {
                  <<" path_points="<<points<<" expanded_capacity_B="<<expanded
                  <<" segments="<<segments<<" commands="<<commands<<" dense_pixels="<<(dense?P*stored:0)
                  <<" dense_walk="<<(dense?256*commands:0)<<" dense_overflows="<<overflows
-                 <<" strip_B="<<bytes(strip.tiles)+bytes(strip.commands)+bytes(strip.data)+bytes(strip.paints)
-                                   +bytes(strip.positions)+bytes(strip.simple)+bytes(strip.complex)
+                 <<" shared_strip_capacity_B="<<stripBytes(strip,true)
+                 <<" batch_peak_strip_payload_B="<<peakPayload
                  <<" layer_B="<<bytes(layer.rgba)+bytes(layer.alpha_at)+bytes(layer.entity)
                  <<" hash="<<hash.hex()<<'\n';
         return hash;
@@ -260,8 +310,15 @@ void preview(Source& src,int frame,int f,Output& out){
     auto mixed=std::span(out.mixed).subspan(f*P,P);
     auto mask=std::span(out.mask).subspan(f*B,B);
     out.preview[f]=src.batch(frame,Pass::Pilot,small,{},[&](const auto&,const auto& layer,int j,int n){
-        for(int k=j;k<j+n;++k)
-            for(size_t i=0;i<P;++i)retained.put(k,i,pack(layer,i));
+        // Only an SDK-collapsed eight-step snapshot admits a single
+        // packed slab. A visually static pilot is not such a proof.
+        if(n==8){
+            need(j==0,"invalid held pilot");
+            for(size_t i=0;i<P;++i)retained.putHeld(i,pack(layer,i));
+        }else{
+            need(n==1,"unexpected pilot multiplicity");
+            for(size_t i=0;i<P;++i)retained.put(j,i,pack(layer,i));
+        }
     });
     retained.preview(pilot);
     const auto pilotHash=digest<RGB>(pilot);
@@ -315,8 +372,9 @@ struct Job {
 // The reference groups use contiguous SDK times, never the pilot
 // complement. An open packed run can span multiple held groups.
 void uniform(Source& src,int frame,Pass pass,Clock times,std::span<RGB> dest,
-             const Output& sealed,int f){
+             const Output& sealed,int f,std::span<uint8_t> varied){
     const int n=int(times.size()),batch=n==64?16:8;
+    const uint8_t flag=n==8?At8:n==24?At24:At64;
     const bool checkPilot=pass==Pass::Eight;
     need(dest.size()==P&&((n==8&&checkPilot)||(n==24&&pass==Pass::TwentyFour)||
                           (n==64&&pass==Pass::Reference)),"unknown reference");
@@ -334,6 +392,9 @@ void uniform(Source& src,int frame,Pass pass,Clock times,std::span<RGB> dest,
                         if(j==0)first[i]=raw;
                         else if(first[i]!=raw)changed[block(i)]=1;
                     }
+                    // Check before replacing the open run, including
+                    // the first stored step after a batch boundary.
+                    if(!(varied[i]&flag)&&folds[i].changesLight(raw,bg))varied[i]|=flag;
                     folds[i].repeat(start+j,repeat,raw,bg,bill);
                 }
             });
@@ -387,8 +448,9 @@ void audit(const Job& job,const Output& sealed){
         auto comparator=std::span(reference).subspan(f*P,P);
         // Reuse this endpoint's unfilled reference slice for the 8mid
         // check. Its RGB stays live only until the regional comparisons.
-        uniform(src,frame,Pass::Eight,ticks(e,frame,8),comparator,sealed,f);
-        uniform(src,frame,Pass::TwentyFour,full,fine,sealed,f);
+        std::vector<uint8_t> varied(P);
+        uniform(src,frame,Pass::Eight,ticks(e,frame,8),comparator,sealed,f,varied);
+        uniform(src,frame,Pass::TwentyFour,full,fine,sealed,f,varied);
         Difference pilot,low,selected;
         for(size_t i=0;i<P;++i){
             const size_t p=f*P+i;
@@ -399,7 +461,12 @@ void audit(const Job& job,const Output& sealed){
         pilot.report(frame,"pilot8");low.report(frame,"mixed8");selected.report(frame,"mixed24");
         std::cout<<"refineAudit frame="<<frame<<" labels="<<P<<" policy_blocks="<<B
                  <<" wrongOwners=0 wrongBlocks=0\n";
-        uniform(src,frame,Pass::Reference,ref,comparator,sealed,f);
+        uniform(src,frame,Pass::Reference,ref,comparator,sealed,f,varied);
+        Within within;
+        for(size_t i=0;i<P;++i)within.add(varied[i],sealed.mask[f*B+block(i)]!=0);
+        within.report(frame);
+        std::cout<<"refineWithinAudit frame="<<frame<<" flags_B="<<bytes(varied)
+                 <<" counts_B="<<sizeof(within)<<'\n';
     }
     const auto bg=pqhold::Backdrop(src.scene.bg,64).codes();
     for(int n:{8,24,64}){
