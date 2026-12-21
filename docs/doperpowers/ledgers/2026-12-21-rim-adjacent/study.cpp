@@ -10,18 +10,58 @@ using transfer::Order;
 }
 #include "residual.h"
 #include "../2026-12-20-rim-residual/flag.h"
-#include "shared.inc"
 #include "local.h"
 
 namespace residual {
+// Standalone active-pose path. No fixed lanes or old centroid
+// result as input. Refuse any unexpected prefix on this frozen set.
+Result shade(const Camera& c,Pixel p,const vector<Face>& faces,const Mask& m,
+             const array<double,4>* weights,transfer::lighting::Work& paid){
+    namespace l=transfer::lighting;
+    using l::Use;
+    using l::Cover;
+    const Cover phase=m.partial()?Cover::Split:m.phase()==2?Cover::Wet:Cover::Dry;
+    Sample scratch;
+    Result out;
+    l::Energy e;
+    l::Rays ray{c,p,faces,phase,scratch};
+    if(!weights){
+        curved::insist(ray.estimate(m.sphere,m.wet,m.joint,e,paid)==l::Ok,"centroid failed");
+        out.suffix[0]=std::move(scratch.suffix);
+    }else{
+        auto term=[&](Use use,transfer::Moment v){
+            if(v.a>1e-12)
+                curved::insist(ray.trace(use,{v.x/v.a,v.y/v.a},v.a,e,paid)==l::Ok,"foreground failed");
+        };
+        auto ball=m.sphere;
+        if(phase==Cover::Split){
+            term(Use::Wave,m.wet);
+            const auto alpha=quadrants::alpha;
+            ball={ball.a-alpha*m.joint.a,ball.x-alpha*m.joint.x,ball.y-alpha*m.joint.y};
+        }
+        term(Use::Sphere,ball);
+        if(phase==Cover::Wet)term(Use::Wave,{1-ball.a,.5-ball.x,.5-ball.y});
+        l::Rays background{c,p,faces,Cover::Split,scratch};
+        for(int k=0;k<4;++k)if((*weights)[k]>0){
+            scratch.suffix.clear();
+            curved::insist(background.trace(Use::Background,ballLight::lanes[k],(*weights)[k],
+                                             e,paid)==l::Ok,"background failed");
+            out.suffix[k]=std::move(scratch.suffix);
+        }
+    }
+    out.value={e.wave,e.ball,e.back};
+    return out;
+}
+
 void compare(const World& world){
     Local local;
     local.controls();
     FlagBill old;
     transfer::GateBill gate;
     transfer::ClipBill clip;
-    transfer::LightBill prior,shared;
-    Bill mass,before,after;
+    transfer::LightBill prior;
+    transfer::lighting::Work paid;
+    Bill mass,before;
     long active=0,queried=0,sharedFaces=0,quad=0;
     vector<Face> faces;
     curved::Shape mesh;
@@ -46,33 +86,39 @@ void compare(const World& world){
                     ++queried;
                     route=local.classify(c,p,faces);
                 }
+                array<double,4> wt{};
+                if(route){
+                    ++quad;
+                    wt=weights(p,mask,center,poses[j],strips,mass);
+                }
+                const auto y=shade(c,p,faces,mask,route?&wt:nullptr,paid);
+                // Controls only after the candidate has committed its result.
                 const bool expected=flag(c,p,mask,{},{},old);
                 curved::insist(route==expected,"route mismatch");
                 const auto a=transfer::shadePose(c,p,mask.sphere,mask.wet,mask.joint,true,prior);
-                const auto b=transfer::shadePose(c,p,mask.sphere,mask.wet,mask.joint,true,shared,faces);
+                Result x;
+                if(expected)x=correct(c,p,mask,wt,a,before);
+                else{
+                    x.fallback=a.fallback;x.suffix[0]=a.suffix;
+                    x.value={a.wave,a.ball,a.background};
+                }
                 auto same=[](V x,V y){return x.x==y.x&&x.y==y.y&&x.z==y.z;};
-                curved::insist(same(a.fixed,b.fixed)&&same(a.candidate,b.candidate)&&
-                               same(a.background,b.background)&&same(a.wave,b.wave)&&same(a.ball,b.ball)&&
-                               a.fallback==b.fallback&&a.suffix==b.suffix,"changed base lighting");
-                if(!route)continue;
-                ++quad;
-                const auto wt=weights(p,mask,center,poses[j],strips,mass);
-                const auto x=correct(c,p,mask,wt,a,before);
-                const auto y=correct(c,p,mask,wt,b,after,faces);
                 curved::insist(x.fallback==y.fallback&&x.suffix==y.suffix&&
                                same(x.value.wave,y.value.wave)&&same(x.value.ball,y.value.ball)&&
-                               same(x.value.suffix,y.value.suffix),"changed quadrant lighting");
+                               same(x.value.suffix,y.value.suffix),"changed active lighting");
             }
         }
     }
+    paid.print("standalone");
     old.print();
     local.print();
     cout<<"adjacent active="<<active<<" flagged="<<quad<<" classify="<<queried
         <<" sharedFaces="<<sharedFaces<<" selectorFaces="<<old.faces
         <<" selectedFaces="<<before.faces<<" maxFaceCapacity_B="<<faces.capacity()*sizeof(Face)
-        <<" quadrantTests="<<mass.fanTests<<" fallback="<<after.fallbacks<<'\n';
+        <<" quadrantTests="<<mass.fanTests<<" fallback="<<before.fallbacks<<'\n';
     curved::insist(active==3016&&queried==old.collections&&quad==498&&quad==old.edge+old.order&&
-                   after.poses==quad&&after.faces==before.faces&&mass.fanTests==54120,
+                   before.poses==quad&&mass.fanTests==54120&&paid.rays==6348&&
+                   paid.waves+paid.balls+paid.backs==11553,
                    "changed comparison population");
 }
 } // namespace residual
