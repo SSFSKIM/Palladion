@@ -4,7 +4,7 @@
 > **Consumes:** spike A's findings (`docs/doperpowers/ledgers/2026-12-10-archrev-tier0-native-findings.md`; its section 21 lists the code to port) and the four design ledgers under `docs/doperpowers/ledgers/2026-12-22-n5/`.
 > Each child's PR cites this document and its child id. The writer records this document's commit in the Tracking Map when a child is dispatched.
 
-**Status:** put to the owner for approval on 2026-12-22, after one independent architectural read whose nine findings are folded in. The owner gave N5 to the advisor team on 2026-12-22 ("Advisor team, start now (Recommended)"): the design comes back for approval, the CPU version and its tests are built while the frame loop is finished, and GPU integration follows.
+**Status:** approved by the owner on 2026-12-22 at `79a1afc04` ("Approve (Recommended)"), after one independent architectural read whose nine findings are folded in. The question named the dropped Mac fallback and its cost. The owner also moved one earlier limit: GPU work may start before the frame loop is finished, isolated, with nothing user-facing on it ("Start early, isolated (Recommended)").
 
 ## Purpose
 
@@ -126,7 +126,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 - **Purpose:** one production definition that everything else is compared with.
 - **Acceptance:** the oracle builds in the production tree with no dependency on `spikes/` or `cpp/rhi`. At the prototype's inputs it reproduces the prototype's recorded frame hashes before the changes above are applied. It then emits record version 2 and `Y5`, and carries it through the pinned transfer and #625's encode arithmetic on the CPU (taken from its frozen head; O checks it against the landed chain). A tile reached by more than 512 draws renders correctly. A pixel touched by one draw that fails the area test still takes samples after the change to `Y5`. Two tiles with equal records and different masks get different keys. The `FD15` fixtures, the seam fixture, deep zoom, tiny floats and the key's altered-frame tests run in the gate, and each is shown to fail when the rule it covers is broken.
 - **Edges:** blocked-by: — ; blocks: P, G, R.
-- **Contracts:** X1, X2. **Required:** yes. **Status:** not-dispatched (waits for approval).
+- **Contracts:** X1, X2. **Required:** yes. **Status:** in-flight.
 
 ### P: the CPU executor — direct
 
@@ -139,7 +139,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 
 - **Purpose:** the function on both GPUs, behind `engine.overlay2d`.
 - **Acceptance:** *G.1:* the GPU composites the CPU executor's records into `Y5` on both backends, equal to the oracle. *G.2:* the full GPU executor equals the oracle on both. Both hold under forced retries, the finest dispatch cuts and stepped recording. A frame with one very deep tile, run through the loop, is shown to take the CPU route, to stay within the dispatch bounds and to equal the oracle. Every pass declares a cost that `N3`'s rules accept. The standing compare arm runs every member of the group.
-- **Edges:** blocked-by: F, P (G.1); external: `N2`, `N3`, `N4`, as the parent states and the owner's ruling says ("GPU integration follows once the loop is ready"); request C. Blocks: O, R, S.
+- **Edges:** blocked-by: F, P (G.1); external: `N4`'s overlay node on main, to start. The owner allows G to be built and tested alone before the loop is finished. Until then no preset selects the new group and no user render reaches it. G closes only after `N2`, `N3` and `N4`'s loop, and request C, because its deep-tile check runs through the loop. Blocks: O, R, S.
 - **Contracts:** X1, X2, X3. **Required:** yes. **Status:** not-dispatched.
 
 ### O: fused outputs — direct
@@ -173,7 +173,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 
 ## Ordering & Dependency Map
 
-F, then P, start on approval. They need no GPU and nothing unfinished: P reads `N1`'s frame description, which is on main. G starts when the loop is ready. G.1 comes first, because it gives the Mac its working form. G.2 and O then run side by side, R follows G, and S closes the unit. The requests go to `N3` and `N4` on approval, so that they are ready by the time G starts.
+F, then P, start on approval. They need no GPU and nothing unfinished: P reads `N1`'s frame description, which is on main. G starts when `N4`'s overlay node is on main, isolated until the loop is finished. G.1 comes first, because it gives the Mac its working form. G.2 and O then run side by side, R follows G, and S closes the unit. The requests go to `N3` and `N4` on approval, so that they are ready by the time G starts.
 
 ## Verification
 
@@ -192,11 +192,11 @@ One architectural read of this document. Each child's PR gets `doperpowers:revie
 
 ## Tracking Map
 
-> **Approved baseline commit:** pending
+> **Approved baseline commit:** `79a1afc04`
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| F | direct | — | — | not-dispatched | |
+| F | direct | `79a1afc04` | branch `c12/n5-function` | in-flight | render-research, dispatched 2026-12-22 |
 | P | direct | — | — | not-dispatched | |
 | G | direct | — | — | not-dispatched | gates G.1, G.2 |
 | O | direct | — | — | not-dispatched | gates O.steps, O.nvenc, O.kernel |
