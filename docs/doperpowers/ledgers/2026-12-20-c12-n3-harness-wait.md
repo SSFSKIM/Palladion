@@ -8,8 +8,8 @@ The rule (e4, 2026-12-20): every timed figure the harness under `cpp/graph/check
 |---|---|---|
 | `Outcome::timed[].measured_ns`, a `timed` bracket's interval | `harness.cpp:534` | Its only reader is `check_test.cpp:162–171`, which reads `passes`, `estimated`, `label` and `estimate_ps` of each `TimedNode`, never `measured_ns`. No other code reads `Outcome::timed` (grep `\.timed\b` over `cpp/`: every other hit is `memory::Plan::timed`, a list of steps). |
 | `Admitted::waited_ms`, an admission's wait | `frame_admit.h:402` | It has no reader: grep `\.waited_ms\b` over `cpp/` finds only its assignment at `frame_admit.h:402`. |
-| `Outcome::gpu_ns`, `gpu_span_ns`, `record_ms`, made by every `execute` | `harness.cpp:557`, `:576`, `:486` | They are read only at `cost_runs.cpp:121–123`, inside the take at `cost_runs.cpp:103`, whose function rejects a sample whose segments were not all run and timed. No other code reads them (grep `\.gpu_ns\|\.gpu_span_ns\|\.record_ms` over `cpp/`). |
-| `Pool::ms`, the thread pool's wall | `salt.cpp:328` | It is read only at `cost.cpp:1007` and `:1012`, inside the creation take at `cost.cpp:1000`. `graph_check.cpp`'s validated pool no longer prints its time. |
+| `Outcome::gpu_ns`, `gpu_span_ns`, `record_ms`, made by every `execute` | `harness.cpp:557`, `:576`, `:486` | Printed only from an accepted take: `cost_runs.cpp:121–123` read the outcome the take at `cost_runs.cpp:103` accepted (its function, `:103–112`, rejects a failed sample and one whose segments were not all run and timed); the guard is `cost_runs.cpp:116–117` (`ASSERT_TRUE(taken.value)`, then `*taken.value`). The other readers are trace-test reads, which print nothing: `check_test.cpp:1177` (asserts `record_ms > 0`) and `check_test.cpp:1265–1266` (the synthetic completion intervals). No other code reads them (grep `\.gpu_ns\|\.gpu_span_ns\|\.record_ms` over `cpp/`). |
+| `Pool::ms`, the thread pool's wall | `salt.cpp:328` | Checked inside the creation take's function at `cost.cpp:1007` (the function is `:1000–1009`); printed only from the accepted value, guarded at `cost.cpp:1010–1011` (`ASSERT_TRUE(pooled.value)`, then `*pooled.value`) and read at `:1012`. `graph_check.cpp`'s validated pool no longer prints its time. |
 
 ## A budget, not a timing
 
@@ -23,8 +23,8 @@ These are durations of the harness's own waits for room, not of work. They stay 
 
 | Figure | Where it is made | Its readers |
 |---|---|---|
-| The room waits' total, `RoomWaits::ms` | summed at `frame_admit.h:148` | `roomWaitsLine` (`frame_admit.h:94–101`, "ms of wait time in all (a diagnostic, not work time)"), printed by `printRoomWaits` (`graph_open.h:49`) from `RoomWaitsAtClose` (`graph_open.h:55`), which every device opened through `framePoolCase` (`graph_open.h:63`) or `PLD_GRAPH_OPEN` (`graph_open.h:84`) carries |
-| A failed wait's duration | `RoomWait::ms()` in `RoomWait::failure` (`frame_admit.h:253–262`, "ms of wait time over N rounds, a diagnostic, not work time") | The error string of the call that failed. `failure` is called at `frame_admit.h:196`, `:197`, `:218`, `:238`, `:241` and `:318`, and the error reaches only a failure message (a take that gets it fails by name), never a figure |
+| The room waits' total, `RoomWaits::ms` | summed at `frame_admit.h:148` | `roomWaitsLine` (`frame_admit.h:94–102`, "ms of wait time in all (a diagnostic, not work time)"), printed by `printRoomWaits` (`graph_open.h:49`) from `RoomWaitsAtClose` (`graph_open.h:55`), which every device opened through `framePoolCase` (`graph_open.h:63`) or `PLD_GRAPH_OPEN` (`graph_open.h:84`) carries |
+| A failed wait's duration | `RoomWait::ms()` in `RoomWait::failure` (`frame_admit.h:253–263`, "ms of wait time over N rounds, a diagnostic, not work time") | The error string of the call that failed. `failure` is called at `frame_admit.h:196`, `:197`, `:218`, `:238`, `:241` and `:318`, and the error reaches only a failure message (a take that gets it fails by name), never a figure |
 
 ## GPU sitting watch (stated limits: no CPU test reaches these)
 
@@ -46,6 +46,15 @@ The compared errors are the same files, lines and messages at base 8c9fcaa5c and
 - `:822:29`: no member named `roomEpoch` in `palladion::gpu::Admission`;
 - `:933:43`: no member named `roomEpoch` in `palladion::gpu::ResidentRange`;
 - `:968:47`: no member named `roomEpoch` in `palladion::gpu::Staged`.
+
+## Open items
+
+Logged on #2: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7897240994
+
+- Concealment (a per-attempt check that a voided attempt can hide, such as one run only after acceptance) is decided at the GPU sitting, on data.
+- The data: how often takes void, per arm, from the room-wait diagnostics the sitting prints.
+- **If voids are rare:** a timed sample that waited fails its arm by name. That ends the concealment class at little cost.
+- **If voids are frequent:** one mechanism, an attempt-scoped check collector. A check that fails inside any attempt, voided or not, fails the arm; no more moving checks site by site.
 
 ## Moved into takes by this branch (for the record)
 
