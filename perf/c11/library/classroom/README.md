@@ -76,6 +76,46 @@ tools/env python3 -B -m perf.c11.classroom_visibility
 tools/env python3 -B perf/c11/suite.py --edits classroom
 ```
 
+## Delivery on the replacement L4, 2026-12-21
+
+**Scaling from another 3D shot by the number of key runs did worse
+than scaling by length.** Use both as baselines, not budgets. The
+[receipt](delivery/receipt.json) includes all eight takes and the
+separate verification probe. Same boot for validation and timing on
+`palladion-l4-spot2`, pin `341968bfa`, exclusive hold, strict
+collection. Each policy delivered the same file bytes as the other
+for each version on all four repeats.
+
+| 1080p HEVC | Original s | Edit s | Both s | Positions/s |
+|---|---:|---:|---:|---:|
+| Redraw | 1.736 | 1.269 | 3.006 | 199.62 |
+| Write cache | 2.431 | 1.940 | 4.371 | 137.28 |
+
+Mean times through file close, summing within each take before
+rounding. Rate = 2,400 delivered positions per route divided by
+the total time of those eight files. Each file rendered 241 frames
+and held 59. The changed eraser invalidated every key; there was
+no cross-version hit. Cache writes read back 1,998,950,400 bytes
+per file. The two mirrored comparisons cost an extra 1.326 and
+1.403 s per original plus edit. Both forecasts picked redraw:
+zero regret on this choice.
+
+| Frozen predictor | Redraw error | Write-cache error | Mean absolute error |
+|---|---:|---:|---:|
+| Positions | +25.67% | +17.98% | 21.82% |
+| Key runs | +50.18% | +40.99% | 45.58% |
+
+Use full precision from the prior cube record below, not the rounded
+seconds. These predictions also cross a machine replacement. They
+cannot isolate a geometry effect.
+
+The separate original took 1.717 s through file close and 8.981 s
+through verification from the same start. All 16 decode windows
+passed; worst plane PSNR 51.12 dB and largest absolute sample
+error 30 codes across both versions ([position data](delivery/frames.json.gz)).
+This tests HEVC against each version's own staged NV12, not whether
+the eraser is perceptible or the renderer shaded it correctly.
+
 ## Before measuring delivery
 
 Can the existing 3D result predict another shot at the same resolution?
