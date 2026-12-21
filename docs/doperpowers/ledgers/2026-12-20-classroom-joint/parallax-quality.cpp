@@ -38,6 +38,7 @@
 #include "time-view.h"
 #include "parallax-camera.h"
 #include "parallax-light.h"
+#include "parallax-exact-light.h"
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -147,6 +148,7 @@ inline Frame render(const World& w,const Reader& src,const vector<Pixel>& sites,
     Work work;
     ink::TimeBill alternative,stationary;
     parallax::Frozen shadow;
+    parallax::ExactLight exact;
     const auto start=src.tick(0,0);
     const auto frozen=parallax::pose(w,start+duration,start);
     vector<ink::TimeRuns> fixed(count,ink::TimeRuns(rule.n));
@@ -190,6 +192,9 @@ inline Frame render(const World& w,const Reader& src,const vector<Pixel>& sites,
                     light=work.cost.whole(w,c,p,cell.cut.whole);
                     through=rail;
                 }
+                auto candidate=exact.shade(w,c,p,cell.cut.whole,hard[i]?&m:nullptr);
+                check(parallax::sameLight(candidate,light),"cached current light changed an ordered response");
+                light=candidate;
                 // The only input changing in this shadow is the view
                 // direction at the same moving surface centroids.
                 still=shadow.shade(w,c,frozen,p,cell.cut.whole,hard[i]?&m:nullptr);
@@ -222,6 +227,10 @@ inline Frame render(const World& w,const Reader& src,const vector<Pixel>& sites,
           shadow.owners==work.cost.lights.calls&&
           stationary.runs==work.runs.runs&&stationary.views==work.runs.views&&
           stationary.steps==work.runs.steps,"frozen run support changed");
+    check(exact.poses==shadow.poses&&exact.hardPoses==shadow.hardPoses&&
+          exact.owners==shadow.owners&&exact.sky==work.cost.lights.sky&&
+          exact.lit==work.cost.lights.lit,"cached current light changed support");
+    exact.print(rule.name,200+f);
     shadow.print(rule.name,200+f);
     stationary.print((string("frozen-")+rule.name).c_str());
     check(alternative.runs==count*rule.n&&alternative.views>=work.runs.views,"missing singleton bill");
@@ -417,6 +426,7 @@ inline void run(const World& w,const Reader& src){
     peakControls();
     sweep::singletonControls();
     parallax::lightControls();
+    parallax::exactLightControls();
     parallax::admit(w,src);
     vector<Pixel> sites;
     for(int i=0;i<count;++i)sites.push_back(pixel(i));
