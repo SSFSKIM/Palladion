@@ -262,6 +262,23 @@ inline void filmControls(){
     }
     check(film.paint.spill.used>64&&film.edits.used==1&&film.bill.runs==bill.runs&&
           film.bill.views==bill.views&&film.bill.opaque==bill.opaque,"scatter film controls");
-    std::cout<<"scatterFilmControls sites="<<n<<" pointSplit=1 spill=1 lateFork=1 reverseFinish=1\n";
+    // Exercise the unprobed material fork, even on a workload where
+    // the pilot is unique but every subsequent base is a repeat.
+    Film misses(n);
+    for(int j=0;j<8;++j)for(int i=0;i<n;++i){
+        Light x;
+        x.alpha=1;
+        x.base=x.edit={double(i%64),.5,.25};
+        if(i==64)x.edit.y=.75;
+        misses.add(i,{},x);
+    }
+    for(int i=0;i<n;++i){
+        auto frame=misses.finish(i);
+        check(revision::same(frame.linear.base,ink::transfer_detail::film({double(i%64),.5,.25}))&&
+              revision::same(frame.linear.edit,ink::transfer_detail::film({double(i%64),i==64?.75:.5,.25})),
+              "view bypass drift");
+    }
+    check(misses.bypass==n-64&&misses.bypassEdit==1&&!misses.view.matches(),"view probe cutoff");
+    std::cout<<"scatterFilmControls bypass=1 sites="<<n<<" pointSplit=1 spill=1 lateFork=1 reverseFinish=1\n";
 }
 } // namespace room::scatter
