@@ -9,7 +9,7 @@
 // otherwise: a scale or turn that is an expression of time or of a runtime input acts on top of
 // the layout and takes no room. A Constant reached through a scene read cannot be evaluated
 // before layout and is refused, naming the node and the property. The extent is projected onto the container's plane (x and y).
-// Translation is never measured: a base translation offsets the item from its slot. `min` and
+// An item's own translation is never measured: it offsets the item from its slot. `min` and
 // `max` are that box and `origin` is where the item's local origin falls in it, so the
 // evaluator's placement (the parent, a translation by `origin`, then the node's own transform
 // about its local origin) puts the measured extent exactly on the box. (A text's ink is not its
@@ -23,13 +23,17 @@
 //   is a sized box: its typeset box as the typeset stage set it, through the linear part, and
 //   it has no baseline of its own. Either way it keeps the typeset stage's setting unless a width
 //   can reach it (below).
+// - Exception: when a Glyph has a non-identity constant base placement, use the union of
+//   the glyphs' chosen ink boxes through their placements, not the unmodified typeset box.
+//   This includes digits arranged around a number's origin. The first baseline follows
+//   the glyphs if they preserve a common upright baseline; otherwise use the bottom edge.
 // - A Path2D with a PathData source: its control points through the linear part, strokes not
 //   included, as the evaluator's bounds are. Its own points only, as in K9's stage: a path
 //   item's children are drawn but not measured (a Group measures its subtree).
 // - A Group: one box over its subtree. Each node beneath it is taken under its own constant
 //   base transform, translation included (inside the group it is position), composed down the
 //   tree, then under the group's measured linear part. A Path2D with path data contributes its
-//   control points, a Text or Equation its typeset box (its Glyph children draw inside it); a
+//   control points, a Text or Equation the same extent it would alone; a
 //   Group, Glyph, Tracker or audio stem contributes nothing of its own; and every node's
 //   children are walked. Anything else beneath a group (a container, a curve without path
 //   data, 3D content) is refused, naming the group and the node.
@@ -923,7 +927,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d, LayoutMeasurement
       e.scale = texts_of(L).leaf_em[std::size_t(item_of[node])];
     } else if (const Extent& x = extent_in(L, node); container_of[node] < 0 && x.baseline) {
       e.baseline = true;
-      e.below = float(x.oy * k);
+      e.below = float(*x.baseline * k);
     }
     dr.push_back(std::move(e));
     return std::uint32_t(dr.size() - 1);
@@ -1380,7 +1384,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d, LayoutMeasurement
       } else {
         const Extent& e = extent_in(states[t.state], node);
         box->origin = std::make_unique<S::Vec2>(x0 + e.ox, top - e.oy);
-        box->baseline = e.baseline ? top - e.oy : y0;
+        box->baseline = e.baseline ? top - *e.baseline : y0;
       }
       origin_of[q][k] = {box->origin->x(), box->origin->y()};
       if (!t.real) continue;

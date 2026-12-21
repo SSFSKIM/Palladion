@@ -17,14 +17,14 @@
 namespace palladion::daemon::jobs::layout {
 
 /// An item's box in frame units (the request's em), and where its local origin sits from the
-/// box's top-left corner (x right, y down). `baseline`: a typeset item's first baseline lies
-/// `oy` below the top (the origin is the left end of its baseline); a box without one aligns
-/// on baselines by its bottom edge (a typeset item has one exactly when it is set at its own
-/// positive uniform scale). `text`: the item is a Text (an Equation never wraps). `scale`: that
-/// positive uniform scale where it has a baseline, 0 otherwise.
+/// box's top-left corner (x right, y down). `baseline` is the distance below the top
+/// of the first baseline, if any. It coincides with `oy` for unmodified typesetting, but
+/// glyphs may move the baseline away from the origin. A box without one aligns by its
+/// bottom edge. `text`: a Text (an Equation never wraps). `scale`: its own positive
+/// uniform typesetting scale, 0 where it cannot be set at that scale.
 struct Extent {
   double w = 0, h = 0, ox = 0, oy = 0;
-  bool baseline = false;
+  std::optional<double> baseline;
   bool text = false;
   double scale = 0;
 };
@@ -43,8 +43,7 @@ std::optional<std::string> read_reached(const schema::ScenePackage& pkg, const e
                                         std::span<const std::uint32_t> outputs);
 
 /// Measures items of one package. `graph` gives the package's expression graph, built once by
-/// the caller (the stage's one call site); it is asked for only when a base Rotation, Angle or
-/// Scale is an expression.
+/// the caller (the layout stage); it is asked for only when a measured base value is an expression.
 class Items {
  public:
   Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph);
@@ -72,6 +71,8 @@ class Items {
   static std::optional<double> uniform_scale(const Affine& a);
   static std::optional<double> uniform_scale3(const Affine& a);
   static Extent sized(const Affine& m, double width, double height, double depth);
+  bool placed(const schema::TypesetResult& t, const Affine& m, Bounds& b, ir::Diagnostics& d,
+              std::optional<double>* baseline = nullptr);
   bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
   const schema::PathData* path_data(const schema::Node& n) const;
 

@@ -7,6 +7,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 
@@ -244,6 +245,55 @@ const S::PathData* Items::path_data(const S::Node& n) const {
   return flatbuffers::GetRoot<S::PathData>(build_.resource(r).data());
 }
 
+// A declaration alone (paint, animation, etc.) must not change layout. Once
+// any glyph is placed, the original line box no longer describes the setting:
+// measure all the chosen glyphs together, including those that did not move.
+bool Items::placed(const S::TypesetResult& t, const Affine& m, Bounds& b, ir::Diagnostics& d,
+                   std::optional<double>* baseline) {
+  if (!t.items() || t.items()->size() == 0) return false;
+  const auto* nodes = pkg_.composition()->nodes();
+  std::vector<std::pair<std::uint32_t, Affine>> glyphs;
+  glyphs.reserve(children_[t.node()].size());
+  bool moved = false;
+  for (const auto k : children_[t.node()]) {
+    if (!nodes->Get(k)->kind_as_Glyph()) continue;
+    const auto& a = glyphs.emplace_back(k, transform(k, true, d)).second;
+    moved |= !a.planar_identity() || a.m[2][0] != 0 || a.m[2][1] != 0 || a.m[2][3] != 0;
+  }
+  if (!moved || refused_) return false;
+
+  const auto& ink = build_.glyph_ink.at(t.node());
+  std::optional<double> line;
+  bool common = true;
+  for (const auto& [k, local] : glyphs) {
+    const auto& g = *nodes->Get(k)->kind_as_Glyph();
+    const auto count = g.alternates() ? g.alternates()->size() : 0;
+    const auto choice = eval::glyph_choice(base(k, S::PropertyId::Choice, d)[0], 1 + count);
+    if (!choice) continue;  // empty choice: no geometry. Visibility alone never removes room.
+    const auto index = *choice == 0 ? g.item() : g.alternates()->Get(*choice - 1)->item();
+    const auto& box = ink[index];  // glyph_stage bound every key to its own item
+    if (std::isnan(box[0])) continue;
+
+    // The ink already includes the item's transform. As in scene.cpp, the glyph's
+    // own transform acts about the item's placed origin, before its parent's.
+    const auto* a = t.items()->Get(index)->transform();
+    const double x = a->Get(4), y = a->Get(5);
+    Affine placed = local;
+    placed.m[0][3] += x;
+    placed.m[1][3] += y;
+    const Affine map = m * placed;
+    for (const double u : {box[0], box[2]})
+      for (const double v : {box[1], box[3]}) b.add(map, u - x, v - y);
+    if (baseline) {
+      const double y0 = map.m[1][3] - map.m[1][1] * y;
+      if (!uniform_scale(map) || (line && std::abs(y0 - *line) > 1e-12)) common = false;
+      if (!line) line = y0;
+    }
+  }
+  if (baseline && common && line) *baseline = b.y1 - *line;
+  return true;
+}
+
 // Adds what `node`, under `to_item` (its transform into the item's measured frame), and its
 // subtree contribute to the extent of Group item `item`; false, with the refusal added, where
 // a node beneath the group is of a kind the layout cannot measure.
@@ -255,8 +305,9 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::Text:
     case S::NodeKind::Equation:
       if (const S::TypesetResult* t = typeset_[node]) {
-        for (const double x : {0.0, t->width()})
-          for (const double y : {-t->depth(), t->height()}) b.add(to_item, x, y);
+        if (!placed(*t, to_item, b, d))
+          for (const double x : {0.0, t->width()})
+            for (const double y : {-t->depth(), t->height()}) b.add(to_item, x, y);
       } else {
         ok = false;
       }
@@ -271,7 +322,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
       }
       break;
     case S::NodeKind::Group:
-    case S::NodeKind::Glyph:  // drawn inside its text's typeset box
+    case S::NodeKind::Glyph:  // accounted for with its typeset parent
     case S::NodeKind::Tracker:
     case S::NodeKind::AudioStemNode: break;  // nothing drawn of its own
     default: ok = false;
@@ -285,7 +336,10 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
                 (container ? ", a container, whose size is the layout's to solve" : "") +
                 ": make that node an item of its own, or place the group by its transform outside the container");
   }
-  for (const std::uint32_t k : children_[node]) ok = contribute(item, k, to_item * transform(k, true, d), b, d) && ok;
+  for (const std::uint32_t k : children_[node]) {
+    if (children_[k].empty() && pkg_.composition()->nodes()->Get(k)->kind_as_Glyph()) continue;
+    ok = contribute(item, k, to_item * transform(k, true, d), b, d) && ok;
+  }
   return ok;
 }
 
@@ -327,20 +381,26 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   const Affine m = transform(node, false, d);  // the measured linear part
   if (refused_) return std::nullopt;
   if (const S::TypesetResult* t = typeset_[node]) {
-    const bool text = n.kind_type() == S::NodeKind::Text;
-    if (const std::optional<double> s = uniform_scale(m); s && *s >= kMinScale && *s <= kMaxScale) {
+    const auto s = uniform_scale(m);
+    const bool upright = s && *s >= kMinScale && *s <= kMaxScale;
+    Bounds b;
+    Extent e;
+    std::optional<double> baseline;
+    if (placed(*t, m, b, d, upright ? &baseline : nullptr)) {
+      e = b.extent();
+      e.baseline = baseline;
+    } else if (upright) {
       // Set at its own scale: its typeset box, scaled, with its baseline.
-      Extent e;
       e.w = t->width() * *s;
       e.h = (t->height() + t->depth()) * *s;
       e.oy = t->height() * *s;
-      e.baseline = true;
-      e.text = text;
-      e.scale = *s;
-      return e;
+      e.baseline = e.oy;
+    } else {
+      e = sized(m, t->width(), t->height(), t->depth());
     }
-    Extent e = sized(m, t->width(), t->height(), t->depth());
-    e.text = text;
+    if (refused_) return std::nullopt;
+    e.text = n.kind_type() == S::NodeKind::Text;
+    if (upright) e.scale = *s;
     return e;
   }
   if (const S::PathData* data = path_data(n)) {
