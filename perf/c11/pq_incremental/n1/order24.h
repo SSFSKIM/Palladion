@@ -11,8 +11,15 @@
 #include "palladion/render/tier0/strips.h"
 #include "coverage.h"
 #include "perf/pq_shot/strip_order.h"
+#ifdef PQ_ORDER_COMPACT
+#include "perf/pq_shot/compact_order.h"
+#endif
 
 namespace palladion::render::tier0::ordertrial {
+#ifdef PQ_ORDER_COMPACT
+// Use exactly the same generated sweep for both policy implementations.
+namespace pqorder=::pqcompact;
+#endif
 namespace {
 #include "order24-sweep.inc"
 
@@ -25,6 +32,7 @@ template<class T> size_t cap(const std::vector<T>& v){return v.capacity()*sizeof
 class Run {
     OrderEngine engine;
     size_t builds=0,peakBuilder=0,peakPlan=0,peakBuckets=0;
+    size_t peakArena=0,peakPerItem=0,peakHeaders=0;
     size_t auditSegments=0,auditCommands=0,auditPayload=0,auditPeak=0;
 
     // Capacity census after each build, including temporarily unused
@@ -39,6 +47,12 @@ class Run {
             buckets+=cap(it.bucket_off)+cap(it.bucket);
             dynamic+=it.plan.bytes();
         }
+        peakPerItem=std::max(peakPerItem,dynamic);
+#ifdef PQ_ORDER_COMPACT
+        const size_t arena=engine.bill.bytes();
+        peakArena=std::max(peakArena,arena);
+        dynamic+=arena;
+#endif
         check(dynamic==engine.bill.live && dynamic<=64*unit,"order plan storage");
         n+=dynamic+buckets;
         for(const auto& v:engine.row_items)n+=cap(v);
@@ -50,8 +64,9 @@ class Run {
         }
         check(n<=192*unit,"order builder storage");
         peakBuilder=std::max(peakBuilder,n);
-        peakPlan=std::max(peakPlan,dynamic+engine.items.capacity()*sizeof(pqorder::Plan)+
-                          sizeof(engine.bill));
+        const size_t headers=engine.items.capacity()*sizeof(pqorder::Plan)+sizeof(engine.bill);
+        peakHeaders=std::max(peakHeaders,headers);
+        peakPlan=std::max(peakPlan,dynamic+headers);
         peakBuckets=std::max(peakBuckets,buckets);
     }
 
@@ -85,6 +100,9 @@ public:
     void report(int frame,size_t expected)const{
         check(builds==expected && builds,"incomplete order trial");
         engine.bill.report(frame);
+        // Independent peaks within peak_builder_B, not additive.
+        std::cout<<"orderStorage frame="<<frame<<" plan_headers_peak_B="<<peakHeaders
+                 <<" item_plans_peak_B="<<peakPerItem<<" shared_arena_peak_B="<<peakArena<<'\n';
         std::cout<<"orderBuilder frame="<<frame<<" builds="<<builds
                  <<" peak_builder_B="<<peakBuilder<<" of_which_plan_peak_B="<<peakPlan
                  <<" bucket_capacity_peak_B="<<peakBuckets<<" audit_only_builds="<<builds
@@ -100,7 +118,10 @@ public:
 // pre-cull contact with the stationary second draw; no visible-area
 // overlap is required to change the complex mask.
 void controls(){
-    pqorder::controls();
+    ::pqorder::controls();
+#ifdef PQ_ORDER_COMPACT
+    pqcompact::controls();
+#endif
     ThreadPool pool(1);
     StripBuilder stock(pool);
     Run trial(pool);
@@ -129,6 +150,39 @@ void controls(){
     list.draws[0].color={1,0,0,1};
     trial.build(list,page,stock,audit);
     check(!page.commands.empty(),"lost order after erase");
+#ifdef PQ_ORDER_COMPACT
+    // One rank, one strip with >255 non-horizontal pieces AND the
+    // entire 480-tile span. Neither index fits in a byte. Keep this
+    // rank live across an item-array growth, shrink and wide restore.
+    curve::Path wide,local;
+    auto box=[](curve::Path& p,float x,float y,float right,float bottom) {
+        p.move_to({x,y}).line_to({right,y}).line_to({right,bottom}).line_to({x,bottom}).close();
+    };
+    box(wide,-8,4.25f,1928,108.5f);
+    for(int i=0;i<132;++i)box(wide,32+3*i,4.25f,33+3*i,6.75f);
+    box(local,160.125f,4.25f,172.375f,6.75f);
+    list.draws.resize(1);
+    auto move=[&](const curve::Path& path,float dx) {
+        list.draws[0].path=&path;
+        list.draws[0].transform=curve::Affine::translate(dx,0);
+        trial.build(list,page,stock,audit);
+        check(!page.commands.empty(),"empty compact order fixture");
+    };
+    move(wide,0);
+    // StripBuffer headers address wide tiles, not 4x4 contact columns.
+    check(page.tiles.at((page.tiles_x+479/16)*kTileWords+1)>0,"missing last wide contact");
+    for(int i=0;i<12;++i)
+        list.draws.push_back({&local,curve::Affine::translate(float(20*i),0),
+                              {0,0,1,1},FillRule::NonZero,uint32_t(i)});
+    move(wide,4);
+    const auto expanded=list.draws;
+    list.draws.resize(1);
+    for(float dx:{0.f,4.f,4.25f,0.f})move(local,dx);
+    list.draws=expanded;
+    move(wide,.25f);
+    move(wide,0);
+    std::cout<<"orderCompactIntegration wide=1 dense=1 tall=1 rebase=1 subpixel=1 regrow=1\n";
+#endif
     std::cout<<"orderIntegration guard4=1 contact=1 row_cross=1 rank_change=1 clear=1 restore=1\n";
 }
 } // namespace

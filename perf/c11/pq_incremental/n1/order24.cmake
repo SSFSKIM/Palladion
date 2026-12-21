@@ -1,10 +1,11 @@
 # Include after progress.cmake inside the Linux slice. Generate only for
-# pq-order24; even the cubic derivative gets private outputs so independent
+# the requested arm; even the cubic derivative gets private outputs so independent
 # targets can be built concurrently without competing custom commands.
 if(NOT CMAKE_SCRIPT_MODE_FILE)
-  function(pq_order24)
+  function(pq_order24 arm)
+    set(target "pq-${arm}")
     set(src "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
-    set(out "${CMAKE_BINARY_DIR}/pq-order24-src")
+    set(out "${CMAKE_BINARY_DIR}/${target}-src")
     set(tier "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src")
     set(shot "${CMAKE_SOURCE_DIR}/perf/pq_shot")
     set(generator "${src}/order24.cmake")
@@ -14,20 +15,25 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
       BYPRODUCTS "${out}/progress-decode.inc"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${out}"
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_BINARY_DIR}/progress-decode.inc" "${out}/progress-decode.inc"
-      COMMAND "${CMAKE_COMMAND}" -E chdir "${out}" "${CMAKE_COMMAND}" "-Droot=${CMAKE_SOURCE_DIR}" -P "${generator}"
+      COMMAND "${CMAKE_COMMAND}" -E chdir "${out}" "${CMAKE_COMMAND}" "-Droot=${CMAKE_SOURCE_DIR}"
+              "-Darm=${arm}" -P "${generator}"
       DEPENDS "${generator}" "${src}/progress.cpp" "${tier}/strips.cpp"
               "${CMAKE_BINARY_DIR}/progress-decode.inc" "${shot}/stroke_replay.cmake"
               "${CMAKE_SOURCE_DIR}/cpp/curve/src/stroke.cpp"
       VERBATIM)
-    add_executable(pq-order24 EXCLUDE_FROM_ALL "${out}/order24.cpp" $<TARGET_OBJECTS:pq-holdout-slice>)
-    target_include_directories(pq-order24 PRIVATE "${out}" "${src}" "${CMAKE_SOURCE_DIR}"
+    add_executable(${target} EXCLUDE_FROM_ALL "${out}/order24.cpp" $<TARGET_OBJECTS:pq-holdout-slice>)
+    target_include_directories(${target} PRIVATE "${out}" "${src}" "${CMAKE_SOURCE_DIR}"
       "${CMAKE_BINARY_DIR}" "${tier}" "${shot}")
-    target_compile_options(pq-order24 PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
-    target_compile_definitions(pq-order24 PRIVATE PQ_DIRECT24=1 PQ_STROKE_REPLAY=1)
-    target_link_libraries(pq-order24 PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve pld_render_tier0)
-    set_target_properties(pq-order24 PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    target_compile_options(${target} PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+    target_compile_definitions(${target} PRIVATE PQ_DIRECT24=1 PQ_STROKE_REPLAY=1)
+    if(arm STREQUAL "order24-compact")
+      target_compile_definitions(${target} PRIVATE PQ_ORDER_COMPACT=1)
+    endif()
+    target_link_libraries(${target} PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve pld_render_tier0)
+    set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   endfunction()
-  pq_order24()
+  pq_order24(order24)
+  pq_order24(order24-compact)
   return()
 endif()
 
@@ -92,7 +98,7 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/order24-sweep.inc" CONTENT "@sweep@" 
 file(READ "${driver}" run)
 change(run "#include \"direct24_replay.h\"" "#include \"direct24_replay.h\"
 #include \"order24.h\"")
-change(run "target=\"stroke24\"" "target=\"order24\"")
+change(run "target=\"stroke24\"" "target=\"${arm}\"")
 change(run "    t::StripBuilder builder{pool};" "    t::StripBuilder builder{pool};
     std::optional<t::ordertrial::Run> order;")
 change(run "    Stream stream(src.scene.bg);" "    Stream stream(src.scene.bg);
