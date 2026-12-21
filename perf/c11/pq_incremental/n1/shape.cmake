@@ -1,5 +1,4 @@
-# Private opt-in: -DCMAKE_PROJECT_Palladion_INCLUDE:FILEPATH=<absolute path to this file>
-# Defer until the evaluator object and ordinary stock libraries exist.
+# Private opt-in target, included after the holdout evaluator in motion.cmake.
 function(pq_shape_target)
   set(n1 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
   set(source "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src/overlay.cpp")
@@ -27,6 +26,4 @@ function(pq_shape_target)
   target_link_libraries(pq-shape PRIVATE pld_render_tier0_overlay pld_eval pld_ir pld_curve pld_render_tier0)
   set_target_properties(pq-shape PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endfunction()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  cmake_language(DEFER CALL pq_shape_target)
-endif()
+pq_shape_target()
