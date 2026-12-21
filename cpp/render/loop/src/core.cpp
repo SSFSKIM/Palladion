@@ -574,6 +574,73 @@ Resolved Core::resolve(AttemptId att, Key key) {
   return Resolved::Read;
 }
 
+ProductStep Core::productAsk(AttemptId att, ProductWalk& walk, Key key, ProductOffer offer) {
+  const Attempt* a = attempt(att);
+  if (offer.fresh || !a || a->death != Death::None) return {};
+  if (offer.renewing) {
+    if (claims_.at(key).producer != att) return {};
+  } else {
+    if ((a->req != walk.epoch || a->reresolve) && config_.mutation != Mutation::SupersededVerdict) return {};
+    // Keep walks the inputs in this unit; it must not make another claim
+    // or pin a suffix behind the request that stopped this walk.
+    if (walk.waiting && config_.mutation != Mutation::AcquireAfterWait &&
+        config_.mutation != Mutation::ProductNeverIgnored) return {};
+  }
+  ProductStep s;
+  s.answer = offer.renewing ? Resolved::Publish : resolve(att, key);
+  s.gen = claims_.at(key).gen;
+  s.acquire = offer.stored != s.gen;
+  if (!s.acquire && s.answer == Resolved::Publish && !offer.sameLayout) {
+    // A reader may have bound this generation before its producer.
+    s.answer = Resolved::Keep;
+    s.explain = !walk.error;
+    walk.error = true;
+  }
+  s.pin = s.answer != Resolved::Keep;
+  return s;
+}
+
+void Core::productAccepted(ProductWalk& walk, Key key, const ProductStep& s,
+                           const std::vector<std::uint64_t>& components, std::uint64_t alignment) const {
+  if (!s.pin || !walk.pins.emplace(key, s.gen).second || walk.waiting) return;
+  // Charge the actual layout (a Read can adopt a different split). The
+  // layer rounds each component, not the total; the model uses quanta.
+  for (auto bytes : components) walk.held += (bytes + alignment - 1) & ~(alignment - 1);
+}
+
+ProductStep Core::productRefused(AttemptId att, ProductWalk& walk, Key key, ProductStep s,
+                                 bool waits, Obstacle obstacle, std::uint64_t request) const {
+  s.pin = false;
+  s.answer = Resolved::Keep;
+  s.saveLineage = waits;
+  const Attempt* a = attempt(att);
+  if (!a || a->death != Death::None || claims_.at(key).gen != s.gen ||
+      (walk.epoch && (a->req != walk.epoch || a->reresolve) && config_.mutation != Mutation::SupersededVerdict))
+    return s;
+  if (waits && !walk.waiting) {
+    walk.waiting = s.takeTicket = true;
+    walk.obstacle = obstacle;
+    walk.request = request;
+  }
+  s.explain = !walk.error || (!waits && !walk.never);
+  walk.error = true;
+  if (!waits) walk.never = true;
+  return s;
+}
+
+Answer Core::productResult(const ProductWalk& walk, std::uint64_t limit, Event& d) const {
+  // A Never on a lineage retry wins over a sibling's Wait. Otherwise
+  // each retry can make the other product an arrival again, indefinitely.
+  if (walk.waiting && (!walk.never || config_.mutation == Mutation::ProductNeverIgnored)) {
+    d.obstacle = walk.obstacle;
+    d.value = walk.request;
+    d.productHeld = walk.held;
+    d.productLimit = limit;
+    return d.answer = Answer::Wait;
+  }
+  return walk.error ? Answer::Never : Answer::Granted;
+}
+
 std::uint64_t Core::renewFailedProducer(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   auto it = claims_.find(key);
@@ -597,7 +664,9 @@ bool Core::needsInstance(AttemptId id) const {
   if (config_.mutation == Mutation::DestroyResolving)
     if (const Attempt* a = attempt(id); a && a->reresolve && a->leases) return false;
   const Phase p = phase(id);
-  if (p == Phase::Gone) return false;
+  // A fresh Candidate never consumes the superseded instance. Its old
+  // pins must retire even while a winner's turn gates the next walk.
+  if (p == Phase::Gone || (p == Phase::Candidate && !attemptLeases(id))) return false;
   return config_.mutation == Mutation::PinUntilCommit || p < Phase::Eligible || p == Phase::Draining;
 }
 
@@ -1239,20 +1308,20 @@ void Core::onInstantiated(const Event& e) {
   Attempt* a = attempt(e.att);
   if (!a) return;
   if (a->leases) --a->leases;
+  const bool superseded = a->req != e.req || a->reresolve;
   if (a->req == e.req) a->req = Req{};
   if (productTurn_ == a->id && e.answer != Answer::Wait) productTurn_ = 0;
   // S3: the subset visited by a resolution changes at a takeover. A
   // previous walk may have followed a producer edge that is now a hit.
   // Its registered ticket still drains but cannot answer another walk.
-  if (a->death == Death::None && a->reresolve && config_.mutation != Mutation::SupersededVerdict) {
-    if (e.answer == Answer::Wait) {
-      pending_.at(e.req).att = 0;
-      // The takeover can have queued the winner's own refusal already.
-      // Do not re-take the returned products ahead of its pending walk.
-      if (const Attempt* head = attempt(winnerAttempt());
-          head && head != a && head->phase == Phase::Instantiating)
-        productTurn_ = head->id;
-    }
+  if (a->death == Death::None && superseded && config_.mutation != Mutation::SupersededVerdict) {
+    if (productWaiters_) reclaimDue_ = true;  // the stale worker released its last pins
+    if (e.answer == Answer::Wait) pending_.at(e.req).att = 0;
+    // The takeover can have queued the winner's own refusal already.
+    // Do not re-take the returned products ahead of its pending walk.
+    if (const Attempt* head = attempt(winnerAttempt());
+        head && head != a && head->phase == Phase::Instantiating)
+      productTurn_ = head->id;
     if (kind == Effect::Kind::Retry) {
       cause(*a, Cause::LostSource);
       tally_.add(&CoreCounters::cold);

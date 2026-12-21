@@ -569,7 +569,29 @@ struct Claim {
   std::set<PositionKey> consumers;  // distinct positions that read this generation (the record)
 };
 
-enum class Resolved : std::uint8_t { Read, Publish };
+enum class Resolved : std::uint8_t { Read, Publish, Keep };
+
+// One worker's walk. Only the core changes it, under the claim lock; the
+// effect lease keeps it alive. No device handle crosses into this state.
+struct ProductWalk {
+  Req epoch;
+  std::set<std::pair<Key, std::uint64_t>> pins;
+  std::uint64_t held = 0, request = 0;
+  Obstacle obstacle = Obstacle::None;
+  bool waiting = false, never = false, error = false;
+};
+
+struct ProductOffer {
+  std::uint64_t stored = 0;  // generation with a handle, if any
+  bool sameLayout = true, fresh = false, renewing = false;
+};
+
+struct ProductStep {
+  Resolved answer = Resolved::Keep;
+  std::uint64_t gen = 0;
+  bool acquire = false, pin = false;
+  bool takeTicket = false, saveLineage = false, explain = false;
+};
 
 // ---- The credit ledger (S6) ---------------------------------------------------------------------------------------
 
@@ -736,6 +758,13 @@ class Core {
   // Publish (`att` claims the key at a new generation) or Read (an existing generation; `att` waits for its trust unless
   // `att` produced it). The progress winner takes over a claim not yet admitted (S3).
   Resolved resolve(AttemptId att, Key key);
+  // A single critical section: ask, perform the requested acquisition
+  // (if any), then commit its actual components or report its refusal.
+  ProductStep productAsk(AttemptId, ProductWalk&, Key, ProductOffer);
+  void productAccepted(ProductWalk&, Key, const ProductStep&, const std::vector<std::uint64_t>& components,
+                       std::uint64_t alignment = 256) const;
+  ProductStep productRefused(AttemptId, ProductWalk&, Key, ProductStep, bool waits, Obstacle, std::uint64_t) const;
+  Answer productResult(const ProductWalk&, std::uint64_t limit, Event&) const;
   // A pass stopped after binding an output. Its instance gets a fresh generation of that exact layout;
   // other readers re-resolve. As for resolve, called by the worker under the store lock.
   std::uint64_t renewFailedProducer(AttemptId att, Key key);

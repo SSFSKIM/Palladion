@@ -1338,6 +1338,37 @@ void World::execPool(Core& core, const Effect& e) {
       }
       const PositionPlan& pp = positionPlan(e.job, e.pos);
       Inst inst;
+      ProductWalk state;
+      state.epoch = e.req;
+      std::vector<Generation> accepted;
+      const auto ask = [&](Key key) {
+        ProductOffer offer;
+        if (auto c = core.claims().find(key); c != core.claims().end() && products.contains({key, c->second.gen}))
+          offer.stored = c->second.gen;
+        auto step = core.productAsk(e.att, state, key, offer);
+        const auto gen = step.gen;
+        if (cfg.derivedLimit && step.acquire) {
+          if (productUsed() + productSize(key) > cfg.derivedLimit) {
+            step = core.productRefused(e.att, state, key, step, true, Obstacle::Root, productSize(key));
+            if (step.takeTicket) {
+              ++witness_.productWaits;
+              productWaiters.insert(e.req);
+              asked[e.req] = accepted;
+              asked[e.req].emplace_back(key, gen);
+            }
+            return step;
+          }
+          auto kg = std::pair{key, gen};
+          if (cfg.core.mutation == Mutation::ReplaceSharedGeneration && !retryTurns.empty() &&
+              e.att != core.winnerAttempt()) ++kg.second;
+          acquisition(core, e, kg);
+          products.emplace(kg, Product{});
+        }
+        if (!step.pin) return step;
+        core.productAccepted(state, key, step, {productSize(key)}, 1);
+        accepted.emplace_back(key, gen);
+        return step;
+      };
       if (e.kind == Effect::Kind::Instantiate) {
         inst.cold = e.flag;
         roundsOf[e.att] = 0;
@@ -1348,10 +1379,17 @@ void World::execPool(Core& core, const Effect& e) {
         // through the inputs in this unit. Each shared key is asked once.
         std::vector<Key> walk = pp.reads;
         std::set<Key> seen;
-        std::uint64_t held = 0;
-        for (const auto& [k, gen] : inst.reads) seen.insert(k), held += productSize(k);
+        accepted = inst.reads;
+        for (const auto& [k, gen] : inst.reads) {
+          seen.insert(k);
+          core.productAccepted(state, k, ProductStep{Resolved::Read, gen, false, true}, {productSize(k)}, 1);
+          if (std::find(inst.publishes.begin(), inst.publishes.end(), k) != inst.publishes.end()) {
+            if (auto it = cfg.productInputs.find(k); it != cfg.productInputs.end())
+              walk.insert(walk.end(), it->second.begin(), it->second.end());
+          }
+        }
         for (std::size_t i = inst.reads.size(); i < walk.size(); ++i) {
-          if (cfg.splitProducts && !resume && i && d.answer != Answer::Wait) {
+          if (cfg.splitProducts && !resume && i && !inst.reads.empty()) {
             resolving.insert(e.req);
             insts[e.att] = inst;
             pool.push_back(e);
@@ -1363,36 +1401,13 @@ void World::execPool(Core& core, const Effect& e) {
             if (const auto children = cfg.productInputs.find(key); children != cfg.productInputs.end())
               walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
           };
-          if (d.answer == Answer::Wait && cfg.core.mutation != Mutation::AcquireAfterWait) {
+          const auto step = ask(key);
+          const auto gen = step.gen;
+          if (!step.pin) {
             inputs(true);
             continue;
           }
-          const Resolved r = core.resolve(e.att, key);
-          const std::uint64_t gen = core.claims().at(key).gen;
-          if (cfg.derivedLimit && !products.contains({key, gen})) {
-            if (productUsed() + productSize(key) > cfg.derivedLimit) {
-              if (d.answer != Answer::Wait) {
-                ++witness_.productWaits;
-                productWaiters.insert(e.req);
-                asked[e.req] = inst.reads;
-                asked[e.req].emplace_back(key, gen);
-                d.answer = Answer::Wait;
-                d.obstacle = Obstacle::Root;
-                d.value = productSize(key);
-                d.productHeld = held;
-                d.productLimit = cfg.derivedLimit;
-              }
-              inputs(true);
-              continue;
-            }
-            auto kg = std::pair{key, gen};
-            if (cfg.core.mutation == Mutation::ReplaceSharedGeneration && !retryTurns.empty() &&
-                e.att != core.winnerAttempt()) ++kg.second;
-            acquisition(core, e, kg);
-            products.emplace(kg, Product{});
-          }
-          held += productSize(key);
-          if (r == Resolved::Publish) {
+          if (step.answer == Resolved::Publish) {
             inputs(false);
             UnitPlan up = cfg.products.at(key);
             if (e.flag || e.value) up.overflow = false;
@@ -1402,11 +1417,11 @@ void World::execPool(Core& core, const Effect& e) {
             inst.gens.push_back(gen);
           }
           inst.reads.emplace_back(key, gen);
-          inst.external.push_back(r == Resolved::Read && core.claims().at(key).producer != e.att);
+          inst.external.push_back(step.answer == Resolved::Read && core.claims().at(key).producer != e.att);
         }
         if (cfg.delayWorkerReturn)
           workerTails[e.req] = cfg.core.mutation == Mutation::HandlesAfterPost ? inst.reads : std::vector<Generation>{};
-        if (d.answer == Answer::Wait) {
+        if (core.productResult(state, cfg.derivedLimit, d) == Answer::Wait) {
           if (resume) insts.erase(e.att);  // the resolver returned no instance
           post(d);
           break;
@@ -1433,7 +1448,7 @@ void World::execPool(Core& core, const Effect& e) {
             // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read;
             // one quarantined with its submission is claimed again and produced again, on its frame.
             if (!prev.publishes[u] || !rec) continue;
-            if (core.resolve(e.att, *prev.publishes[u]) != Resolved::Publish) continue;
+            if (ask(*prev.publishes[u]).answer != Resolved::Publish) continue;
             UnitPlan again = prev.plans[u];  // graph::retry carries only cut-off units: a fresh unit, admitted whole
             again.overflow = false;
             inst.plans.push_back(again);
@@ -1450,13 +1465,17 @@ void World::execPool(Core& core, const Effect& e) {
           std::uint64_t gen = 0;
           if (prev.publishes[u]) {
             // The retry asks the resolver again: a product now another attempt's is read, not produced here.
-            if (core.resolve(e.att, *prev.publishes[u]) == Resolved::Read) continue;
+            if (ask(*prev.publishes[u]).answer != Resolved::Publish) continue;
             gen = core.claims().at(*prev.publishes[u]).gen;
           }
           inst.plans.push_back(up);
           inst.publishes.push_back(prev.publishes[u]);
           inst.continues.push_back(std::int32_t(u));
           inst.gens.push_back(gen);
+        }
+        if (core.productResult(state, cfg.derivedLimit, d) == Answer::Wait) {
+          post(d);
+          break;
         }
         for (std::size_t k = 0; k < prev.reads.size(); ++k) {
           auto [key, gen] = prev.reads[k];

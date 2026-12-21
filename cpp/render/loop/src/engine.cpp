@@ -299,79 +299,53 @@ class Engine::Resolver final : public graph::Resolver {
  public:
   Resolver(Engine& e, AttemptId att) : e_(e), att_(att) {}
   std::string refused;  // set when a product was refused; the instantiation then fails by it, or waits (below)
-  std::set<std::pair<Key, std::uint64_t>> accepted;
-  std::uint64_t productHeld = 0;
-  gpu::RoomTicket waitOn;  // a product answered Wait: the ticket the instantiation waits on
-  // A product answered Never: the instantiation fails by its text even when another product waits. A Never comes only
-  // to the retry carrying its lineage, so waiting for the other would make this one an arrival again (Wait), its
-  // sibling the lineage's retry, and the two would trade the Never for ever.
-  bool never = false;
+  ProductWalk walk;
+  gpu::RoomTicket waitOn;
   graph::Resolution resolve(const graph::ProductRequest& r) override { return product(r, false); }
   graph::Resolution product(const graph::ProductRequest& r, bool renewing) {
-    if (r.fresh || (!renewing && obstacle(waitOn.obstacle()) == Obstacle::Root &&
-                    e_.options_.core.mutation != Mutation::AcquireAfterWait))
-      return {graph::Answer::Keep, nullptr, {}};
     const Key k = e_.keyOf(r.key);
-    Resolved res;
-    std::shared_ptr<gpu::Product> p;
-    std::vector<std::uint32_t> split;
-    {
-      // The answer and its product in one step under the core's lock: a generation's product is the publisher's, made
-      // from its request (its components exactly), before any reader of that generation can ask for it.
-      std::lock_guard l(e_.coreM_);
-      // A renewal already owns its new generation; resolving it as a reader would return the failed handle.
-      // Revocation can arrive between any two resolver calls in this worker.
-      if (e_.core_.attemptDead(att_) || (renewing && e_.core_.claims().at(k).producer != att_)) return {};
-      res = renewing ? Resolved::Publish : e_.core_.resolve(att_, k);
-      const std::uint64_t gen = e_.core_.claims().at(k).gen;
-      std::lock_guard el(e_.eM_);
-      auto& held = e_.products_[{k, gen}];
-      // A reader can ask for a generation before its publisher does (a winner that took a claim over owns the
-      // generation before it re-instantiates): the reader's product is then the generation's, and the publisher
-      // binds that same product. One whose layout is not the publisher's cannot be rewritten under its bound readers,
-      // so the publisher's instantiation fails by name instead (a retry resolves again).
-      if (res == Resolved::Publish && held.first && !sameLayout(*held.first, held.second, r)) {
-        if (refused.empty())
-          refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
-        return {graph::Answer::Keep, nullptr, {}};
+    // The publisher and its readers see one atomic answer and handle.
+    std::lock_guard l(e_.coreM_);
+    std::lock_guard el(e_.eM_);
+    ProductOffer offer;
+    offer.fresh = r.fresh;
+    offer.renewing = renewing;
+    const auto& claims = e_.core_.claims();
+    if (const auto c = claims.find(k); c != claims.end()) {
+      const auto it = e_.products_.find({k, c->second.gen});
+      if (it != e_.products_.end()) {
+        offer.stored = c->second.gen;
+        offer.sameLayout = sameLayout(*it->second.first, it->second.second, r);
       }
-      if (!held.first) {
-        // A retry of a refused creation presents its lineage: the same budget and component descriptions (another
-        // shape is an arrival, which is never answered Never).
-        auto lin = e_.productLineage_.find(k);
-        held.first = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label,
-                                     lin != e_.productLineage_.end() ? lin->second : gpu::Lineage{});
-        held.second = r.split;
-        const gpu::Refusal why = held.first->refused();
-        if (why.waits())
-          e_.productLineage_[k] = why.lineage();
-        else
-          e_.productLineage_.erase(k);
-      }
-      p = held.first;
-      split = held.second;
+    }
+    auto s = e_.core_.productAsk(att_, walk, k, offer);
+    if (s.explain) refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
+    if (s.acquire) {
+      const auto lin = e_.productLineage_.find(k);
+      auto p = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label,
+                               lin != e_.productLineage_.end() ? lin->second : gpu::Lineage{});
       if (p->state() == gpu::ProductState::Refused) {
-        e_.products_.erase({k, gen});
-      } else if (!renewing && !waitOn && accepted.emplace(k, gen).second) {
-        // DeviceImpl::reserveProduct charges each actual component separately.
-        // A read can adopt another layout; use the product, not the request.
-        for (std::size_t i = 0; i < p->components(); ++i) {
-          const auto& c = p->component(i);
-          const auto bytes = c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture);
-          productHeld += (bytes + 255) & ~std::uint64_t(255);
-        }
+        const auto why = p->refused();
+        const auto ticket = why.ticket();
+        s = e_.core_.productRefused(att_, walk, k, s, why.waits(), obstacle(ticket.obstacle()), ticket.bytes());
+        if (s.takeTicket) waitOn = ticket;
+        if (s.saveLineage) e_.productLineage_[k] = why.lineage();
+        if (s.explain)
+          refused = why.waits() ? "the derived budget has no room yet for product '" + r.label + "'"
+                                : "the derived budget refused product '" + r.label + "': " + p->refusal();
       }
+      if (!s.saveLineage) e_.productLineage_.erase(k);
+      if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split};
     }
-    if (p->state() == gpu::ProductState::Refused) {
-      const gpu::Refusal why = p->refused();
-      if (why.waits() && !waitOn) waitOn = why.ticket();
-      if (refused.empty() || (!why.waits() && !never))
-        refused = why.waits() ? "the derived budget has no room yet for product '" + r.label + "'"
-                              : "the derived budget refused product '" + r.label + "': " + p->refusal();
-      never = never || !why.waits();
-      return {graph::Answer::Keep, nullptr, {}};
+    if (!s.pin) return {};
+    const auto& [p, split] = e_.products_.at({k, s.gen});
+    std::vector<std::uint64_t> bytes;
+    for (std::size_t i = 0; i < p->components(); ++i) {
+      const auto& c = p->component(i);
+      bytes.push_back(c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture));
     }
-    if (res == Resolved::Publish) return {graph::Answer::Publish, p, {}};
+    e_.core_.productAccepted(walk, k, s, bytes);
+    if (s.answer == Resolved::Publish) return {graph::Answer::Publish, p, {}};
     return {graph::Answer::Read, p, split};
   }
 
@@ -1550,11 +1524,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       return {};
     }
   graph::Instantiated made;
-  resolver->accepted.clear();
-  resolver->productHeld = 0;
+  resolver->walk = {};
+  resolver->walk.epoch = e.req;
   resolver->refused.clear();
-  resolver->waitOn = gpu::RoomTicket{};
-  resolver->never = false;
+  resolver->waitOn = {};
   {
     standin::WorkerScope scope;  // S12: around instantiate and retry, which run sizes
     (void)scope;
@@ -1568,24 +1541,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       made = graph::instantiate(ctx);
     }
   }
-  if (!resolver->refused.empty() && resolver->waitOn &&
-      (!resolver->never || options_.core.mutation == Mutation::ProductNeverIgnored)) {
-    // A product answered Wait: the instantiation waits on its ticket (registered after the answer is posted, so the
-    // Room, called at once when the ticket is due already, comes after it), then asks again. A product's ticket is
-    // root-scoped (its budget lives as long as the device): whenRoom never refuses it freshly given.
-    // Posting returns the effect lease: cancellation can destroy the resolver before registration.
-    const gpu::RoomTicket ticket = resolver->waitOn;
-    d.obstacle = obstacle(ticket.obstacle());
-    if (d.obstacle == Obstacle::Root) {
-      d.value = ticket.bytes();
-      d.productHeld = resolver->productHeld;
-      d.productLimit = dev_.derivedBudget().limit();
-    }
-    d.answer = Answer::Wait;
-    return ticket;
-  }
-  if (!resolver->refused.empty()) {
-    d.text = resolver->refused;  // a refused product is never bound: the instantiation fails by its name
+  const auto result = core_.productResult(resolver->walk, dev_.derivedBudget().limit(), d);
+  if (result == Answer::Wait) return resolver->waitOn;
+  if (result == Answer::Never) {
+    d.text = resolver->refused;
     return {};
   }
   if (!made.instance) {
