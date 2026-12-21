@@ -1,5 +1,6 @@
 // Private falsification on illustration 116/117. Only the stroke bridge
-// differs. Both sides build and resolve all 34 complete stock strips.
+// differs for colour. Opening uses stock geometry in both arms; the
+// candidate evaluates only the label taps, the control all planes.
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -20,6 +21,7 @@
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
 #include "holdout_light.h"
+#include "holdout_open.h"
 #include "shape_cache.h"
 #include "shape_score.h"
 
@@ -131,7 +133,7 @@ Pair renderPair(const ir::Container& package,pqshape::Cache* cache){
             return e->resource(id).value();
         };
         t::OverlayLists lists;
-        if(cache)t::shape_lists(*cache,s,W,H,fetch,t::kFlattenTolerance,lists);
+        if(cache&&!opening)t::shape_lists(*cache,s,W,H,fetch,t::kFlattenTolerance,lists);
         else t::overlay_lists(s,W,H,fetch,t::kFlattenTolerance,lists);
         const int poses=opening?1:N;
         const auto* steps=s.overlay()->steps();
@@ -143,10 +145,19 @@ Pair renderPair(const ir::Container& package,pqshape::Cache* cache){
             builder.build(list,{},strip);
             need(strip.width==W&&strip.height==H&&strip.mode==t::Mode::Hybrid64&&strip.wide_w==64&&
                  !strip.stats.gap_violations,"unexpected stock program");
-            t::resolve(strip,pool,layer);
-            need(layer.entity.size()==P&&layer.rgba.size()==4*P&&layer.alpha_at.size()==4*P,"invalid planes");
             cost.segments+=strip.stats.segments;
             cost.commands+=strip.stats.commands;
+            if(cache&&opening){
+                pq::holdout::opening_detail::Plane tap;
+                tap.gather(strip);
+                need(tap.owners.size()==P,"wrong opening extent");
+                std::copy(tap.owners.begin(),tap.owners.end(),result.owners.begin()+P*f);
+                std::cout<<"shapeTap frame="<<frame<<" labels="<<P<<" visited="<<tap.visited
+                         <<" claimed="<<tap.wins<<" stock_strokes="<<cost.strokes<<'\n';
+                continue;
+            }
+            t::resolve(strip,pool,layer);
+            need(layer.entity.size()==P&&layer.rgba.size()==4*P&&layer.alpha_at.size()==4*P,"invalid planes");
             cost.overflow+=layer.overflows;
             if(opening){
                 std::copy(layer.entity.begin(),layer.entity.end(),result.owners.begin()+P*f);
@@ -162,7 +173,7 @@ Pair renderPair(const ir::Container& package,pqshape::Cache* cache){
             }
         }
         std::cout<<"shapeWork arm="<<arm<<" frame="<<frame<<" opening="<<opening
-                 <<" builds="<<poses<<" resolved_pixels="<<poses*P<<" draws="<<cost.draws
+                 <<" builds="<<poses<<" resolved_pixels="<<(cache&&opening?0:poses*P)<<" draws="<<cost.draws
                  <<" point_visits="<<cost.points<<" strokes="<<cost.strokes
                  <<" outline_point_visits="<<cost.strokePoints<<" segments="<<cost.segments
                  <<" commands="<<cost.commands<<" overflows="<<cost.overflow
@@ -215,6 +226,7 @@ int main(int argc,char** argv)try{
     const auto dense=renderPair(*pkg,nullptr);
     need(dense.snapshots==sealed.snapshots&&dense.background==sealed.background,"SDK drift");
     checkStock(dense);
+    need(dense.owners==sealed.owners,"stock opening selection drift");
     pqshape::scorePair(sealed.codes,dense.codes,sealed.owners,dense.owners,
                        pqhold::Backdrop(dense.background,N).codes());
     std::cout<<"PASS shape first=116 frames=2 sites="<<P<<" stock_hashes=4 audit_peak_KiB="<<peak()
