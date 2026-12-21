@@ -54,3 +54,111 @@ additional strips, replaying and folding, and updating delivery.
 This is a test-only Screen policy on a fixed background, using the
 private Linux CPU guard. No production cache, mixed 3D estimate,
 new preset or native performance assertion.
+
+## Result: useful preview, not a guarantee of uniform quality
+
+[Full measurements](refine.counts) at `99e8f590c`. Every pilot and
+every selected and unselected region matched its own uniform
+schedule, including all continuous channel bits and rounded bytes.
+All 20,736,000 opening labels and 1,296,000 policy bits matched
+independent reconstruction. This is **not** a proof that the pilot
+finds all movement. On the zoom the update reduced jump RMS by
+6.1× but retained a peak error of 21.67 codes, compared with 4.75
+for 24mid everywhere.
+
+| Pair | Selected pixel-exposures / 4,147,200 | Jump RMS vs 64mid: 8 → mixed → 24 | Rounded jumps differing from 24 (by >1) |
+|---|---:|---:|---:|
+| Parallax | 909,056 | .8495 → .0910 → .0815 | 214 (126) |
+| Zoom | 113,568 | .6546 → .1074 → .0726 | 109 (77) |
+| Pulse | 18,592 | .10305 → .02103 → .02102 | 2 (0) |
+| Frame table | 138,912 | 0 → 0 → 0 | 0 |
+| Held | 0 | 0 → 0 → 0 | 0 |
+
+![First preview, regional update, uniform 24, uniform 64](refine.png)
+
+Same [flight crop and artwork licence](HOLDOUT.md#inspection-at-output-resolution);
+left to right: **8mid, mixed, 24mid, 64mid**. The separate bands
+along the pale lower edge largely disappear. At this scale the
+middle two columns look alike. Some individual pixels still differ
+substantially. On parallax the largest mixed-minus-24 jump residual
+was 23.77 codes at (796,568). At horizontal zoom mask boundaries,
+the RMS error in the spatial difference of frame changes was 1.214
+for mixed versus .645 for uniform 24, on the same 7,776 pairs.
+No switched site on these five pairs acquired rounded motion when
+both uniform schedules had none. That test alone misses the error.
+
+**Within exposures**, parallax had 5,061 missed variations versus
+4,300 for uniform 24, using instantaneous composited linear RGB
+against 64mid, not point-only changes. Of these, 1,070 vs 309
+were outside the mask. On zoom, misses were 580 vs 424; on pulse,
+231 vs 197. The gap comes entirely from unselected sites. The
+[metric definitions](../../../../perf/c11/pq_incremental/n1/refine_score.md)
+separate lost motion, rate switches, and spatial boundaries.
+
+### Adding one ring
+
+After seeing the [first three results](refine-first.counts), we
+modelled the same policy extended by one 4×4 cell in all eight
+directions, clipped, without recursively propagating the extension.
+The unmodified pilot mask alone selects cells. **Post-seal model
+only:** use the corresponding dense 8 and 24 outputs, not a second
+producer. On these pairs the model had zero continuous endpoint
+and jump residual against uniform 24, but parallax would need
+112,028 instead of 56,816 selected cells, zoom 13,052 instead of
+7,098 and pulse 2,184 instead of 1,162. It still cannot detect an
+isolated flash between all pilot times. Do not treat this fitted
+observation as a correctness guarantee.
+
+### What the update costs
+
+The first preview here is dense, including 33,177,600 display
+resolves per moving pair. At each non-collapsed exposure retaining
+the pilot additionally compares 2,073,600 samples to zero and
+14,515,200 to the previous sample, separate from fold comparisons.
+The held pair needed only one slab per frame and no incremental
+samples. The frame table still requested extra samples despite
+the final colours being identical. A static *result* is not an
+admission proof.
+
+| Pair | Additional pixel resolves | Additional command visits | Missing strokes built / examined | Peak retained pilot and fold B per frame |
+|---|---:|---:|---:|---:|
+| Parallax | 14,544,896 | 149,459,120 | 16,917 / 37,888 | 52,052,624 |
+| Zoom | 1,817,088 | 4,432,208 | 480 / 480 | 9,713,232 |
+| Pulse | 297,472 | 1,354,592 | 128 / 160 | 6,729,680 |
+| Frame table | 2,222,592 | 5,316,736 | 192 / 192 | 9,816,976 |
+| Held | 0 | 0 | — | 21,989,712 |
+
+The selected path still builds strips over whole admitted draws.
+On parallax, 2,789,060 extra segments and 1,470,668 emitted commands
+remain. The full-sized images, evaluator and strips are not included
+in the retention column. Peak resident process size before audit was
+472,488 KiB on parallax; the full audit reached 722,416 KiB. Counts
+are not speed measurements.
+
+For delivery we compared an update bound to the exact pilot against
+a fresh compressed replacement of the **same mixed picture**.
+Zstd1 or literal, whichever is smaller, with framing. Both versions
+reconstructed every RGB value independently at each precision.
+
+| Pair | RGB8 update / replacement B | Float32 update / replacement B |
+|---|---:|---:|
+| Parallax | 293,153 / 1,095,088 | 3,368,407 / 4,630,859 |
+| Zoom | 37,698 / 84,843 | 219,857 / 284,028 |
+| Pulse | 11,617 / 27,656 | 81,774 / 108,678 |
+| Frame table | 168 / 58,697 | 168 / 163,798 |
+| Held | 168 / 789,642 | 168 / 1,779,884 |
+
+No opening labels are resent. The first transfer is common, not
+free: including it takes the parallax RGB8 comparison to 1,364,216
+vs 2,166,151 B. A no-change message costs 84 B per exposure. Float
+channels are used only after verifying exact round-trip of the
+widened codes.
+
+Reproduce with `pq-refine palladiond pld-ir` and `refine.py SHOT FIRST`
+under the [holdout guard](HOLDOUT.md#reproduction-and-limits).
+The optional inspection export was taken on `a99deef16`. Review
+added variation checks, separate comparison charges, logical strip
+sizes and single-slab held admission. The first three cases retained
+identical pilot, mixed and dense hashes, score lines and delivery
+rows. The 24-tick resource audit uses the entire ordered grid,
+not just the contiguous eighths or the extra subset.
