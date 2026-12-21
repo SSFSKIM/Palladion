@@ -90,12 +90,13 @@ struct HeldOthers {
   std::uint64_t frames = 0, bytes = 0;  // bytes: their reservations (Frame::reserved)
 };
 
-// A diagnostic: its time is wait time (the harness waiting for room), never work time.
+// A diagnostic: its time is the elapsed room-handling time of the helper calls (RoomWait::ms, from each helper's
+// construction: its waits and the retried call after them), never work time.
 inline std::string roomWaitsLine(const RoomWaits& w) {
   char b[240];
   std::snprintf(b, sizeof b,
                 "[graph-check] room waits %llu (%llu calls), LoansEnd redos %llu, reclaim rounds that freed %llu, "
-                "%.1f ms of wait time in all (a diagnostic, not work time)",
+                "%.1f ms of elapsed room-handling time in all (a diagnostic, not work time)",
                 (unsigned long long)w.waits, (unsigned long long)w.calls, (unsigned long long)w.loan_redos,
                 (unsigned long long)w.freed_rounds, w.ms);
   return b;
@@ -252,10 +253,10 @@ class RoomWait {
   // and the rounds.
   std::string failure(gpu::Budget& b, const gpu::Refusal& r, const std::string& refused, const std::string& why) const {
     const PoolReading p = readPool(d_, b);
-    char f[400];
+    char f[512];
     std::snprintf(f, sizeof f,
                   " (limit %llu, used %llu, held >= used + idle = %llu, idle %llu, pending frees %llu; obstacle %s, "
-                  "ticket %llu bytes; %.1f ms of wait time over %llu rounds, a diagnostic, not work time)",
+                  "ticket %llu bytes; %.1f ms of elapsed room-handling time over %llu rounds, a diagnostic, not work time)",
                   (unsigned long long)p.limit, (unsigned long long)p.used, (unsigned long long)(p.used + p.idle),
                   (unsigned long long)p.idle, (unsigned long long)p.pending_frees, obstacleName(r.obstacle()),
                   (unsigned long long)r.bytes(), ms(), (unsigned long long)rounds_);

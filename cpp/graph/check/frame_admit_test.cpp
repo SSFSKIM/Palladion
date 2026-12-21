@@ -57,7 +57,8 @@ TEST(RoomWait, AHeldFrameFailsWithinTheCapWithItsFigures) {
   EXPECT_GE(a.waits, 1u);
   for (const char* part : {"the next frame was not served within 200 ms: a frame of 33554432 bytes: ", "limit 33554432",
                            "used 16777216", "held >= used + idle = ", "pending frees ", "obstacle Budget",
-                           "ticket 33554432 bytes", " ms of wait time over ", " rounds, a diagnostic, not work time)"})
+                           "ticket 33554432 bytes", " ms of elapsed room-handling time over ",
+                           " rounds, a diagnostic, not work time)"})
     EXPECT_NE(a.error.find(part), std::string::npos) << part << " | " << a.error;
   EXPECT_EQ(a.error.find("other frames"), std::string::npos) << "no other frame was named held: " << a.error;
   held.frame->release();
@@ -82,7 +83,7 @@ TEST(RoomWait, IdleBuildupWaitsAndPasses) {
   EXPECT_EQ(w.waits, next.waits);
   EXPECT_EQ(w.loan_redos, 0u);
   EXPECT_NE(roomWaitsLine(w).find("[graph-check] room waits "), std::string::npos);
-  EXPECT_NE(roomWaitsLine(w).find(" ms of wait time in all (a diagnostic, not work time)"), std::string::npos)
+  EXPECT_NE(roomWaitsLine(w).find(" ms of elapsed room-handling time in all (a diagnostic, not work time)"), std::string::npos)
       << roomWaitsLine(w);
 }
 
