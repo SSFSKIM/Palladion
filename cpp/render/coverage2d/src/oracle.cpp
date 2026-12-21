@@ -34,7 +34,6 @@ uint64_t mix64(uint64_t x) {  // splitmix64's finaliser (the candidate reuse key
   x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
   return x ^ (x >> 31);
 }
-namespace judge = tier0n::judge;
 
 // ------------------------------------------------------------------ flattening (production's curve::flatten)
 // cpp/curve/src/flatten.cpp's flatten, flatten_curve and emit, unchanged but for the two denormal rules (denorm.h)
