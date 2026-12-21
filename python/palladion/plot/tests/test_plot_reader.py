@@ -449,3 +449,51 @@ def test_a_live_derived_trace_never_silently_outlives_its_source(ax, derived):
     scene.play(P.Transform(g, ax.plot(lambda x: 2*x)))
     with pytest.raises(NotImplementedError, match="TRANSFORM_LIVE"):
         scene.to_wire()
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+@pytest.mark.parametrize("live", [False, True])
+def test_a_gap_outside_the_shared_span_cannot_block_a_fill(ax, samples, live, executable, tmp_path):
+    path = ax.plot_parametric_curve(lambda t: (t, 2.), t_range=(0., 2.), samples=samples,
+                                    discontinuities=[1.], dt=.25)
+    lower = ax.plot(lambda x: 1., x_range=(0., .5))
+    if live:
+        area = ax.live.get_area(path.live, bounded_graph=lower.live, key="fill")
+        scene = P.Scene(fps=10)
+        pair = P.VGroup(ax, path, lower)
+        scene.add(pair, area)
+        scene.play(pair.animate(run_time=1., rate_func=P.linear).shift(P.UP))
+        ev = Evaluated(executable, scene, tmp_path)
+        for f in (0, 5, 10):
+            pts = ev.points("fill", f)
+            assert abs(_signed_area(pts)) == pytest.approx(.5, abs=1e-6)
+            assert min(pts[:, 1]) == pytest.approx(1. + f/10, abs=1e-6)
+    else:
+        area = ax.get_area(path, bounded_graph=lower)
+        assert abs(_signed_area(area.get_vertices())) == pytest.approx(.5)
+    with pytest.raises(NotImplementedError, match="axes.plot"):
+        ax.get_area(ax.plot_parametric_curve(lambda t: (2*t, 2.), t_range=(0., 2.)), bounded_graph=lower)
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+@pytest.mark.parametrize("moving", [False, True])
+def test_standalone_fill_keeps_its_own_x_on_an_unrelated_scale(samples, moving, executable, tmp_path):
+    ax = P.Axes(x_range=(-3., 3.), y_range=(-3., 3.), x_length=3., y_length=6., tips=False)
+    g = P.FunctionGraph(lambda x: x*x, x_range=(0., 2.), samples=samples)
+    if not moving:
+        pts = ax.get_area(g).get_vertices()
+        assert abs(_signed_area(pts)) == pytest.approx(8/3 if samples is None else 3., abs=1e-4)
+        np.testing.assert_allclose(pts[-1], [2., 0., 0.], atol=1e-12)
+        return
+    end = P.ValueTracker(1.)
+    area = ax.get_area(g, x_range=(0., end.value), key="fill")
+    scene = P.Scene(fps=10)
+    scene.add(g, area, end)
+    scene.play(end.animate(run_time=1., rate_func=P.linear).set_value(2.))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        x = 1. + f/10
+        want = x**3/3 if samples is None else .5*x**2 + (x-1)**2
+        pts = ev.points("fill", f)
+        assert abs(_signed_area(pts)) == pytest.approx(want, abs=1e-4)
+        assert max(pts[:, 0]) == pytest.approx(x, abs=1e-6)

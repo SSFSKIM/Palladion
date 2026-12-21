@@ -83,7 +83,7 @@ from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
-from .functions import ImplicitFunction, ParametricFunction, _GraphFormula, _PathCapture, _point
+from .functions import FunctionGraph, ImplicitFunction, ParametricFunction, _GraphFormula, _PathCapture, _point
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
 from ._strip_sample import OutsideSamples, chord, path_samples, reads_samples, sampler, spans
@@ -1160,12 +1160,6 @@ class GraphMethods:
             # edge, even if its plot runs backwards or the scaling falls.
             a, b = _ordered(a, b, True), _ordered(a, b, False)
         reader = _PlotReader(graph, self)
-        if bounded_graph is not None:
-            for edge_graph in (graph, bounded_graph):
-                if hasattr(edge_graph, "_path_data"):
-                    if _has_cuts(edge_graph):
-                        _edge_piece(edge_graph, a, b)
-                    _PlotReader(edge_graph, self).require_cartesian("get_area with bounded_graph")
         if (reader.view is not None or hasattr(bounded_graph, "_vs") or varies((a, b))
                 or _moving(graph, bounded_graph)):
             return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
@@ -1182,24 +1176,23 @@ class GraphMethods:
             if _has_cuts(g):
                 index, _ = _edge_piece(g, a, b)
                 drawn = drawn[g._piece_slices[index]]
-            inside = [p for x, p in zip(self._drawn_xs(drawn), drawn, strict=True) if a <= x <= b]
-            if self._descending(g):  # unmoved, the data's order, as `_sampled_edge`'s knots
-                try:
-                    unmoved = self._drawn_map(g, "get_area") is None
-                except NotImplementedError:
-                    unmoved = False
-                if unmoved:
-                    inside.reverse()
+            descending = self._descending(g)
+            unmoved = (descending or isinstance(g, FunctionGraph)) and self._fixed_unmoved(g)
+            xs = drawn[:, 0] if unmoved and isinstance(g, FunctionGraph) else self._drawn_xs(drawn)
+            inside = [p for x, p in zip(xs, drawn, strict=True) if a <= x <= b]
+            if descending and unmoved:
+                inside.reverse()
             return [point(a), *inside, point(b)]
 
         if bounded_graph is None:
-            baseline = reader.projected if reader.path else self.c2p
+            baseline = self._area_baseline(reader)
             points = [baseline(a), *edge(graph), baseline(b)]
         else:
             lo, hi = sorted(_plotted_ends(bounded_graph))
             if lo > b or hi < a:
                 raise ValueError(f"Ranges not matching: [{a}, {b}] and [{lo}, {hi}]")
             a, b = max(a, lo), min(b, hi)
+            self._bounded_paths(graph, bounded_graph, a, b)
             points = edge(graph) + edge(bounded_graph)[::-1]
         points = clip_to_box(points)
         if _colour_sequence(color):
@@ -1207,6 +1200,30 @@ class GraphMethods:
         # A region the box leaves nothing of is a path with no points, styled as asked.
         region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
         return region.set_opacity(opacity).set_color(color)
+
+    def _bounded_paths(self, graph, bounded, a, b):
+        """Check only the shared interval, after clipping on both the fixed and moving paths."""
+        for g in (graph, bounded):
+            if hasattr(g, "_path_data"):
+                if _has_cuts(g):
+                    _edge_piece(g, a, b)
+                _PlotReader(g, self).require_cartesian("get_area with bounded_graph")
+
+    def _fixed_unmoved(self, graph):
+        # A fixed edge can still select the placed points themselves when
+        # its motion relative to the axes has no invertible input map.
+        try:
+            return self._drawn_map(graph, "get_area") is None
+        except NotImplementedError:
+            return False
+
+    def _area_baseline(self, reader):
+        # A standalone FunctionGraph lives in scene units. The caller's
+        # axes do not rescale either its knots or its return along y = 0.
+        if (reader.path or reader.view is not None
+                or (isinstance(reader.graph, FunctionGraph) and self._fixed_unmoved(reader.graph))):
+            return reader.projected
+        return self.c2p
 
     def _moving_area(self, graph, a, b, color, opacity, bounded_graph, **kwargs) -> MovingRegion:
         """One closed polygon: fixed fractions for a trace and clipped knots for
@@ -1234,13 +1251,14 @@ class GraphMethods:
                 # the lower, and the bounded edge on the graph's, so every vertex is one point.
                 empty = _number_or_expr(b) < _number_or_expr(a)
                 b = _ordered(b, a, False)
+            self._bounded_paths(graph, bounded_graph, a, b)
         xs = None
         if not _sampled_plot(graph) or (bounded_graph is not None and not _sampled_plot(bounded_graph)):
             xs = self._trace_inputs(graph, bounded_graph, a, b)
         edge = self._drawn_edge(graph, a, b, xs, what)
         if bounded_graph is None:
             reader = _PlotReader(graph, self)
-            baseline = reader.projected if reader.path or reader.view is not None else self.c2p
+            baseline = self._area_baseline(reader)
             points = [baseline(a), *edge, baseline(b)]
         else:
             points = [*edge, *self._drawn_edge(bounded_graph, a, b, xs, what)[::-1]]
@@ -1283,14 +1301,11 @@ class GraphMethods:
         elif moving:
             unmoved = self._drawn_map(graph, "get_area") is None
         else:
-            try:
-                unmoved = self._drawn_map(graph, "get_area") is None
-            except NotImplementedError:
-                unmoved = False
+            unmoved = self._fixed_unmoved(graph)
         if not unmoved and reader.path:
             raise NotImplementedError("get_area: a parameterized path moved relative to its axes; "
                                       "move them together or fill the live plot")
-        if unmoved and reader.axes is None and reader.view is not None:
+        if unmoved and reader.axes is None:
             # A standalone FunctionGraph already stores data x. Its world
             # x may move, but the input selecting a knot must not.
             xs = rows[:, 0]
@@ -1332,8 +1347,6 @@ class GraphMethods:
     @staticmethod
     def _descending(graph) -> bool:
         """Whether a graph of y = f(x) (plotted, or a `FunctionGraph`) runs to lower x."""
-        from .functions import FunctionGraph
-
         if getattr(graph, "_plotted_on", None) is None and not isinstance(graph, FunctionGraph):
             return False
         u, v = _plotted_ends(graph)
