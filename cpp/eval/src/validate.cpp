@@ -1742,7 +1742,7 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
   return ok;
 }
 
-/// Refuses glyph `i`'s constant choice `v`, which selects no item of its `choices` (check_choices
+/// Refuses glyph `i`'s constant choice `v`, which names neither an item nor explicit empty (check_choices
 /// at validation; check_deferred_choices after the layout and the typesetting).
 void refuse_choice_value(const schema::ScenePackage& pkg, std::uint32_t i, double v, std::uint32_t choices,
                          ir::Diagnostics& d) {
@@ -1753,12 +1753,12 @@ void refuse_choice_value(const schema::ScenePackage& pkg, std::uint32_t i, doubl
   locate(d.add(ir::code("PACKAGE_INVALID"),
                "node " + std::to_string(i) + " (Glyph): its choice is the constant " + std::string(value, end) +
                    ", which selects no item: a constant choice is an integer from 0 to " + std::to_string(choices) +
-                   ", the number of its alternates (C3 AD9)"),
+                   ", the number of its alternates, or -1 for empty (C3 AD9)"),
          pkg, ctx);
 }
 
-bool selects_an_item(double v, std::uint32_t choices) {
-  return std::isfinite(v) && v >= 0 && v <= choices && v == std::floor(v);
+bool valid_constant_glyph_choice(double v, std::uint32_t choices) {
+  return v == -1 || (std::isfinite(v) && v >= 0 && v <= choices && v == std::floor(v));
 }
 
 }  // namespace
@@ -1829,7 +1829,7 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
       continue;  // another shape: the evaluator's load names it
     }
     const std::uint32_t choices = g->alternates() ? g->alternates()->size() : 0;
-    if (selects_an_item(*v, choices)) continue;
+    if (valid_constant_glyph_choice(*v, choices)) continue;
     refuse_choice_value(pkg, i, *v, choices, d);
     ok = false;
   }
@@ -1864,7 +1864,7 @@ bool check_deferred_choices(const ir::Container& package, std::span<const std::u
     const double v = scene.nodes[i][schema::PropertyId::Choice][0];
     const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
     const std::uint32_t choices = g.alternates() ? g.alternates()->size() : 0;
-    if (selects_an_item(v, choices)) continue;
+    if (valid_constant_glyph_choice(v, choices)) continue;
     refuse_choice_value(pkg, i, v, choices, diagnostics);
     ok = false;
   }

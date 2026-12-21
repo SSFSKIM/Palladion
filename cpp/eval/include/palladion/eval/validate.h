@@ -104,9 +104,9 @@ bool is_asset_id(std::string_view id);
 /// A Glyph's Choice (C3 AD9), given the graph's binding times through reads (`through`,
 /// facts_through_reads', indexed as `graph`): PACKAGE_INVALID naming the node when it varies
 /// with time on a glyph whose Geometry track holds a WarpClip (the clip's geometry holds after
-/// it, and belongs to one item), and when it is constant and not an integer from 0 to the number
-/// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
-/// or an expression of constants and of Property reads of constants, transitively, its Sampled
+/// it, and belongs to one item), and when its constant value is neither -1 (empty) nor an integer
+/// from 0 to the number of the glyph's alternates. A constant is checked where the build can evaluate it:
+/// a Constant, or an expression of constants and of Property reads of constants, transitively, its Sampled
 /// tables bound from `resources` when given. One that reads a world or a box is not (those need
 /// the layout and the typeset outlines, which come after validation): its glyph is appended to
 /// `deferred`, for check_deferred_choices. validate_expressions calls it; true when it adds
@@ -117,8 +117,8 @@ bool check_choices(const schema::ScenePackage& package, const Graph& graph, std:
 
 /// The deferred constant choices of `glyphs` (validate_expressions' `deferred`), on `package` laid out and
 /// typeset: each evaluated, and refused as check_choices refuses one at validation where it
-/// selects no item. A glyph the typeset stage has not bound is skipped (the entity stage refuses
-/// it) and, with `unchecked`, listed there: still owed a check. The build's bake stage calls it;
+/// names neither an item nor explicit empty. A glyph the typeset stage has not bound is skipped
+/// (the entity stage refuses it) and, with `unchecked`, listed there: still owed a check. The build's bake stage calls it;
 /// true when it adds nothing.
 bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
                             ir::Diagnostics& diagnostics, std::vector<std::uint32_t>* unchecked = nullptr);
