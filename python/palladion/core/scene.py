@@ -84,7 +84,7 @@ class Scene:
     """A scene: a root group, its timing, cues, runtime inputs and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
-                 aspect=Fraction(16, 9), key: str | None = None):
+                 aspect=Fraction(16, 9), key: str | None = None, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -111,7 +111,8 @@ class Scene:
         self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
-        _made.append(weakref.ref(self, _made.remove))
+        if _register:  # a private measurement wire is never a script to report or materialize
+            _made.append(weakref.ref(self, _made.remove))
 
     @property
     def frame_rate(self) -> Fraction:
@@ -725,6 +726,22 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
+    """Serialize one projected layout tree for measurement, not publication.
+
+    The inputs are detached nodes. A measurement can happen inside a scene
+    check; re-entering authoring checks here would check the wrong scene.
+    Return wire indices in slot order, including any gaps due to leaf geometry.
+    """
+    scene = Scene(fps=30, _register=False)
+    scene.root.site = slots[0].site
+    scene.timeline = scene.beat(T.Flicks(scene.frame), site=scene.root.site)
+    scene.root.children.append(slots[0])
+    emitter = _Emitter(scene)
+    wire = emitter._emit()
+    return wire, tuple(emitter.node_index[id(n)] for n in slots)
+
+
 # Checks every wire passes, in two stages (`_Emitter.emit`, which `to_wire` and
 # `timing_wire` reach). The SDK registers its own (C3 V3: `mobject.constant_points`).
 # - `WIRE_CHECKS`: `check(scene)` before anything is written, refusing by raising. It may
@@ -824,6 +841,14 @@ class _Emitter:
     # -- node kinds --------------------------------------------------------------
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
+        # A locked external equation has its ink already. Only the
+        # payload changes: tracks, reads and identity stay on this node.
+        equation = n.parent if isinstance(n, N.Glyph) else n
+        if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
+            n = page.path(equation, n)
+            if n is None:
+                fb.GroupStart(b)
+                return fb.NodeKind.Group, fb.GroupEnd(b)
         if isinstance(n, N.Path):
             data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
                                                           (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)

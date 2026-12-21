@@ -1,0 +1,371 @@
+[
+  {
+    "name": "area_scale",
+    "input_sha256": "405ce93afb26d4e1b6bdc65164ac16e0b51e92d3e318e0ad569ef32d8f224283",
+    "movie_sha256": "3d4cfc1e08592cabe39c0d3a4c06fa139d4f5db695d20ed617c8722f1d6766ae",
+    "package_hash": "c6ff25ec3e5e42cd371c525f21ba066910f2a27be7f9d859c7237c12d42a9092",
+    "key_digest": "550aa5ad1ba3b216c440bc093ad173b2d42e3bb94d967765a540630a457a2354",
+    "reference_to_port": [
+      [
+        284,
+        0,
+        0
+      ],
+      [
+        87,
+        145,
+        1
+      ],
+      [
+        0,
+        0,
+        107
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [
+      221
+    ],
+    "ink": {
+      "intersection": 46021664,
+      "union": 49313599,
+      "worst_position": 15,
+      "worst_iou": 0.0625
+    }
+  },
+  {
+    "name": "four_shapes",
+    "input_sha256": "d4cf0f64cf4a5918e4cac3c109cef1b51c67b63cc3287df2123fe0fe4982adb6",
+    "movie_sha256": "7dab7b49bf398450f76711520881d2f02c53426d9f6311c79e7ea20d721cb014",
+    "package_hash": "2c5fc370826479c66fef5f66c9c004816f279730825ab63f5934f8ca2a375625",
+    "key_digest": "27cd68d788e41776d14503a0d51ba48efa80c70f2a073d4e33d8eccbae482163",
+    "reference_to_port": [
+      [
+        764,
+        0,
+        0
+      ],
+      [
+        89,
+        730,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 46722903,
+      "union": 47139582,
+      "worst_position": 1565,
+      "worst_iou": 0
+    }
+  },
+  {
+    "name": "linearity",
+    "input_sha256": "2afce87b6341b583fa38c6a4f08bbf0395add79459840401aca35887aca225d7",
+    "movie_sha256": "a58391d0bd22249d6a5a18b130cb1f7c4b8ff1dcd0b96f7d9a48b5beab44559b",
+    "package_hash": "110511f7f279133dc8a17c663a37fa3986ad6a367ac8494a6b2abdfed58cde4e",
+    "key_digest": "c84eb5d0f3c77cc54355f5439c3d51e62f0cd8866cfde74b445cb09a650ea5cc",
+    "reference_to_port": [
+      [
+        1194,
+        0,
+        0
+      ],
+      [
+        159,
+        943,
+        0
+      ],
+      [
+        0,
+        5,
+        92
+      ]
+    ],
+    "only_reference_broad": [
+      527,
+      528,
+      1018,
+      1019,
+      1020
+    ],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 48865778,
+      "union": 49405913,
+      "worst_position": 1079,
+      "worst_iou": 0
+    }
+  },
+  {
+    "name": "mvt",
+    "input_sha256": "09b7613e1e1dc37ac134b8b0dcaa103272694242eef6d9b3357ed5de19af01fa",
+    "movie_sha256": "449fa980f309564d2d169cefa512c20f9ec260b03daa58bdbef57fb5d570e0b6",
+    "package_hash": "fe5ba3a61efcc5c98e99e79855612f74445c5fe34bd99276a738539989d06f3b",
+    "key_digest": "b3fa159dfb743ed69a453b65c0576235c6ae3e9d754756cc6a61492888ead5c9",
+    "reference_to_port": [
+      [
+        524,
+        6,
+        0
+      ],
+      [
+        120,
+        1464,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 74688096,
+      "union": 99577439,
+      "worst_position": 2057,
+      "worst_iou": 0.6482974764127845
+    }
+  },
+  {
+    "name": "physics",
+    "input_sha256": "a1bef228d9d0613e9f469f80547b0ebf887609a97d7b3f111f7e44db11c4d77b",
+    "movie_sha256": "300b04b9ed79e13e82949c76a71f479e90f43e9dea20b0511a8e0bec7b8a20ec",
+    "package_hash": "390cadf833b00a4b59b890153663b299976657764af9147e9de2f167f3e30e98",
+    "key_digest": "7579f31ad065bc02d90c57c19d20bfde89347927b356de20b1e4ac1312716e4d",
+    "reference_to_port": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        11,
+        3,
+        0
+      ],
+      [
+        0,
+        1,
+        1094
+      ]
+    ],
+    "only_reference_broad": [
+      30
+    ],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 146820980,
+      "union": 174528586,
+      "worst_position": 893,
+      "worst_iou": 0.7105335307342217
+    }
+  },
+  {
+    "name": "projectile",
+    "input_sha256": "5d4213bebe35bea3c9b65741e174e548d257e08ee23dcbec70b5b90f49aca9ce",
+    "movie_sha256": "39097df169680bd7d883977d19fc844d272d0ae5f3da8b78e193c49fcf3f12be",
+    "package_hash": "7f39c9f2ca0f1148708c3d3fe1730d1a8ab3eb631a0c9fe55200853640536e7a",
+    "key_digest": "9cb75c4c6179dd030f5668ba2d57d6639995b167a59bece1cdb4bec5edee73ac",
+    "reference_to_port": [
+      [
+        847,
+        4,
+        0
+      ],
+      [
+        77,
+        2096,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 108093349,
+      "union": 109404196,
+      "worst_position": 2440,
+      "worst_iou": 0.9355248051241767
+    }
+  },
+  {
+    "name": "recap",
+    "input_sha256": "ea071cb7c57f9ef8b4da589d3b57df5fdbcff33da72a8212e55193350f5c966d",
+    "movie_sha256": "9515e4a82af09eb33e48c6c915a5eab676e2b6277e8876fa3226900cf42c6472",
+    "package_hash": "949b07b4c6797b309e0cf0b5541940db93b4495179a947c1e81e8cfad28612ac",
+    "key_digest": "20df34caad362a880597524002c87d79025ba9c17160d0ec50c62313703c420f",
+    "reference_to_port": [
+      [
+        618,
+        1,
+        0
+      ],
+      [
+        94,
+        697,
+        1
+      ],
+      [
+        0,
+        0,
+        27
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [
+      1019
+    ],
+    "ink": {
+      "intersection": 37248863,
+      "union": 108155795,
+      "worst_position": 10,
+      "worst_iou": 0
+    }
+  },
+  {
+    "name": "row_swap",
+    "input_sha256": "0d6d0b8f95eb9b42369cd348fbf8807b46311924284102b5517a32512cf38f9b",
+    "movie_sha256": "1be5332b310d7369154ce17b9da6e1c333641b292b0e909afa28e6434e345697",
+    "package_hash": "7e917c91b584b9657f204513499a4e40b400dd3403369a9605e42f17f9702fad",
+    "key_digest": "c465586b7b4d9a053fae7999e63dea315a3460e5d8ea3a36cc02e073e5d78a63",
+    "reference_to_port": [
+      [
+        752,
+        1,
+        0
+      ],
+      [
+        67,
+        591,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 163431657,
+      "union": 165184189,
+      "worst_position": 583,
+      "worst_iou": 0.9281081348715156
+    }
+  },
+  {
+    "name": "standing_wave",
+    "input_sha256": "0bde871e5bebf330889c655cbcd2e02436059925c2b143ae02aced853898a2ff",
+    "movie_sha256": "2e561ec4486443b8a9dc9f73f57e7c92e077f2f61781e9c3faeaa5231582426b",
+    "package_hash": "5e32a7511f286a407142e17c81ec8ecaa7d5dd85f268d78310b4462c96dad1a2",
+    "key_digest": "ff955e8175f5a383b7549d1260cb08ac649afab9852719fd678198bbf266a3c5",
+    "reference_to_port": [
+      [
+        109,
+        0,
+        0
+      ],
+      [
+        16,
+        298,
+        0
+      ],
+      [
+        0,
+        1,
+        1093
+      ]
+    ],
+    "only_reference_broad": [
+      290
+    ],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 61759468,
+      "union": 62918416,
+      "worst_position": 291,
+      "worst_iou": 0.7985446663570213
+    }
+  },
+  {
+    "name": "tangent",
+    "input_sha256": "30095ba1ad7a8206cfe70f4c5b3922939dc7af493aae6fcac0f7749ecec5d3c3",
+    "movie_sha256": "f4519083693df94539c984a9a304c7f78fe38b1e7f266104189318430c77bb34",
+    "package_hash": "49bda2bd989ea6c5f27aa022033c7b7d2d46c193921f025db0813dc75aec400a",
+    "key_digest": "e03ff5d89111f512443c6726d56dbb7f755cd7746156fb6ea10d5ebdedf634dd",
+    "reference_to_port": [
+      [
+        1656,
+        2,
+        0
+      ],
+      [
+        129,
+        612,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [],
+    "ink": {
+      "intersection": 58625759,
+      "union": 62679834,
+      "worst_position": 1055,
+      "worst_iou": 0.8796641082149099
+    }
+  },
+  {
+    "name": "tetrahedron",
+    "input_sha256": "73c788876e57c311d7e231346a524e1e82769b7d2e7a2fa11b0eeda58adab9b4",
+    "movie_sha256": "ade1c6a3f9b0581a54de8366a85aebf948ecb30d98825971fc5a7f0fdb272ed3",
+    "package_hash": "077f633907c48905dcae6f812ba1d63d20e1ca671323b902dabd38fb9bda0f5b",
+    "key_digest": "faf15f4a2cc6f6454110d60e3a5faa4cae7927183ea6d3a827eb02c694e2772c",
+    "reference_to_port": [
+      [
+        100,
+        2,
+        0
+      ],
+      [
+        59,
+        702,
+        2
+      ],
+      [
+        0,
+        0,
+        6
+      ]
+    ],
+    "only_reference_broad": [],
+    "only_port_broad": [
+      850,
+      851
+    ],
+    "ink": {
+      "intersection": 63069781,
+      "union": 65855973,
+      "worst_position": 855,
+      "worst_iou": 0.2857142857142857
+    }
+  }
+]

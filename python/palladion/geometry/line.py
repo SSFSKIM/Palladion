@@ -193,8 +193,9 @@ class Line(TipableVMobject):
     def get_projection(self, point) -> np.ndarray:
         start = self.get_start()
         end = self.get_end()
-        unit_vect = normalize(end - start)
-        return start + float(np.dot(point - start, unit_vect)) * unit_vect
+        unit_vect = unit(end - start)
+        distance = fold(np.dot(point - start, unit_vect))
+        return start + distance * unit_vect
 
     def get_slope(self) -> float:
         return float(np.tan(self.get_angle()))

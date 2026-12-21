@@ -9,3 +9,14 @@ vertex_form --size 640x360  # K9.c: the 2D pre-calculus scene (G7)
 circle_area --size 640x360  # C6 M4: narration synthesized and locked by palladion-materializer run
 camera_pixels --size 640x360  # C3 V10: the 2D camera (zoom to 4x, pan, follow); compared in tests/parity/camera
 live_tangent --size 640x360  # C3 N-plot: moving graph with a live tangent, following camera and held comparison
+like_terms --size 640x360  # C3 N-role: distance-based writing, repeated terms and a following brace
+matrix_slot --size 640x360  # C3 N-role: a moving cell, its marker and an independent saved pose
+ranked_dice --size 640x360  # C3 N-data: exact dice distributions, crossing labels and persistent categories
+line_pencil --size 640x360  # C3 N-data: incident lines and their moving coefficients
+birthday --size 640x360  # C3 N-data: a partition passes half at 23 birthdays
+one_stroke --size 640x360  # C3 N-data: editing a network, counting odd vertices and tracing Euler trails
+orbit --size 640x360  # C3 V7: one live velocity field, its analytic orbit and a moving sample
+tangent_zoom --size 640x360  # C3 V7: a 1000x view of tan x at the origin and the branches beyond its poles
+shear --size 640x360  # C3 V8: a swept label and a matrix shear preserving area
+midpoint --size 640x360  # C3 V7: a half-turn proves the midpoint rule for a line
+odd_sum --size 640x360  # C3 V6: odd square layers under a locked and measured external TeX identity

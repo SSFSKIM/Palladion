@@ -516,7 +516,7 @@ bool recordOpIn(const GenGraph& G, const GenPart* part, const GenPipelines& P, L
 
 void writeStreamArgs(const GenGraph& G, Frame& f) {
     if (G.streamArgs == ~0u) return;
-    auto s = f.stream(G.g.slots[G.streamArgs].key, 64);
+    auto s = f.stream(G.g.slots[G.streamArgs].key, 64).bytes;
     const uint32_t a[8] = {(G.n + 63) / 64, 1, 1, 0, 3, 1, 0, 0};
     std::memcpy(s.data(), a, sizeof a);
 }

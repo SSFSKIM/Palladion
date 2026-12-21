@@ -154,3 +154,30 @@ def test_layout_does_not_guess_dynamic_plot_bounds(release):
     assert [node.key for node in box.node.children] == ["counts"]
     with pytest.raises(TypeError, match="counts"):
         layout_request(box)
+
+
+def test_revisiting_a_ranking_in_another_order_has_the_same_frame_key(release, pld_ir, tmp_path):
+    """An observation's paint order must not depend on who arrived first."""
+    import json
+    import subprocess
+
+    from palladion.chart import RankedBars
+
+    def observation_keys(*stages):
+        chart = RankedBars(*stages, key="chart")
+        s = P.Scene(fps=30)
+        s.add(chart)
+        s.timeline = P.Sequential(chart.advance(), chart.advance(), P.Wait(.2))
+        path = tmp_path / next(iter(stages[1]))
+        path.mkdir()
+        ev = _run(s, path, pld_ir)
+        keys = subprocess.check_output([pld_ir, "keys", ev.package, "--steps", "1"])
+        frames = [json.loads(row)["frame_key"] for row in keys.splitlines()]
+        return frames[0], frames[30], frames[60]
+
+    a = {"base": 5.}
+    b = {"north": 8., "east": 6., "base": 5.}
+    c = {"east": 9., "base": 5., "north": 4.}
+    first, middle, last = observation_keys(a, b, c)
+    assert len({first, middle, last}) == 3
+    assert observation_keys(a, c, b) == (first, last, middle)

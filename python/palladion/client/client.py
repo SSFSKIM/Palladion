@@ -768,6 +768,14 @@ def _peer(sock: socket.socket) -> tuple[int, int]:
     return pid, uid
 
 
+# The protocol id (protocol.protocol_id) of the builds before C3's layout_boxes changed
+# measure.fbs: the one protocol whose age relative to this client is known. Ids are hashes and
+# carry no order, so any other id that is not this client's may be older or newer
+# (the daemon's twin is kPredecessorProtocol in cpp/daemon/core/src/server.cpp).
+PREDECESSOR_PROTOCOL = "2d3fa6d745aa92912f4f01fe96870b8cbb2533537e8b8d496e59d04c98e0fc78"
+PREDECESSOR_NAME = "the protocol from before layout_boxes"
+
+
 @dataclass
 class Client:
     """A connection to the daemon of one build. Not for use from several threads at once.
@@ -981,7 +989,8 @@ class Client:
             return None
         if isinstance(answer, protocol.Refused):
             self.close()
-            raise BuildMismatch(f"the daemon at {self.socket} refused this client: {answer.reason}")
+            raise BuildMismatch(f"the daemon at {self.socket} refused this client: {answer.reason}"
+                                + self._skew(answer.build_id, answer.protocol))
         if not isinstance(answer, protocol.Welcome):
             self.close()
             raise ProtocolError(f"the daemon answered Hello with {answer!r}")
@@ -989,13 +998,34 @@ class Client:
             self.close()
             raise BuildMismatch(f"the daemon at {self.socket} is build {answer.build_id}, protocol "
                                 f"{answer.protocol}; this client wants build {self.build_id}, protocol "
-                                f"{protocol.protocol_id()}")
+                                f"{protocol.protocol_id()}" + self._skew(answer.build_id, answer.protocol))
         if answer.pid != peer_pid:
             self.close()
             raise DaemonError(f"the daemon at {self.socket} says it is pid {answer.pid}, but the socket's peer is "
                               f"pid {peer_pid}")
         self.pid, self.jobs, self.replayable = answer.pid, answer.jobs, answer.replayable
         return True
+
+    def _skew(self, their_build: str, their_protocol: str) -> str:
+        """What to do about a daemon whose protocol is not this client's, appended to the
+        refusal ("" when the protocols agree and only the builds differ). The side that is
+        older is named only for the known predecessor; for any other id it cannot be told."""
+        mine = protocol.protocol_id()
+        if their_protocol == mine:
+            return ""
+        if their_protocol == PREDECESSOR_PROTOCOL:
+            where = (f"{self.daemon} is that older build (its binary predates this client's schemas): rebuild "
+                     f"palladiond from this checkout (cmake --build --preset release) or set $PALLADION_DAEMON to "
+                     "one built from it"
+                     if their_build == self.build_id else
+                     f"use a palladiond built from this client's checkout (this client's is {self.daemon})")
+            return (f". It speaks {PREDECESSOR_NAME} ({their_protocol}) and this client speaks {mine}, so the "
+                    f"daemon is the older side: {where}, and restart the daemon from that build: a new Client "
+                    "without a socket override starts it at that build's own socket (this Client keeps the old "
+                    "build's id and socket; the old daemon is left as it is)")
+        return (f". It speaks protocol {their_protocol} and this client speaks {mine}; neither is a protocol whose "
+                "age this client knows, so it cannot tell which side is older: use a client and a palladiond "
+                "from the same checkout and build, and restart the daemon from that build")
 
     def _unresponsive(self, what: str) -> str:
         """Names a daemon that does not answer, and what recovers it."""
@@ -1545,7 +1575,8 @@ class Client:
                 self.report(f"palladiond pid {pid} at {self.socket} is build {msg.build_id} and refused this "
                             f"client: {msg.reason}; nothing was killed")
                 raise BuildMismatch(f"palladiond at {self.socket} is build {msg.build_id}, not this client's "
-                                    f"{self.build_id}: {msg.reason}; it was not stopped")
+                                    f"{self.build_id}: {msg.reason}; it was not stopped"
+                                    + self._skew(msg.build_id, msg.protocol))
             if isinstance(msg, protocol.ErrorMessage):
                 raise DaemonError(f"palladiond pid {pid} at {self.socket} refused the stop: {msg.message}; nothing "
                                   "was killed")
@@ -1555,7 +1586,8 @@ class Client:
                                 f"{msg.protocol}; nothing was killed")
                     raise BuildMismatch(f"palladiond at {self.socket} is build {msg.build_id}, protocol "
                                         f"{msg.protocol}; this client wants build {self.build_id}, protocol "
-                                        f"{protocol.protocol_id()}; it was not stopped")
+                                        f"{protocol.protocol_id()}; it was not stopped"
+                                        + self._skew(msg.build_id, msg.protocol))
                 if msg.pid != pid:
                     self.report(f"the process at {self.socket} (pid {pid}) says it is pid {msg.pid}; nothing was "
                                 "killed")

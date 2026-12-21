@@ -374,7 +374,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
             e->dispatch(textured, &q, sizeof q, pp.gx(textured, w), pp.gy(textured, h));
           },
           [&](gpu::Frame& f) {
-            auto s = f.stream(g.slots[stream].key, 32);
+            auto s = f.stream(g.slots[stream].key, 32).bytes;
             if (s.size() >= 32) std::memcpy(s.data(), &tp, 32);
           });
     };

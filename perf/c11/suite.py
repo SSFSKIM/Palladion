@@ -40,6 +40,11 @@ SHOTS = {
                      "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
     "physics": ("illustration", "ap2-u14c01-waves-sound-doppler", "doppler", 1110, 30,
                 "science wavefronts flashes live-tallies text", "walk", "WALK_SPEED = 0.30", "WALK_SPEED = 0.24"),
+    "gears": ("math", "calcab-u3c01-chain-rule", "typeset-shapes", 1606, 30,
+              "gear-train sustained-motion equations transform holds", "spin", "W1 = 0.75", "W1 = 0.5"),
+    "worked": ("math", "calcab-u3c01-chain-rule", "typeset-plots", 1800, 30,
+               "equations plots dashes flash holds", "tag",
+               "derivative of the outside, at the inside", "derivative of the outside, evaluated at the inside"),
     "recap": ("math", "calcab-u7c03-separation", "typeset-text", 1439, 30,
               "badges equations write indicate dim holds", "gloss",
               "taking the branch through that point", "choosing the branch through that point"),
@@ -77,6 +82,9 @@ SHOTS = {
             "radius=0.085, color=INST_C", "radius=0.12, color=INST_C"),
     "area_scale": ("math", "linalg-u4c01-determinants", "typeset-shapes", 625, 30,
                    "plane tiles affine-transform", "square", "fill_opacity=0.25", "fill_opacity=0.45"),
+    "volume": ("mixed", "linalg-u4c01-determinants", "analytic-surfaces", 1103, 30,
+               "perspective orbit deformation transparency equations holds",
+               "base-emphasis", "BASE_ALPHA = 0.35", "BASE_ALPHA = 0.50"),
     "row_swap": ("math", "linalg-u4c01-determinants", "typeset-shapes", 1412, 30,
                  "plane matrix morph arcs live-readouts", "parallelogram",
                  "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
@@ -101,14 +109,21 @@ def _inputs(path):
     yield from sorted(f for f in (path.parent/"scene.lock").rglob("*") if f.is_file())
 
 
+# Same source movie, frame count and revision, independent staged bytes.
+# Never change the input digest of a historical study when adding a cut.
+NATIVE_CUTS = {"recap_native": "recap"}
+
+
 def catalog(names):
-    evidence.require(names and len(names) == len(set(names)) and all(n in SHOTS for n in names),
+    timelines = [NATIVE_CUTS.get(name, name) for name in names]
+    evidence.require(names and len(names) == len(set(timelines)) and all(n in SHOTS for n in timelines),
                      "need distinct library shots")
     shots, gaps = [], {}
-    for name in names:
-        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[name]
+    for name, timeline in zip(names, timelines, strict=True):
+        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
         source = "examples" if project == "examples" else "perf/c11/library"
-        script = ROOT/source/name/"scene.py"
+        folder = ROOT/source/timeline
+        script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"
         try:
             evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
             hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}
@@ -137,7 +152,8 @@ def stage(shot, tmp):
 
 
 def edit(shot, dest):
-    old, new = SHOTS[shot["name"]][-2:]
+    name = shot["name"]
+    old, new = SHOTS[NATIVE_CUTS.get(name, name)][-2:]
     source = dest.read_text()
     evidence.require(source.count(old) == 1, "stale revision fixture")
     dest.write_text(source.replace(old, new))

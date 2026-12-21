@@ -238,3 +238,14 @@ def test_the_same_graph_gives_the_same_bytes_in_any_process():
         env = {**__import__("os").environ, "PYTHONHASHSEED": seed}
         runs.add(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env).stdout)
     assert len(runs) == 1
+
+
+@pytest.mark.parametrize("style", ["smooth", "polyline"])
+def test_ports_follow_neighbour_order_even_with_a_return_link(style):
+    edges = [("a", "c"), ("b", "c"), ("c", "a")]
+    plan = layered_layout("abc", edges, sizes=(1.5, .5), route=style, port_spacing=.32)
+    into_c = [plan.routes[0][-1], plan.routes[1][-1], plan.routes[2][0]]
+    np.testing.assert_allclose(np.diff(sorted(p[0] for p in into_c)), [.32, .32], atol=1e-9)
+    x = plan.positions
+    for q in (0, 2):
+        assert (into_c[q][0] - into_c[1][0]) * (x["a"][0] - x["b"][0]) > 0.

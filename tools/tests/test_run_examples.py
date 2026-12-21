@@ -22,6 +22,15 @@ out = Path(sys.argv[sys.argv.index("--out") + 1])
 (out / "frames.json").write_text("{}")
 (out / "report.json").write_text(json.dumps({"argv": sys.argv[1:]}))
 (out / "scene.pldn").write_bytes(b"\0" * int(os.environ.get("PLD_PLDN_BYTES", "16")))
+if os.environ.get("PLD_SHEET"):  # a sheet as the daemon writes one: one IDAT of stored deflate blocks
+    import struct, zlib
+    w, h = map(int, os.environ["PLD_SHEET"].split("x"))
+    raw = b"".join(b"\0" + bytes((x * 7 + y) % 256 for x in range(w)) * 3 for y in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 0)) + chunk(b"IEND", b""))
+    (out / "scene.sheet.png").write_bytes(png)
 sys.exit(int(os.environ.get("PLD_EXIT", "0")))
 '''
 
@@ -179,3 +188,20 @@ def test_a_summary_that_would_not_fit_goes_to_the_log(tmp_path):
     assert not (out / "one" / "unpublished.json").exists()
     assert "one: unpublished" in p.stdout and '"scene.pldn": 4096' in p.stdout, p.stdout
     assert size(out) <= 64 * 2**20
+
+
+def test_a_daemon_sheet_is_packed_before_the_cap_and_keeps_its_pixels(tmp_path):
+    """A daemon sheet is stored, not compressed (about 4.8 MB at the examples' size), and the 17
+    scenes of the thirty-eighth landing kept 85 MiB, over the cap: the job packs each sheet in
+    scratch, so what --out holds is measured packed, with the same scanlines."""
+    import zlib
+    script = layout(tmp_path, "one\n")
+    out = tmp_path / "out"
+    p = run(script, out, tmp_path, PLD_SHEET="2400x1200", PLD_PLDN_BYTES=str(60 * 2**20))
+    assert p.returncode == 0, p.stdout + p.stderr  # 60 MiB + an 8.6 MB stored sheet is over 64 MiB
+    sheet = (out / "one" / "scene.sheet.png").read_bytes()
+    assert len(sheet) < 2**20, len(sheet)
+    head = 8 + 12 + 13
+    n = int.from_bytes(sheet[head:head + 4], "big")
+    pixels = zlib.decompress(sheet[head + 8:head + 8 + n])
+    assert len(pixels) == 1200 * (1 + 2400 * 3) and pixels[1 + 15] == 15 * 7 % 256  # row 0's 16th byte, as the stand-in wrote it

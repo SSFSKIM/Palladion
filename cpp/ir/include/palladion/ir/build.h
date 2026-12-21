@@ -131,7 +131,7 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 ///      MorphData resources. Nothing to do without a Morph.
 /// Then each glyph of `deferred_choices` (a constant Choice that reads a world or a box, which
 /// validation cannot evaluate) has its Choice evaluated on the package so far and refused, as
-/// validation refuses one, where it selects no item (C3 AD9; cpp/eval's check_deferred_choices).
+/// validation refuses one, unless it selects an item or is -1 (explicit empty; C3 AD9).
 /// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
 /// the hardware's concurrency; the bytes never depend on it.
 /// External StepClips (the builder's samples, step_bake.h) are baked through `step_callout`: the

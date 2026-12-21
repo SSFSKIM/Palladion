@@ -394,6 +394,9 @@ class Change:
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
+    # Preserve a conflict hidden by a group's single clip. The compiler lets
+    # more specific checks (e.g. two reveals) give their own remedies first.
+    conflict: DiagnosticError | None = None
 
 
 class Animation(Item):
@@ -731,8 +734,12 @@ def _handles_only(mobjects, what: str) -> None:
 idioms.install(Animation, "Animation")
 
 
+class _WaitConditionRefused(DiagnosticError, TypeError):
+    """A Python predicate cannot control playback of a closed package."""
+
+
 class Wait(Animation):
-    """Manim's fixed hold: nothing changes for `run_time` seconds.
+    """Advance by `run_time` seconds. Live expressions keep evaluating.
 
     `frozen_frame` is Manim's argument with Manim's meaning (`Wait`'s, which
     `Scene.pause` passes as True): None leaves it to Manim's static test (no time-based
@@ -742,7 +749,12 @@ class Wait(Animation):
     (`Compiler.static`); beside other animations it has none, as in Manim. Under the
     default clock the compile refuses it, naming the option."""
 
-    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None):
+    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None,
+                 stop_condition=None):
+        if stop_condition is not None:
+            file, line = call_site()
+            raise _WaitConditionRefused("MANIM_IDIOM", f"`Wait(stop_condition=...)`: {idioms.row('top', 'Wait').form}.",
+                                        file, line)
         if frozen_frame is not None and not isinstance(frozen_frame, bool):
             raise TypeError(f"Wait(frozen_frame={frozen_frame!r}): True, False or None")
         super().__init__(run_time=run_time, rate_func=linear, key=key)

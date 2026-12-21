@@ -1,7 +1,15 @@
 # C11 benchmark record
 
-[What the delivery benchmark represents](confidence.md): count original
-shots and screen time separately from files, edits and repeated takes.
+**[What we can predict](confidence.md).** Keep the delivered-file
+evidence separate from the [executable library](library/README.md),
+[reference population](panel/masters.md) and [native raster comparisons](grid-transfer.md).
+The [full narrated revision](panel/ripple.md) measures work through
+actual file assembly and verification, not time from a Palladion scene.
+
+The [native revision panel](native-panel.md) measures six silent
+examples and their edits, including duration changes. Its ordered CPU
+keys, solved timings and 1080p overlay digests are separate from the
+historical translations and hardware measurements.
 
 **Text changed with #444.** The [Noto Serif recording](screen30/noto/README.md)
 separates that build from earlier trials. Identical scene names, durations

@@ -1,0 +1,69 @@
+{
+  "project": "calcab-u3c01-chain-rule",
+  "scene": "S08_Worked",
+  "scope": "Whole visual shot from the owner's AP Calculus AB chapter on the chain rule, the second drawn by the frozen unfiltered development sample (perf/c11/panel/population.jsonl), written on the SDK's own solved clock. Development, not a holdout; not a clip of the concatenated film.",
+  "script_sha256": "b33e26ae2807e69a8869a08c82c92701cec55a0c615c1d9d38312270a3c09588",
+  "movie_sha256": "9b2f549ba90bbf9cb68174c65dbc7bc4f236457e1bde486b01688a51c527127c",
+  "origin": {
+    "directory_in_reference_set": "calcab-u3c01-chain-rule/source/",
+    "chapter": "https://media.opencognita.org/videos/calc-ab/calcab-u3c01-chain-rule.mp4",
+    "producer_revision": "9f70e02",
+    "entry": "scenes.py:687-788",
+    "movie": "media/videos/scenes/1080p30/S08_Worked.mp4",
+    "dependencies": "style.py:18-24,131-153,195-196,213-223; beat.py:20-72,104-105 (the narration clock: each sentence starts at its word fraction of the measured narration after a 0.3 s head pad, and the beat holds to its storyboard length); storyboard.md:81-89 (narration and duration); audio/durations.json:S08_Worked; scene_checks.py:1022-1054,1113-1196 (assert_scene_clear and guard_fades, layout checks, not ported)",
+    "sha256": {
+      "scenes.py": "b33e26ae2807e69a8869a08c82c92701cec55a0c615c1d9d38312270a3c09588",
+      "style.py": "1af76a2e42953b0731a992fd840a337637c437da2d6d5cb8d582b6cf8b71694c",
+      "beat.py": "9dac1754e0548ad89a0a0fb23f4201f14c1e568bbb72aa8c6bd9c5560c864518",
+      "storyboard.md": "50eaf6c6916259e9ccc330549522604935609a78288eaec80ee7e4554fff5349",
+      "audio/durations.json": "0e66dbb16ad7078abd495ef513bdbe19614892c27d69128f91eeebe6dc318af9",
+      "scene_checks.py": "1ecc78ff70b642dd8a3790c2f72e915c5cf9f201589e37771e591497b039d8c9",
+      "ledger.json": "4354ec1fee1b768bfd83da485165300b1474d4260e91d807532b1e141a1d27ba",
+      "media/videos/scenes/1080p30/S08_Worked.mp4": "9b2f549ba90bbf9cb68174c65dbc7bc4f236457e1bde486b01688a51c527127c"
+    }
+  },
+  "fps": 30,
+  "frames": 1800,
+  "size": [1920, 1080],
+  "reference_frames": 1800,
+  "reference_stream_seconds": 60.0,
+  "features": [
+    "21 plays at 13 of the narration's 14 sentence cues, one ordinary wait (1.4 s) and a closing hold to the beat's 60 s. Each cue is an anchor on the solved clock at the release's frame. The three cue plays of two animations are AnimationGroups, of fixed length like Manim's play.",
+    "A rule card of ten role-coloured MathTex parts in a rounded box, on screen from the first frame.",
+    "Write of three equations and of two slices of a five-part answer (cos(x^2), then the factor 2x beside a FadeIn); FadeIn (two with shifts) and FadeOut of four Tex tags, and FadeOut of the warning; Indicate of a whole equation, of one part each of two equations at once (scale 1.4), and of the envelope's label.",
+    "Circumscribe of the answer: a green flash runs once round a rectangle 0.18 outside it, from its top-right corner.",
+    "The question and the answer shrink by 0.72 and stack at the upper left in one .animate chain (scale, arrange, move_to).",
+    "Two Axes with tips and 18 pt tick numbers sharing x from 0 to 4, the lower one's x numbers moved below its plot, drawn part by part by Create (lag ratio 1); sin(x^2) and 2x cos(x^2) plotted at a 0.005 step and drawn by Create over 3.0 and 4.2 s.",
+    "The envelope y = +-2x: two DashedVMobjects of 24 dashes over plots, drawn dash after dash, then a written and pulsed label."
+  ],
+  "edit": {
+    "change": "\"derivative of the outside, at the inside\" to \"derivative of the outside, evaluated at the inside\" in scene.py",
+    "intent": "Echo the narration's step one (\"derivative of the outside, evaluated at the inside\") in its tag, keeping the tag's place and colour, every cue and the duration.",
+    "predicted": "Positions from the tag's fade-in to the end of its fade-out (360-733) change, and the rest keep their keys. The longer tag stays centred and clear of the answer above it.",
+    "observed": "Linux release build with the SDK and engine at 729068e66, one shutter step (pld-ir keys --steps 1), --no-cache builds as suite.check makes them. Both versions have 1,800 positions at 30 Hz. 373 contiguous positions change, 361 through 733: position 360 draws the tag at opacity 0 and keeps its key. 737 distinct keys are shared and 123 are new. Packages b5036234592bc072 (original) and 85706e7fa1fa6da5 (edit). In a CPU still of position 721 the edited tag's ink spans x 496-1261 at 1080p, against 577-1180."
+  },
+  "alignment": {
+    "reference_method": "CPU decode of the scene movie, zero-based frames. Play starts: frame-to-frame differences; a play's alpha-0 frame steps by up to about 60 codes over a few hundred to a few thousand pixels after a still frame, and the change grows from the next frame. Layout: 1080p ink boxes, where any channel exceeds 50, by region and, where parts overlap, by hue (amber, green, blue, white).",
+    "checks": [
+      "Solved clock (test_worked.py): the 21 plays start at frames 9, 136, 175, 250, 312, 331, 360, 458, 595, 722, 734, 839, 854, 937, 952, 994, 1036, 1126, 1377, 1443 and 1611, and the shot ends at 1800. All equal the movie's, and a replay of Manim CE's frame clock from the source's cues gives the same: with no updaters every cue wait is a frozen wait, floored to whole frames, and every run time is a whole number of frames.",
+      "Layout (test_worked.py): 25 ink boxes of rule card, equations, tags, axes, curves, dashed lines and label in frames 0, 249, 721, 838, 973 (halfway through the shrink), 1376 and 1799, from the package's paths with strokes widened across their direction. Every edge is within 2.3 px of the movie's, median 1.2 px; the largest are the curve ends and the y-axis tips.",
+      "Mid-play (test_worked.py): 11 boxes within 2.7 px, median 1.3. The green flash at frames 860, 872, 879, 886 and 898, travelling from the rectangle's top-right corner left, down, right and up; both axes at 1008 and 1022, which Create draws in the movie's order (lines, tips, ticks, numbers; x axis before y); the derivative halfway through its draw (1189) and the dashed lines after 12 of their 24 dashes (1410).",
+      "Pulse (test_worked.py): the blue x^2 of question and answer is 1.4 times its resting box about the same centre at frame 619, the middle of the 48-frame Indicate; in the movie the boxes grow from 72 to 101 px. All four boxes within 1.5 px of the movie's.",
+      "Graphs (test_worked.py): read back through each axes' own ticks, the amber and green paths satisfy y = sin(x^2) and y = 2x cos(x^2) over x from 0 to 4, within 0.005 and 0.04 in y (half a percent of the top tick), the two dashed paths lie on y = 2x and y = -2x, and the derivative's peaks reach the envelope.",
+      "Holds (test_worked.py): the 1.4 s wait (frames 208 and 249) and the closing hold (1660 and 1799) each draw identical paths.",
+      "CPU stills (pld-overlay-pdl, then pld-tier0 Hybrid64, one thread, 1920x1080, RGB rounded over black) against the movie at frames 249, 721, 973, 1376, 1410 and 1799: whole-frame ink IoU 0.919-0.961 and mean absolute RGB difference 0.10-0.51 codes. Along both dashed lines in frame 1799, every dash end clear of the green curve and the ticks is within 1 px of the movie's.",
+      "palladion --lint (CPU): 0 errors and 0 warnings."
+    ]
+  },
+  "deviations": [
+    "Typesetting: glyph outlines come from the SDK's typesetter, not LaTeX. Text ink boxes agree within 1.4 px, but strokes are slightly lighter: the text-only CPU stills (frames 249, 721 and 973) have 2.2-3.5% fewer ink pixels.",
+    "Curves: each plot is the SDK's trace of its function (561 and 640 points), not Manim's 801 samples made smooth; the paths stay within half a percent of the top tick of the function.",
+    "Dashes: the engine places the dashes by exact arc length; on these straight lines Manim's estimate is the same.",
+    "Not ported: the producer's layout checks (guard_fades, tidy, assert_scene_clear), which draw nothing."
+  ],
+  "limitations": [
+    "Silent. The narration only drives the timing; the cues are the release's frame boundaries, which a replay of beat.py's word-count clock reproduces, so no speech or audio files are needed.",
+    "Validation used CPU evaluation and CPU rasterisation, not the GPU renderer, encoding or pixel parity. --encode goes through the same palladion.run but was not run here. This is not a visual approval or a performance result.",
+    "Ink boxes agree to about 2 px. Glyph outlines are not compared shape by shape, and Write's glyph-by-glyph progress is not checked mid-play."
+  ]
+}

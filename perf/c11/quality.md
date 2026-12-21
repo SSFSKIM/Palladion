@@ -13,6 +13,10 @@ productions, devices, encoders or quality presets by a single score.
 
 ## Before encoding: 2D raster quality
 
+[Resolution transfer across the development library](grid-transfer.md)
+checks whether the preferred mode on a small grid still minimizes
+each error at native size. It is a separate, later CPU sample.
+
 ```sh
 tools/env cmake --preset release
 tools/env cmake --build --preset release --target palladion palladiond pld-ir pld-overlay-pdl pld-tier0 pld-exact pld-compare

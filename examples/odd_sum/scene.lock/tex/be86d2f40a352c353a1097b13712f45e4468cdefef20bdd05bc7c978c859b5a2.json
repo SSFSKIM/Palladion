@@ -1,0 +1,19 @@
+{
+  "at": "2026-12-20T06:59:10Z",
+  "blob": "sha256:40e06480ed663b73d35b490203c2d8c49de6cb97f5ee8221c7a3f3c306e702f0",
+  "by": "c3:tex",
+  "key": "sha256:be86d2f40a352c353a1097b13712f45e4468cdefef20bdd05bc7c978c859b5a2",
+  "kind": "tex",
+  "media_type": "image/svg+xml",
+  "request": {
+    "arguments": {
+      "compiler": ["latex", "-interaction=batchmode", "-halt-on-error", "-no-shell-escape"],
+      "dvisvgm": ["--no-fonts", "--no-styles", "--exact-bbox", "--precision=6"]
+    },
+    "preamble": "\\documentclass[preview]{standalone}\n\\usepackage{amsmath,amssymb}\n\\newcommand{\\odd}[1]{(2#1-1)}",
+    "source": "\\special{dvisvgm:raw <g id=\"part0\">}\\sum_{k=1}^{n}\\odd{k}=n^2\\special{dvisvgm:raw </g>}",
+    "template": "\\begin{align*}\n%s\n\\end{align*}"
+  },
+  "size": 13298,
+  "toolchain": {"dvisvgm": "dvisvgm 3.6", "latex": "pdfTeX 3.141592653-2.6-1.40.29 (TeX Live 2026)"}
+}

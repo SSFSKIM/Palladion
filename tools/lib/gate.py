@@ -2535,7 +2535,7 @@ class Machine:
             r = self.contact([*SSH, self.ssh, f"mkdir -p {shlex.quote(dst)}"], attempt_s(TRANSFER_TIMEOUT), what,
                              timeouts=True)
             if r.returncode == 0:
-                r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{src}/", f"{self.ssh}:{dst}/"],
+                r = self.contact(["rsync", "-a", *on.rsync_over(SSH), f"{src}/", f"{self.ssh}:{dst}/"],
                                  attempt_s(TRANSFER_TIMEOUT), what, timeouts=True)
             if r.returncode:
                 log(r.stdout + r.stderr)
@@ -2600,7 +2600,7 @@ class Machine:
             if not self.lost:
                 what = f"fetching {node.job}'s artifacts from {self.name}"
                 try:
-                    r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{self.ssh}:{remote}/artifacts/",
+                    r = self.contact(["rsync", "-a", *on.rsync_over(SSH), f"{self.ssh}:{remote}/artifacts/",
                                       f"{stage}/"], attempt_s(TRANSFER_TIMEOUT + size / 1e6), what, timeouts=True)
                     err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
                     if not err:
