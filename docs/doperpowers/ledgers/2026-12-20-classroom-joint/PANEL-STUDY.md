@@ -140,3 +140,46 @@ by NovaZeeke, [Mitsuba adaptation by Benedikt Bitterli](https://benedikt-bitterl
 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 Conversion and licence: `01fd2283d:perf/c11/library/classroom/LICENSE.txt`.
 Geometry only; modified materials, light, camera and overlay.
+
+## One small table, no persistent view donor
+
+[CPU check](parallax-tiny.counts) at `e139e8511`.
+The two-colour table above benefited from matching the auxiliary eraser
+colour to the base. Instead, measure **only base RGB**. Clear a
+[direct-mapped table](parallax-tiny.h) per exposure and per rate, even
+on a return. Compare the bits of all three binary64 operands **after**
+the chronological sum and division by covered mass. No approximate
+comparison, no reuse across views. A collision costs one transform.
+An auxiliary query can reuse its paired base answer but cannot warm
+or evict the base cache. No auxiliary input differed on this panel;
+the synthetic one-slot control forces different values, one ULP apart.
+
+| Five unique pairs, one site at a time | Bytes with counters | Base AgX evaluations | Evictions |
+|---|---:|---:|---:|
+| No table | 0 | 29,023 | — |
+| One slot | 96 | 8,802 | 8,792 |
+| 16 slots | 816 | 5,379 | 5,219 |
+| 64 slots | 3,120 | 4,913 | 4,273 |
+
+The 16-slot test also ran in the [actual split revision](parallax-revise.h),
+where the outer loop iterates over poses and only damaged sites need
+a new film. Over 35 → 105 → 70 including cold start, base evaluations
+fell from 8,007 to 1,987 for the previews and 15,522 to 2,907 for
+the finals. On just the two edits, 4,979 → 1,192 and 10,440 → 1,874.
+This excludes the independent eight-step audit, which still does
+all 8,007 pilot evaluations per colour. Neither result is a latency
+ratio: even on the site-major 16-slot run, comparing keys read
+692,712 logical bytes from occupied slots, and misses wrote
+258,192 B. No shared mutable GPU table is proposed.
+
+All continuous and linear fields matched fresh solves. The three
+revision bindings, bills for the existing viewer, five dense clock
+hashes and all 103,680 RGB proof bytes matched. The inspection file
+is now created exclusively after all checks. Reproduce both the
+three-version stream and five-clock study at the new pin.
+
+The alternative's motion comparison is unchanged. Of 7,200 frame
+pairs at individual pixels, 943 had a visible pre-view channel above
+one at some pose in either exposure; all 32 jump departures above one
+rounded code were in that group. This is a highlight proxy, not a
+surface label. No new stock native evidence is implied.

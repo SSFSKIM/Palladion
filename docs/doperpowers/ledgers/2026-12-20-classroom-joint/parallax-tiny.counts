@@ -1,0 +1,83 @@
+# e139e85116929036a966e924019b0b4d753549a0 Private guarded Linux CPU. beam_revise.py plus panel study, all pins and viewer checks per parallax-revise.counts and parallax-study.counts.
+tinyView path=stream r=0 frame=200 n=8 slots=16 storage_B=816 base=1444 hits=1037 fresh=407 evictions=391 keyCompare_B=34272 write_B=19536 hitValue_B=24888 auxiliaryFresh=0 audit8PerColour=1444
+tinyView path=stream r=0 frame=201 n=8 slots=16 storage_B=816 base=1584 hits=1196 fresh=388 evictions=372 keyCompare_B=37632 write_B=18624 hitValue_B=28704 auxiliaryFresh=0 audit8PerColour=1584
+revisionReady r=0 frames=2 picks=2880 newSides=0
+tinyView path=stream r=0 frame=200 n=24 slots=16 storage_B=816 base=2567 hits=2020 fresh=547 evictions=531 keyCompare_B=61224 write_B=26256 hitValue_B=48480 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=stream r=0 frame=201 n=24 slots=16 storage_B=816 base=2515 hits=2029 fresh=486 evictions=470 keyCompare_B=59976 write_B=23328 hitValue_B=48696 auxiliaryFresh=0 audit8PerColour=0
+revisionExact r=0 lights=69120 sitesPerRate=2880 rates=8,24 channels=12 mismatches=0
+tinyView path=stream r=1 frame=200 n=8 slots=16 storage_B=816 base=1319 hits=962 fresh=357 evictions=341 keyCompare_B=31272 write_B=17136 hitValue_B=23088 auxiliaryFresh=0 audit8PerColour=1319
+tinyView path=stream r=1 frame=201 n=8 slots=16 storage_B=816 base=1211 hits=906 fresh=305 evictions=289 keyCompare_B=28680 write_B=14640 hitValue_B=21744 auxiliaryFresh=0 audit8PerColour=1211
+revisionReady r=1 frames=2 picks=2880 newSides=0
+tinyView path=stream r=1 frame=200 n=24 slots=16 storage_B=816 base=2596 hits=2077 fresh=519 evictions=503 keyCompare_B=61920 write_B=24912 hitValue_B=49848 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=stream r=1 frame=201 n=24 slots=16 storage_B=816 base=2497 hits=2020 fresh=477 evictions=461 keyCompare_B=59544 write_B=22896 hitValue_B=48480 auxiliaryFresh=0 audit8PerColour=0
+revisionExact r=1 lights=69120 sitesPerRate=2880 rates=8,24 channels=12 mismatches=0
+tinyView path=stream r=2 frame=200 n=8 slots=16 storage_B=816 base=1274 hits=1010 fresh=264 evictions=248 keyCompare_B=30192 write_B=12672 hitValue_B=24240 auxiliaryFresh=0 audit8PerColour=1274
+tinyView path=stream r=2 frame=201 n=8 slots=16 storage_B=816 base=1175 hits=909 fresh=266 evictions=250 keyCompare_B=27816 write_B=12768 hitValue_B=21816 auxiliaryFresh=0 audit8PerColour=1175
+revisionReady r=2 frames=2 picks=2880 newSides=0
+tinyView path=stream r=2 frame=200 n=24 slots=16 storage_B=816 base=2792 hits=2347 fresh=445 evictions=429 keyCompare_B=66624 write_B=21360 hitValue_B=56328 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=stream r=2 frame=201 n=24 slots=16 storage_B=816 base=2555 hits=2122 fresh=433 evictions=417 keyCompare_B=60936 write_B=20784 hitValue_B=50928 auxiliaryFresh=0 audit8PerColour=0
+revisionExact r=2 lights=69120 sitesPerRate=2880 rates=8,24 channels=12 mismatches=0
+tinyControls oneSlot=1 forcedCollisions=2 nextafter=1 alternate=1
+PASS clock revise
+PASS clock send
+revisionBound 0 74200:07e4837c11385ea9cd508eaa33f5d6f45dc9b7c01cec8134110fec6a740c8d10 114861:3704ec1fabc44662c6d860dc296fead8b253f6414608437511cc2d76a6d10df9 256:dc3c8ad2d9f37fb602eae3c4f7da282bab3ca880d834639581cbe2654309fe51 270659:5b81b5ea5e94ed3a406e5b5eace0897a3fc3ede53d9bfbff55c9e6948ca8ca26
+PASS clock send
+revisionBound 1 86447:b3b07f6978f2dcb6b35ddeb2a2834b2b27c7562f9d1da9ef7054a7340e740a2a 136378:b4ca8c80601bc847110408bf2a36987b3d1007e01c51eedd38ae66aea39587ab 281:781e221b289bb27eb57208a5056c66ed875688e88277d75bb175944af8d75ac3 327692:86cce6e3fbb6746725d49bee70ad651fa5234bbe362f447c0117f9d808115d3c
+PASS clock send
+revisionBound 2 95760:3dc873aded87c831274a187a0aa6a5725d3b298333a565acce272968eb271249 152396:3caf07683807f930ee5e2f95bfc12d668e59baf7a8099cde4839c8716e710385 291:c3ecf9bbec86d6ca2ec6406f967dd685efe4c7bccf02c16b1e0987c533a2e3cb 368954:6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a
+PASS mixed revisions 3 children_maxrss_KiB 222444
+PASS clock send
+witnessClock CLOCK48 369005 62e34de476f5724d03e6dc9479c80fe032b28c32bd0e956a47b7acf3231ea057 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.995
+PASS clock send
+witnessClock CLOCK48 369017 c40f9b096cd21ba57e9b49291e39331104e84fc2cc39645b6e4494e129125a2f sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.990
+PASS clock send
+witnessClock CLOCK48 270659 5b81b5ea5e94ed3a406e5b5eace0897a3fc3ede53d9bfbff55c9e6948ca8ca26 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 35
+PASS clock send
+witnessClock CLOCK48 327692 86cce6e3fbb6746725d49bee70ad651fa5234bbe362f447c0117f9d808115d3c sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 105
+PASS clock send
+witnessClock CLOCK48 368954 6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 70
+tinyView path=site r=0 frame=200 n=24 slots=1 storage_B=96 base=3045 hits=2113 fresh=932 evictions=931 keyCompare_B=73056 write_B=44736 hitValue_B=50712 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=0 frame=200 n=24 slots=16 storage_B=816 base=3045 hits=2458 fresh=587 evictions=571 keyCompare_B=72696 write_B=28176 hitValue_B=58992 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=0 frame=200 n=24 slots=64 storage_B=3120 base=3045 hits=2507 fresh=538 evictions=474 keyCompare_B=71544 write_B=25824 hitValue_B=60168 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=0 frame=201 n=24 slots=1 storage_B=96 base=3068 hits=2190 fresh=878 evictions=877 keyCompare_B=73608 write_B=42144 hitValue_B=52560 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=0 frame=201 n=24 slots=16 storage_B=816 base=3068 hits=2569 fresh=499 evictions=483 keyCompare_B=73248 write_B=23952 hitValue_B=61656 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=0 frame=201 n=24 slots=64 storage_B=3120 base=3068 hits=2618 fresh=450 evictions=386 keyCompare_B=72096 write_B=21600 hitValue_B=62832 auxiliaryFresh=0 audit8PerColour=0
+studyVerified r=0 pixels=2880 runs=10875 views=6113 links=589 chain=16 mismatches=0
+tinyView path=site r=1 frame=200 n=24 slots=1 storage_B=96 base=3036 hits=2106 fresh=930 evictions=929 keyCompare_B=72840 write_B=44640 hitValue_B=50544 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=1 frame=200 n=24 slots=16 storage_B=816 base=3036 hits=2449 fresh=587 evictions=571 keyCompare_B=72480 write_B=28176 hitValue_B=58776 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=1 frame=200 n=24 slots=64 storage_B=3120 base=3036 hits=2497 fresh=539 evictions=475 keyCompare_B=71328 write_B=25872 hitValue_B=59928 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=1 frame=201 n=24 slots=1 storage_B=96 base=3069 hits=2190 fresh=879 evictions=878 keyCompare_B=73632 write_B=42192 hitValue_B=52560 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=1 frame=201 n=24 slots=16 storage_B=816 base=3069 hits=2566 fresh=503 evictions=487 keyCompare_B=73272 write_B=24144 hitValue_B=61584 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=1 frame=201 n=24 slots=64 storage_B=3120 base=3069 hits=2618 fresh=451 evictions=387 keyCompare_B=72120 write_B=21648 hitValue_B=62832 auxiliaryFresh=0 audit8PerColour=0
+studyVerified r=1 pixels=2880 runs=10871 views=6105 links=582 chain=16 mismatches=0
+tinyView path=site r=2 frame=200 n=24 slots=1 storage_B=96 base=2567 hits=1682 fresh=885 evictions=884 keyCompare_B=61584 write_B=42480 hitValue_B=40368 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=2 frame=200 n=24 slots=16 storage_B=816 base=2567 hits=2011 fresh=556 evictions=540 keyCompare_B=61224 write_B=26688 hitValue_B=48264 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=2 frame=200 n=24 slots=64 storage_B=3120 base=2567 hits=2055 fresh=512 evictions=448 keyCompare_B=60072 write_B=24576 hitValue_B=49320 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=2 frame=201 n=24 slots=1 storage_B=96 base=2515 hits=1709 fresh=806 evictions=805 keyCompare_B=60336 write_B=38688 hitValue_B=41016 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=2 frame=201 n=24 slots=16 storage_B=816 base=2515 hits=2014 fresh=501 evictions=485 keyCompare_B=59976 write_B=24048 hitValue_B=48336 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=2 frame=201 n=24 slots=64 storage_B=3120 base=2515 hits=2058 fresh=457 evictions=393 keyCompare_B=58824 write_B=21936 hitValue_B=49392 auxiliaryFresh=0 audit8PerColour=0
+studyVerified r=2 pixels=2880 runs=8991 views=5082 links=332 chain=6 mismatches=0
+tinyView path=site r=3 frame=200 n=24 slots=1 storage_B=96 base=2692 hits=1871 fresh=821 evictions=820 keyCompare_B=64584 write_B=39408 hitValue_B=44904 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=3 frame=200 n=24 slots=16 storage_B=816 base=2692 hits=2142 fresh=550 evictions=534 keyCompare_B=64224 write_B=26400 hitValue_B=51408 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=3 frame=200 n=24 slots=64 storage_B=3120 base=2692 hits=2171 fresh=521 evictions=457 keyCompare_B=63072 write_B=25008 hitValue_B=52104 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=3 frame=201 n=24 slots=1 storage_B=96 base=2922 hits=2059 fresh=863 evictions=862 keyCompare_B=70104 write_B=41424 hitValue_B=49416 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=3 frame=201 n=24 slots=16 storage_B=816 base=2922 hits=2417 fresh=505 evictions=489 keyCompare_B=69744 write_B=24240 hitValue_B=58008 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=3 frame=201 n=24 slots=64 storage_B=3120 base=2922 hits=2465 fresh=457 evictions=393 keyCompare_B=68592 write_B=21936 hitValue_B=59160 auxiliaryFresh=0 audit8PerColour=0
+studyVerified r=3 pixels=2880 runs=10234 views=5614 links=529 chain=14 mismatches=0
+tinyView path=site r=4 frame=200 n=24 slots=1 storage_B=96 base=3041 hits=2110 fresh=931 evictions=930 keyCompare_B=72960 write_B=44688 hitValue_B=50640 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=4 frame=200 n=24 slots=16 storage_B=816 base=3041 hits=2451 fresh=590 evictions=574 keyCompare_B=72600 write_B=28320 hitValue_B=58824 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=4 frame=200 n=24 slots=64 storage_B=3120 base=3041 hits=2504 fresh=537 evictions=473 keyCompare_B=71448 write_B=25776 hitValue_B=60096 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=4 frame=201 n=24 slots=1 storage_B=96 base=3068 hits=2191 fresh=877 evictions=876 keyCompare_B=73608 write_B=42096 hitValue_B=52584 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=4 frame=201 n=24 slots=16 storage_B=816 base=3068 hits=2567 fresh=501 evictions=485 keyCompare_B=73248 write_B=24048 hitValue_B=61608 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=4 frame=201 n=24 slots=64 storage_B=3120 base=3068 hits=2617 fresh=451 evictions=387 keyCompare_B=72096 write_B=21648 hitValue_B=62808 auxiliaryFresh=0 audit8PerColour=0
+studyVerified r=4 pixels=2880 runs=10875 views=6109 links=592 chain=17 mismatches=0
+tinyView path=site r=5 frame=200 n=24 slots=1 storage_B=96 base=3045 hits=2113 fresh=932 evictions=931 keyCompare_B=73056 write_B=44736 hitValue_B=50712 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=5 frame=200 n=24 slots=16 storage_B=816 base=3045 hits=2458 fresh=587 evictions=571 keyCompare_B=72696 write_B=28176 hitValue_B=58992 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=5 frame=200 n=24 slots=64 storage_B=3120 base=3045 hits=2507 fresh=538 evictions=474 keyCompare_B=71544 write_B=25824 hitValue_B=60168 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=5 frame=201 n=24 slots=1 storage_B=96 base=3068 hits=2190 fresh=878 evictions=877 keyCompare_B=73608 write_B=42144 hitValue_B=52560 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=5 frame=201 n=24 slots=16 storage_B=816 base=3068 hits=2569 fresh=499 evictions=483 keyCompare_B=73248 write_B=23952 hitValue_B=61656 auxiliaryFresh=0 audit8PerColour=0
+tinyView path=site r=5 frame=201 n=24 slots=64 storage_B=3120 base=3068 hits=2618 fresh=450 evictions=386 keyCompare_B=72096 write_B=21600 hitValue_B=62832 auxiliaryFresh=0 audit8PerColour=0
+studyVerified r=5 pixels=2880 runs=10875 views=6113 links=589 chain=16 mismatches=0
+tinyControls oneSlot=1 forcedCollisions=2 nextafter=1 alternate=1
+PASS panel-study exposures=12 publications=24 tags=17280
+inspectionSource 103680 c274b6827d3f069c1eda55db1479967db2f3d8da156b502c13c4f62302e47bc8
