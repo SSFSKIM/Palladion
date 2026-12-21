@@ -364,13 +364,10 @@ Frame publish(Source& src,int frame){
         Stream residual(history,true);
         src.batch(frame,Pass::Extra,extra,&residual,forbid,&repeatProof);
     }
-    if(repeatProof.matched){
-        out.final=out.pilot;
-    }else{
-        out.final.resize(P);
-        history.finish(Image(out.pilot),out.final);
-        history.report();
-    }
+    out.final.resize(P);
+    if(repeatProof.matched)history.finishRepeated(Image(out.pilot),out.final);
+    else history.finish(Image(out.pilot),out.final);
+    history.report();
     need(digest<RGB>(out.pilot)==pilotHash,"pilot drift");
     const auto statePeak=history.peakBytes();
 #endif

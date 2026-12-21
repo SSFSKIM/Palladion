@@ -3,6 +3,7 @@
 // nested clocks and the constant backdrop. Each resolver independently
 // starts transparent, and must submit every unproved lane, even erasures.
 #include "holdout_light.h"
+#include <algorithm>
 #include <bit>
 #include <memory>
 #include <span>
@@ -39,7 +40,7 @@ class History {
         Index events=0;
         pqhold::Fold fold;
     };
-    enum Phase {Pilot,Extra,Done};
+    enum Phase {Pilot,Extra,Repeated,Done};
     Phase phase=Pilot;
     Count pixels;
     pqhold::Backdrop eight,full;
@@ -185,6 +186,14 @@ public:
         check(phase==Extra&&k<16,"wrong residual clock");
         store(extraTape,k,i,raw);
     }
+    // Caller has proved that each pilot pose occurs three times.
+    // A copied pixel can still have varied within the pilot shutter.
+    void finishRepeated(std::span<const Code> previewOut,std::span<Code> out){
+        check(phase==Extra&&!extraTape.submits&&previewOut.size()==pixels&&out.size()==pixels,
+              "late repeat or bad copy extent");
+        std::copy(previewOut.begin(),previewOut.end(),out.begin());
+        phase=Repeated;
+    }
     void finish(std::span<const Code> previewOut,std::span<Code> out){
         check(phase==Extra&&previewOut.size()==pixels&&out.size()==pixels,"bad final span or stage");
         for(Count i=0;i<pixels;++i){
@@ -204,7 +213,9 @@ public:
     Count bytes()const{return sizeof(*this)+payload;}
     Count peakBytes()const{return bytes()+sizeof(Scratch)+2*sizeof(Stock)+64*allocations;}
     void report()const{
-        check(phase==Done,"unsealed histories");
+        check(phase==Done||phase==Repeated,"unsealed histories");
+        const Count repeated=phase==Repeated?pixels:0;
+        check(copied+repeated+finalWork.pixels==pixels,"unreported final pixels");
         auto tape=[&](const char* label,const Tape& t){
             check(t.submits==t.changes+t.equal&&t.zeroTests+t.priorTests==t.submits,
                   "event accounting");
@@ -221,7 +232,7 @@ public:
         previewWork.print("progress8");finalWork.print("progress24");
         std::cout<<"progressLight pixels="<<pixels<<" pilotSharedBlank="<<blankPilot
                  <<" finalCopiedConstant="<<copied<<" copiedSeeds="<<copiedSeed
-                 <<" finalFolded="<<finalWork.pixels
+                 <<" finalCopiedRepeated="<<repeated<<" finalFolded="<<finalWork.pixels
                  <<" intervalTests="<<spans<<" equalStreamSlots="<<same
                  <<" seedTests="<<aliasTests<<" seedLinksShared="<<aliases
                  <<" links="<<links<<" pages="<<allocated<<" page_B="<<allocated*page*sizeof(Link)
@@ -230,7 +241,7 @@ public:
                  <<" compareRead_B="<<(priorLoads+aliasTests)*sizeof(Stock)
                  <<" foldRead_B="<<(previewNodes+finalNodes)*sizeof(Link)
                  <<" input_B="<<(pilotTape.submits+extraTape.submits)*sizeof(Stock)
-                 <<" copiedRead_B="<<copied*sizeof(Code)<<" output_B="<<2*pixels*sizeof(Code)
+                 <<" copiedRead_B="<<(copied+repeated)*sizeof(Code)<<" output_B="<<2*pixels*sizeof(Code)
                  <<" pilotState_B="<<pilotBytes<<" retained_B="<<bytes()
                  <<" scratch_B="<<sizeof(Scratch)+2*sizeof(Stock)
                  <<" allocationMargin_B="<<64*allocations<<" peakBudget_B="<<peakBytes()
