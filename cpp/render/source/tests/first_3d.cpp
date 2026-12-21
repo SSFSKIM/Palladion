@@ -20,6 +20,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/render/regions/reference.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
@@ -127,14 +128,17 @@ void run(gpu::Device& d, loop::EngineJob job, std::uint64_t room, const media::V
 
 void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene,
               const fs::path& out, U first, U count, const media::VideoFormat& format, U steps,
-              bool trace, const ir::Hash& build) {
+              bool trace, bool control, const ir::Hash& build) {
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
-  regions::register_composite(registry);
+  if (control)
+    regions::testing::default_contraction(registry);
+  else
+    regions::register_composite(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
@@ -228,12 +232,13 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 9, "usage: pld-first-3d PACKAGE DIR FIRST COUNT WIDTH HEIGHT STEPS trace|lavapipe|hardware");
+  require(argc == 9, "usage: pld-first-3d PACKAGE DIR FIRST COUNT WIDTH HEIGHT STEPS trace|lavapipe|hardware|control");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
-  require(trace || mode == "lavapipe" || mode == "hardware", "unknown executor");
+  const bool control = mode == "control";
+  require(trace || mode == "lavapipe" || mode == "hardware" || control, "unknown executor");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
@@ -254,11 +259,11 @@ int main(int argc, char** argv) try {
             << " validation: api=" << state.api << " shader=" << state.shader << " " << state.detail << '\n';
   if (!trace) {
     require(state.api && (d->facts().backend != gpu::Backend::Metal || state.shader), "validation required");
-    require(d->facts().executor == (mode == "hardware" ? gpu::Executor::Hardware : gpu::Executor::Cpu),
+    require(d->facts().executor == (mode == "lavapipe" ? gpu::Executor::Cpu : gpu::Executor::Hardware),
             "unexpected executor");
   }
   try {
-    exercise(*d, scene, argv[2], first, count, format, steps, trace, build);
+    exercise(*d, scene, argv[2], first, count, format, steps, trace, control, build);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

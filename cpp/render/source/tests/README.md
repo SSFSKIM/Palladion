@@ -33,10 +33,12 @@ two shutter steps. Add `--full-hd` for twelve frames from the same start at
   The peak is the number of live loop attempts observed at a submission,
   not a measurement of simultaneous execution on GPU cores.
 - Hardware also renders the same built package with the old delegate into
-  `legacy.rgba`. Any mismatch fails the check. The report gives actual minus
-  reference, per-frame counts and bounds, and maximum and mean absolute
-  errors per channel over all pixels. A histogram is not a causal explanation;
-  retain the raw streams until each difference has been explained.
+  `legacy.rgba`. A difference triggers a control with just the composite
+  shader's contraction policy changed to the old default. Both control
+  windows must match **every** legacy byte; only then can a difference of
+  one code in RGB (never alpha) be attributed to that compiler setting.
+  The report gives actual minus reference, per-frame counts and bounds,
+  and maximum and mean absolute errors per channel over all pixels.
 
 The fixed store is a test constraint, not a streaming policy. Every mesh
 referenced anywhere in the requested interval must fit together and be published

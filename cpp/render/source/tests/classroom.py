@@ -26,7 +26,7 @@ def tool(name):
     return Path(prefix) / "bin" / name if prefix else name
 
 
-def check(label, actual, expected, first, count, width, height):
+def check(label, actual, expected, first, count, width, height, *, classified=False):
     size = width * height * 4
     if len(actual) != count * size or len(expected) != count * size:
         raise ValueError(f"{label}: expected {count} frames of {size} bytes, got "
@@ -61,6 +61,9 @@ def check(label, actual, expected, first, count, width, height):
               f"first_xy={x[0]},{y[0]} signed_delta_counts={histogram}", flush=True)
     print(f"{label}: changed_pixels={pixels} changed_bytes_RGBA={changed.tolist()} "
           f"max_abs_RGBA={maxima.tolist()} mean_abs_RGBA={(totals / (width*height*count)).tolist()}", flush=True)
+    if classified and maxima.max() == 1 and maxima[3] == 0:
+        print("Every changed channel is a one-code RGB difference explained by composite contraction.")
+        return
     raise ValueError(f"{label}: differences need attribution; raw inputs retained")
 
 
@@ -118,7 +121,17 @@ def main():
     if args.executor == "hardware":
         legacy = out / "legacy.rgba"
         run(args.build / "bin/pld-source-legacy", package, legacy, *settings)
-        check("graph vs legacy", reference, legacy.read_bytes(), *params)
+        old = legacy.read_bytes()
+        if reference != old:
+            # Change only the composite's contraction policy. Require the
+            # complete control stream to match, not just the differing pixels.
+            control = out / "default-contraction"
+            control.mkdir()
+            run(args.build / "bin/pld-first-3d", package, control, *settings, "control")
+            for window in (1, 3):
+                raw = (control / f"window-{window}" / "graph.rgba").read_bytes()
+                check(f"default contraction vs legacy, window {window}", raw, old, *params)
+        check("graph vs legacy", reference, old, *params, classified=True)
     else:
         print("Legacy comparison requires hardware.")
 
