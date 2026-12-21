@@ -1,5 +1,24 @@
 # Exact replay of changed Screen lanes
 
+**Sparse sixteen used fewer pixel resolves than dense eight on all five
+pairs**, with no differing continuous RGB bits, rounded bytes or opening
+labels versus dense sixteen. This isolates replay, not elapsed time: the
+changing pairs still paid for 32 display programs plus two openings,
+and proof reads alone were about 416 MB on the illustration crossing.
+
+| Pair | Sparse 16 pixel calls | Dense 8 pixel calls | Sparse 16 command visits | Dense 8 command visits |
+|---|---:|---:|---:|---:|
+| Illustration 116–117 | 8,326,189 | 33,177,600 | 91,163,046 | 188,198,400 |
+| Linearity 522–523 | 670,123 | 33,177,600 | 1,524,386 | 5,179,648 |
+| Wave 158–159 | 239,191 | 33,177,600 | 963,642 | 3,999,232 |
+| Wave 640–641 | 468,767 | 33,177,600 | 1,143,744 | 6,631,424 |
+| Illustration 11–12 | 2,658,816 | 4,147,200 | 23,781,376 | 23,781,376 |
+
+For the held pair, the SDK already collapsed both shutters. Omitting
+empty tiles saved pixel calls but no command visits. Receipts:
+`c65a55524:docs/doperpowers/ledgers/2026-12-20-classroom-joint/skip.counts`
+and `96cb00bed` in the same directory, `holdout-full.counts` (8mid).
+
 The [driver](skip.cpp) asks whether sampling at sixteen true midpoints
 can cost fewer **pixel resolves** than dense eight. It does not try to
 reduce geometry work. For each of the same five SDK frame pairs, every
