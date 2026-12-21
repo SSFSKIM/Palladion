@@ -25,8 +25,9 @@ movie is not a port. A null visual match means this report does not
 certify fidelity.
 
 [Native replacements](native-cuts.md) preserve duration and edit, not
-necessarily every picture. Select `area_scale_native`, `row_swap_native`,
-`standing_wave_native` or `recap_native` in place of the original name.
+necessarily every picture. Append `_native` to `area_scale`, `row_swap`,
+`standing_wave`, `recap`, `mvt`, `linearity` or `tangent` in place of
+the original name.
 The historical limitations below refer to the original scores. The native
 row swap restores the white arc and the standing wave keeps arrowheads
 attached through the fades.

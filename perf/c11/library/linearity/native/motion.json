@@ -1,0 +1,38 @@
+{
+  "name": "linearity_native",
+  "input_sha256": "88dbe37db181095987539fdfb8c4b6eb255c044e7964a4e7f74035ad7c7aa650",
+  "movie_sha256": "a58391d0bd22249d6a5a18b130cb1f7c4b8ff1dcd0b96f7d9a48b5beab44559b",
+  "package_hash": "c175d6a35d99f1b5e3fad33720d4e48c16f5aad9b683ffe64e2cd4e856666e87",
+  "key_digest": "c84eb5d0f3c77cc54355f5439c3d51e62f0cd8866cfde74b445cb09a650ea5cc",
+  "reference_to_port": [
+    [
+      1194,
+      0,
+      0
+    ],
+    [
+      159,
+      943,
+      0
+    ],
+    [
+      0,
+      5,
+      92
+    ]
+  ],
+  "only_reference_broad": [
+    527,
+    528,
+    1018,
+    1019,
+    1020
+  ],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 48865778,
+    "union": 49405913,
+    "worst_position": 1079,
+    "worst_iou": 0
+  }
+}

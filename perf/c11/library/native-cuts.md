@@ -5,10 +5,10 @@
 motion count and ink overlap miss a real paint-order error. Keep both
 identity and picture checks. Neither times a renderer.
 
-These are new versions of three development shots from **two** existing
+These are new versions of six development shots from **five** existing
 chapters. Select one version per timeline. The default inventory and
 historical inputs are unchanged. Together with the [recap](recap/native/README.md)
-there are now four native replacements for the eleven [historical
+there are now seven native replacements for the eleven [historical
 clock users](../../../docs/doperpowers/ledgers/2026-12-20-p1-c3-native-cuts.md#timing-edits-and-clock-migration).
 The native scores anchor actions in frames, not by switching clock
 flags or rounding each wait. They preserve the old edits and total
@@ -26,6 +26,9 @@ are the same for those versions. No comparison across edits in this table.
 | [area_scale_native](area_scale/native/comparison.json) | 625 | 0 | 0 | 0 |
 | [row_swap_native](row_swap/native/comparison.json) | 1,412 | 223 | 222 | 226 |
 | [standing_wave_native](standing_wave/native/comparison.json) | 1,518 | 1,223 | 311 | 1,255 |
+| [mvt_native](mvt/native/comparison.json) | 2,115 | 0 | 0 | 0 |
+| [linearity_native](linearity/native/comparison.json) | 2,394 | 0 | 0 | 0 |
+| [tangent_native](tangent/native/comparison.json) | 2,400 | 2,028 | 2,028 | 2,029 |
 
 The default overlay probe compares transparent 1080p RGBA float bytes
 only where one-step keys differ, assuming equal keys yield equal
@@ -67,6 +70,45 @@ at phase 1,153/30 s. [Against the movie](standing_wave/native/motion.json),
 98.17%. The broad counts are identical to the historical adaptation.
 Those aggregates would not check the hold, shapes or handoff.
 
+## What a moving readout can hide
+
+**Mean value theorem.** Removing only the old clock [retained 268 of
+1,766 distinct keys](../../../docs/doperpowers/ledgers/2026-12-20-p1-c3-native-cuts.md#timing-edits-and-clock-migration).
+The [native score](mvt/native/scene.py) keeps **all 1,766 at their original
+positions** by separating the duration of the action from the length
+of its frame window. The first and second contact each read 60 mph;
+the speedometer rises past 100 mph between them. We checked 16 readings
+in the actual package, including 59.8 just before the first flash.
+This preserves a workload, not a perfect translation. [Movie ink
+overlap](mvt/native/motion.json) is only 75.01%, unchanged from the
+[historical controls](../panel/chain/controls.json). Neither side
+crosses the broad-motion threshold even once.
+
+**Local linearity.** The [camera](linearity/native/scene.py) takes
+83 + 8/19 frames to zoom into a crossing. The sample before the end
+is at 91.81×, then 94.81×. We check both and the restore, not only
+the 84-frame window. The 251-frame pause before division is intact.
+[Against the movie](linearity/native/motion.json) the same 92 of 97
+broad transitions agree, with no extras, and the same 98.91% pooled
+ink overlaps. The five misses are during the zoom and restore.
+
+**Secant to tangent.** The [native cut](tangent/native/scene.py)
+preserves the 22.57 m/s reading at frame 891 and now morphs 20.10 to
+20.00 rather than stepping at the end. The handoff to the static
+digits is visible in neither the CPU luma nor the movie crops at 1026
+and 1027; the first decimal digit is mid-morph at 1042 and settled at
+1057. Differences against the historical port start much earlier, at
+372 as the panel appears. Across 2,028 different overlays at most
+1,976 of 2,073,600 pixels differ in any one frame. Neither version
+has **any** broad transitions. [Of 741 smaller movie transitions](tangent/native/motion.json),
+the CPU port now also registers motion on 638 instead of 612. This
+is not proof that all the changes improve fidelity. The ordinary
+emphasis edit still changes 47 positions and introduces 24 distinct
+new one-step keys in each version.
+
+None of these results transfer elapsed times. The two key-identical
+migrations need not cost the same to build or evaluate.
+
 ## Would a populated cache help?
 
 Standing Wave, one step, no evictions. Count distinct items **absent**
@@ -93,7 +135,9 @@ speedup, or price a typical edit from a code migration.
 
 Linux release at `de04ca0a8` (determinant comparisons), `7d5644189`
 (movie comparisons and wave comparison), `1a1abeca0` (wave reuse,
-same package hashes and matching comparison). The movie probes verify
+same package hashes and matching comparison). The calculus comparisons
+and movie probes use `7d6c52755` (mvt, tangent) and `fe6a6cc97`
+(linearity) with the same release tools. The movie probes verify
 the input SHA-256 from the historical shot's source.json. The 1080p
 [luma probe](../panel/motion_pair.py) counts a broad pair when at
 least 1% of samples differ by 16 codes or more. Ink is Y′ ≥ 60;
@@ -104,5 +148,8 @@ tools/env cmake --build --preset release --target palladion palladiond pld-ir pl
 tools/env python3 -B -m perf.c11.cut_compare area_scale_native
 tools/env python3 -B -m perf.c11.cut_compare row_swap_native
 tools/env python3 -B -m perf.c11.cut_compare standing_wave_native --reuse
+for name in mvt_native linearity_native tangent_native; do
+    tools/env python3 -B -m perf.c11.cut_compare "$name"
+done
 tools/env python3 -B -m perf.c11.panel.motion_pair "$BASE_SCENE_MP4" "$NATIVE_NAME"
 ```
