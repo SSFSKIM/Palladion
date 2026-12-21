@@ -23,11 +23,11 @@ or a reason to change the identity of existing renders.
 | Can it work without a full paint partition? | [Direct source](../../../../perf/pq_shot/source_edges.md), [actual packet bytes](../../../../perf/c11/pq_incremental/n1/beam_wire.md), [cold playback](direct.counts) |
 | Which work shrinks, and which grows? | [Rank versus bands](RANK.md), [deferred apertures](SELECT.md), [per-pose reuse costs](LIGHT-REUSE.md) |
 | What still fails at lower precision? | [Signed clipping](INTEGRAL.md), [collapsed masks and escalation](SECTOR.md) |
-| What changes when only the animation changes? | [Colour revisions](../2026-12-20-ink-regions.md), [trajectory repair](../2026-12-21-lift-rows.md), [mixed scene](REVISION.md) |
+| What changes when only the animation changes? | [Colour revisions](../2026-12-20-ink-regions.md), [trajectory repair](../2026-12-21-lift-rows.md), [preview, final and clicks](LIFT24.md), [mixed scene](REVISION.md) |
 | Does moving the backdrop to shutter midpoints suffice? | [Physical clock](TIME-QUALITY.md), [sampling versus nonlinear grouping](PHASE.md), [packet](../../../../perf/c11/pq_incremental/n1/beam_time.md) |
 | Can cold selection save work before a first edit? | [Panel](PREVIEW.md#cold-close-up-before-the-first-edit), [exact packets](panel.counts) |
 | Can a pan avoid paying again for the overlap? | [Pan and indexed storage](PREVIEW.md#moving-the-read-window-not-the-camera) |
-| Can a preview improve without repeating its eight instants? | [Exact refinement vs final only](REFINE.md#what-exact-refinement-costs), [full-resolution comparison](refine.png) |
+| Can a preview improve without repeating its eight instants? | [Exact refinement vs final only](REFINE.md#what-exact-refinement-costs), [nearest pose](REFINE.md#compare-each-new-sample-to-its-own-preview-pose), [full-resolution comparison](refine.png) |
 | Does motion improve across six consecutive exposures? | [Temporal errors and reversals](HOLDOUT.md#does-the-improvement-last-beyond-one-frame-change) |
 | Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [clock policy](CLOCKS.md) |
 | What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
@@ -37,7 +37,7 @@ or a reason to change the identity of existing renders.
 ## How far these results transfer
 
 These are private test targets. The full-frame and pan measurements
-used package schema **33** on this branch. At main `9225bfed0`, the
+used package schema **33** on this branch. At main `63e85d7e0`, the
 same three scene files, snapshot schema, frame realizer, stroke,
 flatten, overlay and resolve sources were unchanged, but the SDK
 and evaluator had moved to package schema **34**. Rebuild inputs
