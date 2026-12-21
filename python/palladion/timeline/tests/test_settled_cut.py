@@ -171,3 +171,29 @@ def test_a_slot_reached_by_a_composite_moves_the_replacement(kind):
         assert y == pytest.approx(1)
         for value in values:
             assert value == pytest.approx(y)
+
+
+@pytest.mark.parametrize("kind", ["place", "paint"])
+def test_the_copy_of_a_capture_does_not_follow_later_changes(pld_ir, kind):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Dot((t.value, 0, 0))
+    b = P.Dot(key="b")
+    s.add(a, b, t)
+    s.play(b.animate.next_to(a, P.RIGHT) if kind == "place" else b.animate.set_fill(opacity=t.value))
+    try:
+        saved = b.copy()
+    except DiagnosticError as e:
+        assert e.code == "PLAY_READ_UNKNOWN" and "next_to" in str(e)
+        saved = None
+    if saved is not None:
+        saved.node.key = "saved"
+        s.play(P.Add(saved))
+    s.play(t.animate.set_value(.75))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "b")[0] == pytest.approx(.66 if kind == "place" else 0.)
+    assert ev.style("b", -1)[3] == pytest.approx(.25 if kind == "paint" else 1.)
+    if saved is not None:
+        np.testing.assert_allclose(center(ev, "saved"), center(ev, "b"), atol=1e-9)
+        np.testing.assert_allclose(ev.style("saved", -1), ev.style("b", -1), atol=1e-9)

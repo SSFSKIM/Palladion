@@ -953,10 +953,8 @@ class ScriptState:
         work = self.touch(d.subject)
         outer, self._replaying = self._replaying, _Replay(self, d.subject)
         try:
-            paint = self._bindings(leaf)
             d.fn(work)
-            for node, props in paint:
-                node.replace_stated_properties({**node.stated_properties(), **props})
+            self._settle_bindings(leaf)
         except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
@@ -966,25 +964,25 @@ class ScriptState:
         if replay.why:
             self.mark_unknown(d.subject, leaf.item, replay.why, reads=_PLACING)
 
-    def _bindings(self, leaf):
+    def _settle_bindings(self, leaf):
         """Settle the same live channels as the clip writer, per drawable.
 
         Paint is stored as independent properties. A simple shift can be
-        omitted carrier by carrier. An affine edit also folds its pivot into
-        the shadow's points: where only part of it persists we cannot separate
-        it afterwards. Refuse that geometry, not another member's or its paint.
+        omitted carrier by carrier (_replay). An affine edit also folds its
+        pivot into the shadow's points: where only part of it persists we
+        cannot separate it afterwards. Conversely, a persistent clip can
+        capture a live value. Replaying that as a *new* binding would let a
+        later change move a saved pose. Refuse just the affected reads.
         """
         from palladion.expr import Expr
         from palladion.mobject.animate import AnimationBuilder
         from palladion.mobject.membership import reachable
 
-        from .compile import resumes_binding
+        from .compile import _follows, resumes_binding
 
         item, subject = leaf.item, leaf.decision.subject
         builder = type(item) is AnimationBuilder
-        shifts = builder and all(name == "shift" or name in _PAINT_METHODS for name, _, _ in item._calls)
         historical = self._scene().frame_clock == "manim"
-        paint = []
         for real in reachable([subject]):
             node = real.node
             shadow = self.memo.get(id(real))
@@ -992,31 +990,40 @@ class ScriptState:
                 continue
             view = item._views.views.get(id(real)) if builder else None
             moves = bool(view._ops) if view is not None else not _paints_only(item)
+            props = shadow.node.stated_properties()
+            authored = node.stated_properties()
             restore = {}
-            for prop, value in node.stated_properties().items():
-                if not isinstance(value, tuple) or not any(isinstance(v, Expr) for v in value):
+            for prop in {**authored, **props}:
+                old, new = authored.get(prop, ()), props.get(prop, ())
+                if not any(isinstance(v, Expr) for value in (old, new) if isinstance(value, tuple) for v in value):
                     continue
-                if not resumes_binding(node, prop, historical=historical):
-                    continue
-                if prop in ("translation", "angle", "rotation", "scale"):
-                    if not moves:
-                        continue
-                    if shifts:
-                        if prop == "translation":
-                            self._replaying.released_shifts.add(id(shadow))
-                    else:
+                placement = prop in ("translation", "angle", "rotation", "scale")
+                if resumes_binding(node, prop, historical=historical):
+                    if not placement:
+                        restore[prop] = old
+                    elif moves and not self._replaying.simple_shift:
                         self.mark_unknown(real, item, f"leaves the live {prop} binding in control at the cut; "
                                           "the complete transform is not a settled pose", reads=_PLACING)
-                else:
-                    restore[prop] = value
+                elif _follows(shadow.node, prop):
+                    self.mark_unknown(real, item, f"captures a changing {prop} value at a timeline cut; "
+                                      "the expression alone cannot preserve that snapshot",
+                                      reads=_PLACING if placement else None if prop == "value" else _PAINT)
             if restore:
-                paint.append((shadow.node, restore))
-        return paint
+                shadow.node.replace_stated_properties({**props, **restore})
 
     def _replay(self, builder, work) -> None:
+        from .compile import resumes_binding
+
+        simple = all(name == "shift" or name in _PAINT_METHODS for name, _, _ in builder._calls)
+        self._replaying.simple_shift = simple
+        released = set()
+        if simple:
+            historical = self._scene().frame_clock == "manim"
+            for v in builder._views.views.values():
+                if v._ops and resumes_binding(v._real.node, "translation", historical=historical):
+                    released.add(id(self.memo[id(v._real)]))
         for name, args, kwargs in builder._calls:
             mapped = [self.mapped(a) for a in args]
-            released = self._replaying.released_shifts
             if name == "shift" and released:
                 work._shift_carriers([h for h in work._carriers() if id(h) not in released], mapped)
             else:
@@ -1178,11 +1185,11 @@ class ScriptState:
 class _Replay:
     """Per-leaf placement dependencies and translations that do not persist."""
 
-    __slots__ = ("_state", "_subject", "why", "released_shifts")
+    __slots__ = ("_state", "_subject", "why", "simple_shift")
 
     def __init__(self, state: ScriptState, subject):
         self._state, self._subject, self.why = state, subject, ""
-        self.released_shifts = set()
+        self.simple_shift = False
 
     def _moves_subject(self, placed) -> bool:
         # Look up each owner in the existing maps instead of inverting
