@@ -54,7 +54,7 @@ struct Proof {
         return x&&y&&array(x->verbs(),y->verbs(),1)&&array(x->points(),y->points(),sizeof(s::Vec2f));
     }
     bool paint(const s::Draw2D& a,const s::Draw2D& b){
-        fields+=18;
+        fields+=10;
         const auto* l=a.paint_as_SolidPaint();const auto* r=b.paint_as_SolidPaint();
         return l&&r&&word(a.opacity())==word(b.opacity())&&fixed(l->color(),r->color());
     }
@@ -65,7 +65,8 @@ struct Proof {
         if(n!=(y?y->size():0))return false;
         for(uint32_t k=0;k<n;++k){
             const auto& l=*x->Get(k);const auto& r=*y->Get(k);
-            if(!geometry(l,r)||!paint(l,r))return false;
+            fields+=8;
+            if(l.entity()!=r.entity()||!geometry(l,r)||!paint(l,r))return false;
         }
         return true;
     }
@@ -96,6 +97,7 @@ inline void census(int frame,const s::FrameSnapshot& snap,const t::OverlayLists&
             ++matched;hits+=n;
             strokeHits+=now.stroke()!=nullptr;
             samePaint+=draw.paint(*old->Get(k),now);
+            draw.fields+=8;
             sameEntity+=old->Get(k)->entity()==now.entity();
         }
     }
