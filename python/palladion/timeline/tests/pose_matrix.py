@@ -112,7 +112,7 @@ def observe(value, added, cut):
             return np.asarray(a, dtype=float)
         return np.concatenate([ev.prop(k, "translation", frame) for k in slots])[:a.size].reshape(a.shape)
 
-    return read
+    return read, bool(slots)
 
 
 def evaluated(exe, s, tmp, typeset):
@@ -160,7 +160,7 @@ def tree_checks(case, pending, ev, exe, tmp):
     try:
         exec("\n".join(lines), env)
         keys = key_handles(env["a"].family_members_with_points(), "original")
-        if case.composition == "replace":
+        if case.composition in ("replace", "live_owner"):
             env["target"].node.key = keys[0] = "target"
     except REFUSALS as e:
         return {"tree/script": dict(status="refused", **diagnostic(e))}
@@ -245,13 +245,11 @@ def script(case, exe, tmp):
                           f"s.play({original}.animate.shift(P.DOWN))", "s.wait(.5)"])
             exec("\n".join(lines[-4:]), env)
     except REFUSALS as e:
-        cells["script"] = dict(status="refused", **diagnostic(e))
-        return lines, {"script": cells["script"]}
+        return lines, {"script": dict(status="refused", **diagnostic(e))}
     try:
         ev = evaluated(exe, s, tmp, glyph or case.carrier == "row")
     except (*REFUSALS, AssertionError) as e:
-        cells["package"] = dict(status="build_refused", **diagnostic(e))
-        return lines, {"package": cells["package"]}
+        return lines, {"package": dict(status="build_refused", **diagnostic(e))}
     if case.verb == "Transform":
         # The source key is now hidden. A held morph is drawn by its own node.
         [ev.ids["held"]] = [str(n["id"]) for n in ev.nodes if "key" not in n
@@ -264,8 +262,15 @@ def script(case, exe, tmp):
         if group:
             for name, k in zip(("leaf", "mate"), watched[:2], strict=True):
                 want[name + ".get_center()"] = snapshot(ev, [k], frame)["get_center()"]
-        for name, get in observed.items():
-            cells[f"{cut}/{name}"] = compare(get(ev, frame), want[name])
+        for name, (get, symbolic) in observed.items():
+            answer = cells[f"{cut}/{name}"] = compare(get(ev, frame), want[name])
+            if symbolic:
+                answer["symbolic"] = True
+                # A match at the cut needn't be a valid snapshot. Track the
+                # difference separately: some bindings are meant to follow.
+                if cut == "last" and (copy_keys or follower):
+                    changed = get(ev, ev.spans["tracker"][0])
+                    answer["changes_with_tracker"] = compare(changed, get(ev, frame))["status"] == "mismatch"
         if follower is not None:
             center = want["leaf.get_center()"] if group and follower == "target" else want["get_center()"]
             cells[f"{cut}/live"] = compare(snapshot(ev, ["follower"], frame)["get_center()"], center)
@@ -344,6 +349,11 @@ def run(programs, exe, tmp, baseline=None):
                         for k, v in old.items())
                 elif old.get(key, {}).get("status") == "match":
                     cell["regression"] = True
+                    prior = old[key]
+                    if prior.get("symbolic"):
+                        cell["baseline_symbolic"] = True
+                        if "changes_with_tracker" in prior:
+                            cell["baseline_changes_with_tracker"] = prior["changes_with_tracker"]
         states = {v["status"] for v in cells.values()}
         status = next(k for k in ("mismatch", "build_refused", "refused", "match") if k in states)
         reports[case.name] = dict(axes=asdict(case), script=lines, cells=cells, status=status)
@@ -374,7 +384,9 @@ def reproducer(row, keys):
             name = "copy()"
         subject = "leaf" if name in PAINT and any(line.startswith("leaf =") for line in lines) else "a"
         expr = name if "." in name else f"{subject}.{name}"
-        lines.insert(lines.index(mark) + 1, f"print({expr})")
+        # A newly refused earlier read must not prevent a later mismatch
+        # in this same program from reproducing.
+        lines.insert(lines.index(mark) + 1, f"try: print({expr})\nexcept Exception as error: print(error)")
     if any("tree" in k for k in keys):
         lines.extend(["# Explicit counterpart", *row["tree"]])
     return "\n".join(lines)
@@ -411,6 +423,8 @@ def main():
         for name, row in report["scripts"].items():
             failed = {k: v for k, v in row["cells"].items() if v["status"] == "mismatch" or v.get("regression")}
             if failed or args.only:
+                if not failed:
+                    failed = {k: v for k, v in row["cells"].items() if v["status"] != "match"}
                 print(name)
                 for key, cell in failed.items():
                     print(key, cell)
