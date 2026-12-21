@@ -68,7 +68,7 @@ constexpr size_t maxPage=6+2*sizeof(Mask)+256*(sizeof(RGB)+sizeof(U));
 
 struct Buffer {
     std::array<Byte,maxPage> data;
-    size_t size=0;
+    size_t size=0,runVisits=0;
     template<class T> void put(const T& v){
         require(size+sizeof(T)<=data.size(),"fold page overflow");
         std::memcpy(data.data()+size,&v,sizeof(T));
@@ -82,6 +82,7 @@ struct Buffer {
         });
     }
     Page pack(const Colour& rgb,const Owners* ids){
+        runVisits=0;
         Mask active{};
         for(U i=0;i<256;++i)if(rgb.values[i]!=RGB{})mark(active,i);
         const U n=count(active),labels=ids?count(ids->assigned):0;
@@ -89,6 +90,7 @@ struct Buffer {
         // Compare the exact cost of constant runs against masked
         // literals, so even adversarial labels fit the pixel bound.
         auto eachRun=[&](auto fn){
+            runVisits+=256;
             for(U i=0;i<256;){
                 if(!test(ids->assigned,i)){++i;continue;}
                 const U begin=i++,value=ids->values[begin];
@@ -173,6 +175,7 @@ struct Batch {
 
 struct Work {
     size_t oldRead=0,staged=0,written=0,removed=0,released=0,labels=0,allocs=0;
+    size_t oldPages=0,colourVisits=0,ownerVisits=0,runVisits=0;
 };
 
 } // namespace fold_detail
@@ -196,9 +199,15 @@ class FoldTiles {
             for(U t:selected){
                 require(t>=next&&t<tileCount,"fold selector order");
                 next=t+1;
-                batch.include(t);
+                batch.selected.set(t);
             }
             require((pending&~batch.selected).none(),"fold selector omits preview");
+            // A selector-only tile needs no staging buffer. Its old
+            // page will simply be dropped at commit, not decoded.
+            for(const auto& x:rgb){
+                require(x.pos<pixels&&batch.selected.test(id(x.pos)),"fold correction outside selector");
+                batch.include(id(x.pos));
+            }
         }else{
             for(const auto& x:rgb){
                 require(x.pos<pixels,"fold pilot position");
@@ -227,14 +236,18 @@ class FoldTiles {
         // Preview deltas compose modulo 256. Labels aren't deltas: even
         // zero is a real assignment. Finals deliberately start blank for
         // every selected tile, including tiles with no incoming changes.
-        for(size_t k=0;k<batch.n;++k){
-            const auto& page=table[batch.ids[k]];
+        const size_t replaced=final?selected.size():batch.n;
+        auto address=[&](size_t k)->U{return final?selected[k]:batch.ids[k];};
+        for(size_t k=0;k<replaced;++k){
+            const auto& page=table[address(k)];
             work.released+=heap(page);
-            work.removed+=extent(page);
+            const auto n=extent(page);
+            work.removed+=n;
+            work.oldPages+=bool(page);
             if(!final){
-                work.oldRead+=extent(page);
-                read(page,[&](U i,RGB v){paint[k].values[i]=v;},
-                          [&](U i,U v){words[k].put(i,v);});
+                work.oldRead+=n;
+                read(page,[&](U i,RGB v){paint[k].values[i]=v;++work.colourVisits;},
+                          [&](U i,U v){words[k].put(i,v);++work.ownerVisits;});
             }
         }
         for(const auto& x:rgb){
@@ -250,6 +263,7 @@ class FoldTiles {
 
         for(size_t k=0;k<batch.n;++k){
             staged[k]=buffer.pack(paint[k],final?nullptr:&words[k]);
+            if(!final)work.runVisits+=buffer.runVisits;
             work.staged+=heap(staged[k]);
             work.written+=extent(staged[k]);
             work.allocs+=bool(staged[k]);
@@ -257,8 +271,11 @@ class FoldTiles {
         }
         require(old+work.staged-work.released<=retain,"fold retention cap");
         // No partially replaced tile set is visible after any refusal.
-        for(size_t k=0;k<batch.n;++k)
-            if(!final||staged[k])table[batch.ids[k]].swap(staged[k]);
+        for(size_t k=0;k<replaced;++k){
+            const U t=address(k);
+            if(const auto r=batch.rank[t])table[t].swap(staged[r-1]);
+            else table[t].reset();
+        }
         allocated=allocated+work.staged-work.released;
         used=used+work.written-work.removed;
         peak=old+scratch+work.staged;
@@ -266,10 +283,13 @@ class FoldTiles {
         else pending=batch.selected;
         waiting=!final;
         if(log)std::cout<<"liftFoldTiles phase="<<(final?"finish":"preview")
-            <<" tiles="<<batch.n<<" rgb="<<rgb.size()<<" spans="<<labels.size()
+            <<" tiles="<<replaced<<" staged_tiles="<<batch.n<<" rgb="<<rgb.size()<<" spans="<<labels.size()
             <<" owner_writes="<<work.labels<<" selector_B="<<selected.size_bytes()
-            <<" event_B="<<rgb.size_bytes()+labels.size_bytes()
-            <<" input_scans="<<(final?1:2)<<" old_page_read_B="<<work.oldRead
+            <<" selector_scans="<<(final?3:0)<<" event_B="<<rgb.size_bytes()+labels.size_bytes()
+            <<" input_scans=2 old_page_read_B="<<work.oldRead
+            <<" old_extent_read_B="<<sizeof(H)*work.oldPages
+            <<" old_colours="<<work.colourVisits<<" old_owners="<<work.ownerVisits
+            <<" pack_rgb_lanes="<<256*batch.n<<" pack_owner_lanes="<<work.runVisits
             <<" page_write_B="<<work.written<<" erased_payload_B="<<work.removed
             <<" allocations="<<work.allocs<<" staged_heap_B="<<work.staged
             <<" released_heap_B="<<work.released<<" prior_B="<<old
@@ -397,7 +417,17 @@ inline void foldTileControls(){
     store.preview({},{});
     store.finish({},{});
     require(store.payloadBytes()==held,"empty patch grew history");
+    std::array<FoldLabel,4> solid;
+    for(U i=0;i<4;++i)solid[i]={(4+i)*1920,64,UINT32_MAX};
+    store.preview({},solid);
+    store.finish(one,{});
+    const std::array<FoldLabel,1> clear{{{5*1920+19,1,0}}};
+    store.preview({},clear);
+    store.finish(one,{});
+    restore(true);
+    require(v.ids[4*1920]==UINT32_MAX&&!v.ids[5*1920+19]&&v.ids[7*1920+63]==UINT32_MAX,
+            "folded label run split");
     std::cout<<"liftFoldTileControls cross_tile=1 modular=1 zero=1 selector=1 outside=1"
-             <<" erase=1 inverse=1 dense=1 duplicate=1 repeat=1 empty=1\n";
+             <<" erase=1 inverse=1 dense=1 duplicate=1 repeat=1 empty=1 run_split=1\n";
 }
 } // namespace pqlift::transit
