@@ -457,6 +457,76 @@ TEST(CurveCuts, InsideOneGapUsesThePreviousRunElseTheNext) {
   }
 }
 
+TEST(CurveCuts, ADeclaredEndThatJumpsFromTheRetainedSideIsADot) {
+  // Mirror the parameter to exercise both sides of a gap in the ascending break search.
+  Package s;
+  const auto iv = s.frames(1);
+  s.t().root = s.seq({iv, s.frames(1)});
+  const E t = s.b.param(0);
+  const auto up = s.curve(0, t, floor(t), 0, 2, {1, 1.5});
+  const auto down = s.curve(0, -t, floor(-t), 0, -2, {-1.5, -1});
+  for (auto n : {up, down}) s.tween(n, P::TrimEnd, iv, constant({1}), constant({0.625}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (auto n : {up, down}) {
+    SCOPED_TRACE(n);
+    const auto whole = path_at(*e, n, 0), trim = path_at(*e, n, 1);
+    ASSERT_TRUE(whole && whole->complete && trim && trim->complete);
+    ASSERT_GE(trim->verbs.size(), 2u);
+    EXPECT_EQ(last_point(*trim), XY({1, 1}));  // trim ends inside the gap
+    const auto ends = run_ends(*whole);
+    ASSERT_EQ(ends.size(), 6u);
+    EXPECT_LT(ends[1], 1);
+    EXPECT_EQ(ends[2], 1);
+    EXPECT_EQ(ends[3], 1);
+    EXPECT_EQ(ends[4], 1.5);
+    EXPECT_LT(ends[5], 2);  // an automatic jump, not a declared endpoint
+    EXPECT_EQ(run_ends(*trim), (std::vector<double>{0, ends[1], 1, 1}));
+    EXPECT_EQ(to_polyline({1, 1}, *whole), 0);
+    EXPECT_GT(to_polyline({1, 0.5}, *whole), 0.4);  // no vertical chord across the jump
+  }
+}
+
+TEST(CurveCuts, AdjacentDeclaredEndsSurviveAnEntirelyUnresolvedSpan) {
+  // There is no double to bisect at. Both sides of the jump are isolated vertices.
+  Package s;
+  s.t().root = s.seq({s.frames(1)});
+  const E t = s.b.param(0);
+  const double before = std::nextafter(1.0, 0.0);
+  const auto plot = s.curve(0, t, floor(t), 0, 2, {0.5, before, 1, 1.5});
+  s.base(plot, P::TrimStart, constant({0.375}));
+  s.base(plot, P::TrimEnd, constant({0.625}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto p = path_at(*e, plot, 0);
+  ASSERT_TRUE(p && p->complete);
+  EXPECT_EQ(p->verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo),
+                                                 std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)}));
+  EXPECT_EQ(p->points, (std::vector<double>{before, 0, before, 0, 1, 1, 1, 1}));
+}
+
+TEST(CurveCuts, ADeclaredEndAtAPoleStaysExcluded) {
+  Package s;
+  s.t().root = s.seq({s.frames(1)});
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, 1.0 / (t - 1), 0, 2, {1, 1.5});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto p = path_at(*e, plot, 0);
+  ASSERT_TRUE(p && p->complete);
+  const auto ends = run_ends(*p);
+  ASSERT_EQ(ends.size(), 4u);
+  EXPECT_LT(ends[1], 1);
+  EXPECT_EQ(ends[2], 1.5);
+  for (double value : p->points) EXPECT_TRUE(std::isfinite(value));
+}
+
 TEST(CurveCuts, OnlyRetainedSpansSpendBreakSearchAndTheyKeepTheirOwnBreaks) {
   // Thousands of jumps inside the gap would exhaust the break search. One pole outside remains.
   Package s;

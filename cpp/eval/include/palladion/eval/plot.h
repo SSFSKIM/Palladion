@@ -66,14 +66,15 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// `reads` at that instant (C3 AD6), into a polyline: MoveTo and LineTo verbs, chords
 /// only, never a curve verb and never closed. A descending range runs in its own
 /// direction. With `cuts` (ParametricCurve.cuts), the break search runs separately
-/// on each retained span; no probe or chord crosses an open gap.
+/// on each retained span; no probe or chord crosses an open gap. A finite gap
+/// endpoint excluded by the break search is drawn as an isolated point.
 ///
 /// `tolerance` is in the curve's local units (its outputs' own space): every chord
 /// is certified to stay within it of the curve between the chord's two parameters,
 /// distance measured from each point of that stretch of curve to the chord (a
 /// segment), by the interval evaluator's enclosures, not by samples alone.
 ///
-/// The curve is drawn only where plot_breaks finds it continuous and defined: a
+/// Points are joined only where plot_breaks finds the curve continuous and defined: a
 /// jump, a pole or a gap where it is undefined (tan x, 1/x, floor x, sqrt below 0)
 /// is left out, within plot_breaks' default resolution of it, and the next piece
 /// starts a new run with a MoveTo, never a chord across it; so does a point that is
