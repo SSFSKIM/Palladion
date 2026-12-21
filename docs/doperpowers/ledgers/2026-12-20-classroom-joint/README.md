@@ -32,6 +32,19 @@ or a reason to change the identity of existing renders.
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |
 | What if the editor changes it again? | [Bounded state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
 
+## How far these results transfer
+
+These are private test targets. The full-frame and pan measurements
+used package schema **33** on this branch. At main `9225bfed0`, the
+same three scene files, snapshot schema, frame realizer, stroke,
+flatten, overlay and resolve sources were unchanged, but the SDK
+and evaluator had moved to package schema **34**. Rebuild inputs
+and establish new identities there; do not copy package pins across
+versions. None of these results qualifies the native Metal or Vulkan
+paths, or changes the legacy shutter. The [display-only shape
+trial](SKIP.md#sharing-a-shape-when-its-placement-changes) is in
+particular a different rendering policy, not a transparent cache.
+
 ## Why the first full run was rejected
 
 The [first comparison](direct-dispute.counts) had the right rounded

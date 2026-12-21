@@ -126,3 +126,62 @@ together. On parallax pre-audit peak RSS went **up** from 316,124 to
 324,856 KiB. Prefer the streaming version when this residency matters
 and the input has no consecutive holds. Neither the event counts nor
 the scalar transfer tables settle a native preset choice.
+
+## Sharing a shape when its placement changes
+
+**Not an exact optimization.** The full-view parallax census found
+no equal geometry at matching ordinals. Removing the translation
+from the outline calculation instead was enough to eliminate most
+stroke expansions, but moving the translation after the stroke
+changes device-coordinate rounding. Even perfect checks of the
+stroke closure rule cannot make the operations commute.
+
+The [first trial](shape.counts) at `77d56bf0b` shared the new outlines
+for both opening and display. It changed two picks in frame 116
+despite identical final RGB bits at both sites. At (1620,51) the
+candidate selected entity 565 instead of 573. **Reject this path for
+selection.** There is no colour-difference mask that can catch both
+wrong labels.
+
+[Display only](shape-display.counts), `5baab425b`: key by path content,
+linear part of the device transform, style, tolerance and actual
+closure decisions. Check endpoint equality, the 24.8 seam and handle
+snap decisions at the requested placement. Fall back to stock on
+incompatible decisions or extreme coordinates. Use original geometry
+for both opening queries and gather only label taps. No comparison
+used a prior frame to choose the origin. No real stroke in this
+pair needed a bypass; synthetic controls exercised the fallback.
+
+| Parallax, frames 116–117 | Stock 16mid | Shared display, stock opening |
+|---|---:|---:|
+| Display stroke expansions | 37,888 | 1,370 |
+| Opening stroke expansions | 2,368 | 2,368 |
+| Outline point visits including hits | 2,901,570 | 2,902,445 |
+| Built segments including opening | 4,761,517 | 4,761,057 |
+| Commands including opening | 1,562,734 | 1,562,812 |
+
+That is **10.77× fewer expansions including selection**, not a
+10.77× render speedup. There are still 34 full strip builds and 32
+full display resolves. The cache held 1,763,736 named bytes excluding
+tree links and allocator costs. Key construction wrote 3,689,472 B;
+comparisons examined 25,783,896 B of logical operands. The [selected
+lane](#why-the-granularity-matters) and shape trials are separate;
+their reductions cannot be multiplied.
+
+All 4,147,200 opening labels now match. Both display images retained
+the first trial's candidate RGB hashes, **not** stock RGB. Between
+them 243 pixel endpoints changed rounded colour relative to stock,
+two by more than one code, neither by more than two. 241 rounded
+jumps changed, with one moving pixel suppressed and three introduced.
+The strong extrema counts were unchanged. Continuous jump RMS versus
+stock 16mid was .00343. By the triangle inequality with the measured
+.19718 stock-to-64mid RMS on this same pair, the new error against
+64mid is between .1937 and .2007. That bounds the difference, not
+its direction, and says nothing about another shot.
+
+To reproduce either source, build `pq-shape palladiond pld-ir` and run
+`shape.py illustration 116` under the same guarded conditions. The
+candidate seals before the fresh ordinary solve. The audit also pins
+the latter's four prior RGB and opening hashes. `PASS shape` confirms
+the experiment completed; it does not assert that the candidate
+would be interchangeable with the original.
