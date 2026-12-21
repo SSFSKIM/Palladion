@@ -134,7 +134,7 @@ def _holds_expr(value) -> bool:
     from palladion.expr import Expr
 
     def varies(v) -> bool:
-        return isinstance(v, Expr) and bool(v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+        return isinstance(v, Expr) and bool(v.has_time or v.has_param or v.has_loop)
 
     if isinstance(value, Expr):
         return varies(value)

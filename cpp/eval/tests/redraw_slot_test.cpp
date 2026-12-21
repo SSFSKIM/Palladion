@@ -575,7 +575,7 @@ TEST(RedrawSlot, PastTheMemosCapAnEntryIsPlacedAgainAndDrawsTheSameBytes) {
     SCOPED_TRACE(cap);
     EvaluatorOptions options;
     options.placed_bytes = cap;
-    auto e = SceneEvaluator::create(*b->container, d, {}, options);
+    auto e = SceneEvaluator::create(*b->container, d, options);
     ASSERT_TRUE(e) << messages(d);
     for (std::int64_t f = 0; f < 13; ++f)
       for (const std::uint32_t steps : {1u, 8u}) {
@@ -676,7 +676,7 @@ void eval_row(std::uint32_t alternates, std::uint32_t points, std::uint32_t fram
   EvaluatorOptions options;
   options.placed_bytes = cap;
   ir::Diagnostics d;
-  auto e = SceneEvaluator::create(*b->container, d, {}, options);
+  auto e = SceneEvaluator::create(*b->container, d, options);
   if (!e) return;
   double pass[2] = {};
   for (int k = 0; k < 2; ++k) {

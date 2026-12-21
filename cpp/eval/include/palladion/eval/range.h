@@ -28,16 +28,16 @@
 //   would make, and reaches no Spring or Morph without its bake (clip_memo refuses it).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
-//   for a later stage's output: a Spring, a Morph; RUNTIME_INPUT_IN_BAKED_SINK for a
-//   runtime input; LAYOUT_UNSUPPORTED for geometry or content not enclosed yet), never
+//   for a later stage's output: a Spring, a Morph; LAYOUT_UNSUPPORTED for geometry or
+//   content not enclosed yet), never
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
 //
 // Coordinates (binding): a box or footprint of a node strictly below the 2D camera's view
 // group (package.fbs Composition.view_group) is answered in the group's coordinates, the
 // local transforms below the group composed as scene.cpp's relative() composes them, so that
-// no answer for camera content depends on the camera's value (constant, animated or driven by
-// a runtime input); of any other node, in world coordinates. A read keeps what playback
+// no answer for camera content depends on the camera's value (constant or animated);
+// of any other node, in world coordinates. A read keeps what playback
 // answers: a World or box read in a frame (Read.frame: the node or an ancestor) is the
 // product of the locals below that frame, and an unframed one is in world coordinates
 // (validation refuses an unframed read of camera content). Avoid.clearance is a length in the frame its answers share:

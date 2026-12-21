@@ -27,7 +27,7 @@
 //
 // The frame. Boxes, footprints and the clearance are in one frame: the 2D camera's view group's
 // coordinates where the node lies below it (package.fbs Composition.view_group; range.h's
-// coordinates), so a camera's value, constant, animated or driven by a slider, changes no choice;
+// coordinates), so a camera's value, constant or animated, changes no choice;
 // frame units elsewhere. A node and an obstacle on the two sides of the group, or an obstacle that
 // holds it, are refused (LAYOUT_UNSUPPORTED); so is an avoider whose box, or an obstacle whose
 // footprint, reads the camera (SinkReach), on either side of the group.
