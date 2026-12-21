@@ -308,10 +308,10 @@ public:
             mobileBytes+=heap(mobile[k]);
             ensure(mobileBytes<=16*MiB,"lift discovery storage");
             for(U v=0;v<moved.size();++v){
-                const U bound=before(moved[v],k);
-                mark(previous,bound);
+                mark(previous,before(moved[v],k));
+                const U bound=box(mobile[k].steps.front().draws[v],work);
                 replacements[v].boxes[k]=bound;
-                mark(current,box(mobile[k].steps.front().draws[v],work));
+                mark(current,bound);
             }
         }
         for(U y=0;y<rows;++y){
