@@ -54,10 +54,12 @@ M toM(const pdl::Affine& A) { return {A.a, A.b, A.c, A.d, A.e, A.f}; }
 struct C4 {
   float r = 0, g = 0, b = 0, a = 0;
 };
-C4 premul8(const uint8_t c[4], float opacity) {
-  float a = c[3] / 255.f;
-  C4 p{c[0] / 255.f * a, c[1] / 255.f * a, c[2] / 255.f * a, a};
+C4 premul(float r, float g, float b, float a, float opacity) {
+  C4 p{r * a, g * a, b * a, a};
   return {p.r * opacity, p.g * opacity, p.b * opacity, p.a * opacity};
+}
+C4 premul8(const uint8_t c[4], float opacity) {
+  return premul(c[0] / 255.f, c[1] / 255.f, c[2] / 255.f, c[3] / 255.f, opacity);
 }
 inline void over(float* d, const C4& s) {  // premultiplied source-over in sRGB-encoded values
   float ia = 1.f - s.a;
@@ -283,7 +285,9 @@ struct Frame {
       if (nd.type == pdl::Draw) {
         layers[size_t(st.back())].items.push_back({int(n), -1});
         float op = nd.opacity * dl.group(f, nd.group).opacity;
-        paint[n] = premul8(dl.paints[nd.paint].rgba, op);
+        const auto& p = dl.paints[nd.paint];
+        paint[n] = p.kind == pdl::FloatSolid ? premul(p.geom[0], p.geom[1], p.geom[2], p.geom[3], op)
+                                            : premul8(p.rgba, op);
         live[n] = !dead.back() && !is_zero(paint[n]);
       } else if (nd.type == pdl::PushLayer) {
         int L = int(layers.size());
@@ -462,7 +466,7 @@ int frame_height(const pdl::DisplayList& dl, double scale) { return int(std::cei
 void check_supported(const pdl::DisplayList& dl) {
   for (size_t n = 0; n < dl.nodes.size(); ++n) {
     const auto& nd = dl.nodes[n];
-    if (nd.type == pdl::Draw && dl.paints[nd.paint].kind != pdl::Solid)
+    if (nd.type == pdl::Draw && dl.paints[nd.paint].kind != pdl::Solid && dl.paints[nd.paint].kind != pdl::FloatSolid)
       throw std::runtime_error("node " + std::to_string(n) + ": gradient paints are not supported by the reference yet");
     if (nd.type == pdl::PushLayer && nd.filter != pdl::None)
       throw std::runtime_error("node " + std::to_string(n) + ": layer filters are not supported by the reference yet");

@@ -1,0 +1,190 @@
+{
+  "versions": {
+    "tangent": {
+      "edit_sha256": "ec315d5c5703a21e03d8f242f0fa261d7cbd00e3685d81a24f9382c1fc8ed7e4",
+      "original": {
+        "package_hash": "49bda2bd989ea6c5f27aa022033c7b7d2d46c193921f025db0813dc75aec400a",
+        "schema_version": 34,
+        "positions": 2400,
+        "nodes": {
+          "Group": 2,
+          "Path2D": 24,
+          "Equation": 19,
+          "Glyph": 37,
+          "Tracker": 14
+        },
+        "blobs": 0,
+        "key_digest": "e03ff5d89111f512443c6726d56dbb7f755cd7746156fb6ea10d5ebdedf634dd",
+        "distinct": 690,
+        "runs": 789,
+        "eight_step_digest": "3f6ec2bc966a639ea1edd022d4647dc39f8476dd075a62cf853c02ee07ae7bfb"
+      },
+      "edit": {
+        "package_hash": "f52214575a928baaa8b6da8c5284bccadd984e2c26c3b52f48ef85bf7f76d974",
+        "schema_version": 34,
+        "positions": 2400,
+        "nodes": {
+          "Group": 2,
+          "Path2D": 24,
+          "Equation": 19,
+          "Glyph": 37,
+          "Tracker": 14
+        },
+        "blobs": 0,
+        "key_digest": "89c03df3a412a2e6c6067a122f8024fce9b84887c50fa1b82b7de56fad26dd1f",
+        "distinct": 690,
+        "runs": 789,
+        "eight_step_digest": "e75a1fda4a3c7038b596df369c09b1d92e63860048eab661de39924b0cbf026f"
+      },
+      "revision": {
+        "one": {
+          "changed": 47,
+          "changed_ranges": [
+            [
+              1878,
+              1925
+            ]
+          ],
+          "shared_distinct": 666,
+          "new_distinct": 24
+        },
+        "eight": {
+          "changed": 48,
+          "changed_ranges": [
+            [
+              1877,
+              1925
+            ]
+          ],
+          "shared_distinct": 748,
+          "new_distinct": 48
+        }
+      }
+    },
+    "tangent_native": {
+      "edit_sha256": "a79026228282613755cefd9089ea34441b5b39bb46d7dff0222b2db556a711ba",
+      "original": {
+        "package_hash": "83e04f9b08faac72bd2478337352e27d88124fd975ff5ff982d6c1712a0c2ac7",
+        "schema_version": 34,
+        "positions": 2400,
+        "nodes": {
+          "Group": 3,
+          "Path2D": 29,
+          "Equation": 21,
+          "Glyph": 47,
+          "Tracker": 13
+        },
+        "blobs": 0,
+        "key_digest": "0615a64afdde7cd5ca88901183299a2f54c3faa2d3a7c84050492e71e8f5929c",
+        "distinct": 689,
+        "runs": 788,
+        "eight_step_digest": "080083647558f5d7e10e16bce70655e229d38c41c08006ba28c14503f001bcdf"
+      },
+      "edit": {
+        "package_hash": "ba4f6c4cb9f63a56c0b52f60a458f5104b602cfb69d2714fe8d211583b140a14",
+        "schema_version": 34,
+        "positions": 2400,
+        "nodes": {
+          "Group": 3,
+          "Path2D": 29,
+          "Equation": 21,
+          "Glyph": 47,
+          "Tracker": 13
+        },
+        "blobs": 0,
+        "key_digest": "3bbc85dfe47a4f284f1598835876773b24163379106a7ff79ce6ba85853b3908",
+        "distinct": 689,
+        "runs": 788,
+        "eight_step_digest": "5f33236a30dba2303135650c4948cc6911daf2d5d59b5f94539a94a2677d0d4c"
+      },
+      "revision": {
+        "one": {
+          "changed": 47,
+          "changed_ranges": [
+            [
+              1878,
+              1925
+            ]
+          ],
+          "shared_distinct": 665,
+          "new_distinct": 24
+        },
+        "eight": {
+          "changed": 48,
+          "changed_ranges": [
+            [
+              1877,
+              1925
+            ]
+          ],
+          "shared_distinct": 748,
+          "new_distinct": 48
+        }
+      }
+    }
+  },
+  "migration": {
+    "original": {
+      "one": {
+        "changed": 2028,
+        "changed_ranges": [
+          [
+            372,
+            2400
+          ]
+        ],
+        "shared_distinct": 56,
+        "new_distinct": 633
+      },
+      "eight": {
+        "changed": 2029,
+        "changed_ranges": [
+          [
+            371,
+            2400
+          ]
+        ],
+        "shared_distinct": 56,
+        "new_distinct": 740
+      },
+      "overlay_1080p_one_step": {
+        "positions": 2028,
+        "equal": 0,
+        "pixels": 227545,
+        "cells": 54644
+      },
+      "peak_pixels": 1976
+    },
+    "edit": {
+      "one": {
+        "changed": 2028,
+        "changed_ranges": [
+          [
+            372,
+            2400
+          ]
+        ],
+        "shared_distinct": 56,
+        "new_distinct": 633
+      },
+      "eight": {
+        "changed": 2029,
+        "changed_ranges": [
+          [
+            371,
+            2400
+          ]
+        ],
+        "shared_distinct": 56,
+        "new_distinct": 740
+      },
+      "overlay_1080p_one_step": {
+        "positions": 2028,
+        "equal": 0,
+        "pixels": 227545,
+        "cells": 54644
+      },
+      "peak_pixels": 1976
+    }
+  }
+}

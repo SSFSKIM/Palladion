@@ -112,6 +112,32 @@ std::string refusal(const Writer& w) {
 
 }  // namespace
 
+TEST(Pdl, FloatSolidUsesStraightChannelsAndGroupOpacity) {
+  Writer w;
+  auto sq = w.square(10, 10, 20);
+  w.n_groups = 2;
+  w.draw(sq, w.paint(3, {}), .5f, 1);
+  w.groups = {{1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, .75f}};
+  auto with_red = [&](float red) {
+    const float values[] = {red, .7f, .1f, .5f};
+    std::memcpy(w.paints[0].data() + 8, values, sizeof(values));
+    auto bytes = w.bytes();
+    bytes[4] = 2;
+    return bytes;
+  };
+  auto bytes = with_red(.3f);
+  EXPECT_THROW(perf::pdl::parse(w.bytes()), std::runtime_error);
+  auto file = perf::pdl::parse(bytes);
+  auto dl = perf::pdl::frame(file, 0, 1.f);
+  ASSERT_EQ(dl.draws.size(), 1u);
+  float a = .5f * .5f * .75f;
+  EXPECT_EQ(dl.draws[0].color[0], .3f * a);
+  EXPECT_EQ(dl.draws[0].color[1], .7f * a);
+  EXPECT_EQ(dl.draws[0].color[3], a);
+  for (float invalid : {-.1f, 1.1f, std::nanf("")})
+    EXPECT_THROW(perf::pdl::parse(with_red(invalid)), std::runtime_error);
+}
+
 TEST(Pdl, FrameBecomesTier0DisplayList) {
   Writer w;
   w.frames = 2;

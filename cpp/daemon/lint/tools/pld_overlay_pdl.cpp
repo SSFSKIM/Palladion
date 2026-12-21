@@ -1,4 +1,4 @@
-// pld-overlay-pdl: one frame's evaluated 2D overlay of a package, as PDL v1 for `pld-exact`
+// pld-overlay-pdl: one frame's evaluated 2D overlay of a package, as PDL for `pld-exact`
 // (C1 G5; overlay_pdl.h). It evaluates the package with K1's evaluator and links nothing of
 // the renderer.
 //
