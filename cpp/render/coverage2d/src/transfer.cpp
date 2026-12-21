@@ -34,7 +34,12 @@ struct Curve {
     const auto& c = coeff[bin];
     float y = value(c[5]);
     for (int i=4;i>=1;--i) y = y*d + value(c[i]);
-    return y * scale(exponent);
+    // Adjacent bins share the exact same binary32 endpoint even
+    // when crossing an exponent boundary. Forbid a backwards step.
+    const float factor0 = scale(exponent);
+    const float lo = value(c[0]) * factor0;
+    const float hi = bin == 7 ? scale(exponent + 1) : value(coeff[bin+1][0]) * factor0;
+    return std::clamp(y * factor0, lo, hi);
   }
 };
 
@@ -88,15 +93,20 @@ float from_half(uint16_t h) {
 float decode(float encoded) {
   const float x = std::abs(encoded);
   if (x == 1) return encoded;
+  if (x < std::numeric_limits<float>::min()) return std::copysign(0.f, encoded);
   const float y = x <= .04045f ? x*(1.f/12.92f) : kDecode.power(x+.055f);
-  return std::copysign(y<std::numeric_limits<float>::min()?0.f:y, encoded);
+  if (y < std::numeric_limits<float>::min()) return std::copysign(0.f, encoded);
+  return std::copysign(x < 1 ? std::min(1.f,y) : std::max(1.f,y), encoded);
 }
 
 float encode(float linear) {
   const float x = std::abs(linear);
   if (x == 1) return linear;
-  const float y = x <= .0031308f ? x*12.92f : kEncode.power(x)-.055f;
-  return std::copysign(x<std::numeric_limits<float>::min()?0.f:y, linear);
+  if (x < std::numeric_limits<float>::min()) return std::copysign(0.f, linear);
+  // The rounded sRGB knot itself has a small downward discontinuity.
+  constexpr float toe = .0031308f;
+  const float y = x <= toe ? x*12.92f : std::max(toe*12.92f, kEncode.power(x)-.055f);
+  return std::copysign(x < 1 ? std::min(1.f,y) : std::max(1.f,y), linear);
 }
 
 float divide_count(float x,uint32_t count) {

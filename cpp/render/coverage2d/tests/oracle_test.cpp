@@ -145,5 +145,48 @@ TEST(Coverage2d, TinyInputsAndTinyDirection) {
   EXPECT_EQ(z.index, q.index);
 }
 
+// The G2 Z-V1 anchor and Z-V0b cancellation control. Shared edge
+// regenerated in double and then made local, not two unrelated edges.
+TEST(Coverage2d, DeepZoomSharedEdge) {
+  struct Point { double x, y; };
+  constexpr double center = 1000, scale = 135000;
+  constexpr Point p{center - .0062, -.0031}, q{center + .0063, .0029}, r{center + .0004, -.004};
+  constexpr double dx = q.x - p.x, dy = q.y - p.y;
+  const double length = std::hypot(dx,dy);
+  for (bool anchored : {true,false}) {
+    const float origin = anchored ? float(center) : 0.f;
+    const curve::Affine view{scale,0,0,scale,float(960-scale*(center-origin)),540};
+    const curve::Point o = anchored ? curve::Point{} : curve::Point{float(p.x),float(p.y)};
+    const auto tri = [&](Point v) { return curve::Point{float(v.x-origin-o.x),float(v.y-o.y)}; };
+    const auto line = [&](Point v) { return curve::Point{float(v.x-origin),float(v.y)}; };
+    curve::Path a,b;
+    a.move_to(tri(p)).line_to(tri(q)).line_to(tri(r)).close();
+    b.move_to(line(q)).line_to(line(p));
+    for (int i=1;i<200;++i) {
+      double t=i/200., h=.0035*std::sin(3.141592653589793*t)/length;
+      b.line_to(line({p.x+t*dx-h*dy,p.y+t*dy+h*dx}));
+    }
+    b.close();
+    auto u=draw(a,128.f/255.f), v=draw(b,128.f/255.f);
+    u.transform=view*curve::Affine::translate(o.x,o.y);
+    v.transform=view;
+    t0::DisplayList dl{1920,1080,{u,v}};
+    t0::ThreadPool pool(2);
+    Output out;
+    Model(pool).render(dl,out);
+    size_t band=0, misses=0;
+    for(int y=0;y<1080;++y) for(int x=0;x<1920;++x){
+      const double rx=x+.5-960-scale*(p.x-center),ry=y+.5-540-scale*p.y;
+      const double along=(rx*dx+ry*dy)/length,across=std::abs(rx*dy-ry*dx)/length;
+      if(along<150 || along>length*scale-150 || across>16)continue;
+      ++band;
+      misses+=uint16_t(out.pixels[y*1920+x][0])!=half_bits(128.f/255.f);
+    }
+    EXPECT_GT(band,40000u);
+    if (anchored) EXPECT_EQ(misses,0u);
+    else EXPECT_GT(misses,0u);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d
