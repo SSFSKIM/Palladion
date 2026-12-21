@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <stdexcept>
 
@@ -62,17 +63,85 @@ struct Bill {
   size_t wide=0,narrow=0,dirty=0,cleared=0,denseWalk=0,wideWalk=0,narrowWalk=0,walk=0;
 };
 
+constexpr size_t pairBytes=2*sizeof(t::Paint);
+struct Direct {
+  void prepare(const Buffer&,const Buffer&) {}
+  bool equal(const Buffer& a,const Buffer& b,U i,U j) const {
+    return std::memcmp(&a.paints[i],&b.paints[j],sizeof(t::Paint))==0;
+  }
+  size_t bytes(size_t pairs) const { return pairBytes*pairs; }
+  void report(const Bill&,size_t) const {}
+};
+
+// Hoist only the diagonal of the current pair's equality matrix.
+// Table size and address can repeat across different programs, so
+// rewrite every flag. Different ranks still compare both full paints.
+struct Rank {
+  std::unique_ptr<std::uint8_t[]> flags;
+  size_t capacity=0,grows=0,built=0,equalRanks=0,lookups=0,hits=0,direct=0;
+
+  // The same relation as Direct's memcmp. Consume all six words
+  // including signed zero bits and reserved words, even on a miss.
+  static bool same(const t::Paint& a,const t::Paint& b) {
+    using Words=std::array<Bits,6>;
+    const auto x=std::bit_cast<Words>(a),y=std::bit_cast<Words>(b);
+    Bits delta=0;
+    for (size_t k=0;k<x.size();++k) delta|=x[k]^y[k];
+    return delta==0;
+  }
+  void prepare(const Buffer& a,const Buffer& b) {
+    const size_t n=std::min(a.paints.size(),b.paints.size());
+    if (n>capacity) {
+      flags.reset();
+      flags=std::make_unique_for_overwrite<std::uint8_t[]>(n);
+      capacity=n; ++grows;
+    }
+    built+=n;
+    for (size_t i=0;i<n;++i) {
+      const bool match=same(a.paints[i],b.paints[i]);
+      flags[i]=std::uint8_t(match);
+      equalRanks+=match;
+    }
+  }
+  bool equal(const Buffer& a,const Buffer& b,U i,U j) {
+    if (i!=j) {
+      ++direct;
+      return same(a.paints[i],b.paints[j]);
+    }
+    // Valid same-rank operands necessarily index both tables.
+    const bool match=flags[i]!=0;
+    ++lookups; hits+=match;
+    return match;
+  }
+  size_t bytes(size_t pairs) const {
+    require(pairs==lookups+direct,"missing paint lookup");
+    return pairBytes*(built+direct);
+  }
+  void report(const Bill& v,size_t program) const {
+    require(hits+v.rebound+v.paintDiff==v.paints&&v.rebound<=direct,
+            "rank proof comparison accounting");
+    std::cout<<"skipRank rows="<<built<<" equalRows="<<equalRanks
+             <<" lookups="<<lookups<<" equalLookups="<<hits
+             <<" offDiagonal="<<direct<<" paintBuild_B="<<pairBytes*built
+             <<" paintDirect_B="<<pairBytes*direct<<" flagRead_B="<<lookups
+             <<" flagWrite_B="<<built<<" peakFlags_B="<<capacity
+             <<" grows="<<grows<<" policy_B="<<sizeof(*this)
+             <<" directEquivalent_B="<<program-bytes(v.paints)+pairBytes*v.paints
+             <<" includingFlags_B="<<program+built+lookups<<'\n';
+  }
+};
+
 // Compare the next ordered operation on the columns common to both
 // tokens. Rank, tile bases, span endpoints and payload addresses are
 // indirections, not operands. Compare both simple and complex paint
 // fields, including the owner, flags and bit patterns of float zeros.
 inline void compareToken(const Buffer& a,const Buffer& b,U abase,U bbase,
-                         Token x,Token y,Bits cols,Rows& d,Bill& bill) {
+                         Token x,Token y,Bits cols,Rows& d,Bill& bill,auto& paints) {
   ++bill.matches;
   if (x.op()!=y.op()) { ++bill.opDiff; mark(d,cols); return; }
   const U i=x.word>>16,j=y.word>>16;
   ++bill.paints;
-  if (std::memcmp(&a.paints[i],&b.paints[j],sizeof(t::Paint))) {
+  if (!paints.equal(a,b,i,j)) {
     ++bill.paintDiff; mark(d,cols); return;
   }
   bill.rebound+=i!=j;
@@ -108,7 +177,7 @@ inline void compareToken(const Buffer& a,const Buffer& b,U abase,U bbase,
 // dirty on all four rows. We never repair an earlier mismatch. Thus
 // even a fragment overflow follows the identical branch and tie order
 // on a clean lane; equality of final opacity alone cannot prove this.
-inline Rows tile(const Buffer& a,const Buffer& b,const U* h,const U* g,Bill& bill) {
+inline Rows tile(const Buffer& a,const Buffer& b,const U* h,const U* g,Bill& bill,auto& paints) {
   Rows d{};
   U changed=(h[3]^g[3])&65535u;
   while (changed) {
@@ -127,7 +196,7 @@ inline Rows tile(const Buffer& a,const Buffer& b,const U* h,const U* g,Bill& bil
     auto consume=[&](Token& y) {
       const Bits common=need&y.columns;
       if (common) {
-        compareToken(a,b,h[2],g[2],x,y,common,d,bill);
+        compareToken(a,b,h[2],g[2],x,y,common,d,bill,paints);
         need^=common;
         y.columns^=common;
       }
@@ -161,8 +230,10 @@ inline Rows tile(const Buffer& a,const Buffer& b,const U* h,const U* g,Bill& bil
   while (next<end) mark(d,load(b,next++).columns);
   return d;
 }
-class Proof {
+
+template<class Policy> class ProgramProof {
   Bill bill;
+  [[no_unique_address]] Policy paints;
 public:
   void compare(const Buffer& old,const Buffer& now,std::span<Rows> dirty) {
     extent(old,dirty.size()); extent(now,dirty.size());
@@ -170,10 +241,13 @@ public:
     ++bill.pairs;
     const bool ok=supported(old)&&supported(now);
     bill.refused+=!ok;
+    if (ok) paints.prepare(old,now);
     for (size_t i=0;i<dirty.size();++i) {
-      const U* h=old.tiles.data()+4*i;
-      const U* g=now.tiles.data()+4*i;
-      const Rows d=ok?tile(old,now,h,g,bill):broadcast(~Bits{0});
+      // One header read per program even when many spans use its base.
+      const U* a=old.tiles.data()+4*i;
+      const U* b=now.tiles.data()+4*i;
+      const U h[]{a[0],a[1],a[2],a[3]},g[]{b[0],b[1],b[2],b[3]};
+      const Rows d=ok?tile(old,now,h,g,bill,paints):broadcast(~Bits{0});
       dirty[i]=d;
       ++bill.tiles;
       bill.denseWalk+=size_t(g[1])*256;
@@ -209,7 +283,7 @@ public:
              <<" denseWalk="<<v.denseWalk<<" wideWalk="<<v.wideWalk
              <<" narrowWalk="<<v.narrowWalk<<" dirtyWalk="<<v.walk<<'\n';
     const auto header=2*v.tiles*4*sizeof(U),cmd=(v.oldTokens+v.newTokens)*2*sizeof(U);
-    const auto paint=2*v.paints*sizeof(t::Paint),data=2*(2*v.alpha+8*v.mask)*sizeof(U);
+    const auto paint=paints.bytes(v.paints),data=2*(2*v.alpha+8*v.mask)*sizeof(U);
     std::cout<<"skipProofReads oldCmd="<<v.oldTokens<<" newCmd="<<v.newTokens
              <<" matchedSpans="<<v.matches<<" differentOp="<<v.opDiff
              <<" paintPairs="<<v.paints<<" changedPaint="<<v.paintDiff
@@ -217,17 +291,22 @@ public:
              <<" headers_B="<<header<<" commands_B="<<cmd<<" paints_B="<<paint
              <<" data_B="<<data<<" program_B="<<header+cmd+paint+data
              <<" maskWrite_B="<<v.tiles*sizeof(Rows)<<'\n';
+    paints.report(v,header+cmd+paint+data);
     std::cout<<"skipProofWindow queued="<<v.queued<<" probes="<<v.probed
              <<" moves="<<v.moved<<" maxWaiting="<<v.peak<<" spills="<<v.spills
              <<" token_B="<<sizeof(Token)<<" window_B="<<sizeof(Window)
-             <<" localMask_B="<<sizeof(Rows)<<" counters_B="<<sizeof(bill)<<'\n';
+             <<" localMask_B="<<sizeof(Rows)<<" localHeaders_B="<<8*sizeof(U)
+             <<" counters_B="<<sizeof(bill)<<'\n';
   }
 };
+
+using Proof=ProgramProof<Direct>;
+using RankProof=ProgramProof<Rank>;
 
 // Synthetic command programs, independent of the geometry producer.
 // Moving a rank/address or swapping disjoint spans must not invalidate
 // a lane. Moving an operand between two rows must not get lost.
-inline void proofControls() {
+template<class Policy> inline void checkPrograms() {
   t::StripBuffer a;
   a.width=128; a.height=4; a.tiles_x=2; a.tiles_y=1;
   const auto& pat=t::standard_pattern();
@@ -244,7 +323,7 @@ inline void proofControls() {
               t::command_word(t::kOpMask,62,63,2),4};
   a.data={0x00400080,0x2001,0,0};
   a.data.resize(20,0xaaaaaaaa);
-  Proof p;
+  ProgramProof<Policy> p;
   std::array<Rows,2> m;
   auto expect=[&](const t::StripBuffer& b,Rows want) {
     m.fill(Rows{1,2,3,4});
@@ -267,6 +346,22 @@ inline void proofControls() {
   b.data[3]^=1u<<16;
   b.data[3+4+8+2+1]^=1u<<31;
   expect(b,{0,Bits{1}<<63,1,2});
+
+  // Reuse one proof object across changes in contents AND rank count.
+  // The new command can name a rank outside the shared prefix. The
+  // payload at its new address decides whether the lane changed.
+  b=a;
+  b.paints.push_back(a.paints[2]);
+  b.commands[4]=t::command_word(t::kOpMask,62,63,3);
+  expect(b,{});
+  b.paints[3].entity=42;
+  expect(b,broadcast(Bits{3}<<62));
+  b=a; b.paints.resize(2);
+  b.commands[4]=t::command_word(t::kOpMask,62,63,1);
+  expect(b,broadcast(Bits{3}<<62));
+  b=a; b.paints.clear(); b.commands.clear(); b.tiles.assign(8,0);
+  expect(b,broadcast(~Bits{0}));
+  expect(a,{});
 
   b=a; b.tiles[3]^=1u<<2;
   expect(b,broadcast(15u<<8));
@@ -297,10 +392,15 @@ inline void proofControls() {
   b=a; b.mode=t::Mode::Mask64;
   p.compare(a,b,m);
   require(m[0]==broadcast(~Bits{0})&&m[1]==m[0],"proof ignored mode");
+}
+inline void proofControls() {
+  checkPrograms<Direct>();
+  checkPrograms<Rank>();
   std::cout<<"skipProofControls rebase=1 order=1 erase=1 pointOnly=1 mask=1"
-           <<" complex=1 paint=1 spill=1 pattern=1 mode=1\n";
+           <<" complex=1 paint=1 spill=1 pattern=1 mode=1 rankReset=1 unequalTables=1\n";
 }
 } // namespace proof_detail
 using proof_detail::Proof;
+using proof_detail::RankProof;
 using proof_detail::proofControls;
 } // namespace pqskip
