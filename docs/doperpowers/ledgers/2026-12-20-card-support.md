@@ -138,6 +138,57 @@ Reproduce as above at `35c2f4f22`, with viewport.h beside
 projective.cpp. The same run also checks the original cases, both
 horizons and the positive-denominator footprint pole.
 
+### Keep the existing four-float launch box
+
+Prefer **one shared plane rectangle**, not independent quads, for
+the next display-card comparison. At `9136ec64b`,
+`cpp/render/view3d/src/prepare.cpp:262–273,362–372` shares a glyph
+box across steps. `shaders/tier1/tier1_card.slang:330–347,355–367`
+maps its four corners with an affine transform. An arbitrary
+four-vertex reconstruction cannot in general use that representation.
+For a display card, use the plane box and identity launch transform,
+retaining the original curve and pixel maps. Do not assume the same
+substitution is neutral for lit cards, whose facing and interpolated
+world position enter shading.
+
+The [follow-up](2026-12-20-card-support/viewport.counts) at
+`b4e29e364` uses the same five paths, three plane rectangles, four
+sample offsets, eight poses and snapped control. First form the full
+enclosure: for each projected corner, add every sample offset and
+every corner of the square of radius reach + 1/8, map all 64 sums
+back to the plane, and union their coordinate ranges over time.
+This works because a linear-fractional map with positive denominator
+maps a convex hull into the hull of the mapped vertices. Round
+outward to float and check forward projection again at every pose.
+
+The cheaper bound takes one extra division per glyph per pose
+**given** the plane transforms and viewport reach. For a displacement
+v in that expanded offset set, let H(n) be the largest n·v. The set
+is symmetric for this sample pattern. In the fixture's centred plane
+coordinates, q projects from u, W = 1/w(q) and A is the numerator
+matrix of F. Then
+
+    F(q + v) = (u + W A v) / (1 + W g·v).
+
+Take a signed row a of A and the corresponding positive box extent R.
+Subtract R from that signed coordinate of F first. Since the signed
+coordinate of u is at most R, the resulting numerator is at most
+W H(a − Rg). With M the maximum W over the plane box, the required
+outward padding is bounded by M H(a − Rg) / (1 − M H(g)).
+Reject a nonpositive denominator; a safe viewport alone is not
+sufficient. The control checks that the cheap result contains the
+full enclosure in all 15 cases.
+
+* Shared unexpanded box: **3,225 misses**.
+* Shared 64-sum enclosure: **11,097 launches**, zero misses.
+* Shared cheaper bound: **11,179 launches**, zero misses. That is
+  82 more than the full enclosure and 738 more than independent
+  quads, still below the 11,714 ordinary launches with 180 misses.
+
+The extra launched positions and setup must both be timed before
+choosing a device implementation. Neither this CPU control nor the
+earlier projective experiment is in the native PR.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
@@ -203,3 +254,10 @@ ink with one line of context after card gave the 11-path tree above.
 Zero-context stable patch IDs against the respective opposite arm
 were `67b9b51da` and `b93ddcf23`, unchanged from the originals;
 `git diff --check` passed. This is not a combined device run.
+
+Draft #612 at `9136ec64bbe06e5c214f5cb05ce9ce8745e2dd53` has
+exactly that combined tree. Verified all ten original changes in
+order by individual zero-context patch ID; its second commit
+`3291b663d` has the isolated card tree. Independent static review
+of the combined tree found no material problem. The rebuilt pins
+matter: the new view3d assertions run within existing named cases.
