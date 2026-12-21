@@ -1690,6 +1690,140 @@ TEST(TraceLoop, PlacementTokenUncontended) {
   EXPECT_EQ(t.contended, 0u);
 }
 
+// ---- What an ended job leaves -------------------------------------------------------------------------------------
+
+// A job with everything it is added with its own, seen through weak pointers once it is added.
+struct Watched {
+  std::weak_ptr<const void> source, sink, registry, preset, pipelines;
+  static EngineJob own(Rig& r, JobId id, std::uint32_t positions, std::shared_ptr<JobSource> source) {
+    EngineJob j = jobAt(r, id, Class::Master, 64, positions, 3, std::make_shared<TestSink>(0, Consumer::Eager));
+    j.source = std::move(source);
+    j.registry = r.w.r.freeze();
+    std::string error;
+    j.pipelines = graph::Pipelines::warm(*j.registry, r.w.td->device(), nullptr, &error);
+    EXPECT_TRUE(j.pipelines) << error;
+    return j;
+  }
+  explicit Watched(const EngineJob& j)
+      : source(j.source), sink(j.sinks.front()), registry(j.registry), preset(j.preset), pipelines(j.pipelines) {}
+  void expectGone() const {
+    EXPECT_TRUE(source.expired()) << "the engine keeps the source";
+    EXPECT_TRUE(sink.expired()) << "the engine keeps the sink";
+    EXPECT_TRUE(registry.expired()) << "the engine keeps the registry";
+    EXPECT_TRUE(preset.expired()) << "the engine keeps the preset";
+    EXPECT_TRUE(pipelines.expired()) << "the engine keeps the pipelines";
+  }
+};
+
+// A source over another whose description of one position runs `at` first.
+struct HookedSource final : JobSource {
+  std::shared_ptr<JobSource> rest;
+  std::uint32_t pos;
+  std::function<void()> at;
+  HookedSource(std::shared_ptr<JobSource> r, std::uint32_t p, std::function<void()> f)
+      : rest(std::move(r)), pos(p), at(std::move(f)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t p) override {
+    if (p == pos) at();
+    return rest->describe(s, p);
+  }
+};
+
+// A job that finished, one that failed and one that was cancelled (with a description still running, which ends after the
+// job has): once settled, the living engine holds nothing the job was added with and no thread of its streams. It still
+// answers how the job ended, and the next job runs.
+TEST(TraceLoop, AnEndedJobIsLetGo) {
+  Rig r(/*jitterUs=*/100, /*shuffle=*/31, /*threads=*/3);
+  const auto today = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  r.gpu->start();
+  std::atomic<bool> cancelled{false}, late{false};
+  struct Case {
+    Failure ends;
+    std::string text;
+    std::function<void()> at;
+  };
+  const std::vector<Case> cases{
+      {Failure::None, "", [] {}},
+      {Failure::Instantiation, "position 2: torn", [] { throw std::runtime_error("torn"); }},
+      {Failure::Cancelled, "cancelled",
+       [&] {
+         late = true;
+         const auto until = std::chrono::steady_clock::now() + 10s;
+         while (!cancelled && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+       }},
+  };
+  for (JobId id = 1; id <= cases.size(); ++id) {
+    const Case& c = cases[id - 1];
+    SCOPED_TRACE(name(c.ends));
+    EngineJob j = Watched::own(r, id, 5, std::make_shared<HookedSource>(today, 2, c.at));
+    const Watched w(j);
+    r.engine->add(std::move(j));
+    j = {};
+    if (c.ends == Failure::Cancelled) {
+      while (!late) std::this_thread::sleep_for(100us);
+      r.engine->cancel(id);
+    }
+    ASSERT_TRUE(r.engine->wait(id, 10s));
+    if (c.ends == Failure::Cancelled) cancelled = true;
+    ASSERT_TRUE(r.engine->settle(10s));
+    w.expectGone();
+    const Engine::Holding h = r.engine->holding();
+    EXPECT_EQ(h.jobs, 0u);
+    EXPECT_EQ(h.streamThreads, 0u);
+    EXPECT_EQ(h.described, 0u);
+    EXPECT_EQ(r.engine->failure(id), c.ends);
+    EXPECT_EQ(r.engine->failureText(id), c.text);
+    EXPECT_TRUE(r.engine->wait(id, 0ms));
+  }
+  // Many small jobs at once: every stream's thread is joined, and each job answers for itself.
+  constexpr JobId kFirst = 10, kMany = 40;
+  std::vector<std::shared_ptr<TestSink>> sinks;
+  for (JobId id = kFirst; id < kFirst + kMany; ++id) {
+    sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+    r.engine->add(jobAt(r, id, Class::Master, 64, 2, 2, sinks.back()));
+  }
+  EXPECT_GE(r.engine->holding().streamThreads, 1u);
+  ASSERT_TRUE(r.engine->settle(30s));
+  EXPECT_EQ(r.engine->holding().streamThreads, 0u);
+  for (JobId id = kFirst; id < kFirst + kMany; ++id) {
+    EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    EXPECT_EQ(sinks[id - kFirst]->committed().size(), 2u);
+  }
+}
+
+// A source that takes long to destroy holds up its own job's settling alone: wait() has answered, and another job runs
+// to its end on the one pool thread meanwhile.
+TEST(TraceLoop, ASlowSourceHoldsUpNoOtherJob) {
+  struct Slow final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    std::atomic<bool>*going, *go;
+    Slow(std::shared_ptr<JobSource> r, std::atomic<bool>* a, std::atomic<bool>* b) : rest(std::move(r)), going(a), go(b) {}
+    ~Slow() override {
+      *going = true;
+      const auto until = std::chrono::steady_clock::now() + 20s;
+      while (!*go && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
+    }
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override { return rest->describe(s, pos); }
+  };
+  std::atomic<bool> going{false}, go{false};
+  Rig r(0, 0, /*threads=*/1);
+  r.gpu->start();
+  EngineJob slow = jobAt(r, 1, Class::Master, 64, 2, 2, std::make_shared<TestSink>(0, Consumer::Eager));
+  slow.source = std::make_shared<Slow>(std::make_shared<TodaySource>(r.g, r.canonical, r.plan), &going, &go);
+  r.engine->add(std::move(slow));
+  slow = {};
+  EXPECT_TRUE(r.engine->wait(1, 10s));
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (!going && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(100us);
+  EXPECT_TRUE(going) << "the source is not let go of though its job has ended";
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.engine->add(jobAt(r, 2, Class::Edit, 64, 3, 2, sink));
+  EXPECT_TRUE(r.engine->wait(2, 10s)) << "a job waited for another's source to be destroyed";
+  EXPECT_EQ(sink->committed().size(), 3u);
+  EXPECT_FALSE(r.engine->settle(20ms));
+  go = true;
+  EXPECT_TRUE(r.engine->settle(10s));
+}
+
 // The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
 // committed in order.
 TEST(TraceLoop, ConservativeScheduler) {

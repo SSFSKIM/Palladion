@@ -283,8 +283,10 @@ struct Engine::AttRt {
   std::set<FrameId> noLoan;  // of those, the ones admitted without a loan
 };
 
+// A job let go of (reapJob) leaves its JobRt, empty but for its lock and marks: a late effect can still name it.
 struct Engine::JobRt {
   EngineJob job;
+  bool ended = false;  // under eM_: every stream of it has finished
   std::uint32_t firstStream = 0;
   // By the core's stream index and the position: two streams of a job describe the same positions.
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Described>> described;
@@ -304,7 +306,8 @@ struct Engine::StreamRt {
   std::condition_variable cv;
   std::deque<Effect> q;
   bool stop = false;
-  std::thread th;
+  bool ended = false;  // under m: its job is let go of, so the thread returns once the queue is empty
+  std::thread th;      // changed under eM_: joined once its job is let go of. The rest stays: the core's index names it
 };
 
 struct Engine::RangeRt {
@@ -477,6 +480,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
   if (core_.config().reserveForm != ReserveForm::None)
     masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
   for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
+  reaper_ = std::thread([this] { reapLoop(); });
   // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
   // judged on the events' time).
   const bool sampling = core_.config().loadCeiling && options_.loadSampleMs;
@@ -531,6 +535,13 @@ Engine::~Engine() {
   }
   pCv_.notify_all();
   for (std::thread& t : pool_) t.join();
+  // The job the reaper is letting go of is let go of whole; every other one goes with the engine.
+  {
+    std::lock_guard l(rM_);
+    reapStop_ = true;
+  }
+  rCv_.notify_all();
+  if (reaper_.joinable()) reaper_.join();
   std::vector<StreamRt*> ss;
   {
     std::lock_guard l(eM_);
@@ -620,16 +631,14 @@ bool Engine::settle(std::chrono::milliseconds bound) {
   const auto until = std::chrono::steady_clock::now() + bound;
   // Two passes in a row: a step dispatched between one pass's reads is seen by the next.
   for (int quiet = 0;;) {
-    std::vector<JobId> accepted;
-    {
-      std::lock_guard l(eM_);
-      accepted = accepted_;
-    }
     bool done = true;
     {
+      std::lock_guard l(eM_);
+      done = accepted_.empty();  // each has ended, and is let go of
+    }
+    if (done) {
       std::lock_guard l(coreM_);
-      for (JobId j : accepted) done = done && core_.jobDone(j);
-      done = done && core_.quiescent();
+      done = core_.quiescent();
     }
     if (done) {
       std::lock_guard l(pM_);
@@ -727,6 +736,8 @@ Engine::Holding Engine::holding() {
     }
   for (const auto& [id, k] : kept_) h.holds += k->count;
   h.discarded = discardedHolds_.load();
+  h.jobs = accepted_.size();
+  for (const auto& s : streams_) h.streamThreads += s->th.joinable();
   return h;
 }
 
@@ -794,6 +805,7 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
     if ((frame && t->frame != *frame) || t->holds.empty()) continue;
     auto& k = made[t->frame];
     if (!k) k = std::make_shared<Kept>();
+    k->job = a.job;
     k->frame = t->frame;
     for (Held& h : t->holds) k->holds.push_back(std::move(h));
     t->holds.clear();
@@ -818,6 +830,7 @@ Engine::KeptSet Engine::takeHolds(AttemptId att) {
 }
 
 void Engine::dropHolds(AttemptId att, KeptSet kept) {
+  bool ended = false;  // its job has: the reaper may have waited for these holds
   for (auto& k : kept) {
     while (!k->holds.empty()) {
       k->holds.pop_back();
@@ -825,6 +838,7 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
     }
     // Its frame's release may be announcing its charge now: whichever of the two comes second finds the other's mark.
     std::lock_guard l(eM_);
+    ended |= jobs_.at(k->job)->ended;
     for (auto [it, end] = kept_.equal_range(att); it != end; ++it)
       if (it->second == k) {
         kept_.erase(it);
@@ -838,6 +852,7 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
     r.value = k->charge;
     post(r);
   }
+  if (ended) reapDue();
 }
 
 void Engine::failJob(JobId job, Failure f, const std::string& text) {
@@ -982,6 +997,7 @@ void Engine::dispatch(Effect e) {
       if (!s) return;
       {
         std::lock_guard l(s->m);
+        if (s->ended) return;  // only a DiscardHold can come this late, and nothing of the job is held (reapJob)
         s->q.push_back(std::move(e));
         ++streamBusy_;  // queued or running: counted until it has run
       }
@@ -1020,8 +1036,8 @@ void Engine::streamLoop(StreamRt* s) {
     {
       std::unique_lock l(s->m);
       requireNonWorker("stream queue");
-      s->cv.wait(l, [&] { return s->stop || !s->q.empty(); });
-      if (s->stop) return;
+      s->cv.wait(l, [&] { return s->stop || s->ended || !s->q.empty(); });
+      if (s->stop || s->q.empty()) return;
       e = std::move(s->q.front());
       s->q.pop_front();
     }
@@ -1054,8 +1070,10 @@ void Engine::reclaim() {
   {
     std::lock_guard l(eM_);
     for (const auto& [id, a] : atts_) ids.push_back(id);
-    for (const auto& [id, j] : jobs_)
-      for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) heads.push_back({id, j->firstStream + s, s});
+    for (const JobId id : accepted_) {
+      const JobRt& j = *jobs_.at(id);
+      for (std::uint32_t s = 0; s < j.job.spec.streams.size(); ++s) heads.push_back({id, j.firstStream + s, s});
+    }
   }
   std::vector<AttemptId> gone;
   std::map<Key, std::pair<std::uint64_t, ClaimState>> claims;
@@ -1070,6 +1088,7 @@ void Engine::reclaim() {
       if (core_.jobDone(h.job)) finished.insert(h.job);
     }
   }
+  bool ended = false;  // a job the reaper has not let go of
   std::vector<std::unique_ptr<AttRt>> drop;
   std::vector<std::shared_ptr<gpu::Product>> dropProducts;
   std::vector<std::shared_ptr<const Described>> dropDescribed;
@@ -1099,7 +1118,10 @@ void Engine::reclaim() {
       }
     }
     for (const Head& h : heads) {
-      auto& d = jobs_.at(h.job)->described;
+      // The reaper empties a job only after this marked it ended: one it let go of since holds no description.
+      JobRt& j = *jobs_.at(h.job);
+      if (finished.count(h.job)) j.ended = true;
+      auto& d = j.described;
       for (auto it = d.lower_bound({h.stream, 0}); it != d.end() && it->first.first == h.stream;) {
         if (finished.count(h.job) || it->first.second < h.committed) {
           dropDescribed.push_back(std::move(it->second));
@@ -1109,8 +1131,90 @@ void Engine::reclaim() {
         }
       }
     }
+    dropping_ = true;
+    for (JobId id : accepted_) ended |= jobs_.at(id)->ended;
   }
-  // Destroyed here, outside the engine's lock.
+  // Destroyed here, outside the engine's lock, and before the reaper may let go of a job: what an attempt shares with
+  // its job is then destroyed on the reaper's thread, not on this one.
+  drop.clear();
+  dropProducts.clear();
+  dropDescribed.clear();
+  {
+    std::lock_guard l(eM_);
+    dropping_ = false;
+  }
+  if (ended) reapDue();
+}
+
+void Engine::reapDue() {
+  {
+    std::lock_guard l(rM_);
+    reapDue_ = true;
+  }
+  rCv_.notify_one();
+}
+
+void Engine::reapLoop() {
+  for (;;) {
+    {
+      std::unique_lock l(rM_);
+      rCv_.wait(l, [&] { return reapStop_ || reapDue_; });
+      if (reapStop_) return;
+      reapDue_ = false;
+    }
+    std::vector<JobId> ended;
+    {
+      std::lock_guard l(eM_);
+      for (JobId id : accepted_)
+        if (jobs_.at(id)->ended) ended.push_back(id);
+    }
+    for (JobId id : ended) reapJob(id);
+  }
+}
+
+// What a job can still wait for once its streams have finished: an attempt of it (whose context points into the job,
+// InstanceContext::preset), and an output's holds not yet dropped. Both ends call reapDue after they take the last one
+// away. An attempt the core killed before the engine made it finds no description and makes nothing.
+void Engine::reapJob(JobId job) {
+  EngineJob gone;
+  std::vector<StreamRt*> streams;
+  JobRt* j = nullptr;
+  {
+    std::lock_guard l(eM_);
+    j = jobs_.at(job).get();
+  }
+  {
+    std::lock_guard jl(j->lock);  // the job's lock before the engine's
+    std::lock_guard l(eM_);
+    if (dropping_ || !j->described.empty()) return;
+    for (const auto& [id, a] : atts_)
+      if (a->job == job) return;
+    for (const auto& [id, k] : kept_)
+      if (k->job == job) return;
+    for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
+    std::swap(gone, j->job);
+    j->current.clear();
+    j->cancelled.clear();
+    j->committed.clear();
+  }
+  for (StreamRt* s : streams) {
+    {
+      std::lock_guard l(s->m);
+      s->ended = true;
+    }
+    s->cv.notify_one();
+    std::thread th;
+    {
+      std::lock_guard l(eM_);
+      th.swap(s->th);
+    }
+    th.join();  // what it had queued has run
+    std::lock_guard l(eM_);
+    s->sink.reset();  // `gone` has it still
+  }
+  gone = {};  // destroyed here, under no lock
+  std::lock_guard l(eM_);
+  std::erase(accepted_, job);
 }
 
 void Engine::evictProducts() {
@@ -1593,7 +1697,8 @@ void Engine::execPool(const Effect& e) {
         }
         d.ranges = desc->ranges;
         std::lock_guard l(eM_);
-        jobs_.at(e.job)->described[{e.stream, e.pos}] = std::move(desc);
+        // An ended job keeps nothing that comes late: `desc`, and `src` with it, then go with this task.
+        if (JobRt& j = *jobs_.at(e.job); !j.ended) j.described[{e.stream, e.pos}] = desc;
       }
       post(d);
       return;

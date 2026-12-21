@@ -704,8 +704,6 @@ TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
       return std::uint32_t(frames.size());
     }
   };
-  std::vector<std::unique_ptr<Round>> rounds;  // the engine keeps every sink: they outlive the rig
-  std::vector<std::shared_ptr<Racing>> sinks;
   Rig r;
   const auto picture = [](JobId job, std::uint32_t pos) { return std::uint32_t(job) * 4 + pos; };
   r.gpu->picture = [&](const SubmittedSegment& s) { return picture(s.job, s.pos); };
@@ -713,12 +711,13 @@ TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
   const auto source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
   for (std::uint32_t k = 0; k < kRounds; ++k) {
     SCOPED_TRACE("round " + std::to_string(k));
-    Round* round = rounds.emplace_back(std::make_unique<Round>()).get();
+    Round round;  // read by the two add() calls alone
+    std::shared_ptr<Racing> sinks[2];
     const auto idOf = [k](std::uint32_t t) { return JobId(2 * k + t + 1); };
     EngineJob jobs[2];
     for (std::uint32_t t = 0; t < 2; ++t) {
       auto sink = std::make_shared<Racing>();
-      sink->round = round;
+      sink->round = &round;
       EngineJob& j = jobs[t];
       j.spec.id = idOf(t);
       j.spec.window = 2;
@@ -728,7 +727,7 @@ TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
       j.preset = r.preset;
       j.pipelines = r.w.pipelines();
       j.sinks.push_back(sink);
-      sinks.push_back(std::move(sink));
+      sinks[t] = std::move(sink);
     }
     {
 #ifdef __linux__
@@ -743,8 +742,8 @@ TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
           CPU_SET(cpu, &one);
           sched_setaffinity(0, sizeof one, &one);
 #endif
-          round->ready.fetch_add(1);
-          while (round->ready < 2) std::this_thread::yield();
+          round.ready.fetch_add(1);
+          while (round.ready < 2) std::this_thread::yield();
           r.engine->add(std::move(j));
         });
     }
@@ -755,7 +754,7 @@ TEST(SinkLoop, JobsAddedAtOnceKeepTheirStreams) {
     }
     ASSERT_TRUE(r.engine->settle(10s));
     for (std::uint32_t t = 0; t < 2; ++t) {
-      Racing& s = *sinks[2 * k + t];
+      Racing& s = *sinks[t];
       std::lock_guard l(s.m);
       ASSERT_EQ(s.frames.size(), kLengths[t]) << "job " << idOf(t) << "'s sink was given another job's outputs";
       for (std::uint32_t p = 0; p < kLengths[t]; ++p)
