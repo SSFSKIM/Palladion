@@ -32,6 +32,7 @@
 #include "lift24_replay.h"
 #include "lift24_delivery.h"
 #include "lift24_live.h"
+#include "lift24_park.h"
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -660,19 +661,32 @@ struct Resident {
     }
 };
 
-void chain(char** argv,bool window){
+void chain(char** argv,bool window,bool parking){
     controls();
     l::storeControls();
     constexpr int order[3][4]={{198,199,200,201},{201,198,200,199},{200,201,199,198}};
     const int first=window?198:200,n=window?4:1;
     std::array<std::optional<Resident>,4> slots;
     for(int i=0;i<n;++i)slots[i].emplace(first+i);
+    // A read-only seek must not re-encode the three planes. Keep the
+    // cold record through presentation, consume it only on an edit.
+    std::array<pqlift::transit::Park,4> cache;
+    auto held=[&](int except){
+        size_t sum=0;
+        for(int i=0;i<n;++i)if(i!=except){
+            const auto& v=slots[i]->live.viewer;
+            need(v.bytes()==sizeof(v)&&cache[i].parked()==!slots[i]->generation.is_zero(),
+                 "another viewer still decoded or missing");
+            sum+=cache[i].bytes()+v.bytes();
+        }
+        return sum;
+    };
     ir::Hash previous{};
     for(int step=0;step<3;++step){
         const auto path=argv[1+2*step],hash=argv[2+2*step];
         const auto package=ir::Hash::from_hex(hash).value();
         const char* arm=std::array{"A","B","C"}[step];
-        size_t wire=0,producer=0,consumer=0;
+        size_t wire=0,producer=0,consumer=0,editPeak=0,seekPeak=0,active=0;
         // One evaluator per version. Revise in non-playback order;
         // never expose an incomplete group as a finished window.
         withSDK(path,hash,[&](const auto& e){
@@ -680,7 +694,20 @@ void chain(char** argv,bool window){
             for(int j=0;j<n;++j){
                 const auto i=window?order[step][j]-first:0;
                 need(i>=0&&i<n&&!(done&(1u<<i)),"duplicate or missing position");
-                wire+=slots[i]->update(e,package,previous,arm);
+                auto& frame=*slots[i];
+                auto& v=frame.live.viewer;
+                if(parking&&step){
+                    admit("restore",96*MiB);
+                    cache[i].restore(v);
+                    editPeak=std::max(editPeak,held(i)+cache[i].peakBytes());
+                }
+                wire+=frame.update(e,package,previous,arm);
+                if(parking){
+                    need(!frame.live.waiting,"incomplete viewer at eviction");
+                    admit("park",96*MiB);
+                    cache[i].park(v);
+                    editPeak=std::max(editPeak,held(i)+cache[i].peakBytes());
+                }
                 done|=1u<<i;
             }
             need(done==(1u<<n)-1,"missing window publication");
@@ -690,15 +717,38 @@ void chain(char** argv,bool window){
             need(frame.id==first+i&&frame.generation==frame.key(package)&&!frame.live.waiting,
                  "incomplete window");
             producer+=frame.retained();
-            consumer+=frame.live.viewer.bytes();
+            consumer+=frame.live.viewer.bytes()+(parking?cache[i].bytes():0);
         }
         std::cout<<"liftWindow arm="<<arm<<" first="<<first<<" frames="<<n<<" producer_B="<<producer
                  <<" viewer_B="<<consumer<<" wire_B="<<wire<<" peak_KiB="<<peak()<<std::endl;
-        // Reopen every position independently in presentation order.
-        for(int i=0;i<n;++i){
-            const auto& f=*slots[i];
-            auditCurrent(f.store,f.generation,f.state,f.live,path,hash,arm,f.id);
+        // Parked playback seeks backwards, then revisits 201 and 198.
+        // Only the first visit needs the independent dense render.
+        if(parking)need(held(-1)==consumer,"parked byte census");
+        constexpr int seeks[]={3,2,1,0,3,0};
+        const int visits=parking?int(std::size(seeks)):n;
+        for(int j=0;j<visits;++j){
+            const int i=parking?seeks[j]:j;
+            auto& f=*slots[i];
+            const auto wireBefore=f.live.wireBytes();
+            auto present=[&]{
+                if(j<n)auditCurrent(f.store,f.generation,f.state,f.live,path,hash,arm,f.id);
+                if(parking){
+                    const auto decoded=held(i)+cache[i].bytes()+f.live.viewer.bytes();
+                    active=std::max(active,decoded);
+                    std::cout<<"liftSeek arm="<<arm<<" frame="<<f.id<<" decoded_window_B="<<decoded
+                             <<" revisit="<<(j>=n)<<'\n';
+                }
+            };
+            if(parking){
+                admit("seek",96*MiB);
+                cache[i].inspect(f.live.viewer,present);
+                seekPeak=std::max(seekPeak,held(i)+cache[i].peakBytes());
+                need(held(-1)==consumer&&wireBefore==f.live.wireBytes(),"seek changed resident or wire");
+            }else present();
         }
+        if(parking)std::cout<<"liftParkWindow arm="<<arm<<" retained_B="<<consumer
+                            <<" active_B="<<active<<" edit_codec_peak_B="<<editPeak
+                            <<" seek_codec_peak_B="<<seekPeak<<" seeks="<<visits<<std::endl;
         previous=package;
     }
     std::cout<<"PASS liftChain first="<<first<<" frames="<<n<<" states=3 schedules=8,24 sites="<<P
@@ -708,10 +758,11 @@ void chain(char** argv,bool window){
 
 int main(int argc,char** argv)try{
     if(argc==8){
-        const bool window=std::string(argv[7])=="window";
+        const bool parking=std::string(argv[7])=="park";
+        const bool window=parking||std::string(argv[7])=="window";
         need(palladion::ir::self_check()&&(window||std::string(argv[7])=="200"),"wrong chain job");
         std::cout<<std::setprecision(15);
-        chain(argv,window);
+        chain(argv,window,parking);
         return 0;
     }
     need(argc==6&&palladion::ir::self_check()&&std::string(argv[5])=="200"&&
