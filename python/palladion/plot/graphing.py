@@ -78,9 +78,10 @@ from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
-from .functions import ImplicitFunction, ParametricFunction, _GraphFormula
+from .functions import ImplicitFunction, ParametricFunction, _GraphFormula, _point
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
+from ._strip_sample import OutsideSamples, reads_samples, sampler
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
 
@@ -259,24 +260,64 @@ def _plain(y) -> bool:
     return t is float or t is np.float64 or ((t is int or t is np.int64) and -2**53 <= y <= 2**53)
 
 
-def _strip_reader(axes, graph):
-    """Read the plotted data instead of a possibly edited Python closure."""
+def _ordinate(graph):
+    """One read of the captured graph data per operation, never a revised closure.
+    Other paths (e.g. polar plots) have no distinguished Cartesian ordinate."""
     formula = getattr(graph, "_formula", None)
     if formula is not None:
         def height(x):
             value, = X.substitute((formula,), {0: x})
             return fold(value)
         return height
-    from ._strip_sample import reads_samples, sampler
 
     if reads_samples(graph):  # a sampled plot, or a sampled FunctionGraph's own (x, f(x))
         return sampler(graph)
+
+    return None
+
+
+def _values_at(read, x):
+    if isinstance(x, np.ndarray) and x.ndim:
+        return np.asarray([read(v) for v in x.flat]).reshape(x.shape)
+    return read(x)
+
+
+def _graph_point(graph, read, x):
+    # Input queries are in data space, not a probe of a later graph transform.
+    plotted = getattr(graph, "_plotted_on", None)
+    y = _values_at(read, x)
+    if plotted is not None:
+        return plotted[0].c2p(x, y)
+    if isinstance(x, np.ndarray) and x.ndim:
+        return x, y, np.zeros_like(x, dtype=float)
+    return _point(x, y)
+
+
+def _strip_reader(axes, graph):
+    read = _ordinate(graph)
+    if read is not None:
+        return read
 
     def from_point(x):
         tip = _traced(lambda t: axes.input_to_graph_point(t, graph), x, "get_riemann_rectangles")
         return axes.p2c(tip)[1]
 
     return from_point
+
+
+def _secant(read, x, dx, *, sampled=True):
+    y = read(x)
+    try:
+        next_y = read(x + dx)
+    except OutsideSamples:
+        # At a sampled piece's end only the inward difference exists.
+        return np.array([x - (x - dx), y - read(x - dx)])
+    if sampled and isinstance(next_y, X.Expr):
+        # A live query outside a piece returns NaN rather than raising.
+        forward = abs(next_y) < math.inf
+        return np.array([X.where(forward, x + dx - x, x - (x - dx)),
+                         X.where(forward, next_y - y, y - read(x - dx))])
+    return np.array([x + dx - x, next_y - y])
 
 
 def _strip_samples(edges, sample, factor):
@@ -504,8 +545,12 @@ class GraphMethods:
 
     # -- points on a graph -------------------------------------------------------------------
     def input_to_graph_point(self, x, graph):
-        """The point of `graph` above `x`: its function there for a plotted graph (an
-        expression when `x` is), else Manim's search along the path."""
+        """Evaluate the captured formula or sampled chord on the plot's axes.
+        A transform of the graph alone does not change its input function.
+        A sampled plot has no value in a gap or beyond its endpoints."""
+        read = _ordinate(graph)
+        if read is not None:
+            return _graph_point(graph, read, x)
         if hasattr(graph, "underlying_function"):
             return graph.function(x)
         alpha = binary_search(function=lambda a: self.point_to_coords(graph.point_from_proportion(a))[0], target=x,
@@ -516,7 +561,8 @@ class GraphMethods:
                          f"{self.p2c(graph.get_end())[0]}])")
 
     def input_to_graph_coords(self, x, graph) -> tuple:
-        return x, graph.underlying_function(x)
+        read = _ordinate(graph)
+        return x, _values_at(read, x) if read is not None else graph.underlying_function(x)
 
     def i2gc(self, x, graph) -> tuple:
         return self.input_to_graph_coords(x, graph)
@@ -536,9 +582,11 @@ class GraphMethods:
             color = graph.get_color()
         label_object = self.x_axis._create_label_tex(label).set_color(color)
         if x_val is None:
-            # Search from right to left.
-            for x in np.linspace(self.x_range[1], self.x_range[0], 100):
-                point = self.input_to_graph_point(x, graph)
+            # Search within the plot, not an extrapolation to the edge of the axes.
+            read = _ordinate(graph)
+            span = _plotted_ends(graph) if read is not None else self.x_range[:2]
+            for x in np.linspace(max(span), min(span), 100):
+                point = _graph_point(graph, read, x) if read is not None else self.input_to_graph_point(x, graph)
                 if point[1] < current_theme().frame_y_radius:
                     break
         else:
@@ -843,9 +891,10 @@ class GraphMethods:
     def angle_of_tangent(self, x, graph, dx: float = 1e-8):
         from palladion.geometry._space import angle_of_vector
 
-        p0 = np.array([*self.input_to_graph_coords(x, graph)])
-        p1 = np.array([*self.input_to_graph_coords(x + dx, graph)])
-        return angle_of_vector(p1 - p0)
+        read = _ordinate(graph)
+        if read is None:
+            read = graph.underlying_function
+        return angle_of_vector(_secant(read, x, dx, sampled=reads_samples(graph)))
 
     def slope_of_tangent(self, x, graph, **kwargs):
         return np.tan(self.angle_of_tangent(x, graph, **kwargs))
@@ -869,10 +918,21 @@ class GraphMethods:
                 value, = X.substitute((slope,), {0: x})
                 return fold(value)
         else:
+            read = _ordinate(graph)
+            if read is not None and kwargs.get("x_range") is None:
+                scale = self.x_axis.scaling
+                if scale is graph.scaling:
+                    kwargs["x_range"] = (graph.t_min, graph.t_max)
+                else:
+                    kwargs["x_range"] = tuple(scale.inverse_function(x) for x in _plotted_ends(graph))
+
             def deriv(x):
                 if contains_expr(x):
                     raise TypeError("a sampled graph needs a numeric domain; plot its derivative explicitly")
-                return self.slope_of_tangent(x, graph)
+                if read is None:
+                    return self.slope_of_tangent(x, graph)
+                dx, dy = _secant(read, x, 1e-8)
+                return dy / dx
 
         return self.plot(deriv, color=color, **kwargs)
 
@@ -952,9 +1012,15 @@ class GraphMethods:
         return group
 
     def get_vertical_lines_to_graph(self, graph, x_range=None, num_lines: int = 20, **kwargs) -> VGroup:
-        x_range = x_range if x_range is not None else self.x_range
-        return VGroup(*(self.get_vertical_line(self.i2gp(x, graph), **kwargs)
-                        for x in np.linspace(x_range[0], x_range[1], num_lines)))
+        read = _ordinate(graph)
+        if x_range is None:
+            x_range = _plotted_ends(graph) if read is not None else self.x_range
+
+        def line(x):
+            tip = _graph_point(graph, read, x) if read is not None else self.i2gp(x, graph)
+            return self.get_vertical_line(tip, **kwargs)
+
+        return VGroup(*(line(x) for x in np.linspace(x_range[0], x_range[1], num_lines)))
 
     def get_T_label(self, x_val, graph, label=None, label_color=None, triangle_size: float = MED_SMALL_BUFF,
                     triangle_color=WHITE, line_func=None, line_color=PURE_YELLOW) -> VGroup:

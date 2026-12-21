@@ -37,7 +37,11 @@ from palladion.expr import Expr
 from ._values import constant
 from .scale import LinearBase
 
-__all__ = ["sampler", "reads_samples"]
+__all__ = ["sampler", "reads_samples", "OutsideSamples"]
+
+
+class OutsideSamples(ValueError):
+    """No sampled piece covers this input."""
 
 
 def reads_samples(graph) -> bool:
@@ -45,9 +49,8 @@ def reads_samples(graph) -> bool:
     `FunctionGraph` made on its own. A bare `ParametricFunction` has no data but its points."""
     from .functions import FunctionGraph
 
-    if getattr(graph, "_plotted_on", None) is not None:
-        return True
-    return isinstance(graph, FunctionGraph) and isinstance(getattr(graph, "node", None), SampledCurve)
+    return (isinstance(getattr(graph, "node", None), SampledCurve)
+            and (getattr(graph, "_plotted_on", None) is not None or isinstance(graph, FunctionGraph)))
 
 
 def sampler(graph):
@@ -168,7 +171,7 @@ def _fixed(pieces, sx, x: float) -> float:
         w = (u - ts[k]) / (ts[k + 1] - ts[k])
         return float(vs[k] + w * (vs[k + 1] - vs[k]))
     spans = ", ".join(f"[{lo:g}, {hi:g}]" for *_, lo, hi in pieces)
-    raise ValueError(f"x={x} is outside the samples of the sampled plot (its pieces, in data x, are "
+    raise OutsideSamples(f"x={x} is outside the samples of the sampled plot (its pieces, in data x, are "
                      f"{spans}): sample inside its range, or plot it over a range that holds x")
 
 
