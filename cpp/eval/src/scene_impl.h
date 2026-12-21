@@ -200,7 +200,7 @@ struct NodePrep {
   bool curve_varies = false;
   bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
-  double t_min = 0, t_max = 0;
+  const S::ParametricCurve* curve_source = nullptr;  // authored parameter range and open gaps
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
     /// Each vertex's parameter (plot.h sample_curve's `params`), for a curve whose trim is

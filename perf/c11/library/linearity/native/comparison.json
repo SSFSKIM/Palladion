@@ -1,0 +1,166 @@
+{
+  "versions": {
+    "linearity": {
+      "edit_sha256": "0017e05b7c8853c768724f8ec23d925912fa6d505547556fbca7a1ada1b1beeb",
+      "original": {
+        "package_hash": "110511f7f279133dc8a17c663a37fa3986ad6a367ac8494a6b2abdfed58cde4e",
+        "schema_version": 34,
+        "positions": 2394,
+        "nodes": {
+          "Group": 3,
+          "Path2D": 30,
+          "Equation": 13,
+          "Glyph": 80
+        },
+        "blobs": 0,
+        "key_digest": "c84eb5d0f3c77cc54355f5439c3d51e62f0cd8866cfde74b445cb09a650ea5cc",
+        "distinct": 1214,
+        "runs": 1266,
+        "eight_step_digest": "6bf31f873d0d5e5226802ed7c28310888ddd91b47a1541d56fbc323f28add047"
+      },
+      "edit": {
+        "package_hash": "91aafd4693252fc09d4a644c889f676491760829949bd7fa94459a881cecb3fc",
+        "schema_version": 34,
+        "positions": 2394,
+        "nodes": {
+          "Group": 3,
+          "Path2D": 30,
+          "Equation": 13,
+          "Glyph": 80
+        },
+        "blobs": 0,
+        "key_digest": "a88a5a68902dbf7453e3f145401b65a5e6df5b47c4b644c3ed904ee20b167c01",
+        "distinct": 1214,
+        "runs": 1266,
+        "eight_step_digest": "2947d797c8f98c02e11f41f422678c05a7c6fb7e2ef71fc16a72bdb5e1aaf6bc"
+      },
+      "revision": {
+        "one": {
+          "changed": 57,
+          "changed_ranges": [
+            [
+              2311,
+              2368
+            ]
+          ],
+          "shared_distinct": 1157,
+          "new_distinct": 57
+        },
+        "eight": {
+          "changed": 57,
+          "changed_ranges": [
+            [
+              2311,
+              2368
+            ]
+          ],
+          "shared_distinct": 1211,
+          "new_distinct": 57
+        }
+      }
+    },
+    "linearity_native": {
+      "edit_sha256": "0b1ce34bab4111162b809e7cd0ebc4678810860e4da6c511c4aba6c1206f6ffc",
+      "original": {
+        "package_hash": "c175d6a35d99f1b5e3fad33720d4e48c16f5aad9b683ffe64e2cd4e856666e87",
+        "schema_version": 34,
+        "positions": 2394,
+        "nodes": {
+          "Group": 3,
+          "Path2D": 30,
+          "Equation": 13,
+          "Glyph": 80
+        },
+        "blobs": 0,
+        "key_digest": "c84eb5d0f3c77cc54355f5439c3d51e62f0cd8866cfde74b445cb09a650ea5cc",
+        "distinct": 1214,
+        "runs": 1266,
+        "eight_step_digest": "6bf31f873d0d5e5226802ed7c28310888ddd91b47a1541d56fbc323f28add047"
+      },
+      "edit": {
+        "package_hash": "f9dd23ced2f74b8a8509458acddcf1741a69a899574495a71716813d49de78c4",
+        "schema_version": 34,
+        "positions": 2394,
+        "nodes": {
+          "Group": 3,
+          "Path2D": 30,
+          "Equation": 13,
+          "Glyph": 80
+        },
+        "blobs": 0,
+        "key_digest": "a88a5a68902dbf7453e3f145401b65a5e6df5b47c4b644c3ed904ee20b167c01",
+        "distinct": 1214,
+        "runs": 1266,
+        "eight_step_digest": "2947d797c8f98c02e11f41f422678c05a7c6fb7e2ef71fc16a72bdb5e1aaf6bc"
+      },
+      "revision": {
+        "one": {
+          "changed": 57,
+          "changed_ranges": [
+            [
+              2311,
+              2368
+            ]
+          ],
+          "shared_distinct": 1157,
+          "new_distinct": 57
+        },
+        "eight": {
+          "changed": 57,
+          "changed_ranges": [
+            [
+              2311,
+              2368
+            ]
+          ],
+          "shared_distinct": 1211,
+          "new_distinct": 57
+        }
+      }
+    }
+  },
+  "migration": {
+    "original": {
+      "one": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1214,
+        "new_distinct": 0
+      },
+      "eight": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1268,
+        "new_distinct": 0
+      },
+      "overlay_1080p_one_step": {
+        "positions": 0,
+        "equal": 0,
+        "pixels": 0,
+        "cells": 0
+      },
+      "peak_pixels": 0
+    },
+    "edit": {
+      "one": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1214,
+        "new_distinct": 0
+      },
+      "eight": {
+        "changed": 0,
+        "changed_ranges": [],
+        "shared_distinct": 1268,
+        "new_distinct": 0
+      },
+      "overlay_1080p_one_step": {
+        "positions": 0,
+        "equal": 0,
+        "pixels": 0,
+        "cells": 0
+      },
+      "peak_pixels": 0
+    }
+  }
+}

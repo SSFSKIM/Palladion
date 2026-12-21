@@ -40,8 +40,7 @@ def transition_pairs(reference, port, positions):
 
 
 def _planes(package, env):
-    # Rasterize even held keys. PDL v1 cannot store fractional paints; take
-    # the native CPU path directly, quantizing only the final luma plane.
+    # Rasterize even held keys, quantizing only the final luma plane.
     with subprocess.Popen([suite.BIN/"pld-picture-pairs", package, "luma"],
                           stdout=subprocess.PIPE, env=env) as proc:
         while raw := proc.stdout.read(1920*1080):
@@ -49,9 +48,16 @@ def _planes(package, env):
         require(proc.wait() == 0, "CPU raster failed")
 
 
+def reference(shot):
+    """Alternate scores of the same timeline share one movie, not one script."""
+    timeline = suite.NATIVE_CUTS.get(shot["name"], shot["name"])
+    return json.loads((Path(__file__).parents[1]/"library"/timeline/"source.json").read_bytes())
+
+
 def measure(movie, name):
     shot, = suite.catalog([name])["shots"]
-    ref = json.loads((suite.ROOT/shot["script"]).with_name("source.json").read_bytes())
+    require(shot["split"] == "development", "development shots only")
+    ref = reference(shot)
     hashes = ref["reference_sha256"] if "reference_sha256" in ref else ref["origin"]["sha256"]
     sha, = (v for k, v in hashes.items() if k.endswith("/"+ref["scene"]+".mp4"))
     with movie.open("rb") as stream:
@@ -70,8 +76,9 @@ def measure(movie, name):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("movie", type=Path)
-    parser.add_argument("name", choices=[name for name, shot in suite.SHOTS.items()
-                                         if shot[1] not in ANCHORS
-                                         and (Path(__file__).parents[1]/"library"/name/"source.json").is_file()])
+    timelines = {name for name, shot in suite.SHOTS.items() if shot[1] not in ANCHORS
+                 and (Path(__file__).parents[1]/"library"/name/"source.json").is_file()}
+    parser.add_argument("name", choices=sorted(timelines | {cut for cut, base in suite.NATIVE_CUTS.items()
+                                                           if base in timelines}))
     args = parser.parse_args()
     print(json.dumps(measure(args.movie, args.name), indent=2))

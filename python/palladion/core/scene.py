@@ -887,12 +887,19 @@ class _Emitter:
             return self.path2d(fb.PathSource.StepTrail, fb.StepTrailEnd(b), n)
         if isinstance(n, N.ParametricCurve):
             idx = [self.expr_index(e) for e in n.components]
+            if n.cuts:
+                fb.ParametricCurveStartCutsVector(b, len(n.cuts))
+                for t in reversed(n.cuts):
+                    b.PrependFloat64(t)
+                cuts = b.EndVector()
             fb.ParametricCurveStart(b)
             fb.ParametricCurveAddX(b, idx[0])
             fb.ParametricCurveAddY(b, idx[1])
             fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
             fb.ParametricCurveAddTMin(b, n.t_range[0])
             fb.ParametricCurveAddTMax(b, n.t_range[1])
+            if n.cuts:
+                fb.ParametricCurveAddCuts(b, cuts)
             return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.LatticeLines):  # C3 V7: constants only
             fb.LatticeLinesStartRatiosVector(b, len(n.ratios))

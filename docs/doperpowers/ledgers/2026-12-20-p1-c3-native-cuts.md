@@ -88,7 +88,9 @@ A clock change is different from a whole-frame shift. In private copies of the e
 
 The Linux build, unit and C3 SDK jobs passed on e04b26e6d. The 17-scene Metal/Vulkan sweep passed twice: b7ffdc068 and 71142d5c1, the latter landed in f5bcfa4c1 (#607). Both passed 6,087/6,087 positions with 480 byte-identical frames. The profile excepted 66 isolated pixels beyond eight codes, all in `expr_surface`.
 
-The first premerge failed the separate examples artifact cap. Lossless sheet compression brought each host's kept output down from 85.0 to 9.2 MiB under the 64 MiB cap. The rerun (`20261221-141017-thirty-eighth-landing-71142d5-51166`, `cross/examples-xbackend`) passed all 55 jobs. Neither run includes #622’s new scene and unit labels. Motion review of integrated revisions and final recomposition remain separate checks.
+The first premerge failed the separate examples artifact cap. Lossless sheet compression brought each host's kept output down from 85.0 to 9.2 MiB under the 64 MiB cap. The rerun (`20261221-141017-thirty-eighth-landing-71142d5-51166`, `cross/examples-xbackend`) passed all 55 jobs. Neither run includes #622’s new scene and unit labels.
+
+The 18-scene sweep passed at 793133054, landed in 3cea7ff97 (#623): 6,411/6,411 positions, 480 byte-identical, premerge 55/55 (`20261221-194721-thirty-ninth-landing-7931330-61181`, `cross/examples-xbackend`). `routes` (324) and the numbered `tangent_zoom` (216) never differ by more than one 8-bit code. The same 66 excepted pixels fall in 60 frames of `expr_surface`. Each host kept 9.8 MiB of example output. Motion review of integrated revisions and final recomposition remain separate checks.
 
 ## Startup and parallel builds (2026-12-21)
 

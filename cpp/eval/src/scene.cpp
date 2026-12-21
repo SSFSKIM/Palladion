@@ -114,9 +114,9 @@ namespace {
 /// sample_curve, counted (curve_samplings).
 EvaluatedPath counted_sample(const Program& program, double t0, double t1, double seconds,
                              std::span<const double> inputs, std::span<const double> reads, double tolerance,
-                             std::vector<double>* params = nullptr) {
+                             std::span<const double> cuts, std::vector<double>* params = nullptr) {
   g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
-  return sample_curve(program, t0, t1, seconds, inputs, reads, tolerance, params);
+  return sample_curve(program, t0, t1, seconds, inputs, reads, tolerance, params, cuts);
 }
 }  // namespace
 
@@ -908,8 +908,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       const std::uint32_t outputs[2] = {c.x(), c.y()};
       auto program = compile(outputs, 1, name + "'s curve", std::int32_t(i));
       if (!program) return false;
-      p.t_min = c.t_min();
-      p.t_max = c.t_max();
+      p.curve_source = &c;
       p.curve = std::move(program);
       p.curve_varies = varies(outputs);
       p.curve_time = timed(outputs);
@@ -2047,11 +2046,13 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     const double tolerance = std::ldexp(1.0, exponent - 1);
     // A trim measured on the curve's parameter cuts the sampling, which then keeps each
     // vertex's parameter (path_ops.h apply_curve_ops).
+    const auto& source = *p.curve_source;
+    const auto cuts = curve_cuts(source);
     const bool by_param = p.ops.any && p.ops.mode == curve::TrimMode::Proportion;
     auto sample = [&](double t_seconds, std::span<const double> reads, NodePrep::Sampling& out) {
       std::vector<double> params;
-      out.path = std::make_shared<EvaluatedPath>(
-          counted_sample(*p.curve, p.t_min, p.t_max, t_seconds, inputs, reads, tolerance, by_param ? &params : nullptr));
+      out.path = std::make_shared<EvaluatedPath>(counted_sample(
+          *p.curve, source.t_min(), source.t_max(), t_seconds, inputs, reads, tolerance, cuts, by_param ? &params : nullptr));
       if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
       out.bounds = path_bounds(*out.path);
     };
@@ -2088,13 +2089,13 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
         p.last->sampling = sampling;
       }
       local_bounds = sampling.bounds;
-      cut_from = {sampling.path, sampling.params, p.t_min, p.t_max};
+      cut_from = {sampling.path, sampling.params, source.t_min(), source.t_max(), cuts};
       n.geometry.path = std::move(sampling.path);
     } else if (p.curve_varies) {
       NodePrep::Sampling sampling;
       sample(seconds, scene.reads, sampling);
       local_bounds = sampling.bounds;
-      cut_from = {sampling.path, sampling.params, p.t_min, p.t_max};
+      cut_from = {sampling.path, sampling.params, source.t_min(), source.t_max(), cuts};
       n.geometry.path = std::move(sampling.path);
     } else {
       std::lock_guard lock(p.samplings->mutex);
@@ -2103,7 +2104,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       curve_seconds = 0.0;  // a constant curve is sampled at time 0, reading nothing
       curve_reads = {};
       local_bounds = slot.bounds;
-      cut_from = {slot.path, slot.params, p.t_min, p.t_max};
+      cut_from = {slot.path, slot.params, source.t_min(), source.t_max(), cuts};
       n.geometry.path = slot.path;
     }
     curve_tolerance_used = tolerance;
@@ -2166,7 +2167,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
             return xy;
           },
           [&](double t0, double t1) {
-            return counted_sample(*p.curve, t0, t1, curve_seconds, inputs, curve_reads, curve_tolerance_used);
+            return counted_sample(*p.curve, t0, t1, curve_seconds, inputs, curve_reads, curve_tolerance_used,
+                                  cut_from.cuts);
           }};
       n.geometry.path = apply_curve_ops(p.ops, cut_from, context, n);
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};

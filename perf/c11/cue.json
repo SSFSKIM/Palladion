@@ -1,0 +1,80 @@
+{
+  "name": "unroll",
+  "family": "math",
+  "project": "examples",
+  "asset_family": "typeset-shapes",
+  "split": "development",
+  "features": [
+    "locked-narration",
+    "word-cue",
+    "expression-paths"
+  ],
+  "frames": 331,
+  "fps": 30,
+  "script": "examples/circle_area/unroll.py",
+  "inputs": {
+    "examples/circle_area/scene.py": "602b90639a88344bc8e5ee1dea3da6338b53f20c941c1d7185c7e98b3c7596f9",
+    "examples/circle_area/palladion.json": "a3bb3a3be57543a3721291a85987927b7032367b3b33e6f5f1b6ce722e09fc87",
+    "examples/circle_area/scene.lock/assets/narr/area.json": "6efe9a0803b5c3995b02262b5b6b1f7245e1ce25b2548b1dee3eaa2132910631",
+    "examples/circle_area/scene.lock/lock.json": "e4e820a0936c6a1c2a73c4d566709abe831833eb10f0c2012970762b2294b8f7",
+    "examples/circle_area/unroll.py": "dd74206ccdd6d13aed479a6971a20246de14b816ba62e96133376fb1fe4d9492"
+  },
+  "input_sha256": "480e6d678ec04e34af1a8eb5583f1257d011e2b493c49d3d0d5f3973484af366",
+  "edit": "cue",
+  "edit_sha256": "5355700ca82bdd8c9022962fc975b23a49549d638cfe2dd26836928d3af761a3",
+  "visual_match": null,
+  "edit_args": [
+    "--late"
+  ],
+  "cpu": {
+    "first": {
+      "package_hash": "770375e8b4950a832c9c4e88f86e938ba1b021c06ea74f4bf2c2f0293b2217df",
+      "schema_version": 34,
+      "positions": 331,
+      "nodes": {
+        "Group": 1,
+        "Tracker": 1,
+        "Text": 1,
+        "Path2D": 16,
+        "Equation": 3,
+        "Glyph": 15
+      },
+      "blobs": 1,
+      "key_digest": "38159ede0e8a91a7c886914456b3cd8f8b8641ad7e3ddd4947fd55cb3b40f040",
+      "distinct": 104,
+      "runs": 104,
+      "opening": [
+        70,
+        124
+      ]
+    },
+    "edit": {
+      "package_hash": "aecfc9db15c91b27a8585c6766ab7da6e2cb518753ce89c8a4958e4266cf44ba",
+      "schema_version": 34,
+      "positions": 331,
+      "nodes": {
+        "Group": 1,
+        "Tracker": 1,
+        "Text": 1,
+        "Path2D": 16,
+        "Equation": 3,
+        "Glyph": 15
+      },
+      "blobs": 1,
+      "key_digest": "a17a709bdc43aa0541f1628d164ea586f4e876c98a97a0bb3572d87efd5b3500",
+      "distinct": 104,
+      "runs": 104,
+      "opening": [
+        92,
+        146
+      ]
+    }
+  },
+  "movement": {
+    "first": 71,
+    "last": 145,
+    "changed": 75,
+    "moved": 55,
+    "new_distinct": 0
+  }
+}

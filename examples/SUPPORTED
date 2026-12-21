@@ -20,3 +20,4 @@ tangent_zoom --size 640x360  # C3 V7: a 1000x view of tan x at the origin and th
 shear --size 640x360  # C3 V8: a swept label and a matrix shear preserving area
 midpoint --size 640x360  # C3 V7: a half-turn proves the midpoint rule for a line
 odd_sum --size 640x360  # C3 V6: odd square layers under a locked and measured external TeX identity
+routes --size 640x360  # C3 N-data: two routed shortcuts and the count of paths through both stages

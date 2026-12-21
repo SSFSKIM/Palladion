@@ -1,0 +1,41 @@
+{
+  "project": "ap1-u4c01-momentum-impulse",
+  "scene": "S05_Theorem",
+  "scope": "Whole visual shot from the owner's AP Physics 1 chapter on momentum and impulse. C11 development material, not a holdout. Silent; the cues, including the closing hold, are on the released movie's frame grid.",
+  "origin": {
+    "directory_in_reference_set": "ap1-u4c01-momentum-impulse/source/",
+    "entry": "scenes.py:770-923",
+    "movie": "media/videos/scenes/1080p30/S05_Theorem.mp4",
+    "dependencies": "style.py:19-43,64-137 (roles, constants, Beat, cart and track); cues.py:142-167 (S05 cue times); scene_checks.py:1228,1349,1770 (non-drawing guards). Manim licences are in ../MANIM-LICENSE.txt and ../MANIM-LICENSE.community.txt."
+  },
+  "reference_sha256": {
+    "scenes.py": "0eac07a74e84055dc5be6645261583fd6be19dc479901c1bbee1d16b08be749e",
+    "style.py": "765d1782158a5ac70f72754f4e4491d3bc55f6a9e25923664d194733ef1fb5aa",
+    "cues.py": "36401150775d79916e6e408f9ec8b982f3ce3a55e430c84556d5f9ae17565120",
+    "scene_checks.py": "6d72c78f2287dd5e47260322b255fec12f3634961fb1f3567a6433df0f6fd8e3",
+    "media/videos/scenes/1080p30/S05_Theorem.mp4": "c0c5216611ccbac45fba5fdd48ae7cc0835c16b1922c5569d66cf5f20764d538"
+  },
+  "translation_sdk": "320a3a4e2",
+  "translation_sha256": "44943aa7ddc701ebd9d3669176691fd94c427da6861b06ee9394c73f2c5ed518",
+  "fps": 30,
+  "frames": 2722,
+  "size": [1920, 1080],
+  "max_reference_pts_offset_frames": 0,
+  "edit": {
+    "change": "PUSH_F = 6.0 to PUSH_F = 5.0 in scene.py",
+    "intent": "Apply a gentler push for the same time. The force arrow follows the new trajectory; both readouts, bars and the cart recompute. Leave the derivation and the cue schedule intact.",
+    "observed": "Linux release, one shutter step: 2722 positions and 921 distinct frame keys for each version. Positions 1757-2721 all change and none earlier. 519 distinct keys shared, 402 new."
+  },
+  "alignment": {
+    "reference_method": "Software decode of the original scene movie. Zero-based play starts from the Beat cues and the cart's jumps at play and wait boundaries. Ink boxes where any channel exceeds 50 at 1080p.",
+    "checks": "test_impulse.py checks all 17 play starts, frame rate and duration, the Euler step and overshoot, the cached cart positions and 25 package path boxes against movie ink within 3 px. CPU snapshots only; not pixel parity or an encode test.",
+    "clock": "The 17 plays and intervening active waits have dt=0 on each first frame. The 90.7 s target ends at frame count 2722 on the release clock. The final still is frames 2418-2721.",
+    "motion": "The source's clock updater moves the cart each step but Cairo reuses its image within each play or wait. The arrow keeps moving. The cart runs off the right edge during the derivation; the 21-frame return is overwritten by the updater. It reappears at rest at 1756.",
+    "physics": "Force times elapsed time drives the yellow bar and digits. Mass times independently integrated velocity drives the blue pair. After 315 steps time is just below 0.5 s, so the arrow vanishes only at 2078. The elapsed time clamps but the velocity gets a full extra step; the released displays end at 3.00 N·s and 3.01 kg·m/s."
+  },
+  "deviations": [
+    "The clock is integrated into an SDK sampled table at build time, not by runtime Python updaters. Between movie frames the state is sampled at the nearest frame.",
+    "The first Indicate of line four visibly pulses the entire equation. The second slice is empty. The empty play and the overwritten cart return are timed waits.",
+    "Text and equations use SDK glyphs and morphs, not Pango and LaTeX. Caption advances are rounded on the original pre-SVG pixel grid. Non-drawing layout and coherence guards are not ported."
+  ]
+}

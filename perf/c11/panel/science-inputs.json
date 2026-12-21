@@ -1,0 +1,223 @@
+{
+  "shots": [
+    {
+      "name": "impulse",
+      "family": "illustration",
+      "project": "ap1-u4c01-momentum-impulse",
+      "asset_family": "science-diagrams",
+      "split": "development",
+      "features": [
+        "cart-motion",
+        "equations",
+        "morph",
+        "live-readouts",
+        "bars",
+        "flashes",
+        "holds"
+      ],
+      "frames": 2722,
+      "fps": 30,
+      "script": "perf/c11/library/impulse/scene.py",
+      "inputs": {
+        "perf/c11/library/impulse/scene.py": "44943aa7ddc701ebd9d3669176691fd94c427da6861b06ee9394c73f2c5ed518"
+      },
+      "input_sha256": "f1d54a1d80c802767d5333723f105a8c7999301ea46926eda114acf6d916a025",
+      "edit": "push-force",
+      "edit_sha256": "0c058f50f498a3ffd4a18c271bde3e9462960a1b7d1f4706be8848fb1af32f4a",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "7a5bd5371c6aed6083f96146ae3c633211e24f32a633aa1f0a3316039abf47c5",
+          "schema_version": 34,
+          "positions": 2722,
+          "nodes": {
+            "Group": 4,
+            "Path2D": 364,
+            "Text": 3,
+            "Glyph": 147,
+            "Equation": 9,
+            "Tracker": 14
+          },
+          "blobs": 0,
+          "key_digest": "cd64a6ade03f4848497c135d28591830ebd7eecd9f70938d21ec0dcbacb7b7b6",
+          "distinct": 921,
+          "runs": 939
+        },
+        "edit": {
+          "package_hash": "4e8eb0f6080639cd4e91a4d86cb1fb233c17f0397bbaf16116b99c8d9afceba6",
+          "schema_version": 34,
+          "positions": 2722,
+          "nodes": {
+            "Group": 4,
+            "Path2D": 364,
+            "Text": 3,
+            "Glyph": 147,
+            "Equation": 9,
+            "Tracker": 14
+          },
+          "blobs": 0,
+          "key_digest": "bf7f45438d2ce3cd955a19d428ed1f4000ab8a4a44f05bba6de53cf75c6db917",
+          "distinct": 921,
+          "runs": 939
+        },
+        "revision": {
+          "changed": 965,
+          "first": 1757,
+          "last": 2721,
+          "shared_distinct": 519,
+          "new_distinct": 402
+        }
+      }
+    },
+    {
+      "name": "thin_film",
+      "family": "illustration",
+      "project": "ap2-u14c05-thin-film",
+      "asset_family": "science-diagrams",
+      "split": "development",
+      "features": [
+        "waves",
+        "expression-paths",
+        "refraction",
+        "morph",
+        "equations",
+        "holds"
+      ],
+      "frames": 1207,
+      "fps": 30,
+      "script": "perf/c11/library/thin_film/scene.py",
+      "inputs": {
+        "perf/c11/library/thin_film/scene.py": "05077c8b5ecfc7d4a9d602e3789824a2e962815c3287440f33c7a0a52c611bd5"
+      },
+      "input_sha256": "2a08b41bc3ce6f037b81d082cda3f55e16a32ff84d0b8f3103f1d8571cb77b32",
+      "edit": "inverted-stroke",
+      "edit_sha256": "b49848e0fc8dc7ebbffe0636f0daeb9031689e7c5abea8f54abd6329824424ce",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "37aceccb28824ca1ae2910a633d037ab8e5af6bb84a697b3c5188c5168ab5c80",
+          "schema_version": 34,
+          "positions": 1207,
+          "nodes": {
+            "Group": 8,
+            "Text": 28,
+            "Glyph": 209,
+            "Path2D": 101,
+            "Equation": 11,
+            "Tracker": 1
+          },
+          "blobs": 0,
+          "key_digest": "4c294bddfae2453aed3086cab008b1abcc24c4254629a68116e576f0527f62dc",
+          "distinct": 643,
+          "runs": 695
+        },
+        "edit": {
+          "package_hash": "3259027636309a5488084089ec77aaedad0944d0eea758d67ca53e504d48a77a",
+          "schema_version": 34,
+          "positions": 1207,
+          "nodes": {
+            "Group": 8,
+            "Text": 28,
+            "Glyph": 209,
+            "Path2D": 101,
+            "Equation": 11,
+            "Tracker": 1
+          },
+          "blobs": 0,
+          "key_digest": "f4107ab6b338f4901850355535d6296a0bcbb71b0be569b586c1f1834e7901bb",
+          "distinct": 643,
+          "runs": 695
+        },
+        "revision": {
+          "changed": 317,
+          "first": 73,
+          "last": 389,
+          "shared_distinct": 411,
+          "new_distinct": 232
+        }
+      }
+    },
+    {
+      "name": "squeeze",
+      "family": "illustration",
+      "project": "apchem-u7c05-le-chatelier-q-vs-k",
+      "asset_family": "science-diagrams",
+      "split": "development",
+      "features": [
+        "baked-collisions",
+        "reactions",
+        "compression",
+        "live-readouts",
+        "equations",
+        "flashes"
+      ],
+      "frames": 1933,
+      "fps": 30,
+      "script": "perf/c11/library/squeeze/scene.py",
+      "inputs": {
+        "perf/c11/library/squeeze/scene.py": "a73c17c11fc929c0ea0600499593fba5e6d4c42ca79e1cfe60056f40f25c6c8e",
+        "perf/c11/library/squeeze/checkpoints.json": "d59366a5d5f479e66a1c67664246a08df7eab57a5233869d87b8d7a4e7241606"
+      },
+      "input_sha256": "1663c46a277f3e165bcd345f41ed4e8f10e45b89ae6bafe74d29b5c83d797d57",
+      "edit": "reaction-halo",
+      "edit_sha256": "4f3430af50027a6052d0e03d031108d1bef0ce60b4c7750b585f668629eb7087",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "1189d7a867d957b7fd57a9ca6a4b19efed6d2b03a0096a90e93ec17087d23930",
+          "schema_version": 34,
+          "positions": 1933,
+          "nodes": {
+            "Group": 1,
+            "Equation": 45,
+            "Path2D": 336,
+            "Glyph": 99,
+            "Tracker": 41
+          },
+          "blobs": 0,
+          "key_digest": "7b280217791ca83d54d3cc023b7da87e4a2b4d30e76d2f5c12c830467bbb5cb4",
+          "distinct": 1880,
+          "runs": 1880
+        },
+        "edit": {
+          "package_hash": "896bac44bd04880dd16766883c9f6234f0ac10a18f010f51ac6b755301b1a33c",
+          "schema_version": 34,
+          "positions": 1933,
+          "nodes": {
+            "Group": 1,
+            "Equation": 45,
+            "Path2D": 336,
+            "Glyph": 99,
+            "Tracker": 41
+          },
+          "blobs": 0,
+          "key_digest": "ce2d04ee2a5bfbd5df3ed2195ee5ad76d0273c041c88c93bdcdeaa34a9acfdb9",
+          "distinct": 1880,
+          "runs": 1880
+        },
+        "revision": {
+          "changed": 215,
+          "first": 357,
+          "last": 1882,
+          "shared_distinct": 1665,
+          "new_distinct": 215
+        }
+      }
+    }
+  ],
+  "gaps": {},
+  "projects": 3,
+  "asset_families": 1,
+  "by_family": {
+    "illustration": 3
+  },
+  "positions": 5862,
+  "missing_families": [
+    "math",
+    "3d",
+    "cinematic",
+    "character",
+    "mixed",
+    "production"
+  ]
+}
