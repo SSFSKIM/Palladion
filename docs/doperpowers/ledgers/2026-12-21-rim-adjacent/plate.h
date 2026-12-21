@@ -2,6 +2,9 @@
 // Fixed shutter schedule, static camera trajectory and lighting.
 // Only draw 5 translates. Discard the entire plate on other changes.
 // Face ordinals refer to the frozen BVH order, not candidate-list ranks.
+#ifdef PLATE_ARCHIVE
+#include "archive.h"
+#endif
 namespace residual {
 struct Plate {
     using Word=uint32_t;
@@ -21,10 +24,21 @@ struct Plate {
         return (Word(r)<<16)|(Word(lane)<<14)|Word(h.at);
     }
     vector<uint16_t> slot;
+#ifdef PLATE_ARCHIVE
+    HitArchive archive;
+    static vector<Camera> cameras(const World& world,int frame,int variant){
+        vector<Camera> out;
+        for(int j=0;j<8;++j)out.push_back(moved(world,frame,variant,j));
+        return out;
+    }
+#endif
     size_t bytes()const{
         size_t n=sizeof(*this)+slot.capacity()*sizeof(uint16_t);
         for(auto group:{&still,&end,&moving})
             for(const auto& v:*group)n+=v.capacity()*sizeof(Word);
+#ifdef PLATE_ARCHIVE
+        n+=archive.allocated();
+#endif
         return n;
     }
     void record(int j,const Tile::Bundle& row){
@@ -52,6 +66,41 @@ struct Plate {
     void cold(const World& world,int frame,Picture& film,Plate& other){
         curved::insist(!lazy&&other.lazy,"plate comparison arms");
         Tile tile;
+#ifdef PLATE_ARCHIVE
+        const auto views=cameras(world,frame,0);
+        archive.blocks.reserve(tiles);
+        size_t scratch=0;
+        for(int t=0;t<tiles;++t){
+            const Dirty request{{8*(t%columns+width*(t/columns)),~uint64_t{0}}};
+            size_t allocated=0;
+            for(int j=0;j<8;++j){
+                const auto& c=views[j];
+                still[j].clear();end[j].clear();
+                end[j].push_back(0);
+                tile.fixed<true>(c,[&](Pixel p,auto& row){
+                    const int r=rank(p);
+                    for(int k=0;k<4;++k)for(const auto& h:row.hits[k])if(h.draw==5){
+                        moving[j].push_back(ball(r,k,h));
+                        other.moving[j].push_back(ball(r,k,h));
+                    }
+                    record(j,row);
+                    film[site(p)].consume(c,j,row);
+                },&request);
+                allocated+=(still[j].capacity()+end[j].capacity())*sizeof(Word);
+            }
+            scratch=max(scratch,allocated);
+            archive.seal(still,end);
+        }
+        for(int j=0;j<8;++j){
+            vector<Word>().swap(still[j]);vector<Word>().swap(end[j]);
+        }
+        cout<<"archiveCold tests="<<tile.traceCount()<<" blocks="<<archive.blocks.size()
+            <<" version="<<ZSTD_versionString()<<" raw_B="<<archive.rawBytes
+            <<" plainZstd_B="<<archive.vanilla<<" codedZstd_B="<<archive.compressed
+            <<" lists_B="<<scratch<<" buffers_B="<<archive.peak
+            <<" retained_B="<<bytes()<<'\n';
+        other.reportCold(tile.traceCount());
+#else
         for(int j=0;j<8;++j){
             const Camera c=moved(world,frame,0,j);
             end[j].reserve(siteCount+1);
@@ -70,6 +119,7 @@ struct Plate {
             curved::insist(end[j].size()==siteCount+1,"plate coverage");
         }
         reportCold(tile.traceCount());other.reportCold(tile.traceCount());
+#endif
 #ifdef PLATE_ARCHIVE
         for(int j=0;j<8;++j)
             curved::insist(!still[j].capacity()&&!end[j].capacity(),"eager plate still resident");
@@ -115,11 +165,11 @@ struct Plate {
     // repeated hits. Sorting or truncating each half before insertion
     // can change the representative retained by orderHits.
     void replay(const Camera& c,Pixel p,int j,const vector<Word>& list,
-                       const vector<Word>& stops,const vector<Word>& balls,
-                       size_t& cursor,Tile::Bundle& row,TraceBill& bill,FilmRun& out){
+                       const auto& stops,const vector<Word>& balls,
+                       size_t& cursor,Tile::Bundle& row,TraceBill& bill,FilmRun& out,int packed=-1){
         const int r=rank(p);
         while(cursor<balls.size()&&int(balls[cursor]>>16)<r)++cursor;
-        const int i=lazy?int(slot.at(site(p)))-1:r;
+        const int i=packed>=0?packed:lazy?int(slot.at(site(p)))-1:r;
         Word pos=stops.at(i),limit=stops.at(i+1);
         for(int k=0;k<4;++k){
             const auto xy=ballLight::lanes[k];
@@ -191,6 +241,30 @@ struct Plate {
         const long fill=discover(world,frame,requests,added);
         TraceBill bill;
         Tile::Bundle row{};
+#ifdef PLATE_ARCHIVE
+        if(!lazy){
+            HitArchive::Scratch scratch;
+            array<size_t,8> cursor{};
+            size_t decoded=0,loaded=0;
+            const auto views=cameras(world,frame,next);
+            for(auto item:requests){
+                const int x=item.tile%width,y=item.tile/width;
+                const int t=y/8*columns+x/8;
+                archive.read(t,scratch);
+                loaded+=archive.blocks[t].size();
+                decoded+=scratch.data.size();
+                for(int j=0;j<8;++j)for(auto bits=item.bits;bits;bits&=bits-1){
+                    const int k=std::countr_zero(bits);
+                    Pixel p{x+k%8,y+k/8};
+                    replay(views[j],p,j,scratch.hits,scratch.stop,moving[j],cursor[j],row,
+                           bill,film.at(site(p)),64*j+k);
+                }
+            }
+            for(auto n:cursor)scanned+=long(n);
+            cout<<"archive blocks="<<requests.size()<<" loaded_B="<<loaded
+                <<" decoded_B="<<decoded<<" scratch_B="<<scratch.bytes()<<'\n';
+        }else
+#endif
         if(selected)for(int j=0;j<8;++j){
             const auto c=moved(world,frame,next,j);
             size_t cursor=0;
