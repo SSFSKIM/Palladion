@@ -505,8 +505,9 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
     return LayoutRequest(tuple(out)), nodes
 
 
-def laid_out_by(node: Node) -> Node | None:
-    """The container whose layout measures `node` on the base: its parent, where it is an
+def laid_out_by(node: Node, *, entering: set[int] | None = None) -> Node | None:
+    """The container whose layout measures `node` on the base (or among the items
+    entering flow in one pose, by node id): its parent, where it is an
     item in the flow, or the container of the item in the flow that is a group above it (the
     stage measures a group item as one box over its subtree); else None."""
     n = node
@@ -514,6 +515,8 @@ def laid_out_by(node: Node) -> Node | None:
         if n.parent.KIND != fb.NodeKind.Group:
             return None
         n = n.parent
+    if entering is not None:
+        return n.parent if id(n) in entering else None
     return n.parent if n.parent is not None and flowing(n) else None
 
 

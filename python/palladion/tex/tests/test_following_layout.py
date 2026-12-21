@@ -107,3 +107,17 @@ def test_the_remedy_places_it_by_the_container(layouts) -> None:
     n.next_to(row, RIGHT)
     row.width
     handed_over(row, n)
+
+
+@pytest.mark.parametrize("kind", ["direct", "table", "added"])
+def test_a_pose_cannot_put_a_following_number_into_the_flow(layouts, kind):
+    n = DecimalNumber(expr.time())
+    item = MobjectTable([[n]]) if kind == "table" else n
+    row = Flex(Square(side_length=1), key="row")
+    scene = TL.Scene(fps=30)
+    if kind != "added":
+        row.add(item).layout(item, in_flow=False)
+    scene.add(row)
+    scene.timeline = TL.Sequential(row.animate.add(item) if kind == "added" else row.animate.layout(item, in_flow=True))
+    with pytest.raises(NotImplementedError, match=REFUSED):
+        scene.to_wire()
