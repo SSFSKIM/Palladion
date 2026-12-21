@@ -128,7 +128,11 @@ struct View {
 constexpr size_t MiB=1u<<20;
 #ifdef PQ_DIRECT24
 constexpr bool direct=true;
+#if PQ_STROKE_REPLAY
+constexpr const char* target="stroke24";
+#else
 constexpr const char* target="direct24";
+#endif
 #else
 constexpr bool direct=false;
 constexpr const char* target="progress";

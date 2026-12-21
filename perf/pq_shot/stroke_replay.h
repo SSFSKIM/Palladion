@@ -185,6 +185,7 @@ class Tape {
              <<" cusp_tests="<<b.curves+b.other-b.hits<<" avoided_cusp_tests="<<b.hits
              <<" nodes="<<b.actual_nodes<<" avoided_nodes="<<b.avoided_nodes
              <<" samples="<<b.samples<<" replay_positions="<<b.replayed
+             <<" entry_init_B="<<(b.heap?slots*sizeof(Entry):0)
              <<" entry_write_B="<<b.entries*sizeof(Entry)<<" knot_write_B="<<b.saved*sizeof(Knot)
              <<" knot_read_B="<<b.replayed*sizeof(Knot)<<" gate_includes_B="<<sizeof(*this)
              <<" extra_heap_B="<<b.heap<<" audit_only_strokes="<<b.audits

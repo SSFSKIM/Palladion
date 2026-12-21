@@ -219,6 +219,12 @@ pixel and command visit counts were unchanged from [direct](direct24.counts).
 samples on parallax, only one on zoom and pulse. On parallax it cost
 1,057,216 key bytes, ≤1,878,400 comparison bytes and 12,405,216 B of
 knot reads. The extra allocation was 3,506,176 B per active group.
+In addition to the recorded entry writes, every group initialized
+8,192 × 44 = 360,448 B of table entries (2,162,688 B per pair).
+All 18 groups allocated the table. At the measurement pin the
+shared driver printed `PASS direct24`; distinguish the experiment
+by `strokeReplay`. Later logs label it `stroke24` and report
+`entry_init_B` separately.
 All positions, 1,863,734 outline points and the downstream strip
 work remain. This preserves the observed stock results unlike the
 broader shape cache, but avoids less work. Investigate on complex
