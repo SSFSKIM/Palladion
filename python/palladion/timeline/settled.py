@@ -52,7 +52,7 @@ class Cut:
         mark = self.state.unknown.get(id(h))
         start = self.state.state(h)
         if t.channel == "property":
-            prop = t.node._prop_names()[t.property]
+            prop = t.node.property_names()[t.property]
             if mark and prop in mark.fields:
                 raise plain_reads._NotNumbers
             value = start.node.base(prop)
