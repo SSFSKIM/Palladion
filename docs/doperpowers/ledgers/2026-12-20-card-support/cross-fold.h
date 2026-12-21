@@ -10,7 +10,7 @@ private:
     // Extra proofs only on the small affine fixture. Near a transition
     // decline the shortcut; never perturb a depth or coverage comparison.
     static constexpr double guard=1e-8;
-    long rows=0,spans=0,uniform=0,rescued=0,detailed=0,emitted=0;
+    long rows=0,requested=0,spans=0,uniform=0,rescued=0,detailed=0,emitted=0;
     long fullCalls=0,proofs=0,axes=0,bounds=0,blockTests=0,blockZ=0,inkZ=0;
     long noInk=0,hidden=0,stores=0,fractions=0,orders=0,under=0,flatLanes=0,means=0;
 
@@ -166,8 +166,11 @@ private:
 
 public:
     template<class F> void row(const Scene& world,int y,F visit){
-        ++rows;
-        int start=0,end=0;
+        row(world,y,0,Cards::width,visit);
+    }
+    template<class F> void row(const Scene& world,int y,int left,int right,F visit){
+        ++rows;requested+=right-left;
+        int start=left,end=left;
         Result last{};
         auto flush=[&]{
             if(end>start){++emitted;visit(start,end,last.c,last.id);}
@@ -178,7 +181,7 @@ public:
             }
             end=hi;
         };
-        cuts.row(world,y,[&](int lo,int hi,bool flat){
+        cuts.row(world,y,left,right,[&](int lo,int hi,bool flat){
             ++spans;
             if(flat||hi-lo>1){
                 proofs+=!flat;
@@ -195,10 +198,10 @@ public:
         flush();
     }
     void print()const{
-        slab::require(rows*Cards::width==uniform+rescued+detailed&&means+flatLanes+noInk==detailed,
+        slab::require(requested==uniform+rescued+detailed&&means+flatLanes+noInk==detailed,
                       "cross fold census");
         cuts.print();
-        std::cout<<"crossFold rows="<<rows<<" spans="<<spans<<" uniformPixels="<<uniform
+        std::cout<<"crossFold rows="<<rows<<" requested="<<requested<<" spans="<<spans<<" uniformPixels="<<uniform
             <<" retrySpans="<<proofs<<" rescuedPixels="<<rescued<<" detailedPixels="<<detailed
             <<" fixedCalls="<<fullCalls<<" emitted="<<emitted<<" shapeAxes="<<axes
             <<" predicateBounds="<<bounds<<" blockTests="<<blockTests<<" blockDepths="<<blockZ

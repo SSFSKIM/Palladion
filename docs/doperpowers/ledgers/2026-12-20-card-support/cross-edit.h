@@ -57,14 +57,14 @@ private:
     // in 8 sum |v|^2 >= |sum v|^2 iff all eight colours agree. Each
     // side is <=2^55; no tolerance or per-step colour cache is needed.
     template<bool cold>
-    static Word foldRow(CrossFold& fold,const Schedule& s,int y,Row& row,FoldCost& bill){
+    static Word foldRow(CrossFold& fold,const Schedule& s,int y,Row& row,FoldCost& bill,int left=0,int right=w){
         std::array<Acc,w+1> delta{};
         std::array<int,w> ids;
         for(int k=0;k<=8;++k){
-            int end=0;
+            int end=left;
             ++bill.rows;
-            fold.row(s[k],y,[&](int lo,int hi,Colour c,int id){
-                slab::require(lo==end&&lo<hi&&hi<=w,"cross span");
+            fold.row(s[k],y,left,right,[&](int lo,int hi,Colour c,int id){
+                slab::require(lo==end&&lo<hi&&hi<=right,"cross span");
                 ++bill.spans;end=hi;
                 if(k==8){
                     std::fill(ids.begin()+lo,ids.begin()+hi,id);
@@ -80,15 +80,15 @@ private:
                 }
                 bill.deltas+=2;
             });
-            slab::require(end==w,"cross row incomplete");
+            slab::require(end==right,"cross row incomplete");
         }
         Word uniform=0;
         Acc v;
-        for(int x=0;x<=w;++x){
+        for(int x=left;x<=right;++x){
             ++bill.prefix;
             v.r+=delta[x].r;v.g+=delta[x].g;
             if constexpr(cold)v.norm+=delta[x].norm;
-            if(x==w)break;
+            if(x==right)break;
             row[x]=pack(v.r,v.g,ids[x]);
             if constexpr(cold)if(held(v.r,v.g,v.norm))uniform|=Word{1}<<x;
         }
@@ -153,9 +153,9 @@ private:
     // eligible lane. The opening tag observes lane zero alone. These
     // depth and block predicates are identical before and after a Rim
     // edit. No red opacity or shape assumption enters this rejection.
-    static Word visible(const Scene& s,int y,Word rim,bool opening,Meter& m){
+    static Word visible(const Scene& s,int y,Word rim,bool opening,Meter& m,int index=1){
         if(!rim)return 0;
-        const Plane ink=s.ink[1].depth,block=s.block;
+        const Plane ink=s.ink[index].depth,block=s.block;
         // Mask of sites with n.p <= c at possibly one (ink) or
         // certainly every (block) requested lane. The four offsets
         // form two antipodal pairs. Widen toward extra work, never
@@ -417,8 +417,20 @@ private:
                  <<" mismatches=0\n";
     }
 
-    static Word rebuildMask(const Scene&,const Scene&,int,Meter&){
-        return full;
+    // When paint, slab or shape changes, the common full interior
+    // may also change. Bound each changed ink in BOTH scenes. A
+    // different block can change a black pick even off both inks.
+    static Word rebuildMask(const Scene& a,const Scene& b,int y,Meter& m){
+        if(!eq(a.block,b.block)||!eq(a.normal,b.normal)||!eq(a.limit,b.limit))return full;
+        Word mask=0;
+        for(int i=0;i<2;++i){
+            const auto& v=a.ink[i];const auto& u=b.ink[i];
+            if(equalFields(v,u)&&eq(v.centre,u.centre))continue;
+            if(!bounded(v)||!bounded(u))return full;
+            mask|=visible(a,y,cover(v,y,m).outer,false,m,i);
+            mask|=visible(b,y,cover(u,y,m).outer,false,m,i);
+        }
+        return mask;
     }
 
     static void intervalControls(){
@@ -439,7 +451,8 @@ private:
     // Second route: no held-colour certificate, so the output of
     // every edit is a complete donor. Keep only one live film. A
     // changed dependency other than green translation rebuilds the
-    // affected frame with the exact fold, not a dense scalar repair.
+    // affected row intervals with the exact fold. Include and bill
+    // holes between disjoint footprints to keep one prefix per row.
     static void chain(){
         Film film;
         CrossFold folded,oracle;
@@ -448,7 +461,8 @@ private:
         for(int target:{1,2,3,2,2,1,0,2}){
             Meter m;
             Samples before,after;
-            long rebuilds=0,skips=0,repairs=0;
+            long rebuilds=0,skips=0,repairs=0,sites=0,holes=0;
+            const auto prefix=build.prefix;
             const auto starts=build.spans;
             for(int f=0;f<frames;++f){
                 const auto next=worlds(target,f);
@@ -465,8 +479,17 @@ private:
                 else {++skips;continue;}
                 for(int y=0;y<h;++y){
                     auto& row=film[f*h+y];
-                    if(rebuild)foldRow<false>(folded,next,y,row,build);
-                    else update(prior,next,plan,y,row,0,before,after,m);
+                    if(!rebuild){
+                        update(prior,next,plan,y,row,0,before,after,m);
+                        continue;
+                    }
+                    Word mask=current<0?full:0;
+                    for(int k=0;k<=8&&mask!=full;++k)
+                        if(plan[k]!=Same)mask|=rebuildMask(prior[k],next[k],y,m);
+                    if(!mask)continue;
+                    const int left=std::countr_zero(mask),right=std::bit_width(mask);
+                    sites+=right-left;holes+=right-left-std::popcount(mask);
+                    foldRow<false>(folded,next,y,row,build,left,right);
                 }
             }
             // Check only once all writes are complete. No reference
@@ -482,12 +505,13 @@ private:
             const long solves=m.oldReads+m.newReads+m.tagReads;
             slab::require(!m.flat&&rebuilds+repairs+skips==frames,"cross chain accounting");
             if(current==target)slab::require(skips==frames&&!solves&&!m.words,"cross no-op");
-            if(target==3)slab::require(repairs&&rebuilds&&skips,"missing mixed edit");
+            if(target==3)slab::require(repairs&&rebuilds&&skips&&sites>0&&sites<w*h,"missing mixed edit");
             std::cout<<"crossChain from="<<current<<" to="<<target<<" reuseFrames="<<skips
                      <<" repaired="<<repairs<<" rebuilt="<<rebuilds<<" foldSpans="<<build.spans-starts
                      <<" old="<<m.oldReads<<" new="<<m.newReads<<" tags="<<m.tagReads
                      <<" solves="<<solves<<" patchWrites="<<m.words<<" pickOnly="<<m.pickOnly
-                     <<" wholeWrites="<<w*h*rebuilds<<" walls="<<m.walls<<" divisions="<<m.divisions
+                     <<" foldWrites="<<sites<<" holes="<<holes<<" prefix="<<build.prefix-prefix
+                     <<" shapeAxes="<<m.axes<<" walls="<<m.walls<<" divisions="<<m.divisions
                      <<" image_B="<<sizeof(film)<<" exact="<<frames*w*h<<'\n';
             current=target;
         }
