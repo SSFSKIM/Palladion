@@ -661,3 +661,36 @@ whole frames as before, also checking the restored counts.
 This is a smaller repeated-edit option, not evidence to record
 every draw eagerly. The 26 KB inverse index alone can drive a
 first edit without retaining any of these tapes.
+
+### Change roughness without retracing
+
+The fixed tape refuses roughness changes for good reason: its
+specular factor is already evaluated. The [adjustable arm](2026-12-21-rim-adjacent/brush.h)
+retains three additional cosines for **lit target layers only**.
+Keep the product of the light cosine and Fresnel term instead of
+the final specular term. Recompute the GGX distribution and
+visibility on those layers on replay. Preserve the clamp, order
+of division and original accumulation. This pays extra arithmetic
+and memory even if the next edit only changes colour.
+
+[Full replay](2026-12-21-rim-adjacent/gloss.counts) at `bdc82b03b`,
+same arguments. After the second sphere emission, set roughness
+from .5 to .08. Keep that revision while testing the pane edits,
+ending with a roughness-only change to .12. Fresh full-frame
+results matched on both views, including exact exposure and film,
+picks and dependencies.
+
+| Sphere | Frame 31 | Frame 32 |
+|---|---:|---:|
+| Additional triples | 11,593 | 11,478 |
+| Total retained tape, B | 735,324 | 706,191 |
+| Linear changes | 423 | 418 |
+| RGB8 changes | 138 | 140 |
+| Peak channel change, codes | 18 | 21 |
+
+The pane had **no** directly lit target layers in either view:
+changing roughness alone correctly had zero effect. Its paint
+and transmission changes still affected the image. Each sphere
+tape's extra vector held 393,216 B of capacity including slack.
+Do not project this result to general global illumination,
+arbitrary light motion or a native material ABI.
