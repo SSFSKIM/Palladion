@@ -60,7 +60,7 @@ inline U restore(U v,U base){
 // If consecutive nonempty rows have the same run count, predict start,
 // length and owner by rank in the preceding row. No mode bits or tile
 // table are required by the recipient.
-inline Bytes body(Words old,const auto& revised,Words tiles,Meter& m){
+inline Bytes body(const auto& old,const auto& revised,Words tiles,Meter& m){
     ensure(old.size()==g.count() && revised.size()==g.count() && tiles.size()<=maxTiles,
            "opening delivery extent");
     std::array<U,H/4> cover{};

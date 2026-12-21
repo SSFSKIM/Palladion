@@ -31,7 +31,7 @@
 #include "lift24_support.h"
 #include "lift24_replay.h"
 #include "lift24_delivery.h"
-#include "lift24_store.h"
+#include "lift24_live.h"
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -49,6 +49,7 @@ using RGB=pqhold::RGB;
 constexpr int frameID=200;
 constexpr size_t W=1920,H=1080,P=W*H,X=W/64,T=P/256;
 using Tiles=std::vector<unsigned>;
+using Live=pqlift::transit::Live;
 
 void need(bool ok,const char* what){if(!ok)throw std::runtime_error(what);}
 template<class T>size_t bytes(const std::vector<T>& v){return v.capacity()*sizeof(T);}
@@ -309,10 +310,10 @@ void materialize(const Output& a,Output& b){
 
 // build(k) returns a full A or compact B strip, valid to the next call.
 // The slot binding is opening, pilots 0..7, then chronological sides 0..15.
-void publish(Output& out,const Output* donor,const char* arm,auto build){
+void publish(Output& out,const Output* donor,const char* arm,Live* live,ir::Hash prior,auto build){
     const size_t n=donor?256*out.tiles.size():P;
     if(!n){
-        need(donor,"empty original");
+        need(donor&&!live,"empty original or unsupported live no-op");
         std::cout<<"lift24NoChange copied_B=0\n";
         return;
     }
@@ -341,6 +342,7 @@ void publish(Output& out,const Output* donor,const char* arm,auto build){
     }
     low.resize(n);
     replay.preview(low);
+    if(live)live->preview(arm,prior,out);
     const auto preview=digest<RGB>(out.pilot);
     std::cout<<"lift24Preview arm="<<arm<<" local="<<bool(donor)<<" RGB="<<preview<<" owners="<<digest<uint32_t>(out.owners)
              <<" bank_B="<<bank.peak<<" beforeSides_KiB="<<peak()<<std::endl;
@@ -362,7 +364,7 @@ void publish(Output& out,const Output* donor,const char* arm,auto build){
              <<" output_B="<<out.images()<<" final="<<digest<RGB>(out.final)<<std::endl;
 }
 
-Output cold(const eval::SceneEvaluator& e){
+Output cold(const eval::SceneEvaluator& e,Live* live=nullptr){
     admit("A",P*siteBytes+bankBudget+(336+160)*MiB);
     Input input(e,"A");
     const auto groups=input.groups();
@@ -374,7 +376,7 @@ Output cold(const eval::SceneEvaluator& e){
     t::StripBuffer fb;
     t::OverlayLists lists;
     size_t draws=0,expanded=0,strokes=0,points=0;
-    publish(out,nullptr,"A",[&](unsigned k)->const t::StripBuffer&{
+    publish(out,nullptr,"A",live,{},[&](unsigned k)->const t::StripBuffer&{
         const auto& batch=k==0?input.opening:k<=8?input.pilot:input.sides;
         const unsigned j=k==0?0:k<=8?k-1:k-9;
         if(!j){
@@ -405,7 +407,7 @@ Output cold(const eval::SceneEvaluator& e){
 }
 
 Output repair(const eval::SceneEvaluator& e,const Output& a,const char* arm="B",
-              const ir::Hash* predecessor=nullptr){
+              const ir::Hash* predecessor=nullptr,Live* live=nullptr,ir::Hash prior={}){
     admit(arm,maxLocal*siteBytes+bankBudget+(128+128)*MiB);
     Input input(e,arm);
     need(input.scene==a.scene&&a.support.has_value(),"unbound donor");
@@ -420,7 +422,7 @@ Output repair(const eval::SceneEvaluator& e,const Output& a,const char* arm="B",
     need(b.tiles.size()<=maxLocal/256&&
          std::includes(b.tiles.begin(),b.tiles.end(),b.oldOnly.begin(),b.oldOnly.end()),"bad damage plan");
     t::StripBuffer local;
-    publish(b,&a,arm,[&](unsigned k)->const t::StripBuffer&{
+    publish(b,&a,arm,live,prior,[&](unsigned k)->const t::StripBuffer&{
         local=t::StripBuffer{};
         local=plan.build(k);
         return local;
@@ -567,10 +569,9 @@ void controls(){
     std::cout<<"lift24Controls mapped="<<local.size()<<" clear=1 outside=1 wrap=1 duplicate=1\n";
 }
 
-// This is a resident-state experiment, not a delivery measurement.
-// Keep only the current package identity, support, binding and tile store.
-// No reference evaluator or decoded full plane survives an audit.
-void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
+// Only the viewer retains decoded planes. Never pass that state to the
+// producer. The independent full-frame verifier expires after each edit.
+void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,const Live& live,
                   const char* path,const char* arm){
     admit("store audit",P*(siteBytes+1)+400*MiB);
     Output decoded;
@@ -585,7 +586,8 @@ void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
         seen[i]=1;++visits;
         decoded.pilot[i]=low;decoded.final[i]=high;decoded.owners[i]=owner;
     });
-    need(visits==P,"incomplete resident raster");
+    need(visits==P&&!live.waiting,"incomplete resident raster");
+    live.viewer.audit(decoded);
     const auto fetched=withSDK(path,key.hex().c_str(),[&](const auto& e){
         Resources resources(e);
         {
@@ -603,6 +605,7 @@ void chain(char** argv){
     controls();
     l::storeControls();
     l::Store store;
+    Live live(store);
     Output state;
     ir::Hash package{},support{};
     const char* names[]={"A","B","C"};
@@ -613,10 +616,10 @@ void chain(char** argv){
         std::cout<<"liftStoreBegin arm="<<arm<<" package="<<hash<<std::endl;
         {
             auto candidate=withSDK(path,hash,[&](const auto& e){
-                if(!step)return cold(e);
+                if(!step)return cold(e,&live);
                 need(!state.images()&&state.support&&state.support->key()==support,
                      "stale support or a dense donor survived");
-                return repair(e,state,arm,&support);
+                return repair(e,state,arm,&support,&live,package);
             });
             need(candidate.support.has_value(),"missing next support");
             auto next=candidate.support->key();
@@ -626,6 +629,7 @@ void chain(char** argv){
                      "expected a real trajectory change");
                 store.replace(package,key,candidate.tiles,candidate.pilot,candidate.final,candidate.owners);
             }else store.seed(key,candidate.pilot,candidate.final,candidate.owners);
+            live.finish(arm,candidate);
             store.report(arm);
             std::cout<<"liftStoreInput arm="<<arm<<" planes_B="<<candidate.images()
                      <<" selection_B="<<bytes(candidate.tiles)+bytes(candidate.oldOnly)
@@ -637,13 +641,14 @@ void chain(char** argv){
             state.pilotHash=candidate.pilotHash;
             package=key;support=next;
         }
-        const size_t binding=sizeof(state)-sizeof(l::Support)+2*sizeof(ir::Hash);
+        const size_t binding=sizeof(state)-sizeof(l::Support)+2*sizeof(ir::Hash)+
+                             sizeof(Live)-sizeof(live.viewer);
         need(!state.images()&&store.peakBytes()<=96*MiB,"resident state cap");
         std::cout<<"liftStoreSealed arm="<<arm<<" binding_B="<<binding
                  <<" support_B="<<state.support->bytes()<<" store_B="<<store.bytes()
                  <<" total_B="<<binding+store.bytes()+state.support->bytes()
                  <<" support="<<support.hex()<<" peak_KiB="<<peak()<<std::endl;
-        auditCurrent(store,package,state,path,arm);
+        auditCurrent(store,package,state,live,path,arm);
     }
     std::cout<<"PASS liftChain frame=200 states=3 schedules=8,24 sites="<<P
              <<" peak_KiB="<<peak()<<'\n';
@@ -660,7 +665,7 @@ int main(int argc,char** argv)try{
     need(argc==6&&palladion::ir::self_check()&&std::string(argv[5])=="200"&&
          std::string(argv[2])!=argv[4],"expected A.pkg HASH_A B.pkg HASH_B 200 and self-check");
     std::cout<<std::setprecision(15);
-    const auto a=withSDK(argv[1],argv[2],cold);
+    const auto a=withSDK(argv[1],argv[2],[](const auto& e){return cold(e);});
     std::cout<<"lift24Retired A_planes_B="<<a.images()<<" A_support_B="<<a.support->bytes()
              <<" peak_KiB="<<peak()<<std::endl;
     auto b=withSDK(argv[3],argv[4],[&](const auto& e){return repair(e,a);});

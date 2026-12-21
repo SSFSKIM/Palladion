@@ -152,16 +152,19 @@ template<U X,U Y> class Bank {
     static constexpr size_t scratch=sizeof(Raw)+sizeof(Encoder)+sizeof(Decoder)+
                                     sizeof(Work)+sizeof(Sample)+sizeof(Slot);
 
-    void install(bool cold,Hash next,Words ids,Colours pilot,Colours final,Words owners){
-        const size_t count=cold?N:ids.size();
-        insist(!next.is_zero() && next!=key && (cold || count<=2048),"lift store generation");
-        insist(pilot.size()==lanes*count && final.size()==pilot.size() && owners.size()==pilot.size(),
-               "lift store input extent");
+    static void checkIds(Words ids){
         U first=0;
         for(U id:ids){
             insist(id>=first && id<N,"lift store tile order");
             first=id+1;
         }
+    }
+    void install(bool cold,Hash next,Words ids,Colours pilot,Colours final,Words owners){
+        const size_t count=cold?N:ids.size();
+        insist(!next.is_zero() && next!=key && (cold || count<=2048),"lift store generation");
+        insist(pilot.size()==lanes*count && final.size()==pilot.size() && owners.size()==pilot.size(),
+               "lift store input extent");
+        checkIds(ids);
         Work w;
         w.tiles=count; w.prior=bytes();
         w.source=pilot.size_bytes()+final.size_bytes()+owners.size_bytes();
@@ -244,6 +247,42 @@ public:
         insist(current.size()==N && expected==key,"stale lift predecessor");
         install(false,next,ids,pilot,final,owners);
     }
+    // Caller keeps ids and the generation stable until return. Validate
+    // the complete selection before emitting even the first donor. Each
+    // requested slot costs a full seven-word decode and digest, including
+    // the 24mid residual planes, though only pilot and owner are emitted.
+    void selected(Hash expected,Words ids,auto&& emit)const{
+        insist(current.size()==N && expected==key,"wrong donor generation");
+        checkIds(ids);
+        size_t read=0,literals=0,work=0;
+        U index=0;
+        if(!ids.empty()){
+            constexpr size_t temp=sizeof(Decoder)+sizeof(Raw)+sizeof(Sample);
+            insist(bytes()+temp+codecRoom<=budget,"lift store selection budget");
+            Decoder decoder;
+            Raw raw;
+            for(U id:ids){
+                const Slot& slot=current[id];
+                decoder.read(slot,id,raw);
+                read+=slot.used;
+                literals+=slot.used==raw.size();
+                for(U lane=0;lane<lanes;++lane){
+                    const auto got=unpack(raw,lane);
+                    emit(index++,got.pilot,got.owner);
+                }
+            }
+            work=temp+decoder.peak;
+            insist(bytes()+work<=budget,"lift store selection capacity");
+            peak=std::max(peak,bytes()+work);
+        }
+        if constexpr(N==8100)
+            std::cout<<"liftStoreSelected key="<<key.hex()<<" tiles="<<ids.size()
+                     <<" sites="<<index<<" address_reads_B="<<2*ids.size_bytes()
+                     <<" directory_B="<<ids.size()*sizeof(Slot)<<" read_B="<<read
+                     <<" literals="<<literals<<" decoded_B="<<ids.size()*sizeof(Raw)
+                     <<" hash_B="<<ids.size()*sizeof(Raw)<<" emitted_B="<<index*(sizeof(RGB)+sizeof(U))
+                     <<" scratch_B="<<work<<" phase_peak_B="<<bytes()+work<<'\n';
+    }
     void visit(Hash expected,auto&& emit)const{
         insist(current.size()==N && expected==key,"wrong lift generation");
         constexpr size_t temp=sizeof(Decoder)+sizeof(Raw)+sizeof(Sample);
@@ -312,6 +351,8 @@ inline void checks(){
         });
         insist(std::all_of(seen.begin(),seen.end(),[](bool ok){return ok;}),"short store visit");
     };
+    auto unexpected=[](U,const RGB&,U){throw std::logic_error("early donor emission");};
+    reject([&]{store.selected({}, {},unexpected);});
     store.seed(a,low,high,owners);
     inspect(a);
     reject([&]{store.seed(a,low,high,owners);});
@@ -349,6 +390,25 @@ inline void checks(){
     // Invalidating the ephemeral source must not change any current tile.
     p.clear(); q.clear(); labels.clear();
     inspect(c);
+    // No callback even for a valid prefix of an invalid selection.
+    reject([&]{store.selected(b,bc,unexpected);});
+    auto invalid=[&](std::array<U,2> ids){
+        reject([&]{store.selected(c,ids,unexpected);});
+    };
+    invalid({3,1}); invalid({1,1}); invalid({1,6});
+    store.selected(c,{},unexpected);
+    // B-only, unchanged A, overlapping B/C and C-only. Compact ordinals
+    // must be contiguous despite a gap and a jump to the next tile row.
+    const std::array<U,4> donors{1,2,3,5};
+    U seen=0;
+    store.selected(c,donors,[&](U i,const RGB& pilot,U owner){
+        insist(i==seen && i<donors.size()*lanes,"wrong compact donor index");
+        const U tile=donors[i/lanes],lane=i%lanes;
+        const U pos=(4*(tile/3)+lane/64)*192+64*(tile%3)+lane%64;
+        insist(same(pilot,low[pos]) && owner==owners[pos],"wrong compact donor value");
+        ++seen;
+    });
+    insist(seen==donors.size()*lanes,"short compact donor selection");
     store.replace(c,d,{},{},{},{});
     inspect(d);
     reject([&]{update(b,c,bc);});
@@ -366,7 +426,8 @@ inline void checks(){
     slot.data.get()[0]^=1;
     reject([&]{decoder.read(slot,4,back);});
     std::cout<<"liftStoreControls key=1 order=1 bounds=1 exact_float=1 rollback=1"
-             <<" overlap=1 inherit=1 empty=1 zero=1 max=1 signed_zero=1 literal=1 corrupt=1\n";
+             <<" overlap=1 inherit=1 empty=1 zero=1 max=1 signed_zero=1 literal=1 corrupt=1"
+             <<" selected="<<seen<<" selected_preflight=1\n";
 }
 } // namespace pqlift24::store_detail
 

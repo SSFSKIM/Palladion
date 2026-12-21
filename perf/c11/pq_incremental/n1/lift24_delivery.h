@@ -131,13 +131,17 @@ inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,
     return tiles;
 }
 
-inline size_t combine(d::Image& prior,const d::Image& preview,const auto& low,const auto& high,
-                      d::View mask,Tiles tiles){
-    d::Bytes body(preview.id.bytes.begin(),preview.id.bytes.end());
+inline d::Bytes selectorPacket(d::Hash prior,d::Hash preview,Tiles tiles,d::Bill& bill){
+    d::Bytes body(preview.bytes.begin(),preview.bytes.end());
     body.resize(d::digestBytes+mapBytes);
     for(U t:tiles)body.at(d::digestBytes+t/8)|=Byte(1u<<(t%8));
+    return d::pack(g,3,d::Delta,prior,body,bill);
+}
+
+inline size_t combine(d::Image& prior,const d::Image& preview,const auto& low,const auto& high,
+                      d::View mask,Tiles tiles){
     d::Bill bill;
-    const auto wire=d::pack(g,3,d::Delta,prior.id,body,bill);
+    const auto wire=selectorPacket(prior.id,preview.id,tiles,bill);
     // Each of the two donor checks must independently precede writes.
     for(bool wrongPreview:{false,true}){
         auto test=prior;
@@ -153,7 +157,7 @@ inline size_t combine(d::Image& prior,const d::Image& preview,const auto& low,co
     // The colour encoder reads low only where prior was replaced by
     // preview bytes. Exact verification covers the whole receiver plane.
     const auto edit=correct("B8inside+A24outside-B24",prior,low,high,mask);
-    std::cout<<"liftSelector wire_B="<<wire.size()<<" raw_B="<<body.size()
+    std::cout<<"liftSelector wire_B="<<wire.size()<<" raw_B="<<bill.raw
              <<" changed_tiles="<<tiles.size()<<" copy_B="<<tiles.size()*256*3
              <<" refinement_B="<<edit<<" total_B="<<wire.size()+edit
              <<" oldRejected=1 previewRejected=1\n";
