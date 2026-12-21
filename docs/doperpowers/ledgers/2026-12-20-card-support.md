@@ -508,6 +508,35 @@ within their respective criteria. The revision retains no earlier
 film; it still requires the source descriptions to regenerate the
 prior and current schedules. No persistence or crash-recovery claim.
 
+### Rebuild a changed paint without rerendering the whole frame
+
+For edits not proved to be simple translations, take the union of
+the old and new visible supports of every changed mark across the
+eight midpoints and the opening. Recompute all nine samples in a
+single enclosing interval per affected row. A disjoint move must
+erase its old footprint too. A changed blocker can change picks on
+black background, so it still selects the entire frame.
+
+[Same eight states](2026-12-20-card-support/cross-interval.counts)
+at `0cb8ef59f`. The whole-row arm failed the localized paint
+control at `445b82d90`. The clipped fold kept all packed outputs
+exact, including the no-op. Compare only the rebuild portion:
+
+| Transition | Packed writes, full → interval | Of which interval gaps | Fold spans, full → interval |
+|---|---:|---:|---:|
+| 2→3 | 1,536 → 343 | 33 | 1,905 → 1,426 |
+| 3→2 | 1,536 → 343 | 33 | 1,903 → 1,424 |
+| 1→0 | 24,576 → 7,899 | 740 | 28,672 → 23,632 |
+| 0→2 | 24,576 → 7,899 | 740 | 31,843 → 27,766 |
+
+The four-frame patch on 2↔3 still costs another 757 scalar
+solves and 93 writes. Across the chain including cold setup,
+fold input sites fell from 691,200 to 369,540, but **footprint
+integrations stayed at 31,416**. The interval selector pays for
+both versions at every step: 1→0 alone added 36,864 shape axes
+and 59,986 visibility inequalities. Do not read a write reduction
+as an elapsed speedup.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
