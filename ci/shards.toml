@@ -3,7 +3,7 @@
 # test not listed weighs `default`. A stale figure costs balance, never coverage: every test lands in
 # exactly one slice whatever it weighs. Release: means of the hosted runs 49468995259, 49528496288 and 49530342964 (unit's
 # ctest.log), the loop model's shards from 49865097229. Sanitize: the unit-sanitize logs
-# of 49888833652 (the loop model's shards from 50515074417, with #463's cases), where a hosted
+# of 49888833652 (the loop model's shards from 50515074417, with #463's cases; shard 10 as #455's cases make it), where a hosted
 # slice runs one test per CPU (ci/jobs.d/k0.toml), rounded up,
 # tests at or under `default` left out; at the preset's 8 jobs on 4 vCPU a test's time moved with
 # its slice's neighbours (one took 675 s in one run and 1,283 s in the next). A lane's ctest log
@@ -86,6 +86,7 @@ pld_eval_trail_test = 89
 pld_loop_model_test_shard_15 = 88
 pld_loop_model_test_shard_4 = 88
 pld_loop_model_test_shard_3 = 76
+pld_loop_model_test_shard_10 = 68
 pld_daemon_session_python = 65
 pld_loop_model_test_shard_16 = 63
 pld_daemon_cli_python = 61
@@ -104,7 +105,6 @@ pld_graph_check_script_test = 33
 pld_eval_paths_test = 31
 pld_gpu_core_test = 31
 pld_graph_key_test = 24
-pld_loop_model_test_shard_10 = 23
 pld_loop_model_test_shard_12 = 21
 pld_tier0_fixtures = 19
 pld_gpu_battery_flow_apple = 18
