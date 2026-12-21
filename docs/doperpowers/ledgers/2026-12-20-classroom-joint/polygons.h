@@ -318,6 +318,14 @@ struct Geometry {
     long scans=0,visible=0,peakMap=0,peakCells=0;
     std::vector<Cell> solve(const World& w,const Camera& c,const std::vector<Pixel>& sites,
                             const std::vector<link::Decoded>& rows,const std::vector<bool>& hard){
+        return solveWith(w,c,sites,rows,hard,[](const auto&,auto&){},
+                         joint::rank_detail::emit,[](const auto&){});
+    }
+    // Vary only the discovery of ordered ranked events. Keep the
+    // established reduction, clip order and proof checks in one place.
+    std::vector<Cell> solveWith(const World& w,const Camera& c,const std::vector<Pixel>& sites,
+                                const std::vector<link::Decoded>& rows,const std::vector<bool>& hard,
+                                auto begin,auto emitFace,auto sealed){
         namespace sd=room::joint::sparse_detail;
         namespace rd=room::joint::rank_detail;
         namespace co=room::moments::cone;
@@ -336,6 +344,7 @@ struct Geometry {
         visible+=long(keys.size());
         peakMap=std::max(peakMap,long(keys.capacity()*sizeof(Pixel)+back.capacity()*sizeof(int)));
         rd::Grid q(keys,dispatch.traffic);
+        begin(keys,q);
         polygon_detail::Select::Pool pool;
         auto& bill=dispatch.bill;
         auto& d=bill.query;
@@ -350,11 +359,12 @@ struct Geometry {
             for(int j=node.begin;j<node.end;++j){
                 ++g.leaves;
                 int id=w.indices[j];
-                rd::emit(c,global,w.triangles[id],id,q,bill);
+                emitFace(c,global,w.triangles[id],id,q,bill);
                 pool.cache(c,global,w.triangles[id],id,q.spans.size());
             }
         };
         visit(visit,0);
+        sealed(q);
         std::vector<sd::Raw> raw;
         auto& s=bill.work;
         long polyBytes=0;
