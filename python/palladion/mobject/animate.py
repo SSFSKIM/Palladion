@@ -48,6 +48,7 @@ from __future__ import annotations
 import copy
 import itertools
 import numbers
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -690,9 +691,11 @@ def _recorded(x):
         return x
     if isinstance(x, np.ndarray):
         return x.copy()
-    if type(x) in (list, tuple, set, frozenset):
+    if type(x) in (tuple, set, frozenset):
         return type(x)(_recorded(y) for y in x)
-    if type(x) is dict:
+    if isinstance(x, Sequence) and not isinstance(x, (str, bytes, tuple)):
+        return [_recorded(y) for y in x]
+    if isinstance(x, dict):
         return {k: _recorded(y) for k, y in x.items()}
     if isinstance(x, tuple) and hasattr(x, "_make"):  # a named tuple
         return type(x)._make(_recorded(y) for y in x)

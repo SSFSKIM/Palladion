@@ -76,3 +76,20 @@ def test_deferred_animations_keep_their_recorded_arguments(make):
         return s.to_wire()
 
     assert build(True) == build(False)
+
+
+@pytest.mark.parametrize("container", [lambda v: array("d", v), type("Vector", (list,), {})])
+@pytest.mark.parametrize("kind", ["shift", "color"])
+def test_a_deferred_call_owns_mutable_sequences(pld_ir, kind, container):
+    s = P.Scene(fps=10)
+    old, new = P.Dot(), P.Dot(key="new")
+    row = P.VGroup(old)
+    s.add(row)
+    s.play(P.ReplacementTransform(old, new))
+    vector = container([1., 0., 0.])
+    s.play(row.animate.shift(vector) if kind == "shift" else P.FadeToColor(row, vector))
+    vector[0] = 0.
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    value = center(ev, "new") if kind == "shift" else ev.prop("new", "fill_color", -1)
+    np.testing.assert_allclose(value, [1, 0, 0], atol=1e-12)
