@@ -71,3 +71,58 @@ reports separate collapsed and replay-saved counts. On rerunning
 parallax and the hold, the four published hashes for RGB and four
 for owners matched; only 1,488,384 held pixels were saved by replay,
 not the 62,208,000 already collapsed by the SDK.
+
+## Before expansion: compare ordered steps, not frame numbers
+
+[Second comparison](events.counts), `4f1009076`: same conditions,
+`pq-events` and `events.py`. Both frames' original opening and display
+snapshots are still evaluated and checked. The [representative
+bridge](../../../../perf/c11/pq_incremental/n1/events.inc) expands
+only consecutive runs of equal overlay steps, including owner and
+scene map, within one package and fixed view. New shutters restart
+the accumulator even when the first strip was just used by the
+previous shutter. The same ten RGB and opening hashes matched the
+first selected run and every channel bit, byte and label matched a
+new independent dense 16mid resolve.
+
+| Window | Builds including openings, original → event | Segments, original → event | Proof operand B, original → event incl rank flags |
+|---|---:|---:|---:|
+| Parallax | 34 → 34 | 4,761,517 → 4,761,517 | 415,963,224 → 294,433,544 |
+| Zoom | 34 → 34 | 45,842 → 45,842 | 18,835,392 → 15,415,022 |
+| Pulse | 34 → 34 | 172,126 → 172,126 | 31,025,504 → 28,314,719 |
+| Frame table | 34 → 3 | 367,446 → 32,417 | 34,529,664 → 1,285,415 |
+| Held | 4 → 1 | 559,368 → 139,842 | 0 → 0 |
+
+* The frame table has two display changes, not thirty. The middle
+  strip also supplies the next true opening. The two shutters still
+  seed separately: 468,767 pixel calls as before. Comparing the
+  ordered steps cost 42,820 field and 2,851,710 vector bytes. On
+  the hold, the SDK already collapsed 30 steps. All four remaining
+  snapshots were identical too. One shared colour/owner allocation
+  now serves both frames, 58,060,800 B instead of 116,121,600 B.
+* For continuous motion, the proof savings above come from comparing
+  equal-rank paints once per pair, not skipping source geometry.
+  Off-diagonal comparisons still read both full paints. Direct and
+  table masks agreed on every stored adjacent pair in the audit.
+  On the frame table, removing repeated steps first leaves 1,477,568
+  direct proof bytes; only the further reduction is rank sharing.
+* Sharing the exact half-word decode and terminal encode tables
+  costs 122,992 B per pair in this implementation. On parallax
+  8,323,049 decode reads filled 3,998 slots and 4,936,728 terminal
+  reads filled 584. Table reads alone cost 53,039,108 logical bytes.
+  Nonblack partial blends still need 2,379,474 direct channel
+  decodes; a terminal lookup cannot replace a split run.
+* **Do not build an ordinal geometry cache for these moving cases.**
+  After sealing, on changing display transitions, exact geometry
+  matched 0/66,510 ordinal tests on parallax and 0/480 on zoom. The
+  pulse matched 120/210 but only 1,740/152,641 expanded point
+  occurrences. That census counts points per draw, not unique
+  allocations or segments. A different approach would need to share
+  shape preparation across distinct effective transforms and check
+  device rounding, joins and sample coverage separately.
+
+The event path retains four source buffers and the representatives
+together. On parallax pre-audit peak RSS went **up** from 316,124 to
+324,856 KiB. Prefer the streaming version when this residency matters
+and the input has no consecutive holds. Neither the event counts nor
+the scalar transfer tables settle a native preset choice.
