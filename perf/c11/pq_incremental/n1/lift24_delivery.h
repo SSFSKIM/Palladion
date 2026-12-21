@@ -3,6 +3,7 @@
 // and one opening label plane from actual wire bytes. The receiver sees only
 // serialized selectors, never the planner. It has one or two old pictures.
 #include "correction_delivery.h"
+#include "lift24_labels.h"
 
 namespace pqlift::transit {
 namespace d=pqrefine::delivery::detail;
@@ -161,7 +162,9 @@ inline size_t combine(d::Image& prior,const d::Image& preview,const auto& low,co
 
 inline void compare(const auto& a,const auto& b){
     const auto mask=selection(b.tiles);
-    const size_t owners=labels(a.owners,b.owners,mask);
+    const size_t literal=labels(a.owners,b.owners,mask);
+    pqlabels::controls();
+    const size_t owners=pqlabels::check(a.owners,b.owners,b.tiles);
     // A24 is common. In the two-picture trial, retain A8 as well:
     // outside the proof domain B8 inherits A8 and B24 inherits A24.
     // With just A24, both rate transitions need a global comparison.
@@ -192,6 +195,7 @@ inline void compare(const auto& a,const auto& b){
         oneFinal=correct("B8-B24",only,b.pilot,b.final);
     }
     std::cout<<"liftDelivery tiles="<<b.tiles.size()<<" oldRGB8_B="<<g.count()*3
+             <<" literalLabels_B="<<literal<<" spanLabels_B="<<owners
              <<" oldLabels_B="<<g.count()*sizeof(U)<<" extraDonor_B="<<g.count()*3
              <<" standaloneA8_B="<<pilot.wire<<" standaloneA24_B="<<prior.wire
              <<" inverseStorage_B="<<inverseStorage<<" restoredTemp_B="<<final.pixels.size()
