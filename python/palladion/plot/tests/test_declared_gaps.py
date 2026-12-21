@@ -120,7 +120,10 @@ def test_reveal_tip_holds_at_the_near_edge_of_a_hole(executable, tmp_path, ends)
         np.testing.assert_allclose(start, [t, t*t], atol=1e-9)
         tangent = direction * np.array([1., 2*t])
         np.testing.assert_allclose(end - start, tangent / np.linalg.norm(tangent), atol=1e-9)
-        np.testing.assert_allclose(_runs(ev, frame)[-1][-1], start, atol=1e-8)
+        # Inside a chord the engine projects onto its certified polyline.
+        # At a gap the boundary itself must be present, not approximated.
+        tol = 1e-9 if 2 <= frame <= 6 else 2e-4
+        np.testing.assert_allclose(_runs(ev, frame)[-1][-1], start, rtol=0., atol=tol)
 
 
 def test_a_parameter_query_in_a_hole_is_not_the_reveal_tip():
