@@ -62,11 +62,24 @@ inline void gateControls() {
   }
   const auto& tip=out.steps[0].draws[1].path->points();
   check(std::any_of(tip.begin(),tip.end(),[](auto p){return p.x>0;}));
+  // Continue A across a group boundary, then keep B's true ordinal.
+  // If the predecessor is B instead, the owner change must survive.
+  Gate sameBoundary,differentBoundary;
+  const auto& steps=*snap.overlay()->steps();
+  sameBoundary.gather(snap,fetch,out,steps.Get(7));
+  check(out.steps.size()==3 && sameBoundary.index(0)==2 && sameBoundary.index(2)==6);
+  differentBoundary.gather(snap,fetch,out,steps.Get(3));
+  check(out.steps.size()==4 && differentBoundary.index(0)==0);
+  const auto prior=data;
+  const auto* previous=flatbuffers::GetRoot<s::FrameSnapshot>(prior.data())->overlay()->steps()->Get(7);
   scene.f.overlay->steps.resize(1);
   data=scene.pack();
   Gate held;
   held.gather(*flatbuffers::GetRoot<s::FrameSnapshot>(data.data()),fetch,out);
   check(out.steps.size()==1 && held.index(0)==0 && out.steps[0].draws.size()==5);
+  Gate continued;
+  continued.gather(*flatbuffers::GetRoot<s::FrameSnapshot>(data.data()),fetch,out,previous);
+  check(out.steps.empty() && out.paths.empty());
   scene.step();
   data=scene.pack();
   bool refused=false;
@@ -84,6 +97,6 @@ inline void gateControls() {
   } catch (const std::length_error&) { refused=true; }
   check(refused);
   std::cout<<"progressGateControls resource_cap=1 starts=0,2,4,6 owner=1 clear=1 return=1 miter=1 guard=1"
-             " winding=1 fallback=1 held=1 extent=1 exact=1\n";
+             " winding=1 fallback=1 held=1 extent=1 continued=1 exact=1\n";
 }
 } // namespace pqprogress

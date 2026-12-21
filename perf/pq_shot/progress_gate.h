@@ -34,7 +34,7 @@ class Gate {
   // Validated snapshots from holdout_slice, one immutable package,
   // resolver and view. Skip only equal *whole* consecutive steps. The
   // returning A in A,B,A must still be a new event, even if B is blank.
-  void plan(const schema::FrameSnapshot& snap) {
+  void plan(const schema::FrameSnapshot& snap,const schema::OverlayStep* previous) {
     if (stored) throw std::logic_error("one stream per progress gate");
     const auto* steps=snap.overlay() ? snap.overlay()->steps() : nullptr;
     if (!steps || (steps->size()!=1 && steps->size()!=8 && steps->size()!=16))
@@ -49,7 +49,8 @@ class Gate {
       // sizes and inline copies before entering the allocating bridge.
       if (n>4096) throw std::length_error("progress pose draw budget");
       work.stored_draws+=n;
-      if (j && proof.same(*steps->Get(j-1),*step)) continue;
+      const auto* prior=j?steps->Get(j-1):previous;
+      if (prior && proof.same(*prior,*step)) continue;
       starts[runs++]=j;
       work.inputs+=n;
       for (uint32_t i=0;i<n;++i) {
@@ -122,8 +123,12 @@ class Gate {
     if (run>=runs) throw std::out_of_range("progress run");
     return int(starts[run]);
   }
-  void gather(const schema::FrameSnapshot& snap,const PathResource& fetch,OverlayLists& out) {
-    plan(snap);
+  // Only consecutive groups of ONE stream may supply a predecessor.
+  // It must remain live through this call; no pointer is retained.
+  // An entirely held group emits no list and inherits the last program.
+  void gather(const schema::FrameSnapshot& snap,const PathResource& fetch,OverlayLists& out,
+              const schema::OverlayStep* previous=nullptr) {
+    plan(snap,previous);
     decode(snap,1920,1080,[&](const auto& h) {
       const auto data=fetch(h);
       ++work.fetches;
