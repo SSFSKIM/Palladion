@@ -158,7 +158,9 @@ inline Bill repair(EditIndex& index,const Picture& after,const vector<Region>& r
             if(!had&&!now[id])continue;
             b.masks+=had;
             const Bits old=had?v[at].bits:0;
-            const Bits next=old|now[id];
+            // A repair replaces memberships, not whole tiles. Keep
+            // untouched neighbours even on a tile becoming mostly sky.
+            const Bits next=(old&~touched)|now[id];
             if(next==old)continue;
             b.added+=std::popcount(next&~old);
             b.removed+=std::popcount(old&~next);
@@ -239,9 +241,16 @@ inline void repostControls(){
     const int last=site({312,176});
     const vector<Tile::Region> first{{last,~Bits{0}},{24,1},{32,1},{0,1},{64,1},
                                      {48,1},{0,3},{96,1},{0,0}};
-    apply(first);apply(first);
+    apply(first);
+    // Include a valid but out-of-scope word. An opportunistic whole
+    // tile refresh or dense rebuild would contaminate the index here.
+    set(7,7,sphere);
+    const auto same=repost_detail::repair(index,film,first);
+    set(7,7,pane|front);
+    curved::insist(same.scans==39&&!same.added&&!same.removed,"repost footprint");
+    check();
     set(7,7,0);set(319,179,0);set(1,0,sphere|front);
-    apply({{0,Bits{1}<<63|2},{last,Bits{1}<<31}});
+    apply({{0,(Bits{1}<<63)|2},{last,Bits{1}<<31}});
     for(int x=0;x<128;x+=8)set(x,0,pane);
     vector<Tile::Region> wide;
     for(int x=0;x<128;x+=8)wide.push_back({x,1});
