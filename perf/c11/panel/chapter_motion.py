@@ -128,3 +128,35 @@ def report(rows, roster, scenes):
                 series={k: group(pool) for k, pool in series(chapters).items()},
                 scene_counts=source, scenes_to_masters=forecast(source, common.values()),
                 transfer=predictions, excerpts=window_draw.report(blocks_by_chapter), chapters=chapters)
+
+
+def directory_bias(chapters, base):
+    if chapters.keys() != base.keys():
+        raise ValueError("different chapter populations")
+    seen = group({p: c for p, c in chapters.items() if base[p]["old"]})
+    unseen = group({p: c for p, c in chapters.items() if not base[p]["old"]})
+    return dict(present=seen, absent=unseen)
+
+
+ARCHIVE = "4cba489a233a324993e5bff376add1c5d85523714f4974ce83bed7dec711f39c"
+
+
+def load():
+    data = gzip.decompress(Path(__file__).with_name("chapter-motion.jsonl.gz").read_bytes())
+    if hashlib.sha256(data).hexdigest() != ARCHIVE:
+        raise ValueError("different chapter motion archive")
+    return list(map(json.loads, data.splitlines()))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--collect", nargs=2, type=Path, metavar=("PROBE", "REFERENCE_ROOT"))
+    args = parser.parse_args()
+    if args.collect:
+        for r in collect(*args.collect):
+            print(json.dumps(r, separators=(",", ":")), flush=True)
+    else:
+        from . import motion, scene_roster
+        result = report(load(), masters.load(), motion.load())
+        result["directory"] = directory_bias(result["chapters"], scene_roster.load())
+        print(json.dumps(result, indent=2))

@@ -86,3 +86,27 @@ def test_transfer_leaves_all_unseen_chapters_out_of_calibration():
     assert result["transfer"]["physics"]["y_broad"]["signed_total_error"] == -.9
     assert result["transfer"]["remaining"]["broad"]["actual"] == 72
     assert result["excerpts"]["tiles"]["total"] == 130*41*6
+
+
+def test_directory_bias_counts_each_chapter_once_even_with_partial_movies():
+    from perf.c11.panel.chapter_motion import directory_bias
+    base = {"a": dict(old=[["A", True]]), "b": dict(old=[]), "c": dict(old=[["C", False]])}
+    values = {p: dict(pairs=n, active=n//2, broad=n//4, tiles=n, area=n,
+                      y_active=n//2, y_broad=n//4, y_tiles=n, y_area=n) for p, n in zip("abc", [40, 80, 120])}
+    result = directory_bias(values, base)
+    assert result["present"]["totals"]["pairs"] == 160
+    assert result["absent"]["totals"]["pairs"] == 80
+    with pytest.raises(ValueError):
+        directory_bias(values, {"a": base["a"], "b": base["b"]})
+
+
+def test_offline_census_preserves_the_master_and_scene_denominators():
+    from perf.c11.panel import chapter_motion as c, masters, motion, scene_roster
+    result = c.report(c.load(), masters.load(), motion.load())
+    assert result["calibration"]["n"] == 51
+    assert result["excerpts"]["pairs"] == 2940915-155
+    assert result["passed"]["n"] == 149
+    assert result["all"]["n"] == 155
+    assert c.directory_bias(result["chapters"], scene_roster.load())["absent"]["n"] == 35
+    for field in ("active", "broad", "tiles"):
+        assert result["excerpts"][field]["total"] == result["all"]["totals"][field]
