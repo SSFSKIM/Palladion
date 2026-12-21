@@ -1,0 +1,278 @@
+{
+  "name": "classroom",
+  "family": "3d",
+  "project": "japanese-classroom",
+  "asset_family": "novazeeke-classroom",
+  "split": "development",
+  "features": [
+    "opaque",
+    "indexed-mesh",
+    "dolly",
+    "occlusion",
+    "holds"
+  ],
+  "frames": 300,
+  "fps": 30,
+  "script": "perf/c11/library/classroom/scene.py",
+  "inputs": {
+    "perf/c11/library/classroom/scene.py": "d5d7dafb55512e509dcfc1eb32c731d120c1a25851f7540758861cc8baa77d26",
+    "perf/c11/library/classroom/geometry.json.gz": "f1f3df1cab328b1807ddceffb26bdee9d0f0562a7dfc6daeb4a0f0524a0d4b9d"
+  },
+  "input_sha256": "54c9f3eb1e89821ade894a2a448f09361060e6dd6548fe828e5af01ed8f943e1",
+  "edit": "material",
+  "edit_sha256": "54df0bd22b2145e60b465d6f2098434b5a67ffd3eec63c49660b3a719dabf7ec",
+  "visual_match": null,
+  "cpu": {
+    "first": {
+      "package_hash": "2f0569c3c0ec433f5e943a00f6a30614c6d1dbc60f874eb522a72a422421282e",
+      "schema_version": 33,
+      "positions": 300,
+      "nodes": {
+        "Group": 1,
+        "Surface": 79,
+        "Light": 2,
+        "Tracker": 1,
+        "Camera": 1
+      },
+      "blobs": 0,
+      "key_digest": "2363bd2965eaf424c344b98ec6b874b35d162730568a96e6ddfe746d2497bb01",
+      "distinct": 241,
+      "runs": 241
+    },
+    "edit": {
+      "package_hash": "4a10b89fa19248b467365bb027841b3f84e246c7ab3e2554adb0a973bd21e5cb",
+      "schema_version": 33,
+      "positions": 300,
+      "nodes": {
+        "Group": 1,
+        "Surface": 79,
+        "Light": 2,
+        "Tracker": 1,
+        "Camera": 1
+      },
+      "blobs": 0,
+      "key_digest": "549c3716c2e39ca944e02e91570d4a01b68fd329dc143001ce22ecde3009352d",
+      "distinct": 241,
+      "runs": 241
+    }
+  },
+  "shared_keys": 0,
+  "views": [
+    {
+      "frame": 0,
+      "height": 180,
+      "meshes": 56,
+      "triangles": 4026,
+      "target_alone": 22,
+      "target_visible": 0
+    },
+    {
+      "frame": 0,
+      "height": 1080,
+      "meshes": 65,
+      "triangles": 9653,
+      "target_alone": 714,
+      "target_visible": 0
+    },
+    {
+      "frame": 0,
+      "height": 2160,
+      "meshes": 65,
+      "triangles": 10815,
+      "target_alone": 2854,
+      "target_visible": 0
+    },
+    {
+      "frame": 60,
+      "height": 180,
+      "meshes": 55,
+      "triangles": 3835,
+      "target_alone": 25,
+      "target_visible": 1
+    },
+    {
+      "frame": 60,
+      "height": 1080,
+      "meshes": 65,
+      "triangles": 8471,
+      "target_alone": 754,
+      "target_visible": 13
+    },
+    {
+      "frame": 60,
+      "height": 2160,
+      "meshes": 65,
+      "triangles": 9359,
+      "target_alone": 3071,
+      "target_visible": 63
+    },
+    {
+      "frame": 90,
+      "height": 180,
+      "meshes": 54,
+      "triangles": 3287,
+      "target_alone": 28,
+      "target_visible": 28
+    },
+    {
+      "frame": 90,
+      "height": 1080,
+      "meshes": 62,
+      "triangles": 7473,
+      "target_alone": 950,
+      "target_visible": 744
+    },
+    {
+      "frame": 90,
+      "height": 2160,
+      "meshes": 62,
+      "triangles": 8256,
+      "target_alone": 3735,
+      "target_visible": 3014
+    },
+    {
+      "frame": 120,
+      "height": 180,
+      "meshes": 45,
+      "triangles": 2537,
+      "target_alone": 44,
+      "target_visible": 33
+    },
+    {
+      "frame": 120,
+      "height": 1080,
+      "meshes": 55,
+      "triangles": 4894,
+      "target_alone": 1348,
+      "target_visible": 1102
+    },
+    {
+      "frame": 120,
+      "height": 2160,
+      "meshes": 55,
+      "triangles": 5458,
+      "target_alone": 5608,
+      "target_visible": 4606
+    },
+    {
+      "frame": 150,
+      "height": 180,
+      "meshes": 31,
+      "triangles": 1555,
+      "target_alone": 60,
+      "target_visible": 46
+    },
+    {
+      "frame": 150,
+      "height": 1080,
+      "meshes": 37,
+      "triangles": 2325,
+      "target_alone": 2429,
+      "target_visible": 1957
+    },
+    {
+      "frame": 150,
+      "height": 2160,
+      "meshes": 37,
+      "triangles": 2483,
+      "target_alone": 9592,
+      "target_visible": 7944
+    },
+    {
+      "frame": 180,
+      "height": 180,
+      "meshes": 17,
+      "triangles": 332,
+      "target_alone": 150,
+      "target_visible": 110
+    },
+    {
+      "frame": 180,
+      "height": 1080,
+      "meshes": 17,
+      "triangles": 438,
+      "target_alone": 5078,
+      "target_visible": 4143
+    },
+    {
+      "frame": 180,
+      "height": 2160,
+      "meshes": 17,
+      "triangles": 449,
+      "target_alone": 20277,
+      "target_visible": 16697
+    },
+    {
+      "frame": 210,
+      "height": 180,
+      "meshes": 5,
+      "triangles": 60,
+      "target_alone": 383,
+      "target_visible": 318
+    },
+    {
+      "frame": 210,
+      "height": 1080,
+      "meshes": 5,
+      "triangles": 106,
+      "target_alone": 13957,
+      "target_visible": 11776
+    },
+    {
+      "frame": 210,
+      "height": 2160,
+      "meshes": 5,
+      "triangles": 107,
+      "target_alone": 55770,
+      "target_visible": 47019
+    },
+    {
+      "frame": 240,
+      "height": 180,
+      "meshes": 5,
+      "triangles": 81,
+      "target_alone": 1365,
+      "target_visible": 1223
+    },
+    {
+      "frame": 240,
+      "height": 1080,
+      "meshes": 5,
+      "triangles": 100,
+      "target_alone": 48671,
+      "target_visible": 43738
+    },
+    {
+      "frame": 240,
+      "height": 2160,
+      "meshes": 5,
+      "triangles": 101,
+      "target_alone": 194620,
+      "target_visible": 174918
+    },
+    {
+      "frame": 270,
+      "height": 180,
+      "meshes": 5,
+      "triangles": 95,
+      "target_alone": 2958,
+      "target_visible": 2814
+    },
+    {
+      "frame": 270,
+      "height": 1080,
+      "meshes": 5,
+      "triangles": 107,
+      "target_alone": 106296,
+      "target_visible": 101100
+    },
+    {
+      "frame": 270,
+      "height": 2160,
+      "meshes": 5,
+      "triangles": 107,
+      "target_alone": 425127,
+      "target_visible": 404330
+    }
+  ]
+}

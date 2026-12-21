@@ -50,7 +50,8 @@ def test_one_revision_changes_only_the_private_script(tmp_path):
         suite.edit(shot, dest)
 
 
-@pytest.mark.parametrize("name,sidecar", [("flask", "input.json"), ("discs", "geometry.json.gz")])
+@pytest.mark.parametrize("name,sidecar", [("flask", "input.json"), ("discs", "geometry.json.gz"),
+                                           ("classroom", "geometry.json.gz")])
 def test_required_data_is_staged_and_binds_both_versions(name, sidecar, tmp_path, monkeypatch):
     from perf.c11 import suite
     shot, = suite.catalog([name])["shots"]

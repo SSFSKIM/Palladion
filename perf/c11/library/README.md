@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 29 timelines cover **42,039 positions**, and the edits
+The 30 timelines cover **42,339 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 21 origin groups and eight asset labels
+used by W-illus) visible. The 22 origin groups and nine asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -30,6 +30,11 @@ necessarily every picture. Select `area_scale_native`, `row_swap_native`,
 The historical limitations below refer to the original scores. The native
 row swap restores the white arc and the standing wave keeps arrowheads
 attached through the fades.
+
+The [opaque classroom](classroom/README.md) adds one artist-built set
+and a moving camera. The development subset now covers 26 timelines
+and 1,126.1 seconds. Keep earlier coverage fractions with the inventories
+they measured.
 
 ## What the edits exercise
 

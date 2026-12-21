@@ -101,9 +101,13 @@ SHOTS = {
                   "inverted-stroke", "FLIP_WIDTH = 7", "FLIP_WIDTH = 10"),
     "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
                       "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
+    "classroom": ("3d", "japanese-classroom", "novazeeke-classroom", 300, 30,
+                  "opaque indexed-mesh dolly occlusion holds", "material",
+                  "classroom(revised=False)", "classroom(revised=True)"),
 }
 
-SIDECARS = {"squeeze": "checkpoints.json", "flask": "input.json", "discs": "geometry.json.gz"}
+SIDECARS = {"squeeze": "checkpoints.json", "flask": "input.json", "discs": "geometry.json.gz",
+            "classroom": "geometry.json.gz"}
 
 
 def _inputs(path):
