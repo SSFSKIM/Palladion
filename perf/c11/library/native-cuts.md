@@ -5,14 +5,16 @@
 motion count and ink overlap miss a real paint-order error. Keep both
 identity and picture checks. Neither times a renderer.
 
-These are new versions of six development shots from **five** existing
+These are new versions of eight development shots from **seven** existing
 chapters. Select one version per timeline. The default inventory and
 historical inputs are unchanged. Together with the [recap](recap/native/README.md)
-there are now seven native replacements for the eleven [historical
+there are now nine native replacements for the eleven [historical
 clock users](../../../docs/doperpowers/ledgers/2026-12-20-p1-c3-native-cuts.md#timing-edits-and-clock-migration).
 The native scores anchor actions in frames, not by switching clock
 flags or rounding each wait. They preserve the old edits and total
-lengths. All are silent.
+lengths. All are silent. The remaining two legacy scores are A1
+excerpts, not development cases. Do not retire the historical clock
+or change earlier timing inputs based on this comparison.
 
 ## Same index, different version
 
@@ -29,6 +31,8 @@ are the same for those versions. No comparison across edits in this table.
 | [mvt_native](mvt/native/comparison.json) | 2,115 | 0 | 0 | 0 |
 | [linearity_native](linearity/native/comparison.json) | 2,394 | 0 | 0 | 0 |
 | [tangent_native](tangent/native/comparison.json) | 2,400 | 2,028 | 2,028 | 2,029 |
+| [tetrahedron_native](tetrahedron/native/comparison.json) | 872 | 860 | 860 | 861 |
+| [projectile_native](projectile/native/comparison.json) | 3,025 | 2,879 | 2,181 | 2,879 |
 
 The default overlay probe compares transparent 1080p RGBA float bytes
 only where one-step keys differ, assuming equal keys yield equal
@@ -109,6 +113,35 @@ new one-step keys in each version.
 None of these results transfer elapsed times. The two key-identical
 migrations need not cost the same to build or evaluate.
 
+## Two motion clocks in the same picture
+
+**Tetrahedron.** The [native score](tetrahedron/native/scene.py)
+keeps two computed charge trajectories. A separate track advances
+the turn only during motion, preserving the repeated poses even
+after the angle settles. The readout follows the title through
+the pulse and centres the hundreds digit. The angle is 90° at 321,
+90.8° at 322 and 109.5° at 588. This is a depth-sorted **2D**
+projection, not another renderer 3D case. [Movie ink overlap](tetrahedron/native/motion.json)
+rises from 95.77% to 99.76%. Broad counts are unchanged: six matched,
+two extra at 850 and 851 in the fade.
+
+**Projectile.** The [flight](projectile/native/scene.py) now has
+a cubic trail one pose behind the ball, a tracker for the slow
+replay and a range arrow that opens from the centre. The ball
+really does appear at landing as the arrows reset, then jump to
+launch at 1304. It also stays about 69 pixels short of landing
+on [2701,2720). The package test checks the ball itself at both
+cuts. The closed form preserves the film's vertical integration
+offset (−0.006 m at landing); it isn't an ideal ballistic path.
+[Movie ink overlap](projectile/native/motion.json) goes from
+98.80% to 98.84%, and the worst nonempty frame from 93.55% to
+95.80%. No broad transitions in any version. Of 2,879 different
+keys, 698 have identical overlays at the same position.
+
+The ordinary colour edits still change 756 and 2,978 one-step
+positions respectively in either score. These are different
+questions from the migration counts in the table.
+
 ## Would a populated cache help?
 
 Standing Wave, one step, no evictions. Count distinct items **absent**
@@ -137,7 +170,8 @@ Linux release at `de04ca0a8` (determinant comparisons), `7d5644189`
 (movie comparisons and wave comparison), `1a1abeca0` (wave reuse,
 same package hashes and matching comparison). The calculus comparisons
 and movie probes use `7d6c52755` (mvt, tangent) and `fe6a6cc97`
-(linearity) with the same release tools. The movie probes verify
+(linearity); the molecule and projectile use `35aa3fd73` with
+the same release tools. The movie probes verify
 the input SHA-256 from the historical shot's source.json. The 1080p
 [luma probe](../panel/motion_pair.py) counts a broad pair when at
 least 1% of samples differ by 16 codes or more. Ink is Y′ ≥ 60;
@@ -148,7 +182,7 @@ tools/env cmake --build --preset release --target palladion palladiond pld-ir pl
 tools/env python3 -B -m perf.c11.cut_compare area_scale_native
 tools/env python3 -B -m perf.c11.cut_compare row_swap_native
 tools/env python3 -B -m perf.c11.cut_compare standing_wave_native --reuse
-for name in mvt_native linearity_native tangent_native; do
+for name in mvt_native linearity_native tangent_native tetrahedron_native projectile_native; do
     tools/env python3 -B -m perf.c11.cut_compare "$name"
 done
 tools/env python3 -B -m perf.c11.panel.motion_pair "$BASE_SCENE_MP4" "$NATIVE_NAME"
