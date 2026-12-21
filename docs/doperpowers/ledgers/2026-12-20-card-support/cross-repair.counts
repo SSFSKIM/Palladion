@@ -1,0 +1,27 @@
+# Selected lines, same flags as cross-interval.counts
+# 0067d22370ff903a5656a58b44491a543305d19b prior one-step scalar repair, old and new
+stackSamples policy=centre pixels=218 blockTests=872 blockDepths=289 blocks=289 inkDepths=1744 outside=373 occluded=301 eligible=1070 pointTests=0 pointMiss=0 fractions=313 layerStores=313 dropped=59 laneLayers=845 orderTests=166 depthTies=0 greenFirst=147 laneHalfRG=872 meanHalfRG=75
+stackSamples policy=centre pixels=2410 blockTests=9640 blockDepths=2904 blocks=2904 inkDepths=19280 outside=3002 occluded=2956 eligible=13322 pointTests=0 pointMiss=0 fractions=3679 layerStores=3679 dropped=1052 laneLayers=9281 orderTests=1338 depthTies=0 greenFirst=1103 laneHalfRG=9640 meanHalfRG=629
+# 58e315789de68a624b8ff92dc883b064256664ae clipped fold plus isolated streamed patches
+crossChain from=-1 to=1 reuseFrames=0 repaired=0 rebuilt=16 foldSpans=31836 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=24576 holes=0 prefix=25088 shapeAxes=0 walls=0 divisions=0 image_B=196608 exact=24576
+crossChain from=1 to=2 reuseFrames=7 repaired=9 rebuilt=0 foldSpans=0 old=268 new=2164 tags=248 solves=2680 patchWrites=354 pickOnly=3 foldWrites=0 holes=0 prefix=0 shapeAxes=9344 walls=5678 divisions=4053 image_B=196608 exact=24576
+crossPatch solves=2680 axes=10677 blockTests=9688 inkDepths=13704 stores=2935 fractions=2500 tagsWithInkCandidate=241 noInk=103 streamed=2405 multi=95 walls=2595
+crossChain from=2 to=3 reuseFrames=11 repaired=4 rebuilt=1 foldSpans=1426 old=43 new=627 tags=87 solves=757 patchWrites=93 pickOnly=1 foldWrites=343 holes=33 prefix=363 shapeAxes=5888 walls=5467 divisions=3712 image_B=196608 exact=24576
+crossPatch solves=757 axes=3028 blockTests=2704 inkDepths=3167 stores=735 fractions=674 tagsWithInkCandidate=86 noInk=22 streamed=670 multi=4 walls=678
+crossChain from=3 to=2 reuseFrames=11 repaired=4 rebuilt=1 foldSpans=1424 old=43 new=627 tags=87 solves=757 patchWrites=93 pickOnly=1 foldWrites=343 holes=33 prefix=363 shapeAxes=5888 walls=5467 divisions=3712 image_B=196608 exact=24576
+crossPatch solves=757 axes=3028 blockTests=2665 inkDepths=3115 stores=722 fractions=687 tagsWithInkCandidate=86 noInk=35 streamed=664 multi=23 walls=710
+crossChain from=2 to=2 reuseFrames=16 repaired=0 rebuilt=0 foldSpans=0 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=0 holes=0 prefix=0 shapeAxes=0 walls=0 divisions=0 image_B=196608 exact=24576
+crossChain from=2 to=1 reuseFrames=7 repaired=9 rebuilt=0 foldSpans=0 old=268 new=2164 tags=248 solves=2680 patchWrites=354 pickOnly=3 foldWrites=0 holes=0 prefix=0 shapeAxes=9344 walls=5678 divisions=4053 image_B=196608 exact=24576
+crossPatch solves=2680 axes=10704 blockTests=9781 inkDepths=13934 stores=2997 fractions=2391 tagsWithInkCandidate=244 noInk=69 streamed=2327 multi=64 walls=2455
+crossChain from=1 to=0 reuseFrames=0 repaired=0 rebuilt=16 foldSpans=23632 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=7899 holes=740 prefix=8278 shapeAxes=36864 walls=59986 divisions=28015 image_B=196608 exact=24576
+crossChain from=0 to=2 reuseFrames=0 repaired=0 rebuilt=16 foldSpans=27766 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=7899 holes=740 prefix=8279 shapeAxes=36864 walls=59988 divisions=28013 image_B=196608 exact=24576
+crossEditWork oldColour=218 newColour=2162 newOpening=248 directSolves=2628 denseScalar=221184 netScalarSaved=218556 visited=388 writes=354 colourOnly=341 both=10 pickOnly=3 heldReads_B=832 endpointRead_B=3104 endpointWrite_B=2832
+crossPatch solves=2628 axes=10469 blockTests=9486 inkDepths=13356 stores=2886 fractions=2496 tagsWithInkCandidate=241 noInk=101 streamed=2404 multi=92 walls=2588
+crossEditStorage endpoint_B=8 image_B=196608 coldHolds_B=4096 coldRow_B=1368 editMasks_B=72 schedules_B=4320 plan_B=36 solvers_B=368 meter_B=208
+crossEditExact versions=2 pixelsEach=24576 scalarSolves=442368 colours=351 picks=13 pickOnly=3 opening12=1 auditCopy_B=196608 mismatches=0
+crossEditPASS variants=1,2
+crossCase variant=0 poses=196608 openings=24576 firstMidpointWrong=101 maxJointError=2.55351e-15 policyDiff=934 maxCode=89
+crossCase variant=1 poses=196608 openings=24576 firstMidpointWrong=58 maxJointError=1.38778e-15 policyDiff=1315 maxCode=45
+crossCase variant=2 poses=196608 openings=24576 firstMidpointWrong=62 maxJointError=1.38778e-15 policyDiff=1323 maxCode=45
+crossCase variant=3 poses=196608 openings=24576 firstMidpointWrong=60 maxJointError=1.38778e-15 policyDiff=1322 maxCode=45
+crossPASS

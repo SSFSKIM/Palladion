@@ -563,6 +563,28 @@ results and full-case sample checks still passed. This changes
 the fold, **not** the isolated scalar evaluations in a rim patch,
 the independent reference, or the alternative joint solver.
 
+### Carry the same edge calculation through sparse repairs
+
+[Isolated solve](2026-12-20-card-support/cross-repair.counts),
+`58e315789`. Use the detailed pixel branch without row setup.
+Opening-only repair still needs whole-pixel coverage for the layer
+alpha, but only the first depth lane and no colour averaging.
+The four-lane baseline at `22781df1d` failed the opening work check.
+On all four variants, 786,432 isolated midpoint colours and
+98,304 isolated opening IDs matched the scalar sample model exactly.
+The separate full-fold audit still checks colour and ID at every
+site. No change to the joint arm.
+
+The four sparse transitions across the eight states need 6,874
+individual solves. These made 33,920 ink depth evaluations, 6,252
+footprint integrations and 6,438 wall passes (6,066 single-wall
+cases). The cumulative 31,416 integrations in the full and interval
+folds above are **additional** work. On the separate one-step
+certified donor control the same 2,628 solves went from 21,024 to
+13,356 ink depth evaluations and 3,992 to 2,496 integrations. The
+new route also did 10,469 shape-axis tests. None of these counters
+price a production shader or establish elapsed gains.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
