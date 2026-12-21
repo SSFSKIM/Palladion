@@ -29,6 +29,7 @@
 #include "progress_light.h"
 #include "progress_replay.h"
 #include "progress_check.h"
+#include "progress_repeat.h"
 #include "perf/pq_shot/progress_gate.h"
 #include "refine_delivery.h"
 
@@ -149,18 +150,28 @@ struct Source {
 
     // Each stream owns its proof and both rotating pages. The first
     // residual starts from transparent, not from the last pilot pose.
-    ir::Hash batch(int frame,Pass pass,Clock times,r::History* history,auto stock){
+    ir::Hash batch(int frame,Pass pass,Clock times,r::History* history,auto stock,r::Repeat* repeatProof=nullptr){
         const bool opening=pass==Pass::Opening||pass==Pass::CheckOpening;
         const bool extra=pass==Pass::Extra;
         const bool dense=pass==Pass::CheckOpening||pass==Pass::CheckPilot||pass==Pass::CheckFull;
         const char* arm=names[int(pass)];
         need(times.size()==(opening?1u:extra?16u:8u)&&bool(history)==(!opening&&!dense),
              "invalid progress batch");
-        const auto data=eval::holdout_slice(e,frame,times,opening);
+        auto data=eval::holdout_slice(e,frame,times,opening);
         const auto& s=*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
         scene.bind(s);
         const size_t stored=s.overlay()->steps()->size();
         need(stored==times.size()||stored==1,"unexpected SDK collapse");
+        if(extra&&repeatProof){
+            repeatProof->compare(frame,s);
+            if(repeatProof->matched){
+                const auto hash=ir::blake3(data);
+                std::cout<<"progressBypass frame="<<frame<<" snapshot_B="<<data.size()
+                         <<" extra_ticks="<<times.size()<<" builds=0 copied_B="<<P*sizeof(RGB)
+                         <<" hash="<<hash.hex()<<'\n';
+                return hash;
+            }
+        }
         size_t fetched=0;
         const t::PathResource fetch=[&](const schema::Hash256& h){
             ir::Hash key;
@@ -230,6 +241,7 @@ struct Source {
                  <<" peak_strip_payload_B="<<payload<<" proof_B="<<(replay?replay->bytes():0)
                  <<" layer_B="<<bytes(layer.rgba)+bytes(layer.alpha_at)+bytes(layer.entity)
                  <<" hash="<<hash.hex()<<'\n';
+        if(pass==Pass::Pilot&&repeatProof)repeatProof->pilot=std::move(data);
         return hash;
     }
 };
@@ -256,7 +268,8 @@ Frame publish(Source& src,int frame){
     const auto small=ticks(src.e,frame,8);
     r::History history(src.scene.bg);
     auto forbid=[](const auto&,const auto&,int,int){throw std::logic_error("dense candidate");};
-    out.input=src.batch(frame,Pass::Pilot,small,&history,forbid);
+    r::Repeat repeatProof;
+    out.input=src.batch(frame,Pass::Pilot,small,&history,forbid,&repeatProof);
     out.pilot.resize(P);
     history.preview(out.pilot);
     const auto pilotHash=digest<RGB>(out.pilot);
@@ -264,10 +277,14 @@ Frame publish(Source& src,int frame){
              <<" published_B="<<out.size()<<std::endl;
 
     const auto extra=complement(small,ticks(src.e,frame,24));
-    src.batch(frame,Pass::Extra,extra,&history,forbid);
-    out.final.resize(P);
-    history.finish(Image(out.pilot),out.final);
-    history.report();
+    src.batch(frame,Pass::Extra,extra,&history,forbid,&repeatProof);
+    if(repeatProof.matched){
+        out.final=out.pilot;
+    }else{
+        out.final.resize(P);
+        history.finish(Image(out.pilot),out.final);
+        history.report();
+    }
     need(history.peakBytes()<=320*MiB&&digest<RGB>(out.pilot)==pilotHash,"history budget or pilot drift");
     std::cout<<"progressFinal frame="<<frame<<" RGB="<<digest<RGB>(out.final)
              <<" history_peak_B="<<history.peakBytes()<<" output_B="<<out.size()<<std::endl;
@@ -355,6 +372,7 @@ void controls(){
     std::cout<<"progressClockControls rates=2 shifted=2\n";
     pq::holdout::openingControls();
     pqhold::lightControls();
+    r::repeatControls();
     r::lightControls();
     r::gateControls();
     r::replayControls();
