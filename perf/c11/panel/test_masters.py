@@ -90,3 +90,97 @@ def test_burst_crosses_nonoverlapping_seconds_and_uses_presentation_order():
     packets = [packet("a", i, i == 0, 100 if i in (1, 30) else 1) for i in range(33)]
     packets[30], packets[32] = packets[32], packets[30]
     assert m.video(packets, Fraction(1, 30), "x")["peak_30"] == 228
+
+
+def test_coded_group_matches_are_checked_against_decoded_positions_after_a_ripple():
+    from perf.c11.panel import masters as m
+    # A group that changed encoding can still show the same pictures.
+    def row(sequence):
+        return dict(video=m.video([packet(k, i, True) for i, k in enumerate(sequence)], Fraction(1, 30), "x"))
+    before, after = row("abcd"), row("wzbcd")
+    evidence = m.verify(before, after, "1234", "19234")
+    assert evidence == dict(matched=3, differences=0, same_position=1, same_position_outside=1)
+    assert m.verify(before, after, "1234", "19734")["differences"] == 1
+    with pytest.raises(ValueError):
+        m.verify(before, after, "123", "19234")
+
+
+def test_volume_transfer_is_not_average_bitrate_or_error_on_a_pool():
+    from perf.c11.panel import masters as m
+    def item(n, size):
+        return dict(final=dict(video=dict(frames=n, groups=[[n, size, "hash"]])))
+    # Pooled training rate 150/50. The opposite errors cancel on the
+    # total but not within each chapter.
+    got = m.transfer([item(10, 70), item(40, 80)], [item(20, 80), item(40, 100)])
+    assert got["signed_total_error"] == pytest.approx(0)
+    assert got["chapter_mape"] == pytest.approx(.225)
+
+
+def test_compact_labels_share_a_dictionary_across_a_pair_not_across_chapters():
+    from perf.c11.panel import masters as m
+    def item(names):
+        return dict(video=m.video([packet(label, i, True) for i, label in enumerate(names)], Fraction(1, 30), "x"))
+    row = dict(before=item("aba"), final=item("cad"))
+    compact = m.compact(row)
+    reverse = dict(final=row["final"], before=row["before"])
+    assert list(m.compact(reverse)) == list(compact)
+    def compare(record):
+        return m.match(record["before"]["video"], record["final"]["video"])
+    assert compare(compact) == compare(row)
+    assert compare(compact)["matched"] == 1
+    assert compact["before"]["video"]["groups_sha256"] != compact["final"]["video"]["groups_sha256"]
+
+
+def test_time_insertion_can_outweigh_the_best_fixed_alignment():
+    from perf.c11.panel import masters as m
+    def item(names):
+        return dict(video=m.video([packet(label, i, True) for i, label in enumerate(names)], Fraction(1, 30), "x"),
+                    audio={"digest": "one"})
+    result = m.revisions([dict(before=item("abcd"), final=item("axbc"))])
+    assert result["matched"] == 3 and result["aligned"] == 1
+    assert result["same_length_gain"] == 2 and result["unchanged_audio"] == 1
+
+
+def test_full_archive_reproduces_the_decoded_audit_selection_and_group_denominators():
+    from perf.c11.panel import masters as m
+    rows = m.load()
+    assert len(rows) == len({r["project"] for r in rows}) == 155
+    for row in rows:
+        assert m.CHAPTER.fullmatch(row["project"])
+        assert not row["project"].startswith(("ap2-u15c01-", "calcab-u8c05-"))
+        assert (row["file"] == m.REPAIR) == ("before" in row)
+        for field in ("before", "final"):
+            if field not in row:
+                continue
+            v = row[field]["video"]
+            assert v["frames"] == sum(g[0] for g in v["groups"])
+            assert 0 < v["peak_30"] <= m.payload(v) < row[field]["size"]-row[field]["audio"]["bytes"]
+    data = m.report(rows)
+    assert sum(cell["frames"] for cell in data["transfer"].values()) + data["training_frames"] == data["frames"]
+    assert data["revisions"]["matched"] - data["revisions"]["aligned"] == 51819
+
+
+@pytest.mark.parametrize("followup", [False, True])
+def test_recorded_decodes(followup):
+    import json
+    from perf.c11.panel import masters as m
+    selection = m.checks(m.load(), followup=followup)
+    checks = json.loads((m.ROOT/("master-followup.json" if followup else "master-checks.json")).read_bytes())
+    assert list(checks) == [r["project"] for r in selection]
+    for row in selection:
+        check = checks[row["project"]]
+        a, b = row["before"]["video"], row["final"]["video"]
+        assert check["matched"] == m.match(a, b)["matched"]
+        assert check["differences"] == 0
+        assert check["same_position"] - check["same_position_outside"] == len(m._aligned(a, b))
+
+
+def test_followup_keeps_both_equal_length_ripples_and_unequal_no_gains():
+    from perf.c11.panel import masters as m
+    def shot(key):
+        def cut(names):
+            return dict(video=m.video([packet(c, i, True) for i, c in enumerate(names)], Fraction(1, 30), "s"))
+        return dict(before=cut("abcd"), final=cut(key))
+    assert m.ripple(shot("axbc"))
+    assert m.ripple(shot("abc"))
+    assert not m.ripple(shot("abxd"))

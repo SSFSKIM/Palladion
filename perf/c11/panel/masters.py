@@ -6,9 +6,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from statistics import mean, median
 import subprocess
 
 ROOT = Path(__file__).parent
+ARCHIVE = "d148a640437bb6b61d015e2409fceb570adccba523ab71264554092a37c64a11"
 CHAPTER = re.compile(r"(calcab|calcbc|ranal|linalg|ap1|ap2|apchem)-u[0-9]+c[0-9]+-[a-z0-9-]+")
 ORIGINAL, REPAIR = "final.mp4", "repair/final.mp4"
 
@@ -167,3 +169,185 @@ def match(a, b):
                 count += ranges.pop()[2]
             ranges.append([x, y, count])
     return dict(matched=scores[m][0], same_position=scores[m][1], matched_bytes=size, ranges=ranges[::-1])
+
+
+def _aligned(a, b):
+    def groups(video):
+        i = 0
+        for group in video["groups"]:
+            yield i, group
+            i += group[0]
+    old = dict(groups(a))
+    return {i for start, group in groups(b) if a["config"] == b["config"] and old.get(start) == group
+            for i in range(start, start+group[0])}
+
+
+def verify(before, final, original, edit):
+    a, b = before["video"], final["video"]
+    if len(original) != a["frames"] or len(edit) != b["frames"]:
+        raise ValueError("decoded length disagrees with packet positions")
+    result = match(a, b)
+    errors = sum(original[x+i] != edit[y+i] for x, y, count in result["ranges"] for i in range(count))
+    unchanged = {i for i, (l, r) in enumerate(zip(original, edit)) if l == r}
+    return dict(matched=result["matched"], differences=errors, same_position=len(unchanged),
+                same_position_outside=len(unchanged-_aligned(a, b)))
+
+
+def decode(path, row):
+    with path.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != row["sha256"]:
+            raise ValueError("wrong master")
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-filter_threads", "1",
+           "-hwaccel", "none", "-f", "mov", "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough",
+           # Output carries no timestamps. Avoid muxer rounding collisions on
+           # uneven source PTS; one raw frame per decoded position, in order.
+           "-vf", "settb=1/30,setpts=N", "-pix_fmt", "+yuv420p", "-threads", "1", "-f", "rawvideo", "-"]
+    frames = []
+    size = 1920*1080*3//2
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+        while raw := proc.stdout.read(size):
+            if len(raw) != size:
+                raise ValueError("partial frame")
+            frames.append(hashlib.sha256(raw).digest())
+        if proc.wait():
+            raise ValueError("decode failed")
+    return frames
+
+
+def ripple(row):
+    a, b = row["before"]["video"], row["final"]["video"]
+    return a["frames"] != b["frames"] or match(a, b)["matched"] > len(_aligned(a, b))
+
+
+def checks(rows, *, followup=False):
+    by_series = {}
+    for row in rows:
+        if "before" in row:
+            by_series.setdefault(row["project"].split("-")[0], []).append(row)
+    first = [min(group, key=lambda r: hashlib.sha256(("c11-master-check-v1/"+r["project"]).encode()).digest())
+             for _, group in sorted(by_series.items())]
+    if followup:
+        taken = {r["project"] for r in first}
+        return [r for r in rows if "before" in r and r["project"] not in taken and ripple(r)]
+    return first
+
+
+def payload(video):
+    return sum(g[1] for g in video["groups"])
+
+
+def transfer(training, target):
+    def totals(rows):
+        items = [r["final"]["video"] for r in rows]
+        return sum(map(payload, items)), sum(v["frames"] for v in items)
+
+    size, n = totals(training)
+    actual, length = totals(target)
+    rate = size/n
+    return dict(chapters=len(target), frames=length, bytes=actual,
+                signed_total_error=length*rate/actual-1,
+                chapter_mape=mean(abs(v["frames"]*rate/payload(v)-1) for v in (r["final"]["video"] for r in target)))
+
+
+def compact(row):
+    """Keep within-chapter group equality, not a digest per keyframe in git."""
+    result = {k: v for k, v in row.items() if k not in ("before", "final")}
+    labels = {}
+    for field in ("before", "final"):
+        if field in row:
+            v = row[field]["video"]
+            raw = json.dumps(v["groups"], separators=(",", ":")).encode()
+            groups = [[n, size, labels.setdefault(digest, len(labels))] for n, size, digest in v["groups"]]
+            result[field] = dict(row[field], video=dict(v, groups=groups, groups_sha256=hashlib.sha256(raw).hexdigest()))
+    return result
+
+
+def revisions(pairs):
+    frames = aligned = matched = size = matched_bytes = same_length = same_length_gain = unchanged_audio = improved = 0
+    aligned_fractions, matched_fractions = [], []
+    for row in pairs:
+        before, final = row["before"], row["final"]
+        a, b = before["video"], final["video"]
+        fixed = len(_aligned(a, b))
+        result = match(a, b)
+        gain = result["matched"]-fixed
+        if gain < 0:
+            raise ValueError("alignment lost a same-position solution")
+        frames += b["frames"]
+        aligned += fixed
+        matched += result["matched"]
+        size += payload(b)
+        matched_bytes += result["matched_bytes"]
+        aligned_fractions.append(fixed/b["frames"])
+        matched_fractions.append(result["matched"]/b["frames"])
+        improved += gain > 0
+        if a["frames"] == b["frames"]:
+            same_length += 1
+            same_length_gain += gain
+        unchanged_audio += before["audio"] == final["audio"]
+    return dict(pairs=len(pairs), frames=frames, aligned=aligned, matched=matched,
+                median_aligned=median(aligned_fractions), median_matched=median(matched_fractions),
+                bytes=size, matched_bytes=matched_bytes, improved=improved, same_length=same_length,
+                same_length_gain=same_length_gain, unchanged_audio=unchanged_audio)
+
+
+def report(rows):
+    raw = (ROOT/"population.jsonl").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != "f78a8aaacca1f431c241788b15cb661614fd73c10eb597fa01f43ea99146f277":
+        raise ValueError("different calibration population")
+    earlier = {c["project"] for c in map(json.loads, raw.splitlines())}
+    training = [r for r in rows if r["project"] in earlier]
+    test = {}
+    for row in rows:
+        if row["project"] not in earlier:
+            series = row["project"].split("-")[0]
+            test.setdefault(series, []).append(row)
+    finals = [r["final"] for r in rows]
+    videos = [f["video"] for f in finals]
+    bursts = [v["peak_30"]*v["frames"]/(30*payload(v)) for v in videos]
+    return dict(chapters=len(rows), escalated=sum(r["decision"] == "escalated" for r in rows),
+                frames=sum(v["frames"] for v in videos), total_bytes=sum(f["size"] for f in finals),
+                video_bytes=sum(map(payload, videos)), audio_bytes=sum(f["audio"]["bytes"] for f in finals),
+                median_burst=median(bursts), peak_burst=max(bursts),
+                max_grid_error_s=max(v["max_grid_error_s"] for v in videos),
+                training_chapters=len(training), training_frames=sum(r["final"]["video"]["frames"] for r in training),
+                training_bytes=sum(payload(r["final"]["video"]) for r in training),
+                transfer={k: transfer(training, v) for k, v in sorted(test.items())},
+                combined=transfer(training, [r for r in rows if r["project"] not in earlier]),
+                other_math=transfer(training, test["calcab"]+test["linalg"]),
+                passed_ap1=transfer(training, [r for r in test["ap1"] if r["decision"] == "passed"]),
+                passed_revisions=revisions([r for r in rows if "before" in r and r["decision"] == "passed"]),
+                revisions=revisions([r for r in rows if "before" in r]))
+
+
+def load():
+    raw = gzip.decompress((ROOT/"masters.jsonl.gz").read_bytes())
+    if hashlib.sha256(raw).hexdigest() != ARCHIVE:
+        raise ValueError("different master archive")
+    return list(map(json.loads, raw.splitlines()))
+
+
+def decoded_checks(root, *, followup=False):
+    result = {}
+    for row in checks(load(), followup=followup):
+        source = root/row["project"]/"source"
+        result[row["project"]] = verify(row["before"], row["final"],
+                                        decode(source/ORIGINAL, row["before"]),
+                                        decode(source/REPAIR, row["final"]))
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--collect", type=Path, metavar="REFERENCE_ROOT")
+    action.add_argument("--decode", type=Path, metavar="REFERENCE_ROOT")
+    action.add_argument("--followup", type=Path, metavar="REFERENCE_ROOT")
+    args = parser.parse_args()
+    if args.collect:
+        for row in collect(args.collect):
+            print(json.dumps(compact(row), separators=(",", ":")), flush=True)
+    elif args.decode or args.followup:
+        print(json.dumps(decoded_checks(args.decode or args.followup, followup=bool(args.followup)), indent=2))
+    else:
+        print(json.dumps(report(load()), indent=2))
