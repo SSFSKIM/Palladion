@@ -52,13 +52,13 @@ inline void audit(int variant){
                 if(k==0)wrongOpen+=tag[x]!=ids[x];
                 ++poses;
                 const auto c=reference.solve(v),d=joint[x];
-                const double error=max(abs(c.red-d.red),abs(c.green-d.green));
-                gap=max(gap,error);
-                if(!(error<2e-11)){
+                const double red=abs(c.red-d.red),green=abs(c.green-d.green);
+                if(!(red<2e-11&&green<2e-11)){
                     std::cerr<<"crossJoint variant="<<variant<<" f="<<f<<" k="<<k<<" x="<<x<<" y="<<y
                              <<" sweep="<<c.red<<","<<c.green<<" span="<<d.red<<","<<d.green<<'\n';
                     throw std::runtime_error("joint colour changed");
                 }
+                gap=max(gap,max(red,green));
                 display[x].red+=b.red/8;display[x].green+=b.green/8;
                 linear[x].red+=d.red/8;linear[x].green+=d.green/8;
                 control[x].red+=c.red/8;control[x].green+=c.green/8;
