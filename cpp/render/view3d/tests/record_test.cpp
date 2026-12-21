@@ -362,7 +362,11 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
     EXPECT_EQ(answered, 8u);
     const auto& host = instance.units.back();
     ASSERT_EQ(host.needed.size(), 8u);
-    for (const auto& in : host.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
+    for (const auto& in : host.needed) {
+      EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
+      if (ctx.plan->products[in.product].recyclable)
+        EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
+    }
     U shadow = 0;
     for (U w : host.works) {
       const auto& work = instance.works[w];
@@ -1065,10 +1069,11 @@ struct Cut {
   bool recycle = false;
   U step = 3;
   U moving_frame = 0;
+  bool check_region = false;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
                   Cut cut = {}) {
-  const auto [restart, failed_step, moving] = cut;
+  const auto [restart, failed_step, moving, check_region] = cut;
   const bool edges_only = fault == Fault::Edge;
   // How many views a stored retry carries (set from the first instance below): with ids asked, the pick is a
   // Readback root whose last write lies in the unit's last segment (graph's L4), so the views judged after it share
@@ -1078,7 +1083,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
-  const perf::w3d::Workload workload({.frames = 317});
+  const perf::w3d::Workload workload({.frames = check_region ? 417u : 317u});
   const auto bytes = workload.snapshot(moving ? moving : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (moving) {
@@ -1194,6 +1199,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
+      if (check_region) {
+        const auto& u = inst.instance->units.front();
+        const auto r = frame->middle_bounds();
+        const auto active = std::uint64_t(r.x1 - r.x0) * (r.y1 - r.y0);
+        ASSERT_GT(active, 0u);
+        ASSERT_LT(active, 3840u * 2160);
+        ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), 6);
+        std::cout << "4K view frame=" << moving << " rect=" << r.x0 << "," << r.y0 << " to "
+                  << r.x1 << "," << r.y1 << " active_pixels=" << active
+                  << " active_tiles=" << frame->active() << "\n";
+        continue;
+      }
       if (moving) {
         if (!apple) continue;
         const auto& old = inst.instance->units.front();
@@ -1461,6 +1478,11 @@ TEST(View3dRecord, ColdRetryAndReadmissionAtZeroCutHaveTheSameLayout) {
   for (U frame : {195u, 196u, 197u, 198u})
     for (bool recycle : {false, true})
       ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {recycle, 0, frame}));
+}
+
+TEST(View3dRecord, PairedPositionsActuallyGrantSixScissorsAtNativeExtent) {
+  for (U frame : {317u, 321u})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {true, 0, frame, true}));
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {

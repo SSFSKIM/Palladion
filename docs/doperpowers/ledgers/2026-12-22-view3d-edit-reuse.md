@@ -120,3 +120,42 @@ Rotate paired runs, same output sink and queue depth; report GPU interval,
 completion latency and peak charged bytes. Drop the pin if even six local
 edits including seed cannot beat the faster fresh sequence beyond noise,
 or if it costs admission. Report first-edit break-even separately.
+
+## First cut: raster only, not a partial stored image
+
+**Implementation decision.** N3 grants the composite's declared input
+rectangle only for a private recycled product without IDs. Use the
+enclosure of the fold's actual tile list, including the overlay; request
+whole inputs on the outer steps, broadcast or dense path. This is opt-in
+(`ViewReads::ActiveTiles` plus `ViewStorage::Recyclable`). Scissor opaque
+draws and both translucent draws; retain full attachment clears, heads,
+resolve, slot sizes and dispatch pricing. Outside the scissor there are
+no fragments, so no tickets and no edge records. Resolve still writes
+defined background. An empty grant skips draws, not initialization.
+Any later unwritten exterior would require a different graph contract:
+the grant would have to qualify the whole-write requirement for every
+reused component, with no future read, keep or carry of undefined words.
+
+**Measured geometry, not GPU speed.** The 3840×2160 trace lowering on
+both device classes at the trial poses grants six of eight views. Compare
+the box with the tile union before considering a list of scissors:
+
+| Pose | Half-open scissor | Box | Tiles | Exterior Y10 bytes still written |
+|---|---|---:|---:|---:|
+| 317 | (656,192)–(3208,1712) | 46.77% | 45.78% | 635,811,840 |
+| 321 | (408,192)–(3432,1584) | 50.75% | 49.01% | 588,238,848 |
+
+**Arithmetic.** Six exteriors × 24 B (two half4, edge, depth) per
+pixel. Versus writing nothing, 6.36/5.88 ms at an illustrative 100 GB/s.
+These are logical stores on both backends, not observed memory traffic
+or a timing prediction; no separate exterior-clear dispatch is issued.
+Keeping the same clears in both arms prices the raster change alone.
+
+**Native comparison pending.** Run the [region jobs](../../../ci/jobs.d/n4-view3d-regions.toml)
+independently on each backend. Compare whole to selected with identical
+recycling, swept fold, trained capacities and pick root; validation and
+colour capture are not time samples. Eight alternating-order pairs per
+pose, plus camera motion at 317 (zero grants). Report the whole-frame
+GPU interval, paired differences and range; this is not delivery rate.
+Keep the default whole until the two backends show a worthwhile saving
+above the camera control's noise without changing a single pixel.
