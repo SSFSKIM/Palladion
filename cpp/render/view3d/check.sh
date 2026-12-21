@@ -24,7 +24,7 @@ case "${3-pixels}" in
   capacity) cases=(CapacityViews) ;;
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
-  colour) cases=(LargeColour) ;;
+  colour) cases=(ViewRegions LargeColour) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;

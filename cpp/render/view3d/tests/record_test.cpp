@@ -216,6 +216,8 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.recycling.views, 0u);
   ASSERT_NE(u.recycling.declined.find("2 readers"), std::string::npos) << u.recycling.declined;
+  ASSERT_FALSE(u.needed.empty());
+  for (const auto& in : u.needed) EXPECT_NE(in.verdict, NeededInput::Verdict::Granted);
   U pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
@@ -359,6 +361,8 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
     }
     EXPECT_EQ(answered, 8u);
     const auto& host = instance.units.back();
+    ASSERT_EQ(host.needed.size(), 8u);
+    for (const auto& in : host.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::ProducedElsewhere);
     U shadow = 0;
     for (U w : host.works) {
       const auto& work = instance.works[w];
@@ -1103,7 +1107,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   } else {
     register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
   }
-  regions::register_composite(r);
+  regions::register_composite(r, regions::ViewReads::ActiveTiles);
   const auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
@@ -1259,6 +1263,18 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       continue;
     }
     if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (moving && restart) {
+      ASSERT_TRUE(frame->local());
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc));
+      ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc, true));
+      auto off = ctx;
+      off.reuse_scratch = false;
+      auto staged = instantiate(off);
+      ASSERT_TRUE(staged.instance) << staged.error;
+      const auto& unit = staged.instance->units.front();
+      ASSERT_EQ(unit.needed.size(), 8u);
+      for (const auto& in : unit.needed) EXPECT_EQ(in.verdict, NeededInput::Verdict::NotRecycled);
+    }
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
@@ -1300,6 +1316,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+      EXPECT_EQ(attempt.restricted_views, moving && restart ? 6u : 0u);
 
       // The retry may record the same geometry without preparing it again.
       // Count actual calls including the single batched draw of all glyphs.
@@ -1400,6 +1417,10 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
 
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   check_replay(Fault::NodeAndEdge);
+}
+
+TEST(View3dRecord, OnlyPrivateMiddlesGetAGrantIncludingOnQueueReplay) {
+  check_replay(Fault::Queue, Schedule::Default, false, {true, 0, 17});
 }
 
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {

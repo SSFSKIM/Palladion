@@ -51,6 +51,7 @@ ViewControl.RecycledViews
 CASES
         elif [[ $job == colour ]]; then
           diff -u - calls <<'CASES'
+ViewControl.ViewRegions
 ViewControl.LargeColour
 CASES
         elif [[ $job == requested ]]; then
