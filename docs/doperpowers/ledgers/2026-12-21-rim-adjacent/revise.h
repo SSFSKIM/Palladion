@@ -108,6 +108,7 @@ inline void revise(World& world,int frame){
                 entries+=row.candidates;
             },&requests);
         }
+        brush.seal();
         // Post-seal fresh evaluation over the entire picture, including
         // every skipped site and all eight contributions per pixel.
         auto edited=reference(world,frame);

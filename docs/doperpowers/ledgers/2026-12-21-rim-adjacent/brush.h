@@ -29,7 +29,19 @@ struct Brush {
     const int target;
     const Material initial;
     const size_t count;
-    size_t poses=0;
+    size_t poses=0,unlit=0,reused=0,peak=0;
+    // Two spare bits above the lane and draw code. The previous
+    // literal crosses delimiters: storage order, not geometric identity.
+    static constexpr int ambient=64,repeat=128;
+    static bool equal(double a,double b){return bit_cast<uint64_t>(a)==bit_cast<uint64_t>(b);}
+    void seal(){
+        peak=terms.capacity()*sizeof(Terms);
+        if(terms.size()<terms.capacity()){
+            vector<Terms> compact(terms);
+            peak+=compact.capacity()*sizeof(Terms);
+            terms.swap(compact);
+        }
+    }
     Brush(int id,Material m,size_t pixels,size_t shades):target(id),initial(m),count(pixels){
         curved::insist(count&&siteCount<=65536,"brush site domain");
         slots.reserve(count);
@@ -43,9 +55,13 @@ struct Brush {
     }
     V capture(int lane,int id,Material m,V n,V view){
         curved::insist(id>0&&id<=13&&lane>=0&&lane<4,"brush opcode");
-        ops.push_back(uint8_t(16*lane+id));
         const auto t=Terms::build(m.rough,n,view);
-        terms.push_back(t);
+        unsigned code=16*lane+id;
+        if(t.diffuse<0){++unlit;code|=ambient;}
+        else if(!terms.empty()&&equal(terms.back().diffuse,t.diffuse)&&
+                equal(terms.back().specular,t.specular)){++reused;code|=repeat;}
+        else terms.push_back(t);
+        ops.push_back(uint8_t(code));
         return t.apply(m);
     }
     void end(){ops.push_back(0);}
@@ -69,10 +85,11 @@ struct Brush {
             <<" slots_B="<<slots.capacity()*sizeof(uint16_t)
             <<" retained_B="<<sizeof(*this)+terms.capacity()*sizeof(Terms)+ops.capacity()
                                       +slots.capacity()*sizeof(uint16_t)
-            <<" poseAdds="<<poses<<" layerAdds="<<terms.size()<<'\n';
+            <<" unlit="<<unlit<<" repeats="<<reused<<" termSealPeak_B="<<peak
+            <<" poseAdds="<<poses<<" layerAdds="<<terms.size()+unlit+reused<<'\n';
     }
     void run(Picture& film,const World& world)const{
-        curved::insist(poses==8*count&&slots.size()==count&&ops.size()==terms.size()+poses&&
+        curved::insist(poses==8*count&&slots.size()==count&&ops.size()==terms.size()+poses+unlit+reused&&
                        accepts(target,world.draws.at(target-1).m),"brush invalid");
         size_t op=0,term=0;
         for(size_t i=0;i<poses;++i){
@@ -83,11 +100,13 @@ struct Brush {
             int lane=-1;
             double through=1;
             for(int code=ops.at(op++);code;code=ops.at(op++)){
-                const int k=code>>4,id=code&15;
+                const int k=(code>>4)&3,id=code&15;
                 if(lane!=k){through=1;lane=k;}
                 if(!j&&!k&&!out.opening)out.opening=id;
                 const auto& m=world.draws.at(id-1).m;
-                const auto value=terms.at(term++).apply(m);
+                const Terms t=code&ambient?Terms{}:
+                              code&repeat?terms.at(term-1):terms.at(term++);
+                const auto value=t.apply(m);
                 out.layers|=uint16_t(1u<<id);
                 ++out.shades;
                 pose.add({value,1},.25*through*m.opacity);
