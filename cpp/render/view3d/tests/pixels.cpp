@@ -24,6 +24,7 @@
 #include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
+#include "tail_control.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -423,6 +424,8 @@ struct Cycle {
   bool capture_large = false;
   U group_limit = 0;
   bool plane_proxy = false;
+  tail_control::Trial tail = tail_control::Trial::Off;
+  tail_control::Audit* audit = nullptr;
 };
 
 A node_capacity(const Work& w) {
@@ -574,12 +577,22 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   result.entity.resize(pixels);
   result.charge = std::max(result.charge, frame->reserved());
   std::array<std::array<U, 26>, steps> reports{};
+  if (cycle.audit) cycle.audit->prepare(inst);
   out.assign(u.graph.segments.size(), {false, gpu::Outcome::Completed, {}});
   rec->onSegment([&](gpu::SegmentEvent& event) {
     const U k = event.segment();
     out[k] = {true, event.completion().outcome, {}};
     if (out[k].outcome != gpu::Outcome::Completed) return;
     out[k].verdict = judge(inst, 0, k, *rec);
+    if (cycle.audit) {
+      cycle.audit->take(k, *rec);
+      for (const auto& j : u.judged) if (j.segment == k) {
+        auto b = rec->readback(j.readbacks.front());
+        U large = 0;
+        if (b.size() == sizeof reports[0]) std::memcpy(&large, b.data() + 22 * sizeof(U), sizeof(U));
+        if (b.size() != sizeof reports[0] || large) cycle.audit->intact = false;
+      }
+    }
     if (cycle.position != UINT32_MAX) {
       for (const auto& j : u.judged) {
         if (j.segment != k) continue;
@@ -775,9 +788,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else if (cycle.plane_proxy) {
     ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
+  } else if (cycle.audit) {
+    tail_control::register_capture(r, counts);
   } else {
     register_view3d(r, storage, counts);
   }
+  if (cycle.tail != tail_control::Trial::Off) register_parallel_tail32(r, counts);
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
@@ -830,6 +846,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
   if (cycle.plane_proxy) impl += ".plane";
+  if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -873,6 +890,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
+  tail_control::Pick pick;
+  if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
   regions::WorkerScope worker(nullptr, &shapes);
@@ -892,6 +911,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   result.initial_bytes = inst.instance->units.front().reservation.total();
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
+  if (cycle.tail != tail_control::Trial::Off) {
+    ASSERT_FALSE(u.judged.empty());
+    for (const auto& j : u.judged) ASSERT_EQ(inst.instance->works.at(j.work).implementation, impl);
+  }
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   {
     U split = 0;
@@ -932,7 +955,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
   for (;;) {
     const auto& unit = inst.instance->units.front();
-    if (trace) {
+    // Copying counts out for the audit makes heads ineligible for
+    // Vulkan's normal scratch aliasing (#343). Check the uninstrumented
+    // layout on the retry and large-colour controls, not these copies.
+    if (trace && !cycle.audit) {
       const U sizes = cycle.fail != UINT32_MAX && unit.judged.size() > 1 ? 2 : 1;
       ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, sizes));
     }
@@ -1452,9 +1478,102 @@ void check_requests(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+// Neither pointer order nor unused sample capacity is part of Y10.
+void compare_tail_views(const tail_control::Audit& a, const tail_control::Audit& b, U target) {
+  using namespace tail_control;
+  ASSERT_TRUE(a.complete() && b.complete() && a.intact && b.intact);
+  ASSERT_EQ(a.views.size(), b.views.size());
+  A nonempty = 0, singles = 0, tickets = 0, total = 0;
+  for (U k = 0; k < a.views.size(); ++k) {
+    SCOPED_TRACE(k);
+    const auto& x = a.views[k];
+    const auto& y = b.views[k];
+    for (auto p : {Ow, S, Depth, Counts}) ASSERT_EQ(x[p], y[p]) << "plane " << p;
+    ASSERT_EQ(x[Edge].size(), count);
+    ASSERT_EQ(y[Edge].size(), count);
+    ASSERT_EQ(x[Counts].size(), count);
+    if (target) ASSERT_NE(std::ranges::find(x[Counts], target), x[Counts].end());
+    for (U i = 0; i < count; ++i) {
+      const U n = x[Counts][i];
+      nonempty += n != 0;
+      singles += n == 1;
+      tickets += n > 8 && n <= 32;
+      total += n;
+      const U e = x[Edge][i], f = y[Edge][i];
+      if (!e && !f) continue;
+      ASSERT_TRUE(e && f) << "edge " << i;
+      ASSERT_LE(A(e) * 16, x[Store].size());
+      ASSERT_LE(A(f) * 16, y[Store].size());
+      ASSERT_EQ(std::memcmp(x[Store].data() + (e - 1) * 16, y[Store].data() + (f - 1) * 16, 64), 0)
+          << "sample record for pixel " << i;
+    }
+  }
+  if (!target) {
+    ASSERT_GT(tickets, 0u);
+    std::cout << "W-3d frame=17 full camera 320x180 pixel_views=" << count * a.views.size()
+              << " nonempty=" << nonempty << " single=" << singles << " tail32=" << tickets
+              << " nodes=" << total << "\n";
+  }
+}
+
+void check_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  using tail_control::Trial;
+  TestStore cache(d);
+  ShapeCache shapes;
+  const auto pair = [&](const auto& source, const ResourceFn& resources, U target) {
+    Result first, second;
+    tail_control::Audit a, b;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, resources, cache, shapes, {}, first,
+        Fold::Whole, Arithmetic::Pinned, false, false, {.tail = Trial::Serial, .audit = &a}));
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, resources, cache, shapes, {}, second,
+        Fold::Whole, Arithmetic::Pinned, false, false, {.tail = Trial::Parallel, .audit = &b}));
+    ASSERT_EQ(first.node_pool.preset, second.node_pool.preset);
+    ASSERT_EQ(first.charge, second.charge);
+    ASSERT_TRUE(a.complete() && b.complete());
+    if (trace) return;
+    ASSERT_NO_FATAL_FAILURE(exact(first, second));
+    ASSERT_NO_FATAL_FAILURE(compare_tail_views(a, b, target));
+  };
+  // Off the quad diagonal exactly n links arrive. Partial masks at its
+  // diagonal, and oppositely sloping planes whose order flips within a pixel.
+  for (U n : {8, 9, 16, 17, 32, 33}) {
+    SCOPED_TRACE(n);
+    auto shot = testing::pressure(width, height, n, 1);
+    scene::DescriptionBuilder builder;
+    builder.view(*shot.frame->view);
+    for (auto draw : shot.frame->scene3->draws) {
+      auto& m = draw.model.front();
+      m[0] = m[5] = .125f;
+      m[2] = draw.entity % 2 ? .01f : -.01f;
+      m[14] = -.5f * m[2] / m[0];
+      draw.material.base_color = {float(draw.entity) / 64, .5f, float(draw.entity % 3) / 4, .125f};
+      builder.draw3(draw);
+    }
+    builder.overlay_step({});
+    ASSERT_NO_FATAL_FAILURE(pair(builder.finish(), [&](const ir::Hash&) {
+      return std::span<const std::uint8_t>(shot.mesh);
+    }, n));
+  }
+  const perf::w3d::Workload scene;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
+  ir::Diagnostics diagnostics;
+  const auto camera = scene::describe_snapshot(snapshot(scene, Shot::NoOverlay), diagnostics);
+  ASSERT_TRUE(camera);
+  ASSERT_NO_FATAL_FAILURE(pair(camera, resources, 0));
+  const auto movers = scene::describe_snapshot(snapshot(scene, Shot::Movers), diagnostics);
+  ASSERT_TRUE(movers);
+  Result first, second;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, movers, resources, cache, shapes, {}, first,
+      Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .tail = Trial::Serial}));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, movers, resources, cache, shapes, {}, second,
+      Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .tail = Trial::Parallel}));
+  ASSERT_EQ(second.attempts, 2u);
+  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(first, second));
+}
+
 // Separate from every memory or cost measurement: a colour readback
 // changes both the roots and the budget. Keep at most two pictures live.
-void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
   const perf::w3d::Workload workload({.frames = 417});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
@@ -1469,13 +1588,14 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     Result reference;
     for (U arm = 0; arm < tables.size(); ++arm) {
       SCOPED_TRACE(arm);
-      const bool recycle = arm & 1, requested = arm & 2;
+      const bool recycle = tails || (arm & 1), requested = arm & 2;
       Cycle c{.enabled = recycle, .history = &tables[arm], .previous = &previous[arm],
               .position = i, .horizon = feedback_lag, .compare_policy = true, .candidate = true,
               .early_test = true, .requested = requested, .capture_large = true};
+      if (tails) c.tail = arm & 1 ? tail_control::Trial::Parallel : tail_control::Trial::Serial;
       Result picture;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, picture,
-          arm ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false, c));
+          tails || arm ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false, c));
       ASSERT_EQ(picture.width, trace ? 256u : 3840u);
       ASSERT_EQ(picture.height, trace ? 144u : 2160u);
       const U pixels = picture.width * picture.height;
@@ -1505,6 +1625,7 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         }
         ASSERT_TRUE(varied) << "flat picture";
       }
+      if (tails && !trace) ASSERT_GT(picture.demand[2], 0u);
       if (arm) {
         ASSERT_EQ(reference.accepted, picture.accepted);
         if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, picture));
@@ -1516,6 +1637,9 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
               << " arms=4 lag=" << i << " trace=" << bool(trace) << "\n";
   }
 }
+
+void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, false); }
+void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, true); }
 
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
@@ -1535,7 +1659,8 @@ void validated(Control check, bool intervals = false) {
 #endif
   auto options = tk::options();
   options.submissionTiming = intervals;
-  if (check == check_capacity || check == check_policy || check == check_requests || check == check_large_colour)
+  if (check == check_capacity || check == check_policy || check == check_requests ||
+      check == check_large_colour || check == check_large_tail)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -1557,6 +1682,16 @@ TEST(ViewControlTrace, PolicyViews) { traced(check_policy); }
 TEST(ViewControl, PolicyViews) { validated(check_policy); }
 TEST(ViewControlTrace, LargeColour) { traced(check_large_colour); }
 TEST(ViewControl, LargeColour) { validated(check_large_colour); }
+TEST(ViewControlTrace, ParallelTail) { traced(check_tail); traced(check_large_tail); }
+TEST(ViewControl, ParallelTail) { validated(check_tail); }
+TEST(ViewControl, ParallelTailLarge) { validated(check_large_tail); }
+TEST(ViewControlSoftware, ParallelTail) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_tail(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
 TEST(ViewControlTrace, RequestedViews) { traced(check_requests); }
 TEST(ViewControl, RequestedViews) { validated(check_requests); }
 

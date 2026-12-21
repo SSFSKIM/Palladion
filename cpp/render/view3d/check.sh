@@ -25,6 +25,7 @@ case "${3-pixels}" in
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
   colour) cases=(LargeColour) ;;
+  tail) cases=(ParallelTail ParallelTailLarge) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;
