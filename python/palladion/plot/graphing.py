@@ -298,12 +298,22 @@ class _AtNumber(X._Eval):
     def value(self, e, frame):
         if e.op == X.Op.Param and e.index == 0:
             return self.x
+        if isinstance(self.x, np.ndarray) and e.op in _SCALAR and e.has_param:
+            if id(e) not in self.memo:
+                args = np.broadcast_arrays(*(self.value(child, frame) for child in e.args))
+                elements = map(X._EVAL[e.op], *(arg.flat for arg in args))
+                self.memo[id(e)] = np.fromiter(elements, dtype=float, count=args[0].size).reshape(args[0].shape)
+            return self.memo[id(e)]
         return super().value(e, frame)
 
 
+_SCALAR = {X.Op.Sin, X.Op.Cos, X.Op.Tan, X.Op.Exp, X.Op.Log, X.Op.Pow, X.Op.Asin, X.Op.Acos, X.Op.Atan,
+           X.Op.Atan2, X.Op.Sinh, X.Op.Cosh, X.Op.Tanh}
+
+
 def _batchable(formula):
-    """Only the evaluator's elementwise IEEE operations. Its scalar libm
-    rules cannot be replaced by numpy's vector functions, even for sin."""
+    """Batch IEEE arithmetic; apply the scalar evaluator per libm element.
+    Vector approximations may differ by ulps and on exceptional inputs."""
     if formula is None:
         return False
     op = X.Op
@@ -313,7 +323,7 @@ def _batchable(formula):
         e = stack.pop()
         if id(e) in seen:
             continue
-        if e.op not in allowed:
+        if e.op not in allowed and e.op not in _SCALAR:
             return False
         seen.add(id(e))
         stack.extend(e.args)
@@ -426,7 +436,7 @@ def _rise_over_run(vector):
         return float(np.float64(rise) / np.float64(run))
 
 
-def _derivative_pieces(held, scaling, x_range):
+def _derived_pieces(held, scaling, x_range, what):
     """The parameter pieces, on an x axis of `scaling`, of a sampled plot's derivative:
     the plot's pieces (`held`, data x), clipped to `x_range` (parameters) where given. Each
     end is a parameter whose x lies inside its piece: the round trip through a scaling need
@@ -438,7 +448,7 @@ def _derivative_pieces(held, scaling, x_range):
             if (w >= v) if up else (w <= v):
                 return u
             u = math.nextafter(u, math.inf if up else -math.inf)
-        raise ValueError(f"plot_derivative_graph: x={v} has no parameter on these axes inside the sampled piece")
+        raise ValueError(f"{what}: x={v} has no parameter on these axes inside the sampled piece")
 
     if x_range is not None:
         ua, ub = sorted(float(constant(v)) for v in x_range[:2])
@@ -455,7 +465,7 @@ def _derivative_pieces(held, scaling, x_range):
         if u1 <= u2:
             pieces.append((u1, u2))
     if not pieces:
-        raise ValueError(f"plot_derivative_graph: x_range={x_range} holds none of the sampled plot's pieces "
+        raise ValueError(f"{what}: x_range={x_range} holds none of the sampled plot's pieces "
                          f"(in data x, {held})")
     return pieces
 
@@ -876,7 +886,16 @@ class GraphMethods:
             if reads_samples(g):
                 return self._sampled_edge(g, a, b)
             point = _area_reader(g)
-            return [point(a), *(p for p in g.points if a <= self.p2c(p)[0] <= b), point(b)]
+            drawn = g.points  # read once: each read places the curve afresh
+            inside = [p for x, p in zip(self._drawn_xs(drawn), drawn, strict=True) if a <= x <= b]
+            if self._descending(g):  # unmoved, the data's order, as `_sampled_edge`'s knots
+                try:
+                    unmoved = self._drawn_map(g, "get_area") is None
+                except NotImplementedError:
+                    unmoved = False
+                if unmoved:
+                    inside.reverse()
+            return [point(a), *inside, point(b)]
 
         if bounded_graph is None:
             points = [self.c2p(a), *edge(graph), self.c2p(b)]
@@ -921,8 +940,15 @@ class GraphMethods:
                 b = _ordered(b, a, False)
         xs = None
         if not reads_samples(graph) or (bounded_graph is not None and not reads_samples(bounded_graph)):
+            # Fixed fractions of the interval in the traced parameter (a log axis's exponent,
+            # where the samples are spread), each mapped to its x; the ends exactly a and b.
             n = self._region_count(graph, bounded_graph, a, b)
-            xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
+            scaling = self._trace_scaling(graph)
+            if scaling is None:
+                xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
+            else:
+                ta, tb = scaling.inverse_function(a), scaling.inverse_function(b)
+                xs = [a, *(scaling.function(ta + (i / n) * (tb - ta)) for i in range(1, n)), b]
         edge = self._drawn_edge(graph, a, b, xs, what)
         if bounded_graph is None:
             points = [self.c2p(a), *edge, self.c2p(b)]
@@ -959,15 +985,24 @@ class GraphMethods:
         placed = _placed_points(graph, np.asarray(rows[start:start+n], dtype=float))
         point = _area_reader(graph)
         first, last = point(a), point(b)
-        # The same placement rule as traced edges: if the drawing was
-        # shifted relative to its axes, select knots in their new positions.
-        drawn = self._drawn_map(graph, "get_area")
-        if drawn is None and getattr(graph, "_plotted_on", None) is not None:
-            xs = [float(graph.scaling.function(t)) for t in np.linspace(*pieces[index], n)]
-            if xs[0] > xs[-1]:
-                xs, placed = xs[::-1], placed[::-1]
+        # Knots are selected where they are drawn on these axes, as traced edges' points.
+        # Unmoved relative to the axes, they run in the data's order, as the ends do,
+        # whichever way the graph was plotted; moved, in the order drawn (Manim's points,
+        # a reflected graph's included). Fixed ends read a moved graph's placed knots, as
+        # the traced edge does, and only moving ends need the map `_drawn_map` refuses.
+        if moving:
+            unmoved = self._drawn_map(graph, "get_area") is None
         else:
-            xs = [_number_or_expr(self.p2c(p)[0]) for p in placed]
+            try:
+                unmoved = self._drawn_map(graph, "get_area") is None
+            except NotImplementedError:
+                unmoved = False
+        if unmoved and getattr(graph, "_plotted_on", None) is not None:
+            xs = [float(graph.scaling.function(t)) for t in np.linspace(*pieces[index], n)]
+        else:
+            xs = self._drawn_xs(placed)
+        if unmoved and self._descending(graph):
+            xs, placed = xs[::-1], placed[::-1]
         inside = []
         for x, p in zip(xs, placed, strict=True):
             before, after = x <= a, x >= b
@@ -979,6 +1014,33 @@ class GraphMethods:
                 p = [X.where(before, first[i], p[i]) for i in range(2)]
             inside.append(p)
         return [first, *inside, last]
+
+    def _drawn_xs(self, points) -> list:
+        """The axes' x of each drawn point: one conversion for an array of numbers on
+        axes placed by numbers, else point by point (an expression where one moves)."""
+        rows = np.asarray(points)
+        if rows.dtype != object and rows.ndim == 2 and len(rows):
+            xs = np.asarray(self.p2c(rows))
+            if xs.dtype != object and xs.shape == (len(rows), len(self.get_axes())):
+                return list(xs[:, 0])
+        return [_number_or_expr(self.p2c(p)[0]) for p in points]
+
+    @staticmethod
+    def _trace_scaling(graph):
+        """The scaling from a moving area's traced parameter to x, where it is not linear
+        (a log axis's plot), else None: its samples are spread evenly in the parameter."""
+        scaling = getattr(graph, "scaling", None)
+        return None if scaling is None or isinstance(scaling, LinearBase) else scaling
+
+    @staticmethod
+    def _descending(graph) -> bool:
+        """Whether a graph of y = f(x) (plotted, or a `FunctionGraph`) runs to lower x."""
+        from .functions import FunctionGraph
+
+        if getattr(graph, "_plotted_on", None) is None and not isinstance(graph, FunctionGraph):
+            return False
+        u, v = _plotted_ends(graph)
+        return not (isinstance(u, X.Expr) or isinstance(v, X.Expr)) and u > v
 
     def _drawn_edge(self, graph, a, b, xs, what: str) -> list:
         """The graph as drawn over the interval, at the inputs `xs` (fixed fractions of
@@ -1076,14 +1138,15 @@ class GraphMethods:
         interval itself where its ends are numbers, else the range it lies in (the bounded
         graph's within the graph's, the graph's, the x axis's)."""
         step = abs(constant(graph.t_step))
-        ranges = [(a, b)]
+        scaling = self._trace_scaling(graph)
+        ranges = [(a, b) if scaling is None else tuple(scaling.inverse_function(v) for v in (a, b))]
         if bounded_graph is not None:
             ranges.append((_ordered(graph.t_min, bounded_graph.t_min, False),
                            _ordered(graph.t_max, bounded_graph.t_max, True)))
         ranges += [(graph.t_min, graph.t_max), tuple(self.x_range[:2])]
         for lo, hi in ranges:
             lo, hi = constant(lo), constant(hi)
-            if lo is not None and hi is not None:
+            if lo is not None and hi is not None and np.isfinite(hi - lo):
                 return max(1, min(_REGION_VERTICES_MAX, int(np.ceil(abs(hi - lo) / step))))
         raise AssertionError("the x axis's range is numbers")
 
@@ -1122,7 +1185,7 @@ class GraphMethods:
             tangent = _tangent(graph, None)
             x_range = kwargs.get("x_range")
             if reads_samples(graph) and not varies(x_range):
-                pieces = _derivative_pieces(spans(graph), self.x_axis.scaling, x_range)
+                pieces = _derived_pieces(spans(graph), self.x_axis.scaling, x_range, "plot_derivative_graph")
                 ends = (pieces[0][0], pieces[-1][1])
                 if x_range is not None and constant(x_range[0]) > constant(x_range[1]):
                     ends = ends[::-1]
@@ -1151,14 +1214,36 @@ class GraphMethods:
         rebound since would give another curve than the one drawn). A sampled graph's is
         plotted over the graph's data unless `x_range` says otherwise, and has no value where
         [0, x] leaves the samples (beyond them, or across a discontinuity's gap): refused at
-        build, not a number where traced. A graph with neither (a bare curve) is Manim's."""
+        build, not a number where traced. A graph with neither (a bare curve) is Manim's.
+
+        A traced formula whose own loop reads x (a summation of x, an antiderivative's
+        antiderivative) takes no loop index there (`substitute`): where it varies its trapezoid
+        is written out, `samples` reads of the formula each with its loop kept, so the
+        expression grows with `samples` (a third antiderivative's with its square)."""
         from palladion.expr import summation
+
+        if not isinstance(samples, (int, np.integer)) or samples < 2:
+            raise ValueError("plot_antiderivative_graph: samples must be an integer of at least 2")
+        samples = int(samples)
+
+        def reads_x_in_loop(e):
+            stack, seen = [e], set()
+            while stack:
+                e = stack.pop()
+                if id(e) in seen or not e.has_param:
+                    continue
+                seen.add(id(e))
+                if e.op == X.Op.Loop and any(u.has_param for u in e.args[len(e.args) // 2:]):
+                    return True
+                stack.extend(e.args)
+            return False
 
         traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or varies(y_intercept)
                   or varies(kwargs.get("x_range")))
         f = _ordinate(graph)
         formula = getattr(graph, "_formula", None)
         batch = not traced and _batchable(formula)
+        unrolled = traced and formula is not None and reads_x_in_loop(formula)
         limits = None
         if f is None:
             f = graph.underlying_function
@@ -1174,33 +1259,18 @@ class GraphMethods:
             if limits is None:
                 raise OutsideSamples("plot_antiderivative_graph: the samples do not cover the integration origin 0")
             if kwargs.get("x_range") is None:
-                kwargs["x_range"] = tuple(self.x_axis.scaling.inverse_function(x) for x in limits)
+                # Parameters whose x lies inside the piece: the round trip through a
+                # scaling need not land on its ends. An explicit range is held as given.
+                (u1, u2), = _derived_pieces([limits], self.x_axis.scaling, None, "plot_antiderivative_graph")
+                kwargs["x_range"] = (u1, u2)
+        grid = 1 << 18  # batch budget in grid points; a single wider row stays whole
         if not traced:
             y_intercept = constant(y_intercept)
-            # Evaluate bounded batches, never a potentially huge grid of
-            # samples times ordinates. The curve's own grid has 1024 rows.
-            if (batch or limits is not None) and samples <= 256:
+            # Batches of rows (`integral`), never all of a placement grid times `samples`.
+            if batch or limits is not None:
                 use_vectorized = True
 
-        def antideriv(x):
-            if traced:
-                h = x / (samples - 1)  # numpy.linspace's step, its last value x itself
-
-                def term(k):
-                    right = (k + 1) * h
-                    if limits is not None:
-                        right = X.where(X.eq(k, samples - 2), x, right)
-                    return h * (f(k * h) + f(right)) / 2
-
-                total = summation(samples - 1, term) + y_intercept
-                if limits is not None:
-                    return X.where((x >= limits[0]) & (x <= limits[1]), total, math.nan)
-                return total
-            if contains_expr(x):
-                raise TypeError("a constant graph's antiderivative is sampled at build")
-            if limits is not None and (np.any(x < limits[0]) or np.any(x > limits[1])):
-                raise OutsideSamples(f"plot_antiderivative_graph: the sum from 0 must stay inside the "
-                                     f"sampled piece {limits}; give an x_range inside that interval")
+        def integral(x):
             x_vals = np.linspace(0, x, samples, axis=-1)
             if batch:
                 with np.errstate(all="ignore"):
@@ -1211,6 +1281,38 @@ class GraphMethods:
             else:
                 y_vals = _values_at(f, x_vals)
             return np.trapezoid(y_vals, x_vals) + y_intercept
+
+        def antideriv(x):
+            if traced:
+                h = x / (samples - 1)  # numpy.linspace's step, its last value x itself
+
+                if unrolled:
+                    ys = [f(i * h) for i in range(samples - 1)]
+                    ys.append(f(x if limits is not None else (samples - 1) * h))
+                    total = 0.0
+                    for k in range(samples - 1):  # summation's order: ((0 + t0) + t1) + ...
+                        total = total + h * (ys[k] + ys[k + 1]) / 2
+                    total = total + y_intercept
+                else:
+                    def term(k):
+                        right = (k + 1) * h
+                        if limits is not None:
+                            right = X.where(X.eq(k, samples - 2), x, right)
+                        return h * (f(k * h) + f(right)) / 2
+
+                    total = summation(samples - 1, term) + y_intercept
+                if limits is not None:
+                    return X.where((x >= limits[0]) & (x <= limits[1]), total, math.nan)
+                return total
+            if contains_expr(x):
+                raise TypeError("a constant graph's antiderivative is sampled at build")
+            if limits is not None and (np.any(x < limits[0]) or np.any(x > limits[1])):
+                raise OutsideSamples(f"plot_antiderivative_graph: the sum from 0 must stay inside the "
+                                     f"sampled piece {limits}; give an x_range inside that interval")
+            if not (isinstance(x, np.ndarray) and x.ndim) or x.size == 0:
+                return integral(x)
+            rows, flat = max(1, grid // samples), x.reshape(-1)
+            return np.concatenate([integral(flat[i:i + rows]) for i in range(0, flat.size, rows)]).reshape(x.shape)
 
         return self.plot(antideriv, use_vectorized=use_vectorized, **kwargs)
 

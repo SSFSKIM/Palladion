@@ -8,9 +8,11 @@ import math
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion.core import Tracker
 from palladion.plot import Axes
 from palladion.plot._strip_sample import OutsideSamples
+from palladion.plot.scale import LinearBase
 
 from .test_curves import _traced
 
@@ -130,3 +132,63 @@ def test_closed_batches_keep_the_scalar_trapezoid_samples(fn, samples):
         xs = np.linspace(0., x, 29)
         ys = np.interp(xs, grid, values) if samples else [fn(v) for v in xs]
         assert y == pytest.approx(np.trapezoid(ys, xs), abs=1e-12)
+
+
+def test_a_formula_whose_own_loop_reads_x_is_integrated_where_it_varies():
+    # Its parameter is read inside the formula's summation, where the trapezoid's loop index
+    # cannot be substituted: the trapezoid is written out, the formula's loop kept.
+    ax = Axes(x_range=(0, 2), y_range=(0, 30), tips=False)
+    k = Tracker().read("value")
+    g = ax.plot(lambda x: k * X.summation(3, lambda j: j + x), x_range=(0, 2))
+    a = ax.plot_antiderivative_graph(g, x_range=(0, 2), samples=17)
+    for v in (0.5, 2.0):  # k (3x + 3), exact for a line: k (1.5 x^2 + 3x), 12 k at 2
+        np.testing.assert_allclose(_traced(a, 2.0, v), ax.c2p(2.0, 12.0 * v)[:2], rtol=1e-12)
+    line = ax.plot(lambda x: k * x, x_range=(0, 2))
+    twice = ax.plot_antiderivative_graph(ax.plot_antiderivative_graph(line, x_range=(0, 2), samples=17),
+                                         x_range=(0, 2), samples=17)
+    for v in (0.5, 2.0):  # the first is k x^2 / 2 exactly at each point
+        np.testing.assert_allclose(_traced(twice, 2.0, v), ax.c2p(2.0, v * TRAPEZOID_17 / 2)[:2], rtol=1e-12)
+
+
+@pytest.mark.parametrize("samples, step, vectorized", [(200, 1e-3, False), (5000, None, True)])
+def test_a_vectorized_grid_is_bounded_however_many_rows_and_samples(monkeypatch, samples, step, vectorized):
+    # Manim's placement grid can hold far more rows than the curve's 1024; each row is a
+    # trapezoid of `samples` points. Neither is built as one rows x samples array.
+    from palladion.plot import graphing
+
+    sizes, real = [], np.linspace
+
+    def counted(*args, **kwargs):
+        out = real(*args, **kwargs)
+        sizes.append(np.size(out))
+        return out
+
+    ax = Axes(x_range=(0, 2), y_range=(0, 5), tips=False)
+    g = ax.plot(lambda x: x * x, x_range=(0, 2))
+    monkeypatch.setattr(graphing.np, "linspace", counted)
+    x_range = (0., 2.) if step is None else (0., 2., step)
+    a = ax.plot_antiderivative_graph(g, samples=samples, x_range=x_range, use_vectorized=vectorized)
+    monkeypatch.undo()
+    assert max(sizes) <= 1 << 18
+    for row in a.node.values[::97]:
+        x, y = ax.p2c((*row, 0.))
+        xs = np.linspace(0., x, samples)
+        assert y == pytest.approx(np.trapezoid(xs * xs, xs), abs=1e-12)
+
+
+def test_a_sampled_graphs_default_range_stays_inside_it_on_a_scaled_axis():
+    # [0, 0.7] through LinearBase(0.3) and back is 0.7000000000000001: past the data.
+    g = Axes().plot(lambda x: x, x_range=(0, 0.7), samples=3)
+    ax = Axes(x_range=(0, 3), y_range=(0, 1), tips=False, x_axis_config={"scaling": LinearBase(0.3)})
+    a = ax.plot_antiderivative_graph(g, samples=17)
+    assert ax.p2c(a.get_end())[0] == pytest.approx(0.7, rel=1e-12)
+    with pytest.raises(OutsideSamples):  # an explicit range is the author's, not moved inside
+        ax.plot_antiderivative_graph(g, samples=17, x_range=(0, 0.7 / 0.3))
+
+
+@pytest.mark.parametrize("count", [0, 1, True, 2.5])
+def test_a_trapezoid_needs_at_least_two_points(count):
+    ax = Axes()
+    graph = ax.plot(lambda x: x*x, x_range=(0, 2))
+    with pytest.raises(ValueError, match="samples"):
+        ax.plot_antiderivative_graph(graph, samples=count)

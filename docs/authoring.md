@@ -41,6 +41,38 @@ At 30 fps, the original crosses the vertex at frame 30 and reaches the right end
 
 A live number can itself move: `clock = P.DecimalNumber(P.expr.time(), value_range=(0, 4))`, then `scene.add(clock)` and `scene.play(clock.animate.shift(P.RIGHT))`. To place a marker **once** at the end of that move, use `scene.play(marker.animate(run_time=0).next_to(clock, P.UP))` with a marker already in the scene. To keep it **following**, use `scene.play(P.Add(P.Dot(clock.live.get_center() + P.DOWN)))`. A plain `clock.get_center()` after the move cannot give you a frozen copy of a changing number.
 
+## Follow a plot by its input
+
+Use the graph itself when the question is “what is drawn at this x?”:
+
+```python
+ax = P.Axes(x_range=(0, 2), y_range=(0, 4), tips=False)
+x = P.ValueTracker(.5)
+g = ax.plot(lambda t: t*t, samples=3)
+marker = P.Dot(ax.i2gp(x.value, g))
+strips = ax.get_riemann_rectangles(g, x_range=(0., x.value), count=4,
+                                   input_sample_type="right")
+```
+
+At x = .5 the marker is halfway from (0, 0) to (1, 1): **y = .5**.
+Omit `samples=3` and the formula gives **y = .25**. Use `ax.i2gc(x.value, g)`
+for the data coordinates, `ax.i2gp(x.value, g)` for a point on the plot’s axes.
+These read the captured graph; rebinding a name in the original Python function
+does not change the curve. A transform applied to the graph alone is not part
+of this coordinate conversion.
+
+Use `count` for a fixed number of strips whose shared edges move. Use `dx`
+for a fixed step over a fixed range. Its final strip can be shorter, and
+`width_scale_factor=1` removes the small paint overlap without changing any
+sample. [The right-sum example](../examples/foundation_seams/strips.py)
+moves the interval and compares 4, 8 and 100 strips. Its `--late` edit
+moves the guide reveal without retiming the sums.
+
+`get_area` makes a fill. `plot_antiderivative_graph` plots a numerical
+integral from zero using your requested number of trapezoid points.
+Keep the interval inside one continuous piece of a sampled plot. A gap is
+not a line segment.
+
 ## Choose the timeline notation
 
 Each `scene.play` starts its arguments together. Successive calls run in order. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
