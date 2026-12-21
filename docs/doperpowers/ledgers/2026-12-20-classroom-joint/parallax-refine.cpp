@@ -377,6 +377,7 @@ void streamPlayback(const char* centres,const char* sides,const std::function<vo
 }
 #else
 #include "parallax-witness.h"
+#include "parallax-nearby.h"
 int main(int argc,char** argv)try{
     using namespace room;
     const bool inspect=argc==4&&std::string(argv[3])=="--witness";
@@ -387,6 +388,11 @@ int main(int argc,char** argv)try{
     ink::timeControls();
     parallax::exactLightControls();
     const World w(std::cin);
+    if(argc==3&&std::string(argv[1])=="--nearby"){
+        refine::nearby::inspect(w,argv[2]);
+        std::cout<<"PASS nearby pairs=4 frames=2 rate=24\n";
+        return 0;
+    }
     const pqbeam::time::Reader full(argv[1]);
     const pqbeam::time::Reader48 nested(argv[2]);
     if(inspect)refine::witness::inspect(w,full,nested);

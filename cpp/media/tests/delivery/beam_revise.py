@@ -3,6 +3,7 @@ on stdin as beam_clock.py --nested --stream. All three publications precede
 the independent full-panel draws, including the opening labels.
 --witness instead exports only the last edit at two dense clock rates
 to a new private PLD_CUT_EXPORT directory for the temporal diagnostic.
+--nearby exports C plus four small real SDK trajectory edits at 48 left.
 """
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ B_HASHES = (
 )
 
 
-def exercise(root, witness):
+def exercise(root, mode):
     token = b"APPROACH_LIFT = 35"
     source = SCRIPT.read_bytes()
     need(digest(SCRIPT) == SOURCE and source.count(token) == 1, "unexpected illustration")
@@ -50,33 +51,44 @@ def exercise(root, witness):
     script = root / "scene.py"
     packages, paths = [], []
     args = [STREAM, "revise"]
-    for r, (lift, identity) in enumerate(VERSIONS):
-        if witness and r != 2:
-            continue
+    variants = VERSIONS
+    if mode:
+        out = Path(os.environ["PLD_CUT_EXPORT"])
+        need(out.is_absolute() and out.is_dir() and not out.is_symlink() and not any(out.iterdir()),
+             "expected empty private export")
+        variants = (VERSIONS[2],)
+        if mode == "--nearby":
+            variants += tuple((x, None) for x in ("69.9", "69.975", "70.025", "70.1"))
+    seen = set()
+    for r, (lift, identity) in enumerate(variants):
         script.write_bytes(source.replace(token, f"APPROACH_LIFT = {lift}".encode()))
         try:
             pkg, pin = build(root, script, f"lift{lift}")
         finally:
             client.stop(wait=30)
-        need(identity == pin[0] and digest(pkg) == pin[1], "wrong trajectory")
-        if witness:
-            out = Path(os.environ["PLD_CUT_EXPORT"])
-            need(out.is_absolute() and out.is_dir() and not out.is_symlink() and not any(out.iterdir()),
-                 "expected empty private export")
-            for sender, name in ((DENSE, "CLOCK48"), (FULL, "CLOCK128")):
-                dest = out / name
-                sp.run([sender, "send", pkg, identity, dest], cwd=root, check=True, timeout=180)
+        need((identity is None or identity == pin[0]) and pin[0] not in seen
+             and digest(pkg) == pin[1], "wrong trajectory")
+        seen.add(pin[0])
+        if mode:
+            clocks = [(DENSE, "CLOCK48")]
+            if mode == "--witness":
+                clocks.append((FULL, "CLOCK128"))
+            for sender, name in clocks:
+                dest = out / (str(lift) if mode == "--nearby" else name)
+                sp.run([sender, "send", pkg, pin[0], dest], cwd=root, check=True, timeout=180)
                 size, sha = fingerprint(dest)
-                if name == "CLOCK48":
+                if name == "CLOCK48" and lift == 70:
                     need(sha == "6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a",
                          "not the audited C clock")
                 need(digest(pkg) == pin[1], "package changed")
-                print("witnessClock", name, size, sha, "sender", digest(sender), flush=True)
-            return
+                print("witnessClock", name, size, sha, "sender", digest(sender), "lift", lift, flush=True)
+            continue
         packages.append((pkg, pin))
         files = [root / f"{r}.{suffix}" for suffix in ("pilot", "sides", "pilot.open", "dense")]
         paths.append(files)
         args.extend([pkg, identity, *files[:2]])
+    if mode:
+        return
     print("revisionSDK source", SOURCE, "sender", digest(STREAM), "dense", digest(DENSE), flush=True)
     sp.run(args, cwd=ROOT, check=True, timeout=240)
     sealed = [[fingerprint(p) for p in files[:3]] for files in paths]
@@ -96,12 +108,13 @@ def exercise(root, witness):
 
 
 if __name__ == "__main__":
-    need(sys.argv[1:] in ([], ["--witness"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
+    need(sys.argv[1:] in ([], ["--witness"], ["--nearby"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
          and os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned Linux CPU, nice 18")
     need(0 < resource.getrlimit(resource.RLIMIT_AS)[0] <= 1 << 30, "expected 1 GiB AS ceiling")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
-    sender = FULL if sys.argv[1:] else STREAM
-    need(all(p.is_file() for p in (DAEMON, IR, sender, DENSE)), "missing binaries")
+    mode = sys.argv[1] if len(sys.argv) > 1 else None
+    required = {None: (STREAM,), "--witness": (FULL,), "--nearby": ()}
+    need(all(p.is_file() for p in (DAEMON, IR, DENSE, *required[mode])), "missing binaries")
     with TemporaryDirectory(prefix="rev-", dir=tmp.resolve()) as scratch:
-        exercise(Path(scratch), bool(sys.argv[1:]))
+        exercise(Path(scratch), mode)
