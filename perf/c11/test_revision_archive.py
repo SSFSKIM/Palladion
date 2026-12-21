@@ -24,6 +24,14 @@ def test_offline_join_keeps_temporal_edges_and_failed_windows(tmp_path):
     record["clip"] = dict(committed=5)
     frames = archive.frames(folder, record)
     assert len(frames) == 5 and record["all_windows_pass"] is False
+    assert [f["nv12_sha256"] for f in frames] == record["pictures"]
+    with pytest.raises(ValueError, match="picture"):
+        archive.frames(folder, dict(record, pictures=record["pictures"][:-1]))
+    with pytest.raises(ValueError, match="hold"):
+        archive.frames(folder, dict(record, pictures=[record["pictures"][0]] * 5))
+    legacy = dict(record)
+    del legacy["pictures"]
+    assert all("nv12_sha256" not in f for f in archive.frames(folder, legacy))
     assert [f["quality"]["residual_delta_rms"][0] > 0 for f in frames[1:]] == [False, True, True, False]
     with pytest.raises(ValueError, match="verdict"):
         archive.frames(folder, dict(record, all_windows_pass=True))

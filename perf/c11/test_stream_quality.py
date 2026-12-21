@@ -53,6 +53,8 @@ def test_forward_only_windows_preserve_the_full_difference_and_read_each_byte_on
     assert not streamed["all_windows_pass"]
     assert streamed["source_sha256"] == hashlib.sha256(a).hexdigest()
     assert streamed["decoded_nv12_sha256"] == hashlib.sha256(b).hexdigest()
+    assert streamed["pictures"] == full["pictures"] == [
+        [hashlib.sha256(raw[i:i+12]).hexdigest() for raw in (a, b)] for i in range(0, 84, 12)]
     assert [(w["start"], w["end"], w["passed"]) for w in streamed["windows"]] == [
         (0, 3, True), (2, 5, False), (4, 7, True)]
     for w in streamed["windows"]:

@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import evidence, quality, revision, screen
+from . import evidence, picture_identity, quality, revision, screen
 
 require = evidence.require
 PHASES = ("first", "edit")
@@ -35,6 +35,18 @@ def frames(folder, record):
     metrics = record["metrics"]
     require(len(out) == record["clip"]["committed"] == metrics["positions"] > 0, "incomplete timeline")
     require(all(w["passed"] for w in record["windows"]) is record["all_windows_pass"], "wrong verdict")
+    if "pictures" in record:
+        series = record["pictures"]
+        require(len(series) == len(out), "incomplete picture identities")
+        picture_identity.validate(series)
+        for i, frame in enumerate(out):
+            frame["nv12_sha256"] = series[i]
+            if i:
+                held = series[i][0] == series[i-1][0]
+                drift = series[i][1] != series[i-1][1]
+                q = frame["quality"]
+                require(held == q["source_held"] and (not held or drift == any(q["residual_delta_rms"])),
+                        "picture identities contradict K4 hold")
     return out
 
 
@@ -85,6 +97,9 @@ def extract(collection, directory):
         data[phase] = frames(directory/phase, version)
         versions[phase] = {k: version[k] for k in ("clip", "source_sha256", "decoded_nv12_sha256",
                                                   "windows", "all_windows_pass")}
+    if any("pictures" in pair[p] for p in PHASES):
+        require(all("pictures" in pair[p] for p in PHASES), "missing picture series for one version")
+        record["picture_changes"] = picture_identity.changes(*(pair[p]["pictures"] for p in PHASES))
     blob = gzip.compress(json.dumps(data, separators=(",", ":"), allow_nan=False).encode(), mtime=0)
     record.update(observations_sha256=digest, takes=takes, verification=verification, versions=versions,
                   frame_metrics_sha256=hashlib.sha256(blob).hexdigest())
