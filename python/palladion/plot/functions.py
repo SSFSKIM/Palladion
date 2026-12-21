@@ -16,11 +16,9 @@ build into a core `SampledCurve` of points (root I2's closure), its pieces split
 declared discontinuities. A function that reads a tracker is re-realized per frame; one
 of constants once.
 
-**Under its own play it is refused where what it reads changes.** Manim's redrawn plot
-(`always_redraw`) stands still while an animation of it plays and follows again from the
-play's end. Here a traced plot follows what it reads in every frame, so a `Create`, `FadeIn`
-or `Indicate` of it while its tracker moves is refused at build, naming the plot of numbers
-to play instead (`Compiler._refuse_following_functions`).
+**Declared gaps** apply before scaling, to both traces and samples. A trace keeps
+its live formula: the engine flattens each continuous piece separately. Placement
+and the reveal use the same pieces, irrespective of later edits to the input list.
 
 **Near a pole the drawn path is clipped:** the engine cuts a plot's polyline to a box
 2^8 frames wide and high about the frame's centre, through the plot's world transform,
@@ -224,8 +222,13 @@ class ParametricFunction(Mobject):
         # discontinuities (`_curve_node` refuses them), so its pieces are its ends.
         # `_pieces`: the parameter spans, ascending, to sample instead of the whole range (a
         # sampled plot's derivative, which has no data in its source's gaps: `graphing.py`).
-        self._times = (tuple(self._piece_times(_pieces)) if discontinuities is None or not self._ranged()
-                       else None)
+        self._times = (self.t_min, self.t_max)
+        self._has_cuts = False
+        if (_pieces is not None or discontinuities is not None) and not self._ranged():
+            times = self._piece_times(_pieces)
+            self._has_cuts = _pieces is not None or times != self._times
+            self._times = times
+            self.t_min, self.t_max = times[0], times[-1]
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
@@ -261,19 +264,51 @@ class ParametricFunction(Mobject):
         sampled, whatever the list of discontinuities given (held, not copied) holds since."""
         return list(self._times)
 
-    def _piece_times(self, spans=None) -> list:
+    def _piece_times(self, spans=None) -> tuple:
+        """Subtract the union of the open holes from the source spans.
+
+        Work in ascending parameter order, before scaling. A hole meeting
+        an end shortens the domain. Overlapping or touching holes cannot
+        create a drawable island. Preserve the original direction at exit.
+        """
+        lo, hi = sorted((self.t_min, self.t_max))
         if spans is None:
-            if self.discontinuities is None:
-                return [self.t_min, self.t_max]
-            spans = [sorted((self.t_min, self.t_max))]
+            spans = [(lo, hi)]
+        breaks = () if self.discontinuities is None else self.discontinuities
+        holes = []
+        for t in sorted(set(map(float, breaks))):
+            if not math.isfinite(t):
+                raise ValueError("discontinuities must be finite parameter values")
+            if not lo <= t <= hi:
+                continue
+            if not math.isfinite(self.dt) or self.dt <= 0:
+                raise ValueError("discontinuities need a finite positive dt; set dt or drop the cuts")
+            a, b = t - self.dt, t + self.dt
+            if not a < t < b:
+                raise ValueError(f"discontinuity at {t}: widen the hole with a larger dt or drop the cut")
+            if holes and a <= holes[-1][1]:
+                holes[-1] = (holes[-1][0], b)
+            else:
+                holes.append((a, b))
+
         times = []
-        breaks = () if self.discontinuities is None else tuple(self.discontinuities)
-        for lo, hi in spans:
-            inside = np.array([t for t in breaks if lo <= t <= hi])
-            piece = np.array([lo, hi, *(inside - self.dt), *(inside + self.dt)])
-            piece.sort()
-            times.extend(piece)
-        return list(times if self.t_min <= self.t_max else times[::-1])
+        for start, end in spans:
+            if not holes:
+                times.extend((start, end))
+                continue
+            for a, b in holes:
+                if a >= end:
+                    break
+                if b <= start:
+                    continue
+                if start < a:
+                    times.extend((start, a))
+                start = b
+            if start < end:
+                times.extend((start, end))
+        if not times:
+            raise ValueError("discontinuities leave no drawable piece; reduce dt or drop a cut")
+        return tuple(times if self.t_min <= self.t_max else reversed(times))
 
     def _ranged(self) -> bool:
         """Whether an end of the range varies (a tracker's value: the reveal)."""
@@ -294,9 +329,12 @@ class ParametricFunction(Mobject):
             return CoreCurve(lambda u: _planar(self.function(scale(a + u * (b - a))), name), (0.0, 1.0), key=key,
                              type_name=name, **stroke)
         if samples is None:
+            cuts = self._times[1:-1]
+            if cuts and self.t_min > self.t_max:
+                cuts = cuts[::-1]
             try:
                 return CoreCurve(lambda u: _planar(self.function(scale(u)), name), (self.t_min, self.t_max), key=key,
-                                 type_name=name, **stroke)
+                                 type_name=name, cuts=cuts, **stroke)
             except _ZRefused:
                 raise
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
@@ -322,8 +360,11 @@ class ParametricFunction(Mobject):
                 points = [self.function(float(scale(t))) for t in ts]
             for p in points:
                 if varies(p):
-                    raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
-                                    "write the function with numpy's functions so it traces")
+                    reason = (f"samples={n} requests fixed points" if samples is not None else
+                              "the function could not be traced and fell back to fixed points")
+                    remedy = "omit samples= and " if samples is not None else ""
+                    raise TypeError(f"{name}: {reason}, but the curve reads a changing value; "
+                                    f"{remedy}use traceable arithmetic (e.g. numpy.cos instead of math.cos)")
                 x, y = _planar(p, name)
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
@@ -347,7 +388,10 @@ class ParametricFunction(Mobject):
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)
             n, last = _arange_count(t1, t2, step)  # one curve from each sample, in the range's own arithmetic
-            pieces.append((float(t1), float(t2), last, n))
+            # arange can overshoot by rounding. Keep the curve count but
+            # pin that last step to its piece, as in the placement grid.
+            low, high = sorted((float(t1), float(t2)))
+            pieces.append((float(t1), float(t2), min(max(last, low), high), n))
         total = sum(n for *_, n in pieces)
         if total == 0:  # a range of no length: no curve to count
             return [(0.0, float(times[0])), (1.0, float(times[-1]))]
@@ -394,14 +438,30 @@ class ParametricFunction(Mobject):
             pieces = list(zip(times[0::2], times[1::2], strict=True))
             shares = [(a, _sample_share(pieces, t)) for a, t in knots]
         else:
-            lo, hi = float(self.t_min), float(self.t_max)
+            lo, hi = node.t_range
+            # In drawing order, a gap's first edge belongs to the preceding
+            # piece (round toward 0), its second to the next (toward 1).
+            inward = {float(t): i % 2 for i, t in enumerate(self._times[1:-1])}
 
             def position(a: float, t: float) -> float:
                 """The trim's position at parameter t: the range's own ends are 0 and 1, stated, not
                 computed; a range of one parameter has every position, so the proportion is its own."""
                 if lo == hi:
                     return a
-                return 0.0 if t == lo else 1.0 if t == hi else (t - lo) / (hi - lo)
+                if t == lo or t == hi:
+                    return 0.0 if t == lo else 1.0
+                share = (t - lo) / (hi - lo)
+                if t in inward:
+                    # Invert curve_param (path_ops.cpp) in binary64. Even a
+                    # one-ulp miss into the hole puts the tip on the old piece.
+                    toward = inward[t]
+                    increasing = (hi > lo) == bool(toward)
+                    while share != toward:
+                        got = lo if share <= 0 else hi if share >= 1 else lo + share * (hi - lo)
+                        if not (got < t if increasing else got > t):
+                            break
+                        share = math.nextafter(share, toward)
+                return share
 
             shares = [(a, position(a, float(t))) for a, t in knots]
         ends = (("trim_start", start), ("trim_end", end))
@@ -413,7 +473,8 @@ class ParametricFunction(Mobject):
 
         Fractions clamp to [0, 1] and follow the range if its ends move. This
         is not arc length. The curve must be traced and on the scene; the
-        function must be defined at the queried parameter.
+        function must be defined at the queried parameter. Inside a declared gap
+        a fixed query is refused and a live query yields nonfinite coordinates.
         """
         if not isinstance(self.node, CoreCurve):
             raise NotImplementedError("at_fraction requires a traced curve: use expression arithmetic "
@@ -424,8 +485,8 @@ class ParametricFunction(Mobject):
     def reveal_tip(self) -> CurveAnchor:
         """The analytic endpoint at the live end trim, e.g. during Create.
 
-        For a continuous traced curve with parameter trim. Does not seek the
-        last visible pixel across a pole, dash, clip, warp or occlusion.
+        In a declared gap the tip stays at the preceding endpoint in drawing
+        order. Does not seek the last pixel across a pole, dash, clip, warp or occlusion.
         """
         from palladion.ir import schema_fb as fb
 
@@ -433,7 +494,10 @@ class ParametricFunction(Mobject):
             raise NotImplementedError("reveal_tip needs parameter trim, not arc length; "
                                       "use at_fraction for an explicit parameter position")
         # A reversed trim collapses onto its start (package.fbs TrimMode).
-        return self.at_fraction(X.maximum(self.node.read("trim_start"), self.node.read("trim_end")))
+        end = X.maximum(self.node.read("trim_start"), self.node.read("trim_end"))
+        if isinstance(self.node, CoreCurve) and self.node.cuts:
+            return CurveAnchor(self.node, end, _tip=True)
+        return self.at_fraction(end)
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
@@ -452,7 +516,7 @@ class ParametricFunction(Mobject):
         if self._reads_varying:
             return varying
         name = type(self).__name__
-        calc = VMobject()
+        pieces, slices, offset = [], [], 0
         times = self._boundary_times()
         count = sum(abs(t2 - t1) for t1, t2 in zip(times[0::2], times[1::2], strict=True)) / abs(self.t_step)
         if not count <= _PLACEMENT_LIMIT:
@@ -460,7 +524,8 @@ class ParametricFunction(Mobject):
                              f"over the range, {count:.3g} of them: give the range a larger step to read placement")
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)  # along the range's direction
-            t_range = np.array([*self.scaling.function(np.arange(t1, t2, step)), self.scaling.function(t2)])
+            grid = np.clip(np.arange(t1, t2, step), min(t1, t2), max(t1, t2))
+            t_range = np.array([*self.scaling.function(grid), self.scaling.function(t2)])
             if self.use_vectorized:
                 out = self.function(t_range)
                 if varies(out):
@@ -475,11 +540,19 @@ class ParametricFunction(Mobject):
                     return varying
                 else:
                     points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
+            # Geometry proximity is not connectivity. Smooth each run alone
+            # even if its endpoints are within the path join tolerance.
+            calc = VMobject()
             calc.start_new_path(points[0])
             calc.add_points_as_corners(points[1:])
-        if self.use_smoothing:
-            calc.make_smooth()
-        return np.array(calc.points, dtype=float)
+            if self.use_smoothing:
+                calc.make_smooth()
+            piece = np.array(calc.points, dtype=float)
+            pieces.append(piece)
+            slices.append(slice(offset, offset + len(piece)))
+            offset += len(piece)
+        self._piece_slices = tuple(slices)
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
 
     def _varies(self) -> bool:
         """Whether the function or the range reads a value that varies (no constant points):
@@ -527,9 +600,9 @@ class ParametricFunction(Mobject):
         return np.array([p for pair in zip(pts[0::4], pts[3::4], strict=True) for p in pair])
 
     def get_subpaths(self) -> list:
+        points = self.points
         calc = VMobject()
-        calc._set_points(self.points)
-        return calc.get_subpaths()
+        return [path for piece in self._piece_slices for path in calc.get_subpaths_from_points(points[piece])]
 
     def point_from_proportion(self, alpha: float):
         calc = VMobject()

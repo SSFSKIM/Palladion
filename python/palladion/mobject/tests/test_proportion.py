@@ -90,8 +90,8 @@ def test_a_path_of_no_complete_curve_refuses() -> None:
         path.point_from_proportion(ValueTracker(0.0).value)
 
 
-def test_a_path_whose_points_are_expressions_refuses_at_the_authors_line() -> None:
-    path = VMobject(expression_points=True).set_points_as_corners([(0, 0, 0), (1, 0, 0)])
+def test_a_multi_curve_path_whose_points_are_expressions_refuses_at_the_authors_line() -> None:
+    path = VMobject(expression_points=True).set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])
     path.scale(ValueTracker(2.0).value)
     with pytest.raises(DiagnosticError) as e:
         path.point_from_proportion(ValueTracker(0.0).value)
@@ -103,3 +103,37 @@ def test_a_proportion_that_is_a_constant_expression_is_the_number_form() -> None
     p = path.point_from_proportion(X.const(0.75))
     assert not isinstance(p, Vector)
     np.testing.assert_array_equal(p, path.point_from_proportion(0.75))
+
+
+def test_a_sliding_chord_supplies_its_own_midpoint(pld_ir, tmp_path):
+    import palladion as P
+    from palladion.animation.tests.golden import Evaluated
+
+    s = P.Scene(fps=30)
+    d = P.ValueTracker(-1.)
+    half = X.sqrt(1 - d.value*d.value)
+    chord = P.Line((-half, d.value, 0), (half, d.value, 0), key="AB")
+    mid = P.Dot(chord.get_midpoint(), key="M")
+    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        float(chord.get_midpoint()[1])
+    bead = P.Dot(chord.point_from_proportion(.5 + d.value), key="bead")
+    s.add(d, chord, mid, bead)
+    s.play(d.animate(run_time=1., rate_func=P.linear).set_value(1.))
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    for f in range(31):
+        a, b = ev.points("AB", f)[[0, -1]]
+        u = min(1., max(0., f / 15 - .5))
+        np.testing.assert_allclose(ev.points("M", f).mean(0), (a + b) / 2, atol=1e-10)
+        np.testing.assert_allclose(ev.points("bead", f).mean(0), (1-u)*a + u*b, atol=1e-10)
+
+
+def test_one_moving_cubic_uses_its_handles_and_translation():
+    t = ValueTracker(.25).value
+    curve = VMobject(expression_points=True)
+    curve.add_cubic_bezier_curve((0., 0., 0.), (t, 2., 0.), (1., 2., 0.), (2., 0., 0.))
+    curve.shift((t, 0., 0.))
+    with pytest.raises(ValueError, match="not between"):
+        curve.point_from_proportion(1.25)
+    for u in (.0, .25, .5, 1.):
+        want = [u + 3*(1-u)**2*u*u + 3*(1-u)*u*u + 2*u**3, 6*(1-u)*u, 0.]
+        np.testing.assert_allclose(at(curve.point_from_proportion(t), u), want, atol=1.e-12)

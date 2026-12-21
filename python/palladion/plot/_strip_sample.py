@@ -112,8 +112,14 @@ def chord(graph):
     pieces, sx, sy = _pieces(graph)
     spacing = _spacing(graph)
     uniform = (sx if getattr(graph, "_plotted_on", None) is not None else spacing or sx).inverse_function
-    segs = [(np.array([float(sx.function(t)) for t in ts]), np.array([float(sy.function(v)) for v in vs]), lo, hi)
-            for ts, vs, lo, hi in pieces]
+    segs = []
+    for ts, vs, lo, hi in pieces:
+        xs = np.array([float(sx.function(t)) for t in ts])
+        ys = np.array([float(sy.function(v)) for v in vs])
+        # Both searches need increasing data x, not increasing axis units.
+        if xs[0] > xs[-1]:
+            xs, ys = xs[::-1], ys[::-1]
+        segs.append((xs, ys, lo, hi))
 
     def at(x):
         if isinstance(x, Expr):
@@ -144,7 +150,7 @@ def _spacing(graph):
 
 def _pieces(graph):
     """`(pieces, x scaling, y scaling)`: per sampled piece `(ts, vs, lo, hi)`, its samples
-    in the units (ascending in x), and its plotted ends in data x, lo <= hi."""
+    in the units (ascending in t), and its plotted ends in data x, lo <= hi."""
     name = type(graph).__name__
     if getattr(graph, "_formula", None) is not None:
         raise NotImplementedError(f"{name} is traced, not sampled: read its captured formula (graph._formula) "

@@ -1,0 +1,34 @@
+{
+  "name": "standing_wave_native",
+  "input_sha256": "e0350d580f90baff66f3a256c34e929a0129f3c864d4fd778d5f70337f3c5f63",
+  "movie_sha256": "2e561ec4486443b8a9dc9f73f57e7c92e077f2f61781e9c3faeaa5231582426b",
+  "package_hash": "feec3522a50c86f3d79f34e083ff0883a31f85b7041dacdd578519637de572b0",
+  "key_digest": "730a12f8b505ac48545cd5f3ec10d442c687f57421d396ad76b001833a745a8f",
+  "reference_to_port": [
+    [
+      109,
+      0,
+      0
+    ],
+    [
+      16,
+      298,
+      0
+    ],
+    [
+      0,
+      1,
+      1093
+    ]
+  ],
+  "only_reference_broad": [
+    290
+  ],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 61760731,
+    "union": 62912465,
+    "worst_position": 291,
+    "worst_iou": 0.7985446663570213
+  }
+}

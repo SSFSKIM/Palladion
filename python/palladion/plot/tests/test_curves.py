@@ -12,7 +12,7 @@ import struct
 import numpy as np
 import pytest
 
-from palladion import expr as X
+from palladion import ValueTracker, expr as X
 from palladion.core import ExprPath
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve, Tracker
@@ -96,6 +96,35 @@ def test_a_point_on_a_graph_follows_a_tracker() -> None:
     assert isinstance(p, Vector) and any(leaf is value for leaf in X.leaves(p[1]))
     for v in (0.5, 2.0):
         np.testing.assert_allclose(at(p, v), ax.i2gp(v, g), atol=1e-12)
+
+
+def _build_live_curve(pld_ir_build, tracker, curve):
+    s = Scene(fps=30)
+    s.add(tracker, curve)
+    s.play(tracker.animate(run_time=.2).set_value(2.))
+    result = pld_ir_build(s)
+    assert result.returncode == 0, result.stderr
+    assert len({overlay for _, _, _, overlay in pld_ir_build.keys()}) > 1
+
+
+@pytest.mark.parametrize("cosine", [X.cos, np.cos])
+def test_live_curve_with_explicit_samples_needs_the_samples_removed(cosine, pld_ir_build) -> None:
+    stretch = ValueTracker(1.)
+
+    def ellipse(a):
+        return stretch.value * cosine(a), X.sin(a), 0.
+
+    with pytest.raises(TypeError, match=r"omit samples="):
+        ParametricFunction(ellipse, t_range=(0., math.tau), samples=88)
+    _build_live_curve(pld_ir_build, stretch, ParametricFunction(ellipse, t_range=(0., math.tau)))
+
+
+def test_implicit_sampling_calls_for_a_traceable_function(pld_ir_build) -> None:
+    stretch = ValueTracker(1.)
+    with pytest.raises(TypeError, match=r"numpy[.]cos") as error:
+        FunctionGraph(lambda x: stretch.value * math.cos(x))
+    assert "omit samples=" not in str(error.value)
+    _build_live_curve(pld_ir_build, stretch, FunctionGraph(lambda x: stretch.value * np.cos(x)))
 
 
 def test_a_graph_of_a_tracker_is_traced_and_its_points_are_not_numbers() -> None:

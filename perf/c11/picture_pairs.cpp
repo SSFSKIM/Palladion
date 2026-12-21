@@ -91,8 +91,10 @@ int main(int argc, char** argv) try {
   const bool edits = argc == 4 && !std::strcmp(argv[2], "edits");
   const bool digests = argc == 3 && !std::strcmp(argv[2], "overlay-digests");
   const bool luma = argc == 3 && !std::strcmp(argv[2], "luma");
-  if (!edits && !digests && !luma && (argc != 3 || (std::strcmp(argv[2], "exact") && std::strcmp(argv[2], "overlay"))))
-    throw std::invalid_argument("usage: pld-picture-pairs PACKAGE exact|overlay|overlay-digests|luma|edits REVISION");
+  const bool rgb = argc == 3 && !std::strcmp(argv[2], "rgb24");
+  const bool movie = luma || rgb;
+  if (!edits && !digests && !movie && (argc != 3 || (std::strcmp(argv[2], "exact") && std::strcmp(argv[2], "overlay"))))
+    throw std::invalid_argument("usage: pld-picture-pairs PACKAGE exact|overlay|overlay-digests|luma|rgb24|edits REVISION");
   const bool exact = std::strcmp(argv[2], "exact") == 0;
   std::string error;
   auto bytes = ir::read_file(argv[1], error);
@@ -119,7 +121,7 @@ int main(int argc, char** argv) try {
   t0::StripBuffer strips;
   t0::Overlay overlay;
   std::vector<float> previous;
-  std::vector<std::uint8_t> plane(luma ? kWidth*kHeight : 0);
+  std::vector<std::uint8_t> plane(kWidth*kHeight*(rgb ? 3 : luma ? 1 : 0));
   for (std::int64_t i = 0; i < scene->duration(); ++i) {
     auto snapshot = scene->snapshot(i, 1, diagnostics);
     if (!snapshot) throw std::runtime_error("snapshot failed at " + std::to_string(i));
@@ -128,7 +130,7 @@ int main(int argc, char** argv) try {
       std::printf("[%lld,\"%s\",\"%s\"]\n", static_cast<long long>(i), ir::frame_key(frame).hex().c_str(), status);
     };
     if (has_tier1(frame)) {
-      if (digests || luma) throw std::invalid_argument("expected a 2D-only package");
+      if (digests || movie) throw std::invalid_argument("expected a 2D-only package");
       previous.clear();
       emit("tier1");
       continue;
@@ -138,7 +140,7 @@ int main(int argc, char** argv) try {
       try {
         pdl = lint::overlay_pdl(frame, [&](const ir::Hash& h) { return scene->resource(h); }, {kWidth, kHeight});
       } catch (const std::invalid_argument& e) {
-        // PDL v1 has byte paints. Never round to get a comparable frame.
+        // Both PDL versions require byte backgrounds. Never round to get a comparable frame.
         if (std::string(e.what()).find("PDL v1 stores codes") == std::string::npos) throw;
         previous.clear();
         emit("color");
@@ -158,26 +160,31 @@ int main(int argc, char** argv) try {
                .hex().c_str());
       continue;
     }
-    if (luma) {
-      // Nominal studio-range Y'601 from premultiplied display RGB over black.
+    if (movie) {
+      // RGB24 or nominal studio-range Y'601 from premultiplied display RGB over black.
       // Quantize after compositing, never the paints or the equality probe.
       const auto* bg = frame.view() ? frame.view()->background() : nullptr;
       if (!bg || bg->x() != 0 || bg->y() != 0 || bg->z() != 0)
-        throw std::invalid_argument("luma needs a black background");
-      for (std::size_t j = 0; j < plane.size(); ++j) {
+        throw std::invalid_argument("movie output needs a black background");
+      for (std::size_t j = 0; j < kWidth*kHeight; ++j) {
         const float* p = pixels.data() + 4*j;
+        if (rgb) {
+          for (int c = 0; c < 3; ++c)
+            plane[3*j+c] = static_cast<std::uint8_t>(.5 + std::clamp(double(p[c]), 0., 1.)*255.);
+          continue;
+        }
         const double y = 65.481*p[0] + 128.553*p[1] + 24.966*p[2];
         plane[j] = static_cast<std::uint8_t>(16.5 + std::clamp(y, 0., 219.));
       }
       if (std::fwrite(plane.data(), 1, plane.size(), stdout) != plane.size())
-        throw std::runtime_error("failed to stream luma");
+        throw std::runtime_error("failed to stream movie");
       continue;
     }
     emit(previous.empty() ? "start" :
          std::memcmp(pixels.data(), previous.data(), pixels.size()*sizeof(float)) == 0 ? "equal" : "different");
     previous.swap(overlay.rgba);
   }
-  if (luma && std::fflush(stdout)) throw std::runtime_error("failed to flush luma");
+  if (movie && std::fflush(stdout)) throw std::runtime_error("failed to flush movie");
   return 0;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "pld-picture-pairs: %s\n", e.what());
