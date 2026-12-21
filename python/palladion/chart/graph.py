@@ -14,6 +14,7 @@ from palladion.graph import graph_layout, layered_layout
 from palladion.mobject import VMobject
 from palladion.text import Text
 
+from . import links
 from .phase import PhasedChart, track
 
 
@@ -177,6 +178,10 @@ class Graph(PhasedChart):
         for k in names:
             shapes[k].node.key = self.child_key(f"body.{k}")
             show(k, stages, shapes[k].move_to(positions[k]), self.labels[k].move_to(positions[k]))
+        links.remember(self, positions, layout == "layered")
+
+    def _settle_form(self, compiler):
+        links.settle(self, compiler)
 
 
 class DiGraph(Graph):
