@@ -30,6 +30,7 @@
 #include "palladion/media/process.h"
 #include "palladion/media/readback_args.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "support.h"
 
@@ -689,6 +690,24 @@ TEST(SinkLoop, HoldRefusedForGoodEndsTheJob) {
   EXPECT_NE(r.text().find("refused for good"), std::string::npos) << r.text();
   EXPECT_TRUE(c.got().empty());
   EXPECT_EQ(r.counts().retries, 0u) << "a hold refused for good was retried";
+}
+
+// A frame can have an output in each layout (S16): the sink's form names the one it reads. A plan with two bytes outputs
+// and none in that form fails the job by name before anything is committed.
+TEST(SinkLoop, OutputsInAnotherLayoutFailByName) {
+  Rig r(/*held=*/false);
+  auto two = std::make_shared<graph::Plan>(*r.plan);
+  graph::Root output;
+  for (const graph::Root& x : two->roots)
+    if (x.kind == graph::RootKind::Output) output = x;
+  two->products[*two->nodes[output.node].main].form = kNv12Form;
+  r.plan = two;
+  Collected c;
+  r.start(4, 2, c.sink());
+  ASSERT_EQ(r.end(), Failure::Instantiation) << r.text();
+  EXPECT_NE(r.text().find("reads its output's bytes in form 'loop.rgba8.v1'"), std::string::npos) << r.text();
+  EXPECT_NE(r.text().find("loop.nv12.v1"), std::string::npos) << r.text();
+  EXPECT_TRUE(c.got().empty());
 }
 
 // A hold refused in its hook (the layer's OwnEvent(ReadsInHook)) is a room condition (S4): its chunk was lent, so the

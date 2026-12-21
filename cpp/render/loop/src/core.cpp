@@ -137,6 +137,7 @@ const char* name(Mutation m) {
     case Mutation::HoldDropStale: return "hold-drop-stale";
     case Mutation::HoldSummedPerHold: return "hold-summed-per-hold";
     case Mutation::HoldMayBorrow: return "hold-may-borrow";
+    case Mutation::HoldNoSibling: return "hold-no-sibling";
     case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
     case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";
     case Mutation::LastCauseWins: return "last-cause-wins";
@@ -436,10 +437,23 @@ void Core::readCount() {
   emit(e);
 }
 
+std::uint64_t Core::HoldRec::bytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [f, h] : frames) b += h.bytes;
+  return b;
+}
+
+std::uint64_t Core::HoldRec::childBytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [f, h] : frames)
+    if (h.child) b += h.bytes;
+  return b;
+}
+
 std::uint64_t Core::heldBytes() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_) b += f.bytes;
-  for (const auto& [id, h] : holds_) b += h.bytes;
+  for (const auto& [id, h] : holds_) b += h.bytes();
   return b;
 }
 
@@ -447,8 +461,7 @@ std::uint64_t Core::childHeldBytes() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_)
     if (f.child) b += f.bytes;
-  for (const auto& [id, h] : holds_)
-    if (h.child) b += h.bytes;
+  for (const auto& [id, h] : holds_) b += h.childBytes();
   return b;
 }
 
@@ -456,7 +469,7 @@ std::uint64_t Core::childHeldBy(const Attempt& a) const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_)
     if (f.att == a.id && f.child) b += f.bytes;
-  if (const auto it = holds_.find(a.id); it != holds_.end() && it->second.child) b += it->second.bytes;
+  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.childBytes();
   return b;
 }
 
@@ -485,7 +498,7 @@ std::uint64_t Core::heldBy(const Attempt& a) const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_)
     if (f.att == a.id) b += f.bytes;
-  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.bytes;
+  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.bytes();
   return b;
 }
 
@@ -1815,7 +1828,9 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   for (const auto& [id, f] : frames_)
     if (f.att != w.id || f.releasing) return;
   if (holdReturning()) return;  // a kept hold on its way back; one that is not is revoked below
-  const bool joint = frames_.size() > (creation ? 0u : 1u);
+  // What it keeps for its output out of a frame its retry no longer needs is a sibling holding too.
+  const bool ownHold = holds_.count(w.id) && config_.mutation != Mutation::HoldNoSibling;
+  const bool joint = frames_.size() > (creation ? 0u : 1u) || ownHold;
   if (config_.mutation == Mutation::ReturnOwnHoldings && (joint || room.pinnedProducts)) return;
   if (config_.mutation == Mutation::BareDeviceWait) return;
   if (revokeDeviceHolders(w)) {
@@ -2193,6 +2208,10 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
     siblings += f.bytes;
     if (f.child) child += f.bytes;
   }
+  if (const auto h = holds_.find(w.id); h != holds_.end() && config_.mutation != Mutation::HoldNoSibling) {
+    siblings += h->second.bytes();
+    child += h->second.childBytes();
+  }
   const auto exceeds = [&](std::uint64_t other, std::uint64_t limit) {
     return other > limit || u.requestBytes > limit - other;
   };
@@ -2237,17 +2256,19 @@ void Core::poolFallback() {
   for (const auto& [id, a] : attempts_)
     if (id != w->id && revocableAttempt(a) && heldBy(a) > 0) victims.push_back(id);
   if (victims.empty()) {
-    // Only when every frame held is the winner's own (none of a dead attempt still to return).
+    // Only when every frame and kept hold is the winner's own (none of a dead attempt still to return).
     bool own = heldBy(*w) > 0;
     for (const auto& [id, f] : frames_) own &= f.att == w->id;
-    own &= holds_.empty();
+    const bool ownHold = holds_.count(w->id) != 0;
+    own &= holds_.size() == std::size_t(ownHold);
+    if (config_.mutation == Mutation::HoldNoSibling) own &= !ownHold;
     if (!own || w->rounds.empty()) return;
     // The layer decides the lone case. Device waits need the matching post-reclaim
     // sample in judgeDevice, not an unconditional unwind of their siblings.
     for (const Unit& u : w->rounds.back().units) {
       if (u.wait == Unit::Wait::Room && jointLimit(*w, u, true)) return;
       if (u.wait == Unit::Wait::Placement &&
-          (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
+          ((frames_.size() == 1 && !ownHold) || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
     }
     selfUnwind(*w);
     return;
@@ -3543,8 +3564,7 @@ void Core::onReleased(const Event& e) {
   // frame's own figure counted them until now (S4), and until their drop is reported (HoldReleased).
   if (a && e.value && config_.mutation != Mutation::HoldUncounted) {
     HoldRec& h = holds_[owner];
-    h.bytes += e.value;
-    h.child = child;
+    h.frames[e.frame] = HoldRec::Of{e.value, child};
     if (a->death != Death::None && !a->commitReq) {  // it died before its frame was back
       h.discarding = false;
       discardHold(*a);
@@ -3555,8 +3575,8 @@ void Core::onReleased(const Event& e) {
 
 void Core::onHoldReleased(const Event& e) {
   if (auto it = holds_.find(e.att); it != holds_.end()) {
-    it->second.bytes -= std::min(it->second.bytes, e.value);
-    if (!it->second.bytes) holds_.erase(it);
+    it->second.frames.erase(e.frame);
+    if (it->second.frames.empty()) holds_.erase(it);
   }
   if (Attempt* a = attempt(e.att)) maybeGone(*a);
 }
@@ -4944,8 +4964,9 @@ std::string Core::describe() const {
     add("\n");
   }
   for (const auto& [id, h] : holds_)
-    add("  hold of att " + std::to_string(id) + " " + std::to_string(h.bytes) + (h.child ? " child" : "") +
-        (h.discarding ? " discarding" : "") + "\n");
+    for (const auto& [f, of] : h.frames)
+      add("  hold of att " + std::to_string(id) + " from frame " + std::to_string(f) + " " + std::to_string(of.bytes) +
+          (of.child ? " child" : "") + (h.discarding ? " discarding" : "") + "\n");
   return o;
 }
 
@@ -5098,8 +5119,11 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const auto& [id, x] : holds_) {
     h(id ^ 0x105d0000ull);
-    h(x.bytes);
-    h(x.child | x.discarding << 1);
+    h(x.discarding | x.frames.size() << 1);
+    for (const auto& [f, of] : x.frames) {
+      h(f);
+      h(of.bytes << 1 | of.child);
+    }
   }
   for (const auto& [r, p] : pending_) {
     h(r);

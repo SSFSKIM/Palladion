@@ -269,8 +269,9 @@ class Engine {
   struct OutputSlot {
     std::uint32_t segment = 0, slot = 0, node = 0;
   };
-  // The slots of unit `u` (of a position described by `d`) holding its output.
-  std::vector<OutputSlot> outputSlots(const Described* d, const graph::Unit& u, AttemptId att, std::uint32_t round) const;
+  // The slots of unit `u` (of a position described by `d`) holding its output in the layout its sink reads.
+  std::vector<OutputSlot> outputSlots(const Described* d, BytesLayout layout, const graph::Unit& u, AttemptId att,
+                                      std::uint32_t round) const;
   // A readback hold of an output.
   struct Held {
     std::unique_ptr<gpu::ReadbackHold> hold;

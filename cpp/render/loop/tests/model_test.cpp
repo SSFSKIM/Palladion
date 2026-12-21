@@ -3981,6 +3981,59 @@ TEST(DeviceRoom, ReadbackHoldKept) {
 }
 TEST(Mutant, HoldAsReturning) { expectRed(keptHoldOnTheDevice(), Mutation::HoldAsReturning, "return: stranded Device ticket"); }
 
+// The winner's own hold is a sibling holding of its retry: position 0's output is held and its frame back, and what
+// overflowed is a product beside it (an ids root's), whose retry takes a chunk of two more bytes in a device of three. No
+// other holder can return anything: the attempt is unwound, its hold with it, and made again cold.
+WorldConfig ownHoldBesideARetry(bool device) {
+  WorldConfig w = world(std::string(device ? "device/" : "") + "readback-hold-beside-its-own-retry", device ? 8 : 3);
+  w.pooled = device;
+  w.deviceLimit = device ? 3 : 0;
+  JobPlan j = job(1, 2, 1, 0, 1);
+  j.positions[0].frame.outputs = {{0, 1}};
+  j.positions[0].reads = {kK};
+  j.positions[0].beside = {kK};
+  UnitPlan ids;
+  ids.overflow = true;
+  ids.demand = 3;
+  w.products[kK] = ids;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(DeviceRoom, ReadbackHoldBesideItsOwnRetry) {
+  const Result r = run(ownHoldBesideARetry(true));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u) << "the winner's own hold was never in its way";
+}
+TEST(Mutant, HoldNoSibling) {
+  expectRed(ownHoldBesideARetry(true), Mutation::HoldNoSibling, "return: stranded Device ticket");
+}
+// ... and against the frame budget, where the retry waits on its growth.
+TEST(Credit, ReadbackHoldBesideItsOwnRetry) {
+  const Result r = run(ownHoldBesideARetry(false));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u);
+}
+
+// Holds out of two frames of one attempt, each charged where its frame was and returned for itself.
+TEST(Credit, ReadbackHoldsOfTwoFrames) {
+  WorldConfig w = keptHold();
+  w.name = "readback-holds-of-two-frames";
+  w.core.frameLimit = 4;
+  w.jobs[0].positions[0].frame.demand = 4;
+  w.jobs[0].positions[1].frame.bytes = 1;
+  w.jobs[0].positions[1].reads = {kK};
+  w.products[kK].outputs = {{0, 1}};
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u);
+}
+
 // A committed position's hold returns by itself, when its sink's I/O ends: position 1's reader and producer need four
 // bytes of a device of four, and nothing is judged final while position 0's byte is with its sink.
 WorldConfig holdInItsSink() {

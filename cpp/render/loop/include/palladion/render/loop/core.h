@@ -229,6 +229,7 @@ enum class Mutation : std::uint8_t {
   HoldDropStale,             // a hold's drop is no fresh evidence for the device judgement              -> progress
   HoldSummedPerHold,         // a released frame's holds are charged a hold, not a chunk (the engine's)    -> charge
   HoldMayBorrow,             // a position whose hold was refused is readmitted with a loan              -> progress
+  HoldNoSibling,             // the winner's own kept hold is not judged beside its placement            -> progress
   LostDeliveredOnStop,       // a stopped job's winning commit never ends Delivered (the sink's answer lost) -> delivered
   // The record's checks, each judged where the record is written (the model's recordStep). They show the checks fire;
   // none is known to be a fault that judging at the end of the run would miss.
@@ -476,8 +477,8 @@ struct Event {
     RangeRetired,    // att: a Device-pressure victim's retirement effect has run
     Fail,            // job; value = Failure; text; att (0: none): the engine fails the job by name (a readback hold
                      // refused for good, ignored once that attempt is dead; a sink's failed I/O)
-    HoldReleased,    // att; value = the charge that came back: readback holds it kept for its output are dropped (its
-                     // commit's I/O ended, or DiscardHold ran), reported after the drop
+    HoldReleased,    // att, frame: the readback holds it kept for its output out of that (released) frame are dropped, its
+                     // commit's I/O ended or DiscardHold ran; value = the charge that came back; reported after the drop
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -838,7 +839,7 @@ class Core {
   Phase phase(AttemptId) const;
   std::uint64_t holdCharged(AttemptId a) const {  // what its kept holds are counted at, their frame released
     const auto it = holds_.find(a);
-    return it == holds_.end() ? 0 : it->second.bytes;
+    return it == holds_.end() ? 0 : it->second.bytes();
   }
   std::uint64_t heldBytes() const;       // the frame budget as the core sees it held: the frames, and the kept holds
   std::uint64_t childHeldBytes() const;  // of those, what the master's child of it holds
@@ -1060,9 +1061,14 @@ class Core {
   // HoldReleased: a holding of the attempt, revocable while it is Final or Eligible, a return under way once its
   // commit or its discard is out. The attempt is not Gone while it has one.
   struct HoldRec {
-    std::uint64_t bytes = 0;
-    bool child = false;       // on the master class's child
+    struct Of {  // what one released frame left: charged where that frame was
+      std::uint64_t bytes = 0;
+      bool child = false;  // on the master class's child
+    };
+    std::map<FrameId, Of> frames;
     bool discarding = false;  // DiscardHold is out
+    std::uint64_t bytes() const;
+    std::uint64_t childBytes() const;
   };
   struct Pending {  // an effect in flight that names a request, for matching its answer
     AttemptId att = 0;

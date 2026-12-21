@@ -76,6 +76,7 @@ struct UnitPlan {
 struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
+  std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // resident ranges it pins
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
@@ -418,10 +419,10 @@ class World {
     std::uint64_t step = 0;
   };
 
-  // What an attempt keeps for its output (the engine's Kept): the chunks its readback holds keep, charged by themselves
-  // once its frame has finished.
+  // What an attempt keeps for its output out of one frame (the engine's Kept): the chunks its readback holds keep,
+  // charged by themselves once that frame has finished.
   struct OutHold {
-    FrameId frame = 0;  // 0: finished
+    bool finished = false;  // its frame is
     Core::PositionKey position{};
     bool master = false;                       // on the master class's child too
     std::map<std::uint32_t, Part> chunks;      // by the frame's index, whole
@@ -442,7 +443,8 @@ class World {
   std::vector<std::vector<Effect>> streamQ;
   std::vector<Effect> preparing;  // prepares begun, not ended (their stream spans given)
   std::map<FrameId, Frame> frames;
-  std::map<AttemptId, OutHold> outHolds;
+  std::map<std::pair<AttemptId, FrameId>, OutHold> outHolds;
+  bool keepsOutput(AttemptId att) const;
   FrameId nextFrame = 0;
   std::map<Core::PositionKey, AttemptId> unserved;  // oldest refused frame, from the history, not the core's order
   bool splitReturn = false;  // staged allocation retired once with one of its two frees still pending
@@ -561,7 +563,7 @@ class World {
   void finishFrame(FrameId f);
   bool holdOutputs(const Rec& r, Frame& f);  // the hook's holds; false: one was refused
   std::uint64_t announcedCharge(const OutHold& h) const;
-  void dropHold(AttemptId att);
+  void dropHolds(AttemptId att, std::optional<FrameId> of = {});  // all of them, or one frame's
   void memoryReturned();
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);

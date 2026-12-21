@@ -227,6 +227,7 @@ struct Engine::UnitTrack {
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
+  bool again = false;                // a segment asked for a retry or was rejected: the round makes the output again
 };
 
 namespace {
@@ -711,21 +712,46 @@ Engine::Holding Engine::holding() {
   return h;
 }
 
-// The production rule: each Output root's Readback product slot of the unit (the output kinds write their bytes there;
-// S16). A slot written nowhere in the unit (a retry that carries it) has no segment and takes no hold.
-std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, const graph::Unit& u, AttemptId att,
-                                                    std::uint32_t round) const {
+namespace {
+// The plan's node of the Output root a bytes sink reads: the one in the form it names (Sink::bytesLayout). A frame can ask
+// for several outputs at once (S16). None, with why, when no root or more than one is that. A plan whose one bytes root
+// is in a form no output kind has (a test's kind) is read as it is.
+std::optional<std::uint32_t> bytesRoot(const graph::Plan& p, BytesLayout layout, std::string* why) {
+  const std::string form = layout == BytesLayout::Nv12 ? kNv12Form : kRgba8Form;
+  std::vector<std::uint32_t> named, bytes;
+  std::string forms;
+  bool known = false;
+  for (const graph::Root& r : p.roots) {
+    if (r.kind != graph::RootKind::Output || !p.nodes[r.node].main) continue;
+    const std::string& f = p.products[*p.nodes[r.node].main].form;
+    if (f == kSurfaceForm) continue;
+    if (f == form) named.push_back(r.node);
+    bytes.push_back(r.node);
+    known |= f == kRgba8Form || f == kNv12Form;
+    forms += (forms.empty() ? "" : ", ") + f;
+  }
+  if (named.size() == 1) return named.front();
+  if (named.empty() && bytes.size() == 1 && !known) return bytes.front();
+  *why = "the sink reads its output's bytes in form '" + form + "', and the plan's outputs in bytes are " +
+         (forms.empty() ? "none" : "in " + forms);
+  return std::nullopt;
+}
+}  // namespace
+
+// The production rule: the Readback product slot, in the unit, of the Output root the sink reads (bytesRoot; the output
+// kinds write their bytes there, S16). A slot written nowhere in the unit (a retry that carries it) has no segment and takes no hold.
+std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, BytesLayout layout, const graph::Unit& u,
+                                                    AttemptId att, std::uint32_t round) const {
   std::vector<std::uint32_t> slots;
   if (options_.outputSlots) {
     slots = options_.outputSlots(att, round, u);
-  } else if (d && d->canonical) {
-    std::set<std::uint32_t> roots;
-    for (const graph::Root& r : d->canonical->shape.roots)
-      if (r.kind == graph::RootKind::Output) roots.insert(r.node);
+  } else if (d && d->plan) {
+    std::string why;
+    const std::optional<std::uint32_t> root = bytesRoot(*d->plan, layout, &why);
     for (std::uint32_t s = 0; s < u.slots.size() && s < u.graph.slots.size(); ++s) {
       const graph::SlotSite& site = u.slots[s];
       const gpu::SlotDecl& decl = u.graph.slots[s];
-      if (site.role == graph::SlotSite::Role::Product && !site.shadow && roots.count(site.node) &&
+      if (site.role == graph::SlotSite::Role::Product && !site.shadow && site.node == root &&
           decl.kind == gpu::SlotKind::Bytes && decl.memory == gpu::Memory::Readback)
         slots.push_back(s);
     }
@@ -796,6 +822,7 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
     Event r;
     r.kind = Event::Kind::HoldReleased;
     r.att = att;
+    r.frame = k->frame;
     r.value = k->charge;
     post(r);
   }
@@ -1628,6 +1655,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
   std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
+  std::string bytesWhy;    // ... or no output of the plan is what the bytes sink reads
   if (!retry) {
     std::lock_guard cl(coreM_);
     surface = core_.surfaceOf(e.att);
@@ -1677,6 +1705,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
             surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
             if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
           }
+        if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }
@@ -1710,8 +1739,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     }
   }
   retired.clear();  // release handles outside the runtime lock
-  if (!surfaceWhy.empty()) {
-    if (!dead(e.att)) d.text = surfaceWhy;
+  if (const std::string& why = surfaceWhy.empty() ? bytesWhy : surfaceWhy; !why.empty()) {
+    if (!dead(e.att)) d.text = why;
     return {};
   }
   if (missing) {
@@ -1899,6 +1928,7 @@ void Engine::doRecord(const Effect& e) {
   std::shared_ptr<const Described> keep;
   auto t = std::make_shared<UnitTrack>();
   bool readsBytes = false;  // its stream's sink reads the output's bytes: the hook holds them
+  BytesLayout layout = BytesLayout::Rgba8;  // ... in this layout
   {
     std::lock_guard l(eM_);
     auto it = atts_.find(e.att);
@@ -1910,6 +1940,7 @@ void Engine::doRecord(const Effect& e) {
       t->job = a.job;
       t->pos = a.pos;
       readsBytes = a.stream < streams_.size() && streams_[a.stream]->sink && streams_[a.stream]->sink->readsBytes();
+      if (readsBytes) layout = streams_[a.stream]->sink->bytesLayout();
       if (keep && keep->plan && inst && e.unit < inst->units.size()) t->key = estimateKey(keep->plan, *inst, e.unit);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
@@ -1929,7 +1960,7 @@ void Engine::doRecord(const Effect& e) {
   t->round = e.round;
   t->inst = inst;
   if (readsBytes) {
-    t->outputs = outputSlots(keep.get(), u, e.att, e.round);
+    t->outputs = outputSlots(keep.get(), layout, u, e.att, e.round);
     // This round writes these outputs again: what an earlier one held of them goes first, before the placement that
     // may need its chunk. The frame is the attempt's still, so the charge is the frame's again (nothing to tell).
     std::vector<Held> superseded;
@@ -1990,8 +2021,7 @@ void Engine::doRecord(const Effect& e) {
         // other refusal is a room condition the core answers (S4). Under the track's lock, which the frame's release
         // takes first: past it nothing would account a hold. A round that is retried makes the output again.
         std::lock_guard l(tr->m);
-        bool again = so.verdict.retry || tr->frameReleased;
-        for (const graph::SegmentOutcome& o : tr->out) again |= o.verdict.retry || o.verdict.reject;
+        const bool again = so.verdict.retry || tr->again || tr->frameReleased;
         for (const OutputSlot& o : tr->outputs) {
           if (again || o.segment != ev.segment()) continue;
           const auto named = [&] {
@@ -2040,6 +2070,7 @@ void Engine::doRecord(const Effect& e) {
     for (std::uint8_t k = 0; k < so.verdict.count; ++k) d.demand = std::max(d.demand, so.verdict.demands[k].second);
     {
       std::lock_guard l(tr->m);
+      tr->again |= so.verdict.retry || so.verdict.reject;
       if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = so;
       if (!c.incidents.empty() && tr->errorsSent.insert(c.serial).second) d.errors = c.incidents.size();
     }

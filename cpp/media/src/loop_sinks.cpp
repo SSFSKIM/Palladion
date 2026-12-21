@@ -17,10 +17,13 @@ namespace {
 // What both sinks share: a bytes sink's contract (loop/sink.h) around one consumer of whole frames in position order.
 class BytesSink : public render::loop::Sink {
 public:
-    BytesSink(const VideoFormat& format, ByteLayout layout) : frameBytes_(frameBytes(format, layout)) {}
+    BytesSink(const VideoFormat& format, ByteLayout layout)
+        : frameBytes_(frameBytes(format, layout)),
+          layout_(layout == ByteLayout::Nv12 ? render::loop::BytesLayout::Nv12 : render::loop::BytesLayout::Rgba8) {}
 
     std::uint32_t ring() const override { return 0; }
     bool readsBytes() const override { return true; }
+    render::loop::BytesLayout bytesLayout() const override { return layout_; }
     std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
     void onRelease(std::function<void(std::uint32_t)>) override {}  // no surfaces: nothing is ever released
 
@@ -72,6 +75,7 @@ protected:
 
 private:
     const uint64_t frameBytes_;
+    const render::loop::BytesLayout layout_;
     mutable std::mutex m_;
     uint32_t next_ = 0;  // positions committed, so the next one expected
     bool finished_ = false;

@@ -48,6 +48,9 @@ class OutputHold {
   virtual std::span<const std::byte> bytes() const = 0;
 };
 
+// The layouts of an output in bytes: engine.out.rgba8's and engine.out.nv12's (outputs.h).
+enum class BytesLayout : std::uint8_t { Rgba8, Nv12 };
+
 // What the loop hands a sink for one committed position.
 struct Output {
   std::uint32_t position = 0;
@@ -64,6 +67,9 @@ class Sink {
   virtual std::uint32_t ring() const = 0;
   // (1) Whether it reads each position's output bytes (Output::bytes): only then does the loop take the readback hold.
   virtual bool readsBytes() const { return false; }
+  // (1) ... and in which layout. A frame can have an output in each; a job whose plan has none in this one fails by name
+  // before it renders.
+  virtual BytesLayout bytesLayout() const { return BytesLayout::Rgba8; }
   virtual std::shared_ptr<gpu::Surface> surface(std::uint32_t index) = 0;
   // (1, 3) Called, from any thread, once the consumer's release of a surface is proved; short and non-blocking.
   virtual void onRelease(std::function<void(std::uint32_t index)> wake) = 0;

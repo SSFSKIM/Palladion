@@ -188,8 +188,8 @@ std::uint64_t World::held3() const {
   for (const Part& c : freeing) b += c.second;
   for (const auto& [id, f] : frames)
     for (const Part& c : f.phys) b += c.second;
-  for (const auto& [att, h] : outHolds)
-    if (!h.frame) b += h.charge();
+  for (const auto& [key, h] : outHolds)
+    if (h.finished) b += h.charge();
   return b;
 }
 
@@ -561,10 +561,10 @@ void World::releaseFrame(FrameId id) {
   Event r;
   r.kind = Event::Kind::Released;
   r.frame = id;
-  for (auto& [att, h] : outHolds)
-    if (h.frame == id) {
+  for (auto& [key, h] : outHolds)
+    if (key.second == id) {
       h.announced = true;
-      r.att = att;
+      r.att = key.first;
       r.value = announcedCharge(h);
     }
   post(r);
@@ -578,13 +578,13 @@ void World::finishFrame(FrameId f) {
   if (it->second.master) moved(MasterChild, &it->second.position);
   moved(Device, &it->second.position);
   frameUsed -= it->second.bytes;
-  for (auto& [att, h] : outHolds)
-    if (h.frame == f) {  // the held chunks stay charged, for themselves
+  for (auto& [key, h] : outHolds)
+    if (key.second == f) {  // the held chunks stay charged, for themselves
       frameUsed += h.charge();
       if (cfg.pooled)
         for (auto c = h.chunks.rbegin(); c != h.chunks.rend(); ++c)
           it->second.phys.erase(it->second.phys.begin() + c->first);
-      h.frame = 0;
+      h.finished = true;
     }
   for (const Part& c : it->second.phys) idle3.push_back(c);  // the third form: its chunks, most recently used last
   frames.erase(it);
@@ -607,8 +607,7 @@ bool World::holdOutputs(const Rec& r, Frame& f) {
     f.bytes += rest;
     frameUsed += rest;
     if (rest) ++witness_.holdTopUps;
-    OutHold& h = outHolds[r.att];
-    h.frame = r.frame;
+    OutHold& h = outHolds[{r.att, r.frame}];
     h.position = f.position;
     h.master = f.master;
     h.chunks[at] = chunk;
@@ -623,26 +622,37 @@ std::uint64_t World::announcedCharge(const OutHold& h) const {
 }
 
 // The holds' drop: a real return once their frame has finished (gpu.h, ReadbackHold), reported to the core after it.
-void World::dropHold(AttemptId att) {
-  const auto it = outHolds.find(att);
-  if (it == outHolds.end()) return;
-  const OutHold h = std::move(it->second);
-  outHolds.erase(it);
-  if (!h.frame) {
-    moved(FrameRoot, &h.position);
-    if (h.master) moved(MasterChild, &h.position);
-    moved(Device, &h.position);
-    frameUsed -= h.charge();
-    if (cfg.pooled)
-      for (const auto& [at, c] : h.chunks) idle3.push_back(c);
-    memoryReturned();
+bool World::keepsOutput(AttemptId att) const {
+  const auto it = outHolds.lower_bound({att, 0});
+  return it != outHolds.end() && it->first.first == att;
+}
+
+void World::dropHolds(AttemptId att, std::optional<FrameId> of) {
+  for (auto it = outHolds.lower_bound({att, 0}); it != outHolds.end() && it->first.first == att;) {
+    const FrameId frame = it->first.second;
+    if (of && frame != *of) {
+      ++it;
+      continue;
+    }
+    const OutHold h = std::move(it->second);
+    it = outHolds.erase(it);
+    if (h.finished) {
+      moved(FrameRoot, &h.position);
+      if (h.master) moved(MasterChild, &h.position);
+      moved(Device, &h.position);
+      frameUsed -= h.charge();
+      if (cfg.pooled)
+        for (const auto& [at, c] : h.chunks) idle3.push_back(c);
+      memoryReturned();
+    }
+    if (!h.announced) continue;
+    Event r;
+    r.kind = Event::Kind::HoldReleased;
+    r.att = att;
+    r.frame = frame;
+    r.value = announcedCharge(h);
+    post(r);
   }
-  if (!h.announced) return;
-  Event r;
-  r.kind = Event::Kind::HoldReleased;
-  r.att = att;
-  r.value = announcedCharge(h);
-  post(r);
 }
 
 void World::memoryReturned() {
@@ -735,8 +745,8 @@ std::uint64_t World::masterUsed() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames)
     if (f.master) b += f.bytes;
-  for (const auto& [att, h] : outHolds)
-    if (h.master && !h.frame) b += h.charge();
+  for (const auto& [key, h] : outHolds)
+    if (h.master && h.finished) b += h.charge();
   return b;
 }
 
@@ -1900,7 +1910,7 @@ void World::execPool(Core& core, const Effect& e) {
       rec.holdRemainder = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdRemainder : 0;
       if (e.unit < inst.plans.size()) rec.outputs = inst.plans[e.unit].outputs;
       // A round that makes the output again drops what an earlier one held of it (the engine, before its placement).
-      if (!rec.outputs.empty() && outHolds.contains(e.att)) dropHold(e.att);
+      if (!rec.outputs.empty()) dropHolds(e.att, e.frame);
       if (carried && it->second.held) ++witness_.heldRecorded;
       rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
       rec.stream = e.stream;
@@ -1916,6 +1926,9 @@ void World::execPool(Core& core, const Effect& e) {
       }
       if (e.unit + 1 == inst.plans.size()) {
         rec.reads = inst.reads;
+        const auto& at = core.attemptRecords().at(e.att);
+        if (const auto& beside = positionPlan(at.job, at.pos).beside; !beside.empty())
+          std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(beside, g.first) > 0; });
         if (cfg.derivedLimit)
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state == Product::State::Empty)
@@ -2191,13 +2204,13 @@ void World::execStream(Core& core, const Effect& e) {
         }
         commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
         ++witness_.commits;
-        if (!inst.plans.empty() && !inst.plans.back().outputs.empty() && !outHolds.contains(e.att))
+        if (!positionPlan(e.job, e.pos).frame.outputs.empty() && !keepsOutput(e.att))
           violation = "output: a commit with no readback hold of its output";
       }
       post(c);
-      if (auto h = outHolds.find(e.att); c.commit == CommitResult::Done && h != outHolds.end()) {
+      if (c.commit == CommitResult::Done && keepsOutput(e.att)) {
         // The sink's I/O, then the holds' drop and its answer: the stream's next act, after any other thread's.
-        h->second.inIo = true;
+        for (auto& [key, h] : outHolds) h.inIo |= key.first == e.att;
         Effect io = e;
         io.kind = Effect::Kind::DiscardHold;
         io.flag = true;
@@ -2216,11 +2229,11 @@ void World::execStream(Core& core, const Effect& e) {
     case Effect::Kind::DiscardHold: {
       if (!e.flag) {
         holdsDiscarded.insert(e.att);
-        if (outHolds.contains(e.att)) ++witness_.holdsDiscarded;
-        dropHold(e.att);
+        if (keepsOutput(e.att)) ++witness_.holdsDiscarded;
+        dropHolds(e.att);
         break;
       }
-      dropHold(e.att);  // the end of a commit's I/O (above)
+      dropHolds(e.att);  // the end of a commit's I/O (above)
       Event d;
       d.kind = Event::Kind::Delivered;
       d.att = e.att;
@@ -2473,17 +2486,26 @@ void World::apply(Core& core, const Action& a) {
         }
       }
       std::vector<AttemptId> atFinal;
-      for (const auto& [att, h] : outHolds)
-        if (core.phase(att) == Phase::Final && core.holdCharged(att)) atFinal.push_back(att);
+      for (const auto& [key, h] : outHolds)
+        if (core.phase(key.first) == Phase::Final && core.holdCharged(key.first)) atFinal.push_back(key.first);
       core.step(e, out);
       for (AttemptId att : atFinal) witness_.revokedAtFinal += core.attemptRecords().at(att).cause == Cause::Revoked;
       // The core counts a kept hold's chunks at what the layer keeps charged for them, each once, from its frame's
       // Released on (the mutant that leaves them out is caught by what it costs).
-      if (e.kind == Event::Kind::Released && e.value && cfg.core.mutation != Mutation::HoldUncounted && violation.empty())
-        if (const auto h = outHolds.find(e.att); h != outHolds.end() && core.holdCharged(e.att) != h->second.charge())
+      if (e.kind == Event::Kind::Released && e.value && cfg.core.mutation != Mutation::HoldUncounted && violation.empty()) {
+        // Of the frames whose Released it has handled, and whose holds' drop it has not.
+        std::uint64_t kept = 0;
+        for (const auto& [key, h] : outHolds) {
+          bool told = key.first == e.att && h.announced;
+          for (const Event& q : events) told &= q.kind != Event::Kind::Released || q.frame != key.second;
+          if (told) kept += h.charge();
+        }
+        for (const Event& q : events)
+          if (q.kind == Event::Kind::HoldReleased && q.att == e.att) kept += q.value;
+        if (core.holdCharged(e.att) != kept)
           violation = "charge: the core counts the holds attempt " + std::to_string(e.att) + " keeps at " +
-                      std::to_string(core.holdCharged(e.att)) + ", and the layer charges " +
-                      std::to_string(h->second.charge());
+                      std::to_string(core.holdCharged(e.att)) + ", and the layer charges " + std::to_string(kept);
+      }
       for (Req q : e.detached) {
         tickets.erase(q);
         asked.erase(q);
@@ -3155,7 +3177,8 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
       if (judging || f.released || core.attemptDead(f.att) || p == Phase::Submitted || p == Phase::Final) return true;
     }
     // A kept hold returns by itself once its commit is out or its attempt is dead; before, only a revocation returns it.
-    for (const auto& [id, h] : outHolds) {
+    for (const auto& [key, h] : outHolds) {
+      const AttemptId id = key.first;
       if (id == winner || (scope == MasterChild && !h.master)) continue;
       if (judging || h.inIo || core.attemptDead(id) || core.phase(id) == Phase::Committing) return true;
       for (const Event& e : events)  // the core has not heard that its frame went and left it
@@ -3288,6 +3311,12 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
     if (f.att != t.att || id == t.frame || f.released) continue;
     root += f.bytes;
     if (f.master) child += f.bytes;
+  }
+  for (const auto& [key, h] : outHolds) {
+    if (key.first != t.att || key.second == t.frame) continue;
+    if (const auto f = frames.find(key.second); f != frames.end() && !f->second.released) continue;  // in its frame's
+    root += h.charge();
+    if (h.master) child += h.charge();
   }
   if (root <= cfg.core.frameLimit &&
       !(t.child && cfg.core.reserveForm == ReserveForm::Standing &&
@@ -3733,9 +3762,10 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     if (f.refused) w.push_back(0x5a16000000000000ull | std::uint64_t(f.deviceEntered) |
                                 std::uint64_t(f.waiting) << 1);
   }
-  for (const auto& [att, h] : outHolds) {
-    w.insert(w.end(), {0x5a22000000000000ull ^ att, h.frame, hk(h.position),
-                       std::uint64_t(h.master | h.announced << 1 | h.inIo << 2) | std::uint64_t(h.holds) << 8});
+  for (const auto& [key, h] : outHolds) {
+    w.insert(w.end(), {0x5a22000000000000ull ^ key.first, key.second, hk(h.position),
+                       std::uint64_t(h.master | h.announced << 1 | h.inIo << 2 | h.finished << 3) |
+                           std::uint64_t(h.holds) << 8});
     for (const auto& [at, c] : h.chunks) w.insert(w.end(), {at, c.first, c.second});
   }
   w.push_back(nextFrame);
@@ -3908,8 +3938,8 @@ std::string World::describe(const Core& core) const {
   for (const auto& [id, f] : frames)
     o << "frame " << id << " att " << f.att << " bytes " << f.bytes << (f.released ? " released" : "") << " recs "
       << f.liveRecs << (f.growReq ? " growing" : "") << "\n";
-  for (const auto& [att, h] : outHolds)
-    o << "hold att " << att << " frame " << h.frame << " charge " << h.charge() << (h.announced ? " announced" : "")
+  for (const auto& [key, h] : outHolds)
+    o << "hold att " << key.first << " frame " << key.second << (h.finished ? " (finished)" : "") << " charge " << h.charge() << (h.announced ? " announced" : "")
       << (h.inIo ? " in I/O" : "") << "\n";
   if (cfg.pooled) {
     const auto parts = [&](const std::vector<Part>& v) {
