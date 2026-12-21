@@ -700,6 +700,7 @@ Engine::Holding Engine::holding() {
       std::lock_guard tl(t->m);
       h.holds += t->holds.size();
     }
+  h.discarded = discardedHolds_.load();
   return h;
 }
 
@@ -2136,7 +2137,12 @@ void Engine::doSubmit(const Effect& e) {
 void Engine::execStream(StreamRt& s, const Effect& e) {
   switch (e.kind) {
     case Effect::Kind::Commit: doCommit(s, e); return;
-    case Effect::Kind::DiscardHold: takeHolds(e.att); return;  // dropped here, outside every engine lock
+    case Effect::Kind::DiscardHold: {  // dropped here, outside every engine lock
+      std::size_t n = 0;
+      for (const auto& h : takeHolds(e.att)) n += h != nullptr;
+      discardedHolds_ += n;
+      return;
+    }
     case Effect::Kind::Drain: {
       Event d;
       d.kind = Event::Kind::DrainAnswer;

@@ -183,7 +183,8 @@ class Engine {
   // What the engine holds now (a test's check that it lets go of what nothing needs).
   struct Holding {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
-    std::size_t holds = 0;  // readback holds kept for outputs not yet committed or discarded
+    std::size_t holds = 0;      // readback holds kept for outputs not yet committed or discarded
+    std::size_t discarded = 0;  // readback holds dropped by DiscardHold so far (outputs never committed)
   };
   Holding holding();
   // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
@@ -335,6 +336,7 @@ class Engine {
     std::atomic<std::uint64_t> registered{0}, called{0}, detached{0};
   };
   std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
+  std::atomic<std::size_t> discardedHolds_{0};
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;

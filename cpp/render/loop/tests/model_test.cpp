@@ -3849,5 +3849,29 @@ TEST(Hang, DeliveryNeverComes) {
   for (const std::string& e : lost.witness.ends) std::printf("[hang] watchdog end %s\n", e.c_str());
 }
 
+// readback-hold-kept-until-commit (the plan's "A readback hold the loop keeps", the sinks row's evidence): the loop keeps
+// a position's output hold from its segment's hook until the position commits, and a commit waits on every position
+// before it. Position 1 finishes first and keeps its frame and its held readback chunk for its commit; position 0's first
+// try overflows, and its retry grows its frame by one in a budget of two that only position 1's frame and hold can make
+// room in. S4 revokes position 1 (Eligible is revocable): its hold is discarded and its output produced again. Kept until
+// commit instead (the mutant), the growth waits on a holder that waits on it.
+WorldConfig heldUntilCommit() {
+  WorldConfig w = world("readback-hold-kept-until-commit", 2);
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].frame.overflow = true;
+  j.positions[0].frame.demand = 2;
+  j.positions[1].frame.segments = 2;
+  j.positions[1].frame.holdChunk = 1;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldKeptUntilCommitIsRevoked) {
+  const Result r = run(heldUntilCommit());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, ReadbackHoldKeptUntilCommit) { expectRed(heldUntilCommit(), Mutation::EligibleHeld, "cover"); }
+
 }  // namespace
 }  // namespace palladion::render::loop::model
