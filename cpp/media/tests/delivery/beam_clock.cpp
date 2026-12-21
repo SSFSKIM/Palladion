@@ -35,6 +35,9 @@ std::vector<std::uint8_t> clock_slice(const SceneEvaluator&,std::span<const std:
 }
 
 #ifdef PQ_STREAM_CLOCK
+namespace room::refine {
+void verifyPackets(const char* full,const char* centre,const char* side);
+}
 void streamPlayback(const char* centres,const char* sides,const std::function<void(bool)>& emit);
 #endif
 
@@ -54,7 +57,10 @@ using ClockReader=wire::Reader;
 #endif
 constexpr int Batch=16;
 static_assert(S%Batch==0);
-constexpr int X=918,Y=344,Width=16,Height=90,M=Width*Height;
+#ifndef PQ_STREAM_CLOCK
+constexpr int X=918,Y=344;
+#endif
+constexpr int Width=16,Height=90,M=Width*Height;
 constexpr Tick F=eval::kFlicksPerSecond/60;
 static_assert(F==11760000 && F%S==0 && S%K==0);
 static_assert(std::endian::native==std::endian::little && sizeof(pqbeam::Edge)==40);
@@ -422,6 +428,10 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control,ch
 
 int main(int argc,char** argv) try {
 #ifdef PQ_STREAM_CLOCK
+  if(argc==5 && std::string_view(argv[1])=="check-split"){
+    room::refine::verifyPackets(argv[2],argv[3],argv[4]);
+    return 0;
+  }
   need(argc==6 && std::string_view(argv[1])=="stream","stream package hash CENTRES SIDES");
 #else
   const bool produce=argc==5 && std::string_view(argv[1])=="send";

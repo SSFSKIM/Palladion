@@ -151,6 +151,7 @@ def main(root, stream=False):
     verify(paths)
     if stream:
         need([fingerprint(p) for p in stages] == sealed, "changed mixed packet")
+        sp.run([sender, "check-split", clock, *stages], cwd=root, check=True, timeout=60)
     print("PASS clock sender wire_B", pins["CLOCK"][0], "control_B", pins["FRESH1"][0],
           "stream_hash_reads_B", 3*pins["CLOCK"][0]+2*pins["FRESH1"][0],
           "children_maxrss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)

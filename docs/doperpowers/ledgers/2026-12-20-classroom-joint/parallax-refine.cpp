@@ -41,6 +41,7 @@
 #include "parallax-exact-light.h"
 #include "parallax-geometry.h"
 #include <functional>
+#include <cstring>
 #include <filesystem>
 #ifdef __linux__
 #include <sys/resource.h>
@@ -128,7 +129,7 @@ void verifyPackets(const char* full,const char* centre,const char* side){
                   "split raw/owner/field mismatch");
             static_assert(sizeof(pqbeam::Edge)==5*sizeof(double));
             for(size_t e=0;e<a.edges.size();++e){
-                check(!memcmp(&a.edges[e],&b.edges[e],sizeof(pqbeam::Edge)),"split edge mismatch");
+                check(!std::memcmp(&a.edges[e],&b.edges[e],sizeof(pqbeam::Edge)),"split edge mismatch");
                 ++fans;
             }
         }
@@ -346,10 +347,6 @@ void streamPlayback(const char* centres,const char* sides,const std::function<vo
 #else
 int main(int argc,char** argv)try{
     using namespace room;
-    if(argc==5&&std::string_view(argv[1])=="--split"){
-        refine::verifyPackets(argv[2],argv[3],argv[4]);
-        return 0;
-    }
     check(argc==3,"expected CLOCK CLOCK48 < room.txt");
     std::cout<<std::setprecision(15);
     pqbeam::time::controls();
