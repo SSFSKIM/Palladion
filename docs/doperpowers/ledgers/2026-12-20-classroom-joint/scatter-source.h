@@ -224,7 +224,10 @@ public:
     }
     unsigned rawStarts(size_t i,int f)const{
         frame(f);++access.starts;
-        return ((item(i).raw>>(8*f))&255u)|unsigned(f==0);
+        // Raw changes are bitwise, not State::operator==. The stored
+        // history spans both frames; force a local start only here so
+        // read(i,1,0) still ranks a hold against the preceding frame.
+        return ((item(i).raw>>(8*f))&255u)|1u;
     }
     U owner(size_t i,int f)const{
         frame(f);++access.owners;
