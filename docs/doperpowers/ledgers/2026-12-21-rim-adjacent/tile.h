@@ -127,7 +127,7 @@ class Tile {
             for(Mask bits=mask;bits;){
                 const int y=std::countr_zero(bits)/8;
                 const Mask at=Mask{255}<<(8*y);
-                if(!pass(row[y][0],16+y)||!pass(row[y][1],24+y))mask&=~at;
+                if(!pass(row[y][1],24+y)||!pass(row[y][0],16+y))mask&=~at;
                 bits&=~at;
             }
             return mask;
@@ -147,8 +147,10 @@ class Tile {
                 const int x=origin.first+k,y=origin.second+k;
                 f.column[k]={plane(c.right+c.forward*((c.width*.5-x)/c.focal)),
                              plane(c.right*(-1)+c.forward*((x+1-c.width*.5)/c.focal))};
-                f.row[k]={plane(c.up+c.forward*((y+1-c.height*.5)/c.focal)),
-                          plane(c.up*(-1)+c.forward*((c.height*.5-y)/c.focal))};
+                // Screen y increases down. Store low then high in
+                // screen order; evaluate high first as in Camera.
+                f.row[k]={plane(c.up*(-1)+c.forward*((c.height*.5-y)/c.focal)),
+                          plane(c.up+c.forward*((y+1-c.height*.5)/c.focal))};
             }
             // Neighbours form a wall twice, with opposite signs.
             // Establish that on the actual rounded coefficients,
