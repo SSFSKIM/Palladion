@@ -85,6 +85,32 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.steps(), 2u);
 }
 
+TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) {
+  std::weak_ptr<const scene::OpenedScene> lifetime = opened;
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  {
+    // Only one N1 call is ever live: force the warm worker to move
+    // from this thread to the other and back, with a backwards seek.
+    PackageSource a(workers, {7, 9}, registry, preset, store);
+    PackageSource b(workers, {2}, registry, preset, store);
+    auto before = a.describe(0, 0);
+    ASSERT_TRUE(before->refusal.empty()) << before->refusal;
+    store->seal();
+    auto between = std::async(std::launch::async, [&] { return b.describe(0, 0); }).get();
+    auto after = a.describe(0, 1);
+    ASSERT_TRUE(between->refusal.empty()) << between->refusal;
+    ASSERT_TRUE(after->refusal.empty()) << after->refusal;
+    scene::Worker oracle(opened);
+    EXPECT_EQ(before->context->description->digest, oracle.describe_oracle(7, 2)->digest);
+    EXPECT_EQ(between->context->description->digest, oracle.describe_oracle(2, 2)->digest);
+    EXPECT_EQ(after->context->description->digest, oracle.describe_oracle(9, 2)->digest);
+  }
+  opened.reset();
+  workers.reset();
+  EXPECT_TRUE(lifetime.expired());
+}
+
 TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   gpu::DeviceOptions options;
   options.budgets.resident = 1;
