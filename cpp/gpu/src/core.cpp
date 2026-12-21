@@ -49,7 +49,7 @@ struct InstrumentCounters {
     std::atomic<uint64_t> heldBehindEarlierNs{0}, heldBehindEarlierMaxNs{0};
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
     std::atomic<uint64_t> admissions{0}, admissionsWaited{0}, walkVisits{0};
-    std::atomic<uint64_t> ticketCalls{0}, waitsNothingScheduled{0}, batches{0};
+    std::atomic<uint64_t> ticketCalls{0}, waitsNothingScheduled{0}, batches{0}, loansDeclined{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
     std::atomic<bool> timeHolds{false};  // the instrumented arm: the device's lock's holds are timed
@@ -155,6 +155,7 @@ Instruments instruments() {
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
     o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited, o.walkVisits = inst.walkVisits;
     o.ticketCalls = inst.ticketCalls, o.waitsNothingScheduled = inst.waitsNothingScheduled, o.batches = inst.batches;
+    o.loansDeclined = inst.loansDeclined;
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
@@ -168,7 +169,7 @@ void resetInstruments() {
                     &inst.finishToDeliveryNs, &inst.finishToDeliveryMaxNs, &inst.delayedBehindEarlier,
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
                     &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.ticketCalls,
-                    &inst.waitsNothingScheduled, &inst.batches, &inst.endedOnHost, &inst.recordLockWaits,
+                    &inst.waitsNothingScheduled, &inst.batches, &inst.loansDeclined, &inst.endedOnHost, &inst.recordLockWaits,
                     &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
         a->store(0);
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
@@ -1272,6 +1273,9 @@ public:
     bool ticketed_ = false;  // in the device's table of frames a ticket names (DeviceImpl::frames_) until it goes
     uint64_t reserved_ = 0, used_ = 0;
     uint64_t physical_ = 0;  // the bytes of its arenas: never more than reserved_ (the pool's bound rests on it)
+    // Admitted without loans (Reservation::noLoan): for its whole life no chunk is lent to it, at its admission or
+    // for a placement's chunk (DeviceImpl::takeChunk), so it holds no loan and never meets LoansEnd.
+    bool noLoan_ = false;
     std::vector<Arena> arenas;
     std::vector<std::unique_ptr<Block>> blocks;
     std::unordered_map<uint32_t, Block*> streams;  // the current region per key
@@ -2479,7 +2483,7 @@ public:
     // The frame pool (under the lock). takeChunk, a placement's chunk (record, Frame::stream): this call's own made
     // chunk; else the decision for the one part (decideRoom): an idle chunk of the kind and size, fresh memory under the
     // bound (reserved and named as a Growth, made outside the lock, when the caller can leave it; else made under the
-    // lock), a larger idle chunk lent at the bound. Else `fail` says why: the pool's bound (a Batch scheduled or a
+    // lock), a larger idle chunk lent at the bound (never to a frame admitted without loans). Else `fail` says why: the pool's bound (a Batch scheduled or a
     // Wait), the gate, the device (refused here, or by this call's makeChunk), or a lowered limit that undid this
     // call's reservation. A fresh make enters the call as a maker (Call). The caller waits. giveChunk: a chunk goes
     // idle, a marked change. Only the reclaim step frees an idle chunk.
@@ -5434,7 +5438,15 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     // placement's retry (its owner waits for the completed frees, a marked change).
     uint64_t parts[4] = {};
     parts[size_t(kind)] = size;
-    const needplan::Plan pl = decideRoom(root, parts, true);
+    // A frame admitted without loans takes none here either (gpu.h, Reservation::noLoan): where a larger idle chunk
+    // would be lent, its decision is the batch that retires it, or the wait on frees already started.
+    const bool loan = !(took.frame && took.frame->noLoan_);
+    if (!loan) {  // counted before the decision retires anything: what the loan would have answered
+        const needplan::Plan lent = needplan::decide(parts, IdleLookup{&p.idle}, p.held, p.retiring, root->limit(), true);
+        if (lent.outcome == needplan::Outcome::Commit && lent.step[size_t(kind)] == needplan::Step::Loan)
+            inst.loansDeclined.fetch_add(1, std::memory_order_relaxed);
+    }
+    const needplan::Plan pl = decideRoom(root, parts, loan);
     const needplan::Step step = pl.outcome == needplan::Outcome::Commit ? pl.step[size_t(kind)] : needplan::Step::None;
     auto take = [&] {
         out = c.alloc;
@@ -6272,6 +6284,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     b->charge(total);
     f->reserve(total);
     f->physical_ = total;
+    f->noLoan_ = r.noLoan;
     for (auto& s : r.surfaces) {
         auto si = std::static_pointer_cast<SurfaceImpl>(s);
         si->state_ = SurfaceState::Held;
