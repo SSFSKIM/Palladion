@@ -905,7 +905,10 @@ class ScriptState:
         work = self.touch(d.subject)
         outer, self._replaying = self._replaying, _Replay(self, d.subject)
         try:
+            paint = self._bindings(leaf)
             d.fn(work)
+            for node, props in paint:
+                node.replace_stated_properties({**node.stated_properties(), **props})
         except Exception as e:  # noqa: BLE001 - a port that cannot replay: the state is not known here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
@@ -915,9 +918,61 @@ class ScriptState:
         if replay.why:
             self.mark_unknown(d.subject, leaf.item, replay.why, reads=_PLACING)
 
+    def _bindings(self, leaf):
+        """Settle the same live channels as the clip writer, per drawable.
+
+        Paint is stored as independent properties. A simple shift can be
+        omitted carrier by carrier. An affine edit also folds its pivot into
+        the shadow's points: where only part of it persists we cannot separate
+        it afterwards. Refuse that geometry, not another member's or its paint.
+        """
+        from palladion.expr import Expr
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.mobject.membership import reachable
+
+        from .compile import resumes_binding
+
+        item, subject = leaf.item, leaf.decision.subject
+        builder = type(item) is AnimationBuilder
+        shifts = builder and all(name == "shift" or name in _PAINT_METHODS for name, _, _ in item._calls)
+        historical = self._scene().frame_clock == "manim"
+        paint = []
+        for real in reachable([subject]):
+            node = real.node
+            shadow = self.memo.get(id(real))
+            if node is None or shadow is None:
+                continue
+            view = item._views.views.get(id(real)) if builder else None
+            moves = bool(view._ops) if view is not None else not _paints_only(item)
+            restore = {}
+            for prop, value in node.stated_properties().items():
+                if not isinstance(value, tuple) or not any(isinstance(v, Expr) for v in value):
+                    continue
+                if not resumes_binding(node, prop, historical=historical):
+                    continue
+                if prop in ("translation", "angle", "rotation", "scale"):
+                    if not moves:
+                        continue
+                    if shifts:
+                        if prop == "translation":
+                            self._replaying.released_shifts.add(id(shadow))
+                    else:
+                        self.mark_unknown(real, item, f"leaves the live {prop} binding in control at the cut; "
+                                          "the complete transform is not a settled pose", reads=_PLACING)
+                else:
+                    restore[prop] = value
+            if restore:
+                paint.append((shadow.node, restore))
+        return paint
+
     def _replay(self, builder, work) -> None:
         for name, args, kwargs in builder._calls:
-            getattr(work, name)(*[self.mapped(a) for a in args], **{k: self.mapped(v) for k, v in kwargs.items()})
+            mapped = [self.mapped(a) for a in args]
+            released = self._replaying.released_shifts
+            if name == "shift" and released:
+                work._shift_carriers([h for h in work._carriers() if id(h) not in released], mapped)
+            else:
+                getattr(work, name)(*mapped, **{k: self.mapped(v) for k, v in kwargs.items()})
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
@@ -1073,12 +1128,13 @@ class ScriptState:
 
 
 class _Replay:
-    """Track only reads whose value depends on unsolved placement."""
+    """Per-leaf placement dependencies and translations that do not persist."""
 
-    __slots__ = ("_state", "_subject", "why")
+    __slots__ = ("_state", "_subject", "why", "released_shifts")
 
     def __init__(self, state: ScriptState, subject):
         self._state, self._subject, self.why = state, subject, ""
+        self.released_shifts = set()
 
     def _moves_subject(self, placed) -> bool:
         # Look up each owner in the existing maps instead of inverting

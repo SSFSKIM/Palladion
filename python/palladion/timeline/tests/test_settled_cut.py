@@ -1,0 +1,100 @@
+"""A play's Python pose and the package at the cut must agree, including on retry."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import plain_reads
+
+
+@pytest.fixture(autouse=True)
+def reset_reads():
+    yield
+    plain_reads.HOOK[0] = None
+
+
+def center(ev, key, frame=-1):
+    pts = ev.points(key, frame)
+    return (pts.min(0) + pts.max(0)) / 2
+
+
+def answers(a):
+    values = []
+    for read in (a.get_y, lambda: a.copy().get_y(), lambda: a.get_center()[1],
+                 lambda: P.Dot().next_to(a, P.UP, buff=0).get_y() - (a.height + .16) / 2):
+        try:
+            values.append(read())
+        except DiagnosticError as e:
+            assert e.code == "PLAY_READ_UNKNOWN" and "next_to" in str(e)
+    return values
+
+
+@pytest.mark.parametrize("action", ["shift", "skip", "pivot", "group", "lag", "succession"])
+def test_a_bound_translation_releases_or_never_writes_at_the_cut(pld_ir, action):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(0)
+    a, mate = P.Dot((t.value, 0, 0), key="a"), P.Dot(P.RIGHT, key="mate")
+    g = P.VGroup(a, mate)
+    s.add(g, t)
+    if action == "pivot":
+        move = a.animate.scale(2, about_edge=P.UP)
+    elif action == "skip":
+        move = a.animate(suspend_mobject_updating=False).shift(P.UP)
+    elif action in ("lag", "succession"):
+        cls = P.LaggedStart if action == "lag" else P.Succession
+        move = cls(a.animate.shift(P.UP), mate.animate.shift(P.UP))
+    else:
+        move = (g if action == "group" else a).animate.shift(P.UP)
+    s.play(move)
+    values = answers(a)
+    if action != "pivot":
+        assert len(values) == 4 and a.width == pytest.approx(.16)
+    mate_y = mate.get_y()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert mate_y == pytest.approx(center(ev, "mate")[1])
+    assert center(ev, "a")[1] == pytest.approx(0)
+    for value in values:
+        assert float(value) == pytest.approx(center(ev, "a")[1])
+
+
+@pytest.mark.parametrize("suspend", [True, False])
+def test_bound_paint_resumes_but_the_other_channels_persist(pld_ir, suspend):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Dot(key="a").set_fill(opacity=t.value).set_stroke(width=t.value)
+    a.node.stroke_color = (t.value, 0., 0.)
+    s.add(a, t)
+    s.play(a.animate(suspend_mobject_updating=suspend).shift(P.UP).set_fill(opacity=.8, color=P.BLUE)
+           .set_stroke(width=3, opacity=.2, color=P.YELLOW))
+    assert a.get_y() == pytest.approx(1)
+    assert a.get_stroke_opacity() == pytest.approx(.2)
+    saved = a.copy()
+    saved.node.key = "saved"
+    s.play(P.Add(saved))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(ev.style("saved", -1), ev.style("a", -1), atol=1e-9)
+    assert ev.style("a", -1)[3] == pytest.approx(.25)
+
+
+def test_bound_pivot_cannot_leave_a_copy_at_the_unreleased_position(pld_ir):
+    s = P.Scene(fps=10)
+    t = P.ValueTracker(.25)
+    a = P.Square(key="a").shift((t.value, 0., 0.))
+    s.add(a, t)
+    s.play(P.Rotate(a, angle=np.pi / 2, about_point=P.RIGHT))
+    try:
+        saved = a.copy()
+    except DiagnosticError as e:
+        assert e.code == "PLAY_READ_UNKNOWN" and "next_to" in str(e)
+        saved = None
+    if saved is not None:
+        saved.node.key = "saved"
+        s.play(P.Add(saved))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    if saved is not None:
+        np.testing.assert_allclose(ev.points("saved", -1), ev.points("a", -1), atol=1e-9)
