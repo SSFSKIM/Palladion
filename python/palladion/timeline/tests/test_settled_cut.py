@@ -217,7 +217,7 @@ def test_placement_that_only_writes_a_released_translation_keeps_the_pose(pld_ir
 @pytest.mark.parametrize("which", ["paint", "placement"])
 def test_an_unknown_input_does_not_poison_unrelated_writes(pld_ir, which):
     s = P.Scene(fps=10)
-    t = P.ValueTracker(.25)
+    t = P.ValueTracker(P.expr.time() * .1 + .25)
     a = P.Dot(key="a")
     s.add(a, t)
     if which == "paint":
@@ -391,7 +391,7 @@ def test_repeated_path_reads_do_not_freeze_later_cuts(pld_ir):
 
 def test_a_known_stroke_and_a_later_overwrite_survive_unknown_fill(pld_ir):
     s = P.Scene(fps=10)
-    t = P.ValueTracker(.25)
+    t = P.ValueTracker(P.expr.time() * .1 + .25)
     a = P.Dot(key="a")
     g = P.VGroup(a)
     s.add(g, t)
@@ -421,7 +421,7 @@ def test_an_unplayed_selection_can_change_after_reading_a_projected_row():
 
 def test_a_partial_paint_mark_cannot_hide_a_later_unresolved_write(pld_ir):
     s = P.Scene(fps=10)
-    a, t = P.Dot(key="a"), P.ValueTracker(2.)
+    a, t = P.Dot(key="a"), P.ValueTracker(P.expr.time() * .1 + 2.)
     s.add(a, t)
     s.play(a.animate.set_stroke(width=t.value))
     s.play(a.animate.set_fill(opacity=.4), a.animate.set_stroke(opacity=.6))
@@ -467,7 +467,7 @@ def test_a_recorded_animation_does_not_read_an_unrelated_fill(pld_ir, kind):
 
 def test_a_translation_capture_can_only_change_one_coordinate(pld_ir):
     s = P.Scene(fps=10)
-    a, t = P.Dot(key="a"), P.ValueTracker(2.)
+    a, t = P.Dot(key="a"), P.ValueTracker(P.expr.time() * .1 + 2.)
     s.add(a, t)
     s.play(a.animate.shift((t.value, 1, 0)))
     s.play(a.animate.shift(P.UP))
@@ -559,3 +559,70 @@ def test_copy_of_a_changed_slot_keeps_its_collection_and_paint(kind):
         assert owner.copy().get_fill_opacity() == pytest.approx(.225)
         assert member.get_y() == pytest.approx(1.)
         assert s.to_wire()
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_capture_sees_the_typesets_automatic_centering(declared):
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        a = P.MathTex("x")
+        if declared:
+            a.declare_glyphs()
+        s = P.Scene(fps=10)
+        s.add(a)
+        s.play(a.animate.move_to(P.RIGHT))
+        np.testing.assert_allclose(a.get_center(), P.RIGHT, atol=1e-9)
+        s.play(a.animate.scale(.7))
+        np.testing.assert_allclose(a.copy().get_center(), P.RIGHT, atol=1e-9)
+
+
+@pytest.mark.parametrize("action", ["ends", "size"])
+def test_a_resuming_offset_does_not_hide_a_constant_extent(pld_ir, action):
+    a, t = P.Line(P.LEFT, P.RIGHT, key="a"), P.ValueTracker(.25)
+    a.shift((t.value, 0, 0))
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    s.play(a.animate.put_start_and_end_on(P.ORIGIN, (.65, 1., 0)) if action == "ends" else
+           a.animate.scale_to_fit_width(.65))
+    size = a.width, a.height
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(size, np.ptp(ev.points("a", -1), axis=0)[:2], atol=1e-9)
+
+
+def test_a_held_tracker_literal_is_not_a_live_snapshot(pld_ir):
+    a, t = P.Dot(key="a"), P.ValueTracker(.25)
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    s.play(t.animate.increment_value(.1))
+    s.play(a.animate.shift((t.value, 1., 0.)).set_fill(opacity=t.value))
+    pose, saved = a.get_x(), a.copy()
+    saved.node.key = "saved"
+    s.play(P.Add(saved))
+    s.play(t.animate.set_value(.8))
+    s.wait(.1)
+    # The control itself is still live and cannot be forced.
+    with pytest.raises(DiagnosticError):
+        float(t.value)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for name in ("a", "saved"):
+        assert center(ev, name)[0] == pytest.approx(.35)
+        assert pose == pytest.approx(center(ev, name)[0])
+        assert ev.prop(name, "fill_opacity", -1) == pytest.approx([.35])
+
+
+@pytest.mark.parametrize("order", [False, True])
+def test_a_simultaneous_tracker_writer_never_supplies_an_arbitrary_prefix(pld_ir, order):
+    a, t = P.Dot(key="a"), P.ValueTracker(.25)
+    s = P.Scene(fps=10)
+    s.add(a, t)
+    moves = [a.animate.shift((t.value, 0., 0.)), t.animate.set_value(.85)]
+    s.play(*(moves[::-1] if order else moves))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        a.get_x()
+    assert a.width == pytest.approx(.16)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "a")[0] == pytest.approx(.85)

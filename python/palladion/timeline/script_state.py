@@ -316,6 +316,10 @@ class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
     def __init__(self, scene):
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.tracker import ValueTracker
+
+        self.controls = {id(h.node): h for h in reachable(scene._handles) if isinstance(h, ValueTracker)}
         self._scene = weakref.ref(scene)
         self.memo: dict = {}  # copy_placed's memo: id(real handle or node) -> its shadow
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
@@ -465,10 +469,18 @@ class ScriptState:
             if why is not None:
                 self._several(acting, *why)
                 return
+        # A control read in a lowered expression is live, not necessarily
+        # captured at this leaf's start. Use its held literal only if the
+        # entire play leaves it alone (irrespective of argument order).
+        writing = set()
+        if self.controls and len(acting) > 1:
+            from palladion.mobject.membership import reachable
+
+            writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
         for leaf in acting:
             if self._settle(leaf):
                 try:
-                    self._carry_out(leaf)
+                    self._carry_out(leaf, writing)
                 except _ShadowUnavailable as e:
                     self.mark_unknown(leaf.decision.subject, leaf.item,
                                       f"has no independent snapshot at the script's line ({e})")
@@ -875,7 +887,7 @@ class ScriptState:
                 return True
         return False
 
-    def _carry_out(self, leaf) -> None:
+    def _carry_out(self, leaf, writing) -> None:
         """A replacement changes structure; all other proved edits write channels."""
         from .settled import Cut
 
@@ -890,7 +902,7 @@ class ScriptState:
             return
         self.touch(d.subject)
         try:
-            Cut(self, leaf.item).apply()
+            Cut(self, leaf.item, writing).apply()
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")

@@ -326,7 +326,7 @@ def _elements(v) -> list:
         raise _NotNumbers from None
 
 
-def _base_box(h, channel: str, component: int) -> float:
+def _box_component(h, channel: str, component: int):
     """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
     at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
     engine's box read of its node, captured where a clip starts from the base, answers."""
@@ -337,7 +337,11 @@ def _base_box(h, channel: str, component: int) -> float:
     if not groups:
         raise _NotNumbers
     d, low = component % 3, component < 3
-    v = lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
+    return lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
+
+
+def _base_box(h, channel: str, component: int) -> float:
+    v = _box_component(h, channel, component)
     if isinstance(v, (int, float, np.floating, np.integer)):
         return float(v)
     raise _NotNumbers

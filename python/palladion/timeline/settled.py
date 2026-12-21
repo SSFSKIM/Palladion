@@ -15,6 +15,7 @@ from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.lowering import _base_frame, _placement_changes
 from palladion.mobject.membership import reachable
+from palladion.mobject.typeset import Typeset
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
 _UNKNOWN = plain_reads._NotNumbers
@@ -27,11 +28,23 @@ def _components(value):
 class Cut:
     """An edit at full progress. Its rate end is proved by ScriptState."""
 
-    def __init__(self, state, item):
+    def __init__(self, state, item, writing):
+        self.writing = writing
         self.state, self.item = state, item
         self.handles = {}
         self.cache = {}
         self.reason = ""
+
+    def _held(self, e):
+        if e.op != X.Op.Read:
+            return None
+        t = e.owner
+        h = self.state.controls.get(id(t.node))
+        if (h is None or id(t.node) in self.writing or t.channel != "property" or
+                t.property != type(h.node).value.pid or h.node.clips("value") or
+                self.state._marked(h, whole=True, operand=True)):
+            raise _UNKNOWN
+        return self.state.state(h).node.base("value")[t.component]
 
     def _capture(self, e):
         from .script_state import _contributors, _moves_whole, _placed, _placed_why
@@ -44,8 +57,10 @@ class Cut:
             if mark and t.name in mark.fields:
                 raise _UNKNOWN
             return self.state.state(t.handle)._style[t.name]
+        if not t.captured:
+            return self._held(e)
         h = self.handles.get(id(t.node))
-        if not t.captured or t.frame is not None or h is None:
+        if t.frame is not None or h is None:
             raise _UNKNOWN
         start = self.state.state(h)
         if t.channel == "property":
@@ -78,10 +93,12 @@ class Cut:
                 value = W[row, col]
             elif not linear and b is not None:
                 value = b[row]
+            elif not linear and start.node.parent is None:
+                value = start.node.base("translation")[row]
             else:
                 raise _UNKNOWN
         elif t.channel in ("points_box", "anchor_box"):
-            value = plain_reads._base_box(start, t.channel, t.component)
+            value = plain_reads._box_component(start, t.channel, t.component)
         else:
             raise _UNKNOWN
         self.cache[t] = value
@@ -91,6 +108,8 @@ class Cut:
         if isinstance(v, X.Expr):
             try:
                 v, = X.replace_leaves((v,), self._capture)
+                if v.has_time:  # a captured box or property may itself read a control
+                    v, = X.replace_leaves((v,), self._held)
             except _UNKNOWN:
                 return None
             if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
@@ -143,7 +162,13 @@ class Cut:
                 if not style and resumes_binding(h.node, prop, historical=historical):
                     continue
                 if prop in TRANSFORM:
-                    start = _components(self.state.state(h).node.base(prop))
+                    pose = self.state.state(h)
+                    # Lazy ink centring is part of the starting translation.
+                    # Reading the box later must not first install it *after*
+                    # the change has already sampled the old translation.
+                    if prop == "translation" and isinstance(pose, Typeset):
+                        pose._typeset_frame()
+                    start = _components(pose.node.base(prop))
                     mark = self.state.unknown.get(id(h))
                     if mark and prop in mark.fields:
                         start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x
