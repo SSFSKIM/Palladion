@@ -1342,3 +1342,23 @@ def test_a_do_cannot_change_authoring_defaults_for_later_scenes(pld_ir, target):
         Dot.set_default()
         set_theme(theme)
         set_measure_provider(provider)
+
+
+@pytest.mark.parametrize("read", ["get_fill_opacity", "get_start", "get_x", "node"])
+def test_a_python_step_cannot_sample_a_retired_drawing(pld_ir, read):
+    import palladion as P
+
+    s = P.Scene(fps=10)
+    a, probe = P.Line(), P.Dot()
+
+    def step(m, dt):
+        if m.get_x() > -10:  # forces a Python bake instead of a trace
+            value = a.node.current("fill_opacity") if read == "node" else getattr(a, read)()
+            m.set_x(value[0] if read == "get_start" else value)
+
+    probe.add_updater(step)
+    s.add(a, probe)
+    s.play(P.Transform(a, P.Square(fill_opacity=.7).shift(P.RIGHT)))
+    s.wait(.2)
+    with pytest.raises(UpdaterRefused, match="Transform.*outside the step"):
+        bake.record(s)

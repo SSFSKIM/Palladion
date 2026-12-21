@@ -1744,11 +1744,16 @@ class _Working:
                 start, _ = _frames(compiler, item, f"Transform at {_where(item.site)}")
                 for member in role.get_family():
                     self._roles[id(member)] = min(start, self._roles.get(id(member), start))
+                    if member.node is not None:
+                        self._roles[id(member.node)] = min(start, self._roles.get(id(member.node), start))
 
     def role_change(self, handle):
-        """First frame whose displayed box is no longer the authored paths'."""
+        """First frame whose drawing is no longer the authored paths'."""
         if self._roles:
-            return min((self._roles[id(m)] for m in handle.get_family()
+            from palladion.core import Node
+
+            family = (handle,) if isinstance(handle, Node) else handle.get_family()
+            return min((self._roles[id(m)] for m in family
                         if id(m) in self._roles and self._roles[id(m)] <= self.frame), default=None)
         return None
 
