@@ -286,3 +286,59 @@ eight edit restores read 18,080,467 compact bytes, decoded 381,923,100
 raw bytes and hashed 539,136,000 plain bytes. Do not infer lower
 latency. A hot edit should not pay this full-plane round trip just
 to change a small region.
+
+## Update a parked window without decoding an image
+
+**Keep colour changes relative to the original preview, not a chain
+of prior frames.** This is a second option for positions edited
+while offscreen. [Fold](../../../../perf/c11/pq_incremental/n1/lift24_fold.h)
+retains the first compressed absolute pilot and labels. On later
+packets, [per-tile state](../../../../perf/c11/pq_incremental/n1/lift24_fold_tiles.h)
+composes modular pilot deltas and overwrites pick spans, including
+zero. The final is relative to the current pilot. A selector replaces
+*every* covered correction tile, including a completely empty new
+correction. Untouched tiles keep their final differences. At most
+one pilot/label page and one correction page per tile, independent
+of revision count. A restored label can still occupy an override:
+returning to A does not imply the original storage size.
+
+[Seven-window tour](lift24-fold.counts), `7e95f7b4c`, same target
+and guards with `lift24.py --fold`. Run both directions of all
+three transitions. The folded receiver sees only live packets,
+never the producer's selection or the decoded viewer. Keep the
+original viewer as a separate oracle. Each round seeks backwards
+and revisits the ends as in the parking test.
+
+| State | Wire B | Folded retained B | Update peak B | Seek peak B |
+|---|---:|---:|---:|---:|
+| A cold | 2,791,111 | 3,945,888 | 11,505,163 | 24,682,560 |
+| B | 832,208 | 5,130,400 | 6,745,808 | 25,867,072 |
+| C | 762,051 | 4,939,584 | 6,859,724 | 25,676,256 |
+| A | 772,298 | 4,078,496 | 6,237,616 | 24,815,168 |
+| C | 768,194 | 4,939,648 | 6,381,008 | 25,676,320 |
+| B | 762,044 | 5,137,328 | 6,828,496 | 25,874,000 |
+| A | 836,172 | 4,078,080 | 6,610,032 | 24,814,752 |
+
+The peaks include the other three receivers, not the borrowed input
+packet allocations (at most 302,097 B per noncold call), oracle,
+SDK, producer or audit. Process peak including all checks was
+600,912 KiB. Across six revisions, 4,732,967 wire bytes expanded
+into 7,721,999 B of update bodies. No full donor was decoded or
+encoded **for an update**. Tile processing still read 4,331,850 B
+of old page payload and wrote 6,357,112 B. Viewing the result
+requires actual reconstruction: the 42 scrubs alone read
+26,249,251 B of compressed anchors before applying the pages.
+Prefer whole-frame parking for cold untouched positions. The
+extra retention here buys local work when edits keep arriving.
+
+After each preview and each final, independently decode the
+receiver for audit. All 56 publications plus 42 scrub reads matched
+the original viewer's available planes and receipts. The first
+visit to each (frame, version) also compared to a fresh dense SDK
+solve. All 16 later frame visits matched those same continuous
+pilot, final, owner and support digests. The earlier 24 dense
+receipts and the first three windows' live delivery bills agreed
+across runs. The live oracle refused 108 wrong-frame routes;
+separate folded controls exercised 13 refusals, empty corrections,
+explicit clears and repeated page replacement. Still an ordered
+reliable link, not concurrent mutation or a recovery protocol.
