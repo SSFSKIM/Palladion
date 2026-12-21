@@ -417,6 +417,25 @@ private:
                  <<" mismatches=0\n";
     }
 
+    static Word rebuildMask(const Scene&,const Scene&,int,Meter&){
+        return full;
+    }
+
+    static void intervalControls(){
+        Scene a=halves(false),b=a;
+        b.ink[0].opacity=.75;
+        a.ink[0].centre=b.ink[0].centre={8.5,10.5};
+        Meter m;
+        slab::require(rebuildMask(a,b,10,m)==(Word{1}<<8),"paint invalidated distant sites");
+        b.ink[0].centre={40.5,10.5};
+        slab::require(rebuildMask(a,b,10,m)==((Word{1}<<8)|(Word{1}<<40)),"missing moved endpoint");
+        b.ink[0].depth.z=1.25;
+        slab::require(rebuildMask(a,b,10,m)==(Word{1}<<8),"old depth not retained");
+        b.block.z+=.125;
+        slab::require(rebuildMask(a,b,10,m)==full,"changed blocker escaped");
+        std::cout<<"crossIntervalControls paint=1 disjoint=1 depth=1 blocker=1\n";
+    }
+
     // Second route: no held-colour certificate, so the output of
     // every edit is a complete donor. Keep only one live film. A
     // changed dependency other than green translation rebuilds the
@@ -477,6 +496,7 @@ private:
 
 public:
     void run(){
+        intervalControls();
         chain();
         controls();
         Film image;
