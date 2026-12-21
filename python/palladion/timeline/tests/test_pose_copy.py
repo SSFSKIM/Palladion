@@ -245,3 +245,23 @@ def test_an_independent_copy_follows_its_own_leader(pld_ir, played):
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     for frame in (-16, -11, -6, -1):
         np.testing.assert_allclose(center(ev, "copy", frame), center(ev, "leader", frame), atol=1e-12)
+
+
+def test_copying_a_live_typeset_preserves_its_automatic_centering_in_a_flex(structures):
+    from palladion import Flex
+    from palladion.ir.schema_fb import PropertyId
+
+    from .wiremodel import Model
+
+    leader = Dot()
+    label = MathTex("abc").move_to(leader.live.get_center())
+    dot, other = VGroup(leader, label).copy()
+    other.node.key = "text"
+    s = Scene(fps=10)
+    s.add(dot, Flex(other))
+    s.wait(.1)
+    model = Model(s.to_wire())
+    # A slot positions text by its ink. For the dot at the origin,
+    # the copied text's offset from its slot should be exactly zero.
+    offset = model.value(model.node("text"), PropertyId.Translation, 0, {}, reads=lambda *a, **k: 0.)
+    np.testing.assert_allclose(offset, 0., atol=1e-10)

@@ -288,8 +288,10 @@ def rebind_reads(memo: dict) -> None:
     if roots:
         changes = {id(e): r for e, r in zip(roots, X.replace_leaves(roots, leaf), strict=True) if r is not e}
         if changes:
+            # The typeset correction and the translation it marks share one tuple.
+            containers = {}
             for obj, name, value in fields:
-                vars(obj)[name] = mapped(value, changes)
+                vars(obj)[name] = mapped(value, changes, containers)
 
 
 def _handles(handle) -> list:
