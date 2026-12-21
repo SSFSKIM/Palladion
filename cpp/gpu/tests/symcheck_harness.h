@@ -128,7 +128,7 @@ public:
     std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g, const Bindings& b = {}) {
         for (const SlotDecl& s : g.slots)
             if (s.own == Ownership::FrameLocal && s.kind == SlotKind::Bytes && s.memory == Memory::Stream)
-                EXPECT_FALSE(f->stream(s.key, s.bytes).empty());
+                EXPECT_FALSE(f->stream(s.key, s.bytes).bytes.empty());
         auto r = d().record(f, g, b);
         ++graphs_;
         EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
