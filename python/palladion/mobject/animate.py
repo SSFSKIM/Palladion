@@ -1803,13 +1803,13 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     out = []
     for prop, target in targets:
         if prop in points and arc is not None:
-            out.append(Change(node, prop, _toward_arc(target, r_of, arc)))
+            out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
         numbers = all(isinstance(c, float) for c in target)
         tween = None
         if numbers and (count <= 1 or builder.lag_ratio == 0):
             tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
-        out.append(Change(node, prop, _toward(target, r_of), tween=tween))
+        out.append(Change(node, prop, _toward(target, r_of), tween=tween, destination=target))
     return out
 
 

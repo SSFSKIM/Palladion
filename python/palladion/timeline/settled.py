@@ -13,7 +13,7 @@ import copy
 from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
-from palladion.mobject.lowering import _base_frame, _placement_changes
+from palladion.mobject.lowering import _base_frame
 from palladion.mobject.membership import reachable
 from palladion.mobject.typeset import Typeset
 
@@ -116,64 +116,63 @@ class Cut:
                 return None
         return float(v)
 
-    def _targets(self, chain):
-        for v in chain._views.views.values():
-            h = v._real
-            for prop in v.__dict__.get("_undrawn_paint", ()):
-                yield h, prop, _components(v._style[prop]), True
-            for prop, values in (*v._paint_targets(), *v._values.items()):
-                yield h, prop, values, False
-            if v._ops:
-                for change in _placement_changes(v, h.node, lambda p: 1.):
-                    yield h, change.prop, change, False
+    def _end(self, h, change):
+        if change.destination is not None:
+            return change.destination
+        prop = change.prop
+        pose = self.state.state(h)
+        # Lazy ink centring is part of the starting translation. Reading
+        # the box later must not first install it after sampling the start.
+        if prop == "translation" and isinstance(pose, Typeset):
+            pose._typeset_frame()
+        start = _components(pose.node.base(prop))
+        mark = self.state.unknown.get(id(h))
+        if mark and prop in mark.fields:
+            start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x for i, x in enumerate(start))
+        return change.value(1., start)
 
-    def apply(self):
+    def _writes(self):
         from palladion.animation.movement import MoveAlongPath
-        from palladion.mobject.handle import settling
 
         from .compile import resumes_binding
         from .script_state import _contributors
 
-        with settling(), plain_reads.Off():
-            item = self.item
-            if not isinstance(item, AnimationBuilder):
-                # Prepare a private recording; never install it on the score.
-                item = copy.copy(item)
-                item._prepare()
-                if isinstance(item, MoveAlongPath):
-                    # A path moving beside its follower fails the apart check.
-                    item._path_moves, item._as_built = False, None
-            chain = item if isinstance(item, AnimationBuilder) else getattr(item, "target", None)
-            family = reachable(item._handles())
-            self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
-            if chain is not None:
-                if chain._layout_calls:
-                    raise _UNKNOWN("layout key poses are placed at build")
-                self.handles.update((id(v._real.node), v._real) for v in chain._views.views.values()
-                                    if v._real.node is not None)
-            if chain is not None and getattr(item, "_axis", None) is None:
-                targets = self._targets(chain)
-            else:
-                targets = ((self.handles[id(c.node)], c.prop, c, False) for c in item.changes())
+        # Lower a private recording, never installing it on the score.
+        item = copy.copy(self.item)
+        if isinstance(item, AnimationBuilder):
+            # _decide proved the chain ends at full progress, including
+            # when a wrapper changed its rate.
+            vars(item)["rate_func"] = lambda p: 1.
+            if item._layout_calls:
+                raise _UNKNOWN("layout key poses are placed at build")
+            chain = item
+        else:
+            item._prepare()
+            if isinstance(item, MoveAlongPath):
+                # A path moving beside its follower fails the apart check.
+                item._path_moves, item._as_built = False, None
+            chain = getattr(item, "target", None)
 
-            writes = []
-            historical = self.state._scene().frame_clock == "manim"
-            for h, prop, target, style in targets:
-                if not style and resumes_binding(h.node, prop, historical=historical):
-                    continue
-                if prop in TRANSFORM:
-                    pose = self.state.state(h)
-                    # Lazy ink centring is part of the starting translation.
-                    # Reading the box later must not first install it *after*
-                    # the change has already sampled the old translation.
-                    if prop == "translation" and isinstance(pose, Typeset):
-                        pose._typeset_frame()
-                    start = _components(pose.node.base(prop))
-                    mark = self.state.unknown.get(id(h))
-                    if mark and prop in mark.fields:
-                        start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x
-                                      for i, x in enumerate(start))
-                    target = target.value(1., start)
-                writes.append((h, prop, tuple(map(self._number, target)), style))
+        family = reachable(item._handles())
+        self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
+        if chain is not None:
+            for v in chain._views.views.values():
+                h = v._real
+                if h.node is not None:
+                    self.handles[id(h.node)] = h
+                for prop in v.__dict__.get("_undrawn_paint", ()):
+                    yield h, prop, tuple(map(self._number, _components(v._style[prop]))), True
+        historical = self.state._scene().frame_clock == "manim"
+        for change in item.changes():
+            if resumes_binding(change.node, change.prop, historical=historical):
+                continue
+            h = self.handles[id(change.node)]
+            yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
+
+    def apply(self):
+        from palladion.mobject.handle import settling
+
+        with settling(), plain_reads.Off():
+            writes = list(self._writes())
             for h, prop, result, style in writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)

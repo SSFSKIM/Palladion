@@ -626,3 +626,26 @@ def test_a_simultaneous_tracker_writer_never_supplies_an_arbitrary_prefix(pld_ir
     s.wait(.1)
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     assert center(ev, "a")[0] == pytest.approx(.85)
+
+
+def test_a_chain_paints_glyphs_declared_between_recording_and_play():
+    from palladion.ir.schema_fb import PropertyId
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    from .test_animate import Played
+
+    with using_measure_provider(FakeStructures()):
+        a = P.MathTex("x", key="eq")
+        paint = a.animate(key="paint").set_fill(opacity=.35)
+        glyph = a.declare_glyphs()[0]
+        glyph.node.key = "glyph"
+        s = P.Scene(fps=10)
+        s.add(a)
+        s.play(paint)
+        pose = glyph.get_fill_opacity(), a.copy().declare_glyphs()[0].get_fill_opacity()
+        s.wait(.1)
+        ev = Played(s, "paint")
+        opacity = ev.model.value(ev.model.node("glyph"), PropertyId.FillOpacity, 10, ev.spans, unset=(1.,))[0]
+        assert opacity == pytest.approx(.35)
+        assert pose == pytest.approx((opacity, opacity))
