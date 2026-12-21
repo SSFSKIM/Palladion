@@ -21,7 +21,7 @@
     "media/videos/scenes/1080p30/S06_Squeeze.mp4": "6b7a3d883dd85b3f8a8ec823147451b9c4e05c276b7ecb0e170d620337c749b3"
   },
   "translation_sdk": "320a3a4e2",
-  "translation_sha256": "9d536dffc4f26801abda3af09689deca22447a632641a1c9f2f5b67707b91ff4",
+  "translation_sha256": "a73c17c11fc929c0ea0600499593fba5e6d4c42ca79e1cfe60056f40f25c6c8e",
   "frames": 1933,
   "fps": 30,
   "size": [1920, 1080],
@@ -40,16 +40,16 @@
     "reason": "A last-bit difference in collision arithmetic can redirect later contacts. Without sync the local arm64 simulation associated at 1015 rather than 1010. With sync its largest pre-correction discrepancy across these six checkpoints was below 1.4e-8 and both hosts reproduce all nine event times. This is not a claim of identical package bytes across hosts."
   },
   "alignment": {
-    "reference_method": "Zero-based frames of the software-decoded 1080p30 base movie. Packet PTS are exact multiples of 512/15360 seconds. Play boundaries from the source clock, durations and movie cuts; frame 1672 is an intra frame inside a wait, not a new play. Layout from regional ink boxes (max RGB > 50), molecule centres from blue nitrogen pairs, reactions from white rings and Q from yellow dot centroids.",
+    "reference_method": "Zero-based frames of the software-decoded 1080p30 base movie. Packet PTS are exact multiples of 512/15360 seconds. Play boundaries from the source clock, durations and movie cuts; frame 1672 is an intra frame inside a wait, not a new play. Layout from regional ink boxes (max RGB > 50), plunger edges from sub-pixel coverage, molecule centres from blue nitrogen pairs, reactions from white rings and Q from yellow dot centroids.",
     "checks": [
-      "test_squeeze.py checks solved start and end positions, the full duration, selected ink extents, compression, gas motion across holds, atom conservation and the cue-to-contact delay. The one net reaction is requested at 1008 and occurs at 1010. The Q dot follows at 1011 as in the movie.",
+      "test_squeeze.py checks solved start and end positions, the full duration, selected ink extents, compression, gas motion across holds, atom conservation and the cue-to-contact delay. The one net reaction is requested at 1008 and occurs at 1010. The Q dot follows at 1011 as in the movie. While pushing, the plunger and shaft trail the walls and strip by one frame (14.4 px at 429) and reach 1 L at 474, as in the movie. Reaction rings are white, and the flash revision changes exactly the frames that have a flash in either build.",
       "Linux CPU snapshots show 72 atoms at positions 119, 369, 429, 500, 1009, 1010, 1011, 1800, 1895 and 1910, none at 118 and 1928. The strip changes from RGB (176,155,136) to (149,118,95) after compression and (162,135,114) at the net association."
     ]
   },
   "edit": {
     "change": "FLASH_LIFE = 0.5 to FLASH_LIFE = 0.8",
     "intent": "Make the paired flashes and the lone association easier to see without moving any contact or changing the lesson timing.",
-    "observed": "Linux release, SDK and engine 320a3a4e2, suite.check with the squeeze registration and checkpoints.json, one step. Both builds have 1933 positions and 1880 distinct keys. 218 positions change, first 357 and last 1882; 1662 distinct keys shared. Package prefixes b5f4c5d4081a02b6 and 925e683b4af2a712."
+    "observed": "Linux release, SDK and engine 320a3a4e2, suite.check with the squeeze registration and checkpoints.json, one step. Both builds have 1933 positions and 1880 distinct keys. 215 positions change, first 357 and last 1882: the frames with a flash in either build. 1665 distinct keys shared. Package prefixes 1189d7a867d957b7 and 896bac44bd04880d."
   },
   "deviations": [
     "Native TeX with upright chemistry and subscripts instead of mhchem; the opening equation uses measured term widths. Outlines, spacing and Write interiors can differ from the original.",

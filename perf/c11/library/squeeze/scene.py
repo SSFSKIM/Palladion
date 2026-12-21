@@ -261,6 +261,16 @@ def molecule(big, name):
                      fill_color=BLUE_D if nitrogen else RED_D, fill_opacity=1, key=f"{name}.atom{i}").move_to(centre)
 
 
+def frame_table(rows):
+    """Rows for frames 0, 1, ... that sampled() returns exactly at every integer
+    frame: one sample per frame over a power-of-two span, so the position scales
+    without rounding. The padding repeats the last row.
+    """
+    rows = np.asarray(rows, dtype=float)
+    span = 1 << (len(rows)-2).bit_length()
+    return X.SampledTable(0, span, np.concatenate([rows, np.repeat(rows[-1:], span+1-len(rows), axis=0)]))
+
+
 def gas_layer(film, frame):
     layer = VGroup()
     for index, big, start, poses in tracks(film):
@@ -273,11 +283,13 @@ def gas_layer(film, frame):
             part.node.angle = angle
             part.node.opacity = alive
             layer.add(part)
-    # At most two flashes: a contact and its balancing split.
+    # At most two flashes: a contact and its balancing split. An empty slot
+    # must read k = 1 exactly: interpolated residue of a neighbouring flash
+    # would leave a ring of opacity 1e-13 in the frame.
     for j in range(2):
-        table = X.SampledTable(0, FRAMES-1, [s.flashes[j] if j < len(s.flashes) else (0., 0., 1.) for s in film])
+        table = frame_table([s.flashes[j] if j < len(s.flashes) else (0., 0., 1.) for s in film])
         x, y, k = (X.sampled(table, frame, i) for i in range(3))
-        ring = Circle(radius=1, stroke_width=3, stroke_opacity=1-k, key=f"ring{j}")
+        ring = Circle(radius=1, stroke_color=WHITE, stroke_width=3, stroke_opacity=1-k, key=f"ring{j}")
         r = .12 + .45*k
         ring.node.translation = (x, y, 0.)
         ring.node.scale = (r, r, 1.)
@@ -348,8 +360,9 @@ def qk_line(log_q=None):
 
 
 # --- Syringe, appearance and live readouts ------------------------------------
-def cylinder(volume, no2):
+def cylinder(volume, pushed, no2):
     left = XMAX - WIN*volume
+    rod = XMAX - WIN*pushed
     top = CY + WIN/2
 
     def window(key, bottom, height, **style):
@@ -361,8 +374,8 @@ def cylinder(volume, no2):
     walls = window("glass", CY-WIN/2, WIN, stroke_color=GREY_B, stroke_width=3)
     piston = Rectangle(width=.16, height=WIN+.2, stroke_width=0, fill_color=GREY_C,
                        fill_opacity=1, key="plunger")
-    piston.shift([left-.08, CY, 0.])
-    shaft = Line([left-.16, CY, 0.], [left-3.2, CY, 0.], stroke_color=GREY_B, stroke_width=6, key="shaft")
+    piston.shift([rod-.08, CY, 0.])
+    shaft = Line([rod-.16, CY, 0.], [rod-3.2, CY, 0.], stroke_color=GREY_B, stroke_width=6, key="shaft")
     tip = Rectangle(width=.25, height=.35, stroke_width=0, fill_color=GREY_C, fill_opacity=1, key="tip")
     tip.next_to([XMAX, CY, 0.], RIGHT, buff=0)
     strip = window("strip", top+.3, .32, stroke_color=GLASS, stroke_width=1.5, fill_opacity=1)
@@ -442,7 +455,11 @@ def build():
     cue(0, FadeOut(carried, large, run_time=1.4), FadeIn(small, run_time=1.4),
         eq.animate(run_time=1.4, key="park").scale(.9).move_to([-3.4, 3.35, 0.]))
 
-    walls, plunger, strip, label = cylinder(volume, no2)
+    # The plunger redraws before the updater that moves the walls: while pushing
+    # it shows the preceding frame's volume. The play's closing update leaves
+    # it at 1 L for 474.
+    pushed = X.sampled(table, X.where(X.logical_and(frame > PUSH, frame < PUSH+90), frame-1, frame))
+    walls, plunger, strip, label = cylinder(volume, pushed, no2)
     cue(WALL, Create(walls, run_time=1.2, key="walls"), FadeIn(plunger, run_time=1.2))
     gas = gas_layer(film, frame)
     s.play(Add(gas))

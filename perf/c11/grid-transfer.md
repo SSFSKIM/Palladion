@@ -96,3 +96,27 @@ tools/env python3 -B -m perf.c11.grid_transfer
 tools/env python3 -B -m perf.c11.grid_transfer --collect > "$NEW_JSON"
 tools/env python3 -B perf/c11/render_quality.py recap 38 --height 2160 --out "$NEW_IMAGES"
 ```
+
+## Prospective replication on new science shots
+
+With the [science draw](panel/science.md), repeat the same choice
+on just the three new originals. Keep this nine-position development
+follow-up separate. Before measuring: expect lower mean excess
+4K MSE for a choice from 1080p than for one from 180p or always
+using Hybrid64. Compare over the common frames where both proxy
+winners are unique. Use the same cutoffs, tie handling and three
+unfiltered time strata. Leave in every refusal and do not choose
+an easier frame. Compare the earlier 18-shot report separately with
+the no-argument command above; --collect follows the live library.
+
+```sh
+tools/env python3 -B - <<'PY' > "$NEW_JSON"
+import json
+from perf.c11 import grid_transfer as gt
+names = {"thin_film", "impulse", "squeeze"}
+rows = [gt.measure(item) for item in gt.draw() if item["name"] in names]
+assert {r["name"] for r in rows} == names and all(r["tools"] == rows[0]["tools"] for r in rows)
+print(json.dumps(dict(tools=rows[0]["tools"], shots=[{k: v for k, v in r.items() if k != "tools"}
+                                                    for r in rows]), separators=(",", ":"), allow_nan=False))
+PY
+```

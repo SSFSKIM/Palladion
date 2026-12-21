@@ -1,6 +1,13 @@
 """S06_Squeeze: checks against the 1080p30 base movie, no reference files needed."""
+from collections import namedtuple
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
+
+from perf.c11 import suite
 
 
 @pytest.fixture(scope="module")
@@ -49,35 +56,28 @@ def test_seed_and_motion(film):
         assert np.linalg.norm(points-xy, axis=1).min() < 2, (i, xy)
 
 
-@pytest.fixture(scope="module")
-def package():
-    """An isolated CPU-only scene build; collect paths after evaluating the timeline."""
-    import os
-    from pathlib import Path
-    import subprocess
-    import sys
-    from tempfile import TemporaryDirectory
-
-    from palladion.ir import container, schema_fb as fb
-
-    here = Path(__file__).resolve().parent
-    release = here.parents[3] / "build/release"
-    ir, cli, daemon = release/"cpp/ir/pld-ir", release/"bin/palladion", release/"bin/palladiond"
-    if not all(p.is_file() for p in (ir, cli, daemon)):
+def staged_shot():
+    """The suite's squeeze shot (scene.py and checkpoints.json), once the release tools exist."""
+    if not all(p.is_file() for p in suite.TOOLS):
         if os.getenv("PALLADION_GATE_JOB"):
             pytest.fail("missing release binaries")
         pytest.skip("needs release pld-ir, palladion and palladiond")
-    with TemporaryDirectory(dir="/tmp", prefix="s06-") as tmp:
-        rt, out = Path(tmp)/"rt", Path(tmp)/"out"
-        rt.mkdir(mode=0o700)
-        env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp)/"cache"),
-                   PALLADION_DAEMON=str(daemon))
-        try:
-            subprocess.run([sys.executable, "-B", here/"scene.py", "--build", "--no-cache", "--out", out],
-                           env=env, check=True)
-        finally:
-            if any(rt.glob("palladiond-*.sock")):
-                subprocess.run([cli, "daemon", "stop", "--wait", "30"], env=env, check=True, timeout=60)
+    shot, = suite.catalog(["squeeze"])["shots"]
+    return shot
+
+
+Draw = namedtuple("Draw", "pixels color opacity")
+
+
+@pytest.fixture(scope="module")
+def package():
+    """An isolated CPU-only scene build; collect paths after evaluating the timeline."""
+    from palladion.ir import container, schema_fb as fb
+
+    with suite.private_build(staged_shot()) as (root, script, env):
+        out = root/"out"
+        subprocess.run([sys.executable, "-B", script, "--build", "--no-cache", "--out", out],
+                       env=env, check=True)
         path = out/"scene.pldn"
         data = container.read(path.read_bytes())
         pkg = fb.ScenePackage.GetRootAs(data.ir)
@@ -94,8 +94,8 @@ def package():
             return "/".join(reversed(names))
 
         def snapshot(frame):
-            target = Path(tmp)/"snapshot"
-            subprocess.run([ir, "snapshot", path, "--frame", str(frame), "-o", target], env=env, check=True)
+            target = root/"snapshot"
+            subprocess.run([suite.IR, "snapshot", path, "--frame", str(frame), "-o", target], env=env, check=True)
             step = fb.FrameSnapshot.GetRootAs(target.read_bytes()).Overlay().Steps(0)
             draws = {}
             for d in map(step.Draws, range(step.DrawsLength())):
@@ -113,13 +113,17 @@ def package():
                 a, b, c, e, tx, ty = d.Transform().M()
                 x, y = points[::2], points[1::2]
                 pixels = np.array([960+135*(a*x+c*y+tx), 540-135*(b*x+e*y+ty)])
-                draws.setdefault(owner(pkg.Entities(d.Entity()).Node()), []).append(pixels)
+                paint = fb.SolidPaint()
+                paint.Init(d.Paint().Bytes, d.Paint().Pos)
+                rgba = paint.Color()
+                draws.setdefault(owner(pkg.Entities(d.Entity()).Node()), []).append(
+                    Draw(pixels, (rgba.X(), rgba.Y(), rgba.Z()), d.Opacity()))
             return draws
         yield pkg, snapshot
 
 
 def box(draws, name):
-    x, y = np.hstack([p for k, parts in draws.items() if k.startswith(name) for p in parts])
+    x, y = np.hstack([d.pixels for k, parts in draws.items() if k.startswith(name) for d in parts])
     return x.min(), y.min(), x.max(), y.max()
 
 
@@ -164,6 +168,56 @@ def test_release_layout_and_dot_lag(package):
     for frame, cx in [(429, 1537.3), (1010, 1580.2), (1011, 1509.8)]:
         x0, _, x1, _ = box(snapshot(frame), "small.dot")
         assert (x0+x1)/2 == pytest.approx(cx, abs=1.5)
+
+
+def test_plunger_redraws_before_the_walls_move(package):
+    # The plunger's redraw runs before the updater that moves the walls, so
+    # during the push it trails the walls and strip by one frame (14.4 px at
+    # 429). The play's closing update puts it at 1 L by 474. Sub-pixel edges
+    # of the decoded plunger; the shaft ends at its left edge.
+    _, snapshot = package
+    for frame, (left, right) in [(429, (249.05, 270.59)), (474, (519.89, 541.49))]:
+        draws = snapshot(frame)
+        x0, _, x1, _ = box(draws, "plunger")
+        assert (x0, x1) == pytest.approx((left, right), abs=.25), frame
+        assert box(draws, "shaft")[2] == pytest.approx(left, abs=.25), frame
+
+
+def test_reaction_rings_are_white(package):
+    # A swap at 357 draws two rings, the lone association at 1010 one.
+    _, snapshot = package
+    for frame, count in [(357, 2), (1010, 1)]:
+        rings = [d for k, parts in snapshot(frame).items() if k.startswith("ring") for d in parts]
+        assert len(rings) == count, frame
+        for ring in rings:
+            assert ring.color == pytest.approx((1., 1., 1.)) and 0 < ring.opacity <= 1, frame
+
+
+@pytest.fixture(scope="module")
+def revision_keys():
+    """Frame keys of the base package and of the suite's staged FLASH_LIFE revision."""
+    shot = staged_shot()
+    with suite.private_build(shot) as (root, script, env):
+        _, base = suite._build(shot, script, root/"base", env)
+        suite.edit(shot, script)
+        _, revised = suite._build(shot, script, root/"revised", env)
+    return base, revised
+
+
+def test_flash_revision_changes_exactly_the_frames_with_a_flash(film, revision_keys, monkeypatch):
+    from perf.c11.library.squeeze import scene
+
+    old, new = suite.SHOTS["squeeze"][-2:]
+    assert old == f"FLASH_LIFE = {scene.FLASH_LIFE}"
+    monkeypatch.setattr(scene, "FLASH_LIFE", float(new.split("=")[1]))
+    longer = scene.simulate()
+    lit = {i for i, (a, b) in enumerate(zip(film, longer, strict=True)) if a.flashes or b.flashes}
+    base, revised = revision_keys
+    changed = {i for i, (a, b) in enumerate(zip(base, revised, strict=True)) if a != b}
+    # Where neither build has a flash, a ring reads exactly the empty row, not
+    # residue interpolated from a neighbouring frame's flash.
+    assert len(lit) == 215
+    assert sorted(changed - lit) == [] and sorted(lit - changed) == []
 
 
 def test_particle_bake_carries_rotation_and_visibility(film):
