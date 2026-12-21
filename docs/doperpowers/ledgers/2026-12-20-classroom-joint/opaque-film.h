@@ -112,7 +112,7 @@ inline void opaqueControls(){
               "opaque linear drift");
     };
     compare(0,0);compare(0,1);compare(1,0);compare(2,0);
-    check(film.runs==bill.runs&&film.merged==1&&film.single==1&&film.hits&&
+    check(film.runs==size_t(bill.runs)&&film.merged==1&&film.single==1&&film.hits&&
           film.extraAdds==7&&revision::same(film.channel(-0.),-0.),"opaque split or cache drift");
     bool rejected=false;
     try{(void)OpaqueFilm{}.resolve(src,1,1);}catch(const std::runtime_error&){rejected=true;}

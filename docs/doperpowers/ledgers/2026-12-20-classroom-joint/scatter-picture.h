@@ -221,6 +221,20 @@ public:
         return result;
     }
     Frame get(size_t i,int f)const{return read(i,f,reads,readCodes);}
+    using RGB=std::array<uint8_t,3>;
+    struct Display {
+        RGB base,edit;
+        Pick selected;
+        bool operator==(const Display&)const=default;
+    };
+    Display display(size_t i,int f){
+        const auto frame=get(i,f);
+        auto rgb=[](V v){
+            auto b=motion_detail::rounded(v);
+            return RGB{uint8_t(b.x),uint8_t(b.y),uint8_t(b.z)};
+        };
+        return {rgb(frame.codes.base),rgb(frame.codes.edit),frame.selected};
+    }
     // Verification snapshots are not playback reads or encodes.
     Frame snapshot(size_t i,int f)const{return read(i,f,auditReads,auditCodes);}
     // Same capacity accounting as LightStore (no allocator headers).
@@ -299,6 +313,12 @@ inline void pictureControls(){
     auto verify=[&]{
         for(size_t i=0;i<expected.size();++i){
             auto got=picture.get(i/2,int(i%2));
+            const auto screen=picture.display(i/2,int(i%2));
+            const auto left=motion_detail::rounded(expected[i].codes.base);
+            const auto right=motion_detail::rounded(expected[i].codes.edit);
+            for(int c=0;c<3;++c)
+                check(left[c]==screen.base[c]&&right[c]==screen.edit[c],"stale viewer byte");
+            check(screen.selected==expected[i].selected,"stale viewer pick");
             const auto& want=expected[i];
             check(chain::equal(picture.snapshot(i/2,int(i%2)),want),"picture snapshot drift");
             check(revision::same(got.codes,want.codes) && revision::same(got.linear,want.linear) &&
@@ -347,7 +367,16 @@ inline void pictureControls(){
         check(picture.bytes()==held,"picture grew with history");
         verify();
     }
-    std::cout<<"scatterPictureControls distinct=516 swap=1 shared=1 partial=1 wide=1"
+    Picture donor(2);
+    const V ink{.125,.25,.75};
+    donor.putLinear(0,0,{ink,ink},{17,true});
+    donor.putLinear(1,0,{ink,ink},{17,false});
+    const auto first=donor.display(0,0);
+    const auto paid=donor.readCodes;
+    const auto other=donor.display(1,0);
+    check(first.base==other.base&&first.selected!=other.selected&&paid==1&&
+          donor.readCodes==paid,"shared palette transfer repeated");
+    std::cout<<"scatterPictureControls display=1 distinct=516 swap=1 shared=1 partial=1 wide=1"
              <<" tagOnly=1 signedZero=1 invalidCodes=1 reuse=1"
              <<" linearOnly=1 invalidLinear=1 checkedRGB=1 playbackRGB=3 auditRGB=5\n";
 }
