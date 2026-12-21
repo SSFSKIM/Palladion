@@ -189,6 +189,54 @@ The extra launched positions and setup must both be timed before
 choosing a device implementation. Neither this CPU control nor the
 earlier projective experiment is in the native PR.
 
+### Depth clipping: launch coverage is not clipped ink coverage
+
+**Admit the shared rectangle only when it clears both depth planes
+at every pose.** In the [CPU discriminator](2026-12-20-card-support/slab.h)
+the guard projects the final four corners per pose and requires
+positive W and strict interior Z and W−Z (relative margin 10⁻⁹ in
+this fixture). Both distances are affine before the divide. A
+single crossing, equality or pole invalidates the admission. This
+guard is not a shader error bound. A rejected case is not evidence
+that the ordinary launch is correct.
+
+For crossing cases the [study](2026-12-20-card-support/slab.counts)
+still tests both launch boxes. Clip their two physical triangles
+in homogeneous coordinates before projection and snapping, with
+top-left ownership. At every pixel with nonzero stored full ink
+area, compare the lane mask with unsaturated screen-space plane
+depth at the four samples. Across 15 constructed cases × eight
+poses, **both boxes matched all 1,692 eligible lane positions**,
+with no extras on ink. That does not settle the picture.
+
+The counterexample is a white 22/64 square on black in one pixel.
+In centre-relative coordinates keep x ≤ −1/16 via either near or
+far clipping. Place the square at x = −1/4, then +1/4. The square
+moves from wholly inside to wholly outside, yet the plane has the
+same two surviving samples (mask 5) and both full areas are 121/1024.
+
+| Model | Inside grey / selected | Outside grey / selected |
+|---|---:|---:|
+| Filter the whole square, attenuate by surviving lanes | 69 / yes | 69 / yes |
+| Integrate depth-clipped ink once | 96 / yes | 0 / no |
+
+The first models the structure of `tier1_card.slang` and
+`tier1_card_build.slang` at `9136ec64b`: a centre footprint supplies
+one colour, separately gated by raster coverage. The second clips
+the first-order footprint against ink and both depth planes,
+normalizes by the **original** footprint and does not multiply by a
+lane fraction again. Both picks require eligible lane zero and a
+positive stored alpha. Mirroring the example keeps the grey codes
+but excludes lane zero. A separate sliver has positive clipped
+area without a surviving lane; the second policy cannot in general
+be implemented by merely changing colour inside the first pass.
+
+Across 592 nonzero full-footprint pixel-poses, 176 grey codes
+and 16 pose picks differed. These include repeated fixtures, not a
+frequency estimate. Neither policy is a new production decision.
+Reproduce with the same projective.cpp command at `529d622d5`,
+including slab.h; no GPU, lit cards, occluders or shutter resolve.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
