@@ -1,0 +1,73 @@
+// N5 P. One executor per worker (one call at a time); one CpuFrame
+// per node in the frame context, shared by all attempts and recordings.
+#pragma once
+#include <functional>
+#include <memory>
+
+#include "palladion/render/coverage2d/record.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::coverage2d {
+
+struct CpuBytes {
+  size_t index, words, paint;
+};
+
+class CpuStep {
+ public:
+  Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
+  Coverage view() const && = delete;
+  std::span<const Paint> paints() const & { return paints_; }
+  std::span<const Paint> paints() const && = delete;
+  CpuBytes bytes() const;
+  // One copy in cpu, from the result retained in sizes. A zero-byte
+  // stream may have a nonempty sentinel, which remains untouched.
+  void copy_to(std::span<std::byte> index, std::span<std::byte> words, std::span<std::byte> paint) const;
+  Overlay finish() const;
+
+ private:
+  friend class CpuExecutor;
+  friend class CpuFrame;
+  int width_ = 0, height_ = 0;
+  std::vector<Index> index_;
+  uint32_t word_count_ = 0;
+  std::unique_ptr<uint32_t[]> words_;
+  std::vector<Paint> paints_;
+};
+
+class CpuExecutor {
+ public:
+  explicit CpuExecutor(int threads = 1);
+  ~CpuExecutor();
+
+ private:
+  friend class CpuFrame;
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Synchronous lookup in immutable, pinned package data. No loop calls.
+// The lookup and its captures must remain valid across overlapping steps.
+using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
+
+// Optional diagnostic, written only by the invocation which actually
+// builds. A tile task is not an interruption point of the calling sizes.
+struct CpuProfile {
+  uint64_t geometry_ns, lists_ns, tiles_ns, pack_ns;
+  std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
+};
+
+class CpuFrame {
+ public:
+  CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
+           float tolerance = .05f);
+  ~CpuFrame();
+  // Index into the description's overlay steps, not the expanded shutter.
+  const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const;
+  size_t retained_bytes() const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+}  // namespace palladion::render::coverage2d
