@@ -33,10 +33,10 @@ class _Turn(Recorded):
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
     when that is None too). `staggered`: whether Manim's lag reaches the turn."""
 
-    axis = ScoreValue()
-    about_point = ScoreValue()
-    about_edge = ScoreValue()
-    _edge = ScoreValue()
+    axis = ScoreValue(vector=True)
+    about_point = ScoreValue(vector=True)
+    about_edge = ScoreValue(vector=True)
+    _edge = ScoreValue(vector=True)
 
     def __init__(self, mobject, angle, axis, about_point, edge, *, staggered: bool, **kwargs):
         super().__init__(mobject, **kwargs)

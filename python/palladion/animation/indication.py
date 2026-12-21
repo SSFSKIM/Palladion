@@ -95,7 +95,7 @@ class FocusOn(ManimAnimation):
     before an animation listed after `FocusOn` (or a scene updater) moves the focus, so
     where one does, Manim's dot is one frame behind it."""
 
-    focus_point = ScoreValue()
+    focus_point = ScoreValue(vector=True)
     color = ScoreValue()
 
     def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, **kwargs):
@@ -321,8 +321,8 @@ class Wiggle(ManimAnimation):
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
 
-    scale_about_point = ScoreValue()
-    rotate_about_point = ScoreValue()
+    scale_about_point = ScoreValue(vector=True)
+    rotate_about_point = ScoreValue(vector=True)
 
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):

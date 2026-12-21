@@ -1,5 +1,7 @@
 """A play's Python pose and the package at the cut must agree, including on retry."""
 
+from array import array
+
 import numpy as np
 import pytest
 
@@ -14,7 +16,7 @@ def center(ev, key, frame=-1):
     return (pts.min(0) + pts.max(0)) / 2
 
 
-@pytest.mark.parametrize("container", [list, np.array])
+@pytest.mark.parametrize("container", [list, np.array, lambda v: array("d", v), type("Vector", (list,), {})])
 @pytest.mark.parametrize("via", ["argument", "saved", "item", "copy"])
 def test_a_play_owns_its_pivot(pld_ir, container, via):
     s = P.Scene(fps=10)

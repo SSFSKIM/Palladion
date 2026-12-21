@@ -69,6 +69,9 @@ class ScoreValue:
     Item's score guard. Keep the ordinary field name for lens projections.
     """
 
+    def __init__(self, *, vector=False):
+        self.vector = vector
+
     def __set_name__(self, owner, name):
         self.name = name
 
@@ -86,6 +89,12 @@ class ScoreValue:
     def __set__(self, item, value):
         from palladion.mobject.animate import _recorded
 
+        from palladion.expr import Expr
+        from palladion.mobject.handle import Mobject
+        from palladion.mobject.values import as_point
+
+        if self.vector and value is not None and not isinstance(value, (Mobject, Expr)):
+            value = as_point(value, self.name)
         vars(item)[self.name] = _recorded(value)
 
 

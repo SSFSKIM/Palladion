@@ -36,7 +36,7 @@ class GrowFromPoint(Recorded):
     """Puts `mobject` on screen and grows it from `point` (a point, or a mobject's
     centre), from `point_color` when one is given."""
 
-    point = ScoreValue()
+    point = ScoreValue(vector=True)
     point_color = ScoreValue()
 
     def __init__(self, mobject, point, point_color=None, **kwargs):
@@ -137,7 +137,7 @@ class GrowFromCenter(GrowFromPoint):
 class GrowFromEdge(GrowFromPoint):
     """Puts `mobject` on screen and grows it from the point of its box toward `edge`."""
 
-    edge = ScoreValue()
+    edge = ScoreValue(vector=True)
 
     def __init__(self, mobject, edge, point_color=None, **kwargs):
         self.edge = edge
