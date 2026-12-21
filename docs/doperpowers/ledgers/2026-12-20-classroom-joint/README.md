@@ -1,5 +1,9 @@
 # Mixed 2D and 3D: what to carry through the shutter
 
+For [undo and redo without rendering again](RETURN.md), compare
+the retained cost of a reversible edit with keeping all versions.
+The dense case is much closer than the dispersed case.
+
 For the [display-ready revision](OPAQUE.md), separate covered
 exposures from mixed poses before constructing any geometry arrays.
 The measured result includes both rounded pictures and opening tags.
