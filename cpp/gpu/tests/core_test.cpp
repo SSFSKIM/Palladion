@@ -13142,6 +13142,146 @@ TEST(Delivery, AReadbackHoldKeepsItsChunkChargedAndUnreusedUntilItsDrop) {
     EXPECT_TRUE(retry.frame) << retry.what;
 }
 
+// What a hold keeps charged (gpu.h, ReadbackHold::chunkCharge and chunk): the charge is its chunk's, so two holds on
+// slots of one chunk name the same chunk and the whole chunk's bytes, and after the frame's finish the budget counts
+// that figure once, until the last of them drops.
+TEST(Delivery, TwoReadbackHoldsInOneChunkNameOneChunkAndOneCharge) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    Builder b;
+    const uint32_t first = b.readback(256), second = b.readback(512);
+    b.fill(first);
+    b.fill(second);
+    const PassGraph g = b.build();
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto r = f.record(frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    std::unique_ptr<ReadbackHold> a, c;
+    r->onSegment([&](SegmentEvent&) {
+        if (!a) a = r->holdReadback(first).hold;
+        if (!c) c = r->holdReadback(second).hold;
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(a && c);
+    EXPECT_NE(a->chunk(), 0u);
+    EXPECT_EQ(a->chunk(), c->chunk()) << "two holds in one chunk named two chunks";
+    EXPECT_EQ(a->chunkCharge(), 8 * KiB) << "the whole chunk, not the slot";
+    EXPECT_EQ(c->chunkCharge(), 8 * KiB);
+    EXPECT_EQ(frame->reserved(), 8 * KiB) << "while the frame lives the charge is the frame's";
+    EXPECT_EQ(budget.used(), 8 * KiB);
+    r.reset();
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(budget.used(), a->chunkCharge()) << "the sum over distinct chunks: one charge for two holds";
+    const uint64_t id = c->chunk(), charge = c->chunkCharge();
+    a.reset();
+    EXPECT_EQ(budget.used(), 8 * KiB) << "a drop that was not the chunk's last credited it";
+    EXPECT_EQ(c->chunk(), id) << "a hold's chunk moved in its life";
+    EXPECT_EQ(c->chunkCharge(), charge) << "a hold's charge moved in its life";
+    c.reset();
+    EXPECT_EQ(budget.used(), 0u) << "the last drop did not credit the chunk";
+}
+
+// Holds in two chunks are two charges under two ids. A last drop while its frame lives credits nothing (the chunk is
+// the frame's again, in its reservation); after the frames' finish the budget counts each chunk still held, whichever
+// drops first. An id is not reused by a chunk held later.
+TEST(Delivery, ReadbackHoldsInTwoChunksAreTwoChargesWhicheverDropsFirst) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    Builder b;
+    const uint32_t rb = b.readback(256);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto hold = [&](const std::shared_ptr<Frame>& frame) {
+        auto r = f.record(frame, g);
+        EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        std::unique_ptr<ReadbackHold> h;
+        r->onSegment([&](SegmentEvent&) { h = r->holdReadback(rb).hold; });
+        f.submitAll(r);
+        f.t->completeAll();
+        return h;
+    };
+    auto one = f.admit(0, 0, 8 * KiB), two = f.admit(0, 0, 16 * KiB), three = f.admit(0, 0, 8 * KiB);
+    auto h1 = hold(one), h2 = hold(two), h3 = hold(three);
+    ASSERT_TRUE(h1 && h2 && h3);
+    EXPECT_NE(h1->chunk(), h2->chunk());
+    EXPECT_NE(h1->chunk(), h3->chunk());
+    EXPECT_NE(h2->chunk(), h3->chunk());
+    EXPECT_EQ(h1->chunkCharge(), 8 * KiB);
+    EXPECT_EQ(h2->chunkCharge(), 16 * KiB);
+    const uint64_t gone = h3->chunk();
+    EXPECT_EQ(budget.used(), 32 * KiB);
+    h3.reset();  // its frame lives: the chunk is the frame's again, and nothing is credited
+    EXPECT_EQ(budget.used(), 32 * KiB) << "a last drop inside its frame's life credited the budget";
+    EXPECT_EQ(three->reserved(), 8 * KiB);
+    auto again = hold(three);  // the same frame holds the chunk again: the same charge under the same id
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->chunk(), gone);
+    again.reset();
+    one->release(), two->release(), three->release();
+    one.reset(), two.reset(), three.reset();
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h2->chunkCharge()) << "the sum over the chunks still held";
+    auto four = f.admit(0, 0, 8 * KiB);  // takes the idle chunk `three` gave back
+    auto h4 = hold(four);
+    ASSERT_TRUE(h4);
+    EXPECT_NE(h4->chunk(), gone) << "a chunk held by a later frame took an id that was used before";
+    EXPECT_NE(h4->chunk(), h1->chunk());
+    EXPECT_NE(h4->chunk(), h2->chunk());
+    four->release();
+    four.reset();
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h2->chunkCharge() + h4->chunkCharge());
+    h2.reset();  // the larger first
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h4->chunkCharge());
+    h1.reset();
+    EXPECT_EQ(budget.used(), h4->chunkCharge());
+    h4.reset();
+    EXPECT_EQ(budget.used(), 0u);
+}
+
+// A chunk lent beyond its frame's charge (a larger idle chunk served at the pool's bound) is charged the rest as it is
+// first held, before the hold is granted: the hold's figure is the whole chunk from its first reading, the frame's
+// reservation has it, and it is what the budget counts after the frame's finish and credits at the drop.
+TEST(Delivery, AReadbackHoldOnALentChunkIsChargedTheWholeChunkFromItsGrant) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
+        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+        ASSERT_TRUE(big && small);
+        big->release(), small->release();
+    }
+    auto frame = f.admit(0, 0, 8 * KiB);  // lent the 16 KiB chunk at the bound, charged 8 KiB
+    ASSERT_TRUE(frame);
+    ASSERT_EQ(frame->reserved(), 8 * KiB);
+    ASSERT_EQ(frame->held(), 16 * KiB) << "the frame was to be lent the idle 16 KiB chunk";
+    ASSERT_EQ(budget.used(), 8 * KiB);
+    Builder b;
+    const uint32_t rb = b.readback(256);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    std::unique_ptr<ReadbackHold> h;
+    uint64_t chargeInHook = 0, usedInHook = 0;
+    r->onSegment([&](SegmentEvent&) {
+        h = r->holdReadback(rb).hold;
+        if (h) chargeInHook = h->chunkCharge(), usedInHook = budget.used();
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(h);
+    EXPECT_EQ(chargeInHook, 16 * KiB) << "the figure at the grant was not the whole chunk";
+    EXPECT_EQ(usedInHook, 16 * KiB) << "the rest was not charged before the hold was granted";
+    EXPECT_EQ(frame->reserved(), 16 * KiB) << "while the frame lives the charge is the frame's";
+    r.reset();
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(h->chunkCharge(), 16 * KiB);
+    EXPECT_EQ(budget.used(), h->chunkCharge());
+    h.reset();
+    EXPECT_EQ(budget.used(), 0u);
+}
+
 // A slot its frame keeps is not held (a later graph of the frame may write it); a frame not yet finished gets the
 // chunk back at the drop.
 TEST(Delivery, AKeptSlotIsNotHeldAndADropBeforeTheFinishGivesTheChunkBack) {
