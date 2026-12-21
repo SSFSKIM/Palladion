@@ -8,9 +8,10 @@ The executable is excluded from the default build; no production implementation 
 
 W-3d Movers 317, 3840×2160, four samples × eight shutter poses, no screen overlay or ID root.
 For each case A and B have identical poses and differ only in the opaque sphere's emission.
-Use its ordinary radius, then choose two radii by **projection alone** to approach 25% and
-50% damage. Print the actual rounded area separately from changed pixels. This is not uniform
-cost per pixel: changing radius can change occlusion and depth complexity. Fourth case:
+Use its ordinary radius, 8% of that radius for a nonempty patch below 1%, then two radii
+chosen by **projection alone** to approach 25% and 50% damage. Print the actual rounded area
+separately from changed pixels. This is not uniform cost per pixel: changing radius can change
+occlusion and depth complexity. Fifth case:
 sphere offscreen at every pose. Validation also moves the small sphere away, exposing old-only pixels.
 
 - Clean B: independent whole views and fold. Today: A then B with #636's swept fold and six
@@ -21,23 +22,43 @@ sphere offscreen at every pose. Validation also moves the small sphere away, exp
   The test fold is compose.slang with one pre-load guard and an exterior sentinel. Use only
   private recyclable views, no publication. LocalResolver Keep models the miss workload:
   every view key changes and no overlay is present. Not loop/store throughput.
+- Cull: separate repair variant for each nonempty patch. In the two test raster passes omit
+  only mesh draws proven disjoint from D at **every** shutter pose; keep original indices,
+  order, all cards and any unknown footprint. Include projection checks in wall time. Report
+  draws and triangles over all attempts; compare per attempt to distinguish retries.
 - Identical threshold table from #625 4dc3b8d80 and the same final RGBA8 decision in all arms.
   Only the patch is read back on repair. The sink is host RGBA8, so read packed host RGB24
   **on the CPU**, directly into a new full output with alpha 255, filling D from the patch.
-  No extra upload and download. One completed trusted donor is 24,883,200 B plus proof;
+  Copy readback rows straight into place; retries replace the whole tentative patch before
+  filling the exterior on acceptance. One completed trusted donor is 24,883,200 B plus proof;
   uncompressed, resident host RAM, not disk or an encoder. No linear donor or linear equality claim.
-- Require every RGBA byte, including skipped pixels, to equal clean. Validate exterior poison
+- Check A and its packed donor against clean A before use. Require every B byte, including
+  skipped pixels, to equal clean B. Validate exterior poison
   in the private views, corrupt the donor inside D, prefill the host result, force pool exhaustion,
   restart the complete shutter on reported demand and check again. Empty D needs no 3D preparation
   or submission. Reject failed admission or any mismatch, never serve rejected output.
-- Seven alternating pairs per size after warm-up. From validated descriptions, same warm resources
-  and pipelines: wall time includes CPU preparation, proof, graph, retries, completion, readback
-  and host assembly. GPU intervals alone omit CPU work. Seed charge is the larger of median RGB
-  packing time and paired median incremental seed cost. Report first-edit net and six times the
-  paired median saving less one seed, not a timed six-frame sequence. Drop a size unless this
-  six-use estimate exceeds twice (six paired median absolute deviations plus one seed MAD).
+- Five blocks per comparison. Average AB and BA differences in each block, then take the median
+  and median absolute deviation (MAD) across blocks. Compare both outputs only after both turns.
+  Restore each route's A-only capacities before every first edit, and separately report copies
+  trained by one B. No capacity history from earlier sizes. Warm resources and pipelines;
+  from validated descriptions, wall includes preparation, proof, graph, retries, completion,
+  readback and host assembly. Report summed GPU intervals by damage (zero for empty).
+  Seed charge is the larger of median block RGB packing time and incremental seed cost.
+  Six-use estimate = first saving + five B-trained savings − one seed, not a timed sequence.
+  Drop unless it exceeds twice (first MAD + five trained MADs + seed MAD).
   Report bracketing observations, not an interpolated universal threshold. If all sizes win or
   lose the crossing is not established. A one-edit shot needs the first-edit result separately.
+
+## Software controls (no measurement)
+
+Run only `EditDelivery.Software` on lavapipe at 320×180 with validation. The ordinary radius,
+old-only removal and offscreen cases run with `PALLADION_EDIT_MUTATION=none`. In separate
+processes, `donor` extends a donor row into the first damaged column; `poison` underdeclares
+the last grant by one column while the fold still consumes that column. The latter reads
+exterior OW=32, sufficient to saturate even one of eight contributions. Both mutations apply
+only to the forced retry control. Require a retry, then `edit witness=donor` or
+`edit witness=poison` (whole output checked against the predicted single-column error),
+then failure at `first differing byte`. A setup failure or a passing mutant is not evidence.
 
 ## Locality argument and limits
 
