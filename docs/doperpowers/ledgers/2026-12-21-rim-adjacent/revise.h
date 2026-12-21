@@ -142,7 +142,7 @@ inline void revise(World& world,int frame){
         curved::insist(brush.accepts(id,rough)&&!brush.accepts(id,unsafe)&&brush.accepts(id,next),
                        "brush admitted stale lighting");
         d.m=next;
-        brush.run(film,world);
+        brush.run(film,world,m);
         auto fresh=reference(world,frame);
         long affected=0;
         for(int i=0;i<siteCount;++i){
@@ -156,7 +156,7 @@ inline void revise(World& world,int frame){
         // Roughness alone: distinguish replaying old factors from
         // recomputing the nonlinear highlight on the same geometry.
         d.m.rough=id==5?.08:.12;
-        brush.run(film,world);
+        brush.run(film,world,next);
         fresh=reference(world,frame);
         int linear=0,visible=0,peak=0;
         for(int i=0;i<siteCount;++i){

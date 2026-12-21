@@ -38,6 +38,7 @@ struct Brush {
     const bool adjustable;
     vector<uint8_t> ops;
     vector<uint16_t> slots;
+    vector<uint8_t> litTarget;
     const int target;
     const Material initial;
     const size_t count;
@@ -51,6 +52,7 @@ struct Brush {
         adjustable(vary),target(id),initial(m),count(pixels),expected(lit){
         curved::insist(count&&siteCount<=65536&&lit<=shades,"brush site domain");
         slots.reserve(count);
+        if(adjustable)litTarget.resize(count);
         ops.reserve(8*count+shades);
         terms.reserve(expected);
     }
@@ -70,6 +72,7 @@ struct Brush {
             curved::insist(terms.size()<expected,"unexpected lit factor");
             terms.push_back(t);
             if(vary){
+                litTarget.at((poses-1)%count)=1;
                 gloss.push_back(g);
                 t.specular=g.factor(m.rough,t.specular);
             }
@@ -82,7 +85,12 @@ struct Brush {
         return id==target&&eligible(initial,m)&&m.rough>=0&&m.rough<=1&&
                (adjustable||m.rough==initial.rough);
     }
-    bool changesLighting(Material,Material)const{return true;}
+    static bool paintChanged(Material a,Material b){
+        return !same(a.base,b.base)||!same(a.emission,b.emission)||a.opacity!=b.opacity;
+    }
+    bool changesLighting(Material a,Material b)const{
+        return paintChanged(a,b)||(a.rough!=b.rough&&!gloss.empty());
+    }
     static void controls(){
         Material m{{1,.5,.25},{.1,0,0},.5,.35};
         Brush test(12,m,1,3,2,true);
@@ -115,17 +123,33 @@ struct Brush {
             <<" slots_B="<<slots.capacity()*sizeof(uint16_t)
             <<" gloss="<<gloss.size()<<" glossCapacity_B="<<gloss.capacity()*sizeof(Gloss)
             <<" retained_B="<<sizeof(*this)+terms.capacity()*sizeof(Terms)+ops.capacity()
-                                      +gloss.capacity()*sizeof(Gloss)
+                                      +gloss.capacity()*sizeof(Gloss)+litTarget.capacity()
                                       +slots.capacity()*sizeof(uint16_t)
             <<" unlit="<<unlit<<" termCapacity_B="<<terms.capacity()*sizeof(Terms)
             <<" poseAdds="<<poses<<" layerAdds="<<terms.size()+unlit<<'\n';
     }
-    void run(Picture& film,const World& world)const{
+    // In this paired study 'prior' is the actual current material
+    // for the existing film, not necessarily the recording material.
+    void run(Picture& film,const World& world,Material prior)const{
+        const auto next=world.draws.at(target-1).m;
         curved::insist(poses==8*count&&slots.size()==count&&ops.size()==terms.size()+poses+unlit&&
-                       accepts(target,world.draws.at(target-1).m),"brush invalid");
+                       accepts(target,next)&&accepts(target,prior),"brush invalid");
+        if(!changesLighting(prior,next)){
+            cout<<"brushSkip id="<<target<<" sites=0 ops=0 layers=0 litReads=0\n";
+            return;
+        }
+        const bool all=paintChanged(prior,next);
+        long touched=0,layers=0,literals=0;
         size_t op=0,term=0,extra=0;
         for(size_t i=0;i<poses;++i){
             const int j=int(i/count);
+            if(!all&&!litTarget.at(i%count)){
+                // Advance the response cursor but read no factors
+                // or film values. There is no target gloss here.
+                while(int code=ops.at(op++))term+=!(code&ambient);
+                continue;
+            }
+            touched+=j==0;
             auto& out=film.at(slots[i%count]);
             if(!j){out={};out.opening=0;}
             Film pose;
@@ -139,7 +163,8 @@ struct Brush {
                 Terms t=code&ambient?Terms{}:terms.at(term++);
                 if(adjustable&&id==target&&!(code&ambient))
                     t.specular=gloss.at(extra++).factor(m.rough,t.specular);
-                if(!(code&ambient))++out.lit;
+                ++layers;
+                if(!(code&ambient)){++out.lit;++literals;}
                 const auto value=t.apply(m);
                 out.layers|=uint16_t(1u<<id);
                 ++out.shades;
@@ -148,6 +173,8 @@ struct Brush {
             }
             out.exposure.add(pose,(j?2.:1.)/15);
         }
+        cout<<"brushSkip id="<<target<<" sites="<<touched<<" ops="<<op<<" layers="<<layers
+            <<" litReads="<<literals<<'\n';
         curved::insist(op==ops.size()&&term==terms.size()&&extra==gloss.size(),"brush unconsumed operations");
     }
 };
