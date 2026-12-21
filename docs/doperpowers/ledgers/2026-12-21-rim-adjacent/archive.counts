@@ -1,0 +1,53 @@
+# ed7569d354e9e455d1a5deefe3b9fbad65206e72 with frozen c63568470b4c1a1cd252736669ff14924d7cd675 Linux CPU
+archiveCold tests=63078352 blocks=920 version=1.6.0 raw_B=10565008 plainZstd_B=2333391 codedZstd_B=2219926 lists_B=135168 buffers_B=149935 retained_B=2373742
+archive blocks=75 loaded_B=427219 decoded_B=1884068 scratch_B=116408
+plate lazy=0 added=0 fillTests=0 poses=6 rootTiles=158 visits=26787 selected=2921 moverTests=260944 acceptedRetests=297771 sphereScan=17054 totalTests=558715 retained_B=2373742
+move frame=31 from=0 to=1 selected=6095 changed=2919 missed=0 picks=0 lost=0 arrived=2252
+delta arm=mixed requestedTiles=75 requested=2921 changed=2919 rgb=2919 ids=0 both=0 idOnly=0 toSky=0 records=75 masks=57 fillReads=2 rgbWrites=2921 idWrites=0 addressAndMask_B=608 payload_B=9371 verified=57600
+archive blocks=32 loaded_B=183347 decoded_B=758540 scratch_B=131976
+plate lazy=0 added=0 fillTests=0 poses=1 rootTiles=20 visits=4533 selected=1190 moverTests=44332 acceptedRetests=112255 sphereScan=16697 totalTests=156587 retained_B=2373742
+move frame=31 from=1 to=2 selected=2423 changed=1190 missed=0 picks=1010 lost=38 arrived=305
+delta arm=mixed requestedTiles=32 requested=1190 changed=1190 rgb=1190 ids=1010 both=1010 idOnly=0 toSky=0 records=32 masks=46 fillReads=0 rgbWrites=1190 idWrites=1011 addressAndMask_B=434 payload_B=5015 verified=57600
+archive blocks=81 loaded_B=469751 decoded_B=2035728 scratch_B=137784
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=16703 selected=3199 moverTests=0 acceptedRetests=313050 sphereScan=0 totalTests=313050 retained_B=2373742
+move frame=31 from=2 to=3 selected=6576 changed=3199 missed=0 picks=530 lost=3199 arrived=0
+delta arm=mixed requestedTiles=81 requested=3199 changed=3199 rgb=3199 ids=530 both=530 idOnly=0 toSky=0 records=81 masks=71 fillReads=2 rgbWrites=3201 idWrites=530 addressAndMask_B=732 payload_B=10865 verified=57600
+archive blocks=0 loaded_B=0 decoded_B=0 scratch_B=2104
+plate lazy=0 added=0 fillTests=0 poses=0 rootTiles=0 visits=0 selected=0 moverTests=0 acceptedRetests=0 sphereScan=0 totalTests=0 retained_B=2373742
+move frame=31 from=3 to=3 selected=0 changed=0 missed=0 picks=0 lost=0 arrived=0
+delta arm=mixed requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+archive blocks=16 loaded_B=61586 decoded_B=285708 scratch_B=77752
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=252 visits=19491 selected=680 moverTests=378460 acceptedRetests=62875 sphereScan=19491 totalTests=441335 retained_B=2373742
+move frame=31 from=3 to=0 selected=1480 changed=680 missed=0 picks=480 lost=0 arrived=680
+delta arm=mixed requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=22 fillReads=0 rgbWrites=680 idWrites=481 addressAndMask_B=210 payload_B=2731 verified=57600
+archive blocks=16 loaded_B=61586 decoded_B=285708 scratch_B=77752
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=19491 selected=680 moverTests=0 acceptedRetests=43384 sphereScan=0 totalTests=43384 retained_B=2373742
+move frame=31 from=0 to=3 selected=1480 changed=680 missed=0 picks=480 lost=680 arrived=0
+delta arm=mixed requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=22 fillReads=0 rgbWrites=680 idWrites=481 addressAndMask_B=210 payload_B=2731 verified=57600
+movePASS frame=31
+archiveCold tests=63074120 blocks=920 version=1.6.0 raw_B=10565900 plainZstd_B=2345048 codedZstd_B=2227150 lists_B=135168 buffers_B=151345 retained_B=2380966
+archive blocks=78 loaded_B=436418 decoded_B=1935752 scratch_B=125304
+plate lazy=0 added=0 fillTests=0 poses=6 rootTiles=149 visits=26610 selected=2915 moverTests=260876 acceptedRetests=290516 sphereScan=16934 totalTests=551392 retained_B=2380966
+move frame=32 from=0 to=1 selected=5913 changed=2913 missed=0 picks=0 lost=0 arrived=2247
+delta arm=mixed requestedTiles=78 requested=2915 changed=2913 rgb=2913 ids=0 both=0 idOnly=0 toSky=0 records=78 masks=55 fillReads=3 rgbWrites=2916 idWrites=0 addressAndMask_B=598 payload_B=9346 verified=57600
+archive blocks=33 loaded_B=184893 decoded_B=764388 scratch_B=129112
+plate lazy=0 added=0 fillTests=0 poses=1 rootTiles=20 visits=4514 selected=1188 moverTests=44248 acceptedRetests=107779 sphereScan=16592 totalTests=152027 retained_B=2380966
+move frame=32 from=1 to=2 selected=2390 changed=1188 missed=0 picks=1047 lost=38 arrived=305
+delta arm=mixed requestedTiles=33 requested=1188 changed=1188 rgb=1188 ids=1047 both=1047 idOnly=0 toSky=0 records=33 masks=44 fillReads=4 rgbWrites=1192 idWrites=1061 addressAndMask_B=420 payload_B=5057 verified=57600
+archive blocks=84 loaded_B=477986 decoded_B=2085148 scratch_B=129112
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=16602 selected=3187 moverTests=0 acceptedRetests=306673 sphereScan=0 totalTests=306673 retained_B=2380966
+move frame=32 from=2 to=3 selected=6463 changed=3187 missed=0 picks=530 lost=3187 arrived=0
+delta arm=mixed requestedTiles=84 requested=3187 changed=3187 rgb=3187 ids=530 both=530 idOnly=0 toSky=0 records=84 masks=69 fillReads=3 rgbWrites=3190 idWrites=530 addressAndMask_B=722 payload_B=10822 verified=57600
+archive blocks=0 loaded_B=0 decoded_B=0 scratch_B=2104
+plate lazy=0 added=0 fillTests=0 poses=0 rootTiles=0 visits=0 selected=0 moverTests=0 acceptedRetests=0 sphereScan=0 totalTests=0 retained_B=2380966
+move frame=32 from=3 to=3 selected=0 changed=0 missed=0 picks=0 lost=0 arrived=0
+delta arm=mixed requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+archive blocks=17 loaded_B=57541 decoded_B=282140 scratch_B=77752
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=240 visits=19348 selected=673 moverTests=376632 acceptedRetests=55899 sphereScan=19348 totalTests=432531 retained_B=2380966
+move frame=32 from=3 to=0 selected=1480 changed=673 missed=0 picks=517 lost=0 arrived=673
+delta arm=mixed requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=20 fillReads=0 rgbWrites=673 idWrites=531 addressAndMask_B=196 payload_B=2746 verified=57600
+archive blocks=17 loaded_B=57541 decoded_B=282140 scratch_B=77752
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=19348 selected=673 moverTests=0 acceptedRetests=36551 sphereScan=0 totalTests=36551 retained_B=2380966
+move frame=32 from=0 to=3 selected=1480 changed=673 missed=0 picks=517 lost=673 arrived=0
+delta arm=mixed requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=20 fillReads=0 rgbWrites=673 idWrites=531 addressAndMask_B=196 payload_B=2746 verified=57600
+movePASS frame=32

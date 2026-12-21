@@ -81,6 +81,8 @@ struct HitArchive {
         const auto length=compress(raw,temp);
         blocks.emplace_back(temp.begin(),temp.begin()+length);
         compressed+=length;rawBytes+=raw.size();
+        // buffers_B: encoder input and destination capacities only.
+        // Excludes the plain comparison, audit and zstd internal scratch.
         peak=max(peak,raw.capacity()+temp.capacity());
         // Audit every hit, not only the sites subsequent edits read.
         Scratch check;

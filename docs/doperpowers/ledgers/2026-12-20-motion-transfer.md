@@ -807,3 +807,58 @@ sites, including untouched neighbors. ID-only clears were exercised
 synthetically; all actual opening changes here also changed RGB.
 This excludes initial synchronization, revision identifiers, transport
 and compression. It is not a video packet reuse experiment.
+
+### Keep eager replay without keeping the full lists
+
+**The packed alternative changes the memory recommendation above.**
+It fits the full background index into slightly less retained space
+than the on-demand arm used **after** this sweep. It does not beat
+the latter's 132 KB start, nor does it establish which feels faster.
+For a known series of drags compare packed eager against on-demand;
+for a rare or speculative edit avoid paying compression on every frame.
+
+[Tile archive](2026-12-21-rim-adjacent/archive.h),
+[paired results](2026-12-21-rim-adjacent/archive.counts)
+at `ed7569d35`. Use `31 pack` and `32 pack` with the same recipe.
+The pack arm uses the repository's static zstd 1.6.0 from the warm
+release configuration. No frame-sized static list during construction:
+process one 8×8 tile at all eight poses before advancing, preserving
+the order of additions at each pixel. Separately retain the moving
+draw's identities as before. Seal one independent level-3 zstd block
+per tile, including zero counts for the clipped tail. Verify **every**
+per-site ordered hit list against its decoded version before reuse of
+the tile scratch. Release all uncompressed static vectors before edits.
+
+| B per picture | Frame 31 | Frame 32 |
+|---|---:|---:|
+| Counts and raw static records | 10,565,008 | 10,565,900 |
+| Ordinary zstd on the same records | 2,333,391 | 2,345,048 |
+| Predicted and byte-separated zstd | 2,219,926 | 2,227,150 |
+| Retained including directory, objects and actor | 2,373,742 | 2,380,966 |
+| Earlier uncompressed eager capacity | 13,034,112 | 13,034,112 |
+
+Most of the saving comes from ordinary compression. For the last
+~5% of block bytes, predict the face ordinal from the preceding one
+for the same draw in the tile. Store the signed difference, draw
+and lane in a word; separate the four byte positions before compression.
+One count byte per pixel-pose, with refusal above 255 static raw hits
+in its four lanes. This isn't a general file format or renderer limit.
+
+On edit, visit tiles first, decompress once per requested tile, then
+replay all eight poses from the independent local offsets. The two
+chains read 220 and 229 blocks (including repeats across updates),
+1,203,489 and 1,214,379 compressed bytes, producing 5,249,752 and
+5,349,568 bytes. Maximum named decode scratch 137,784 B. Cold
+`lists_B` covers per-tile list capacities (135,168 B maximum);
+`buffers_B` is encoder input and destination capacity only (151,345 B
+maximum). Neither is measured peak memory. Exclude comparison buffers,
+audit copies, cameras, zstd internals and allocator/temporary costs.
+There are 920 blocks to encode per frame, additional tile setup, and
+real decode work. The new schedule trades that work for residency.
+
+Both frames matched the same full scalar controls, including the
+repaired indices and all viewer decodes. Against `b0ef67d6e`, 69
+common rows per frame matched after excluding plate capacity, including
+every edit's ray-test and viewer payload counts. The compressed arm
+still paid 2,992,245 ray–triangle tests across both chains. **No
+elapsed or device speedup follows from these counts.**

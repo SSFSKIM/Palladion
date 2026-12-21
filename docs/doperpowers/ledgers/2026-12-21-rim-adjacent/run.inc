@@ -23,6 +23,7 @@ sed -n '17,18s|#include "|#include "../2026-12-20-rim-transfer/|;1,146p' "$t/stu
 } > "$tmp/list.inc"
 extra=()
 if [[ ${2:-} == pack ]]; then
+    [[ $# == 2 ]] || { echo "expected one frame number followed by pack" >&2; exit 2; }
     z=$(sed -n 's|^zstd_DIR:PATH=\(.*\)/lib/cmake/zstd$|\1|p' build/release/CMakeCache.txt)
     test -n "$z" && test -f "$z/include/zstd.h" && test -f "$z/lib/libzstd.a" || exit 79
     extra=(-DPLATE_ARCHIVE -I"$z/include" "$z/lib/libzstd.a")
