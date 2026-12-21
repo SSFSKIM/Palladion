@@ -92,6 +92,8 @@ import threading
 import types
 import uuid
 
+import numpy as np
+
 _SEP = b"\x1f"
 
 
@@ -240,6 +242,10 @@ def serving(key: tuple):
     the last, on every exit."""
     if getattr(_THREAD, "open", None) is not None:
         raise RuntimeError("internal: a baked call's entropy inside another's")
+    # A first import can initialize NumPy's generator. It must not consume
+    # any of the baked call's stream, even when that call is the first user.
+    _ = np.random
+
     counted = False
     try:
         with _LOCK:

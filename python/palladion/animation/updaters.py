@@ -1232,7 +1232,7 @@ def _run(fns, handle, dt, split) -> tuple:
 # a generator's method, made in Python code, at the author's line or inside a library the
 # author called, and the event comes before the call runs, so the author's generator is
 # left as it was.
-_GENERATORS = (random.Random, np.random.Generator, np.random.RandomState, np.random.BitGenerator)
+_generators = None  # loaded by _refusing_draws before monitoring, not on the draw path
 _NOT_DRAWS = frozenset({"getstate", "setstate", "seed", "get_state", "set_state", "spawn", "jumped", "advance"})
 _BOUND = (types.BuiltinMethodType, types.MethodType)
 _WATCHING: list = []  # the tool id while a trace watches (a trace inside a trace watches once)
@@ -1360,9 +1360,9 @@ def _drawn(callee, first):
     None: a generator's method other than its state's reads, writes and seeding, bound or
     called with the generator first."""
     gen = callee.__self__ if type(callee) in _BOUND else None
-    if isinstance(gen, _GENERATORS):
+    if isinstance(gen, _generators):
         name = callee.__name__
-    elif isinstance(first, _GENERATORS):
+    elif isinstance(first, _generators):
         name = getattr(callee, "__name__", None)
         if not isinstance(name, str) or getattr(type(first), name, None) is not callee:
             return None
@@ -1388,6 +1388,11 @@ def _refusing_draws(fn):
     if _WATCHING:  # a trace inside a trace: watched already
         yield
         return
+    # NumPy initializes its random module on first access. Do that only for
+    # a trace, and before monitoring calls (including calls into NumPy).
+    global _generators
+    if _generators is None:
+        _generators = (random.Random, np.random.Generator, np.random.RandomState, np.random.BitGenerator)
     tool = next((i for i in (3, 4, 2, 0, 1, 5) if mon.get_tool(i) is None), None)
     if tool is None:
         held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))

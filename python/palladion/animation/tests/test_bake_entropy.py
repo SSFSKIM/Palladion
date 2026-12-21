@@ -468,6 +468,38 @@ def test_a_dos_callable_is_named_without_its_address():
     assert "0x" not in bake._callable_name(Jitter()) + bake._callable_name(functools.partial(print))
 
 
+def test_plain_scene_defers_numpy_random_until_a_trace_needs_it(tmp_path):
+    """A fresh interpreter: neither test collection nor a previous scene warmed the guard."""
+    script = tmp_path / "plain.py"
+    script.write_text('''import numpy as np
+import sys
+cold = "numpy.random" not in sys.modules
+import palladion as P
+s = P.Scene(fps=30)
+point = P.Dot()
+s.add(point)
+s.play(point.animate.shift(P.UP))
+s.to_wire()
+assert not cold or "numpy.random" not in sys.modules
+
+from palladion.ir.diagnostics import DiagnosticError
+d = P.Dot()
+d.add_updater(lambda m, dt: m.shift(P.RIGHT * np.random.normal() * dt))
+trial = P.Scene(fps=30)
+trial.add(d)
+trial.wait(.5)
+try:
+    trial.to_wire()
+except DiagnosticError as exc:
+    assert "BAKE_NEEDS_RUNNER" in str(exc), str(exc)
+    assert "numpy.random.normal" in str(exc), str(exc)
+else:
+    raise AssertionError("unexpectedly accepted random motion")
+''')
+    out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr[-2000:]
+
+
 # -- concurrency: two threads, each with a call open under its own key -----------------------------------
 
 _THREADS = '''
