@@ -107,7 +107,8 @@ def main(root, stream=False):
         need(all(not os.path.lexists(p) for p in stages), "occupied stream paths")
         sender = BUILD / "bin/pq-beam-stream"
         print("splitSender", digest(sender), "package", B[0], flush=True)
-        sp.run([sender, "stream", pkg, B[0], *stages], cwd=root, check=True, timeout=180)
+        # The mixed CPU film reads its pinned AgX files relative to the checkout.
+        sp.run([sender, "stream", pkg, B[0], *stages], cwd=ROOT, check=True, timeout=180)
         sealed = [fingerprint(p) for p in stages]
         need(not os.path.lexists(EXPORT/"CLOCK") and digest(pkg) == B[1],
              "premature reference or changed SDK input")
