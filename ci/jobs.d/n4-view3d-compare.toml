@@ -1,0 +1,14 @@
+# Mini only, on demand. No full-tree prerequisite for the first N2 M5 decision.
+[[job]]
+name = "n4-view3d-compare-build"
+hosts = ["mac"]
+run = 'cmake --preset release && cmake --build --preset release --target pld-view3d-tile-compare ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}'
+timeout = 30
+
+[[job]]
+name = "n4-view3d-tile-compare"
+hosts = ["mac"]
+needs = ["n4-view3d-compare-build"]
+timed = true
+run = 'bash cpp/render/view3d/compare.sh build/release/bin/pld-view3d-tile-compare'
+timeout = 10

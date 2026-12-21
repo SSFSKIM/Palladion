@@ -18,6 +18,14 @@ target_link_libraries(pld-view3d-compare PRIVATE pld_view3d_prepare pld_perf_w3d
   GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-view3d-compare PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# Native cost comparison uses both devices. Only its capture and graph controls run in CPU ctest.
+add_executable(pld-view3d-tile-compare tests/tile_compare.cpp)
+target_link_libraries(pld-view3d-tile-compare PRIVATE pld_view3d pld_gpu_trace pld_perf_w3d pld_render_tier1
+  GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(pld-view3d-tile-compare PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME pld_view3d_comparison_controls COMMAND pld-view3d-tile-compare
+  "--gtest_filter=ViewCompareControl.*" --gtest_fail_if_no_test_selected)
+
 # Explicit wiring control, no production target links either the fixture or the legacy renderer.
 add_executable(pld-view3d-pixels tests/pixels.cpp)
 target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_motion_reference pld_gpu_testkit
