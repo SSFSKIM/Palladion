@@ -79,11 +79,12 @@ needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" colour'
 timeout = 15
 
-# Identity gate only. Per-sample taps on small views; fresh and retried
-# full 4K colour and opening picks with both link-count policies.
+# Per-sample taps on small views; fresh and retried full 4K colour
+# and opening picks. Only after validation: separate quiet timed pairs.
 [[job]]
 name = "n4-view3d-tail"
 hosts = ["mac", "l4"]
 needs = ["build"]
+timed = true
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" tail'
-timeout = 20
+timeout = 30

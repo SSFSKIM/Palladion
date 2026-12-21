@@ -31,7 +31,7 @@ uint tailExtent(uint n) {
 // Materialize depth once per sample, before comparing pairs (issue #2).
 #ifdef TAIL_PARALLEL32
 // Depths are interleaved like the permutations. Payload planes are
-// shared by the four samples. No device reads during compare or fold.
+// shared by the four samples. No node-pool reads during compare or fold.
 void tailPrepare32(uint i, uint count) {
     if (i < count) {
         uint b = (groupWords[4 * i] - 1) * 8;
