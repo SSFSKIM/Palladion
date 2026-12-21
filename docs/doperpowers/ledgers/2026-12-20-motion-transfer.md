@@ -555,3 +555,45 @@ links. Neither is total memory: the common Tile object still
 includes its empty link directory; vector growth, traversal,
 output, oracle and allocation overhead are separate. Ten hits is
 an observation, not an admission limit. No native timing claim.
+
+## A material you cannot pick still changes the picture
+
+**Do not use the opening pick buffer as an edit map.** In the
+mesh-only 320×180 views, the lower of two coplanar panes (draw
+12 under 13) never won a single affected opening pick. Recolouring
+it and changing its opacity from .5 to .8 still changed 1,620
+RGB8 pixels over the two frames. The moving opaque sphere also
+affected 356 pixels that its opening picks missed.
+
+[Revision driver](2026-12-21-rim-adjacent/revise.h),
+[receipts](2026-12-21-rim-adjacent/edit.counts) at `13d15e594`,
+same recipe with `31 revise` or `32 revise`. The opening-only
+negative at `b1c3b3b46` lost 200 shading results in frame 31.
+During cold streaming mark **all** shaded draws before the opaque
+stop across every lane and pose. Transpose those 16-bit unions
+into per-draw lists of nonempty 8×8 tile masks. Reset just the
+selected output sites and stream every pose for those bits, in
+order. Without rebuilding the index, first change emission on draw
+5, then revise draw 12, keeping the sphere revision.
+
+| Frame, edit | Linear changes / selected | RGB8 changes | RGB8 missed by first ID | Eye rays | Face–ray tests |
+|---|---:|---:|---:|---:|---:|
+| 31, sphere | 680 / 680 | 680 | 200 | 21,760 | 975,844 |
+| 32, sphere | 673 / 673 | 673 | 156 | 21,536 | 816,108 |
+| 31, pane | 791 / 791 | 778 | 778 | 25,312 | 1,077,152 |
+| 32, pane | 852 / 852 | 842 | 842 | 27,264 | 1,107,376 |
+
+A full redo is 1,843,200 eye rays and over 63 million face–ray
+tests per frame. Cold setup scanned 57,600 masks per frame;
+the mask field is 115,200 logical bytes within the 48 B output
+records. Inverted lists retained 25,952 / 26,208 B including
+vector objects and slack. Fresh full-picture references checked
+every site after each edit, not just those selected, including
+linear RGB, weight, dependency mask, opening, shade count and
+unrounded film. Colours that round alike still require the right
+linear value.
+
+This assumes unchanged camera, geometry, order, clock and local
+shading. Neither edit crosses an opacity class; changing the class
+can reveal unseen geometry and changes face culling. No indirect
+light or shadow dependency is modeled. No timing or native claim.
