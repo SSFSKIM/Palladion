@@ -1,4 +1,4 @@
-// Private TU linked directly into pq-holdout only. Use exactly the
+// Private TU shared by the CPU holdout targets. Use exactly the
 // evaluator's Realizer (same FP flags as pld_eval), not an engine API
 // or a second implementation of its resource or collapse semantics.
 #include "cpp/eval/src/frame_snapshot.cpp"
@@ -11,11 +11,16 @@ namespace palladion::eval {
 // tick in the same batch uses a trimmed path. Check the actual requested
 // instants, not the package-wide existence of Create or Write. Refuse
 // a path/resource transition conservatively, even on an invisible draw.
-// Other timelines are whole snapshots, not slices of a larger shutter.
+// Inspect the whole 24mid or 64mid grid. In particular, the 24mid
+// split into pilot and repair is not a partition by contiguous time.
 void holdout_routes(const SceneEvaluator& e,int frame,std::span<const std::int64_t> times){
     const auto& impl=impl_of(e);
-    if(times.size()!=64||!ir::self_check()||!impl.unbaked.empty())
+    if((times.size()!=24&&times.size()!=64)||!ir::self_check()||!impl.unbaked.empty()||
+       frame<0||frame>=e.duration())
         throw std::runtime_error("invalid holdout reference");
+    const auto grid=e.step_times(frame,2*std::uint32_t(times.size()));
+    for(size_t j=0;j<times.size();++j)
+        if(times[j]!=grid.at(2*j+1))throw std::runtime_error("incomplete midpoint route audit");
     const auto& ids=impl.ops_on_resources;
     std::vector<unsigned char> routes(ids.size());
     size_t checks=0;
@@ -31,7 +36,7 @@ void holdout_routes(const SceneEvaluator& e,int frame,std::span<const std::int64
             }
         }
     }
-    std::cout<<"holdRoutes frame="<<frame<<" resource_nodes="<<ids.size()
+    std::cout<<"holdRoutes frame="<<frame<<" midpoints="<<times.size()<<" resource_nodes="<<ids.size()
              <<" audit_evaluations="<<(ids.empty()?0:times.size())<<" checks="<<checks<<'\n';
 }
 
