@@ -40,7 +40,7 @@ class Source {
     size_t capacity=0,payload=0,growth=0,overlap=0,borrowed=0,decodedPeak=0;
     size_t starts=0,activeHalves=0,changes=0,tapChecks=0,updates=0,full=0;
     size_t lists=0,fans=0,compares=0;
-    bool coldInput=false,loaded=false;
+    bool coldInput=false,loaded=false,streamed=false;
     struct Access {
         size_t pixels=0,slots=0,active=0,owners=0,ownerBytes=0;
         size_t reads=0,implicit=0,rawBytes=0,hard=0,edges=0,lists=0,fans=0,endBytes=0,peak=0;
@@ -114,6 +114,9 @@ class Source {
                     if(r.raw[l]!=0&&r.raw[l]!=0x3c00){e.address|=wide;break;}
                 }
             }
+            // Zero and Constant share a tag only after ruling out visible Zero.
+            const double alpha=double(std::bit_cast<_Float16>(r.raw[3]));
+            check(alpha>=0&&alpha<=1&&(alpha==1||r.type!=pqbeam::Type::Zero),"scatter source alpha");
             check(r.type<=pqbeam::Type::Boundary&&
                   (r.type==pqbeam::Type::Boundary)==!r.edges.empty(),"scatter transmission");
             if(r.type==pqbeam::Type::Boundary)e.hard|=H(1u<<k);
@@ -121,7 +124,7 @@ class Source {
             edgeHeap+=r.edges.capacity()*sizeof(pqbeam::Edge);
         }
         if(coldInput)decodedPeak=std::max(decodedPeak,sizeof(s)+edgeHeap);
-        else borrowed+=edgeHeap;
+        else if(!streamed)borrowed+=edgeHeap;
         check(edgeCount<=limit/sizeof(boundary::Edge),"scatter edge budget");
         const U runs=std::popcount(e.raw),groups=std::popcount(e.hard);
         updates+=runs;
@@ -162,6 +165,16 @@ class Source {
     }
 
 public:
+    // Store::applyStaged owns this empty batch until patch validation
+    // finishes. Neither the borrowed site nor its edge vectors survive.
+    void reserve(size_t bound){
+        begin(bound,false);
+        streamed=true;
+    }
+    void put(const pqbeam::Site& site,size_t pos,H bits){
+        check(streamed&&index.size()<index.capacity(),"unreserved scatter append");
+        append(site,pos,bits);
+    }
     void cold(const pqbeam::Store& store){
         begin(store.size(),true);
         // Exactly one Store lookup per address. The returned Site and
@@ -187,6 +200,7 @@ public:
         return {int(key/1080),int(key%1080)};
     }
     size_t slot(size_t i)const{++access.slots;return item(i).slot;}
+    H auditBits(size_t i)const{return item(i).bits;}
     bool active(size_t i,int f)const{
         frame(f);++access.active;
         return item(i).bits&(255u<<(8*f));
@@ -258,7 +272,7 @@ public:
                  <<" edges_B="<<fans*sizeof(boundary::Edge)<<" payload_B="<<payload
                  <<" directory_B="<<index.capacity()*sizeof(Entry)<<" pages="<<pages.size()
                  <<" pageHeaders_B="<<pages.capacity()*sizeof(Page)<<" slack_B="<<capacity-payload
-                 <<" headerGrowth_B="<<growth<<" batch_B="<<bytes()
+                 <<" headerGrowth_B="<<growth<<" streamed="<<streamed<<" batch_B="<<bytes()
                  <<" decodedSitePeak_B="<<decodedPeak<<" namedScratch_B="<<scratch
                  <<" buildBound_B="<<bytes()+overlap+decodedPeak+scratch
                  <<" borrowedDelta_B="<<borrowed<<" withDeltaBound_B="<<bytes()+overlap+decodedPeak+scratch+borrowed<<'\n';
@@ -292,6 +306,7 @@ inline void sourceControls(){
     auto& b=d.changed[2].steps;
     for(auto& r:b)r.raw={0,0,0,0x3c00,0x3c00,0,0x3c00,0};
     b[0].owner=b[8].owner=7;
+    b[1].type=pqbeam::Type::Zero; // opaque: no transmission is needed
     // Same raw words at three slots, different fan sequences.
     const pqbeam::Edge fan{{1,-0.},{1,1},.5};
     const pqbeam::Edge other{{1,1},{0,1},-.125};
@@ -317,6 +332,7 @@ inline void sourceControls(){
     check(sample.size()==4,"scatter site count");
     for(size_t i=0;i<sample.size();++i){
         check(sample.slot(i)==slots[i]&&sample.pixel(i)==expected.sites[i],"scatter address");
+        check(sample.auditBits(i)==bits[i],"scatter sample mask");
         for(int f=0;f<2;++f){
             check(sample.active(i,f)==bool(bits[i]&(255u<<(8*f)))&&
                   sample.owner(i,f)==expected.step(i,f,0).owner,"scatter opening or endpoint");
@@ -348,7 +364,18 @@ inline void sourceControls(){
     reject([&]{Source t;t.edit(d);});
     d.bits.back()=2; d.changed[1].y=0;
     reject([&]{Source t;t.edit(d);});
-    std::cout<<"scatterSourceControls address=1 endpoint=1 zero=1 taps=1 literal=1"
+    d.changed[1].y=1;
+    auto& r=d.changed[1].steps[15]; // unchanged raw words, inactive half
+    r.type=pqbeam::Type::Zero;
+    reject([&]{Source t;t.edit(d);});
+    r.raw[3]=0x3bff; // last half below opaque
+    reject([&]{Source t;t.edit(d);});
+    r.type=pqbeam::Type::Constant;
+    for(auto alpha:{0x8001,0x3c01,0x7c00,0x7e00}){ // negative, above one, infinity, NaN
+        r.raw[3]=uint16_t(alpha);
+        reject([&]{Source t;t.edit(d);});
+    }
+    std::cout<<"scatterSourceControls address=1 endpoint=1 zero=1 alpha=1 taps=1 literal=1"
              <<" signed=1 hidden=1 page=1 mask=1 order=1 exact=1\n";
 }
 } // namespace room::scatter
