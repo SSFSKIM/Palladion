@@ -17,7 +17,7 @@ struct Cards {
             ink.radius={8,10};
         }
         // A black foreground corner cuts across the lower left.
-        s.normal={1,-.75};s.limit=-14+8*t;
+        s.normal={.2,-1};s.limit=-21.5+6*t;
         return s;
     }
     static Scene local(Scene s,P centre){
@@ -94,7 +94,7 @@ inline void sheet(){
                         const auto a=samples.solve(v),b=select.solve(v),c=ref.solve(v);
                         ++poses;
                         auto exposed=v;
-                        exposed.limit=-2; // strictly outside for both fixture normals
+                        exposed.limit=-2; // strictly outside the unit pixel
                         const auto clear=ref.solve(exposed);
                         blocked+=clear.red-c.red>1e-9||clear.green-c.green>1e-9;
                         close(b,c);
