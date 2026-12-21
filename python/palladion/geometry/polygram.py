@@ -17,12 +17,13 @@ Manim's start and direction follow per-process hash order (`_qhull.py`).
 
 from __future__ import annotations
 
+from functools import cache
 from math import ceil
 
 import numpy as np
 
 from palladion.mobject import VGroup, VMobject
-from palladion.mobject.values import pack
+from palladion.mobject.values import pack, static
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
@@ -182,7 +183,31 @@ class Triangle(RegularPolygon):
         super().__init__(n=3, **kwargs)
 
 
+@cache
+def _rectangle_template():
+    # The default rectangle's four straight cubics, centred at the origin.
+    points = np.array(Rectangle()._pts, dtype=float)
+    points.flags.writeable = False
+    return points, np.ptp(points[:, :2], axis=0)
+
+
 class Rectangle(Polygon):
+    @classmethod
+    def _from_bounds(cls, lo, hi):
+        """An editable, axis-aligned rectangle from numeric extents, with
+        no grid. Avoid the two general stretches and placement per strip.
+        Keep the same straight cubic controls, including for zero extents."""
+        points, size = _rectangle_template()
+        placed = points.copy()
+        placed[:, :2] *= (hi[:2] - lo[:2]) / size
+        placed += (lo + hi) / 2
+        placed += 0.  # canonical +0 on collapsed edges, as after placement
+        rect = cls.__new__(cls)
+        VMobject.__init__(rect, color=WHITE)
+        rect._set_points(static(placed))
+        rect.grid_lines = VGroup()
+        return rect
+
     @classified(
         expression=("height", "width"),
         structural={"grid_xstep": "how many grid lines it has", "grid_ystep": "how many grid lines it has"},

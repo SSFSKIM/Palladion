@@ -104,3 +104,31 @@ def test_drawing_a_gap_does_not_shrink_the_strip_sample_or_shift_the_next_strip(
     assert cells[-1].width == pytest.approx(.4)
     assert cells[-1].height == pytest.approx(4.)
     assert ax.p2c(cells[-1].get_left())[0] == pytest.approx(1.5)
+
+
+def test_one_static_partition_reads_axes_once_not_once_per_corner(monkeypatch):
+    ax = axes().shift(.27*P.UP + .45*P.RIGHT)
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.))
+    lower = ax.plot(lambda x: .5*x, x_range=(0., 2.))
+    reads = 0
+    cls = type(ax.x_axis)
+    original = cls.get_start
+
+    def counted(self):
+        nonlocal reads
+        reads += 1
+        return original(self)
+
+    monkeypatch.setattr(cls, "get_start", counted)
+
+    def make(n):
+        return [r.get_vertices() for r in ax.get_riemann_rectangles(
+            g, count=n, input_sample_type="right", bounded_graph=lower)]
+
+    make(4)
+    few = reads
+    reads = 0
+    many = make(64)
+    assert reads <= few, (few, reads)
+    monkeypatch.setattr(type(ax), "_held_map", lambda self: None)
+    np.testing.assert_array_equal(many, make(64))
