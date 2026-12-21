@@ -134,17 +134,21 @@ needs = ["build"]
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep'
 timeout = 30
 
-# The re-sit (the coordinator's order of 2026-12-16, after the resolve was fused to one dispatch a chunk): the node
-# harness's covering battery on Metal alone under validation first (identity over the covering subset, every channel and
-# ids exact, the forced cut, the straddling cut, the widths, the zeros, the poison and the negative controls; reads the
-# narrated scenes' blobs, k9), and only if it passed, the calibration sitting as n4-2d-sweep runs it (validated, then
-# timed behind N3's keep-awake filler with its preflight). Stops at the first failure.
+# The re-sit: the calibration sitting as n4-2d-sweep runs it (its own validated run, then timed behind N3's keep-awake
+# filler with its warm-up and preflight), and after a sitting that passed, the node harness's covering battery on Metal
+# alone under validation (identity over the covering subset, every channel and ids exact, the forced cut, the straddling
+# cut, the widths, the zeros, the poison and the negative controls; reads the narrated scenes' blobs, k9). The sitting
+# goes first (the coordinator, 2026-12-21): the cover grows with examples/SUPPORTED, and in front of the sitting an
+# overrun of it cost the measurement. The sitting reads nothing of the cover's. A row is offered only with a cover
+# passed at the same head, this job's or a later n4-2d-cover's. The timeout ends the job where a cover overruns, and the
+# gate still copies its artifacts back, the sealed point files among them; a run stopped from the driver copies nothing,
+# so a slot's hard stop goes after this timeout.
 [[job]]
 name = "n4-2d-resit"
 hosts = ["mac"]
 needs = ["build"]
 blobs = "ci/blobs/k9.json"
-run = 'echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; { PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover && cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep; } || rc=$?; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
+run = 'echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep || rc=$?; echo "n4-2d-resit: the sitting ended at ${SECONDS} s, exit $rc"; if [ "$rc" = 0 ]; then PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover || rc=$?; echo "n4-2d-resit: the cover ended at ${SECONDS} s, exit $rc"; else echo "n4-2d-resit: the cover does not run after a sitting that did not pass"; fi; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
 timeout = 40
 
 # The re-sit's rehearsal: n4-2d-resit with PLD_REHEARSAL=1 set in its run line, so its first line says it is a rehearsal
@@ -155,7 +159,7 @@ name = "n4-2d-resit-rehearsal"
 hosts = ["mac"]
 needs = ["build"]
 blobs = "ci/blobs/k9.json"
-run = 'export PLD_REHEARSAL=1; echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; { PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover && cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep; } || rc=$?; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
+run = 'export PLD_REHEARSAL=1; echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep || rc=$?; echo "n4-2d-resit: the sitting ended at ${SECONDS} s, exit $rc"; if [ "$rc" = 0 ]; then PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover || rc=$?; echo "n4-2d-resit: the cover ended at ${SECONDS} s, exit $rc"; else echo "n4-2d-resit: the cover does not run after a sitting that did not pass"; fi; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
 timeout = 40
 
 # The judge of a row (Metal on the mini alone): production's rows over the corpus, validated over the covering subset,

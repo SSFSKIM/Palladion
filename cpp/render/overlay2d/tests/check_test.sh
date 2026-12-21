@@ -526,6 +526,31 @@ differ = sorted(k for k in set(real) | set(rehearsal) if real.get(k) != rehearsa
 if differ:
     sys.exit("they differ in " + ", ".join(differ))
 PY
+# n4-2d-resit's run line, run as the gate runs it against a stub check.sh: the sitting first, then the cover on Metal
+# alone; a sitting that did not pass ends the job without the cover; a cover that failed fails the job after the sitting.
+resit=$tmp/resit
+mkdir -p "$resit/cpp/render/overlay2d"
+cat > "$resit/cpp/render/overlay2d/check.sh" <<'STUB'
+#!/usr/bin/env bash
+shift
+echo "$* executors=${PLD_N4_2D_EXECUTORS-}" >> "$RESIT_CALLS"
+case "$*" in *sweep) exit "$SITTING_RC" ;; cover) exit "$COVER_RC" ;; *) exit 99 ;; esac
+STUB
+chmod +x "$resit/cpp/render/overlay2d/check.sh"
+python3 -I -c 'import sys, tomllib; print([j for j in tomllib.load(open(sys.argv[1], "rb"))["job"] if j["name"] == "n4-2d-resit"][0]["run"])' \
+  "$here/../../../ci/jobs.d/n4-2d.toml" > "$resit/run"
+resit_job() {  # <sitting's exit> <cover's exit> <the job's exit> <the calls>
+  local got=0
+  rm -f "$resit/calls"
+  (cd "$resit" && env -u PLD_N4_2D_EXECUTORS PALLADION_ARTIFACTS="$resit/artifacts" RESIT_CALLS="$resit/calls" SITTING_RC="$1" \
+    COVER_RC="$2" bash -o pipefail -ec "$(cat run)") > "$resit/log" 2>&1 || got=$?
+  [[ $got == "$3" && $(paste -sd'|' - < "$resit/calls") == "$4" ]] ||
+    { echo "FAIL: n4-2d-resit with a sitting of exit $1 and a cover of exit $2: exit $got, calls $(paste -sd'|' - < "$resit/calls")"; cat "$resit/log"; exit 1; }
+}
+resit_job 0 0 0 "gpu scenes sweep executors=|cover executors=metal"
+resit_job 1 0 1 "gpu scenes sweep executors="
+resit_job 75 0 75 "gpu scenes sweep executors="
+resit_job 0 1 1 "gpu scenes sweep executors=|cover executors=metal"
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
   "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher;" \
@@ -536,5 +561,6 @@ echo "ok: check.sh runs every case once per executor, clears overrides, requires
   "executable scan that failed) or after it (a foreign palladiond or binary: its artifact marked refused after a" \
   "newline, the refit refusing it, or removed where the line does not append), and a quiet sitting" \
   "runs validated, timed, artifact, guard clearance (only after a battery that exited 0 and a quiet after-read), refit" \
-  "and status under the measure lock; n4-2d-resit-rehearsal is n4-2d-resit but for PLD_REHEARSAL=1"
+  "and status under the measure lock; n4-2d-resit-rehearsal is n4-2d-resit but for PLD_REHEARSAL=1; n4-2d-resit runs" \
+  "the sitting first and the cover after a sitting that passed"
 
