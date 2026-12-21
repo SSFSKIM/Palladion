@@ -138,7 +138,7 @@ int main(int argc, char** argv) try {
       try {
         pdl = lint::overlay_pdl(frame, [&](const ir::Hash& h) { return scene->resource(h); }, {kWidth, kHeight});
       } catch (const std::invalid_argument& e) {
-        // PDL v1 has byte paints. Never round to get a comparable frame.
+        // Both PDL versions require byte backgrounds. Never round to get a comparable frame.
         if (std::string(e.what()).find("PDL v1 stores codes") == std::string::npos) throw;
         previous.clear();
         emit("color");

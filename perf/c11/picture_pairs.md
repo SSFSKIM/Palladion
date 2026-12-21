@@ -22,7 +22,9 @@ tools/env python3 -B -m perf.c11.picture_pairs overlay linearity camera_pixels
 Both modes use 1920×1080 and one shutter step. **exact** is the
 independent 2D area reference over the PDL background, with the same
 stroke and flattening defaults as `pld-overlay-pdl` and `pld-exact`.
-PDL v1 cannot carry fractional color codes. **overlay** is the
+PDL v1 refused off-grid RGB. [PDL v2](../../tests/reference/PDL-FORMAT.md)
+can carry float solids but still requires a byte background. The
+historical refusals below have not been reclassified. **overlay** is the
 renderer’s CPU Hybrid64 transparent overlay, including its alpha,
 without compositing a background. It can accept fractional colors.
 Compare within one mode only. Both refuse Tier 1 draws and cards.

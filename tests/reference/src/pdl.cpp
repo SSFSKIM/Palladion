@@ -48,7 +48,8 @@ DisplayList parse(const uint8_t* data, size_t size) {
   char magic[4];
   c.bytes(magic, 4);
   if (std::memcmp(magic, "PDL1", 4) != 0) bad("bad magic");
-  if (c.u32() != 1) bad("unsupported version");
+  const auto version = c.u32();
+  if (version != 1 && version != 2) bad("unsupported version");
   DisplayList d;
   d.width = c.f32();
   d.height = c.f32();
@@ -88,7 +89,11 @@ DisplayList parse(const uint8_t* data, size_t size) {
     p.xform = c.aff();
     p.stop_start = c.u32(); p.stop_count = c.u32(); p.spread = c.u32();
     c.u32();
-    if (p.kind > Radial) bad("bad paint kind");
+    if (p.kind > (version == 1 ? Radial : FloatSolid)) bad("bad paint kind");
+    if (p.kind == FloatSolid) {
+      for (int i = 0; i < 4; ++i)
+        if (!(p.geom[i] >= 0 && p.geom[i] <= 1)) bad("float solid channel outside [0, 1]");
+    }
     if (uint64_t(p.stop_start) + p.stop_count > ns) bad("paint stops out of range");
   }
   d.nodes.resize(nn);

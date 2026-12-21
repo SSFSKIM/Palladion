@@ -1,4 +1,4 @@
-// A frame's evaluated 2D overlay as PDL v1 (overlay_pdl.h).
+// A frame's evaluated 2D overlay as PDL (overlay_pdl.h).
 #include "palladion/daemon/lint/overlay_pdl.h"
 
 #include <algorithm>
@@ -26,15 +26,31 @@ struct Affine {
   std::array<double, 2> apply(double x, double y) const { return {a * x + c * y + e, b * x + d * y + f}; }
 };
 
-// A channel PDL v1 can hold: exactly the float32 of k / 255 for a byte k. Anything else
-// would be snapped onto a code, and the reference would then judge another colour.
-std::uint8_t code(float v, const std::string& at) {
+// Never silently snap a channel to a code: the reference would judge another colour.
+std::optional<std::uint8_t> channel_code(float v, const std::string& at) {
   if (!(std::isfinite(v) && v >= 0 && v <= 1)) refuse(at, "a colour channel outside [0, 1]: " + std::to_string(v));
   const double k = std::round(double(v) * 255.0);
-  if (v != float(k / 255.0))
-    refuse(at, "a colour channel that is not an 8-bit code (" + std::to_string(double(v) * 255.0) +
-                   " / 255): PDL v1 stores codes");
+  if (v != float(k / 255.0)) return std::nullopt;
   return std::uint8_t(k);
+}
+
+std::uint8_t background_code(float v) {
+  const auto code = channel_code(v, "view.background");
+  if (!code) refuse("view.background", "PDL v1 stores codes for the background, as does v2");
+  return *code;
+}
+
+struct Solid {
+  std::array<std::uint8_t, 4> bytes{};
+  std::optional<std::array<float, 4>> channels;
+};
+
+Solid solid(const S::Vec4f& c, const std::string& at) {
+  auto r = channel_code(c.x(), at);
+  auto g = channel_code(c.y(), at);
+  auto b = channel_code(c.z(), at);
+  if (r && g && b) return {{*r, *g, *b, 255}, std::nullopt};
+  return {{}, std::array{c.x(), c.y(), c.z(), 1.f}};
 }
 
 // The largest pixel coordinate written: pld-exact takes a path's pixel bounds as int before it
@@ -79,7 +95,7 @@ struct List {
   std::vector<std::uint8_t> verbs;
   std::vector<float> points;
   std::vector<Path> paths;
-  std::vector<std::array<std::uint8_t, 4>> paints;
+  std::vector<Solid> paints;
   std::vector<Node> nodes;
 
   // Appends a path of pixel-space points; returns its index.
@@ -125,7 +141,8 @@ struct Out {
 std::vector<std::uint8_t> serialize(const List& l, float width, float height, const std::array<std::uint8_t, 4>& bg) {
   Out o;
   for (char c : {'P', 'D', 'L', '1'}) o.u8(std::uint8_t(c));
-  o.u32(1);
+  const bool floats = std::any_of(l.paints.begin(), l.paints.end(), [](const Solid& p) { return p.channels.has_value(); });
+  o.u32(floats ? 2 : 1);
   o.f32(width);
   o.f32(height);
   o.u32(1);    // frame_count
@@ -150,10 +167,10 @@ std::vector<std::uint8_t> serialize(const List& l, float width, float height, co
     o.u32(p.point_count);
     for (float v : p.bbox) o.f32(v);
   }
-  for (const auto& rgba : l.paints) {
-    o.u32(0);  // solid
-    for (std::uint8_t c : rgba) o.u8(c);
-    for (int i = 0; i < 6; ++i) o.f32(0);
+  for (const auto& paint : l.paints) {
+    o.u32(paint.channels ? 3 : 0);
+    for (std::uint8_t c : paint.bytes) o.u8(c);
+    for (int i = 0; i < 6; ++i) o.f32(paint.channels && i < 4 ? (*paint.channels)[i] : 0.f);
     o.identity();
     o.u32(0);
     o.u32(0);
@@ -217,9 +234,9 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
     refuse("overlay.steps", std::to_string(ov && ov->steps() ? ov->steps()->size() : 0) +
                                 " steps: PDL holds one, so take a frame whose overlay is still or one shutter step");
 
-  const std::array<std::uint8_t, 4> bg{code(view->background()->x(), "view.background"),
-                                       code(view->background()->y(), "view.background"),
-                                       code(view->background()->z(), "view.background"), 255};
+  const std::array<std::uint8_t, 4> bg{background_code(view->background()->x()),
+                                       background_code(view->background()->y()),
+                                       background_code(view->background()->z()), 255};
   const double s = double(opt.width) / fw;
   OverlayPdlStats st;
   st.scale = s;
@@ -279,7 +296,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
 
     List::Node node{};
     node.paint = std::uint32_t(list.paints.size());
-    list.paints.push_back({code(c.x(), at + ".paint"), code(c.y(), at + ".paint"), code(c.z(), at + ".paint"), 255});
+    list.paints.push_back(solid(c, at + ".paint"));
     node.opacity = float(double(c.w()) * double(d->opacity()));
     if (const S::Stroke* sk = d->stroke()) {
       curve::StrokeStyle style;
