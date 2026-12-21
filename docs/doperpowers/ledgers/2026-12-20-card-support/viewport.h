@@ -1,0 +1,100 @@
+// Private centre-footprint test. Keep depth, near/far clipping,
+// interpolators and finite-precision raster rules out of this count.
+namespace screen {
+struct Support {
+  P low,high;
+  struct Limit { P n; double hi; };
+  std::array<Limit,4> edges;
+  bool box(P x) const {
+    return low.x<x.x && x.x<high.x && low.y<x.y && x.y<high.y;
+  }
+  bool covers(P x) const {
+    if (!box(x)) return false;
+    for (auto edge:edges) if (!(dot(x,edge.n)<edge.hi)) return false;
+    return true;
+  }
+};
+
+Support make(const Pose& h, P radius) {
+  auto m=h.clip();
+  std::array<P,4> proj;
+  for (int i=0;i<4;++i) {
+    P u{radius.x*corners[i].x,radius.y*corners[i].y};
+    auto row=[&](int r) {return m.m[r][0]*u.x+m.m[r][1]*u.y+m.m[r][3];};
+    double w=row(3);
+    if (!(w>0)) throw std::domain_error("forward horizon");
+    proj[i]={half*row(0)/w,-half*row(1)/w};
+  }
+  Support out;
+  auto bound=[&](P n) {
+    double value=-std::numeric_limits<double>::infinity();
+    for (auto q:proj) value=max(value,dot(q,n));
+    return value;
+  };
+  out.low={-bound({-1,0}),-bound({0,-1})};
+  out.high={bound({1,0}),bound({0,1})};
+  for (int i=0;i<4;++i) {
+    P edge=proj[(i+1)%4]-proj[i];
+    P n={edge.y,-edge.x};
+    if (dot(n,h.centre-proj[i])>0) n=n*(-1);
+    out.edges[i]={n,bound(n)};
+  }
+  return out;
+}
+
+int test() {
+  const Matrix identity{{1,0},{0,1}};
+  int missed=0;
+  for (int scene=0;scene<5;++scene) {
+    int required=0,boxes=0,tight=0,holes=0,zero=0,old=0,refused=0,off=0;
+    Poses path;
+    for (int j=0;j<8;++j) {
+      double t=j/7., angle=.18+1.04*t;
+      double c=cos(angle),s=sin(angle);
+      P centre=scene==0 ? P{.5+t,.5-t} :
+               scene==1 ? P{27.25+10*t,4+t} :
+               scene==2 ? P{-28-7*t,28+6*t} :
+               scene==3 ? P{.5-2*t,-26-8*t} : P{-36+9*t,-33+4*t};
+      Matrix map=scene==4 ? Matrix{{-c,-s},{-s,c}} : Matrix{{c,s},{-s,c}};
+      path[j]={map,centre,scene==0 ? P{} : P{.004+.003*t,-.004}};
+    }
+    for (P radius:{P{11./64,11./64},P{.09,5.25},P{2.5,3.5}}) {
+      auto normal=stock(identity,radius,path);
+      try { (void)candidate(identity,radius,path); }
+      catch (const std::domain_error&) { ++refused; }
+      for (auto h:path) {
+        const auto proxy=make(h,radius);
+        int hits=0;
+        for (int y=-half;y<half;++y) for (int x=-half;x<half;++x) {
+          P p{x+.5,y+.5};
+          const bool ink=fraction(h,p,radius)>=1./16384;
+          for (int k=0;k<4;++k) {
+            const P q=p+offsets[k];
+            const bool launched=proxy.covers(q);
+            hits+=launched;boxes+=proxy.box(q);tight+=launched;
+            if (!ink) continue;
+            ++required;
+            old+=!normal.covers(h.at(q));
+            holes+=!launched;zero+=!launched&&k==0;
+          }
+        }
+        off+=!hits;
+      }
+    }
+    std::cout<<"viewport case="<<scene<<" required="<<required<<" oldMissing="<<old
+             <<" previousDeclines="<<refused<<" box="<<boxes<<" tight="<<tight
+             <<" holes="<<holes<<" missingSample0="<<zero<<" empty="<<off<<'\n';
+    if (!required || (scene&&refused!=3) || tight>=boxes) return 3;
+    missed+=holes;
+  }
+  if (missed) return 4;
+  auto rejects=[](Pose h,P r) {
+    try { (void)make(h,r); } catch (const std::domain_error&) { return true; }
+    return false;
+  };
+  if (!rejects({identity,{0,0},{.04,0}},{1,1}) ||
+      !rejects({identity,{0,0},{.01,0}},{101,1})) return 5;
+  std::cout<<"PASS viewport inverse=1 forward=1\n";
+  return 0;
+}
+} // namespace screen
