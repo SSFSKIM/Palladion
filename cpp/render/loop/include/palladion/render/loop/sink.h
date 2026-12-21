@@ -1,6 +1,7 @@
 // The sink interface on the layer (C12 N4, the frame loop plan, "Output: the kinds, the fused form, the sinks"; S7's
-// commit; the contract C7 builds on). Kept in cpp/render/loop until the media split (R7, pld_media_io) gives it its
-// place beside the present sinks in cpp/media; the ported raw, ffmpeg, VideoToolbox and NVENC sinks implement it there.
+// commit; the contract C7 builds on). The ported raw and ffmpeg (FFV1) readback sinks implement it in cpp/media
+// (palladion/media/loop_sinks.h, target pld_loop_sinks, which links pld_media_io and never pld_media: R7); the
+// VideoToolbox and NVENC sinks follow there (M4).
 //
 // A sink records no GPU work. Its contract:
 //   1. It hands out the surfaces of its ring without blocking, with a wake when one is released; or it says it reads
@@ -16,10 +17,12 @@
 //   5. It ends with finish(), reporting the positions committed. A frame recorded and never submitted means one thing on
 //      every sink: it is dropped, and finish() reports the positions committed.
 //   6. It never sees a position after its job's stop: the loop's commit check refuses one.
+//   7. A failed I/O fails the stream by name: failure() says why from then (empty while it holds), and the loop stops
+//      the job with that text (Failure::Sink). The position whose I/O failed is committed and never delivered.
 //
-// Interim (the layer at N2's M3, before its delivery group): the readback hold (Recording::holdReadback, R1) is not on
-// the base, so a sink that reads bytes receives them through `OutputHold`, a seam the loop fills; no production hold
-// exists until R1 lands, and nothing is built on a copy taken inside a hook.
+// A bytes sink receives the readback hold (Recording::holdReadback, R1) the loop took in the hook of the segment holding
+// the output root's last write (S2), as `Output::bytes`; the hold is dropped once commit returns (or, for a position
+// never committed, by the core's DiscardHold). Nothing is built on a copy taken inside a hook.
 #pragma once
 
 #include <cstddef>
@@ -38,7 +41,7 @@ class Surface;
 namespace palladion::render::loop {
 
 // The bytes of a completed output, held until its commit's I/O ends or it is discarded (dropping it is the discard).
-// R1's Recording::holdReadback is its production form.
+// The engine's is a gpu::ReadbackHold (Recording::holdReadback, R1).
 class OutputHold {
  public:
   virtual ~OutputHold() = default;
@@ -68,6 +71,8 @@ class Sink {
   virtual bool drain() = 0;
   // (5) The positions committed.
   virtual std::uint32_t finish() = 0;
+  // (7) Empty while the stream holds; once an I/O failed (in commit or finish), why, by name.
+  virtual std::string failure() const { return {}; }
 };
 
 }  // namespace palladion::render::loop

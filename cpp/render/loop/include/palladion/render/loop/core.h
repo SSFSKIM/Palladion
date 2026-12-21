@@ -388,6 +388,8 @@ enum class Failure : std::uint8_t {
   DrainFailed,    // a sink whose consumer released nothing under an active drain (S7's sinks)
   Instantiation,  // an instance could not be made
   Cancelled,      // its client cancelled it
+  HoldRefused,    // its output's readback hold refused for good (Never), naming the slot (S2's hold, M1's sinks)
+  Sink,           // its sink failed by name: a failed I/O, or an output it could not take (S7's sinks)
 };
 const char* name(Failure);
 
@@ -460,6 +462,8 @@ struct Event {
     LoadSampled,     // value = the one-minute load average, in hundredths (S5's load guard)
     Tick,            // the clock moved (ns): what waits on time alone, the edit reserve's linger, is judged again
     RangeRetired,    // att: a Device-pressure victim's retirement effect has run
+    Fail,            // job; value = Failure; text; att (0: none): the engine fails the job by name (a readback hold
+                     // refused for good, ignored once that attempt is dead; a sink's failed I/O)
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -1036,6 +1040,7 @@ class Core {
   // Handlers.
   void onAddJob(const Event&);
   void onCancel(const Event&);
+  void onFail(const Event&);
   void onDescribed(const Event&);
   void onInstantiated(const Event&);
   void restartSuperseded(Attempt&, Effect::Kind, Req obsolete);

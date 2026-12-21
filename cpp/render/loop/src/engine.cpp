@@ -2,6 +2,7 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -217,6 +218,10 @@ struct Engine::UnitTrack {
   Estimates::Key key;                // its shape, for the estimate its completion teaches (S6)
   bool recordedPosted = false;
   std::vector<std::pair<gpu::Serial, Event>> held;  // events made before its Recorded was posted
+  // Its output slots, each (segment of its last write, slot), and the readback holds its hooks took of them (S2), kept
+  // until the commit hands them to the sink or DiscardHold drops them.
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> outputs;
+  std::vector<std::unique_ptr<gpu::ReadbackHold>> holds;
 };
 
 namespace {
@@ -690,7 +695,78 @@ Engine::Holding Engine::holding() {
   h.products = products_.size();
   h.frames = frames_.size();
   for (const auto& [id, j] : jobs_) h.described += j->described.size();
+  for (const auto& [id, a] : atts_)
+    for (const auto& [ru, t] : a->tracks) {
+      std::lock_guard tl(t->m);
+      h.holds += t->holds.size();
+    }
   return h;
+}
+
+// The production rule: each Output root's Readback product slot of the unit (the output kinds write their bytes there;
+// S16). A slot written nowhere in the unit (a retry that carries it) has no segment and takes no hold.
+std::vector<std::pair<std::uint32_t, std::uint32_t>> Engine::outputSlots(const Described* d, const graph::Unit& u) const {
+  std::vector<std::uint32_t> slots;
+  if (options_.outputSlots) {
+    slots = options_.outputSlots(u);
+  } else if (d && d->canonical) {
+    std::set<std::uint32_t> roots;
+    for (const graph::Root& r : d->canonical->shape.roots)
+      if (r.kind == graph::RootKind::Output) roots.insert(r.node);
+    for (std::uint32_t s = 0; s < u.slots.size() && s < u.graph.slots.size(); ++s) {
+      const graph::SlotSite& site = u.slots[s];
+      const gpu::SlotDecl& decl = u.graph.slots[s];
+      if (site.role == graph::SlotSite::Role::Product && !site.shadow && roots.count(site.node) &&
+          decl.kind == gpu::SlotKind::Bytes && decl.memory == gpu::Memory::Readback)
+        slots.push_back(s);
+    }
+  }
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+  for (std::uint32_t s : slots)
+    if (s < u.slots.size() && u.slots[s].last_segment >= 0) out.emplace_back(std::uint32_t(u.slots[s].last_segment), s);
+  return out;
+}
+
+// The output a commit hands its sink is the first hold returned: the latest round's unit that writes the output (a
+// round that rewrote it supersedes what an earlier round held). With none there, the first is no output at all (the
+// sink then fails by name), never an earlier round's bytes.
+std::vector<std::unique_ptr<gpu::ReadbackHold>> Engine::takeHolds(AttemptId att) {
+  std::vector<std::shared_ptr<UnitTrack>> tracks;  // by (round, unit), latest first
+  {
+    std::lock_guard l(eM_);
+    if (auto it = atts_.find(att); it != atts_.end())
+      for (auto t = it->second->tracks.rbegin(); t != it->second->tracks.rend(); ++t) tracks.push_back(t->second);
+  }
+  std::vector<std::unique_ptr<gpu::ReadbackHold>> out;
+  bool first = true;
+  for (const auto& t : tracks) {
+    std::lock_guard l(t->m);
+    if (first && !t->outputs.empty()) {
+      first = false;
+      if (t->holds.empty()) out.push_back(nullptr);  // the writer took none: no bytes to hand
+    }
+    for (auto& h : t->holds) out.push_back(std::move(h));
+    t->holds.clear();
+  }
+  return out;
+}
+
+void Engine::failJob(JobId job, Failure f, const std::string& text) {
+  JobRt* j = nullptr;
+  {
+    std::lock_guard l(eM_);
+    if (auto it = jobs_.find(job); it != jobs_.end()) j = it->second.get();
+  }
+  if (j) {
+    std::lock_guard jl(j->lock);  // no later commit check of the job passes (S7); the job's lock before the engine's
+    j->stopped = true;
+  }
+  Event x;
+  x.kind = Event::Kind::Fail;
+  x.job = job;
+  x.value = std::uint64_t(f);
+  x.text = text;
+  post(x);
 }
 
 std::uint64_t Engine::now() const { return inbox_->now(); }
@@ -1736,6 +1812,7 @@ void Engine::doRecord(const Effect& e) {
   t->unit = e.unit;
   t->round = e.round;
   t->inst = inst;
+  t->outputs = outputSlots(keep.get(), u);
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
   const std::uint64_t before = dev_.errorCount();
   // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's
@@ -1760,15 +1837,59 @@ void Engine::doRecord(const Effect& e) {
   // one event. They reach the engine only through the inbox, and the track only while the engine holds it.
   gpu::Recording* raw = rec.get();
   std::weak_ptr<UnitTrack> wt = t;
-  rec->onSegment([in = inbox_, wt, raw](gpu::SegmentEvent& ev) {
+  rec->onSegment([in = inbox_, wt, raw, refuse = options_.refuseHold](gpu::SegmentEvent& ev) {
     auto tr = wt.lock();
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
     graph::SegmentOutcome so{true, c.outcome, {}};
+    std::optional<Event> fail;
     if (c.outcome == gpu::Outcome::Completed) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
-      if (so.verdict.reject) ev.reject("overflowed");
+      if (so.verdict.reject) {
+        ev.reject("overflowed");
+      } else {
+        // The output's readback holds (S2): constant work, no copy. A hold refused for good ends the job by name; any
+        // other refusal rejects the segment by name, so the attempt retries from it within the retry bound.
+        std::vector<std::unique_ptr<gpu::ReadbackHold>> got;
+        std::string retry;
+        for (const auto& [seg, slot] : tr->outputs) {
+          if (seg != ev.segment()) continue;
+          if (refuse && refuse(tr->pos, tr->round)) {
+            retry = "the readback hold of output slot " + std::to_string(slot) + " was refused (a test's)";
+            break;
+          }
+          gpu::Recording::ReadbackAnswer a = raw->holdReadback(slot);
+          if (a.hold) {
+            got.push_back(std::move(a.hold));
+          } else if (a.refused.never()) {
+            Event f;
+            f.kind = Event::Kind::Fail;
+            f.job = tr->job;
+            f.att = tr->att;
+            f.value = std::uint64_t(Failure::HoldRefused);
+            f.text = "position " + std::to_string(tr->pos) + ": the readback hold of output slot " +
+                     std::to_string(slot) + " was refused for good (Never: not a Readback slot readable in its hook, "
+                     "a slot its frame keeps, or its frame finished)";
+            fail = std::move(f);
+            break;
+          } else {
+            retry = "the readback hold of output slot " + std::to_string(slot) + " was refused (" +
+                    (a.refused.action() == gpu::Refusal::Action::ReadsInHook ? "ReadsInHook" : "an own event") + ")";
+            break;
+          }
+        }
+        if (!retry.empty()) {
+          ev.reject(retry);
+          so.verdict.retry = so.verdict.reject = true;
+          got.clear();  // the attempt's retry produces the output again
+        }
+        if (!got.empty()) {
+          std::lock_guard l(tr->m);
+          for (auto& h : got) tr->holds.push_back(std::move(h));
+        }
+      }
     }
+    if (fail) postAfterRecorded(*tr, *in, c.serial, std::move(*fail));  // before the segment's event: no commit first
     Event d;
     d.kind = Event::Kind::SegmentDone;
     d.att = tr->att;
@@ -2009,7 +2130,7 @@ void Engine::doSubmit(const Effect& e) {
 void Engine::execStream(StreamRt& s, const Effect& e) {
   switch (e.kind) {
     case Effect::Kind::Commit: doCommit(s, e); return;
-    case Effect::Kind::DiscardHold: return;  // interim: no hold is taken (R1), so none to drop
+    case Effect::Kind::DiscardHold: takeHolds(e.att); return;  // dropped here, outside every engine lock
     case Effect::Kind::Drain: {
       Event d;
       d.kind = Event::Kind::DrainAnswer;
@@ -2019,7 +2140,10 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
       return;
     }
     case Effect::Kind::Finish: {
-      if (s.sink) s.sink->finish();
+      if (s.sink) {
+        s.sink->finish();
+        if (std::string why = s.sink->failure(); !why.empty()) failJob(s.job, Failure::Sink, why);
+      }
       Event f;
       f.kind = Event::Kind::Finished;
       f.stream = e.stream;
@@ -2079,12 +2203,32 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   post(c);
   if (c.commit != CommitResult::Done) return;
   if (s.sink) {
+    // The position's output hold, from the attempt's latest round that took one (an earlier round's was superseded by
+    // its retry); every hold the attempt kept goes when the sink's commit returns.
+    std::vector<std::unique_ptr<gpu::ReadbackHold>> holds = takeHolds(e.att);
     Output o;
     o.position = e.pos;
     o.attempt = e.att;
     o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
     o.frameKey = frameKey;
+    if (!holds.empty() && holds.front()) {
+      struct Held final : OutputHold {
+        const gpu::ReadbackHold* h;
+        std::span<const std::byte> bytes() const override { return h->bytes(); }
+      };
+      auto held = std::make_shared<Held>();
+      held->h = holds.front().get();
+      o.bytes = std::move(held);
+    }
     s.sink->commit(o);
+    o.bytes.reset();
+    holds.clear();
+    // A failed I/O: the position is committed and never delivered; the job fails by name and nothing later of it is
+    // committed (S7's sinks).
+    if (std::string why = s.sink->failure(); !why.empty()) {
+      failJob(e.job, Failure::Sink, why);
+      return;
+    }
   }
   Event d;
   d.kind = Event::Kind::Delivered;

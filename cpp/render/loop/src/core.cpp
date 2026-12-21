@@ -156,6 +156,8 @@ const char* name(Failure f) {
     case Failure::DrainFailed: return "drain-failed";
     case Failure::Instantiation: return "instantiation";
     case Failure::Cancelled: return "cancelled";
+    case Failure::HoldRefused: return "hold-refused";
+    case Failure::Sink: return "sink";
   }
   return "?";
 }
@@ -303,6 +305,7 @@ const char* name(Event::Kind k) {
     case Event::Kind::Reclaimed: return "reclaimed";
     case Event::Kind::LoadSampled: return "load-sampled";
     case Event::Kind::RangeRetired: return "range-retired";
+    case Event::Kind::Fail: return "fail";
     case Event::Kind::Tick: return "tick";
   }
   return "?";
@@ -1247,6 +1250,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
       break;
     case Event::Kind::LoadSampled: onLoad(e); break;
     case Event::Kind::Tick: break;  // the pump's reserve step reads the new time
+    case Event::Kind::Fail: onFail(e); break;
   }
   // A frame-less effect can finish a return too. Recheck a parked Device judgement on its answer.
   if ((!bindPending_.empty() || productWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
@@ -1287,6 +1291,17 @@ void Core::onAddJob(const Event& e) {
     streams_.push_back(std::move(st));
   }
   jobs_[e.spec.id] = std::move(j);
+}
+
+// The engine's own failure by name (S2's hold, S7's sinks). A hold refused for good on an attempt already dead (being
+// discarded or stopped) needs nothing: that attempt would never commit.
+void Core::onFail(const Event& e) {
+  if (e.att) {
+    const Attempt* a = attempt(e.att);
+    if (!a || a->death != Death::None) return;
+  }
+  auto it = jobs_.find(e.job);
+  if (it != jobs_.end()) stopJob(it->second, Failure(e.value), e.text);
 }
 
 void Core::onCancel(const Event& e) {
