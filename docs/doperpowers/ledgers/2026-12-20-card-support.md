@@ -537,6 +537,32 @@ both versions at every step: 1→0 alone added 36,864 shape axes
 and 59,986 visibility inequalities. Do not read a write reduction
 as an elapsed speedup.
 
+### Preserve stored edge coverage without dynamic polygons
+
+The [single-plane projection](2026-12-20-card-support/cross-edge.h)
+is algebraically correct for a rotated square. It is **not** an
+exact replacement for the scalar clipping order. At `8362fc19f`
+the stored result differed on 53 of 3,084 deliberately sensitive
+placements around snap and rounding boundaries. This is a combined
+count, not an incidence estimate or a failure of the continuous
+quality policy.
+
+At `0067d2237`, reuse the mark tests to remove walls proved
+inactive with margin. Keep remaining walls in scalar order.
+Stream the last clip directly into the original ordered triangle
+sum. Two bounded vertex rings and the fan occupy 320 B in total
+(not total stack use), with no dynamic polygons in this path.
+The unrounded results matched the scalar control for all 3,084
+placements and 153 additional multiple-wall cases.
+
+[Across the same chain](2026-12-20-card-support/cross-edge.counts),
+29,938 of the 31,416 fold integrations needed only one wall.
+The other 1,478 used two each. That changes 125,664 scheduled
+wall passes to 32,894, not the number of integrations. All packed
+results and full-case sample checks still passed. This changes
+the fold, **not** the isolated scalar evaluations in a rim patch,
+the independent reference, or the alternative joint solver.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently

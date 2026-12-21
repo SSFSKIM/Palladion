@@ -1,0 +1,26 @@
+# 0067d22370ff903a5656a58b44491a543305d19b same flags as cross-interval.counts
+# Selected lines. In order: stress, chain rebuilds, single cold and rebuilt comparison, four full cases.
+crossEdgeControls probes=3084 unguardedDiff=53
+crossEdge streamed=3084 multi=153 walls=3696 vertices=14645 intersections=6808 triangles=6127 workspace_B=320
+crossChain from=-1 to=1 reuseFrames=0 repaired=0 rebuilt=16 foldSpans=31836 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=24576 holes=0 prefix=25088 shapeAxes=0 walls=0 divisions=0 image_B=196608 exact=24576
+crossChain from=1 to=2 reuseFrames=7 repaired=9 rebuilt=0 foldSpans=0 old=268 new=2164 tags=248 solves=2680 patchWrites=354 pickOnly=3 foldWrites=0 holes=0 prefix=0 shapeAxes=9344 walls=5678 divisions=4053 image_B=196608 exact=24576
+crossChain from=2 to=3 reuseFrames=11 repaired=4 rebuilt=1 foldSpans=1426 old=43 new=627 tags=87 solves=757 patchWrites=93 pickOnly=1 foldWrites=343 holes=33 prefix=363 shapeAxes=5888 walls=5467 divisions=3712 image_B=196608 exact=24576
+crossChain from=3 to=2 reuseFrames=11 repaired=4 rebuilt=1 foldSpans=1424 old=43 new=627 tags=87 solves=757 patchWrites=93 pickOnly=1 foldWrites=343 holes=33 prefix=363 shapeAxes=5888 walls=5467 divisions=3712 image_B=196608 exact=24576
+crossChain from=2 to=2 reuseFrames=16 repaired=0 rebuilt=0 foldSpans=0 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=0 holes=0 prefix=0 shapeAxes=0 walls=0 divisions=0 image_B=196608 exact=24576
+crossChain from=2 to=1 reuseFrames=7 repaired=9 rebuilt=0 foldSpans=0 old=268 new=2164 tags=248 solves=2680 patchWrites=354 pickOnly=3 foldWrites=0 holes=0 prefix=0 shapeAxes=9344 walls=5678 divisions=4053 image_B=196608 exact=24576
+crossChain from=1 to=0 reuseFrames=0 repaired=0 rebuilt=16 foldSpans=23632 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=7899 holes=740 prefix=8278 shapeAxes=36864 walls=59986 divisions=28015 image_B=196608 exact=24576
+crossChain from=0 to=2 reuseFrames=0 repaired=0 rebuilt=16 foldSpans=27766 old=0 new=0 tags=0 solves=0 patchWrites=0 pickOnly=0 foldWrites=7899 holes=740 prefix=8279 shapeAxes=36864 walls=59988 divisions=28013 image_B=196608 exact=24576
+crossEdge streamed=29938 multi=1478 walls=32894 vertices=131612 intersections=65386 triangles=62843 workspace_B=320
+crossEdge streamed=8173 multi=272 walls=8717 vertices=34896 intersections=17374 triangles=16992 workspace_B=320
+crossEdge streamed=8305 multi=303 walls=8911 vertices=35669 intersections=17762 triangles=17321 workspace_B=320
+crossEditExact versions=2 pixelsEach=24576 scalarSolves=442368 colours=351 picks=13 pickOnly=3 opening12=1 auditCopy_B=196608 mismatches=0
+crossEditPASS variants=1,2
+crossCase variant=0 poses=196608 openings=24576 firstMidpointWrong=101 maxJointError=2.55351e-15 policyDiff=934 maxCode=89
+crossEdge streamed=12619 multi=899 walls=14417 vertices=57651 intersections=28552 triangles=26839 workspace_B=320
+crossCase variant=1 poses=196608 openings=24576 firstMidpointWrong=58 maxJointError=1.38778e-15 policyDiff=1315 maxCode=45
+crossEdge streamed=8173 multi=272 walls=8717 vertices=34896 intersections=17374 triangles=16992 workspace_B=320
+crossCase variant=2 poses=196608 openings=24576 firstMidpointWrong=62 maxJointError=1.38778e-15 policyDiff=1323 maxCode=45
+crossEdge streamed=8305 multi=303 walls=8911 vertices=35669 intersections=17762 triangles=17321 workspace_B=320
+crossCase variant=3 poses=196608 openings=24576 firstMidpointWrong=60 maxJointError=1.38778e-15 policyDiff=1322 maxCode=45
+crossEdge streamed=8293 multi=283 walls=8859 vertices=35462 intersections=17658 triangles=17248 workspace_B=320
+crossPASS
