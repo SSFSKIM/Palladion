@@ -16,11 +16,17 @@
 #include "palladion/curve/stroke.h"
 #include "palladion/render/tier0/strips.h"
 #include "perf/c11/pq_incremental/n1/event_pose.h"
+#if PQ_STROKE_REPLAY
+#include "stroke_replay.h"
+#endif
 
 namespace palladion::pq::progress_gate {
 using namespace render::tier0;
 
 class Gate {
+#if PQ_STROKE_REPLAY
+  cubic::Tape tape;
+#endif
   pqevent::Proof proof;
   std::array<uint32_t,16> starts{};
   size_t stored=0,runs=0;
@@ -131,6 +137,9 @@ class Gate {
       work.fetched+=data.size();
       return data;
     },kFlattenTolerance,out);
+#if PQ_STROKE_REPLAY
+    tape.release(work.expanded);
+#endif
     work.desc=out.steps.capacity()*sizeof(DisplayList);
     for (const auto& list:out.steps) {
       work.selected+=list.draws.size();
@@ -143,6 +152,9 @@ class Gate {
   }
 
   void report(int frame,const char* arm) const {
+#if PQ_STROKE_REPLAY
+    tape.report(frame,arm);
+#endif
     const auto& w=work;
     // Proof operands are logical bytes, not cache traffic. lists_B
     // counts caller-owned capacities once; excludes allocator and
@@ -162,7 +174,11 @@ class Gate {
   }
 };
 
+#if PQ_STROKE_REPLAY
+#include "stroke-decode.inc"
+#else
 #include "progress-decode.inc"
+#endif
 } // namespace palladion::pq::progress_gate
 
 namespace pqprogress {
