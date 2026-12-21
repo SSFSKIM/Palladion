@@ -48,6 +48,8 @@ def test_the_requested_speed_and_wide_scripts_change_the_estimate():
     plain = rehearsal.estimate({"text": TEXT})[1]
     slow = rehearsal.estimate({"text": TEXT, "settings": {"speed": "0.8"}})[1]
     assert slow == pytest.approx(plain / .8, abs=S)
+    for bad in ("0", "-1", "nan", "0.000001", "fast"):  # the manifest names it; nothing here may fail or balloon
+        assert .4 * plain < rehearsal.estimate({"text": TEXT, "settings": {"speed": bad}})[1] < 2.1 * plain
     # Nine syllables; a letter's time each would leave under half a second.
     assert rehearsal.estimate({"text": "삼각형의 넓이입니다."})[0][-1]["t1"] > 1.2 * S
 
@@ -128,7 +130,7 @@ def test_the_same_script_rehearses_from_its_command_line(tmp_path, runtime):  # 
 
     plain = go("--build")
     assert plain.returncode == runner.EXIT_UNBOUND, plain.stderr
-    done = go("--build", "--rehearse")
+    done = go("--build", "--rehearse", "--blob-root", str(tmp_path / "other"))
     assert done.returncode == runner.EXIT_OK, done.stderr
     # Its own directory: a rehearsal neither replaces a delivery nor is mistaken for one.
     assert (tmp_path / "scene.rehearsal.out" / "scene.pldn").exists()

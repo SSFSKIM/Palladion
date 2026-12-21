@@ -627,6 +627,9 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
     runner.report["unbound"] = unbound
     played = [n for n in getattr(scene, "narrations", ()) if n.rehearsed is not None]
     if rehearse and len(played) == len(unbound):
+        if blob_root is not None:  # the build looks for the silence where it looks for every blob
+            for n in played:
+                BlobStore(blob_root).put_file(scene.selected_blob_store.get(n.entry["blob"]))
         print(f"palladion: rehearsal: silence stands in for {why}", file=sys.stderr)
         runner.report["rehearsal"] = [{"id": n.asset_id, "seconds": n.duration, "words": n.rehearsed} for n in played]
         return True

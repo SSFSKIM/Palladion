@@ -13,7 +13,6 @@ The entry made here is never written to a lock directory and does not bind the r
 from __future__ import annotations
 
 import unicodedata
-from decimal import Decimal
 
 FLICKS_PER_SECOND = 705_600_000
 _RATE = 8000  # the silence's; nothing hears it
@@ -32,7 +31,10 @@ def estimate(spec: dict) -> tuple[list[dict], int]:
     many wordings keeps few silent files."""
     from palladion_materializer.formats.speech import tokens
 
-    speed = float(Decimal(str((spec.get("settings") or {}).get("speed", "1"))))
+    try:  # a setting the manifest refuses is refused there, by name, before anything is built
+        speed = min(2., max(.5, float((spec.get("settings") or {}).get("speed", 1))))
+    except (AttributeError, TypeError, ValueError):
+        speed = 1.
     t, words = 0., []
     for c0, c1, token in tokens(spec["text"]):
         letters = sum(_WIDE if unicodedata.east_asian_width(c) in "WF" else 1. for c in token if c.isalnum())
