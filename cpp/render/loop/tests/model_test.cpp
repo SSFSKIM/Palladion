@@ -4036,6 +4036,21 @@ TEST(Credit, ReadbackHoldsOfTwoFrames) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   EXPECT_GT(r.witness.holdsDiscarded, 0u);
 }
+// ... both dropped by the commit while the core has yet to hear that either frame went (trust needs no count here).
+TEST(Credit, ReadbackHoldsOfTwoFramesOutrunTheirReleases) {
+  WorldConfig w = world("readback-holds-of-two-frames/commit-first", 4);
+  w.core.settlement = Settlement::Final;
+  JobPlan j = job(1, 1, 1, 0, 1);
+  j.positions[0].frame.outputs = {{0, 1}};
+  j.positions[0].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.products[kK].outputs = {{0, 1}};
+  w.jobs.push_back(j);
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
 
 // A committed position's hold returns by itself, when its sink's I/O ends: position 1's reader and producer need four
 // bytes of a device of four, and nothing is judged final while position 0's byte is with its sink.
