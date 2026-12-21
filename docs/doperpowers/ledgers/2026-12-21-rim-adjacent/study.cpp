@@ -11,6 +11,7 @@ using transfer::Order;
 #include "residual.h"
 #include "../2026-12-20-rim-residual/flag.h"
 #include "local.h"
+#include "mates.h"
 
 namespace residual {
 // Standalone active-pose path. No fixed lanes or old centroid
@@ -54,6 +55,8 @@ Result shade(const Camera& c,Pixel p,const vector<Face>& faces,const Mask& m,
 }
 
 void compare(const World& world){
+    Mates mates(world);
+    mates.controls();
     Local local;
     local.controls();
     FlagBill old;
@@ -85,6 +88,7 @@ void compare(const World& world){
                 if(mask.sphere.a<1){
                     ++queried;
                     route=local.classify(c,p,faces);
+                    curved::insist(route==mates.classify(c,p,faces),"topology route mismatch");
                 }
                 array<double,4> wt{};
                 if(route){
@@ -112,6 +116,7 @@ void compare(const World& world){
     paid.print("standalone");
     old.print();
     local.print();
+    mates.print();
     cout<<"adjacent active="<<active<<" flagged="<<quad<<" classify="<<queried
         <<" sharedFaces="<<sharedFaces<<" selectorFaces="<<old.faces
         <<" selectedFaces="<<before.faces<<" maxFaceCapacity_B="<<faces.capacity()*sizeof(Face)
