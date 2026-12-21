@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import fields, replace
 
 from palladion import core
-from palladion.core.scene import _Emitter
+from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -87,9 +87,6 @@ def _leaf(source):
 
 def project(request: LayoutRequest, nodes: list[core.Node]) -> tuple[bytes, tuple[int, ...]]:
     """Return the wire and the wire index of each request node, in request order."""
-    scene = core.Scene(fps=30, _register=False)
-    scene.root.site = nodes[0].site
-    scene.timeline = scene.beat(core.Flicks(scene.frame), site=scene.root.site)
     slots = []
     for spec, source in zip(request.nodes, nodes, strict=True):
         if isinstance(spec.container, FlexLayout):
@@ -104,14 +101,6 @@ def project(request: LayoutRequest, nodes: list[core.Node]) -> tuple[bytes, tupl
                                    if (v := getattr(spec.item, f.name)) != f.default})
         if spec.parent is not None:
             _transform(out, source)
-        # Only the downward links are used by the emitter. No transaction joins,
-        # parent cycles or links to the scene being authored.
-        parent = scene.root if spec.parent is None else slots[spec.parent]
-        parent.children.append(out)
+            slots[spec.parent].children.append(out)
         slots.append(out)
-
-    # The SDK's scene-wide wire checks are for the author's build, not a query
-    # inside that very build. Use the same serializer and its actual preorder.
-    emitter = _Emitter(scene)
-    wire = emitter._emit()
-    return wire, tuple(emitter.node_index[id(n)] for n in slots)
+    return layout_wire(slots)
