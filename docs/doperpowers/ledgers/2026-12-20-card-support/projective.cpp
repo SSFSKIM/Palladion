@@ -174,10 +174,12 @@ struct Bill {
 #include "stack-rows.h"
 #ifdef CROSSING_STUDY
 #include "cross-world.h"
+#include "cross-edge.h"
 #include "cross-audit.h"
 #include "cross-edit.h"
 int main(){
   try {
+    stack::trial::EdgeStudy::controls();
     stack::trial::CrossEdit{}.run();
     stack::trial::checkWorld();
     stack::trial::crossCutControls();
