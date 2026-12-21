@@ -159,7 +159,7 @@ Watch a narrated scene before buying its speech, and again after rewriting a sen
 python3 scene.py --rehearse --encode   # writes scene.rehearsal.out/
 ```
 
-An unbound narration plays silence with estimated word times, so every cue resolves. A sentence already recorded keeps its real times. The estimate is for staging and pacing: against two recordings, words fell within about 0.5 s over 11 s and 1.2 s over 57 s. Check cues that must hit a word exactly once the speech is bound. Without the flag, an unbound scene still stops before building.
+An unbound narration gets estimated word times, so every cue resolves; the video has no sound. A sentence already recorded keeps its real times. The estimate is for staging and pacing: against 16 recordings of one voice, lengths came out within 11%, and words up to an eighth of the narration's length from their real place. Check cues that must hit a word exactly once the speech is bound. Without the flag, an unbound scene still stops before building.
 
 ### Remember where the point was when the fade finished
 
