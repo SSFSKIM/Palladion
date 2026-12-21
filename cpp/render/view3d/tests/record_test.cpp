@@ -1284,8 +1284,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       regions::CounterScope charging(&attempt);
       ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
       const auto& view = frame->producers.view->view3d;
-      // The stored path retains three views. Recycled views restart at
-      // zero, but carry the opening IDs if their segment succeeded.
+      // The stored path retains the views before the cut that are judged
+      // before the pick (carried_views). Recycled views restart at zero,
+      // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
@@ -1293,8 +1294,9 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
                 (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
-      // With IDs, the retry can carry the opening pick and lose its IDs
-      // demand. Without IDs the composite's stream signature is unchanged.
+      // With IDs the pick is never carried (a Readback root is not kept):
+      // each attempt writes it again, from view 0's IDs, carried or not.
+      // Without IDs the composite's stream signature is unchanged.
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
