@@ -254,7 +254,8 @@ inline void study(const char* name,const Poses& path,P radius,const Slabs& plane
         if (z>=0&&z<=1) eligible|=1u<<k;
       }
       required+=std::popcount(eligible);
-      for (int i=0;i<2;++i) bill[i].compare(masks[i],eligible);
+      shared.compare(masks[0],eligible);
+      fast.compare(masks[1],eligible);
       auto current=fullFootprint(area,masks[1]),alternate=clippedInk(clipped,eligible);
       int g=grey(current.linear),other=grey(alternate.linear);
       different+=g!=other;picks+=current.pick!=alternate.pick;
