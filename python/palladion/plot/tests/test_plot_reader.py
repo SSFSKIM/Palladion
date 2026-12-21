@@ -310,3 +310,142 @@ def test_a_moving_fill_keeps_its_sampling_density_on_a_scaled_axis():
     k = P.ValueTracker(1.)
     g = ax.plot(lambda x: k.value*(100*x)**2, x_range=(0., 2., .02))
     assert abs(_signed_area(ax.get_area(g)._base_vertices())) == pytest.approx(8/3, abs=.001)
+
+
+@pytest.mark.parametrize("query", ["point", "height", "slope"])
+def test_clip_start_captures_the_graph_data_too(ax, query, executable, tmp_path):
+    from palladion.mobject import at_start
+
+    k = P.ValueTracker(1.)
+    g = ax.plot(lambda x: k.value*x)
+    dot = P.Dot(key="marker")
+    scene = P.Scene(fps=10)
+    scene.add(k, ax, g, dot)
+    if query == "point":
+        target = at_start(ax).i2gp(1., at_start(g))
+    elif query == "height":
+        target = [1., at_start(ax).i2gc(1., at_start(g))[1], 0.]
+    else:
+        target = [1., at_start(ax).slope_of_tangent(1., at_start(g)), 0.]
+    scene.play(dot.animate(run_time=1., rate_func=P.linear).move_to(target),
+               k.animate(run_time=1., rate_func=P.linear).set_value(2.))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        np.testing.assert_allclose(ev.points("marker", f).mean(axis=0), [f/10, f/10, 0.], atol=1e-6)
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+@pytest.mark.parametrize("query", ["height", "slope", "strips"])
+def test_live_data_depend_on_the_source_even_without_a_point_read(ax, query, samples):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=samples)
+    h = ax.plot(lambda x: 2*x, x_range=(0., 2.))
+    upper = ax.plot(lambda x: 4., x_range=(0., 2.))
+    if query == "height":
+        follower = P.Dot([0., ax.live.i2gc(.5, g.live)[1], 0.])
+    elif query == "slope":
+        follower = P.Dot([0., ax.live.slope_of_tangent(.5, g.live), 0.])
+    else:
+        follower = ax.live.get_riemann_rectangles(upper.live, bounded_graph=g.live, count=2)
+    scene = P.Scene()
+    scene.add(ax, upper, g, follower)
+    scene.play(P.Transform(g, h))
+    with pytest.raises(NotImplementedError, match="TRANSFORM_LIVE"):
+        scene.to_wire()
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_data_survive_an_unknown_pose_but_not_a_replacement(ax, mixed):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.))
+    h = ax.plot(lambda x: x)
+    scene = P.Scene()
+    scene.add(ax, h)
+    if mixed:
+        scene.play(P.Create(g), P.Transform(h, ax.plot(lambda x: -x)))
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            ax.i2gc(.5, h)
+    else:
+        scene.add(g)
+        scene.play(g.animate(rate_func=lambda t: t/2).shift(P.UP))
+    assert ax.i2gc(.5, g) == pytest.approx((.5, .25))
+    assert ax.slope_of_tangent(.5, g) == pytest.approx(1.)
+    np.testing.assert_allclose(ax.i2gp(.5, g), [.5, .25, 0.], atol=1e-12)
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        ax.get_area(g)
+    scene.to_wire()
+
+
+@pytest.mark.parametrize("live_axes", [False, True])
+def test_standalone_sampled_fill_clips_knots_in_local_x(ax, live_axes, executable, tmp_path):
+    g = P.FunctionGraph(lambda x: x*x, x_range=(0., 2.), samples=3)
+    area = (ax.live if live_axes else ax).get_area(g.live, key="area")
+    scene = P.Scene(fps=10)
+    scene.add(g, area)
+    scene.play(g.animate(run_time=1., rate_func=P.linear).shift(P.RIGHT))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        pts = ev.points("area", f)
+        assert abs(_signed_area(pts)) == pytest.approx(3., abs=1e-6)
+        assert min(pts[:, 0]) == pytest.approx(f/10, abs=1e-6)
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+@pytest.mark.parametrize("moving", [False, True])
+def test_path_area_projects_real_endpoints_not_parameters(ax, moving, samples):
+    g = ax.plot_parametric_curve(lambda t: (2*t, t), t_range=(0., 1.), samples=samples)
+    end = P.ValueTracker(1.).value if moving else 1.
+    area = ax.get_area(g, x_range=(.25, end))
+    pts = area._base_vertices() if moving else area.get_vertices()
+    assert abs(_signed_area(pts)) == pytest.approx(1 - .25**2, abs=1e-6)
+    np.testing.assert_allclose(pts[[0, -1], :2], [[.5, 0.], [2., 0.]], atol=1e-12)
+
+
+def test_parameterized_strips_must_not_treat_t_as_cartesian_x(ax):
+    g = ax.plot_parametric_curve(lambda t: (2*t, t), t_range=(0., 1.))
+    with pytest.raises(NotImplementedError, match="axes.plot"):
+        ax.get_riemann_rectangles(g, count=2)
+
+
+def test_rotating_the_plot_does_not_flatten_secant_labels(ax):
+    g = ax.plot(lambda x: 2*x)
+    P.VGroup(ax, g).rotate(math.pi/2, about_point=P.ORIGIN)
+    d = ax.get_secant_slope_group(0., g, dx=1., dx_label=P.Rectangle(width=2., height=.5),
+                                  dy_label=P.Rectangle(width=2., height=.5))
+    assert d.dx_label.width == pytest.approx(.8)
+    assert d.df_label.height == pytest.approx(.2)
+
+
+def test_live_secant_labels_keep_their_authored_size_and_follow_the_legs(ax, executable, tmp_path):
+    g = ax.plot(lambda x: x*x)
+    pair = P.VGroup(ax, g)
+    d = ax.live.get_secant_slope_group(.5, g.live, dx=.5, dx_label=P.Rectangle(width=.2, height=.1, key="dx"))
+    scene = P.Scene(fps=10)
+    scene.add(pair, d)
+    scene.play(pair.animate(run_time=1., rate_func=P.linear).shift(P.UP))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        pts = ev.points("dx", f)
+        assert np.ptp(pts[:, 1]) == pytest.approx(.1, abs=1e-6)
+        assert np.mean(pts[:, 0]) == pytest.approx(.75, abs=1e-6)
+        assert np.mean(pts[:, 1]) == pytest.approx(.15 + f/10, abs=1e-6)
+
+
+def test_absolute_time_cannot_be_half_captured_as_a_plot_snapshot(ax):
+    from palladion.mobject import at_start
+
+    g = ax.plot(lambda x: x + P.expr.time())
+    with pytest.raises(NotImplementedError, match="at_start.*time.*tracker"):
+        at_start(ax).i2gp(1., at_start(g))
+
+
+@pytest.mark.parametrize("derived", ["derivative", "antiderivative"])
+def test_a_live_derived_trace_never_silently_outlives_its_source(ax, derived):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.))
+    if derived == "derivative":
+        follower = ax.plot_derivative_graph(g.live, x_range=(0., 2.))
+    else:
+        follower = ax.plot_antiderivative_graph(g.live, samples=3, x_range=(0., 2.))
+    scene = P.Scene()
+    scene.add(ax, g, follower)
+    scene.play(P.Transform(g, ax.plot(lambda x: 2*x)))
+    with pytest.raises(NotImplementedError, match="TRANSFORM_LIVE"):
+        scene.to_wire()
