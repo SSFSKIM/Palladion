@@ -8,6 +8,7 @@ class OpaqueFilm {
     struct Entry {Word key;double value;};
     std::array<Entry,256> table{};
     size_t endpoints=0,starts=0,runs=0,single=0,merged=0;
+    size_t selfChecks=0,extraAdds=0;
     size_t linear=0,hits=0,fresh=0,evictions=0;
 
     // Decoding is separable. Share across channels, not just identical
@@ -37,14 +38,24 @@ public:
         };
         ink::State state=read(0);
         int begin=0;
+        const size_t before=runs;
         V sum{};
         auto close=[&](int end){
-            ++runs;
             V rgb{channel(state.o.x),channel(state.o.y),channel(state.o.z)};
-            sum+=rgb*((end-begin)/8.);
+            int length=end-begin;
+            // Alpha validation alone doesn't rule out a NaN point tap.
+            // Such an identical held record starts a new stock run on
+            // every visit. Share its decode, not its ordered additions.
+            selfChecks+=length>1;
+            if(length>1&&!(state==state)){
+                runs+=length;extraAdds+=length-1;
+                for(int j=0;j<length;++j)sum+=rgb*(1./8);
+            }else{
+                ++runs;
+                sum+=rgb*(length/8.);
+            }
         };
-        // Raw changes are a superset of State changes. Keep the first
-        // paint on numeric equality (signed zero), but split even when
+        // Keep the first paint on numeric equality (signed zero), but split even when
         // ONLY point alphas changed: regrouping alters rounded sums.
         for(mask&=~1u;mask;mask&=mask-1){
             int j=std::countr_zero(mask);
@@ -54,15 +65,16 @@ public:
             begin=j;state=next;
         }
         close(8);
-        single+=begin==0;++endpoints;
+        single+=runs==before+1;++endpoints;
         return {sum,sum};
     }
 
     void print(const char* label)const{
-        check(starts==runs+merged&&starts<=8*endpoints&&runs>=endpoints&&
-              linear+fresh+hits==3*runs,"opaque film accounting");
+        check(starts+extraAdds==runs+merged&&starts<=8*endpoints&&runs>=endpoints&&
+              linear+fresh+hits==3*(runs-extraAdds),"opaque film accounting");
         std::cout<<"opaqueFilm stage="<<label<<" endpoints="<<endpoints
             <<" steps="<<8*endpoints<<" reads="<<starts<<" comparisons="<<starts-endpoints
+            <<" selfChecks="<<selfChecks<<" extraAdds="<<extraAdds
             <<" merged="<<merged<<" runs="<<runs<<" single="<<single
             <<" linearChannels="<<linear<<" powerHits="<<hits<<" powerFresh="<<fresh
             <<" evictions="<<evictions<<" table_B="<<sizeof(table)<<" total_B="<<sizeof(*this)
@@ -81,11 +93,14 @@ inline void opaqueControls(){
     site.steps[9].type=pqbeam::Type::Boundary;
     site.steps[9].edges={{{1,0},{1,1},.5}};
     Source src;
-    src.reserve(2);src.put(site,0,0xffff);
+    src.reserve(3);src.put(site,0,0xffff);
     site.y=1;
     for(int j=0;j<8;++j)site.steps[j].raw[1]=std::uint16_t(0x3400+j);
     site.steps[15].raw[3]=0x3bff; // one visible pose at the very end
     src.put(site,1,0xffff);
+    site.y=2;
+    for(auto& r:site.steps)r.raw={0x3800,0x3801,0x3400,0x3c00,0,0,0,0x7e00};
+    src.put(site,2,0xffff);
     OpaqueFilm film;
     ink::RunBill bill;
     auto compare=[&](size_t i,int f){
@@ -96,9 +111,9 @@ inline void opaqueControls(){
         check(revision::same(got.base,stock.closedBase)&&revision::same(got.edit,stock.closedEdit),
               "opaque linear drift");
     };
-    compare(0,0);compare(0,1);compare(1,0);
+    compare(0,0);compare(0,1);compare(1,0);compare(2,0);
     check(film.runs==bill.runs&&film.merged==1&&film.single==1&&film.hits&&
-          revision::same(film.channel(-0.),-0.),"opaque split or cache drift");
+          film.extraAdds==7&&revision::same(film.channel(-0.),-0.),"opaque split or cache drift");
     bool rejected=false;
     try{(void)OpaqueFilm{}.resolve(src,1,1);}catch(const std::runtime_error&){rejected=true;}
     check(rejected,"opaque film accepted a visible pose");
@@ -109,6 +124,6 @@ inline void opaqueControls(){
               "opaque decode collision");
     }
     check(film.evictions>0,"opaque collision control missed");
-    std::cout<<"opaqueControls pointSplit=1 signedZero=1 carry=1 allStarts=1 visibleRejected=1 collision=1\n";
+    std::cout<<"opaqueControls pointSplit=1 signedZero=1 nanTap=1 carry=1 allStarts=1 visibleRejected=1 collision=1\n";
 }
 } // namespace room::scatter
