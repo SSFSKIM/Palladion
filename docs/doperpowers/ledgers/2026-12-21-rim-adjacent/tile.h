@@ -308,6 +308,9 @@ public:
             unique+=long(distinct.size());
         }
     }
+    void noMaterialization()const{
+        curved::insist(pool.capacity()==0&&peakLinks==0,"whole tile still materialized");
+    }
     void print(long expectSites=3016,long expectFaces=149917,long expectTests=387006)const{
         curved::insist(verified==bill.tests&&verified==expectTests,"incomplete ray audit");
         bill.print();

@@ -27,7 +27,7 @@ struct FilmRun {
         exposure.add(pose,(j?2.:1.)/15);
     }
 };
-inline void fullFrame(const World& world,int frame){
+inline void fullFrame(const World& world,int frame,bool stream){
     constexpr int width=320,height=180,n=width*height;
     vector<Pixel> sites;
     for(int y=0;y<height;++y)for(int x=0;x<width;++x)sites.emplace_back(x,y);
@@ -40,6 +40,7 @@ inline void fullFrame(const World& world,int frame){
             actual[p.second*width+p.first].add(camera,p,j,faces);
             lookups+=faces.loads;
         });
+        if(stream)tile.noMaterialization();
         // Do not feed scalar hits, exposures or tags back into the
         // candidate. Check the schedule and completeness separately.
         vector<Face> faces;

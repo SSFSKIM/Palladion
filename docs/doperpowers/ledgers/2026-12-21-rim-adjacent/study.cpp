@@ -140,10 +140,11 @@ void compare(const World& world){
 #include "frame.h"
 int main(int argc,char** argv)try{
     const World world;
-    if(argc==2){
+    if(argc==2||argc==3){
+        curved::insist(argc==2||string(argv[2])=="stream","expected stream");
         const string f=argv[1];
         curved::insist(f=="31"||f=="32","expected mesh frame 31 or 32");
-        residual::fullFrame(world,stoi(f));
+        residual::fullFrame(world,stoi(f),argc==3);
         return 0;
     }
     curved::insist(argc==1,"unexpected arguments");
