@@ -120,6 +120,7 @@ import palladion.gpu.bump;
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
+    emit("view_tail_parallel32", "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ case "${3-pixels}" in
     "$1" --gtest_filter=ViewTiming.LargeColour --gtest_repeat=1 --gtest_fail_if_no_test_selected |
       awk '/^\[ +OK +\]/ && $4 == "ViewTiming.LargeColour" { ok++ } { print } END { if (ok != 1) exit 1 }'
     exit 0 ;;
+  tail) cases=(ParallelTail ParallelTailLarge) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;
@@ -52,3 +53,15 @@ for test in "${cases[@]}"; do
         }
       }'
 done
+
+if [[ ${3-} == tail ]]; then
+  unset GTEST_FILTER
+  mkdir -p "$2/cost"
+  # The NVIDIA utilization sample can still include the validation run.
+  if [[ $PALLADION_GATE_HOST == l4 ]]; then sleep 2; fi
+  tools/measure --quiet-gpu env PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" \
+    PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1 \
+    PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter=ViewCost.ParallelTail \
+    --gtest_repeat=1 --gtest_fail_if_no_test_selected 2>&1 | tee "$2/cost.log"
+  grep -q '^\[       OK \] ViewCost\.ParallelTail ' "$2/cost.log"
+fi
