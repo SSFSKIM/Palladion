@@ -1,5 +1,6 @@
-// Independent private CPU arm: publish 8mid before preparing any of
-// the sixteen missing poses. No selector, halo or inferred support.
+// Independently invoked private CPU arms, sharing stock controls.
+// Progress publishes 8mid before preparing any missing poses; direct24
+// makes a single pass in shutter order and publishes only at the end.
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -31,7 +32,12 @@
 #include "progress_check.h"
 #include "progress_repeat.h"
 #include "perf/pq_shot/progress_gate.h"
+#ifdef PQ_DIRECT24
+#include "direct24_light.h"
+#include "direct24_replay.h"
+#else
 #include "refine_delivery.h"
+#endif
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -89,7 +95,7 @@ std::vector<Tick> ticks(const eval::SceneEvaluator& e,int frame,int n){
 
 // The slot is not the index in the 16-element missing batch. Validate
 // the actual union, including order, before any admission to replay.
-std::vector<Tick> complement(Clock pilot,Clock full){
+[[maybe_unused]] std::vector<Tick> complement(Clock pilot,Clock full){
     need(pilot.size()==8&&full.size()==24,"bad nested shutter sizes");
     std::vector<Tick> extra;
     for(size_t j=0;j<24;++j)
@@ -120,7 +126,15 @@ struct View {
 };
 
 constexpr size_t MiB=1u<<20;
-constexpr size_t pairBytes=2*P*(2*sizeof(RGB)+sizeof(uint32_t));
+#ifdef PQ_DIRECT24
+constexpr bool direct=true;
+constexpr const char* target="direct24";
+#else
+constexpr bool direct=false;
+constexpr const char* target="progress";
+#endif
+constexpr size_t lightBudget=(direct?96:320)*MiB;
+constexpr size_t pairBytes=2*P*((direct?1:2)*sizeof(RGB)+sizeof(uint32_t));
 
 // Conservative admission by phase. The named allowances are not RSS
 // measurements. RLIMIT_AS also covers library scratch and the allocator.
@@ -138,8 +152,37 @@ void admit(const char* phase,size_t allowance){
     need(allowance<=limit.rlim_cur-used,"insufficient room for progress phase");
 }
 
-enum class Pass {Opening,Pilot,Extra,CheckOpening,CheckPilot,CheckFull};
-constexpr const char* names[]={"opening","pilot","extra","auditOpening","dense8","dense24"};
+enum class Pass {Opening,Pilot,Extra,CheckOpening,CheckPilot,CheckFull,Direct};
+constexpr const char* names[]={"opening","pilot","extra","auditOpening","dense8","dense24","direct24"};
+
+// The lifetime of the proof and its pages is the stream, not the SDK
+// batch. No accumulator or prior source crosses an exposure boundary.
+struct Stream {
+    std::array<t::StripBuffer,2> pages;
+    size_t builds=0;
+    int base=0;
+#ifdef PQ_DIRECT24
+    r::DirectReplay replay;
+    r::DirectLight light;
+    std::vector<uint8_t> prior;
+    explicit Stream(std::array<float,3> bg):light(bg){}
+    const schema::OverlayStep* previous()const{
+        if(prior.empty())return nullptr;
+        const auto* steps=flatbuffers::GetRoot<schema::FrameSnapshot>(prior.data())->overlay()->steps();
+        return steps->Get(steps->size()-1);
+    }
+    void put(int j,size_t i,const Raw& raw){light.put(j,i,raw);}
+#else
+    r::Replay replay;
+    r::History& history;
+    const bool extra;
+    Stream(r::History& h,bool residual):history(h),extra(residual){}
+    void put(int j,size_t i,const Raw& raw){
+        if(extra)history.extra(j,i,raw);
+        else history.pilot(j,i,raw);
+    }
+#endif
+};
 
 struct Source {
     const eval::SceneEvaluator& e;
@@ -148,14 +191,12 @@ struct Source {
     View scene;
     explicit Source(const eval::SceneEvaluator& evaluator):e(evaluator){}
 
-    // Each stream owns its proof and both rotating pages. The first
-    // residual starts from transparent, not from the last pilot pose.
-    ir::Hash batch(int frame,Pass pass,Clock times,r::History* history,auto stock,r::Repeat* repeatProof=nullptr){
+    ir::Hash batch(int frame,Pass pass,Clock times,Stream* stream,auto stock,r::Repeat* repeatProof=nullptr){
         const bool opening=pass==Pass::Opening||pass==Pass::CheckOpening;
         const bool extra=pass==Pass::Extra;
         const bool dense=pass==Pass::CheckOpening||pass==Pass::CheckPilot||pass==Pass::CheckFull;
         const char* arm=names[int(pass)];
-        need(times.size()==(opening?1u:extra?16u:8u)&&bool(history)==(!opening&&!dense),
+        need(times.size()==(opening?1u:extra?16u:8u)&&bool(stream)==(!opening&&!dense),
              "invalid progress batch");
         auto data=eval::holdout_slice(e,frame,times,opening);
         const auto& s=*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
@@ -181,15 +222,25 @@ struct Source {
             return value;
         };
         std::optional<r::Gate> gate;
-        std::optional<r::Replay> replay;
+        const int base=stream?stream->base:0;
+#ifdef PQ_DIRECT24
+        const size_t priorBytes=stream?bytes(stream->prior):0;
+#endif
         t::OverlayLists lists;
-        if(history){
+        if(stream){
+#ifdef PQ_DIRECT24
+            const auto* last=stream->previous();
+            need(bool(last)==(base!=0),"group predecessor drift");
+            gate.emplace().gather(s,fetch,lists,last);
+#else
             gate.emplace().gather(s,fetch,lists);
+#endif
             gate->report(frame,arm);
-            replay.emplace();
         }else t::overlay_lists(s,W,H,fetch,t::kFlattenTolerance,lists);
         const size_t runs=lists.steps.size();
-        need(runs&&runs<=stored&&(history||runs==stored),"incorrect representative count");
+        // After a boundary match a group may have no new representative.
+        // Its eight ticks still advance the clock but neither page rotates.
+        need((runs||base)&&runs<=stored&&(stream||runs==stored),"incorrect representative count");
 
         // Count the backing list storage once: this includes the paths
         // reported by the gate, not a second copy of its geometry.
@@ -197,29 +248,33 @@ struct Source {
         for(const auto& path:lists.paths)
             listBytes+=sizeof(path)+bytes(path.points())+bytes(path.verbs());
         for(const auto& list:lists.steps)listBytes+=bytes(list.draws);
-        std::array<t::StripBuffer,2> pages;
+        t::StripBuffer stockPage;
         t::Overlay layer;
-        size_t draws=0,segments=0,commands=0,capacity=0,payload=0,overflows=0;
+        size_t draws=0,segments=0,commands=0,payload=0,overflows=0;
+        auto capacity=[&]{return stream?stripBytes(stream->pages[0],true)+stripBytes(stream->pages[1],true)
+                                      :stripBytes(stockPage,true);};
+        size_t peakCapacity=capacity();
         int previous=-1;
         for(size_t run=0;run<runs;++run){
             // Page parity follows physical builds. Shutter time follows
             // the *first logical index* of the run (e.g. 0,4 not 0,1).
-            const int j=history?int(gate->index(run)):int(run);
-            need(j>previous&&j<int(stored)&&(run||j==0),"lost or reordered event");
+            const int j=stream?int(gate->index(run)):int(run);
+            need(j>previous&&j<int(stored)&&(base||run||j==0),"lost or reordered event");
             previous=j;
             const auto& list=lists.steps[run];
-            auto& fb=pages[history?run%2:0];
+            auto& fb=stream?stream->pages[stream->builds%2]:stockPage;
             builder.build(list,{},fb);
             need(fb.width==int(W)&&fb.height==int(H)&&fb.mode==t::Mode::Hybrid64&&
                  fb.wide_w==64&&!fb.stats.gap_violations,"invalid stock program");
             draws+=list.draws.size();segments+=fb.stats.segments;commands+=fb.stats.commands;
-            capacity=std::max(capacity,stripBytes(pages[0],true)+stripBytes(pages[1],true));
+            peakCapacity=std::max(peakCapacity,capacity());
             payload=std::max(payload,stripBytes(fb,false));
-            if(history){
-                replay->step(run?&pages[(run-1)%2]:nullptr,fb,j,[&](size_t i,const Raw& raw){
-                    if(extra)history->extra(j,i,raw);
-                    else history->pilot(j,i,raw);
+            if(stream){
+                const auto* old=stream->builds?&stream->pages[(stream->builds-1)%2]:nullptr;
+                stream->replay.step(old,fb,base+j,[&](size_t i,const Raw& raw){
+                    stream->put(base+j,i,raw);
                 });
+                ++stream->builds;
                 continue;
             }
             if(dense){
@@ -230,17 +285,26 @@ struct Source {
             }
             stock(std::as_const(fb),std::as_const(layer),j,int(times.size()/stored));
         }
-        if(replay)replay->report(frame,arm);
+        if(stream&&!direct)stream->replay.report(frame,arm);
         const auto hash=ir::blake3(data);
         std::cout<<"progressWork frame="<<frame<<" arm="<<arm<<" tick0="<<times.front()
                  <<" tickN="<<times.back()<<" logical="<<times.size()<<" sdk_held="<<times.size()-stored
                  <<" repeated="<<stored-runs<<" builds="<<runs<<" draws="<<draws
                  <<" segments="<<segments<<" commands="<<commands<<" dense_pixels="<<(dense?P*runs:0)
                  <<" dense_walk="<<(dense?256*commands:0)<<" dense_overflows="<<overflows
-                 <<" lists_B="<<listBytes<<" snapshot_B="<<data.size()<<" fetched_B="<<fetched<<" strip_capacity_B="<<capacity
-                 <<" peak_strip_payload_B="<<payload<<" proof_B="<<(replay?replay->bytes():0)
+                 <<" lists_B="<<listBytes<<" snapshot_B="<<data.size()<<" fetched_B="<<fetched<<" strip_capacity_B="<<peakCapacity
+                 <<" peak_strip_payload_B="<<payload<<" proof_B="<<(stream?stream->replay.bytes():0)
                  <<" layer_B="<<bytes(layer.rgba)+bytes(layer.alpha_at)+bytes(layer.entity)
                  <<" hash="<<hash.hex()<<'\n';
+#ifdef PQ_DIRECT24
+        if(stream){
+            std::cout<<"direct24Split frame="<<frame<<" base="<<base<<" prior_capacity_B="<<priorBytes
+                     <<" current_capacity_B="<<bytes(data)<<" cumulative_builds="<<stream->builds<<'\n';
+            stream->base+=int(times.size());
+            if(stream->base<24)stream->prior=std::move(data);
+            else stream->prior=std::vector<uint8_t>{};
+        }
+#endif
         if(pass==Pass::Pilot&&repeatProof)repeatProof->pilot=std::move(data);
         return hash;
     }
@@ -249,7 +313,8 @@ struct Source {
 struct Frame {
     std::vector<uint32_t> owners;
     std::vector<RGB> pilot,final;
-    ir::Hash opening,input;
+    ir::Hash opening;
+    std::array<ir::Hash,direct?3:1> input;
     size_t size()const{return bytes(owners)+bytes(pilot)+bytes(final);}
 };
 struct Pair {Frame frames[2];View scene;};
@@ -265,11 +330,29 @@ Frame publish(Source& src,int frame){
             std::cout<<"progressTap frame="<<frame<<" visited="<<tap.visited<<" claimed="<<tap.wins
                      <<" nil="<<tap.nil<<" owners="<<digest<uint32_t>(out.owners)<<'\n';
         });
+    auto forbid=[](const auto&,const auto&,int,int){throw std::logic_error("dense candidate");};
+#ifdef PQ_DIRECT24
+    const auto full=ticks(src.e,frame,24);
+    Stream stream(src.scene.bg);
+    for(int start=0;start<24;start+=8){
+        need(stream.base==start,"wrong direct24 group offset");
+        out.input[start/8]=src.batch(frame,Pass::Direct,Clock(full).subspan(start,8),&stream,forbid);
+    }
+    need(stream.base==24&&stream.builds&&stream.builds<=24,"incomplete direct24");
+    stream.replay.report(frame,"direct24");
+    stream.pages={}; // no more proof reads; retire before allocating RGB
+    out.final.resize(P);
+    stream.light.finish(out.final);
+    stream.light.report();
+    const auto statePeak=stream.light.peakBytes();
+#else
     const auto small=ticks(src.e,frame,8);
     r::History history(src.scene.bg);
-    auto forbid=[](const auto&,const auto&,int,int){throw std::logic_error("dense candidate");};
     r::Repeat repeatProof;
-    out.input=src.batch(frame,Pass::Pilot,small,&history,forbid,&repeatProof);
+    {
+        Stream pilot(history,false);
+        out.input[0]=src.batch(frame,Pass::Pilot,small,&pilot,forbid,&repeatProof);
+    }
     out.pilot.resize(P);
     history.preview(out.pilot);
     const auto pilotHash=digest<RGB>(out.pilot);
@@ -277,7 +360,10 @@ Frame publish(Source& src,int frame){
              <<" published_B="<<out.size()<<std::endl;
 
     const auto extra=complement(small,ticks(src.e,frame,24));
-    src.batch(frame,Pass::Extra,extra,&history,forbid,&repeatProof);
+    {
+        Stream residual(history,true);
+        src.batch(frame,Pass::Extra,extra,&residual,forbid,&repeatProof);
+    }
     if(repeatProof.matched){
         out.final=out.pilot;
     }else{
@@ -285,9 +371,13 @@ Frame publish(Source& src,int frame){
         history.finish(Image(out.pilot),out.final);
         history.report();
     }
-    need(history.peakBytes()<=320*MiB&&digest<RGB>(out.pilot)==pilotHash,"history budget or pilot drift");
+    need(digest<RGB>(out.pilot)==pilotHash,"pilot drift");
+    const auto statePeak=history.peakBytes();
+#endif
+    need(statePeak<=lightBudget,"light budget");
     std::cout<<"progressFinal frame="<<frame<<" RGB="<<digest<RGB>(out.final)
-             <<" history_peak_B="<<history.peakBytes()<<" output_B="<<out.size()<<std::endl;
+             <<(direct?" accumulator_peak_B=":" history_peak_B=")<<statePeak
+             <<" output_B="<<out.size()<<std::endl;
     return out;
 }
 
@@ -330,6 +420,7 @@ void audit(const Job& job,const Pair& sealed){
         std::vector<RGB> dense(P);
         std::vector<pqhold::Fold> folds(P);
         for(int n:{8,24}){
+            if(direct&&n==8)continue;
             const auto times=n==8?ticks(e,id,8):full;
             const pqhold::Backdrop bg(src.scene.bg,n);
             pqhold::LightBill bill;
@@ -340,7 +431,7 @@ void audit(const Job& job,const Pair& sealed){
                         for(size_t i=0;i<P;++i)
                             folds[i].repeat(start+j,repeat,pack(layer,i),bg,bill);
                     });
-                if(n==8)need(hash==frame.input,"pilot snapshot drift");
+                if(direct||n==8)need(hash==frame.input.at(start/8),"display snapshot drift");
             }
             for(size_t i=0;i<P;++i)dense[i]=folds[i].finish(bg,bill);
             need(bill.pixels==P&&bill.steps==P*n,"incomplete reference shutter");
@@ -353,6 +444,13 @@ void audit(const Job& job,const Pair& sealed){
 }
 
 void controls(){
+    pq::holdout::openingControls();
+    pqhold::lightControls();
+    r::gateControls();
+#ifdef PQ_DIRECT24
+    r::directReplayControls();
+    r::directLightControls();
+#else
     // Hand-built tick order; a retained pilot endpoint shifted by a
     // single Flick must fail, even if it was part of an SDK hold.
     for(Tick step:{245000,490000}){
@@ -370,16 +468,15 @@ void controls(){
         need(rejected,"accepted inexact nested pilot");
     }
     std::cout<<"progressClockControls rates=2 shifted=2\n";
-    pq::holdout::openingControls();
-    pqhold::lightControls();
     r::repeatControls();
     r::lightControls();
-    r::gateControls();
     r::replayControls();
     r::checkControls();
     pqrefine::delivery::controls();
+#endif
 }
 
+#ifndef PQ_DIRECT24
 void delivery(const Pair& sealed,int first){
     // No mask or dirty-lane hints from either solve. Charge comparison
     // of every 4x4 and reconstruct the entire delivered frame.
@@ -390,6 +487,7 @@ void delivery(const Pair& sealed,int first){
         pqrefine::delivery::check(first+f,frame.pilot,frame.final,all);
     }
 }
+#endif
 } // namespace
 
 int main(int argc,char** argv)try{
@@ -409,21 +507,23 @@ int main(int argc,char** argv)try{
     need(pkg&&pkg->built()&&pkg->package_hash.hex()==argv[2],"invalid package");
     const Job job{*pkg,first,duration,fps};
 
-    // Both frames persist; only one history and one sparse batch live.
+    // Both outputs persist; only one light state and one sparse batch live.
     // Leave room for SDK, bridge, two strips, proof and builder scratch.
-    admit("candidate",pairBytes+(320+128)*MiB);
+    admit("candidate",pairBytes+lightBudget+128*MiB);
     const auto sealed=job.produce();
     std::cout<<"progressSealed pair_B="<<sealed.frames[0].size()+sealed.frames[1].size()
              <<" package_B="<<bytes(*file)<<" before_audit_KiB="<<peak()<<std::endl;
-    admit("delivery",192*MiB+B);
+    admit(direct?"controls":"delivery",direct?32*MiB:192*MiB+B);
     controls();
+#ifndef PQ_DIRECT24
     delivery(sealed,first);
     std::cout<<"progressDelivered peak_KiB="<<peak()<<std::endl;
+#endif
     admit("audit",288*MiB);
     audit(job,sealed);
-    std::cout<<"PASS progress first="<<first<<" frames=2 sites="<<P
-             <<" schedules=8,24 audit_peak_KiB="<<peak()<<'\n';
+    std::cout<<"PASS "<<target<<" first="<<first<<" frames=2 sites="<<P
+             <<" schedules="<<(direct?"24":"8,24")<<" audit_peak_KiB="<<peak()<<'\n';
 }catch(const std::exception& e){
-    std::cerr<<"progress: "<<e.what()<<'\n';
+    std::cerr<<target<<": "<<e.what()<<'\n';
     return 1;
 }
