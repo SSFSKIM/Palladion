@@ -91,7 +91,9 @@ struct Walk {
         for(size_t tile=0;tile<dirty.size();++tile){
             const auto& row=dirty[tile];
             if(!(row[0]|row[1]|row[2]|row[3]))continue;
-            const auto* h=fb.tiles.data()+4*tile;
+            // Read one header per visited tile, as charged in skipPixel.
+            const auto* src=fb.tiles.data()+4*tile;
+            const U h[]{src[0],src[1],src[2],src[3]};
             ++cost.tiles;
             const size_t base=(tile/fb.tiles_x)*4*width+(tile%fb.tiles_x)*64;
             for(int ly=0;ly<4;++ly){
@@ -113,7 +115,10 @@ struct Walk {
     void report(int frame){
         need(first==256*firstTiles&&(steps==1||steps==16),"missing first tile or pose");
         std::cout<<"skipWalk frame="<<frame<<" built="<<steps<<" held="<<16-steps
-                 <<" logical="<<size_t(width)*height*16<<" first_pixels="<<first
+                 <<" logical="<<size_t(width)*height*16
+                 <<" collapsed_pixels="<<size_t(width)*height*(16-steps)
+                 <<" replay_saved_pixels="<<size_t(width)*height*steps-cost.pixels
+                 <<" first_pixels="<<first
                  <<" first_walk="<<seedCommands<<" first_empty="<<size_t(width)*height-first<<" later_dirty="<<cost.pixels-first
                  <<" dirty_into_empty="<<erase<<" masks_B="<<bytes(dirty)
                  <<" first_mask_input_B="<<dirty.size()*sizeof(U)
