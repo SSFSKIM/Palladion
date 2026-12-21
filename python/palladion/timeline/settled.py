@@ -1,114 +1,154 @@
-"""The held end of a recorded path edit, before timing is solved.
+"""Held end of a proved edit, before timing is solved.
 
-Use the same per-carrier maps as the clip writer. A projected value is
-known if the write persists and its inputs can be read at the common start.
-For a released or skipped write, don't even demand its inputs. Keep local
-geometry local: a live point is a literal under the node's world transform.
+Lower the same views as the clip writer. Evaluate all persistent channels
+against one start, then publish them together. A capture with no number
+here is *unknown*, never a live expression in a snapshot. Authored live
+bindings and local geometry survive because released channels aren't written.
 """
 
 from __future__ import annotations
 
+import copy
+
 from palladion import expr as X
 from palladion.mobject import plain_reads
-from palladion.mobject.animate import AnimationBuilder
-from palladion.mobject.lowering import _placement_changes
-from palladion.mobject.membership import owner_of
-from palladion.mobject.vmobject import VMobject
+from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.lowering import _base_frame, _placement_changes
+from palladion.mobject.membership import reachable
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+_UNKNOWN = plain_reads._NotNumbers
+
+
+def _components(value):
+    return value if isinstance(value, tuple) else (value,)
 
 
 class Cut:
-    """One proved endpoint (the recorded chain at full progress)."""
-
-    @classmethod
-    def for_item(cls, state, item):
-        if type(item) is not AnimationBuilder or item._layout_calls:
-            return None
-        from .script_state import _placed
-
-        # An owning frame, layout or avoidance can carry an extra placement
-        # that isn't in a path's local transform. Keep the owner's own replay.
-        for v in item._views.views.values():
-            h = v._real
-            if _placed(h) is not None or owner_of(h) is not None:
-                return None
-            if (v._ops or v._paint or v._values) and not isinstance(h, VMobject):
-                return None
-        return cls(state, item)
+    """An edit at full progress. Its rate end is proved by ScriptState."""
 
     def __init__(self, state, item):
         self.state, self.item = state, item
-        self.handles = {id(v._real.node): v._real for v in item._views.views.values() if v._real.node is not None}
-        self.boxes = {}
+        self.handles = {}
+        self.cache = {}
+        self.reason = ""
 
     def _capture(self, e):
+        from .script_state import _contributors, _moves_whole, _placed, _placed_why
+
         if e.op != X.Op.Read:
             return None
         t = e.owner
+        if isinstance(t, _StyleRead):
+            mark = self.state.unknown.get(id(t.handle))
+            if mark and t.name in mark.fields:
+                raise _UNKNOWN
+            return self.state.state(t.handle)._style[t.name]
         h = self.handles.get(id(t.node))
         if not t.captured or t.frame is not None or h is None:
-            raise plain_reads._NotNumbers
-        mark = self.state.unknown.get(id(h))
+            raise _UNKNOWN
         start = self.state.state(h)
         if t.channel == "property":
             prop = t.node.property_names()[t.property]
-            if mark and prop in mark.fields:
-                raise plain_reads._NotNumbers
-            value = start.node.base(prop)
-            return value[t.component] if isinstance(value, tuple) else value
-        if t.channel not in ("points_box", "anchor_box") or (mark and mark.fields & TRANSFORM):
-            raise plain_reads._NotNumbers
-        key = id(h), t.channel, t.component
-        if key not in self.boxes:
-            self.boxes[key] = plain_reads._base_box(start, t.channel, t.component)
-        return self.boxes[key]
-
-    def _numbers(self, values):
-        if any(isinstance(x, X.Expr) for x in values):
-            values = X.replace_leaves(values, self._capture)
-            if any(v.has_time or v.has_runtime_input or v.has_param or v.has_loop for v in values):
-                raise plain_reads._NotNumbers
-        return tuple(map(float, values))
-
-    def apply(self):
-        from .compile import resumes_binding
-
-        # Build every right hand side first: siblings read one start, even
-        # when another carrier in the same chain writes the property.
-        writes = []
-        historical = self.state._scene().frame_clock == "manim"
-        for v in self.item._views.views.values():
-            h = v._real
-            if h.node is None:
-                for prop in v.__dict__.get("_undrawn_paint", ()):
-                    value = v._style[prop]
-                    try:
-                        result = self._numbers(value if prop.endswith("color") else (value,))
-                    except plain_reads._NotNumbers:
-                        result = None
-                    writes.append((h, prop, result))
-                continue
-            if not (v._ops or v._paint):
-                continue
-            current = self.state.state(h).node
             mark = self.state.unknown.get(id(h))
-            targets = v._paint_targets()
+            if mark and t.component in mark.fields.get(prop, ()):
+                raise _UNKNOWN
+            return _components(start.node.base(prop))[t.component]
+        if t in self.cache:
+            return self.cache[t]
+        # A box reads the shape and owners; a world matrix reads only
+        # the transform path. Never use the shadow's placeholder for a
+        # component whose capture could not be proved.
+        world = t.channel == "world"
+        linear = world and t.component < 12
+        for x in _contributors([h] if world else reachable([h])):
+            mark = self.state.unknown.get(id(x))
+            if mark and mark.fields.keys() & TRANSFORM:
+                if not (linear and not mark.fields.keys() & (TRANSFORM - {"translation"})):
+                    raise _UNKNOWN
+        if not linear and (placed := _placed(h)) is not None and not _moves_whole(self.item.mobjects[0], placed):
+            self.reason = _placed_why(h, placed)
+            raise _UNKNOWN
+        if world:
+            W, b = _base_frame(start.node)
+            col, row = divmod(t.component, 4)
+            if row == 3:
+                value = float(col == 3)
+            elif linear and W is not None:
+                value = W[row, col]
+            elif not linear and b is not None:
+                value = b[row]
+            else:
+                raise _UNKNOWN
+        elif t.channel in ("points_box", "anchor_box"):
+            value = plain_reads._base_box(start, t.channel, t.component)
+        else:
+            raise _UNKNOWN
+        self.cache[t] = value
+        return value
+
+    def _number(self, v):
+        if isinstance(v, X.Expr):
+            try:
+                v, = X.replace_leaves((v,), self._capture)
+            except _UNKNOWN:
+                return None
+            if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+                return None
+        return float(v)
+
+    def _targets(self, chain):
+        for v in chain._views.views.values():
+            h = v._real
+            for prop in v.__dict__.get("_undrawn_paint", ()):
+                yield h, prop, _components(v._style[prop]), True
+            for prop, values in (*v._paint_targets(), *v._values.items()):
+                yield h, prop, values, False
             if v._ops:
                 for change in _placement_changes(v, h.node, lambda p: 1.):
-                    prop = change.prop
-                    if resumes_binding(h.node, prop, historical=historical) or (mark and prop in mark.fields):
-                        continue  # every placement is relative to the start
-                    start = current.base(prop)
-                    components = start if isinstance(start, tuple) else (start,)
-                    targets.append((prop, change.value(1., components)))
-            for prop, values in targets:
-                if resumes_binding(h.node, prop, historical=historical):
+                    yield h, change.prop, change, False
+
+    def apply(self):
+        from palladion.animation.movement import MoveAlongPath
+        from palladion.mobject.handle import settling
+
+        from .compile import resumes_binding
+        from .script_state import _contributors
+
+        with settling(), plain_reads.Off():
+            item = self.item
+            if not isinstance(item, AnimationBuilder):
+                # Prepare a private recording; never install it on the score.
+                item = copy.copy(item)
+                item._prepare()
+                if isinstance(item, MoveAlongPath):
+                    # A path moving beside its follower fails the apart check.
+                    item._path_moves, item._as_built = False, None
+            chain = item if isinstance(item, AnimationBuilder) else getattr(item, "target", None)
+            family = reachable(item._handles())
+            self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
+            if chain is not None:
+                if chain._layout_calls:
+                    raise _UNKNOWN("layout key poses are placed at build")
+                self.handles.update((id(v._real.node), v._real) for v in chain._views.views.values()
+                                    if v._real.node is not None)
+            if chain is not None and getattr(item, "_axis", None) is None:
+                targets = self._targets(chain)
+            else:
+                targets = ((self.handles[id(c.node)], c.prop, c, False) for c in item.changes())
+
+            writes = []
+            historical = self.state._scene().frame_clock == "manim"
+            for h, prop, target, style in targets:
+                if not style and resumes_binding(h.node, prop, historical=historical):
                     continue
-                try:
-                    result = self._numbers(values)
-                except plain_reads._NotNumbers:
-                    result = None
-                writes.append((h, prop, result))
-        for h, prop, result in writes:
-            self.state.settle_field(self.item, h, prop, result)
+                if prop in TRANSFORM:
+                    start = _components(self.state.state(h).node.base(prop))
+                    mark = self.state.unknown.get(id(h))
+                    if mark and prop in mark.fields:
+                        start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x
+                                      for i, x in enumerate(start))
+                    target = target.value(1., start)
+                writes.append((h, prop, tuple(map(self._number, target)), style))
+            for h, prop, result, style in writes:
+                self.state.settle_field(self.item, h, prop, result, style, self.reason)

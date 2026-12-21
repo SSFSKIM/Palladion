@@ -238,15 +238,15 @@ def test_an_unknown_input_does_not_poison_unrelated_writes(pld_ir, which):
         assert known == pytest.approx(ev.style("a", -1)[3])
 
 
-@pytest.mark.parametrize("method", ["scale", "stretch", "scale_to_fit_width", "apply_matrix"])
+@pytest.mark.parametrize("method", ["scale", "stretch", "scale_to_fit_width", "apply_matrix", "ScaleInPlace"])
 def test_expression_path_cannot_bake_a_live_capture_into_its_copied_points(pld_ir, method):
     a = P.Line(P.LEFT, P.RIGHT, expression_points=True, key="a")
     s = P.Scene(fps=10)
     t = P.ValueTracker(2.)
     s.add(a, t)
-    args = {"scale": (t.value,), "stretch": (t.value, 0), "scale_to_fit_width": (2 * t.value,),
+    args = {"ScaleInPlace": (t.value,), "scale": (t.value,), "stretch": (t.value, 0), "scale_to_fit_width": (2 * t.value,),
             "apply_matrix": ([[t.value, 0], [0, 1]],)}[method]
-    s.play(getattr(a.animate, method)(*args))
+    s.play(P.ScaleInPlace(a, *args) if method == "ScaleInPlace" else getattr(a.animate, method)(*args))
     try:
         saved = a.copy()
     except DiagnosticError as e:
@@ -263,12 +263,13 @@ def test_expression_path_cannot_bake_a_live_capture_into_its_copied_points(pld_i
         np.testing.assert_allclose(ev.points("saved", -1), ev.points("a", -1), atol=1e-9)
 
 
-def test_a_copied_constant_endpoint_keeps_its_local_coordinates_and_its_proof(pld_ir):
+@pytest.mark.parametrize("turn", [True, False])
+def test_a_copied_constant_endpoint_keeps_its_local_coordinates_and_its_proof(pld_ir, turn):
     line = P.Line(P.ORIGIN, P.RIGHT)
     g = P.VGroup(line, P.Dot().move_to(line.live.get_end()))
     s = P.Scene(fps=10)
     s.add(g)
-    s.play(g.animate.shift(P.UP))
+    s.play(P.Rotate(line, angle=np.pi / 2) if turn else g.animate.shift(P.UP))
     copy = g.copy()
     copy[0].node.key, copy[1].node.key = "line", "end"
     s.play(P.Add(copy))
@@ -416,3 +417,114 @@ def test_an_unplayed_selection_can_change_after_reading_a_projected_row():
     assert outer.get_y() == pytest.approx(.5)
     outer.add(P.Dot(5 * P.UP))
     assert outer.get_y() == pytest.approx(2.5)
+
+
+def test_a_partial_paint_mark_cannot_hide_a_later_unresolved_write(pld_ir):
+    s = P.Scene(fps=10)
+    a, t = P.Dot(key="a"), P.ValueTracker(2.)
+    s.add(a, t)
+    s.play(a.animate.set_stroke(width=t.value))
+    s.play(a.animate.set_fill(opacity=.4), a.animate.set_stroke(opacity=.6))
+    try:
+        value = a.get_fill_opacity()
+    except DiagnosticError as e:
+        assert e.code == "PLAY_READ_UNKNOWN"
+        value = None
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.prop("a", "fill_opacity", -1) == [.4]
+    if value is not None:
+        assert value == pytest.approx(.4)
+
+
+@pytest.mark.parametrize("kind", ["set_angle", "put_start_and_end_on"])
+def test_a_line_captures_its_world_endpoints_after_a_move(pld_ir, kind):
+    s = P.Scene(fps=10)
+    line = P.Line(P.ORIGIN, P.RIGHT, key="line")
+    s.add(line)
+    s.play(line.animate.shift(P.UP))
+    s.play(line.animate.set_angle(np.pi / 2) if kind == "set_angle" else
+           line.animate.put_start_and_end_on(P.RIGHT, P.UP))
+    pose = line.get_start(), line.copy().get_end()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(pose, ev.points("line", -1)[[0, -1]], atol=1e-9)
+
+
+@pytest.mark.parametrize("kind", ["rotate", "color", "scale"])
+def test_a_recorded_animation_does_not_read_an_unrelated_fill(pld_ir, kind):
+    s = P.Scene(fps=10)
+    a, t = P.Dot(P.UP, key="a"), P.ValueTracker(.25)
+    s.add(a, t)
+    s.play(a.animate.set_fill(opacity=t.value))
+    s.play({"rotate": P.Rotate(a, about_point=P.ORIGIN), "color": P.FadeToColor(a, P.BLUE),
+            "scale": P.ScaleInPlace(a, 2)}[kind])
+    y = a.get_y()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert y == pytest.approx(center(ev, "a")[1])
+
+
+def test_a_translation_capture_can_only_change_one_coordinate(pld_ir):
+    s = P.Scene(fps=10)
+    a, t = P.Dot(key="a"), P.ValueTracker(2.)
+    s.add(a, t)
+    s.play(a.animate.shift((t.value, 1, 0)))
+    s.play(a.animate.shift(P.UP))
+    width, y = a.width, a.get_y()
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        a.get_x()
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        P.VGroup(a, P.Dot(P.LEFT)).get_width()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert width == pytest.approx(np.ptp(ev.points("a", -1)[:, 0]))
+    assert y == pytest.approx(center(ev, "a")[1])
+
+
+@pytest.mark.parametrize("kind", ["set_y", "move_to", "next_to", "shift"])
+def test_a_typeset_keeps_its_size_when_translation_resumes(kind):
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        a, t = P.MathTex("x"), P.ValueTracker(.25)
+        width = a.width
+        a.shift((t.value, 0, 0))
+        s = P.Scene(fps=10)
+        s.add(a, t)
+        s.play(getattr(a.animate, kind)(1. if kind == "set_y" else P.RIGHT))
+        assert a.width == pytest.approx(width)
+        assert a.copy().get_y() == pytest.approx(0.)
+        s.wait(.1)
+        assert s.to_wire()
+
+
+def test_a_fade_captures_the_collections_previous_paint(pld_ir):
+    s = P.Scene(fps=10)
+    row = P.VGroup(P.Dot(key="a"))
+    s.add(row)
+    fade = row.animate.fade(.5)
+    s.play(row.animate.set_fill(opacity=.6))
+    s.play(fade)
+    value = row.get_fill_opacity()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert ev.prop("a", "fill_opacity", -1) == pytest.approx([.3])
+    assert value == pytest.approx(.3)
+
+
+def test_a_selection_does_not_bake_away_its_members_rotated_frame(pld_ir):
+    from palladion.core import Camera
+
+    a = P.Square(key="a")
+    owner = P.InWorld(a).rotate(np.pi / 2)
+    s = P.Scene(fps=10)
+    s.add(owner, P.Mobject(Camera()))
+    s.play(P.VGroup(a).animate.shift(P.RIGHT))
+    at, saved = a.get_center(), owner.copy().get_center()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(center(ev, "a"), P.RIGHT, atol=1e-9)
+    for position in (at, saved):
+        np.testing.assert_allclose(position, P.RIGHT, atol=1e-9)

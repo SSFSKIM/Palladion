@@ -757,6 +757,13 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
 
 
 # -- views --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class _StyleRead:
+    """A collection's own opacity at the start of an edit. No node or clip."""
+    handle: object
+    name: str
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class RoleBox(ReadTarget):
     """A handle's live box, distinct from a raw read of its authored node.
@@ -1547,6 +1554,15 @@ class _View:
                                       "outright")
         v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
+
+    def fade(self, darkness=.5, family=True):
+        # Drawn opacity already captures the starting property. A collection
+        # has no node, but its own style needs exactly the same semantics.
+        if self._vs.builder is not None and not self._paints() and not self._material():
+            for name in ("fill_opacity", "stroke_opacity"):
+                if name not in self.__dict__.get("_undrawn_paint", ()):
+                    self._style[name] = X.read(_StyleRead(self._real, name))
+        return super().fade(darkness, family)
 
     def fade_to(self, color, alpha, family: bool = True):
         """Manim's `fade_to`: fill and stroke both become the blend, `alpha` of the way to
