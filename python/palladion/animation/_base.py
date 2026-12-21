@@ -62,6 +62,33 @@ from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
 
 
+class ScoreValue:
+    """Value argument used at hand-over. Keep handles and expressions by identity,
+    but neither the caller nor a reader (including a step and an item's shallow
+    copy) gets an alias to mutable storage. A whole assignment still goes through
+    Item's score guard. Keep the ordinary field name for lens projections.
+    """
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, item, owner=None):
+        from palladion.mobject.animate import _recorded
+
+        if item is None:
+            return self
+        try:
+            value = vars(item)[self.name]
+        except KeyError:
+            raise AttributeError(self.name) from None
+        return _recorded(value)
+
+    def __set__(self, item, value):
+        from palladion.mobject.animate import _recorded
+
+        vars(item)[self.name] = _recorded(value)
+
+
 class HandOver:
     """Set-up at the hand-over (the module's docstring), for a leaf and a group alike."""
 

@@ -22,6 +22,7 @@ from dataclasses import replace
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change, _handles_only
 
+from ._base import ScoreValue
 from .recorded import Recorded
 
 
@@ -37,6 +38,9 @@ class _Fade(Recorded):
     """`shift`: the vector the subject travels while it fades; `target_position`, a point
     or a mobject (its centre), where no shift is given: the place it fades in from or out
     to; `scale`: the factor of the faded end, about the subject's centre there."""
+
+    shift_vector = ScoreValue()
+    target_position = ScoreValue()
 
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, fade_in: bool, **kwargs):
         name = type(self).__name__

@@ -51,7 +51,7 @@ from palladion.timeline.composition import AnimationGroup, Succession
 
 from . import _arrow as A
 from . import _direct as D
-from ._base import HandOver, ManimAnimation, ManimGroup
+from ._base import HandOver, ManimAnimation, ManimGroup, ScoreValue
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
 from .recorded import Recorded
@@ -94,6 +94,9 @@ class FocusOn(ManimAnimation):
     A mobject focus is read at each frame as it is drawn. Manim moves the dot's target
     before an animation listed after `FocusOn` (or a scene updater) moves the focus, so
     where one does, Manim's dot is one frame behind it."""
+
+    focus_point = ScoreValue()
+    color = ScoreValue()
 
     def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, **kwargs):
         theme = current_theme()
@@ -143,6 +146,8 @@ class Indicate(Recorded):
     `scale` makes (`_arrow.py`)."""
 
     _translation_offset = True
+
+    color = ScoreValue()
 
     def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
         super().__init__(mobject, rate_func=rate_func, **kwargs)
@@ -315,6 +320,9 @@ class Wiggle(ManimAnimation):
     start, scaled with the rest. The gap is about 0.012 units at the peak, about 1.6 px at
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
+
+    scale_about_point = ScoreValue()
+    rotate_about_point = ScoreValue()
 
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):

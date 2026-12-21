@@ -22,6 +22,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
 from . import _direct as D
+from ._base import ScoreValue
 from .recorded import Recorded
 
 _TOL = 1e-12
@@ -31,6 +32,11 @@ class _Turn(Recorded):
     """A turn by `angle` about `axis` through a point read when the animation starts:
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
     when that is None too). `staggered`: whether Manim's lag reaches the turn."""
+
+    axis = ScoreValue()
+    about_point = ScoreValue()
+    about_edge = ScoreValue()
+    _edge = ScoreValue()
 
     def __init__(self, mobject, angle, axis, about_point, edge, *, staggered: bool, **kwargs):
         super().__init__(mobject, **kwargs)

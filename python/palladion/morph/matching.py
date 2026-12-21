@@ -125,7 +125,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion.animation._base import ManimAnimation
+from palladion.animation._base import ManimAnimation, ScoreValue
 from palladion.compat import idioms
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.animation.fading import FadeIn, FadeOut
@@ -282,6 +282,9 @@ class TransformMatchingShapes(ManimAnimation):
     # The inner morphs and copies declare their presence at hand-over.
     # An item-time re-key would leave that declaration on the old parts.
     _requires_authored_family = True
+
+    key_map = ScoreValue()
+    _member = ScoreValue()
 
     def __init__(self, mobject, target_mobject, transform_mismatches: bool = False,
                  fade_transform_mismatches: bool = False, key_map: dict | None = None, **kwargs):

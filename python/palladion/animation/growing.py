@@ -24,6 +24,7 @@ from palladion.timeline.animation import Change
 
 from . import _arrow as A
 from . import _direct as D
+from ._base import ScoreValue
 from .recorded import Recorded
 
 _IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -34,6 +35,9 @@ STRAIGHT_PATH_THRESHOLD = 0.01
 class GrowFromPoint(Recorded):
     """Puts `mobject` on screen and grows it from `point` (a point, or a mobject's
     centre), from `point_color` when one is given."""
+
+    point = ScoreValue()
+    point_color = ScoreValue()
 
     def __init__(self, mobject, point, point_color=None, **kwargs):
         super().__init__(mobject, introducer=True, backwards=True, **kwargs)
@@ -132,6 +136,8 @@ class GrowFromCenter(GrowFromPoint):
 
 class GrowFromEdge(GrowFromPoint):
     """Puts `mobject` on screen and grows it from the point of its box toward `edge`."""
+
+    edge = ScoreValue()
 
     def __init__(self, mobject, edge, point_color=None, **kwargs):
         self.edge = edge
