@@ -112,6 +112,16 @@ class Tile {
     // Use exactly the scalar affine forms and original tolerances.
     // Even for triangles, each plane may pass on a different vertex.
     using Plane=Frustum::Plane;
+    // 0 = unseen; bit 0 accepts the low-side plane, bit 1
+    // accepts its negation. In the tolerance band BOTH pass.
+    static Mask sides(double d){return d>=-1.e-8?1:2;}
+    static void wallControls(){
+        for(double d:{-2.e-8,-1.e-8,-1.e-12,0.,1.e-12,1.e-8,2.e-8}){
+            const Mask flags=sides(d);
+            curved::insist(bool(flags&1)==(d>=-1.e-8)&&bool(flags&2)==(-d>=-1.e-8),
+                           "shared vertex lost the tolerance band");
+        }
+    }
     struct Walls {
         Plane near;
         array<array<Plane,2>,8> column,row;
@@ -225,6 +235,7 @@ class Tile {
 public:
     template<class Points,class Use>
     void each(const Camera& c,const Points& points,Use use){
+        wallControls();
         map<Pixel,Mask> work;
         for(auto [x,y]:points){
             curved::insist(x>=0&&x<c.width&&y>=0&&y<c.height,"tile bounds");
