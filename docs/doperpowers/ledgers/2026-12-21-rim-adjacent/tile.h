@@ -114,13 +114,39 @@ class Tile {
     using Plane=Frustum::Plane;
     // 0 = unseen; bit 0 accepts the low-side plane, bit 1
     // accepts its negation. In the tolerance band BOTH pass.
-    static Mask sides(double d){return d>=-1.e-8?1:2;}
+    static Mask sides(double d){return Mask(d>=-1.e-8)|(Mask(d<=1.e-8)<<1);}
     static void wallControls(){
         for(double d:{-2.e-8,-1.e-8,-1.e-12,0.,1.e-12,1.e-8,2.e-8}){
             const Mask flags=sides(d);
             curved::insist(bool(flags&1)==(d>=-1.e-8)&&bool(flags&2)==(-d>=-1.e-8),
                            "shared vertex lost the tolerance band");
         }
+    }
+    long vertexQueries=0,vertexHits=0,evictions=0,newTags=0,cacheClears=0;
+    // A direct-mapped 512 B cache per draw and tile. The top 24
+    // bits identify a vertex by index+1. Nineteen walls (9 per
+    // axis plus near) take 38 bits. Replacing a tag erases all
+    // tests, including any bits shared with the opposite wall.
+    using Cache=array<Mask,64>;
+    bool accepts(Cache& cache,const Draw& draw,int v,Plane q,int id){
+        ++vertexQueries;
+        auto& record=cache[unsigned(v)%cache.size()];
+        const Mask tag=Mask(v)+1;
+        if((record>>40)!=tag){
+            evictions+=record!=0;
+            ++newTags;record=tag<<40;
+        }
+        const bool high=id!=32&&(id&8);
+        const int boundary=id==32?18:9*(id/16)+(id%8)+int(high);
+        const int shift=2*boundary;
+        auto pair=(record>>shift)&3;
+        if(!pair){
+            ++points;
+            const double d=dot(q.n,draw.verts[v].p)+q.h;
+            pair=sides(high?-d:d);
+            record|=pair<<shift;
+        }else ++vertexHits;
+        return pair&(high?2:1);
     }
     struct Walls {
         Plane near;
@@ -175,6 +201,9 @@ class Tile {
             // minimum for the other. A strict rejection therefore
             // certifies the opposite side on this box and both
             // descendants. Only the near plane gets an extra minimum.
+            curved::insist(p.d->verts.size()<(1u<<24),"vertex tag domain");
+            Cache cache{};
+            ++cacheClears;
             auto visit=[&](auto&& self,int index,Mask mask,Mask proven)->void{
                 const auto& box=p.d->boxes[index];
                 ++nodes;scalarNodes+=std::popcount(mask);
@@ -209,10 +238,7 @@ class Tile {
                     const Mask use=f.keep(mask,[&](Plane q,int id){
                         if(proven&(Mask{1}<<id)){++faceReuse;return true;}
                         ++facePlanes;
-                        for(int v:ids){
-                            ++points;
-                            if(dot(q.n,p.d->verts[v].p)+q.h>=-1.e-8)return true;
-                        }
+                        for(int v:ids)if(accepts(cache,*p.d,v,q,id))return true;
                         return false;
                     });
                     if(!use)continue;
@@ -285,6 +311,10 @@ public:
     void print()const{
         curved::insist(verified==bill.tests,"incomplete ray audit");
         bill.print();
+        curved::insist(vertexHits+points==vertexQueries&&vertexHits>0,"vertex test accounting");
+        cout<<"tileVertex queries="<<vertexQueries<<" reused="<<vertexHits<<" computed="<<points
+            <<" tags="<<newTags<<" replacements="<<evictions<<" cache_B="<<sizeof(Cache)
+            <<" clear_B="<<cacheClears*sizeof(Cache)<<'\n';
         cout<<"tileInherited extraMin="<<minTests<<" skippedBoxes="<<boxReuse
             <<" skippedFaces="<<faceReuse<<" sharedWalls="<<sharedWalls
             <<" oppositeProofs="<<opposites<<" totalPlaneDots="<<minTests+nodePlanes+points<<'\n';
