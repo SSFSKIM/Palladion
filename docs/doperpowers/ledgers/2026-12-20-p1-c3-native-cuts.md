@@ -54,7 +54,7 @@ For small matrices the difference is a few milliseconds. At 24×24, construction
 
 The SDK asks the same layout stage as a build. In a nested, reordered grid with a rotated path, a scaled column, wrapped text and an equation, the [production check](../../../python/palladion/runner/tests/test_layout_measure.py) compares all seven doubles per child with the final package. It does not infer text ink from the allocated box. In the [column revision](../../authoring.md#read-a-finished-layout) the only change was width 9 → 4.4. At 1920×1080 on Metal the rule followed one line then two; endpoints went from x = −4.49…4.05 at y = .37 to x = −2.19…2.15 at y = .086. Both renders had clean lint.
 
-A repeated scalar read checks the whole tree for edits even on a cache hit. For a batch of annotations, take one explicit snapshot rather than assuming nothing can change across arbitrary Python calls. On macOS release, six alternating warm samples per size, medians in ms for **all** positions:
+A repeated scalar read checks the whole tree for edits even on a cache hit. For a batch of annotations, take one explicit snapshot rather than assuming nothing can change across arbitrary Python calls. Before reusing a serialization (e313f23b0), macOS release, six alternating warm samples per size, medians in ms for **all** positions:
 
 | Squares | Individual `get_center()` | Single `base_slots()` |
 |---:|---:|---:|
@@ -63,6 +63,16 @@ A repeated scalar read checks the whole tree for edits even on a cache hit. For 
 | 144 | 1495.53 | 10.13 |
 
 Side .2, square grid, gaps .1, first read of grid width before timing. Compared the ordered (handle, x, y) triples exactly every run. Here the centered squares have no extra transforms, so slot origins equal world centers; they need not do so in general. This is an authoring measurement, not scene build or render throughput.
+
+On 592d40bd2 with a Linux release daemon on palladion-eng2, the same probe with three variants in alternating order isolates one optimization. In the first column only the reuse of the serialized question was disabled; the daemon answer was cached in all three. Six samples per size, medians in ms; every ordered triple matched.
+
+| Squares | Re-serialize per read | Individual reads, reuse serialization | Single snapshot |
+|---:|---:|---:|---:|
+| 16 | 40.19 | 11.16 | 0.58 |
+| 64 | 451.39 | 118.63 | 2.07 |
+| 144 | 2089.17 | 535.10 | 4.30 |
+
+Serialization reuse covers simple trees. Groups, locked TeX and declared glyphs still go through the full serializer. Even the fast scalar path checks the inputs again on each read: only the explicit snapshot removes that repeated walk.
 
 ## Timing edits and clock migration
 
