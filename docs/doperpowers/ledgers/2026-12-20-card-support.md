@@ -85,6 +85,58 @@ source into `stock.inc`, then compile the probe with that include
 directory, C++20, -O2, -fno-fast-math and -ffp-contract=off.
 No native comparison of this second proposal.
 
+## CPU transfer: cards crossing the viewport
+
+**Expand in screen space before clipping.** The earlier shared
+plane bound declined all 12 viewport-crossing shape/trajectory
+combinations. The [new control](2026-12-20-card-support/viewport.h)
+includes those and three rotating interior cases, each with eight
+poses. Test a small square, a long thin mark and a larger rectangle;
+one trajectory reverses orientation. This census uses the identity
+path basis, not six copies of each projected rectangle.
+
+Let F map screen to card, with affine numerator and denominator
+w and denominator gradient g. For pixel centre p, the filter tests
+the linearized footprint F(p) + DF(p)d for offsets d in a unit
+square centred at zero. That point is **exactly** F(p + s d) with
+s = w(p)/(w(p) − g·d), by substitution. If m is the minimum w over
+the viewport and a = (|g.x| + |g.y|)/2, require m > a. Then the
+corresponding projected ink point is at most m/(2(m − a)) from
+the centre along either axis. Require positive forward denominators
+on the ink corners too.
+
+For each outward edge normal, expand the projected support by
+that reach times the normal's L1 norm, plus the largest projection
+of the four sample offsets and a further 1/8 pixel of axis slack.
+Intersect adjacent expanded lines. Map those four intersections
+back to the physical plane, narrow to float pairs and reproject.
+Reject horizon crossings and invalid quads. Test strict interior
+membership after snapping the projected vertices to a **modeled**
+1/256-pixel grid. This is a per-pose construction, not the single
+box shared by the earlier eight-pose control.
+
+| Launch model | In-viewport sample positions | Missing required positions |
+|---|---:|---:|
+| Ordinary path-space pad | 11,714 | 180 |
+| Expanded screen-axis bounds | 16,923 | 0 |
+| Screen bounds intersected with expanded edges | 9,996 | 0 |
+| Four reconstructed plane vertices, snapped | 10,441 | 0 |
+
+[CPU receipts](2026-12-20-card-support/viewport.counts): 6,892 required
+positions by the existing independent footprint clip at 2⁻¹⁴.
+Unexpanded edges lost 3,227 including 787 sample-zero positions.
+The reconstructed quad costs 445 extra launches over the ideal
+intersection, but needs only four vertices. Counts include empty
+launches, exclude setup, and do not measure GPU performance. This
+tests lateral viewport crossing, not near/far clipping, curve
+reconstruction, actual raster precision or interpolation. The
+exact-arithmetic argument covers the expanded half-planes; the
+rounded vertex result is empirical.
+
+Reproduce as above at `35c2f4f22`, with viewport.h beside
+projective.cpp. The same run also checks the original cases, both
+horizons and the positive-denominator footprint pole.
+
 ## Separate Vulkan control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
@@ -103,29 +155,35 @@ Metal is still outstanding for both pins.
 
 ### Metal provenance
 
-For the booked comparison the operator merged the sync-only fd
-limit fix. The card pin is now 7c01acf55 (Vulkan 4d56408ce), ink
-e160b0fc9 (Vulkan b8ecd74f2). Checked both full Git diffs: only
-tools/lib, tools/tests and two plan documents changed. These are
-equivalent render inputs, not a Metal pass. The independent adapter
-read found the same pixel map and nested 4/8-row bins at 0e7cb017e.
-At integration keep overlay frame size equal to the view's or
-compute the bound with the overlay's own size. The adapter itself
-was not part of the earlier Vulkan trial.
+The later comparison pins are `1c8d596a6` (card) and `21a74ce4f`
+(ink), after merging the sync limit fix and the thirty-seventh
+landing, `347e50be3`. They are **not** the Vulkan trees. In
+particular, the intervening view3d change touched pool sizing,
+tail pages and retry handling. The shared pixels.cpp change uses
+`PoolLimits::for_view` instead of constructing the size limits by
+hand. The two witness patches themselves have the same stable
+zero-context patch IDs on their respective native bases.
 
-### Integration rehearsal on 723914993
+The independent adapter read found the same pixel map and nested
+4/8-row bins at `0e7cb017e`. At integration keep overlay frame size
+equal to the view's or compute the bound with the overlay's own size.
+The adapter itself was not part of the earlier Vulkan trial.
 
-Git-only, no branch or native run. Compose the **original** trial
-heads, not the Metal checkouts carrying the sync fix. Relative to
-the thirty-seventh candidate at 723914993, card alone (af304ddb8)
-and ink alone (4b3e49ad7) merge cleanly to e167535a7 and 4fece688c.
-Prefer card first, then ink: the sole conflict between these
-trials is adjacent edits in view3d/tests/pixels.cpp. Retain the
-private register_plane_trial function followed by exactly one
-Fold enum with Whole, Swept and Tier0. Retain the integrated
-PoolLimits::for_view call. The resulting 11-path tree should be
-a9c3987fd99f0025e4be80f8290a7177f0519195 **only at this base**.
-Zero-context stable patch IDs vs the respective opposite arm were
-67b9b51da and b93ddcf23, unchanged from 60a36a37b; diff --check
-clean. This checks composition of source, not binary equivalence
-or the behaviour of the two trials together.
+### Integration rehearsal on fd5d303c9
+
+Git-only, temporary index. Use original card `af304ddb8` and ink
+`4b3e49ad7` changes from `60a36a37b`, not witness merges that
+carry unrelated sync changes. The newer base differs from
+`347e50be3` only in documents. Expected trees at this base alone:
+
+* Card only: `2b7016ffdf1744325eddb0494bcced7bcc34139e`.
+* Ink only: `9bfb1447580c3f91ad5b63be8a564dace0227848`.
+* Card then ink: `8b4907fe7b2f9f6485d5207832a67e22ab2c23c6`.
+
+At the adjacent edits in view3d/tests/pixels.cpp, keep the private
+`register_plane_trial` followed by exactly one Fold enum with
+Whole, Swept and Tier0. Retain `PoolLimits::for_view`. Applying
+ink with one line of context after card gave the 11-path tree above.
+Zero-context stable patch IDs against the respective opposite arm
+were `67b9b51da` and `b93ddcf23`, unchanged from the originals;
+`git diff --check` passed. This is not a combined device run.

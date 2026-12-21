@@ -1,0 +1,17 @@
+# Guarded Linux CPU. No proxy expansion, exit 4 at 1b5699cf0a3f8b4b95bf38741d354df7c2be6051
+viewport case=0 required=2316 oldMissing=62 previousDeclines=0 box=3488 tight=1182 holes=1134 missingSample0=280 empty=8
+viewport case=1 required=1088 oldMissing=18 previousDeclines=3 box=1581 tight=565 holes=523 missingSample0=134 empty=11
+viewport case=2 required=1092 oldMissing=45 previousDeclines=3 box=1393 tight=589 holes=503 missingSample0=130 empty=9
+viewport case=3 required=1508 oldMissing=26 previousDeclines=3 box=2265 tight=824 holes=684 missingSample0=160 empty=8
+viewport case=4 required=888 oldMissing=29 previousDeclines=3 box=1466 tight=505 holes=383 missingSample0=83 empty=11
+# Expanded screen support and independent snapped plane quad 35c2f4f225e097f2f8702b7fde82d3723b7d55c6
+case=0 pixelPoses=328 required=7872 holes=160->0 missingSample0=0 launch=42144->15360
+case=1 pixelPoses=451 required=10824 holes=387->0 missingSample0=0 launch=43377->19368
+case=2 pixelPoses=463 required=11112 holes=390->0 missingSample0=0 launch=43289->22632
+missing=0 horizonRefused=1
+viewport case=0 required=2316 oldMissing=62 previousDeclines=0 box=5870 tight=3343 ordinary=3936 quad=3494 quadMissing=0 holes=0 missingSample0=0 empty=0
+viewport case=1 required=1088 oldMissing=18 previousDeclines=3 box=2777 tight=1608 ordinary=1951 quad=1688 quadMissing=0 holes=0 missingSample0=0 empty=4
+viewport case=2 required=1092 oldMissing=45 previousDeclines=3 box=2249 tight=1550 ordinary=1861 quad=1618 quadMissing=0 holes=0 missingSample0=0 empty=2
+viewport case=3 required=1508 oldMissing=26 previousDeclines=3 box=3773 tight=2229 ordinary=2598 quad=2322 quadMissing=0 holes=0 missingSample0=0 empty=1
+viewport case=4 required=888 oldMissing=29 previousDeclines=3 box=2254 tight=1266 ordinary=1368 quad=1319 quadMissing=0 holes=0 missingSample0=0 empty=7
+PASS viewport inverse=1 footprintPole=1 forward=1
