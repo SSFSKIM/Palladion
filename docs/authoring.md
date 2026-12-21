@@ -87,6 +87,24 @@ scene.timeline = P.Sequential(
 
 Use one notation per scene. Put actions that must see a previous result in sequence rather than relying on their argument order. For narration, name the word that matters instead of estimating a delay. [The circle proof](../examples/circle_area/scene.py) starts its formula at `narration.cue("pi r squared")`.
 
+### Remember where the point was when the fade finished
+
+In the first example, replace the lines from `label =` through the `scene.play` call with this. The lower dot records the moving point’s x coordinate once:
+
+```python
+saved = P.ValueTracker(-2)
+marker = P.Dot((saved.value, -1.5, 0.), key="marker")
+scene.add(curve, x, saved, marker)
+fade = P.FadeIn(point, run_time=.5)
+sweep = x.animate(run_time=2, rate_func=P.linear).set_value(2)
+snap = saved.animate(run_time=0).set_value(point.live.get_center()[0]).at(fade.end)
+scene.play(fade, sweep, snap)
+```
+
+The marker jumps to x = −1 at frame 15 and stays there as the point continues to x = 2. Change only the fade to one second and the marker records x = 0 at frame 30. Taking an unanchored snapshot in the next play would be too late: the first play ends when its **longest** action finishes.
+
+A wait advances time. Use `P.expr.time()` for elapsed scene seconds, including waits. To keep a position fixed, save the coordinate at the cut, as above, rather than trying to freeze the clock.
+
 ## Replace a member, then move the group
 
 In this second scene a square becomes a circle. The upward move is written against the **pair**, not the circle. Change the replacement's duration from 1 to 1.17 seconds: the move starts at frame 35 instead of 30 and still takes the circle and triangle with it. The old square stays off screen.
