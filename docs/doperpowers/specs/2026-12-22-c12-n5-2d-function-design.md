@@ -45,7 +45,7 @@ Four things change from the prototype:
 
 - **The result is `Y5`, not RGBA8.** The prototype quantized straight to 8 bits over the background. That is not what the stored chain computes. The function ends at `Y5`'s half-float words, rounded by `N3`'s integer rule, and the composite and #625's encode follow. A fused kernel performs the same rounding and skips only the store. `N3` measured that rounding at under 1% in a bandwidth-bound kernel, not on this function; if a matched run here shows a material cost, or a clip shows banding, the stored and fused definitions change together.
 - **No limit on draws per tile.** The prototype fails a frame when more than 512 draws reach one tile. Here such a tile is drawn like any other. The first version gives a frame with a tile that deep to the CPU executor, and its composite must be cut into bounded dispatches too, or be finished on the CPU. A paged GPU route is a later improvement.
-- **One transfer function.** The composite calls the driver's `pow` when it decodes sRGB, so Metal and Vulkan could end one code apart. N5 pins that decode in its own arithmetic, in the stored and fused paths together, and reports what it costs. `engine.composite` is this team's code.
+- **One transfer function.** The composite calls the driver's `pow` to decode sRGB, and to encode the background under translucent 2D, so Metal and Vulkan could end one code apart. N5 pins both directions in its own arithmetic, using only operations both backends round alike, in the stored and fused paths together, and reports what it costs. `engine.composite` is this team's code.
 - **No contraction,** in every kernel, because fusion requires it.
 
 ### The tile record **[binding — it joins the two executors, carries reuse, and is what `C2` extends]**
@@ -94,16 +94,18 @@ The prototype's seven passes map onto ordered pass templates in `cpp/graph`. The
 - **The L4's hardware encoder takes a third layout,** a pitched buffer that #625's surface does not cover and whose chroma sum can differ by one code. Its fused form waits for `N4`'s fourth milestone and is checked against its own stored path.
 - **A fused chain runs only where the overlay is not being saved.** The loop today publishes a reusable overlay on a miss, which keeps the chain from running at all. The loop's rule for when to publish and when to keep is therefore a dependency of O.
 
-**Requests to `N3` and `N4`,** sent on approval:
+**Requests to `N3` and `N4`,** answered by both on 2026-12-22:
 
-| Request | Needed for | Without it |
+| Request | Answer | Until then |
 |---|---|---|
-| A. A fused form that applies only when a given input is absent (the 3D view) | direct output of single-step 2D frames | they use the stored path |
-| B. A chain over shutter steps that ends in an output | direct output of multi-step frames | they store the picture first |
-| C. A choice of executor per frame, made before sizing, that can veto a fused chain | the CPU route for heavy frames | a conservative choice for the whole job |
-| D. A private store for kept coverage, bound when a frame is instantiated | reuse across frames | every frame is drawn fresh |
-| E. Exact stream sizes from a worker's prepared result | the CPU executor's records without an extra copy | build ahead and copy once |
-| F. The loop's publish-or-keep rule | fused chains on default jobs | fusion rarely runs |
+| A. A fused form that applies only when a given input is absent (the 3D view) | `N3` builds it after its view-region change. A fused form that never reads an input that is present is also refused by name | single-step 2D frames use the stored path |
+| B. A chain over shutter steps that ends in an output | accepted, measured first: composite to output, fused over stored `Y5`, needs no request, and B holds every step's coverage at once | multi-step frames store the picture |
+| C. A choice of executor per frame, made before sizing | `N3` builds one callback, "do you fit this frame?", on implementations and fused forms. Members that don't fit are dropped, and a frame nothing fits is refused by name | a conservative choice for the whole job |
+| D. A private store for kept coverage | needed, form open; `N3` designs it with G before R's GPU half | on the Mac R keeps the CPU executor's records in host memory, with no graph change; elsewhere frames are drawn fresh |
+| E. Exact stream sizes from a worker's prepared result | already possible: build the coverage in `sizes`, keep it in the frame's data, copy it out once | nothing to wait for |
+| F. The loop's publish-or-keep rule | the loop's, before its fourth milestone | fusion rarely runs |
+
+For C, this unit supplies an answer conservative enough that the GPU never discovers a tile too deep, and three members in order: the GPU executor, CPU coverage with GPU composite, and all CPU. Giving frames to the CPU for throughput on the L4 is not part of C; it waits for a measurement.
 
 ### Groups and clips: what `C2` can build on
 
@@ -131,7 +133,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 ### P: the CPU executor — direct
 
 - **Purpose:** the Mac's coverage builder, and the member that can run any frame.
-- **Acceptance:** equals the oracle on every frame of the corpus, at one thread and many, on ARM and x86. It reads `N1`'s frame description, not a display list. Cost per core and at full width is reported against the prototype on all three workloads, with the small-shapes gap on ARM worked on and explained.
+- **Acceptance:** equals the oracle on every frame of the corpus, at one thread and many, on ARM and x86. It also finishes a frame to `Y5` without the GPU, as the last member that always fits. It reads `N1`'s frame description, not a display list. Cost per core and at full width is reported against the prototype on all three workloads, with the small-shapes gap on ARM worked on and explained.
 - **Edges:** blocked-by: F; blocks: G.1.
 - **Contracts:** X1, X2. **Required:** yes. **Status:** not-dispatched.
 
@@ -153,7 +155,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 
 - **Purpose:** an edit costs what it changed.
 - **Acceptance:** Parent-Level Acceptance 2 with reuse on, off and evicted by force, each arm showing nonzero hits where it claims them. Inserted, removed, reordered, faded-to-zero and newly opaque draws are covered by altered-frame tests that fail when the guard is bypassed. The early skip on the CPU is a conditional gate, decided by one paired run on the Mac.
-- **Edges:** blocked-by: G; external: request D. Blocks: S.
+- **Edges:** blocked-by: G.1 for the Mac's half, which keeps records in host memory; G.2 and request D for the GPU half. Blocks: S.
 - **Contracts:** X1, X2. **Required:** yes; the early skip is conditional. **Status:** not-dispatched.
 
 ### S: the switch and the rows — direct
@@ -173,7 +175,7 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 
 ## Ordering & Dependency Map
 
-F, then P, start on approval. They need no GPU and nothing unfinished: P reads `N1`'s frame description, which is on main. G starts when `N4`'s overlay node is on main, isolated until the loop is finished. G.1 comes first, because it gives the Mac its working form. G.2 and O then run side by side, R follows G, and S closes the unit. The requests go to `N3` and `N4` on approval, so that they are ready by the time G starts.
+F, then P, start on approval. They need no GPU and nothing unfinished: P reads `N1`'s frame description, which is on main. G starts when `N4`'s overlay node is on main, isolated until the loop is finished. G.1 comes first, because it gives the Mac its working form. G.2 and O then run side by side, R follows G, and S closes the unit. The requests to `N3` and `N4` are answered; none blocks G from starting.
 
 ## Verification
 
