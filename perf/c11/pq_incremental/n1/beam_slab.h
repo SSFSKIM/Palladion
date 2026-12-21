@@ -120,7 +120,9 @@ class Generation {
         const size_t len=live.offset(to)-old;
         bill.offsetReads+=(1+size_t(first!=0))*sizeof(U);
         demand(len<=expected-start);
-        if(len)std::memset(fresh.bytes.get()+start,0,len);
+        // Payloads are contiguous in both generations, but offsets
+        // after changed lengths may differ. Rebase even empty slots.
+        if(len)std::memcpy(fresh.bytes.get()+start,live.bytes.get()+old,len);
         for(size_t i=first;i<to;++i){
             const auto row=live.rows[i];
             fresh.rows.push_back({row.header,U(start+(row.end-old))});
