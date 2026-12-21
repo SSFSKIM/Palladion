@@ -104,7 +104,7 @@ class Tile {
     array<vector<unsigned>,64> links;
     long nodes=0,scalarNodes=0,leaf=0,scalarLeaf=0,started=0,culled=0;
     long nodePlanes=0,facePlanes=0,points=0,prepared=0;
-    long minTests=0,boxReuse=0,faceReuse=0;
+    long minTests=0,boxReuse=0,faceReuse=0,sharedWalls=0,opposites=0;
     size_t peakPool=0,peakLinks=0,peakTiles=0;
 
     // In camera-local space the two x walls of the pixel cone
@@ -150,10 +150,19 @@ class Tile {
                 f.row[k]={plane(c.up+c.forward*((y+1-c.height*.5)/c.focal)),
                           plane(c.up*(-1)+c.forward*((c.height*.5-y)/c.focal))};
             }
-            // One bit per plane, copied by value at every fork. For
-            // these finite boxes, ordered multiply/add is monotone
-            // in each signed coordinate. If the minimum passes so
-            // do both child boxes and every enclosed vertex.
+            // Neighbours form a wall twice, with opposite signs.
+            // Establish that on the actual rounded coefficients,
+            // including the affine offset, before transferring a proof.
+            for(const auto* axis:{&f.column,&f.row})for(int k=1;k<8;++k){
+                const Plane a=(*axis)[k-1][1],b=(*axis)[k][0];
+                curved::insist(a.n.x==-b.n.x&&a.n.y==-b.n.y&&a.n.z==-b.n.z&&a.h==-b.h,
+                               "rounded tile sides not opposite");
+                ++sharedWalls;
+            }
+            // The box maximum for one orientation is the negative
+            // minimum for the other. A strict rejection therefore
+            // certifies the opposite side on this box and both
+            // descendants. Only the near plane gets an extra minimum.
             auto visit=[&](auto&& self,int index,Mask mask,Mask proven)->void{
                 const auto& box=p.d->boxes[index];
                 ++nodes;scalarNodes+=std::popcount(mask);
@@ -163,7 +172,17 @@ class Tile {
                     ++nodePlanes;
                     const V v{q.n.x>0?box.hi.x:box.lo.x,q.n.y>0?box.hi.y:box.lo.y,
                               q.n.z>0?box.hi.z:box.lo.z};
-                    if(dot(q.n,v)+q.h< -1.e-8)return false;
+                    if(dot(q.n,v)+q.h< -1.e-8){
+                        if(id!=32){
+                            const int lane=id%16;
+                            if(lane!=0&&lane!=15){
+                                proven|=Mask{1}<<(lane<8?id+7:id-7);
+                                ++opposites;
+                            }
+                        }
+                        return false;
+                    }
+                    if(id!=32)return true;
                     ++minTests;
                     const V u{q.n.x>0?box.lo.x:box.hi.x,q.n.y>0?box.lo.y:box.hi.y,
                               q.n.z>0?box.lo.z:box.hi.z};
@@ -254,8 +273,9 @@ public:
         curved::insist(verified==bill.tests,"incomplete ray audit");
         bill.print();
         cout<<"tileInherited extraMin="<<minTests<<" skippedBoxes="<<boxReuse
-            <<" skippedFaces="<<faceReuse<<" totalPlaneDots="<<minTests+nodePlanes+points<<'\n';
-        curved::insist(boxReuse&&faceReuse,"no inherited plane proof");
+            <<" skippedFaces="<<faceReuse<<" sharedWalls="<<sharedWalls
+            <<" oppositeProofs="<<opposites<<" totalPlaneDots="<<minTests+nodePlanes+points<<'\n';
+        curved::insist(opposites&&boxReuse&&faceReuse,"no inherited plane proof");
         cout<<"tileWork scalarNodes="<<scalarNodes<<" nodes="<<nodes
             <<" scalarFaceBuilds="<<scalarLeaf<<" leafVisits="<<leaf
             <<" starts="<<started<<" backCulled="<<culled<<" prepared="<<prepared
