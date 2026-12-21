@@ -7,6 +7,8 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.animation.tests.conftest import pld_ir as executable  # noqa: F401
+from palladion.animation.tests.golden import Evaluated
 from palladion.plot._strip_sample import OutsideSamples
 from palladion.plot.regions import at_base
 from palladion.plot.scale import LinearBase, LogBase
@@ -192,3 +194,100 @@ def test_a_live_labels_last_resort_is_the_exact_retained_endpoint(ax):
     with _measured():
         label = ax.get_graph_label(g, "g", dot=True)
     np.testing.assert_allclose(at_base(label.dot.get_center(), "label"), ax.c2p(.2, 20.), atol=1e-10)
+
+
+@pytest.fixture(params=["parametric", "polar"])
+def cut_path(ax, request):
+    if request.param == "polar":
+        return ax.plot_polar_graph(lambda t: 1., theta_range=(0., 2.), discontinuities=[1.], dt=.25)
+    return ax.plot_parametric_curve(lambda t: (t, 1.), t_range=(0., 2.), discontinuities=[1.], dt=.25)
+
+
+def test_path_queries_use_the_retained_parameter_not_the_points_cartesian_x(ax, cut_path):
+    for t in (.75, 1.25):
+        np.testing.assert_allclose(ax.i2gp(t, cut_path), cut_path.function(t))
+        np.testing.assert_allclose(ax.i2gc(t, cut_path)[1], cut_path.underlying_function(t))
+    for t in (1., X.lift(1.), -1., np.array([0., 1.])):
+        with pytest.raises(OutsideSamples):
+            ax.i2gp(t, cut_path)
+        with pytest.raises(OutsideSamples):
+            ax.i2gc(t, cut_path)
+    inputs = np.array([0., .75, 1.25, 1.5])
+    np.testing.assert_allclose(ax.i2gp(inputs, cut_path), np.array([cut_path.function(t) for t in inputs]).T)
+    lines = ax.get_vertical_lines_to_graph(cut_path, num_lines=5, line_func=P.Line)
+    for line, t in zip(lines, (0., .375, .75, 1.625, 2.), strict=True):
+        np.testing.assert_allclose(line.get_end(), cut_path.function(t), atol=1e-12)
+
+
+def test_a_live_path_masks_even_constant_components_in_the_gap(ax, cut_path):
+    t = X.param()
+    xy = ax.i2gp(t, cut_path)[:2]
+    raw = ax.i2gc(t, cut_path)[1]
+    values = [*xy, *np.asarray(raw, dtype=object).flat]
+    assert all(math.isnan(float(v)) for v in X.substitute(values, {0: 1.}))
+    ends = [*cut_path.function(1.25)[:2], *np.atleast_1d(cut_path.underlying_function(1.25))]
+    assert list(map(float, X.substitute(values, {0: 1.25}))) == pytest.approx(ends)
+
+
+def test_a_cut_path_cannot_supply_a_cross_gap_edge_or_an_ambiguous_integrand(ax, cut_path):
+    with pytest.raises(ValueError, match="gap|discontinu"):
+        ax.get_area(cut_path)
+    with pytest.raises(ValueError, match="gap|discontinu"):
+        ax.get_area(ax.plot(lambda x: 3.), bounded_graph=cut_path, x_range=(0., P.ValueTracker(.5).value))
+    with pytest.raises(OutsideSamples):
+        ax.get_secant_slope_group(.75, cut_path, dx=.5)
+    with pytest.raises(NotImplementedError, match="axes.plot"):
+        ax.plot_antiderivative_graph(cut_path, samples=2)
+    with pytest.raises(NotImplementedError, match="axes.plot"):
+        ax.plot_derivative_graph(cut_path)
+
+
+def test_a_live_strip_height_disappears_only_inside_the_parameter_gap(ax, executable, tmp_path):
+    from palladion.plot.graphing import _strip_reader
+
+    g = ax.plot_parametric_curve(lambda t: (t, 1.), t_range=(0., 2.), discontinuities=[1.], dt=.25)
+    t = P.ValueTracker(.5)
+    height = _strip_reader(ax, g)(t.value)
+    dot = P.Dot(ax.c2p(0., X.where(abs(height) < math.inf, height, 0.)), key="height")
+    scene = P.Scene(fps=8)
+    scene.add(t, g, dot)
+    scene.play(t.animate(run_time=1., rate_func=P.linear).set_value(1.5))
+    ev = Evaluated(executable, scene, tmp_path)
+    for frame in range(9):
+        want = ax.c2p(0., 0. if 2 < frame < 6 else 1.)
+        np.testing.assert_allclose(ev.points("height", frame).mean(axis=0), want, atol=1e-6)
+
+
+def _falling_samples():
+    ax = P.Axes(x_range=(0, 4), y_range=(-8, 16), x_axis_config={"scaling": LinearBase(-1.)}, tips=False)
+    return ax, ax.plot(lambda x: x*x, samples=4, discontinuities=[2.], dt=.5)
+
+
+def test_falling_scale_chords_follow_increasing_data_x_at_knots_and_piece_ends():
+    ax, g = _falling_samples()
+    # x^2 on each half-unit chord has slope equal to the sum of the two ends.
+    xs = np.array([0., -.1, -.5, -.75, -1.5, -2.5, -3.5, -4.])
+    np.testing.assert_allclose(ax.slope_of_tangent(xs, g), [-.5, -.5, -.5, -1.5, -2.5, -5.5, -6.5, -7.5])
+    d = ax.plot_derivative_graph(g, samples=4)
+    assert ax.i2gc(0., d)[1] == pytest.approx(-.5)
+    with pytest.raises(OutsideSamples):
+        ax.i2gc(-2., d)
+
+
+def test_live_chords_on_a_falling_scale_use_the_same_data_order(executable, tmp_path):
+    ax, g = _falling_samples()
+    x = P.ValueTracker(-.1)
+    dot = P.Dot(ax.c2p(0., ax.slope_of_tangent(x.value, g)), key="slope")
+    scene = P.Scene(fps=10)
+    scene.add(x, g, dot)
+    scene.play(x.animate(run_time=1., rate_func=P.linear).set_value(-1.1))
+    ev = Evaluated(executable, scene, tmp_path)
+    for frame, slope in ((0, -.5), (4, -.5), (5, -1.5), (10, -2.5)):
+        np.testing.assert_allclose(ev.points("slope", frame).mean(axis=0), ax.c2p(0., slope), atol=1e-6)
+
+
+def test_bare_cut_curve_has_no_unambiguous_cartesian_input(ax):
+    g = P.ParametricFunction(lambda t: (t, t), t_range=(0., 2.), discontinuities=[1.], dt=.25)
+    for query in (ax.i2gp, ax.i2gc):
+        with pytest.raises(NotImplementedError, match="plot_parametric_curve"):
+            query(1., g)
