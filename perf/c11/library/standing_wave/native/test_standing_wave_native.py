@@ -9,6 +9,15 @@ from perf.c11 import suite
 from perf.c11.library.standing_wave.native import scene as shot
 
 
+def test_replacement_changes_workload_features_without_adding_an_origin():
+    old, = suite.catalog(["standing_wave"])["shots"]
+    new, = suite.catalog(["standing_wave_native"])["shots"]
+    assert "sampled-tables" in old["features"] and "sampled-tables" not in new["features"]
+    assert "expression-paths" in new["features"] and "interference" in new["features"]
+    with pytest.raises(ValueError):
+        suite.catalog([old["name"], new["name"]])
+
+
 def test_travelling_components_cancel_at_every_node_and_reverse_at_the_flat_hold():
     xs = np.arange(-6, 6.01, 1.5)
     a, b = shot.waves(xs, 800)

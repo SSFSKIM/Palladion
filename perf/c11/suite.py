@@ -130,6 +130,8 @@ def catalog(names):
     shots, gaps = [], {}
     for name, timeline in zip(names, timelines, strict=True):
         family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
+        if name == "standing_wave_native":
+            features = "phase-tracker expression-paths interference"
         source = "examples" if project == "examples" else "perf/c11/library"
         folder = ROOT/source/timeline
         script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"
