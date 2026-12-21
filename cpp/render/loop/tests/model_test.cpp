@@ -772,8 +772,8 @@ TEST(NamedCase, PackedTimeout) {
   EXPECT_GT(c.witness.lateVerdicts, 0u);
 }
 // A dead attempt's late GPU completion stamped on its position's record: only the interleavings where it comes after
-// the position's commit show a fault, and two paths that differ only there merge by the digest (the record's timestamps
-// are not in it), so the order is judged in the step that writes the stamp.
+// the position's commit show a fault. The digest keeps which timestamps are present, not their values, so their order is
+// judged in the step that writes the stamp.
 TEST(Mutant, GpuDoneOfDead) {
   expectRed(packedTimeout(true), Mutation::GpuDoneOfDead,
             "record: position 0 of job 1: its GPU completion, commit and sink completion are out of order");
@@ -1949,7 +1949,7 @@ TEST(Mutant, CoverAtAnswerOnly) {
 }
 TEST(Mutant, ReclaimForLiveOnly) { expectRed(cancelledRoomWaiter(), Mutation::ReclaimForLiveOnly, "no leak"); }
 // An attempt revoked and then cancelled keeps its first cause. A record that kept the last shows only on the
-// interleavings where both come, and a gone attempt's cause is not digested: a stamp is judged in the step that makes it.
+// interleavings where both come: a stamp is judged in the step that makes it.
 TEST(Mutant, LastCauseWins) { expectRed(cancelledRoomWaiter(), Mutation::LastCauseWins, "cause:"); }
 TEST(Mutant, LentSkipsCredit) { expectRed(lentMasterOverBacklog(), Mutation::LentSkipsCredit, "credit"); }
 TEST(Mutant, StagingKeptAfterCarrier) {
