@@ -3198,6 +3198,7 @@ class Build {
             if (!from || elided_[*P.nodes[*from].main]) continue;  // no product, or one inside a chain
             NeededInput in;
             in.reader = w;
+            in.node = v;
             in.port = port;
             in.element = e;
             in.product = *P.nodes[*from].main;
@@ -3225,6 +3226,8 @@ class Build {
       in.why = std::move(why);
       return std::string();
     };
+    if (!pp.recyclable)
+      return decline(Verdict::NotRecyclable, "its producer does not declare it recyclable (Fragment::recyclable)");
     std::uint32_t from = kNone;  // the unit's main work producing it
     for (std::uint32_t x : u.works) {
       const std::vector<std::uint32_t>& links = I_.works[x].links;
@@ -3238,8 +3241,6 @@ class Build {
                          ? std::string("it is stored shared (") + name(ans.answer) + ")"
                          : std::string("no work of this unit produces it"));
     }
-    if (!pp.recyclable)
-      return decline(Verdict::NotRecyclable, "its producer does not declare it recyclable (Fragment::recyclable)");
     // Recycled: the group of this reader that holds it is one whose slots are in `member`.
     const Recycle::Group* group = nullptr;
     std::size_t place = 0;
@@ -4290,7 +4291,7 @@ std::string Instance::print() const {
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
     if (!u.recycling.declined.empty()) o += "  recycle declined: " + u.recycling.declined + "\n";
     for (const NeededInput& in : u.needed)
-      o += "  needed product " + std::to_string(in.product) + " by node " + std::to_string(works[in.reader].node) +
+      o += "  needed product " + std::to_string(in.product) + " by node " + std::to_string(in.node) +
            " port " + std::to_string(in.port) + " element " + std::to_string(in.element) + ": " +
            (in.verdict == NeededInput::Verdict::Granted
                 ? std::to_string(in.region.width) + "x" + std::to_string(in.region.height) + " at (" +

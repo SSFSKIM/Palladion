@@ -1714,9 +1714,19 @@ void sites_follow_the_data(const Instance& in, const Plan& p, const Unit& u) {
     const auto it = granted.find(w.node);
     EXPECT_EQ(site.needed, it != granted.end() ? it->second : (Region{0, 0, w.width, w.height})) << "node " << w.node;
   }
-  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
-    if (is_view_product(u, p, s) && granted.count(p.products[u.slots[s].index].node))
+  // By the slots the granted views' own passes write: a slot reuse merged names its first user alone.
+  std::map<std::uint32_t, std::set<std::uint32_t>> held;  // granted node -> the slots of its product
+  for (std::uint32_t i = 0; i < u.passes.size(); ++i) {
+    if (u.passes[i].kind != PassSite::Kind::Work || !granted.count(in.works[u.passes[i].work].node)) continue;
+    for (std::uint32_t k = u.graph.passes[i].firstUse; k < u.graph.passes[i].firstUse + u.graph.passes[i].useCount; ++k) {
+      const std::uint32_t s = u.graph.uses[k].slot;
+      if (u.graph.uses[k].access == gpu::Access::Read || !is_view_product(u, p, s)) continue;
+      held[in.works[u.passes[i].work].node].insert(s);
       EXPECT_FALSE(u.graph.slots[s].kept || u.graph.slots[s].carried) << u.labels.slots[s];
+    }
+  }
+  EXPECT_EQ(held.size(), granted.size());
+  for (const auto& [node, slots] : held) EXPECT_EQ(slots.size(), 5u) << "node " << node;
 }
 
 // Each view's record callback sees what the fold states of its element, on every pass it records: the whole for an
@@ -1871,6 +1881,13 @@ TEST(RecycleNeeded, AViewOfADeclinedGroupIsNeededWholeForRecyclingsReason) {
       EXPECT_EQ(d->s.unit().needed.size(), 8u);
       EXPECT_TRUE(d->s.all(Verdict::NotRecycled, c.why));
       EXPECT_EQ(d->s.asked, 0u);
+      // The reader is the fold itself, also inside a fused form, whose work is named by its last link.
+      for (const NeededInput& x : d->s.unit().needed) {
+        EXPECT_EQ(x.node, fold_node(*d->s.made->planned.plan, 8));
+        EXPECT_NE(d->s.made->in.instance->print().find("  needed product " + std::to_string(x.product) + " by node " +
+                                                       std::to_string(x.node) + " port 0 element "),
+                  std::string::npos);
+      }
       // Each view's reason is its own where it has one.
       for (const NeededInput& x : d->s.unit().needed)
         if (d->s.unit().recycling.declined.find("product " + std::to_string(x.product) + " of node") != std::string::npos &&
@@ -1896,6 +1913,22 @@ TEST(RecycleNeeded, AViewNotDeclaredRecyclableSaysSo) {
     EXPECT_EQ(d->s.count(Verdict::NotRecyclable), 8u);
     EXPECT_TRUE(d->s.all(Verdict::NotRecyclable, "does not declare it recyclable"));
     EXPECT_EQ(d->s.asked, 0u);
+    // Also where the store holds it: published, then read.
+    for (const Answer a : {Answer::Publish, Answer::Read}) {
+      SCOPED_TRACE(name(a));
+      d->s.made->resolver->answer = a;
+      const Instantiated in = instantiate(d->s.made->ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      std::uint32_t said = 0;
+      for (const Unit& u : in.instance->units)
+        for (const NeededInput& x : u.needed) said += x.verdict == Verdict::NotRecyclable;
+      if (a == Answer::Publish) EXPECT_EQ(said, 8u);
+      EXPECT_EQ(in.instance->print().find("produced elsewhere"), std::string::npos);
+      Runner run(*d->w->td);
+      std::string e;
+      ASSERT_FALSE(run.run(*in.instance, d->s.made->ctx, &e).empty()) << e;
+      run.release();
+    }
   }
 }
 

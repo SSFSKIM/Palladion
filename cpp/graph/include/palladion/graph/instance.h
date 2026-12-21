@@ -566,12 +566,14 @@ struct NeededInput {
     AnsweredWhole, // the reader answered none, or the product's whole raster
     IdsDemanded,   // its producer writes its ids too
     NotRecycled,   // declared recyclable, and its group was declined: `why` is recycling's own reason
-    NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable)
-    ProducedElsewhere,  // no work of this unit produces it: read from the store, published by another unit, or carried
+    NotRecyclable, // no member of its producer's group declares it recyclable (Fragment::recyclable), wherever it is made
+    ProducedElsewhere,  // declared, and no work of this unit produces it: read, published by another unit, or carried
   };
   Verdict verdict = Verdict::AnsweredWhole;
-  std::uint32_t reader = 0, port = 0, element = 0;  // the reading work (Instance::works), its port and element
-  std::uint32_t product = 0;                        // the plan's
+  std::uint32_t reader = 0;             // the reading work (Instance::works)
+  std::uint32_t node = 0;               // the reading node, canonical: the work's, or the link of a fused form's
+  std::uint32_t port = 0, element = 0;  // the node's
+  std::uint32_t product = 0;            // the plan's
   Region region;    // Granted: the rectangle; else zero
   std::string why;  // not Granted: the reason, in words
 };
