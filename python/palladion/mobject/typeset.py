@@ -326,7 +326,7 @@ class Typeset(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _KIND = "math"
-    _READ_SETTLED = ("_correction", "_centred_ink", "_ink", "_ink_for")
+    _READ_SETTLED = ("_correction", "_centred_ink", "_ink", "_ink_for", "_seated", "_strut")
 
     def _request(self) -> TypesetRequest:
         return node_request(self.node, self._KIND)
@@ -390,6 +390,12 @@ class Typeset(VectorFamily, Mobject):
         """Called before a layout request describes this typeset in `container`'s layout
         (core node; as an item, or beneath a group item): a typeset no layout can place at
         build refuses here."""
+
+    def _layout_room(self):
+        """Where this typeset draws something else than what the layout measures of it: its
+        `ink` box and one holding its `raw` typeset box, in its own coordinates (a number's
+        arranged digits, `palladion.tex.numbers._Room`); None where they are one."""
+        return None
 
     def _in_container(self) -> bool:
         p = self.node.parent

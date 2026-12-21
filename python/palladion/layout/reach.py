@@ -42,7 +42,7 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import owner_of, reachable
 
 from . import members as _members
-from .measure import laid_out_by, measured_linear, uniform_scale
+from .measure import check_group_numbers, laid_out_by, measured_linear, uniform_scale
 
 _MIN_SCALE, _MAX_SCALE = 1.0 / 65536, 65536.0  # the typesetting interface's range (layout_state.h)
 
@@ -75,6 +75,8 @@ def record_pose(container, pose) -> None:
         if entering and (check := getattr(h, "_check_layout_item", None)) is not None:
             if (owner := laid_out_by(h.node, entering=entering)) is not None:
                 check(owner)
+        if entering and _is_container(h):
+            check_group_numbers(h, entering)
         hook = getattr(h, "_width_reached", None)
         if hook is not None and (giver := width_reaches(h)) is not None:
             hook(giver)

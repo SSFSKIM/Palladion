@@ -219,6 +219,12 @@ Change only `width=9.0` to `width=4.4` and run the script again. The words now t
 
 For a backdrop behind each in-flow item in a static grid, use `for item, box in grid.base_slots():` instead of reading each item separately. This asks for all the slots at once. Each `box` gives the space allotted to the item (`x0`, `y0`, `x1`, `y1`), its local origin (`origin_x`, `origin_y`) and its baseline, all in the container’s coordinates. These are the initial slots, before an item's extra shift or any animation. Items outside the flow have no slot and are omitted.
 
+A number with one value is an item like any other: `P.Flex(P.Integer(1234), chart, gap=.2)` reserves the room its digits take, including any `digit_buff_per_font_unit` you set, and `set_value` before the timeline gives it new room. Three cases are refused by name instead of being placed wrongly:
+
+- a number that follows a value: place it by the container with `next_to`;
+- a unit that hangs below the line, such as `unit=r"\text{ kg}"`: make the unit an item of its own, `P.Flex(P.Integer(5), P.MathTex(r"\text{kg}"), gap=.1, align="baseline")`;
+- a table or matrix whose wide number entries reach its edge: use `MathTex` entries, or place the table with `next_to`.
+
 ## Review the motion
 
 When reviewing a revision, check the mathematics at the cuts, the movement between them and the identity of what persists. A reference movie can help with spacing and rhythm. The equation, timing and intended relationships tell you whether this shot is right.

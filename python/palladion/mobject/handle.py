@@ -448,6 +448,12 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    def _copied_out(self, out: bool) -> None:
+        """On a copy whose owner was not copied, before its place under that owner is baked
+        into its own state (`copy_placed`): what an owner's layout wrote on it is then its
+        own. With False, before the same deep copy, reaching the owner too, takes that
+        place back out."""
+
     def _own_depths(self) -> np.ndarray:
         """The depths of the points this handle's node draws, in the node's coordinates
         (none of its own here): what `embed.refuse_off_plane` checks on an in-world plane."""

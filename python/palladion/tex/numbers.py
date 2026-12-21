@@ -39,6 +39,16 @@ placement (in its flow, or beneath a group item in it: at a static read of its t
 the hand-over, since the build would lay out every glyph the slots can show) and a
 background rectangle are refused by name.
 
+**A constant number in a layout container** is measured by the build as its equation's
+typeset box, which starts at the number's origin with the digits where the typesetter
+set them, not where the arrangement draws them. So while it is a container's item it
+takes the room of what it draws (`_Room`): its source ends in a space that makes the
+typeset box as wide as the arrangement, and its translation sets the digits down in that
+box, on the equation's baseline; both come off when it leaves. A unit the arrangement
+lifts off the line (Manim stands it on the digits' line, descender and all) fits no such
+box and is refused in the flow. Beneath a group item (a table's cell) its translation is
+the author's, so it is refused only where the equation's box would change the group's.
+
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
   in the number's own coordinates, where Manim rebuilds it upright and sizes it by
@@ -78,6 +88,7 @@ from __future__ import annotations
 
 import math
 import numbers
+from typing import NamedTuple
 
 import numpy as np
 
@@ -86,7 +97,7 @@ from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
 from palladion.mobject.tracker import ValueTracker
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
@@ -101,6 +112,38 @@ from .resolution import resolve
 from .source import Source
 
 _NAN_BOX = (math.nan, math.nan)
+_OFF_LINE = 0.06  # em: how far a layout may set a number's digits off its equation's baseline to fit a unit
+
+
+class _Room(NamedTuple):
+    """What a constant number's arrangement needs of a layout, in the number's own
+    coordinates (units): `ink`, the box `(x0, y0, x1, y1)` its glyphs are drawn in; `raw`,
+    one that holds its equation's typeset box; `offset`, the move that sets `ink` down in the
+    typeset box widened by `strut`, the TeX that ends its source; and whether it `fits`
+    that box's height."""
+
+    ink: tuple[float, float, float, float]
+    raw: tuple[float, float, float, float]
+    offset: tuple[float, float]
+    strut: str
+    fits: bool
+
+    def centre(self) -> np.ndarray:
+        x0, y0, x1, y1 = self.ink
+        return np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
+
+
+def _room(ink, raw, em: float, baseline: float) -> _Room:
+    """The room for `ink` in an equation whose ink is `raw`; `baseline` is the vertical
+    move that puts the digits back on the equation's."""
+    strut = ((ink[2] - ink[0]) - (raw[2] - raw[0])) / em
+    dy = max(raw[1] - ink[1], min(raw[3] - ink[3], baseline))  # inside the equation's height
+    fits = ink[3] + dy <= raw[3] + 1e-9 and abs(dy - baseline) <= _OFF_LINE * em
+    # The provider reports no advance: a side bearing is under a tenth of an em.
+    return _Room(ink, (0.0, raw[1], raw[2] + 0.1 * em, raw[3]), (raw[0] - ink[0], dy),
+                 f"\\hspace{{{strut:.9f}em}}", fits)
+
+
 # A glyph node's paint, which a number's own paint sets on every glyph.
 _PAINT_KEYS = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width",
                          "z_index", "sheen_factor", "sheen_direction"))
@@ -493,17 +536,90 @@ class DecimalNumber(SingleStringMathTex):
             from palladion.layout.measure import label
 
             raise self._unplaceable(label(container))
+        if self._in_container():
+            from palladion.layout.measure import flowing
+
+            self._posed_in = not flowing(self.node)  # asked of one out of the flow only as a pose brings it in
+            self._typeset_frame()  # its source and place as an item, before the layout reads them
+            if not self._layout_room().fits:
+                raise self._off_the_line(container)
 
     def _hand_over(self) -> None:
-        """A following number a layout would measure is refused here, read or not: the build
-        would lay out every character it can show (`_unplaceable`)."""
+        """A number a layout would measure as what it does not draw is refused here, read or
+        not (`_check_layout_item`)."""
+        self.__dict__.pop("_posed_in", None)  # the last build's poses
         super()._hand_over()
-        if self.__dict__.get("_follow") is not None:
-            from palladion.layout.measure import label, laid_out_by
+        from palladion.layout.measure import laid_out_by
 
-            container = laid_out_by(self.node)
-            if container is not None:
-                raise self._unplaceable(label(container))
+        container = laid_out_by(self.node)
+        if container is not None:
+            self._check_layout_item(container)
+
+    def _off_the_line(self, container) -> NotImplementedError:
+        from palladion.layout.measure import label
+
+        shown = self.tex_string if self.unit is None else self.unit
+        return NotImplementedError(
+            f"{type(self).__name__} showing {self._describe()}: its unit {shown!r} stands on the digits' line as "
+            f"Manim arranges it, which lifts it out of the height {label(container)} gives the number: give the unit "
+            f"as its own item beside the number (`Flex(number, MathTex({shown!r}), align=\"baseline\")`), or place "
+            "the number by the container instead with next_to")
+
+    def _layout_room(self):
+        return None if self.__dict__.get("_follow") is not None else self.__dict__.get("_room")
+
+    def _typeset_source(self) -> str:
+        return super()._typeset_source() + self.__dict__.get("_strut", "")
+
+    def _seat(self, room: _Room | None) -> None:
+        """Sets the number down in `room`, or (None) back about its own origin, under what
+        the author's moves add: only its translation and the end of its source change, so
+        what was read of its glyphs still holds.
+
+        The author's offset is where its centre went from where its value put it
+        (`_drift`: a value set with an edge kept moves the centre, and is no move of the
+        author's), so scaling or turning it about its centre leaves it in its slot, as it
+        leaves an equation, which is centred on its origin."""
+        was, offset = self.__dict__.get("_seated"), None if room is None else room.offset
+        if offset != was:
+            M, home = frame_of(self).M, self._room.centre()
+            v = np.zeros(3)
+            for at, sign in ((was, -1), (offset, 1)):
+                if at is not None:
+                    v += sign * (M @ (np.array([*at, 0.0]) + home) - self._drift)
+            t = authored(self.node, "translation")  # beneath any clips, which start from it
+            self.node.translation = tuple(add(t[i], v[i]) for i in range(3))
+            self._seated = offset
+        strut = "" if room is None else room.strut
+        if strut != self.__dict__.get("_strut", ""):
+            self._strut = strut
+            self.node.source = self._typeset_source()
+
+    def _copy_companions(self) -> list:
+        if self._in_container():
+            self._typeset_frame()  # seated before its node is copied: a copy taken out keeps that place
+        return super()._copy_companions()
+
+    def _copied_out(self, out: bool) -> None:
+        """Copied out of its container, the place it had in its slot is the copy's own."""
+        if out:
+            self._copied_seat, self._seated = self.__dict__.get("_seated"), None
+        else:
+            self._seated = self.__dict__.pop("_copied_seat", None)
+
+    def _uncentre(self) -> None:
+        """In a container's slot, takes the room its digits need (`_Room`). Out of the flow it
+        has no slot (unless a pose gives it one) and stands where the author put it."""
+        from palladion.layout.measure import flowing
+
+        super()._uncentre()
+        if (room := self._layout_room()) is not None:
+            self._seat(room if flowing(self.node) or self.__dict__.get("_posed_in") else None)
+
+    def _center_on_ink(self) -> None:
+        """Outside one, stands where Manim's constructor and the author put it."""
+        self._seat(None)
+        super()._center_on_ink()
 
     def _point_groups(self, anchors: bool) -> list:
         """A following number's extent: its box at its value as it stands now (every read at
@@ -585,6 +701,15 @@ class DecimalNumber(SingleStringMathTex):
         for part, offset in plans[0]:
             for g in part.submobjects:
                 frame_of(g).edit(np.identity(3), None, offset)
+        role = {id(part): r for part, (r, _) in zip(self._parts, shown, strict=True)}
+        baseline = next(-offset[1] for part, offset in plans[0] if role[id(part)] == "digit")
+        pts = np.vstack([a for g in self._glyphs if g.item.ink is not None for a, _ in g._local_groups()])
+        em = self.node.style.font_size
+        was, M = self.__dict__.get("_room"), frame_of(self).M
+        self._room = _room((*pts.min(axis=0)[:2].tolist(), *pts.max(axis=0)[:2].tolist()),
+                           tuple(c * em for c in self._structure.ink), em, baseline)
+        moved = M @ (self._room.centre() - (0.0 if was is None else was.centre()))
+        self._drift = self.__dict__.get("_drift", 0.0) + moved
         # What each glyph's node states once arranged, its paint aside: an animation of the
         # value refuses a glyph edited on its own since (`_animated`).
         self._arranged = _arranged(self._glyphs)
@@ -731,6 +856,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._revision = old + 1
                 self.number = number
                 self._source = Source(parts, "")
+                self._strut = ""  # a layout asks for the new digits' room when it next measures it
                 self._resolution = resolve(self._source, ())
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)
@@ -811,6 +937,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._follow = _Follow(fmt, tracker, anchor, edge)
                 self._PARTS = False
                 self._source = Source([self._follow.composition.source], "")
+                self._strut = ""
                 self._resolution = resolve(self._source, ())
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)

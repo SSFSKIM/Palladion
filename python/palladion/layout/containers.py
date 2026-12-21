@@ -317,6 +317,7 @@ class _Container(LayoutOwner):
         for `reach.width_reaches` (this build's compile declares its own)."""
         super()._hand_over()
         _reach.begin_build(self)
+        measure.check_group_numbers(self)
 
     def _guard(self, subject: str) -> None:
         """Raises the container guard when a container anywhere in this one's layout tree is

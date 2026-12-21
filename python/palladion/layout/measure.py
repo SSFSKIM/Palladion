@@ -404,6 +404,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
     xs: list[float] = []
     ys: list[float] = []
     typeset: list = []
+    arranged: list = []  # the numbers, and the ink of every other typeset beside them
     stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
     while stack:
         c, above = stack.pop()
@@ -418,6 +419,8 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
         a = _mul(above, _affine(c))
         if isinstance(c, (Equation, Text)):
             typeset.append((_node_request(c) if h is None else h._request(), float(c.style.font_size), a))
+            if h is not None:
+                arranged.append((h, a))
         elif isinstance(c, Path):
             for x, y in c.points.reshape(-1, 2):
                 px, py = _put(a, float(x), float(y))
@@ -431,7 +434,66 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
                             "item of its own, or place the group by its transform outside the container")
         stack.extend((k, a) for k in reversed(c.children))
     bounds = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+    _check_arranged(n, item_of, bounds, arranged)
     return GroupExtent(bounds, tuple(typeset))
+
+
+def _box_under(a, box) -> tuple[float, float, float, float]:
+    pts = [_put(a, x, y) for x in (box[0], box[2]) for y in (box[1], box[3])]
+    return _union([(x, y, x, y) for x, y in pts])
+
+
+def _union(boxes) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = zip(*boxes)
+    return min(x0), min(y0), max(x1), max(y1)
+
+
+def _check_arranged(n: Node, item_of: Node, bounds, typesets) -> None:
+    """Refuses group item `n` where the stage would give it another box than the one it
+    draws: beneath a group it adds each number's typeset box (`Items::contribute`), not
+    its arranged digits (`Typeset._layout_room`). A box that lies within the rest of the
+    group (a cell inside its table's lines) changes nothing."""
+    if all(h._layout_room() is None for h, _ in typesets):
+        return
+    rest = [] if bounds is None else [bounds]
+    numbers = []
+    for h, a in typesets:
+        if (room := h._layout_room()) is None:
+            rest.append(_box_under(a, h._ink_box()))
+        else:
+            numbers.append((h, _box_under(a, room.raw), _box_under(a, room.ink)))
+    taken, drawn = (_union(rest + [x[i] for x in numbers]) for i in (1, 2))
+    if max(abs(p - q) for p, q in zip(taken, drawn)) <= 1e-6:
+        return
+
+    def beyond(x) -> float:
+        return max(max(d - t if i < 2 else t - d, 0.0) for i, (t, d) in enumerate(zip(x[1], drawn)))
+
+    h = max(numbers, key=beyond)[0]
+    raise NotImplementedError(
+        f"{type(h).__name__} showing {h._describe()}: it is beneath {label(n)}, which {label(item_of)} lays out as one "
+        "box, and the layout would count the number as its equation typesets it, not where its digits are arranged, so "
+        f"the box would not be the one {label(n)} draws: place {label(n)} by the container instead with next_to, give "
+        "these entries as MathTex (a `Matrix` or `MathTable`), or take it out of the flow (`row.layout(item, "
+        "in_flow=False)`)")
+
+
+def check_group_numbers(container, entering: set[int] | None = None) -> None:
+    """`_check_arranged` of `container`'s group items in the flow on the base, or among those
+    `entering` it in a pose, whether or not anything read the layout."""
+    groups = [n for n in container.node.children if n.KIND == fb.NodeKind.Group
+              and (flowing(n) if entering is None else id(n) in entering)]
+    if not groups:
+        return
+    found = {id(h.node): h for h in reachable([container]) if isinstance(h, Typeset)}
+    for n in groups:
+        stack = list(n.children)
+        while stack:
+            c = stack.pop()
+            if (h := found.get(id(c))) is not None and h._layout_room() is not None:
+                _group_extent(n, container.node, lambda: found)
+                break
+            stack.extend(c.children)
 
 
 def _node_request(n: Node) -> TypesetRequest:

@@ -272,8 +272,8 @@ def _number_state(d, provider) -> dict:
 def test_a_glyph_replaced_by_set_value_is_refused_and_its_number_left_as_a_still_scene_leaves_it(
         provider, contained) -> None:
     """A glyph the number's `set_value` replaced is refused at the hand-over. Its number,
-    handed over first as its owner, keeps no trace of it but its placement, as when the
-    number is on the scene: nothing measured or declared beyond that. (A part it replaced
+    whose own hand-over the refusal comes before, keeps no trace of it, and is placed as
+    when the number is on the scene: nothing measured or declared beyond that. (A part it replaced
     is refused sooner, when the animation takes it.)"""
     def made():
         d, flex = _placed(lambda: DecimalNumber(3.14), contained=contained)
@@ -295,6 +295,8 @@ def test_a_glyph_replaced_by_set_value_is_refused_and_its_number_left_as_a_still
     provider.asked.clear(), provider.inks.clear()
     with pytest.raises(ValueError, match="replaced when its .*value was set"):
         s.to_wire()
+    assert "_seated" not in d.__dict__  # refused before the number's own hand-over, which seats it in its slot
+    d._hand_over()
     assert _number_state(d, provider) == want
 
 

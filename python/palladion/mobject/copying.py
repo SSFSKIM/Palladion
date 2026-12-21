@@ -166,11 +166,13 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
             if baked is not None:
                 A, b = baked
                 Ai = np.linalg.inv(A)
+                memo[id(orig)]._copied_out(False)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
             continue
         if o is None or id(o) in memo:
             continue
         A, b = scene_affine(orig)
+        memo[id(orig)]._copied_out(True)
         _bake(orig, memo, A, point(b), held)
         memo[("placed", id(orig))] = (A, b)
     return new
