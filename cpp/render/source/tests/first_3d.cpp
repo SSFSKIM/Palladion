@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "fixed_store.h"
+#include "loop_rate.h"
 #include "palladion/eval/scene.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
@@ -143,14 +144,17 @@ void register_old_encode(graph::Registry& registry) {
 
 void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& scene,
               const fs::path& out, U first, U count, const media::VideoFormat& format, U steps,
-              std::string_view mode, const ir::Hash& build) {
+              std::string_view mode, const ir::Hash& build, std::string_view arm) {
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
-  view3d::register_view3d(registry);
-  if (mode == "default-contraction" || mode == "both")
+  const bool restricted = arm == "regions";
+  view3d::register_view3d(registry, restricted ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored);
+  if (restricted)
+    source::rate::active_tiles(registry, regions::register_composite);
+  else if (mode == "default-contraction" || mode == "both")
     regions::testing::default_contraction(registry);
   else
     regions::register_composite(registry);
@@ -177,6 +181,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
                                        graph::device_fingerprint_hash(d.facts()), scene::math_library_identity()});
   job.spec.id = 1;
   job.spec.streams.push_back({count, 0});
+  if (!arm.empty())
+    return source::rate::run(d, job, scene, first, format, out, mode == "lavapipe" ? "verify" : mode, arm);
   std::vector<std::int64_t> frames(count);
   std::iota(frames.begin(), frames.end(), std::int64_t(first));
   auto workers = std::make_shared<source::SceneWorkers>(scene);
@@ -250,14 +256,19 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 9, "usage: pld-first-3d PACKAGE DIR FIRST COUNT WIDTH HEIGHT STEPS "
-                     "trace|lavapipe|hardware|default-contraction|old-encode|both");
+  require(argc == 9 || argc == 10, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
+                                  "trace|lavapipe|hardware|default-contraction|old-encode|both or "
+                                  "verify|lavapipe|rate|profile plain|regions");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
-  require(trace || mode == "lavapipe" || mode == "hardware" || control, "unknown executor");
+  const std::string_view arm = argc == 10 ? argv[9] : "";
+  const bool timed = mode == "rate" || mode == "profile";
+  require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
+                    : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions"),
+          "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
@@ -268,7 +279,8 @@ int main(int argc, char** argv) try {
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
-  options.validation = !trace;
+  options.validation = !trace && !timed;
+  options.submissionTiming = mode == "profile";
   if (mode == "lavapipe") options.adapter = "llvmpipe";
   auto d = trace ? gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore)
                  : gpu::Device::create(options, &why);
@@ -277,12 +289,15 @@ int main(int argc, char** argv) try {
   std::cerr << mode << " adapter=" << d->facts().adapter << " driver=" << d->facts().driver
             << " validation: api=" << state.api << " shader=" << state.shader << " " << state.detail << '\n';
   if (!trace) {
-    require(state.api && (d->facts().backend != gpu::Backend::Metal || state.shader), "validation required");
+    if (timed)
+      require(!state.on(), "validation is active during a rate run");
+    else
+      require(state.api && (d->facts().backend != gpu::Backend::Metal || state.shader), "validation required");
     require(d->facts().executor == (mode == "lavapipe" ? gpu::Executor::Cpu : gpu::Executor::Hardware),
             "unexpected executor");
   }
   try {
-    exercise(*d, scene, argv[2], first, count, format, steps, mode, build);
+    exercise(*d, scene, argv[2], first, count, format, steps, mode, build, arm);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {
