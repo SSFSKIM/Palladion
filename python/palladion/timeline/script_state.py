@@ -313,6 +313,23 @@ class _Unknown:
         return kind == "whole" or kind in self.reads
 
 
+class _ShadowUnavailable(Exception):
+    """A handle cannot stand in an independent snapshot of this play."""
+
+
+def _shadow_family(h):
+    # Check before copying any member into the shared memo. Catching
+    # _copied() afterwards could leave a partial answer for another play.
+    from palladion.mobject.copying import _handles
+
+    family = _handles(h)
+    for member in family:
+        refusal = getattr(type(member), "_copy_refusal", None)
+        if refusal is not None and (why := refusal(member)):
+            raise _ShadowUnavailable(why)
+    return family
+
+
 class ScriptState:
     """One play-form scene's shadows (the module's docstring)."""
 
@@ -337,17 +354,17 @@ class ScriptState:
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             return got
-        from palladion.mobject.copying import _handles, copy_placed
+        from palladion.mobject.copying import copy_placed
         from palladion.mobject.plain_reads import Off
 
         top = _top(h)
         with Off():  # a copy reads what the objects hold, never the script's state
-            family = _handles(top)
+            family = _shadow_family(top)
             copy_placed(top, self.memo, family=family)
             self.pinned.extend(family)
             got = self.memo.get(id(h))
             if got is None:  # not reached from its owner (a part an owner holds beside its members)
-                family = _handles(h)
+                family = _shadow_family(h)
                 copy_placed(h, self.memo, family=family)
                 self.pinned.extend(family)
                 got = self.memo[id(h)]
@@ -437,7 +454,11 @@ class ScriptState:
             for leaf in acting:
                 if self._settle(leaf):
                     self._answers.clear()  # a read inside a replay may have kept an answer this edit changes
-                    self._carry_out(leaf)
+                    try:
+                        self._carry_out(leaf)
+                    except _ShadowUnavailable as e:
+                        self.mark_unknown(leaf.decision.subject, leaf.item,
+                                          f"has no independent snapshot at the script's line ({e})")
         finally:
             self._frozen.pop()
             self._answers.clear()
@@ -910,7 +931,8 @@ class ScriptState:
         source, target = item.mobjects[0], item.target_mobject
         self._freeze(source)
         with Off():
-            worn = copy_placed(self.state(target), {})
+            at_start = self.state(target)
+            worn = copy_placed(at_start, {}, family=_shadow_family(at_start))
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:] + _owners_above(source):

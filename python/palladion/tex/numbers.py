@@ -455,13 +455,17 @@ class DecimalNumber(SingleStringMathTex):
         self._refuse_following(f"select_term({term!r})")
         return super().select_term(term, occurrence)
 
+    def _copy_refusal(self) -> str | None:
+        if self.__dict__.get("_follow") is not None:
+            return (f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
+                    "so an animation of the original's value would move the copy's digits too")
+        return None
+
     def _copied(self) -> None:
         super()._copied()
-        if self.__dict__.get("_follow") is not None:
-            raise NotImplementedError(
-                f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
-                "so an animation of the original's value would move the copy's digits too: make a second number "
-                "of the same value (DecimalNumber(number.get_value()))")
+        if why := self._copy_refusal():
+            raise NotImplementedError(why + ": make a second number of the same value "
+                                      "(DecimalNumber(number.get_value()))")
 
     def _following_box(self) -> tuple:
         """`(left, right, bottom, top)` of the following number, in its own coordinates:
