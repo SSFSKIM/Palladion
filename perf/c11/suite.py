@@ -126,6 +126,7 @@ def _inputs(path):
 # Never change the input digest of a historical study when adding a cut.
 NATIVE_CUTS = {name + "_native": name for name in (
     "recap", "area_scale", "row_swap", "standing_wave", "mvt", "tangent", "linearity",
+    "tetrahedron", "projectile",
 )}
 
 
@@ -138,6 +139,8 @@ def catalog(names):
         family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
         if name == "standing_wave_native":
             features = "phase-tracker expression-paths interference"
+        elif name == "projectile_native":
+            features = "expression-paths trail vectors replay"
         source = "examples" if project == "examples" else "perf/c11/library"
         folder = ROOT/source/timeline
         script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"

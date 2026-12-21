@@ -13,6 +13,17 @@ from perf.c11 import suite
 from perf.c11.library.projectile.native import scene as shot
 
 
+def test_catalog_distinguishes_flight_work_from_the_baked_replay():
+    original, = suite.catalog(["projectile"])["shots"]
+    replay, = suite.catalog(["projectile_native"])["shots"]
+    assert "sampled-tables" in original["features"]
+    assert "sampled-tables" not in replay["features"]
+    assert "expression-paths" in replay["features"]
+    assert replay["project"] == original["project"]
+    with pytest.raises(ValueError):
+        suite.catalog(["projectile", "projectile_native"])
+
+
 def test_trail_passes_through_the_flown_poses_and_stops_one_step_short():
     with using_measure_provider(FakeStructures()):
         ax = shot.flight_axes()
