@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cstdint>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,18 +28,29 @@ struct Scenario {
   unsigned carried = 0;
   Bytes charge(unsigned i) const { return ((bytes[i] + 255) / 256) * 256; }
 };
+// The fixture has at most four keys. Zero is no live generation;
+// nonzero entries retain the exact generation, not a count or key mask.
+using Generations = std::array<std::uint64_t, 4>;
+enum class Drain { None, Once, RoomMismatch, TickMismatch, Unbalanced };
+struct Restart {
+  Generations former{}, winner{};
+  unsigned adopted = 0, taken = 0;
+  bool reads = false, waiters = false, linked = true;
+};
 struct Point {
   unsigned key = 0, generation = 0;
   Reply reply = Reply::Keep;
   bool acquired = false, never = false;
   Bytes held = 0, used = 0, request = 0;
   Wait ticket = Wait::None, arm = Wait::None;
-  std::set<std::pair<unsigned, unsigned>> pins;
+  Generations pins{};
 };
 struct Path {
   std::vector<Point> asks;
   unsigned evictable = 0;
-  unsigned retiredStillHeld = 0;
+  unsigned retiredStillHeld = 0, claimedStillHeld = 0;
+  Drain drain = Drain::None;
+  Restart restart;
   bool noted = false;
   Decision decision = Decision::Superseded;
   bool retiredPark = false;
@@ -55,6 +65,7 @@ struct Path {
 // Read nor a carried edge exposes dependencies along that path.
 inline Path derive(const Scenario& s, bool stopAtRefusal = false, bool inlinePublish = false) {
   Path path;
+  path.asks.reserve(s.n);
   Point p;
   for (unsigned i = 0; i < s.n; ++i) {
     if (s.state[i] != Availability::Absent) p.used += s.charge(i);
@@ -90,7 +101,7 @@ inline Path derive(const Scenario& s, bool stopAtRefusal = false, bool inlinePub
         }
         if (p.reply != Reply::Keep) {
           p.held += s.charge(i);
-          p.pins.emplace(i, 1);
+          p.pins[i] = 1;
         }
       }
       path.asks.push_back(p);
@@ -115,6 +126,23 @@ inline Path derive(const Scenario& s, bool stopAtRefusal = false, bool inlinePub
   else if (p.ticket == Wait::Budget && p.held + p.request > s.limit) path.decision = Decision::Impossible;
   else path.decision = Decision::Waiting;
   path.retiredPark = s.takeoverParked;
+  if (stale || s.takeoverParked) {
+    // Each acquisition owns a claim, including the refused creation.
+    // The winner takes the first. Only a consumed Wait has adopted the
+    // remaining claims. Neither restart inherits old reads or waiters.
+    auto& r = path.restart;
+    for (const auto& point : path.asks) {
+      if (!point.acquired) continue;
+      if (!r.taken) {
+        r.taken = bit(point.key);
+        r.winner[point.key] = point.generation + 1;
+      } else if (s.takeoverParked) {
+        r.adopted |= bit(point.key);
+        r.former[point.key] = point.generation;
+      }
+    }
+    if (path.result != Wait::None) path.drain = Drain::Once;
+  }
   return path;
 }
 
@@ -140,7 +168,19 @@ inline std::string compare(const Path& want, const Path& got) {
   if (want.decision != got.decision)
     return want.decision == Decision::Superseded ? "D3 verdict" : "finality decision";
   if (want.retiredPark != got.retiredPark) return "D3 parked request";
+  if (want.drain != got.drain) {
+    if (got.drain == Drain::RoomMismatch) return "D3 Room accounting";
+    if (got.drain == Drain::TickMismatch) return "D3 Tick lost subscription";
+    return "D3 retirement count";
+  }
+  const auto& a = want.restart;
+  const auto& b = got.restart;
+  if (a.reads != b.reads) return "D3 reads survived restart";
+  if (a.waiters != b.waiters) return "D3 waiters survived restart";
+  if (a.former != b.former || a.winner != b.winner || a.adopted != b.adopted || a.taken != b.taken || !b.linked)
+    return "D3 ownership after takeover";
   if (want.evictable != got.evictable) return "D4 worker return";
+  if (want.claimedStillHeld != got.claimedStillHeld) return "D4 claimed generation held by worker";
   if (want.retiredStillHeld != got.retiredStillHeld) return "D4 retired generation still held";
   return {};
 }

@@ -92,6 +92,10 @@ struct Plans {
 };
 }  // namespace products
 
+// Focused fault cases force each side of the subscription hand-off.
+// The full family uses whichever event the real layer delivered first.
+enum class Delivery { Automatic, Room, Tick };
+
 struct EngineTestPeer {
   // Also drive a whole failing job: both real creation tickets must
   // drain even though neither can fire until its owner's first pin drops.
@@ -171,7 +175,87 @@ struct EngineTestPeer {
     EXPECT_EQ(dev.errorCount(), 0u);
   }
 
-  static products::Path drive(products::Plans& plan, const products::Scenario& s, Mutation mutation, bool winnerWalk = false) {
+  static products::Restart ownership(const Core& c, AttemptId producer, AttemptId winner, const auto& index) {
+    // Sample while both attempts still exist. Cancellation would
+    // erase exactly the obsolete memberships we need to detect.
+    const auto* former = c.attempt(producer);
+    const auto* head = c.attempt(winner);
+    if (!former || !head) throw std::runtime_error("attempt disappeared during takeover");
+    products::Restart r;
+    const auto capture = [&](const auto& a, products::Generations& gens, unsigned& adopted) {
+      for (auto [k, g] : a.claims) {
+        if (!g || gens[index(k)]) throw std::runtime_error("invalid or duplicate claim");
+        gens[index(k)] = g;
+        const auto& claim = c.claims().at(k);
+        r.linked &= claim.gen == g && claim.producer == a.id && claim.state == ClaimState::Claimed;
+      }
+      for (Key k : a.adopted) adopted |= products::bit(index(k));
+    };
+    capture(*former, r.former, r.adopted);
+    capture(*head, r.winner, r.taken);
+    r.reads = !former->reads.empty() || !former->ownReads.empty();
+    for (const auto& [k, claim] : c.claims()) {
+      if (claim.state == ClaimState::Claimed) {
+        if (claim.producer == producer) r.linked &= r.former[index(k)] == claim.gen;
+        if (claim.producer == winner) r.linked &= r.winner[index(k)] == claim.gen;
+      }
+      r.waiters |= std::ranges::find(claim.waiters, producer) != claim.waiters.end();
+    }
+    return r;
+  }
+
+  static void runReclaims(Engine& e, std::vector<Effect>& effects) {
+    for (const auto& x : effects)
+      if (x.kind == Effect::Kind::Reclaim) e.execSched(x);
+    std::erase_if(effects, [](const Effect& x) { return x.kind == Effect::Kind::Reclaim; });
+  }
+
+  static products::Drain drain(Engine& e, const Effect& work, const Event& d, bool consumedRoom,
+                               std::vector<Effect>& effects) {
+    using products::Drain;
+    Core& c = e.core_;
+    // The subscription outlives its owner, not its Room. Tick alone
+    // must leave an ownerless request until the real detach or Room.
+    const auto q = work.req;
+    const auto entry = c.pending_.find(q);
+    const bool pending = entry != c.pending_.end();
+    Drain status = Drain::Once;
+    if (consumedRoom) {
+      if (pending || c.productWaiters_ != 0) status = Drain::RoomMismatch;
+    } else if (!pending || entry->second.att || !entry->second.roomWait ||
+               entry->second.kind != work.kind || entry->second.deviceProduct != (d.obstacle == Obstacle::Device) ||
+               c.productWaiters_ != 1) status = Drain::TickMismatch;
+
+    // A superseded budget wait (before answer consumption) has no
+    // Device detach. Grant real credit, so even a store of claimed
+    // generations cannot hold the callback indefinitely.
+    if (d.obstacle == Obstacle::Root) e.dev_.derivedBudget().setLimit(1 << 16);
+    unsigned rooms = consumedRoom, detaches = 0;
+    for (unsigned n = 0;; ++n) {
+      if (n >= 16) throw std::runtime_error("subscription did not drain");
+      runReclaims(e, effects);
+      Event event;
+      if (!e.takePosted(event)) break;
+      if (event.kind == Event::Kind::Room) {
+        if (event.req != q) throw std::runtime_error("foreign Room");
+        ++rooms;
+      }
+      for (Req retired : event.detached) {
+        if (event.kind != Event::Kind::Reclaimed || retired != q || d.obstacle != Obstacle::Device)
+          throw std::runtime_error("foreign detach");
+        ++detaches;
+      }
+      c.step(event, effects);
+    }
+    const auto& tickets = *e.productTickets_;
+    if (status == Drain::Once && (rooms + detaches != 1 || c.productWaiters_ || c.pending_.contains(q) ||
+        c.earlyRoom_.contains(q) || tickets.registered != 1 || tickets.called != rooms || tickets.detached != detaches))
+      status = Drain::Unbalanced;
+    return status;
+  }
+
+  static products::Path drive(products::Plans& plan, const products::Scenario& s, Mutation mutation,
+                              bool winnerWalk = false, Delivery delivery = Delivery::Automatic) {
     using namespace products;
     plan.bytes = s.bytes;
     auto& td = *plan.w.td;
@@ -211,6 +295,7 @@ struct EngineTestPeer {
     const auto work = *it;
     const auto winner = c.winnerAttempt();
     const auto other = c.current(1, 0, 2);
+    std::array<std::weak_ptr<gpu::Product>, 4> handles;
     for (const auto& [hash, i] : plan.ids) {
       const Key key = id(i);
       e.keys_.emplace(hash, key);
@@ -224,13 +309,14 @@ struct EngineTestPeer {
       component.bytes = s.bytes[i];
       auto p = dev.product(budget, {component}, "prior");
       if (p->state() == gpu::ProductState::Refused) throw std::runtime_error(p->refusal());
+      handles[i] = p;
       e.products_[{key, 1}] = {std::move(p), {1}};
     }
     budget.setLimit(s.limit);  // a lowered limit leaves previous holdings charged
     Path path;
+    path.asks.reserve(s.n);
     Key first = 0, making = 0;
     std::shared_ptr<gpu::Product> tail;
-    std::array<std::weak_ptr<gpu::Product>, 4> created;
     const auto arm = [](Obstacle o) {
       if (o == Obstacle::Root) return Wait::Budget;
       if (o == Obstacle::Device) return Wait::Device;
@@ -240,7 +326,17 @@ struct EngineTestPeer {
     hooks.before = [&](Key k) {
       if (!first) first = k;
       making = k;
-      td.refuseAllocationsAfter(int(index(k)) == s.refuse ? 0 : ~0ull);
+      const bool refuse = int(index(k)) == s.refuse;
+      td.refuseAllocationsAfter(refuse ? 0 : ~0ull);
+      if (refuse && delivery == Delivery::Tick) {
+        // A first refusal can wake with its cohort. Refuse an isolated
+        // make first so the worker enters gated with a real charge held.
+        gpu::ComponentDesc component;
+        component.kind = gpu::SlotKind::Bytes;
+        component.bytes = s.bytes[index(k)];
+        auto prior = dev.product(budget, {component}, "gate");
+        if (!prior->refused().waits()) throw std::runtime_error("gate did not refuse");
+      }
     };
     hooks.after = [&](Key key, std::uint64_t gen, const graph::Resolution& r,
                       const ProductWalk& walk, const gpu::RoomTicket& t) {
@@ -261,13 +357,17 @@ struct EngineTestPeer {
       p.arm = arm(walk.obstacle);
       p.request = t.bytes();
       if (p.request != walk.request || bool(t) != walk.waiting) throw std::runtime_error("ticket changed");
-      for (const auto& [kg, entry] : e.products_)
-        if (entry.first.use_count() > 1) p.pins.emplace(index(kg.first), kg.second);
+      std::size_t pins = 0;
+      for (const auto& [kg, entry] : e.products_) {
+        if (entry.first.use_count() == 1) continue;
+        p.pins[index(kg.first)] = kg.second;
+        ++pins;
+      }
       for (const auto& [k, g] : walk.pins)
-        if (!p.pins.contains({index(k), g})) throw std::runtime_error("unbacked pin");
-      if (p.pins.size() != walk.pins.size()) throw std::runtime_error("unaccounted pin");
+        if (!g || p.pins[index(k)] != g) throw std::runtime_error("unbacked pin");
+      if (pins != walk.pins.size()) throw std::runtime_error("unaccounted pin");
       path.asks.push_back(p);
-      if (p.acquired && r.product) created.at(p.key) = r.product;
+      if (p.acquired && r.product) handles[p.key] = r.product;
       if (mutation == Mutation::HandlesAfterPost && r.product) tail = r.product;
       // Core lock is held across acquisition: the legal takeover is
       // between two atomic answers, never halfway through allocation.
@@ -303,20 +403,36 @@ struct EngineTestPeer {
       else if (!a->rounds.empty()) path.decision = Decision::Accepted;
       else if (a->phase == Phase::Candidate || (a->req && a->req != work.req)) path.decision = Decision::Superseded;
       else throw std::runtime_error("no disposition for the posted walk");
+      const bool superseded = s.takeoverParked || s.takeover != 0;
+      bool consumedRoom = false;
       if (s.takeoverParked) {
         if (path.decision != Decision::Waiting || !first || c.resolve(winner, first) != Resolved::Publish)
           throw std::runtime_error("no parked claim to take");
         // The first gated refusal can already have queued Room.
         // Honour that FIFO order, else let a scheduler tick observe it.
+        if (delivery == Delivery::Room) budget.setLimit(s.limit + 256);  // a real credit return
+        Event tick;
+        tick.kind = Event::Kind::Tick;
+        e.post(tick);  // behind any synchronous Room, ahead of the reclaim answer
+        runReclaims(e, effects);
         Event next;
-        if (!e.takePosted(next)) next.kind = Event::Kind::Tick;
+        if (!e.takePosted(next)) throw std::runtime_error("missing scheduler event");
+        consumedRoom = next.kind == Event::Kind::Room && next.req == work.req;
+        if (!consumedRoom && next.kind != Event::Kind::Tick) throw std::runtime_error("wrong ticket");
+        if ((delivery == Delivery::Room && next.kind != Event::Kind::Room) ||
+            (delivery == Delivery::Tick && next.kind != Event::Kind::Tick))
+          throw std::runtime_error("wrong first event in the forced delivery");
         c.step(next, effects);
         const auto* former = c.attempt(work.att);
-        const auto old = c.pending_.find(work.req);
         path.retiredPark = former && !former->productWait && former->productObstacle == Obstacle::None &&
             !former->productRequest && !former->reresolve &&
-            (former->phase == Phase::Candidate || (former->req && former->req != work.req)) &&
-            (old == c.pending_.end() || !old->second.att);
+            (former->phase == Phase::Candidate || (former->req && former->req != work.req));
+      }
+      if (superseded) path.restart = ownership(c, work.att, winner, index);
+      if (superseded && d.answer == Answer::Wait) {
+        path.drain = drain(e, work, d, consumedRoom, effects);
+        if (delivery == Delivery::Tick && path.drain == Drain::Once && e.productTickets_->detached != 1)
+          throw std::runtime_error("the forced Tick did not reach detach");
       }
       // The scheduler can retire the runtime immediately at publication.
       // A worker-local reference beyond this frontier prevents eviction.
@@ -341,12 +457,20 @@ struct EngineTestPeer {
       }
       if (c.needsInstance(work.att)) throw std::runtime_error("instance still leased at eviction");
       e.evictProducts();
-      for (unsigned i = 0; i < s.n; ++i)
-        if (s.state[i] == Availability::Hit && !e.products_.contains({id(i), 1})) path.evictable |= bit(i);
-      // Reclaim erases an abandoned store entry even if another handle
-      // exists. Check the allocation itself before a late worker releases.
-      for (unsigned i = 0; i < s.n; ++i)
-        if (!created[i].expired()) path.retiredStillHeld |= bit(i);
+      // A seed may still be in the store, particularly an untrusted
+      // generation. Only that exact reference can survive retirement.
+      for (unsigned i = 0; i < s.n; ++i) {
+        const auto it = e.products_.find({id(i), 1});
+        const bool stored = it != e.products_.end();
+        if (s.state[i] == Availability::Hit && !stored) path.evictable |= bit(i);
+        const auto& h = handles[i];
+        if (stored && (h.owner_before(it->second.first) || it->second.first.owner_before(h)))
+          throw std::runtime_error("store replaced the observed generation");
+        if (h.use_count() != (stored ? 1 : 0) || (stored && s.state[i] == Availability::Absent)) {
+          if (s.state[i] == Availability::Claimed) path.claimedStillHeld |= bit(i);
+          else path.retiredStillHeld |= bit(i);
+        }
+      }
       tail.reset();
     };
     e.doInstantiate(work, false);
@@ -384,13 +508,13 @@ TEST(ProductWalk, DeviceCreation) {
 
 TEST(ProductWalk, Divergences) {
   Plans p;
-  auto check = [&](Scenario s, Mutation m, const char* name) {
+  auto check = [&](Scenario s, Mutation m, const char* name, Delivery delivery = Delivery::Automatic) {
     p.plan(s);
     const auto expected = derive(s);
-    const auto actual = EngineTestPeer::drive(p, s, Mutation::None);
+    const auto actual = EngineTestPeer::drive(p, s, Mutation::None, false, delivery);
     EXPECT_EQ(compare(expected, actual), "");
     const auto error = m == Mutation::None ? compare(derive(s, true), actual)
-                                           : compare(expected, EngineTestPeer::drive(p, s, m));
+                                           : compare(expected, EngineTestPeer::drive(p, s, m, false, delivery));
     std::printf("[mutant] %s (%s) -> %s\n", m == Mutation::None ? "stop-at-refusal" : loop::name(m), name, error.c_str());
     EXPECT_TRUE(error.starts_with(name)) << error;
   };
@@ -411,6 +535,20 @@ TEST(ProductWalk, Divergences) {
 
   s.state[0] = Availability::Absent;
   check(s, Mutation::HandlesAfterPost, "D4 retired");
+  s.state[0] = Availability::Claimed;
+  check(s, Mutation::HandlesAfterPost, "D4 claimed");
+  s.takeoverParked = true;
+  check(s, Mutation::SkipSupersededRoomCount, "D3 Room", Delivery::Room);
+  check(s, Mutation::EraseBeforeDetach, "D3 Tick", Delivery::Tick);
+
+  s = flat(3);
+  s.state[0] = Availability::Claimed;
+  s.refuse = 2;
+  s.takeoverParked = true;
+  check(s, Mutation::KeepSupersededReads, "D3 reads");
+  check(s, Mutation::AbandonAdoptions, "D3 ownership");
+  check(s, Mutation::KeepClaimWaiter, "D3 waiters");
+
   // Both roots share the leaf. The first is a hit so the leaf is
   // charged but pruned; the required pair alone fits exactly.
   s = flat(3);

@@ -143,6 +143,11 @@ enum class Mutation : std::uint8_t {
   EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
   RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  SkipSupersededRoomCount,  // remove an obsolete request without retiring its waiter           -> product
+  EraseBeforeDetach,        // forget the subscription before Room or detach acknowledgement    -> product
+  KeepSupersededReads,      // a restarted walk retains the previous generation’s reads         -> product
+  AbandonAdoptions,         // a takeover drops the other adopted claims                         -> product
+  KeepClaimWaiter,          // the superseded reader remains subscribed to an old producer      -> product
   KeepParkedProduct,       // an already consumed Wait survives the takeover                -> return
   SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
   RevokeResolversOnly,     // leave product holders parked behind the edit submit gate         -> return

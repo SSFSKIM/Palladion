@@ -62,6 +62,11 @@ const char* name(Mutation m) {
     case Mutation::EvictPinned: return "evict-pinned";
     case Mutation::RetryAfterEligible: return "retry-after-eligible";
     case Mutation::PinUntilCommit: return "pin-until-commit";
+    case Mutation::SkipSupersededRoomCount: return "skip-superseded-room-count";
+    case Mutation::EraseBeforeDetach: return "erase-before-detach";
+    case Mutation::KeepSupersededReads: return "keep-superseded-reads";
+    case Mutation::AbandonAdoptions: return "abandon-adoptions";
+    case Mutation::KeepClaimWaiter: return "keep-claim-waiter";
     case Mutation::KeepParkedProduct: return "keep-taken-parked-product";
     case Mutation::SupersededVerdict: return "superseded-verdict";
     case Mutation::RevokeResolversOnly: return "revoke-resolvers-only";
@@ -730,7 +735,8 @@ void Core::abandonClaims(Attempt& a) {
     tally_.add(&CoreCounters::abandoned);
     wakeWaiters(c);
   }
-  for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
+  if (config_.mutation != Mutation::KeepClaimWaiter)
+    for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
 }
 
 void Core::releaseFrames(Attempt& a) {
@@ -1303,7 +1309,10 @@ void Core::onDescribed(const Event& e) {
 // wait for a return: the unmade claim itself may have nothing to drop.
 void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
   if (productWaiters_) reclaimDue_ = true;
-  if (obsolete) pending_.at(obsolete).att = 0;  // drain separately from this attempt
+  if (obsolete) {
+    if (config_.mutation == Mutation::EraseBeforeDetach) pending_.erase(obsolete);
+    else pending_.at(obsolete).att = 0;  // drain separately from this attempt
+  }
   a.productWait = {};
   a.productObstacle = Obstacle::None;
   a.productRequest = 0;
@@ -1318,8 +1327,9 @@ void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
     kill(a, Death::Cold);  // a fresh round cannot inherit the carry
   } else {
     a.reresolve = false;
-    a.reads.clear();
+    if (config_.mutation != Mutation::KeepSupersededReads) a.reads.clear();
     a.ownReads.clear();
+    if (config_.mutation == Mutation::AbandonAdoptions) a.adopted.clear();
     dropClaimsKeepingAdopted(a);
     a.phase = Phase::Candidate;
   }
@@ -2325,10 +2335,10 @@ void Core::onRoom(const Event& e) {
   const Pending pd = pit->second;
   if (pd.kind == Effect::Kind::Instantiate || pd.kind == Effect::Kind::Retry) {
     // A derived product's ticket: the waiting attempt instantiates again; a waiter whose attempt is gone has run.
-    --productWaiters_;
+    Attempt* a = attempt(pd.att);
+    if (config_.mutation != Mutation::SkipSupersededRoomCount || (a && !a->reresolve)) --productWaiters_;
     pending_.erase(pit);
-    if (Attempt* a = attempt(pd.att);
-        a && a->death == Death::None && a->productWait == e.req && a->phase == Phase::Instantiating && !a->req) {
+    if (a && a->death == Death::None && a->productWait == e.req && a->phase == Phase::Instantiating && !a->req) {
       if (a->reresolve && config_.mutation != Mutation::KeepParkedProduct) {
         restartSuperseded(*a, pd.kind, {});
         return;
