@@ -120,3 +120,38 @@ physical frame for the background and blank. Count scalar function
 invocations, not pow instructions: dark channels use a linear leg.
 If whole frames are suppressed, compare against the same physical
 frames before attributing any savings to the tables.
+
+## Progressive eight to twenty-four
+
+Independent arm `1f26817c8` refine_light.h over `aed398401`. At
+24-midpoint indices 3j+1, the time fraction (6j+3)/48 equals
+(2j+1)/16. Check the actual SDK ticks before reuse. Keep **packed
+stock**, not just the eight-step average: either new neighbour
+can split a run, including a change to a point alpha alone.
+
+Each pixel has one byte of change bits relative to the preceding
+pilot pose (initially transparent). Bit zero saves the first
+nonblank tuple if present at opening pilot time. The seven higher
+bits suffice to detect any difference from the first tuple. To
+read pose j, find the last set bit through j, then count earlier
+events in its 64-pixel word and add the word's initial rank. A
+literal is sixteen bytes, **including resets to zero**. No prior
+raw slab is needed. At full HD, the index is 5,216,400 bytes on
+a 64-bit host plus 65,536 bytes per allocated literal page.
+
+The selected subset has a 518,400-byte 4×4 rank map and one Fold
+plus order cursor per selected pixel. Incoming ordinal 2j emits
+the new sample 3j and the saved 3j+1. Ordinal 2j+1 emits 3j+2.
+Use the stock float share m/24 and sequential closures. Copy
+unselected output from the pilot and leave opening picks alone.
+Peak accounting excludes external images, masks, SDK buffers
+and allocator overhead. `rankRead_B` charges the bit word and
+base index per materialized literal; it is not cache traffic.
+
+If f of the pixels refine, then absent held-step sharing the
+requested colour resolves per pixel are 8+16f, below dense
+sixteen only for f<1/2. Logical fold inputs are **8+24f**, and
+the number of nonlinear transfers depends on run closures. This
+is a different policy, not a speed guarantee or a proof of dense
+24mid equivalence. The controls include a flash between pilot
+times in an unselected 4×4 block; missing it is intentional.
