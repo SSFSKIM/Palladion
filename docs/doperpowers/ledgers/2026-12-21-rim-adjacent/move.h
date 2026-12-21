@@ -44,11 +44,10 @@ inline void moveStudy(const World& world,int frame){
     Picture film=original;
     Plate plate;
     Picture replay(siteCount);
-    plate.cold(world,frame,replay);
-    for(int i=0;i<siteCount;++i)curved::insist(same(replay[i],original[i]),"cold plate mismatch");
     Plate sparse(true);
-    Picture local(siteCount);
-    sparse.cold(world,frame,local);
+    plate.cold(world,frame,replay,sparse);
+    for(int i=0;i<siteCount;++i)curved::insist(same(replay[i],original[i]),"cold plate mismatch");
+    Picture local=replay;
     EditIndex index(replay);
     int prior=0;
     for(int next:{1,2,3,3,0}){
