@@ -60,6 +60,7 @@ class Gate {
   void expand(Draw&,Recipe&);
   Gate()=default;
   friend void controls();
+  friend class PagedGate;
   // Same bounded reach as beam_cold.h. Touch on either boundary
   // participates. Non-admitted styles and domains post everywhere.
   Reach measure(const Draw& draw,const Recipe& desc,const curve::Bounds* local) {

@@ -29,6 +29,7 @@
 #include "perf/c11/pq_incremental/n1/beam_patch.h"
 #include "perf/pq_shot/beam_pan.h"
 #include "pan_source.h"
+#include "perf/pq_shot/beam_pages.h"
 
 namespace palladion::eval {
 std::vector<std::uint8_t> clock_slice(const SceneEvaluator&,std::span<const std::int64_t>);
@@ -127,9 +128,10 @@ Keys identify(const schema::FrameSnapshot& s,const ir::Hash& package,
 #include "pan_wire.h"
 #include "pan_open.h"
 #include "pan_audit.h"
+#include "pan_store.h"
 
 namespace pan_trial {
-using Gate=palladion::pq::roam::Gate;
+template<class Gate>
 void frame(const eval::SceneEvaluator& e,const ir::Hash& package,int f,bool mid,bool retain,
            std::ofstream& out) {
   std::unique_ptr<Gate> display,opening;
@@ -232,11 +234,14 @@ void frame(const eval::SceneEvaluator& e,const ir::Hash& package,int f,bool mid,
   for (auto& p:bank) p->report();
 }
 
-void send(const eval::SceneEvaluator& e,const ir::Hash& pkg,const char* file,bool mid,bool retain) {
+void send(const eval::SceneEvaluator& e,const ir::Hash& pkg,const char* file,bool mid,bool retain,bool paged) {
   need(!std::filesystem::exists(file),"existing pan output");
   std::ofstream out(file,std::ios::binary);
   need(bool(out),"cannot create pan stream");
-  for (int f=A;f<A+N;++f) frame(e,pkg,f,mid,retain,out);
+  for (int f=A;f<A+N;++f) {
+    if (paged) frame<pq::roam::PagedGate>(e,pkg,f,mid,retain,out);
+    else frame<pq::roam::Gate>(e,pkg,f,mid,retain,out);
+  }
   out.close();
   need(bool(out),"close pan stream");
 }
@@ -244,12 +249,20 @@ void send(const eval::SceneEvaluator& e,const ir::Hash& pkg,const char* file,boo
 
 int main(int argc,char** argv) try {
   using namespace pan_trial;
+  if (argc>1 && std::string_view(argv[1])=="--store") {
+    need(argc==8,"--store MID LEFT plus four exposure keys");
+    need(ir::self_check(),"self-check required");
+    pq::roam::pageControls();
+    packed::audit(argv+2);
+    return 0;
+  }
+  const auto paged=argc>1 && std::string_view(argv[1])=="--paged";
   const auto replay=argc>1 && std::string_view(argv[1])=="--replay";
-  if (replay) { --argc; ++argv; }
+  if (replay || paged) { --argc; ++argv; }
   const std::string_view mode=argc>1 ? argv[1] : "";
   const bool test=mode=="audit";
-  need((test && !replay && argc==7) || ((mode=="MID" || mode=="LEFT") && argc==5),
-       "[--replay] MID|LEFT package hash output OR audit package hash MID LEFT FRESH1");
+  need((test && !replay && !paged && argc==7) || ((mode=="MID" || mode=="LEFT") && argc==5),
+       "[--replay|--paged] MID|LEFT package hash output OR audit package hash MID LEFT FRESH1");
   need(ir::self_check(),"self-check required");
   std::string error;
   auto data=ir::read_file(argv[2],error);
@@ -260,7 +273,7 @@ int main(int argc,char** argv) try {
   auto e=eval::SceneEvaluator::create(*pkg,diag);
   need(e && e->duration()==360 && e->grid().num()==60*e->grid().den(),"wrong timeline");
   if (test) audit(*e,pkg->package_hash,argv+4);
-  else send(*e,pkg->package_hash,argv[4],mode=="MID",!replay);
+  else send(*e,pkg->package_hash,argv[4],mode=="MID",!replay,paged);
   struct rusage ru{};
   need(!getrusage(RUSAGE_SELF,&ru),"usage");
   std::cout<<"panChild replay="<<replay<<" peak_KiB="<<ru.ru_maxrss<<"\nPASS pan "<<mode<<'\n';
