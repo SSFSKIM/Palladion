@@ -40,8 +40,8 @@ struct Edge {
     void deliver(Viewer& viewer){
         order.reset();view.reset();
         for(size_t j=0;j<order.size();++j){
-            auto& p=viewer.display.at(order.next());
-            p=view.flip(p);
+            const auto k=order.next();
+            viewer.accept(k,view.flip(viewer.display.at(k)));
         }
         order.finish();view.finish();
     }
@@ -118,12 +118,14 @@ public:
         cout<<"returnSealed publication="<<serial<<" version="<<current
             <<" built="<<built<<" book_B="<<bytes()<<" residentSource_B="<<store.bytes()
             <<" sourceWithHistory_B="<<store.bytes()+edges[0].source.bytes()+edges[1].source.bytes()
-            <<" picture_B="<<picture.bytes()<<" viewer_B="<<sink
+            <<" picture_B="<<picture.bytes()<<" viewer_B="<<sink<<" delivered="<<viewer.delivered
             <<" total_B="<<bytes()+store.bytes()+picture.bytes()+sink
             <<" recorderScratch_B="<<sizeof(Recorder)<<'\n';
     }
-    void finish()const{
+    void finish(const Viewer& viewer)const{
         check(current==2&&built==2&&serial==6,"incomplete history");
+        check(viewer.delivered==viewer.display.size()+3*(edges[0].order.size()+edges[1].order.size()),
+              "missing recipient writes");
         edges[0].report("AB");
         edges[1].report("BC");
     }
@@ -175,10 +177,11 @@ inline void run(const World& w,char** files){
             }
         }
         a.input.print(label);
-        store.report(label);picture.print(label);
+        store.report(label);
         book.report(store,picture,viewer);
         a.freeze(picture,store);
         viewer.verify(a.picture);
+        picture.print(label);
     }
     const size_t held=book.bytes()+store.bytes();
     check(!book.move(book.request(0),store,picture,viewer),"accepted jump");
@@ -190,12 +193,13 @@ inline void run(const World& w,char** files){
         check(book.bytes()+store.bytes()==held,"history grew during return");
         const auto label=labels[to];
         book.report(store,picture,viewer);
-        store.report(label);picture.print(label);
+        store.report(label);
         verifyReturn(audit[to],store,picture,viewer);
+        picture.print(label);
         cout<<"returnExact version="<<to<<" endpoints="<<2*store.size()
             <<" steps="<<16*store.size()<<" linear=1 codes=1 picks=1 viewer=1\n";
     }
-    book.finish();
+    book.finish(viewer);
     cout<<"returnControls missing=1 jump=1 duplicate=1 stale=1 stable=1\n";
     cout<<"scatterAudit snapshots=3"<<std::endl;
     for(int r=0;r<3;++r)

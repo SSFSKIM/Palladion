@@ -74,6 +74,11 @@ struct Discovery {
 struct Viewer {
     using Sample=Picture::Display;
     vector<Sample> display;
+    size_t delivered=0;
+    void accept(size_t k,Sample value){
+        display.at(k)=value;
+        ++delivered;
+    }
     explicit Viewer(size_t n):display(2*n){}
     void publish(const Source& input,Picture& picture,const char* label,bool cold){
         size_t writes=0,colour=0,tags=0,both=0;
@@ -87,7 +92,7 @@ struct Viewer {
                     bool t=prev.selected!=now.selected;
                     colour+=c;tags+=t;both+=c&&t;
                 }
-                prev=now;
+                accept(2*slot+f,now);
                 ++writes;
             }
         }

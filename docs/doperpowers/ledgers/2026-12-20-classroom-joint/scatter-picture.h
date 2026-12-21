@@ -284,7 +284,7 @@ public:
         check(live<=present+distinct && released+live==issued+reused,"picture reference bill");
         check(displayMisses<=displayLookups&&displayLookups<=2*displayReads&&
               displayReads<=reads&&displayMisses<=readCodes,"display bill");
-        std::cout<<"scatterDisplay "<<label<<" published="<<displayReads
+        std::cout<<"scatterDisplay "<<label<<" displayReads="<<displayReads
                  <<" lookups="<<displayLookups<<" hits="<<displayLookups-displayMisses
                  <<" transfers="<<displayMisses<<" invalidations="<<issued+reused
                  <<" display_B="<<(capacity()/pageSize)*sizeof(DisplayPage)
