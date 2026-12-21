@@ -44,13 +44,15 @@
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
-//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
-//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
-//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
-//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
-//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
-//     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent,
+//     no later than a Producer unit's product's last write and each Readback root's last write, so each of those
+//     lies in its unit's last segment; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
+//     inside a run of consecutive render passes on the same colour and depth targets: a list start inside one moves to
+//     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
+//     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
+//     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
+//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:

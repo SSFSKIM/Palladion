@@ -1416,6 +1416,201 @@ TEST(ListCuts, AJudgedSegmentStartThatCannotMovePastAProductsLastWriteIsRefusedB
   EXPECT_TRUE(core.instance) << core.error;
 }
 
+// ---- Readback roots (L4) ------------------------------------------------------------------------------------------
+
+/// t.encode as a pool that writes its output first: clear, produce (the output and a pool, bumping a counter), report
+/// (the counter into a readback its judged point names), then a tail that reads the pool. The judged readback is last
+/// written after the output, so a segment ending there would leave the Readback root before the unit's last segment.
+Implementation judged_encode() {
+  using gpu::Access;
+  Implementation i = impl("t.encode", "t.encode.judged", "", {"t.readback8", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.slots = {bytes("counter"), bytes("pool"), bytes("report", gpu::Memory::Readback), bytes("tail")};
+    f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), Access::Write, gpu::kStageCopy)}),
+                pass("produce", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), Access::Read, kC), use(SlotRef::output(), Access::Write, kC),
+                      use(SlotRef::own(1), Access::Write, kC), use(SlotRef::own(0), Access::ReadWrite, kC)}),
+                pass("report", gpu::PassKind::Copy,
+                     {use(SlotRef::own(0), Access::Read, gpu::kStageCopy), use(SlotRef::own(2), Access::Write, gpu::kStageCopy)}),
+                pass("tail", gpu::PassKind::Compute, {use(SlotRef::own(1), Access::Read, kC), use(SlotRef::own(3), Access::Write, kC)})};
+    f.judged = {{"pool", {2}}};
+    f.capacities = {"pool"};
+    return f;
+  });
+  i.exec.sizes = [](const SizeContext& c) {
+    Sizes s;
+    s.slots = {sizeof(gpu::BumpCounterWords), 4 * c.learned[0].value_or(256), sizeof(gpu::BumpCounterWords), 16};
+    return s;
+  };
+  i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+    Judgement j;
+    gpu::BumpCounterWords w;
+    if (words[0].size() >= sizeof w) std::memcpy(&w, words[0].data(), sizeof w);
+    if (w.overflowed(gpu::BumpForm::Unguarded)) j.overflowed(0, w.demand(gpu::BumpForm::Unguarded));
+    return j;
+  };
+  return i;
+}
+
+/// The output root's slot of a unit: the frame unit's one piece of t.encode's product.
+std::int64_t encode_root(const Plan& P, const Unit& u) {
+  for (std::size_t s = 0; s < u.slots.size(); ++s)
+    if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && P.products[u.slots[s].index].root &&
+        P.nodes[P.products[u.slots[s].index].node].shape.kind == "t.encode")
+      return std::int64_t(s);
+  return -1;
+}
+
+// A Readback root lies in its unit's last segment and is not kept, so its owner can hold it in that segment's hook
+// (gpu::Recording::holdReadback refuses a kept slot); a judged point whose readback is written after it is judged in
+// the last segment too. Overflowed there after the hold, the frame's retry writes the root again in fresh storage and
+// never into the held bytes.
+TEST(ReadbackRoot, IsHeldInTheLastSegmentAndARetryAfterTheHoldWritesFreshStorage) {
+  ExecOptions o;
+  o.fusions = false;
+  o.replace = [](const std::string& k) -> std::optional<Implementation> {
+    if (k != "t.encode") return std::nullopt;
+    return judged_encode();
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.3f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 1u);
+  const Unit& u = in.instance->units[0];
+  const std::int64_t root = encode_root(*p.plan, u);
+  ASSERT_GE(root, 0) << in.instance->print();
+  const std::int32_t last = std::int32_t(u.graph.segments.size()) - 1;
+  // No segment ends after the report: the root and the judged point share the last (here the only) segment.
+  EXPECT_EQ(u.graph.segments.size(), 1u) << in.instance->print();
+  EXPECT_EQ(u.slots[std::size_t(root)].last_segment, last) << in.instance->print();
+  EXPECT_FALSE(u.graph.slots[std::size_t(root)].kept) << in.instance->print();
+  ASSERT_EQ(u.judged.size(), 1u);
+  EXPECT_EQ(std::int32_t(u.judged[0].segment), last);
+
+  Runner run(*w.td);
+  std::unique_ptr<gpu::ReadbackHold> hold;
+  // On every exit: the hold dropped, then the frames released, before the device closes.
+  struct Done {
+    Runner& run;
+    std::unique_ptr<gpu::ReadbackHold>& hold;
+    ~Done() {
+      hold.reset();
+      run.release();
+    }
+  } done{run, hold};
+  gpu::Refusal refused;
+  bool asked = false;
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    std::span<std::byte> b = w.td->bytes(rec, std::uint32_t(root));
+    std::memset(b.data(), 0xA5, b.size());  // what the GPU wrote
+    if (seg == u.judged[0].segment) run.words(rec, u.judged[0].readbacks[0], over(1024, 64));
+  };
+  run.hook = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (std::int32_t(seg) != last) return;
+    asked = true;
+    gpu::Recording::ReadbackAnswer a = rec.holdReadback(std::uint32_t(root));
+    hold = std::move(a.hold);
+    refused = a.refused;
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_TRUE(asked);
+  ASSERT_TRUE(hold) << "the output root's hold was refused (never: " << refused.never() << ")";
+  ASSERT_FALSE(hold->bytes().empty());
+  const std::vector<std::byte> held(hold->bytes().begin(), hold->bytes().end());
+  EXPECT_TRUE(std::ranges::all_of(held, [](std::byte x) { return x == std::byte{0xA5}; }));
+  EXPECT_TRUE(out[0][u.judged[0].segment].verdict.retry);
+
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->units.size(), 1u);
+  const Unit& r = rt.instance->units[0];
+  const std::int64_t again = encode_root(*p.plan, r);
+  ASSERT_GE(again, 0);
+  EXPECT_FALSE(r.graph.slots[std::size_t(again)].carried);  // written again, not carried
+  EXPECT_EQ(first_access(r, std::uint32_t(again)), std::optional(gpu::Access::Write));
+  const std::byte* written = nullptr;
+  run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+    std::span<std::byte> b = w.td->bytes(rec, std::uint32_t(again));
+    written = b.data();
+    std::memset(b.data(), 0x5A, b.size());
+  };
+  run.hook = nullptr;
+  const std::vector<UnitOutcome> second = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(second.size(), 1u) << e;
+  EXPECT_EQ(all_completed(second), "");
+  ASSERT_NE(written, nullptr);
+  EXPECT_NE(written, hold->bytes().data()) << "the retry wrote the root into the held chunk";
+  EXPECT_TRUE(std::ranges::equal(held, hold->bytes())) << "the held bytes changed under the retry";
+}
+
+// A Readback root whose last write a judged segment's end would have to pass (on a tile GPU, moved to the end of a run
+// of render passes on the same attachments) is refused by name, as a Producer unit's product is; elsewhere the segment
+// ends before the run and the root lies in the last segment.
+TEST(ReadbackRoot, ARootTheSegmentCannotFollowIsRefusedByName) {
+  // t.encode as three render passes on one colour attachment of its own, the first writing a judged readback, the last
+  // writing the output (the Readback root) from its fragment stage.
+  const auto replace = [](const std::string& k) -> std::optional<Implementation> {
+    if (k != "t.encode") return std::nullopt;
+    using gpu::Access;
+    Implementation i = impl("t.encode", "t.encode.draws", "", {"t.readback8", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      const std::uint32_t ct = gpu::kStageColorTarget, fr = gpu::kStageFragment;
+      f.slots = {bytes("rb", gpu::Memory::Readback),
+                 texture("target", gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled)};
+      f.passes = {pass("draw_a", gpu::PassKind::Render,
+                       {use(SlotRef::input(0), Access::Read, fr), use(SlotRef::own(1), Access::Write, ct),
+                        use(SlotRef::own(0), Access::Write, fr)}),
+                  pass("draw_b", gpu::PassKind::Render, {use(SlotRef::own(1), Access::ReadWrite, ct)}),
+                  pass("draw_c", gpu::PassKind::Render,
+                       {use(SlotRef::own(1), Access::ReadWrite, ct), use(SlotRef::output(), Access::Write, fr)})};
+      f.judged = {{"run", {0}}};
+      f.capacities = {"run"};
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.slots = {sizeof(gpu::BumpCounterWords), 0};
+      return s;
+    };
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+    return i;
+  };
+  for (DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    ExecOptions o;
+    o.fusions = false;
+    o.replace = replace;
+    World w(false, cls, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.3f)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    if (cls == DeviceClass::AppleTile) {
+      ASSERT_FALSE(in.instance);
+      EXPECT_NE(in.error.find("run of render passes"), std::string::npos) << in.error;
+      EXPECT_NE(in.error.find("'run'"), std::string::npos) << in.error;
+      EXPECT_NE(in.error.find("Readback root t.encode#"), std::string::npos) << in.error;
+    } else {
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      const std::int64_t root = encode_root(*p.plan, u);
+      ASSERT_GE(root, 0);
+      ASSERT_EQ(u.graph.segments.size(), 2u) << in.instance->print();
+      EXPECT_EQ(u.slots[std::size_t(root)].last_segment, 1) << in.instance->print();
+      EXPECT_FALSE(u.graph.slots[std::size_t(root)].kept) << in.instance->print();
+    }
+  }
+}
+
 // ---- The verdict and the retry -----------------------------------------------------------------------------------
 
 const char* const kFill = "t.fill#0.t.rgba16.rgba";
@@ -1437,12 +1632,16 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   const Unit& u = in.instance->units[0];
   ASSERT_EQ(u.graph.segments.size(), 3u) << in.instance->print();
   ASSERT_EQ(u.judged.size(), 2u);
-  // Kept: written before the overflow's segment (fill, tint), in it (pool B's product, the stack), after it (the root).
-  for (const char* k : {kFill, kTint, kPoolB, kStack, kEncode}) {
+  // Kept: written before the overflow's segment (fill, tint) and in it (pool B's product, the stack). The root, a
+  // Readback root written in the last segment, is not: its owner holds it there.
+  for (const char* k : {kFill, kTint, kPoolB, kStack}) {
     const std::int64_t s = slot_of(u, k);
     ASSERT_GE(s, 0) << k;
     EXPECT_TRUE(u.graph.slots[std::size_t(s)].kept) << k;
   }
+  ASSERT_GE(slot_of(u, kEncode), 0);
+  EXPECT_FALSE(u.graph.slots[std::size_t(slot_of(u, kEncode))].kept);
+  EXPECT_EQ(u.slots[std::size_t(slot_of(u, kEncode))].last_segment, 2);
   const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
   ASSERT_EQ(second.segment, 1u);
 
@@ -5874,6 +6073,8 @@ std::uint32_t model_mix(std::uint32_t h, std::uint32_t v) {
 struct PassModel {
   const Plan* plan = nullptr;
   std::map<std::uint64_t, ModelWords> frame;  // by slot key: what a retry of the last run may carry
+  /// By slot key: each Readback root a run completed, as its owner holds it in its segment's hook (it is not kept).
+  std::map<std::uint64_t, ModelWords> held;
   std::uint32_t runs = 0;
   std::vector<std::string> misses;  // the labels of carried slots the frame did not hold
 
@@ -5951,9 +6152,14 @@ struct PassModel {
       }
     }
     frame.clear();
-    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
-      if (g.slots[s].kept && (!cutoff || u.slots[s].last_segment < std::int32_t(*cutoff)))
-        frame[g.slots[s].key] = std::move(mem[s]);
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+      const SlotSite& site = u.slots[s];
+      const bool before = !cutoff || site.last_segment < std::int32_t(*cutoff);
+      if (site.role == SlotSite::Role::Product && !site.shadow && plan->products[site.index].root &&
+          g.slots[s].memory == gpu::Memory::Readback && !g.slots[s].kept && site.last_segment >= 0 && before)
+        held[g.slots[s].key] = mem[s];
+      if (g.slots[s].kept && before) frame[g.slots[s].key] = std::move(mem[s]);
+    }
   }
 };
 
@@ -6162,20 +6368,27 @@ struct Successive {
     for (const auto& [piece, kl] : first) {
       const auto it = last.find(piece);
       if (it == last.end()) continue;
-      const auto x = fit.frame.find(kl.first), y = replay.frame.find(it->second.first);
-      if (x == fit.frame.end() || y == replay.frame.end()) {
-        out += "root piece " + kl.second + " is not held after the " + (x == fit.frame.end() ? "first fit; " : "last attempt; ");
+      // A root is read where the frame holds it (kept) or where its owner held it (a Readback root, in its hook).
+      const auto find = [](const PassModel& m, std::uint64_t key) -> const ModelWords* {
+        if (const auto k = m.frame.find(key); k != m.frame.end()) return &k->second;
+        if (const auto k = m.held.find(key); k != m.held.end()) return &k->second;
+        return nullptr;
+      };
+      const ModelWords* xw = find(fit, kl.first);
+      const ModelWords* yw = find(replay, it->second.first);
+      if (!xw || !yw) {
+        out += "root piece " + kl.second + " is not held after the " + (!xw ? "first fit; " : "last attempt; ");
         continue;
       }
-      if (x->second.size() != y->second.size()) {
-        out += "root piece " + kl.second + " holds " + std::to_string(y->second.size()) + " words, not " +
-               std::to_string(x->second.size()) + "; ";
+      if ((*xw).size() != (*yw).size()) {
+        out += "root piece " + kl.second + " holds " + std::to_string((*yw).size()) + " words, not " +
+               std::to_string((*xw).size()) + "; ";
         continue;
       }
       std::size_t differ = 0;
-      for (std::size_t i = 0; i < x->second.size(); ++i) differ += x->second[i] != y->second[i];
+      for (std::size_t i = 0; i < (*xw).size(); ++i) differ += (*xw)[i] != (*yw)[i];
       if (differ)
-        out += "root piece " + kl.second + ": " + std::to_string(differ) + " of " + std::to_string(x->second.size()) +
+        out += "root piece " + kl.second + ": " + std::to_string(differ) + " of " + std::to_string((*xw).size()) +
                " words differ from the first fit's; ";
     }
     return out;

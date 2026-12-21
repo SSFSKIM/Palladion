@@ -70,8 +70,43 @@ struct Result : frame::CpuFrame {
   std::array<A, 6> demand{};  // maxima of accepted views only
   std::array<std::array<A, 6>, steps> accepted{};
   CapacityId node_pool;
+  U before_pick = steps;  // the first instance's views_before_pick: a stored retry cut at view k carries min(k, this)
+  U node_overflow = 0;    // the last attempt's views whose own judgement reports a node-pool overflow, by step
   std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
 };
+
+// Per judged view of a frame's unit, whether its report is written before the pick's last write. graph's L4: no
+// segment ends after a Readback root's last write, and the pick is one, so a view whose report is written after it is
+// judged in the unit's last segment. Read from the passes' uses alone, not from the segments. Without a pick, all.
+std::vector<bool> judged_before_pick(const Instance& inst, const Plan& plan) {
+  const auto& u = inst.units.front();
+  std::vector<std::int64_t> last(u.graph.slots.size(), -1);
+  for (std::size_t p = 0; p < u.graph.passes.size(); ++p)
+    for (std::uint32_t k = 0; k < u.graph.passes[p].useCount; ++k) {
+      const auto& use = u.graph.uses[u.graph.passes[p].firstUse + k];
+      if (use.access != gpu::Access::Read) last[use.slot] = std::int64_t(p);
+    }
+  std::int64_t pick = -1;
+  const auto ids = plan.nodes[plan.picture].ids;
+  bool asked = false;
+  for (const auto& r : plan.roots) asked |= r.kind == RootKind::Ids && r.node == plan.picture;
+  for (std::size_t s = 0; s < u.slots.size() && asked && ids; ++s)
+    if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == *ids)
+      pick = std::max(pick, last[s]);
+  std::vector<bool> out;
+  for (const auto& j : u.judged) {
+    std::int64_t at = -1;
+    for (const auto r : j.readbacks) at = std::max(at, last[r]);
+    out.push_back(pick < 0 || at < pick);
+  }
+  return out;
+}
+/// How many of the frame's views are judged before the pick's last write (judged_before_pick): a stored retry cut at
+/// view k carries min(k, this) views.
+U views_before_pick(const Instance& inst, const Plan& plan) {
+  const auto before = judged_before_pick(inst, plan);
+  return U(std::ranges::count(before, true));
+}
 
 struct Overlay {
   std::vector<U> records, ids;
@@ -576,6 +611,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   }
   U copied = result.entity.empty() ? 0u : 2u;
   const bool carried = !result.entity.empty();
+  result.node_overflow = 0;
   result.entity.resize(pixels);
   result.charge = std::max(result.charge, frame->reserved());
   std::array<std::array<U, 26>, steps> reports{};
@@ -594,6 +630,18 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         if (b.size() == sizeof reports[0]) std::memcpy(&large, b.data() + 22 * sizeof(U), sizeof(U));
         if (b.size() != sizeof reports[0] || large) cycle.audit->intact = false;
       }
+    }
+    // Each view's own judgement, from its own report: a segment's verdict merges its views' demands by capacity, so it
+    // cannot say which of the views judged together overflowed.
+    for (const auto& j : u.judged) {
+      if (j.segment != k) continue;
+      const auto& w = inst.works[j.work];
+      if (!w.exec || !w.exec->judge) continue;
+      std::vector<std::span<const std::byte>> words;
+      for (const auto r : j.readbacks) words.push_back(rec->readback(r));
+      const Judgement own = w.exec->judge(j.point, words);
+      for (std::uint8_t n = 0; n < own.count; ++n)
+        if (own.overflows[n].capacity == 0) result.node_overflow |= 1u << w.nodes.front()->params[2].u;
     }
     if (cycle.position != UINT32_MAX) {
       for (const auto& j : u.judged) {
@@ -691,22 +739,31 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
             const UnitOutcome& out, Cycle cycle, Result& result, U id_segment) {
   const auto failed = *cutoff(out);
   const auto& u = inst.instance->units.front();
-  U bad = 0, first = steps;
+  // A verdict is a segment's, shared by every view judged there. The frame asks for the pick, a Readback root whose
+  // last write lies in the unit's last segment (graph's L4), so the views judged after it share that segment
+  // (views_before_pick). `first` is the first view of the failed segment, the first a stored retry produces again.
+  U first = steps;
+  bool shrunk = false;
   for (const auto& j : u.judged) {
     const auto& w = inst.instance->works[j.work];
     const auto& verdict = out[j.segment].verdict;
     if (!verdict.retry) continue;
-    ++bad;
     const U step = w.nodes.front()->params[2].u;
-    if (j.segment == failed) first = step;
+    if (j.segment == failed) first = std::min(first, step);
     if (cycle.history) continue;
-    ASSERT_EQ(step, cycle.fail);
+    // One segment overflowed: the one judging the view whose node pool the test shrank.
+    ASSERT_EQ(j.segment, failed) << "view " << step;
+    shrunk |= step == cycle.fail;
     ASSERT_EQ(verdict.count, 1u);
     ASSERT_EQ(verdict.demands[0].first, w.capacities.front());
     ASSERT_GT(verdict.demands[0].second, 1u);
   }
   ASSERT_LT(first, steps);
-  if (!cycle.history) ASSERT_EQ(bad, 1u);
+  if (!cycle.history) ASSERT_TRUE(shrunk) << "the shrunk view " << cycle.fail << " is not judged in the failed segment";
+  // Of the views judged there, only the shrunk one overflowed its node pool, by its own judgement.
+  if (!cycle.history) ASSERT_EQ(result.node_overflow, 1u << cycle.fail);
+  if (!cycle.history) ASSERT_EQ(first, std::min(cycle.fail, views_before_pick(*inst.instance, *ctx.plan)));
+  ASSERT_EQ(id_segment, U(u.graph.segments.size() - 1)) << "the pick was not read in the attempt's last segment";
   auto retrying = retry(*inst.instance, std::span(&out, 1), ctx);
   ASSERT_TRUE(retrying.instance) << retrying.error;
   ASSERT_EQ(retrying.instance->units.size(), 1u);
@@ -731,12 +788,9 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     if (cycle.enabled) ASSERT_NE(form, kY10);
     if (form == regions::kPicking) carry_pick = true;
   }
-  if (carry_pick) {
-    // No write here means the previous attempt already carried the pick.
-    if (id_segment != UINT32_MAX) ASSERT_LT(id_segment, failed);
-  } else {
-    result.entity.clear();
-  }
+  // A Readback root is never kept (graph's L4), so no retry carries the pick: each attempt writes it again.
+  ASSERT_FALSE(carry_pick);
+  result.entity.clear();
   if (cycle.candidate && !failed && !std::ranges::any_of(next.graph.slots, &gpu::SlotDecl::carried)) {
     // The single Keep-only frame is drained. Nothing has been published,
     // no surface or product claim needs retiring, and all reports are in.
@@ -916,6 +970,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
   result.initial_bytes = inst.instance->units.front().reservation.total();
+  result.before_pick = views_before_pick(*inst.instance, *plan.plan);
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
   if (cycle.tail != tail_control::Trial::Off) {
@@ -1213,7 +1268,8 @@ void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
                                           fold, Arithmetic::Pinned, false, false, {recycle, U(k)}));
         ASSERT_EQ(d.errorCount(), 0u);
-        const U views = steps + (k < 0 ? 0 : recycle ? steps : steps - U(k));
+        // A stored retry carries the views before the cut that are judged before the pick (views_before_pick).
+        const U views = steps + (k < 0 ? 0 : recycle ? steps : steps - std::min(U(k), actual.before_pick));
         ASSERT_EQ(actual.attempts, k < 0 ? 1u : 2u);
         ASSERT_EQ(actual.work.view_draws * steps, stored.work.view_draws * views);
         ASSERT_EQ(actual.work.view_triangles * steps, stored.work.view_triangles * views);
