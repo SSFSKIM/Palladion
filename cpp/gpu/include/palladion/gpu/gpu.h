@@ -1590,6 +1590,26 @@ public:
     virtual ~ReadbackHold() = default;
     virtual std::span<const std::byte> bytes() const = 0;
     virtual uint32_t slot() const = 0;
+    // What the layer keeps charged for the hold, for an owner that accounts its holds: the charge is the chunk's, not
+    // the hold's, so holds on slots of one chunk share it and an owner counts it once per chunk() among the holds it
+    // has (two outputs of a frame in one readback chunk are one charge). Both are fixed for the hold's life and read
+    // with no lock, from any thread.
+    //  - chunkCharge(): the whole chunk's bytes, which is what the chunk is charged while any hold on it lives. A
+    //    chunk lent beyond its frame's charge was charged the rest before this hold was granted (holdReadback), so the
+    //    figure never moves after the grant.
+    //  - It is charged in the budget its frame was admitted under and in every ancestor of that budget up to the
+    //    root (Budget::used() of each counts it).
+    //  - While the frame is not finished the charge is the frame's: it is part of Frame::reserved() and of nothing
+    //    else, and dropping the last hold credits nothing (the chunk is the frame's again). The frame's finish credits
+    //    its reservation less the charge of each chunk still held, so from then each of those budgets still counts
+    //    exactly the sum of chunkCharge() over the distinct chunk() of the holds that live; the last drop on a chunk
+    //    credits that chunk's whole charge, on the dropping thread, before the destructor returns.
+    //  - chunk(): an opaque id, never 0, equal for two holds exactly when they share a chunk's charge. It is unique in
+    //    the process and never reused: a chunk gets it as it is first held in a frame and keeps it while that frame
+    //    has it (a chunk whose holds were all dropped and which the same frame holds again keeps its id; the same
+    //    memory held later by another frame is another id).
+    virtual uint64_t chunkCharge() const = 0;
+    virtual uint64_t chunk() const = 0;
 };
 
 struct SegmentRef {
