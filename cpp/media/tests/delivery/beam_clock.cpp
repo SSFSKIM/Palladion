@@ -128,18 +128,46 @@ void orderControls() {
   std::cout<<"clockStreamControls partition=1 order=1 reentry=1 duplicate=1 missing=1\n";
 }
 
+// Do not advance to the next package until revisionStage has returned
+// with both packets sealed. One interrupted stage poisons the chain.
+class Revisions {
+  static constexpr int busy=-1,failed=-2;
+  int next=0;
+ public:
+  void run(int r,auto stage) {
+    if (r<0 || r>=3 || next!=r) {
+      next=failed;
+      throw std::logic_error("expected revisions 0,1,2 once each");
+    }
+    next=busy;
+    stage();
+    if (next!=busy) throw std::logic_error("reentrant revision");
+    next=r+1;
+  }
+  void complete() const {
+    if (next!=3) throw std::logic_error("incomplete revision playback");
+  }
+};
+
+struct Sections {
+  std::array<ir::Hash,N> views{},tiers{};
+  void check(int f,const ir::Hash& view,const ir::Hash& tier) const {
+    need(views.at(f)==view && tiers.at(f)==tier,"changed view or Tier 1 in stream");
+  }
+};
+
 void revisionControls() {
   // No SDK calls: challenge the outer sequence independently of the
   // inner centres/sides controls. Caught failures must not permit retry.
   auto stage=[] {};
   auto rejects=[](auto attempt) {
     Revisions chain;
-    try { attempt(chain); chain.complete(); } catch (const std::logic_error&) { return; }
+    try { attempt(chain); } catch (const std::logic_error&) { return; }
     throw std::runtime_error("invalid revision sequence accepted");
   };
   rejects([&](auto& c){c.run(1,stage);});
   rejects([&](auto& c){c.run(0,stage); c.run(2,stage);});
-  rejects([&](auto& c){c.run(0,stage); c.run(1,stage);});
+  rejects([&](auto& c){c.run(0,stage); c.run(1,stage); c.complete();});
   rejects([&](auto& c){c.run(0,stage); c.run(0,stage);});
   rejects([&](auto& c){
     c.run(0,[&]{try { c.run(1,stage); } catch (const std::logic_error&) {}});
@@ -148,8 +176,17 @@ void revisionControls() {
   rejects([&](auto& c){
     for (int i=0;i<3;++i) c.run(i,stage);
     try { c.run(3,stage); } catch (const std::logic_error&) {}
+    c.complete();
   });
-  std::cout<<"clockRevisionControls order=1 missing=1 duplicate=1 reentry=1 extra=1\n";
+  Sections sections;
+  ir::Hash changed{};
+  changed.bytes.back()=1;
+  for (bool view:{false,true}) {
+    try { sections.check(1,view ? changed : ir::Hash{},view ? ir::Hash{} : changed); }
+    catch (const std::runtime_error&) { continue; }
+    throw std::logic_error("changed revision sections accepted");
+  }
+  std::cout<<"clockRevisionControls order=1 missing=1 duplicate=1 reentry=1 extra=1 sections=2\n";
 }
 #endif
 
@@ -295,7 +332,7 @@ void coldLists(const schema::FrameSnapshot& snap,const t::PathResource& resource
   cost.report(role);
 }
 
-size_t openings(const eval::SceneEvaluator& e,const char* path,auto& views,auto& tiers) {
+size_t openings(const eval::SceneEvaluator& e,const char* path,Sections& sections,int revision) {
   need(ir::self_check(),"opening requires SDK self-check");
   std::array<Tick,N> ticks;
   std::array<std::array<uint32_t,M>,N> labels;
@@ -311,8 +348,9 @@ size_t openings(const eval::SceneEvaluator& e,const char* path,auto& views,auto&
     need(data && !diag.has_errors(),"SDK opening snapshot");
     Steps<1> step;
     const auto& snap=step.accept(*data,std::span<const Tick>(&ticks[f],1),0,1);
-    views[f]=step.view;
-    tiers[f]=step.tier;
+    if (revision>0) sections.check(f,step.view,step.tier);
+    sections.views[f]=step.view;
+    sections.tiers[f]=step.tier;
     size_t fetch=0;
     t::OverlayLists lists;
     coldLists(snap,resourceFor(e,fetch),lists,"opening",frame,step);
@@ -409,18 +447,37 @@ size_t send(const eval::SceneEvaluator& e,const char* path,auto schedule,auto bi
   return n;
 }
 
+// The evaluator borrows its container. Release all three (including
+// the input bytes) before advancing a revision, even on failure.
+void withPackage(const char* path,const char* expected,auto use) {
+  std::string error;
+  auto bytes=ir::read_file(path,error);
+  if (!bytes) throw std::runtime_error(error);
+  ir::Diagnostics diag;
+  auto pkg=ir::parse_container(*bytes,ir::Verify::Full,diag);
+  need(pkg && pkg->built() && pkg->package_hash.hex()==expected,"wrong package");
+  auto e=eval::SceneEvaluator::create(*pkg,diag);
+  need(e && !diag.has_errors() && e->duration()==360 && e->grid().num()==60*e->grid().den(),"wrong grid");
+  use(*e);
+}
+
 #ifdef PQ_STREAM_CLOCK
-void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides) {
+void absent(const char* path) {
+  need(std::filesystem::symlink_status(path).type()==std::filesystem::file_type::not_found,
+       "occupied stream output");
+}
+
+std::filesystem::path target(const char* name) {
   namespace fs=std::filesystem;
-  auto absent=[](const char* path) {
-    need(fs::symlink_status(path).type()==fs::file_type::not_found,"occupied stream output");
-  };
-  auto target=[&](const char* name) {
-    const auto p=fs::absolute(name);
-    need(p.has_filename() && fs::is_directory(p.parent_path()),"invalid stream output");
-    absent(name);
-    return fs::canonical(p.parent_path())/p.filename();
-  };
+  const auto p=fs::absolute(name);
+  need(p.has_filename() && fs::is_directory(p.parent_path()),"invalid stream output");
+  absent(name);
+  return fs::canonical(p.parent_path())/p.filename();
+}
+
+void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides,
+            Sections& sections,int revision) {
+  namespace fs=std::filesystem;
   const auto opening=std::string(centres)+".open";
   const auto c=target(centres),s=target(sides),o=target(opening.c_str());
   need(c!=s && c!=o && s!=o,"aliased stream outputs");
@@ -429,7 +486,6 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
   // is prepared before the corresponding playback request.
   std::array<std::vector<Tick>,N> grid;
   for (int f=0;f<N;++f) grid[f]=clock_for(e,A+f,S);
-  std::array<ir::Hash,N> views{},tiers{};
   auto produce=[&]<int Count>(const char* path) {
     constexpr bool pilot=Count==K;
     auto schedule=[&](int frame) {
@@ -438,7 +494,7 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
       return ticks;
     };
     auto bind=[&](int f,const ir::Hash& view,const ir::Hash& tier) {
-      need(views[f]==view && tiers[f]==tier,"changed view or Tier 1 since opening");
+      sections.check(f,view,tier);
     };
     std::cout<<"clockStreamBegin packet="<<(pilot?"centres":"sides")
              <<" frames="<<N<<" poses_per_frame="<<Count<<std::endl;
@@ -452,13 +508,13 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
     need(fs::symlink_status(path).type()==fs::file_type::regular && bytes && fs::file_size(path)==bytes,
          "absent stream output or wrong size");
   };
-  streamPlayback(centres,sides,[&](bool extra) {
+  const std::function<void(bool)> emit=[&](bool extra) {
     order.begin(extra);
     absent(sides);
     if (!extra) {
       absent(centres);
       absent(opening.c_str());
-      openingBytes=openings(e,opening.c_str(),views,tiers);
+      openingBytes=openings(e,opening.c_str(),sections,revision);
       present(opening.c_str(),openingBytes);
       absent(centres);
       absent(sides);
@@ -474,7 +530,9 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
     order.seal();
     std::cout<<"clockStreamSealed packet="<<(extra?"sides":"centres")
              <<" bytes="<<(extra?sideBytes:centreBytes)<<" records="<<N*M*(extra?2*K:K)<<std::endl;
-  });
+  };
+  if (revision<0) streamPlayback(centres,sides,emit);
+  else revisionStage(revision,centres,sides,emit);
   order.complete();
   present(opening.c_str(),openingBytes);
   present(centres,centreBytes);
@@ -484,7 +542,36 @@ void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides)
            <<" centres_B="<<centreBytes<<" sides_B="<<sideBytes
            <<" opening_groups="<<N<<" opening_labels="<<N*M<<" opening_B="<<openingBytes
            <<" grid_capacity_B="<<(grid[0].capacity()+grid[1].capacity())*sizeof(Tick)
-           <<" section_hashes_B="<<sizeof(views)+sizeof(tiers)<<'\n';
+           <<" section_hashes_B="<<sizeof(sections)<<'\n';
+}
+
+void revise(char** args) {
+  // Preflight just the output names. Do not open any future package,
+  // build its evaluator or ask for its SDK clock ahead of next(r).
+  std::array<std::filesystem::path,9> outputs;
+  for (int r=0;r<3;++r) {
+    const char* centres=args[4*r+2];
+    outputs[3*r]=target(centres);
+    outputs[3*r+1]=target(args[4*r+3]);
+    outputs[3*r+2]=target((std::string(centres)+".open").c_str());
+  }
+  std::sort(outputs.begin(),outputs.end());
+  need(std::adjacent_find(outputs.begin(),outputs.end())==outputs.end(),"aliased revision outputs");
+
+  Sections sections;
+  Revisions chain;
+  revisionPlayback([&](int r) {
+    chain.run(r,[&] {
+      const auto input=args+4*r;
+      withPackage(input[0],input[1],[&](const auto& e) {
+        std::cout<<"clockRevisionBegin r="<<r<<" package="<<input[1]<<std::endl;
+        stream(e,input[2],input[3],sections,r);
+      });
+      std::cout<<"clockRevisionSealed r="<<r<<" checked_prior_frames="<<(r?N:0)<<std::endl;
+    });
+  });
+  chain.complete();
+  revisionControls();
 }
 #else
 bool same(const Record& a,const Record& b) {
@@ -572,34 +659,30 @@ int main(int argc,char** argv) try {
     room::refine::verifyPackets(argv[2],argv[3],argv[4]);
     return 0;
   }
-  need(argc==6 && std::string_view(argv[1])=="stream","stream package hash CENTRES SIDES");
+  if (argc==14 && std::string_view(argv[1])=="revise") revise(argv+2);
+  else {
+    need(argc==6 && std::string_view(argv[1])=="stream",
+         "stream package hash CENTRES SIDES | revise (package hash CENTRES SIDES) x3");
+    Sections sections;
+    withPackage(argv[2],argv[3],[&](const auto& e){stream(e,argv[4],argv[5],sections,-1);});
+  }
 #else
   const bool produce=argc==5 && std::string_view(argv[1])=="send";
   need(produce || (argc==8 && std::string_view(argv[1])=="audit"),
        "send|audit package hash CLOCK [FRESH1 coarse_key200 coarse_key201]");
-#endif
-  std::string error;
-  auto bytes=palladion::ir::read_file(argv[2],error);
-  if (!bytes) throw std::runtime_error(error);
-  palladion::ir::Diagnostics diag;
-  auto pkg=palladion::ir::parse_container(*bytes,palladion::ir::Verify::Full,diag);
-  need(pkg && pkg->built() && pkg->package_hash.hex()==argv[3],"wrong package");
-  auto e=palladion::eval::SceneEvaluator::create(*pkg,diag);
-  need(e && e->duration()==360 && e->grid().num()==60*e->grid().den(),"wrong grid");
-#ifdef PQ_STREAM_CLOCK
-  stream(*e,argv[4],argv[5]);
-#else
-  if (produce) send<S,Batch>(*e,argv[4],[&](int frame){return clock_for(*e,frame,S);},
-                            [](int,const auto&,const auto&){});
-  else {
-    audit(*e,argv[4],argv[5],argv+6);
+  withPackage(argv[2],argv[3],[&](const auto& e) {
+    if (produce) send<S,Batch>(e,argv[4],[&](int frame){return clock_for(e,frame,S);},
+                              [](int,const auto&,const auto&){});
+    else {
+      audit(e,argv[4],argv[5],argv+6);
 #ifdef PQ_CLOCK_48
-    pqbeam::time::controls48();
+      pqbeam::time::controls48();
 #else
-    pqbeam::time::controls();
+      pqbeam::time::controls();
 #endif
-    pqbeam::clockControls();
-  }
+      pqbeam::clockControls();
+    }
+  });
 #endif
   struct rusage ru{};
   need(!getrusage(RUSAGE_SELF,&ru),"usage");
