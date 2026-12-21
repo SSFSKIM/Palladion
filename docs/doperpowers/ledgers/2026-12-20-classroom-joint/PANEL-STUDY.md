@@ -183,3 +183,46 @@ pairs at individual pixels, 943 had a visible pre-view channel above
 one at some pose in either exposure; all 32 jump departures above one
 rounded code were in that group. This is a highlight proxy, not a
 surface label. No new stock native evidence is implied.
+
+## Combined live result under the current rule
+
+[Six ordered publications per position and rate](parallax-live.counts)
+at `9a50a5436`: the 16-slot view table and adaptive packets now run
+inside the actual split 8mid → 24mid repair path. On **every** version
+both pilots with opening picks reached the two in-memory receivers
+before either frame's complementary poses were realized. No soft
+grouping, precomputed full exposure or future package was used to
+select the transmitted packet. This is ordering, not measured latency.
+
+| Lift | Visible poses reused / visible at 24mid | Final sites resolved / 2,880 | Actual base AgX calls, both rates | Viewer B, both rates |
+|---|---:|---:|---:|---:|
+| 69.995 | 0 / 41,134 | 2,880 | 1,781 | 6,480 |
+| 69.990 | 36,603 / 41,135 | 916 | 823 | 1,040 |
+| 35 | 30,047 / 45,954 | 1,814 | 1,211 | 5,099 |
+| 105 | 20,558 / 42,031 | 2,341 | 1,658 | 6,801 |
+| 70 | 25,300 / 41,135 | 1,996 | 1,408 | 6,459 |
+| 69.995 | 36,602 / 41,134 | 929 | 829 | 941 |
+
+The return was rendered against the **immediately preceding** version.
+It reproduced the original Screen packets; no lookup by package name.
+On the five changes, 149,110 / 211,389 visible responses were reused.
+The centre samples are included once in these 24mid counts. Across all
+six presentations the fresh comparison required 54,192 base views.
+Skipping unchanged sites left 44,600; exact input reuse left **7,710**
+(2,888 preview, 4,822 final). This excludes the reference paths and
+the eight-step in-resolver audit. There were 7,326 table evictions.
+Maximum retained state between versions was 1,018,558 B, excluding
+World, transient decode and verification, not a peak RSS.
+
+All 414,720 bank entries and 24 images were checked at full internal
+precision. Every decoded preview/final and all 17,280 tags matched.
+All packet choices and byte counts equalled the offline study, including
+the 20,340 B for five updates. After all publications, five independent
+dense clocks matched their earlier hashes, and the return matched the
+first dense control. This still pays for Screen preparation and all
+intermediate packets. These are two crops, not an estimate for a
+full 1080p mixed frame.
+
+Under the same guard as [the three-version revision](PARALLAX-EDITS.md#reproduce),
+use `beam_revise.py --live < room.txt` with the fresh private SDK
+environment. The unflagged path retains the three-version comparison.
