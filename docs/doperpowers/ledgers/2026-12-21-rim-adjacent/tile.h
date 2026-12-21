@@ -2,20 +2,56 @@
 #include <bit>
 namespace residual {
 struct TraceBill {
-    long tests=0,hits=0,normals=0;
+    long tests=0,hits=0,normals=0,parallel=0,sReject=0,tReject=0,divides=0,depth=0;
     void print()const{
-        cout<<"tileTrace tests="<<tests<<" hits="<<hits<<" normals="<<normals<<'\n';
-        curved::insist(tests==387006&&normals==3*hits,"normal transforms outside hits");
+        cout<<"tileTrace tests="<<tests<<" hits="<<hits<<" normals="<<normals
+            <<" parallel="<<parallel<<" rejectS="<<sReject<<" rejectT="<<tReject
+            <<" barycentricDivides="<<divides<<" depthDivides="<<depth<<'\n';
+        curved::insist(tests==387006&&normals==3*hits&&
+                       2*(tests-parallel-sReject-tReject)==divides,"direct work mismatch");
     }
 };
-struct Record:Face {
-    Record(const Pose& p,array<int,3> ids,int j,TraceBill& bill):Face(p,ids,j){
-        bill.normals+=3;
+
+// The only consumer here uses the direct ray test. Keep its common
+// operands, not projective interpolation planes or eager normals.
+// The camera outlives all pools and synchronous readers of this pose.
+struct Record {
+    const Pose* pose;
+    const Draw* draw;
+    int index;
+    bool front;
+    V a,b,c,e,f,r;
+    Record(const Pose& p,array<int,3> ids,int j):pose(&p),draw(p.d),index(j){
+        auto position=[&](int v){return p.origin+p.rot.map(draw->verts[v].p);};
+        a=position(ids[0]);b=position(ids[1]);c=position(ids[2]);
+        front=dot(a,cross(b,c))<0;
+        e=b-a;f=c-a;r=cross(a*(-1),e);
     }
     double intersect(V ray,V& n,TraceBill& bill)const{
         ++bill.tests;
-        const double z=direct(ray,n);
-        bill.hits+=z>=.1&&z<=100;
+        const V p=cross(ray,f);
+        const double d=dot(e,p);
+        if(abs(d)<1e-18){++bill.parallel;return 0;}
+        // A division with opposite signs could round to -0, which
+        // passes the scalar test. Reject only when the magnitude of
+        // the quotient is at least 2^-1022 (bounded fixture inputs).
+        auto negative=[&](double v){
+            return (v<0)!=(d<0)&&abs(v)>=0x1p-512&&abs(d)<=0x1p510;
+        };
+        const double u=dot(a*(-1),p);
+        if(negative(u)){++bill.sReject;return 0;}
+        const double v=dot(ray,r);
+        if(negative(v)){++bill.tReject;return 0;}
+        bill.divides+=2;
+        const double s=u/d,t=v/d;
+        if(s<0||t<0||s+t>1)return 0;
+        ++bill.depth;
+        const double z=dot(f,r)/d;
+        if(!(z>=.1&&z<=100))return 0;
+        ++bill.hits;bill.normals+=3;
+        const auto& ids=draw->faces[index];
+        auto normal=[&](int j){return pose->rot.map(draw->verts[ids[j]].n);};
+        n=normalize(normal(0)*(1-s-t)+normal(1)*s+normal(2)*t)*(d>0?1:-1);
         return z;
     }
 };
@@ -55,12 +91,10 @@ inline void stackAt(const FaceList& faces,V ray,bool direct,Stack& stack){
 class Tile {
     using Mask=uint64_t;
     static constexpr Mask bit(int x,int y){return Mask{1}<<(8*(y%8)+x%8);}
-    static bool exact(const Face& a,const Face& b){
+    static bool exact(const Face& a,const Record& b){
         auto same=[](V u,V v){return u.x==v.x&&u.y==v.y&&u.z==v.z;};
-        return a.draw==b.draw&&a.index==b.index&&a.front==b.front&&a.determinant==b.determinant&&
-               same(a.a,b.a)&&same(a.b,b.b)&&same(a.c,b.c)&&
-               same(a.n0,b.n0)&&same(a.n1,b.n1)&&same(a.n2,b.n2)&&
-               same(a.u,b.u)&&same(a.v,b.v)&&same(a.w,b.w);
+        return a.draw==b.draw&&a.index==b.index&&a.front==b.front&&
+               same(a.a,b.a)&&same(a.b,b.b)&&same(a.c,b.c);
     }
     long built=0,unique=0,tiles=0,sites=0,entries=0;
     vector<Record> pool;
@@ -139,7 +173,7 @@ class Tile {
                     });
                     if(!use)continue;
                     ++started;
-                    Record face(p,ids,j,bill);
+                    Record face(p,ids,j);
                     if(!face.front&&p.d->m.opacity==1){++culled;continue;}
                     ++built;
                     const auto slot=unsigned(pool.size());
@@ -175,8 +209,8 @@ public:
                 audit.clear();
                 FaceList scratch{pool,bill,audit,links[j]};
                 use(p,scratch);
-                // Oracle only. Check ordered face identity and every
-                // transformed field before discarding this query.
+                // Oracle only. Check ordered positions, facing and
+                // identity; normals are checked per accepted ray.
                 vector<Face> control;
                 c.collect(p.first,p.second,control);
                 curved::insist(control.size()==scratch.size(),"tile changed face count");

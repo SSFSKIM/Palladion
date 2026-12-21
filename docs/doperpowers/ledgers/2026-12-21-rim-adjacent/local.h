@@ -64,7 +64,7 @@ struct Local {
     // Use endpoints transformed during collection. Visit lower
     // vertex index first, like the frozen sorted arm (floating-point
     // clipping need not be invariant to reversing a segment).
-    bool crosses(const Camera& c,Pixel p,const Face& f,int corner){
+    bool crosses(const Camera& c,Pixel p,const auto& f,int corner){
         const auto& ids=f.draw->faces.at(f.index);
         int i=corner,j=(corner+1)%3;
         if(ids[i]>ids[j])swap(i,j);

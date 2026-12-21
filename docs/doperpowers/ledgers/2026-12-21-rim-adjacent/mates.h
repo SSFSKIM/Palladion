@@ -20,7 +20,7 @@ class Mates {
     long slowLists=0,slowEdges=0,slowFaces=0,slowKeys=0;
 
     static bool background(int id){return id!=1&&id!=5&&id!=6;}
-    static int side(const Face& f){return 2*f.draw->id+int(!f.front);}
+    static int side(const auto& f){return 2*f.draw->id+int(!f.front);}
 
     // Two bits per corner: three possible pair slots at the lower
     // vertex (horizontal, vertical and diagonal suffice on a grid).
