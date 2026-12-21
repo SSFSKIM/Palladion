@@ -726,6 +726,22 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
+    """Serialize one projected layout tree for measurement, not publication.
+
+    The inputs are detached nodes. A measurement can happen inside a scene
+    check; re-entering authoring checks here would check the wrong scene.
+    Return wire indices in slot order, including any gaps due to leaf geometry.
+    """
+    scene = Scene(fps=30, _register=False)
+    scene.root.site = slots[0].site
+    scene.timeline = scene.beat(T.Flicks(scene.frame), site=scene.root.site)
+    scene.root.children.append(slots[0])
+    emitter = _Emitter(scene)
+    wire = emitter._emit()
+    return wire, tuple(emitter.node_index[id(n)] for n in slots)
+
+
 # Checks every wire passes, in two stages (`_Emitter.emit`, which `to_wire` and
 # `timing_wire` reach). The SDK registers its own (C3 V3: `mobject.constant_points`).
 # - `WIRE_CHECKS`: `check(scene)` before anything is written, refusing by raising. It may
