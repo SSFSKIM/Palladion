@@ -484,3 +484,41 @@ extra mask logic, indirection and cache pressure are not captured
 by a count of dot products. These trials preserve the weighted
 background estimator. They do not make that estimator equivalent
 to the four original samples.
+
+## Transfer the geometry path to two whole mesh frames
+
+This is a different lighting test. **No experimental background
+weighting**: use the frozen direct scalar reference, with four
+spatial lanes per pixel and pose. Run the same recipe at
+`0161d4fe2`, passing 31 or 32 as the argument to run.inc. The
+[whole-frame control](2026-12-21-rim-adjacent/frame.h) covers
+each pixel of both 320×180 W-3d mesh views. Camera at f+j/15 for
+j=0…7, weights 1/15 then 2/15 each, ordered lit layers to opacity,
+AgX and the private background. Opening tag = nearest draw on the
+first spatial lane of pose zero, zero if empty. This is the CPU
+fixture's direct-ray policy, not production raster, Screen or
+a comparison of alternative visibility estimators.
+
+[Every exposure](2026-12-21-rim-adjacent/mesh.counts), scalar
+weight, opening tag, shade count and unrounded film triple agreed
+with the separate per-pixel camera path. Both use the same shading
+function and accumulation order. The pre-sort audit also compared
+every ray against every returned face. RGB sums are diagnostics,
+not the equality test.
+
+| Work or capacity | Frame 31 | Frame 32 |
+|---|---:|---:|
+| Pixel-poses | 460,800 | 460,800 |
+| Eye rays | 1,843,200 | 1,843,200 |
+| Face–ray tests | 63,078,352 | 63,074,120 |
+| Accepted hits | 2,542,983 | 2,543,063 |
+| Scalar → tile box visits | 68,944,910 → 6,557,866 | 69,034,978 → 6,525,586 |
+| Scalar → tile face starts | 32,917,051 → 8,740,293 | 32,968,084 → 8,738,394 |
+| Peak face vector capacity, B | 5,505,024 | 5,505,024 |
+| Peak link vector capacities, B | 282,624 | 294,912 |
+
+The sparse rim's much smaller pool is **not** a whole-frame bound.
+The number of logical link bytes equals the number of ray tests
+only because each 4-byte link serves four rays. This transfer still
+constructs a tile's complete candidate pool before knowing which
+triangles hit. No hardware or elapsed-time inference.

@@ -1,0 +1,15 @@
+# 0161d4fe20162b2deae00788da5fb52b8f60f6bb with frozen c63568470b4c1a1cd252736669ff14924d7cd675 Linux CPU
+mesh frame=31 pixels=57600 poses=460800 rays=1843200 shades=2491348 empty=22830 partial=5489 openingMask=12283 sums=4637562,4848173,5085687 lookups=65569700
+tileTrace tests=63078352 hits=2542983 normals=7628949 parallel=0 rejectS=26788372 rejectT=22148772 barycentricDivides=28282416 depthDivides=2542983
+tileVertex queries=65636110 reused=36784159 computed=28851951 tags=13271355 replacements=12910103 cache_B=512 clear_B=48988160
+tileInherited extraMin=95680 skippedBoxes=23646069 skippedFaces=35821751 sharedWalls=1339520 oppositeProofs=6426914 totalPlaneDots=78685229
+tileWork scalarNodes=68944910 nodes=6557866 scalarFaceBuilds=32917051 leafVisits=9995769 starts=8740293 backCulled=46246 prepared=3157440 boxPlanes=49737598 facePlanes=37139498 pointTests=28851951 walls_B=1056 pool_B=5505024 links_B=282624 directory_B=1536 peakTiles=920 refWrites_B=63078352
+tile count=7360 sites=460800 entries=15769588 built=8694047 distinct=8694047 view_B=40
+meshPASS frame=31
+mesh frame=32 pixels=57600 poses=460800 rays=1843200 shades=2496890 empty=22943 partial=5369 openingMask=12283 sums=4627480,4833343,5071608 lookups=65571010
+tileTrace tests=63074120 hits=2543063 normals=7629189 parallel=0 rejectS=26810846 rejectT=22269373 barycentricDivides=27987802 depthDivides=2543063
+tileVertex queries=65557346 reused=36774154 computed=28783192 tags=13197687 replacements=12839660 cache_B=512 clear_B=48988160
+tileInherited extraMin=95680 skippedBoxes=23570838 skippedFaces=35733084 sharedWalls=1339520 oppositeProofs=6420907 totalPlaneDots=78558857
+tileWork scalarNodes=69034978 nodes=6525586 scalarFaceBuilds=32968084 leafVisits=9959042 starts=8738394 backCulled=46495 prepared=3157440 boxPlanes=49679985 facePlanes=37086424 pointTests=28783192 walls_B=1056 pool_B=5505024 links_B=294912 directory_B=1536 peakTiles=920 refWrites_B=63074120
+tile count=7360 sites=460800 entries=15768530 built=8691899 distinct=8691899 view_B=40
+meshPASS frame=32
