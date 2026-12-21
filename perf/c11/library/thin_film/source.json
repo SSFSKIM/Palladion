@@ -18,6 +18,7 @@
   "edit": "Increase the width of the inverted reflection from 7 to 10 to keep it legible under the half-wave slide. Changes 317 consecutive positions [73,390), with 411 shared and 232 new keys at one step.",
   "deviations": [
     "Use explicit native starts at the movie's boundaries, including zero-based waits before sentence cues, rather than estimates from word counts. Speech is not synthesized or played.",
+    "Match the measured widths of eight multiword labels on the release grid. See original-widths.json for the initial comparison at 37418187d, before this layout adjustment.",
     "The tracker-driven sliding graph resamples a constant 321 vertices across the shrinking visible interval instead of rebuilding a smoothed graph at a fixed step. Static graphs use the SDK's FunctionGraph.",
     "Provide transparent circle copies for the extra glyphs in the two final morphs; implicit copies are refused. Typeface, tessellation and intermediate drawing need not match exactly."
   ]

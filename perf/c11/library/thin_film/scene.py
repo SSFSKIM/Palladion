@@ -22,7 +22,13 @@ FPS = 30
 
 
 def label(text, size, color=WHITE):
-    return Text(text, font_size=size, color=color)
+    # Preserve the released ink widths of multiword lines. The 34 pt
+    # carry-over otherwise grows by 30 px and displaces both rows.
+    pixels = {"reflect off slower": 493, "reflect off faster": 459, "not flipped": 320,
+              "half-wavelength shift": 621, "in air, off soap": 381, "in soap, off air": 390,
+              "slower: flip": 270, "faster: no flip": 326}
+    m = Text(text, font_size=size, color=color)
+    return m.stretch_to_fit_width(pixels[text]/135) if text in pixels else m
 
 
 def rule():
