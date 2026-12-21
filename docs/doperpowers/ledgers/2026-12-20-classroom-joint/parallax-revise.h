@@ -169,19 +169,21 @@ struct Shot {
             for(int i=0;i<sweep::count;++i)if(d.dirty[i])ids.push_back(i);
             vector<ink::TimeRuns> runs(ids.size(),ink::TimeRuns(n));
             ink::TimeBill bill;
+            Tiny<16> view;
             for(int a=0;a<n;++a){
                 const int j=final?a:3*a+1;
                 const auto& rows=j%3==1?pilot.read(f,j):side->read(f,j);
                 for(size_t k=0;k<ids.size();++k){
                     const int i=ids[k];
                     const auto state=sweep::read(rows[i]).screen;
-                    runs[k].add(state,state.a<1?frame.light[j].get(i):Light{},bill);
+                    runs[k].add(state,state.a<1?frame.light[j].get(i):Light{},bill,view);
                 }
             }
             for(size_t k=0;k<ids.size();++k){
                 auto& run=runs[k];
-                image.data[ids[k]]={run.finish(bill),run.closedBase,run.closedEdit};
+                image.data[ids[k]]={run.finish(bill,view),run.closedBase,run.closedEdit};
             }
+            view.report(version,f,n,bill,"stream");
             bill.print(final?"updated24":"updated8");
             if(final)frame.link.finish(version,image,*picks);
             else frame.link.preview(version,image,*picks);
@@ -264,5 +266,6 @@ void revisionPlayback(const std::function<void(int,const RevisionStage&)>& next)
     room::check(shot.version==3,"missing publication");
     dependencyControls();
     bankControls();
+    tinyControls();
     updateControls();
 }

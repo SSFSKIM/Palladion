@@ -40,6 +40,9 @@
 #include "parallax-light.h"
 #include "parallax-exact-light.h"
 #include "parallax-geometry.h"
+#if defined(PQ_STREAM_CLOCK) || defined(PQ_PANEL_STUDY)
+#include "parallax-tiny.h"
+#endif
 #ifdef PQ_STREAM_CLOCK
 #include "../../../../perf/c11/pq_incremental/n1/beam_open_stream.h"
 #include "parallax-pick.h"

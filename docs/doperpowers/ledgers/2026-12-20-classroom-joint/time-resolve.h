@@ -37,7 +37,7 @@ class TimeRuns {
             if(std::bit_cast<std::uint64_t>(a[k])!=std::bit_cast<std::uint64_t>(b[k]))return false;
         return true;
     }
-    void close(TimeBill& bill){
+    void close(TimeBill& bill,auto& view){
         namespace t=transfer_detail;
         ++bill.runs;
         bill.longest=std::max(bill.longest,long(length));
@@ -48,7 +48,7 @@ class TimeRuns {
         auto resolve=[&](V sum){
             if(current.a==1)return t::decode(current.o);
             V backdrop=t::sky()*(1-w/length);
-            if(w>0)backdrop+=t::film(sum/w)*(w/length);
+            if(w>0)backdrop+=view(sum/w)*(w/length);
             return t::over(current,backdrop);
         };
         // Resolve the entire run before weighting; never resolve eight
@@ -66,11 +66,14 @@ public:
         if(n==8)audit8.emplace();
     }
     void add(const State& s,const Light& x,TimeBill& bill){
+        add(s,x,bill,transfer_detail::film);
+    }
+    void add(const State& s,const Light& x,TimeBill& bill,auto& view){
         check(used<samples,"excess shutter step");
         if(audit8)audit8->add(s,x,bill.audit8);
         if(length){
             ++bill.comparisons;
-            if(!(s==current))close(bill);
+            if(!(s==current))close(bill,view);
         }
         if(!length)current=s;
         if(s.a!=1){
@@ -79,9 +82,10 @@ public:
         }
         ++length;++used;++bill.steps;
     }
-    Value finish(TimeBill& bill){
+    Value finish(TimeBill& bill){return finish(bill,transfer_detail::film);}
+    Value finish(TimeBill& bill,auto& view){
         check(used==samples&&length,"incomplete or closed shutter");
-        close(bill);
+        close(bill,view);
         ++bill.pixels;bill.expected+=samples;
         Value v{transfer_detail::codes(closedBase),transfer_detail::codes(closedEdit)};
         if(audit8){

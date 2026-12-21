@@ -79,7 +79,7 @@ inline void checkPicks(const World& w,const Open& open,const parallax::OpeningPi
     }
 }
 
-inline void exportPair(ofstream& out,const Image& stock,const vector<V>& other){
+inline void exportPair(ostream& out,const Image& stock,const vector<V>& other){
     for(int mode=0;mode<2;++mode)for(int y=0;y<sweep::height;++y)for(int x=0;x<sweep::width;++x){
         int i=x*sweep::height+y;
         auto rgb=mode?motion_detail::rounded(other.at(i)):stock.signal(i).bytes;
@@ -90,12 +90,31 @@ inline void exportPair(ofstream& out,const Image& stock,const vector<V>& other){
     }
 }
 
+// Cold per frame. This run uses site-major order; the real split
+// publication tests the same 16-entry view in pose-major order.
+template<unsigned N>
+inline void tiny(int r,int f,const nearby::Sample& sample){
+    Image out;
+    ink::TimeBill bill;
+    Tiny<N> view;
+    for(int i=0;i<sweep::count;++i){
+        ink::TimeRuns group(24);
+        for(int j=0;j<24;++j){
+            auto state=sweep::read(sample.src.at(i,f,2*j+1)).screen;
+            group.add(state,sample.light[f][i][j],bill,view);
+        }
+        out.data[i]={group.finish(bill,view),group.closedBase,group.closedEdit};
+    }
+    out.compare(sample.images[f]);
+    view.report(r,f,24,bill,"site");
+}
+
 inline void run(const World& w,const filesystem::path& dir,const char* output){
     vector<Pixel> sites;
     for(int i=0;i<sweep::count;++i)sites.push_back(pixel(i));
     check(filesystem::symlink_status(output).type()==filesystem::file_type::not_found,
           "occupied panel proof");
-    ofstream out(output,ios::binary);
+    ostringstream out;
     out.exceptions(ios::failbit|ios::badbit);
     unique_ptr<nearby::Sample> previous;
     array<Switch,2> wire{Switch(0),Switch(1)};
@@ -120,6 +139,9 @@ inline void run(const World& w,const filesystem::path& dir,const char* output){
         Alternative alternative;
         for(int f=0;f<2;++f){
             if(previous)increment(r,f,*previous,*sample);
+            tiny<1>(r,f,*sample);
+            tiny<16>(r,f,*sample);
+            tiny<64>(r,f,*sample);
             auto& result=alternative[f];
             result.reserve(sweep::count);
             for(int i=0;i<sweep::count;++i){
@@ -144,9 +166,18 @@ inline void run(const World& w,const filesystem::path& dir,const char* output){
             <<" chain="<<reference.peakChain<<" mismatches=0"<<endl;
         previous=std::move(sample);
     }
-    out.close();
+    tinyControls();
     boundedControls();
     switchControls();
+    const auto bytes=out.view();
+    constexpr size_t stride=4*3*sweep::count;
+    check(bytes.size()==order.size()*stride&&bytes.substr(0,stride)==bytes.substr(bytes.size()-stride),
+          "wrong proof or failed return");
+    auto* file=std::fopen(output,"wbx");
+    check(file!=nullptr,"exclusive study export");
+    const auto written=std::fwrite(bytes.data(),1,bytes.size(),file);
+    const auto status=std::fclose(file);
+    check(!status&&written==bytes.size(),"incomplete study export");
 }
 } // namespace room::refine::study
 
