@@ -48,8 +48,8 @@ back), a sample beyond the graph's range no point of the edge; a graph turned or
 relative to its axes is refused (its drawn x depends on its y). A rectangle's sign is its plotted point's
 coordinate against the base, as Manim's.
 
-Riemann rectangles of a moving graph keep their count and each x (the range and dx are
-numbers); each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
+Riemann rectangles keep their count. With a fixed step the abscissas are
+fixed; with an explicit count they follow the interval endpoints; each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
 whose height follows the graph, coloured by the sign of its height as Manim colours it
 (a fill colour that is an expression).
 
@@ -61,7 +61,9 @@ difference closes with the gradient paint.
 
 from __future__ import annotations
 
+import math
 from functools import reduce
+from itertools import pairwise
 
 import numpy as np
 
@@ -235,6 +237,72 @@ def _plain(y) -> bool:
     t = type(y)
     return t is float or t is np.float64 or ((t is int or t is np.int64) and -2**53 <= y <= 2**53)
 
+
+def _strip_height(graph, x):
+    """Use the formula captured when the plot was drawn, not a mutable
+    Python binding that the author may since have changed."""
+    formula = getattr(graph, "_formula", None)
+    if formula is None:
+        return _traced(graph.underlying_function, x, "get_riemann_rectangles")
+    value, = X.substitute((formula,), {0: x})
+    return fold(value)
+
+
+def _strip_samples(edges, sample, factor):
+    for x, end in pairwise(edges):
+        if sample == "left":
+            at = x
+        elif sample == "right":
+            at = end
+        elif sample == "center":
+            at = x + .5 * (end - x)
+        else:
+            raise ValueError("Invalid input sample type")
+        edge = end if factor == 1 else x + factor * (end - x)
+        yield x, edge, at
+
+
+def _partition(graph, bounded, x_range, dx, count):
+    """One set of shared edges. Never infer a moving number of paths."""
+    if count is not None and dx is not None:
+        raise ValueError("get_riemann_rectangles: choose dx or count, not both")
+    if x_range is not None:
+        a, b = list(x_range)[:2]
+    elif bounded is None:
+        a, b = graph.t_min, graph.t_max
+    else:
+        a = _ordered(graph.t_min, bounded.t_min, False)
+        b = _ordered(graph.t_max, bounded.t_max, True)
+        # A moving intersection can disappear. Collapse the same slots to
+        # zero width rather than reversing one graph outside the other.
+        if count is not None:
+            b = _ordered(a, b, False)
+    if not varies((a, b)):
+        a, b = constant(a), constant(b)
+    elif count is None:
+        raise TypeError("get_riemann_rectangles: dx needs a fixed range. To follow moving bounds, "
+                        "pass count=... instead of dx")
+    if count is not None:
+        if isinstance(count, (bool, np.bool_)) or not isinstance(count, (int, np.integer)) or count <= 0:
+            raise ValueError("get_riemann_rectangles: count must be a fixed positive integer")
+        count = int(count)
+        span = b - a
+        return [a, *(a + span * (i / count) for i in range(1, count)), b]
+    if varies(dx):
+        raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                        "needs a fixed step: give dx a number, not a value that varies")
+    step = .1 if dx is None else constant(dx)
+    if not math.isfinite(step) or step == 0:
+        raise ValueError("get_riemann_rectangles: dx must be finite and nonzero")
+    steps = (b - a) / step
+    if steps <= 0:
+        return [a]
+    # A divided span can come back one ulp above its integer count (2/(2/49)).
+    # Pin the last edge to b, including when the last step is genuinely shorter.
+    n = max(1, math.ceil(math.nextafter(steps, 0.)))
+    return [a, *(a + i * step for i in range(1, n)), b]
+
+
 class GraphMethods:
     """`CoordinateSystem`'s graphing (Manim's), on a system with `c2p`, `p2c` and axes."""
 
@@ -401,84 +469,65 @@ class GraphMethods:
         return label_object
 
     # -- calculus ----------------------------------------------------------------------------
-    def get_riemann_rectangles(self, graph, x_range=None, dx: float = 0.1, input_sample_type: str = "left",
+    def get_riemann_rectangles(self, graph, x_range=None, dx: float | None = None, input_sample_type: str = "left",
                                stroke_width: float = 1, stroke_color=BLACK, fill_opacity: float = 1,
                                color=(BLUE, GREEN), show_signed_area: bool = True, bounded_graph=None,
-                               blend: bool = False, width_scale_factor: float = 1.001) -> VGroup:
+                               blend: bool = False, width_scale_factor: float | None = None, *,
+                               count: int | None = None) -> VGroup:
+        """Partition x_range into count equal strips, or use a fixed step dx (default .1).
+
+        With count the endpoints can move. Both graphs are sampled at the same
+        left, center or right abscissa. The dx form shortens the last strip as
+        necessary; it keeps the historical 1.001 paint overlap. The count form
+        defaults to exact widths. A paint overlap never changes the sample.
+        """
         from palladion.geometry import Rectangle
         from palladion.mobject import VectorizedPoint
 
-        if varies(dx):
-            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
-                            "needs a fixed step: give dx a number, not a value that varies")
-        dx = constant(dx)
-        if varies([] if x_range is None else list(x_range)[:2]):  # before any comparison of the ends
-            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
-                            "needs a fixed range: give x_range numbers, not values that vary")
-        if x_range is not None:
-            x_range = [constant(v) for v in list(x_range)[:2]]
-        elif varies([(g.t_min, g.t_max) for g in (graph, bounded_graph) if g is not None]):
-            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
-                            "needs a fixed range, and a graph's range varies: give x_range numbers")
-        moving = _moving(graph, bounded_graph)  # the count and each x fixed, the heights following the graph
-        if x_range is None:
-            if bounded_graph is None:
-                x_range = [graph.t_min, graph.t_max]
-            else:
-                x_range = [max(graph.t_min, bounded_graph.t_min), min(graph.t_max, bounded_graph.t_max)]
-        x_range = [*x_range[:2], dx]
-        rectangles = VGroup()
-        x_range_array = np.arange(*x_range)
+        edges = _partition(graph, bounded_graph, x_range, dx, count)
+        moving = varies((edges[0], edges[-1])) or _moving(graph, bounded_graph)
+        if width_scale_factor is None:
+            width_scale_factor = 1.001 if count is None else 1.
+        rectangles = []
         color = [Color(c) for c in color] if isinstance(color, (list, tuple)) and not isinstance(color, Color) \
             else [Color(color)]
-        colors = mm.color_gradient(color, len(x_range_array))
-        for x, color in zip(x_range_array, colors, strict=True):
-            if input_sample_type == "left":
-                sample_input = x
-            elif input_sample_type == "right":
-                sample_input = x + dx
-            elif input_sample_type == "center":
-                sample_input = x + 0.5 * dx
+        colors = mm.color_gradient(color, len(edges) - 1)
+        samples = _strip_samples(edges, input_sample_type, width_scale_factor)
+        for (x, edge, at), color in zip(samples, colors, strict=True):
+            y_point = (self._origin_shift(self.y_range) if bounded_graph is None
+                       else _strip_height(bounded_graph, at))
+            left, right = self.c2p(x, y_point), self.c2p(edge, y_point)
+            if getattr(graph, "_formula", None) is not None:
+                y_graph = _strip_height(graph, at)
+                # The sample determines height, never the painted width.
+                top = self.c2p(x, y_graph)
             else:
-                raise ValueError("Invalid input sample type")
+                top = _traced(lambda t: self.input_to_graph_point(t, graph), at, "get_riemann_rectangles")
+                y_graph = self.p2c(top)[1]
+            corners = [left, right, top]
             if moving:
-                rectangles.add(self._moving_rectangle(graph, bounded_graph, x, sample_input, width_scale_factor * dx,
-                                                      color, show_signed_area, blend, stroke_color, stroke_width,
-                                                      fill_opacity))
+                rectangles.append(self._moving_rectangle(corners, y_point, y_graph, color, show_signed_area,
+                                                         blend, stroke_color, stroke_width, fill_opacity))
                 continue
-            graph_point = self.input_to_graph_point(sample_input, graph)
-            if bounded_graph is None:
-                y_point = self._origin_shift(self.y_range)
-            else:
-                y_point = bounded_graph.underlying_function(x)
-            corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width_scale_factor * dx, y_point),
-                       graph_point]
             # The rectangle Manim makes (the box of the three points), clipped whole to the box.
             lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
             box = clip_to_box([lo, (hi[0], lo[1], lo[2]), hi, (lo[0], hi[1], lo[2])])
             points = VGroup(*map(VectorizedPoint, box or [np.zeros(3)]))
             rect = Rectangle().replace(points, stretch=True)
-            rectangles.add(rect)
+            rectangles.append(rect)
             # A rectangle below the axis is drawn in the inverted colour.
-            if self.p2c(graph_point)[1] < y_point and show_signed_area:
+            if show_signed_area and y_graph < y_point:
                 color = invert_color(color)
             if blend:
                 stroke_color = color
             rect.set_style(fill_color=Color(color), fill_opacity=fill_opacity, stroke_color=stroke_color,
                            stroke_width=stroke_width)
-        return rectangles
+        return VGroup(*rectangles)
 
-    def _moving_rectangle(self, graph, bounded_graph, x, sample_input, width, color, show_signed_area, blend,
+    @staticmethod
+    def _moving_rectangle(corners, y_point, y_graph, color, show_signed_area, blend,
                           stroke_color, stroke_width, fill_opacity) -> MovingRegion:
-        """One rectangle of a moving graph: Manim's `Rectangle` over the box of its three
-        corners, its vertices in Rectangle's order (UR, UL, DL, DR), its fill (and, blended,
-        its stroke) inverted where the graph is below the base, as Manim's is."""
-        what = "get_riemann_rectangles"
-        y_point = (self._origin_shift(self.y_range) if bounded_graph is None
-                   else _traced(bounded_graph.underlying_function, x, what))
-        graph_point = _traced(lambda t: self.input_to_graph_point(t, graph), sample_input, what)
-        y_graph = self.p2c(graph_point)[1]  # Manim's sign: the plotted point's coordinate against the base
-        corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width, y_point), graph_point]
+        """Rectangle's vertex order (UR, UL, DL, DR). Colour by sign at each instant."""
         lo = [reduce(lambda u, v: _ordered(u, v, True), [c[d] for c in corners]) for d in (0, 1)]
         hi = [reduce(lambda u, v: _ordered(u, v, False), [c[d] for c in corners]) for d in (0, 1)]
         rect = MovingRegion([(hi[0], hi[1]), (lo[0], hi[1]), (lo[0], lo[1]), (hi[0], lo[1])], type_name="Rectangle")
