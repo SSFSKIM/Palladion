@@ -1,0 +1,31 @@
+# a99deef16 original pilot-mask measurements; diagnostic subset only. See refine.counts for complete measurements.
+refineCase standing_wave 158
+refineMask blocks=129600 selected=586 pixels=9376 wideTiles=99 testedPixels=2066698 rawReads=0 variedQueries=2066698 maskWrite_B=129600
+refineMask blocks=129600 selected=576 pixels=9216 wideTiles=103 testedPixels=2066790 rawReads=0 variedQueries=2066790 maskWrite_B=129600
+refineAudit frame=158 labels=2073600 policy_blocks=129600 wrongOwners=0 wrongBlocks=0
+refineAudit frame=159 labels=2073600 policy_blocks=129600 wrongOwners=0 wrongBlocks=0
+holdScore mixed jump full n=2073600 sse=2751.62308772978 rms=0.0210315534908982 peak=3.15844917297363 signed=3.15844917297363 at=1634,472,R different=3130 over1=192 rmsByte=0.0299014585300153 signedByte=-3 atByte=1694,471,R
+holdScore 24mid jump full n=2073600 sse=2749.30613932665 rms=0.0210226970296634 peak=3.15844917297363 signed=3.15844917297363 at=1634,472,R different=3128 over1=192 rmsByte=0.0298933934028207 signedByte=-3 atByte=1694,471,R
+holdScore mixed-24mid jump full n=2073600 sse=1.846122832108 rms=0.000544762466185664 peak=0.580570816993713 signed=-0.580570816993713 at=1615,479,R different=2 over1=0 rmsByte=0.000694444444444444 signedByte=-1 atByte=1615,479,R
+refineSwitch pixels=3872 blocks=242 movingOnlyMixed=0 movingOnlyMixedStatic64=0 staticOnlyMixed=0
+PASS refine first=158 frames=2 sites=2073600 schedules=8,24,64 audit_peak_KiB=610176
+refineCase linearity 522
+refineMask blocks=129600 selected=3494 pixels=55904 wideTiles=628 testedPixels=2030888 rawReads=0 variedQueries=2030888 maskWrite_B=129600
+refineMask blocks=129600 selected=3604 pixels=57664 wideTiles=656 testedPixels=2029278 rawReads=0 variedQueries=2029278 maskWrite_B=129600
+refineAudit frame=522 labels=2073600 policy_blocks=129600 wrongOwners=0 wrongBlocks=0
+refineAudit frame=523 labels=2073600 policy_blocks=129600 wrongOwners=0 wrongBlocks=0
+holdScore mixed jump full n=2073600 sse=71759.5764593182 rms=0.10740309931543 peak=21.6651706695557 signed=-21.6651706695557 at=1568,399,B different=13849 over1=2306 rmsByte=0.124700000082503 signedByte=-22 atByte=1568,399,B
+holdScore 24mid jump full n=2073600 sse=32769.9800583814 rms=0.0725796666316129 peak=4.75374174118042 signed=-4.75374174118042 at=1342,168,R different=13822 over1=2257 rmsByte=0.0965560843121523 signedByte=-5 atByte=1342,168,R
+holdScore mixed-24mid jump full n=2073600 sse=30555.3721602594 rms=0.0700842886125683 peak=18.3071308135986 signed=-18.3071308135986 at=1568,399,B different=109 over1=77 rmsByte=0.0696836159162288 signedByte=-18 atByte=1568,399,B
+refineSwitch pixels=21056 blocks=1316 movingOnlyMixed=0 movingOnlyMixedStatic64=0 staticOnlyMixed=0
+PASS refine first=522 frames=2 sites=2073600 schedules=8,24,64 audit_peak_KiB=596896
+refineCase illustration 116
+refineMask blocks=129600 selected=28403 pixels=454448 wideTiles=5213 testedPixels=1729316 rawReads=0 variedQueries=1729316 maskWrite_B=129600
+refineMask blocks=129600 selected=28413 pixels=454608 wideTiles=5187 testedPixels=1728165 rawReads=0 variedQueries=1728165 maskWrite_B=129600
+refineAudit frame=116 labels=2073600 policy_blocks=129600 wrongOwners=0 wrongBlocks=0
+refineAudit frame=117 labels=2073600 policy_blocks=129600 wrongOwners=0 wrongBlocks=0
+holdScore mixed jump full n=2073600 sse=51516.7079586013 rms=0.0910019989070214 peak=22.8063545227051 signed=-22.8063545227051 at=796,568,R different=48111 over1=3870 rmsByte=0.124038871802782 signedByte=-23 atByte=796,568,R
+holdScore 24mid jump full n=2073600 sse=41292.0079872732 rms=0.0814722821912083 peak=5.1840705871582 signed=5.1840705871582 at=837,544,G different=48051 over1=3761 rmsByte=0.11723571538982 signedByte=6 atByte=816,554,G
+holdScore mixed-24mid jump full n=2073600 sse=7776.11196597009 rms=0.0353555935976881 peak=23.7671699523926 signed=-23.7671699523926 at=796,568,R different=214 over1=126 rmsByte=0.0355661334091719 signedByte=-24 atByte=796,568,R
+refineSwitch pixels=112448 blocks=7028 movingOnlyMixed=0 movingOnlyMixedStatic64=0 staticOnlyMixed=0
+PASS refine first=116 frames=2 sites=2073600 schedules=8,24,64 audit_peak_KiB=722412
