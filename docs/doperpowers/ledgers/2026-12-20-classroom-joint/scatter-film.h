@@ -41,12 +41,13 @@ struct Paint {
     std::array<ink::State,65> colors{};
     std::uint64_t valid=0;
     Pool<ink::State> spill;
-    size_t clear=0,shared=0,probes=0,reads=0,writes=0;
+    size_t clear=0,shared=0,probes=0,reads=0,writes=0,keyWrites=0;
     const ink::State& get(const Slot& s){
         ++reads;
         return s.key==65?spill.get(s.own):colors[s.key];
     }
     void open(Slot& s,const ink::State& state){
+        ++keyWrites; // Every admission sets the key, including clear and shared hits.
         if(state==ink::State{}){s.key=0;++clear;return;}
         using Key=std::array<std::uint64_t,8>;
         auto bits=std::bit_cast<Key>(state);
@@ -85,7 +86,17 @@ class Film {
     long repeats=0,selfChecks=0;
     int pose=0;
     long opaqueSteps=0,opaqueHeld=0,skySkipped=0,singleRun=0,distinct=0;
+    long submits=0,startWrites=0;
     long sumRead=0,sumWrite=0,prefixRead=0,prefixWrite=0,altRead=0,altWrite=0;
+
+    // One logical slot visit per open, submit (even skipped sky) and
+    // finish. Writes count only fields assigned, not a whole-slot store.
+    size_t slotVisits()const{return bill.steps+submits+finished;}
+    size_t idWrites()const{return sums.used+prefixes.used+edits.used+paint.spill.used;}
+    size_t slotWriteBytes()const{
+        return startWrites*sizeof(Slot::start)+(paint.keyWrites+finished)*sizeof(Slot::key)+
+               idWrites()*sizeof(film_detail::Id);
+    }
 
     V prefix(const Slot& s){
         if(!s.prefix)return {};
@@ -188,13 +199,13 @@ public:
                 selfChecks+=pose==s.start+1;
                 if(pose==s.start+1&&!(prev==prev)){
                     close(s,prev);
-                    s.start=static_cast<unsigned char>(pose);
+                    s.start=static_cast<unsigned char>(pose);++startWrites;
                 }else opaqueHeld+=prev.a==1;
             }else{
                 ++bill.comparisons;
                 if(!(*change==prev)){
                     close(s,prev);
-                    s.start=static_cast<unsigned char>(pose);
+                    s.start=static_cast<unsigned char>(pose);++startWrites;
                     paint.open(s,*change);
                 }else opaqueHeld+=prev.a==1;
             }
@@ -206,6 +217,7 @@ public:
     }
     void submit(size_t i,const Light& x){
         check(waiting&&i>=after&&i<next,"unexpected light");
+        ++submits;
         accumulate(slots[i],x);
         --waiting;after=i+1;
     }
@@ -239,7 +251,8 @@ public:
     }
     void print(const char* label,int f)const{
         check(finished==slots.size()&&bill.steps==8*bill.pixels&&
-              sumWrite+opaqueSteps+skySkipped==bill.steps&&prefixWrite+bill.pixels==bill.runs,
+              submits+opaqueSteps==bill.steps&&sumWrite+skySkipped==submits&&
+              startWrites==prefixWrite&&prefixWrite+bill.pixels==bill.runs,
               "incomplete scatter film");
         std::cout<<"scatterFilm stage="<<label<<" frame="<<200+f<<" sites="<<finished
             <<" singleRun="<<singleRun<<" opaqueSteps="<<opaqueSteps<<" opaqueHeld="<<opaqueHeld
@@ -251,9 +264,10 @@ public:
         // Named logical payload operations only. No claim about cache
         // lines, pointer reads, initialization, allocator or stack.
         std::cout<<"scatterFilmAccess stage="<<label<<" frame="<<200+f
-            <<" slotVisit_B="<<(bill.steps+bill.pixels)*sizeof(Slot)
-            <<" slotWrite_B="<<bill.runs+prefixWrite+finished+
-                   sizeof(film_detail::Id)*(sums.used+prefixes.used+edits.used+paint.spill.used)
+            <<" openVisits="<<bill.steps<<" submitVisits="<<submits<<" finishVisits="<<finished
+            <<" slotVisit_B="<<slotVisits()*sizeof(Slot)
+            <<" startWrites="<<startWrites<<" keyWrites="<<paint.keyWrites
+            <<" idWrites="<<idWrites()<<" finishMarkers="<<finished<<" slotWrite_B="<<slotWriteBytes()
             <<" paintProbes="<<paint.probes<<" paintRead_B="<<(paint.reads+paint.probes)*sizeof(ink::State)
             <<" paintWrite_B="<<paint.writes*sizeof(ink::State)
             <<" sumRead_B="<<sumRead*sizeof(Sum)<<" sumWrite_B="<<sumWrite*sizeof(Sum)
@@ -299,6 +313,8 @@ inline void filmControls(){
     }
     check(film.paint.spill.used>64&&film.edits.used==1&&film.bill.runs==bill.runs&&
           film.bill.views==bill.views&&film.bill.opaque==bill.opaque,"scatter film controls");
+    check(film.skySkipped==8&&film.slotVisits()==size_t(17*n-film.opaqueSteps),
+          "scatter slot visits skipped sky or included hidden light");
     // Entirely hidden at pose 2, then one visible slot, then both.
     // Identical paint does not license reuse of the preceding light.
     Film pair(2);
@@ -344,6 +360,9 @@ inline void filmControls(){
     (void)stockNan.finish(nanCounts);
     check(revision::same(held.finishLinear(0).base,stockNan.closedBase)&&
           held.bill.runs==8,"held nonreflexive state merged");
+    // One admission, seven new starts, sum and prefix ids, one finish marker.
+    check(held.paint.keyWrites==1&&held.startWrites==7&&
+          held.slotWriteBytes()==1+7+2*sizeof(film_detail::Id)+1,"held slot writes");
     // Exercise the unprobed material fork, even on a workload where
     // the pilot is unique but every subsequent base is a repeat.
     Film misses(n);

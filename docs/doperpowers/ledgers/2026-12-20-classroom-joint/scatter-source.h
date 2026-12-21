@@ -303,14 +303,19 @@ public:
         const auto& a=access;
         // Both halfword capacities are included in directory_B. The
         // raw comparison and opacity test already serve staging; masks
-        // require no second pass. Access counts logical halfword reads.
+        // require no second pass. Besides routing, read() ranks raw
+        // even for implicit clear; each returned Edge list's directory
+        // counts raw transitions once to locate the ends after the tuples.
+        const auto routing=(a.visibility+a.starts)*sizeof(H);
+        const auto ranking=(a.reads+a.lists)*sizeof(H);
         std::cout<<"scatterSourceMasks stage="<<label<<" sites="<<size()
                  <<" reusedAlphaTests="<<compares<<" reusedRawCompares="<<compares
                  <<" visibilityPacks="<<compares
                  <<" maskWrite_B="<<2*sizeof(H)*size()
                  <<" maskCapacity_B="<<2*sizeof(H)*index.capacity()
                  <<" visibleCalls="<<a.visibility<<" rawStartsCalls="<<a.starts
-                 <<" maskRead_B="<<(a.visibility+a.starts)*sizeof(H)<<'\n';
+                 <<" routingMaskRead_B="<<routing<<" rawRankRead_B="<<ranking
+                 <<" maskRead_B="<<routing+ranking<<'\n';
         std::cout<<"scatterSourceRead stage="<<label<<" pixels="<<a.pixels<<" slots="<<a.slots
                  <<" active="<<a.active<<" openings="<<a.owners<<" reads="<<a.reads
                  <<" implicit="<<a.implicit<<" hard="<<a.hard<<" edgeRequests="<<a.edges

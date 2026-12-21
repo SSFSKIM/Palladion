@@ -95,7 +95,9 @@ public:
         const std::uint32_t upper=p.upper?(*p.upper)[k]:0;
         return {p.low[k]|(p.bit16&bit?0x10000u:0u)|(upper<<17),bool(p.screen&bit)};
     }
-    size_t bytes()const{return sizeof(*this)+pages.capacity()*sizeof(Page)+extensions*sizeof(Half);}
+    // The scalar nearest-hit oracle is verification only, not playback.
+    size_t objectBytes()const{return sizeof(*this)-sizeof(scalar);}
+    size_t bytes()const{return objectBytes()+pages.capacity()*sizeof(Page)+extensions*sizeof(Half);}
     size_t peak()const{return std::max(high,bytes());}
 
     void prepare(Open& picker,const World& w,const Source& input,const Picture& picture,
@@ -148,7 +150,8 @@ public:
                  <<" cold="<<coldRays<<" reveals="<<reveals<<" rays="<<issued<<" sky="<<sky
                  <<" batches="<<batches<<" limit="<<limit<<" reads="<<reads
                  <<" scalarBoxes="<<scalar.boxes<<" scalarTests="<<scalar.tests<<'\n';
-        std::cout<<"opaquePickStorage stage="<<label<<" object_B="<<sizeof(*this)
+        std::cout<<"opaquePickStorage stage="<<label<<" object_B="<<objectBytes()
+                 <<" scalarAuditOnly_B="<<sizeof(scalar)
                  <<" pagePeak_B="<<pagePeak<<" extensionPeak_B="<<upperPeak
                  <<" queue_B="<<sizeof(Batch)<<" requestPeak_B="<<requestPeak
                  <<" returnedPeak_B="<<resultPeak<<" held_B="<<bytes()<<" heldPeak_B="<<held
