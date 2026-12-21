@@ -172,7 +172,7 @@ struct Batch {
         hash=ir::blake3(data);
         scene.bind(get());
         need(get().overlay()->steps()->size()==times.size(),"unexpected collapse on moving lift");
-        std::cout<<"lift24SDKBatch arm="<<arm<<" ticks="<<times.size()<<" first="<<times.front()
+        std::cout<<"lift24SDKBatch arm="<<arm<<" frame="<<frameID<<" ticks="<<times.size()<<" first="<<times.front()
                  <<" last="<<times.back()<<" snapshot_B="<<data.size()<<" capacity_B="<<bytes(data)
                  <<" hash="<<hash.hex()<<'\n';
     }
@@ -310,7 +310,7 @@ void materialize(const Output& a,Output& b){
 
 // build(k) returns a full A or compact B strip, valid to the next call.
 // The slot binding is opening, pilots 0..7, then chronological sides 0..15.
-void publish(Output& out,const Output* donor,const char* arm,Live* live,ir::Hash prior,auto build){
+void publish(Output& out,const Output* donor,const char* arm,int id,Live* live,ir::Hash prior,auto build){
     const size_t n=donor?256*out.tiles.size():P;
     if(!n){
         need(donor&&!live,"empty original or unsupported live no-op");
@@ -344,7 +344,7 @@ void publish(Output& out,const Output* donor,const char* arm,Live* live,ir::Hash
     replay.preview(low);
     if(live)live->preview(arm,prior,out);
     const auto preview=digest<RGB>(out.pilot);
-    std::cout<<"lift24Preview arm="<<arm<<" local="<<bool(donor)<<" RGB="<<preview<<" owners="<<digest<uint32_t>(out.owners)
+    std::cout<<"lift24Preview arm="<<arm<<" frame="<<id<<" local="<<bool(donor)<<" RGB="<<preview<<" owners="<<digest<uint32_t>(out.owners)
              <<" bank_B="<<bank.peak<<" beforeSides_KiB="<<peak()<<std::endl;
     for(int k=0;k<16;++k){
         replay.side(bank.pages[k/2],strip(9+k),k);
@@ -354,9 +354,9 @@ void publish(Output& out,const Output* donor,const char* arm,Live* live,ir::Hash
     high.resize(n);
     replay.finish(low,high);
     need(preview==digest<RGB>(out.pilot),"changed sealed preview");
-    replay.report(arm);
+    replay.report(arm,id);
     need(replay.peakBytes()<=(donor?128:336)*MiB,"replay budget");
-    std::cout<<"lift24Render arm="<<arm<<" builds=25 sites="<<n<<" segments="<<segments
+    std::cout<<"lift24Render arm="<<arm<<" frame="<<id<<" builds=25 sites="<<n<<" segments="<<segments
              <<" commands="<<commands<<" strip_payload_B="<<payload<<" peak_strip_capacity_B="<<capacity
              <<" bank_peak_B="<<bank.peak<<" bank_copy_B="<<bank.copied
              <<" replay_peak_B="<<replay.peakBytes()<<" donor_copy_B=0 scatter_B=0"
@@ -376,7 +376,7 @@ Output cold(const eval::SceneEvaluator& e,Live* live=nullptr,int id=defaultFrame
     t::StripBuffer fb;
     t::OverlayLists lists;
     size_t draws=0,expanded=0,strokes=0,points=0;
-    publish(out,nullptr,"A",live,{},[&](unsigned k)->const t::StripBuffer&{
+    publish(out,nullptr,"A",id,live,{},[&](unsigned k)->const t::StripBuffer&{
         const auto& batch=k==0?input.opening:k<=8?input.pilot:input.sides;
         const unsigned j=k==0?0:k<=8?k-1:k-9;
         if(!j){
@@ -422,7 +422,7 @@ Output repair(const eval::SceneEvaluator& e,const Output& a,const char* arm="B",
     need(b.tiles.size()<=maxLocal/256&&
          std::includes(b.tiles.begin(),b.tiles.end(),b.oldOnly.begin(),b.oldOnly.end()),"bad damage plan");
     t::StripBuffer local;
-    publish(b,&a,arm,live,prior,[&](unsigned k)->const t::StripBuffer&{
+    publish(b,&a,arm,id,live,prior,[&](unsigned k)->const t::StripBuffer&{
         local=t::StripBuffer{};
         local=plan.build(k);
         return local;
@@ -481,10 +481,10 @@ void audit(const eval::SceneEvaluator& e,const Output& sealed,const char* arm,in
         for(size_t i=0;i<P;++i)codes[i]=folds[i].finish(bg,bill);
         need(bill.pixels==P&&bill.steps==P*n,"audit fold extent");
         bill.print(n==8?"lift8":"lift24");
-        std::cout<<"lift24Check arm="<<arm<<" n="<<n<<'\n';
+        std::cout<<"lift24Check arm="<<arm<<" frame="<<frameID<<" n="<<n<<'\n';
         pqprogress::checkFrame(frameID,n,n==8?sealed.pilot:sealed.final,codes,sealed.owners,labels);
     }
-    std::cout<<"lift24Audit arm="<<arm<<" dense_builds="<<builds<<" dense_pixels="<<builds*P
+    std::cout<<"lift24Audit arm="<<arm<<" frame="<<frameID<<" dense_builds="<<builds<<" dense_pixels="<<builds*P
              <<" segments="<<segments<<" commands="<<commands<<" dense_walk="<<commands*256
              <<" overflows="<<overflows<<" fetched_B="<<resources.fetched
              <<" planes_B="<<bytes(codes)+bytes(folds)+bytes(labels)
@@ -597,7 +597,7 @@ void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
         audit(e,decoded,arm,id);
         return resources.fetched;
     });
-    std::cout<<"liftStoreAudit arm="<<arm<<" visited="<<visits<<" decoded_B="<<decoded.images()
+    std::cout<<"liftStoreAudit arm="<<arm<<" frame="<<id<<" visited="<<visits<<" decoded_B="<<decoded.images()
              <<" seen_B="<<bytes(seen)<<" fetch_support_B="<<fetched<<'\n';
 }
 

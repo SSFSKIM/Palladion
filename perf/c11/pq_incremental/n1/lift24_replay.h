@@ -109,13 +109,13 @@ public:
     // Retained capacities plus peak named scratch. The opening plane
     // expires before the first pilot. One stack band/proof at a time.
     Count peakBytes() const { return std::max(tapPeak,live())+4096; }
-    void report(const char* arm) const {
+    void report(const char* arm,int frame) const {
         lift_replay_detail::check(done,"unsealed lift replay");
-        std::cout<<"liftReplay arm="<<arm<<" width="<<width<<" height="<<height
+        std::cout<<"liftReplay arm="<<arm<<" frame="<<frame<<" width="<<width<<" height="<<height
                  <<" pixels="<<n<<" pilot_B="<<first.bytes()<<" side_B="<<flanks.bytes()
                  <<" light_peak_B="<<history.peakBytes()<<" peak_B="<<peakBytes()<<'\n';
-        first.report(200,"pilot");
-        flanks.report(200,"sides");
+        first.report(frame,"pilot");
+        flanks.report(frame,"sides");
         history.report();
     }
 };

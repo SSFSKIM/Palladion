@@ -1,5 +1,5 @@
 #pragma once
-// Private Linux CPU experiment. Fixed frame 200, 1920x1080, schedule,
+// Private Linux CPU experiment. One frame per store, 1920x1080, schedule,
 // view and preset checked by the driver. The generation key names its
 // package. Slots are independently decodable, not a chain of revisions.
 #include "palladion/ir/hash.h"
