@@ -32,3 +32,30 @@ for series in ("ap1", "ap2", "apchem"):
     print(p, len(names), sha256("\n".join(names).encode()).hexdigest(), shot)
 PY
 ```
+
+## A missing stratum
+
+At `320a3a4e2` the original rule above returned:
+
+| Chapter | Eligible | Pick |
+|---|---:|---|
+| ap1-u4c01-momentum-impulse | 11 | S05_Theorem |
+| ap2-u14c05-thin-film | 0 | **Gap** |
+| apchem-u7c05-le-chatelier-q-vs-k | 12 | S06_Squeeze |
+
+The thin-film release kept its finished scene movies outside the
+usual directory. The conventional path even contains partial batches
+in two other chapters. This is a sampling problem, not a reason to
+redraw a more convenient lesson.
+
+**Follow-up before ranking the recovered clips.** Retain the original
+gap. On the same 155 projects as the master audit, locate exactly one
+base directory with a movie for each numbered scene class and no
+extras. Include letter suffixes; don't count supporting classes that
+merely have a build method. Reject ambiguous directories, don't combine
+partial ones or use repairs. Check the actual dimensions, nominal rate
+and frame count of every clip. Apply exactly the original two-stage
+hash order to this extended roster. Compare the composition and
+completed chapter motion of the included and missing groups. This
+extends the sampling frame; it does not retroactively expand the
+[original math sample](motion.md).
