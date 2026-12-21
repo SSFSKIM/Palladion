@@ -36,3 +36,29 @@ common finite schedule, not a continuous integral.
   triple. New repeats the lost test with roles reversed. It can count
   a displaced feature also reported as lost. This is a local contrast
   proxy, not a count of missing objects, strokes or legibility failures.
+
+## Two moving actions
+
+Source `9cdf9538d`, receipt `678a5c12e:docs/doperpowers/ledgers/2026-12-20-classroom-joint/holdout.counts`.
+Each row compares the signed frame change with 64mid; ridge counts
+sum the two endpoints. Dynamic sites: 251,095 in illustration
+116/117 at 60 Hz and 38,869 in linearity 522/523 at 30 Hz.
+
+| Action | Clock | RMS full / dynamic | Pixels off >1 | Missing / false motion | Lost / new ridges ≥16 |
+|---|---|---:|---:|---:|---:|
+| Cross | 8left | 2.748 / 7.894 | 150,527 | 5,402 / 3,577 | 144 / 2,634 |
+| Cross | 8mid | .849 / 2.441 | 45,717 | 2,240 / 256 | 11 / 2,432 |
+| Cross | 16mid | .197 / .567 | 15,154 | 726 / 214 | 0 / 0 |
+| Zoom | 8left | 2.845 / 20.778 | 28,658 | 1,386 / 166 | 7 / 65 |
+| Zoom | 8mid | .655 / 4.780 | 18,935 | 1,934 / 23 | 1 / 59 |
+| Zoom | 16mid | .190 / 1.389 | 7,986 | 191 / 24 | 0 / 0 |
+
+Prefer 16mid for these actions. Midpoint placement at eight already
+reduces RMS, but misses **more** moving sites than 8left in the zoom.
+At sixteen, neither action lost or invented strong local extrema by
+this definition. That is not exact reconstruction: peak channel
+differences still reached 11.54 and 11.94 codes. The full-frame
+averages hide a larger residual on the small moving part of the zoom.
+Both dense 16mid pairs paid 66,355,200 pixel resolves apiece,
+twice the eight-step count. Savings from skipping unchanged programs
+need a separate comparison against dense **16mid**, not 64mid.
