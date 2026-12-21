@@ -16,11 +16,9 @@ build into a core `SampledCurve` of points (root I2's closure), its pieces split
 declared discontinuities. A function that reads a tracker is re-realized per frame; one
 of constants once.
 
-**Under its own play it is refused where what it reads changes.** Manim's redrawn plot
-(`always_redraw`) stands still while an animation of it plays and follows again from the
-play's end. Here a traced plot follows what it reads in every frame, so a `Create`, `FadeIn`
-or `Indicate` of it while its tracker moves is refused at build, naming the plot of numbers
-to play instead (`Compiler._refuse_following_functions`).
+**Declared gaps** apply before scaling, to both traces and samples. A trace keeps
+its live formula: the engine flattens each continuous piece separately. Placement
+and the reveal use the same pieces, irrespective of later edits to the input list.
 
 **Near a pole the drawn path is clipped:** the engine cuts a plot's polyline to a box
 2^8 frames wide and high about the frame's centre, through the plot's world transform,
@@ -453,7 +451,8 @@ class ParametricFunction(Mobject):
 
         Fractions clamp to [0, 1] and follow the range if its ends move. This
         is not arc length. The curve must be traced and on the scene; the
-        function must be defined at the queried parameter.
+        function must be defined at the queried parameter. Inside a declared gap
+        a fixed query is refused and a live query yields nonfinite coordinates.
         """
         if not isinstance(self.node, CoreCurve):
             raise NotImplementedError("at_fraction requires a traced curve: use expression arithmetic "
@@ -464,8 +463,8 @@ class ParametricFunction(Mobject):
     def reveal_tip(self) -> CurveAnchor:
         """The analytic endpoint at the live end trim, e.g. during Create.
 
-        For a continuous traced curve with parameter trim. Does not seek the
-        last visible pixel across a pole, dash, clip, warp or occlusion.
+        In a declared gap the tip stays at the preceding endpoint in drawing
+        order. Does not seek the last pixel across a pole, dash, clip, warp or occlusion.
         """
         from palladion.ir import schema_fb as fb
 
@@ -473,7 +472,10 @@ class ParametricFunction(Mobject):
             raise NotImplementedError("reveal_tip needs parameter trim, not arc length; "
                                       "use at_fraction for an explicit parameter position")
         # A reversed trim collapses onto its start (package.fbs TrimMode).
-        return self.at_fraction(X.maximum(self.node.read("trim_start"), self.node.read("trim_end")))
+        end = X.maximum(self.node.read("trim_start"), self.node.read("trim_end"))
+        if isinstance(self.node, CoreCurve) and self.node.cuts:
+            return CurveAnchor(self.node, end, _tip=True)
+        return self.at_fraction(end)
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
