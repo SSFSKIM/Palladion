@@ -271,3 +271,28 @@ Build `pq-progress` or `pq-direct24` with `palladiond pld-ir`, then
 run `progress.py SHOT FIRST` or `direct24.py SHOT FIRST` under the
 [holdout guard](HOLDOUT.md#reproduction-and-limits) at the indicated
 pin. All work counts here are private CPU observations, not timings.
+
+### When can the second replay disappear?
+
+The last two rows above did exactly the same display work twice.
+At `724e8a952`, [compare](../../../../perf/c11/pq_incremental/n1/progress_repeat.h)
+the complete ordered poses of the two new samples surrounding each
+centre with that centre, within one package and fixed view. If all
+agree, even a varying pilot may be copied. Each maximal packed run
+of length m becomes one run of length 3m. Its weight is unchanged,
+and ≤24 repeated copies of the same uploaded half backdrop sum
+exactly in float. This does not authorize reuse across a camera,
+light, shutter or package change.
+
+In the [focused controls](repeat.counts), frame table and held
+now both cost **zero additional strip builds or pixel solves**.
+The table still compared all 16 sides per frame. The fully collapsed
+pair needed only one comparison of 2,217 ordered draws per frame.
+The second snapshot, retained pilot, actual pilot evaluations and
+49,766,400-byte copy per exposure remain charged. The copy size in
+`progressBypass` is the same read as in `progressLight`, not an
+extra transfer. Zoom rejected reuse on both frames, retaining the
+same solves and outputs as before. Mutating any single side in a
+stepped control also forced rejection. All twelve publications
+matched their fresh dense controls. The initial bypass report omitted
+pilot work; these receipts use the corrected accounting.
