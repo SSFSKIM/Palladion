@@ -706,3 +706,104 @@ layers instead of 27,948 and 26,117. It still scans 33,388 and
 (the pane) bypasses even that scan. This does not authorize
 skipping any of the paint or opacity edits. Same two full-frame
 checks; no general claim that every lit site's roughness matters.
+
+## Repositioning a moving mesh between unchanged endpoints
+
+**For an interactive edit, start with just the moving draw's hits.**
+Choose the full hit index instead when its memory is affordable and
+the first drag must avoid any background search. Keep the box-only
+route when even the actor was unknown during rendering. These are
+alternatives in a private CPU experiment, not native timings.
+
+[Fixture](2026-12-21-rim-adjacent/retime.h) and
+[whole-picture replay](2026-12-21-rim-adjacent/move.h), `b0ef67d6e`.
+Use the archive recipe above with arguments `31 move`, then `32 move`.
+The only change is draw 5's translation in each of the eight poses;
+all other trajectories, light, materials, BVH order and camera rays
+stay fixed. Starting with the original motion (0), change six interior
+positions, including motion in depth through the two panes (1); then
+change **only** the opening (2); move entirely offscreen (3); repeat
+3; restore 0; remove again. This stresses disocclusion rather than
+modeling the frequency of such edits. No Screen, shadows, indirect
+light or new integration policy.
+
+- Both shutter endpoints stayed fixed on 0 → 1. **5,832 RGB8
+  pixel-frames changed with no opening pick changes.** In the frame
+  31 negative control (`2f7ce8d82`), even the full prior material
+  map selected just 680 sites and missed 2,252 of 2,919 changes.
+  The new path enters previously unrelated pixels.
+- The [box route](2026-12-21-rim-adjacent/envelope.h) tests old
+  and new draw roots only at changed poses, using the scalar
+  half-space tolerance and corner choice. Form the product of
+  accepted columns and rows **within** a pose, union the resulting
+  tile masks, then recompute all poses of those pixels. No endpoint
+  interpolation, prior pick or rounded display comparison decides
+  which sites to render.
+- The [hit routes](2026-12-21-rim-adjacent/plate.h) instead retain
+  the actor's raw hit stream per pose and trace only its **new** root
+  for each changed pose. Union pixels with any old or new raw hit at
+  those poses. Replay every lane and pose at these pixels: re-intersect
+  the known triangles to recover depth and signed normals, splice at
+  the original draw position **before** sorting and deduplication,
+  shade in visibility order, and fold in the original order. A stable
+  identity is the draw and BVH face ordinal, not a candidate-list rank.
+  All hits count, even behind an opaque stop. In the synthetic tie
+  control a hidden 17th hit changed which of two equal-depth faces of
+  one draw survived (index 0 → 1). That's a host sort observation,
+  not a claim about these shorter mesh stacks.
+- The eager option records the twelve remaining draws in the cold
+  pass. The on-demand option discovers their hit lists at **first
+  contact**, once for all shutter poses. It allocates a two-byte
+  per-pixel directory then, not before. On 2 → 3, eight sites on
+  frame 31 and one on frame 32 still needed discovery: some old
+  hits came from poses unaffected by earlier edits. The assertion
+  that any removal is warm failed at `d22270839`. Neither removal
+  traced a new sphere. The second removal required no background
+  traversal either, but did retest the retained triangles.
+
+[Measurements](2026-12-21-rim-adjacent/move.counts), sums over six
+transitions per frame including no-op and return. Same cold frame
+traversal (63,078,352 / 63,074,120 ray–triangle tests), with both
+hit recorders observing the same unsorted stream in the comparison.
+
+| Edit work, both frames | Box only | On demand | Eager |
+|---|---:|---:|---:|
+| Pixel updates requested | 35,780 | 17,306 | 17,306 |
+| All-draw or background search tests | 80,407,808 | 18,032,452 | 0 |
+| New sphere search tests outside that search | 0 | 1,365,492 | 1,365,492 |
+| Accepted face retests | 0 | 1,626,753 | 1,626,753 |
+| Total ray–triangle tests | 80,407,808 | 21,024,697 | 2,992,245 |
+| Additional hit cache after cold frame, B per frame | 0 | 131,680 | 13,034,112 |
+| Same cache after edits, B per frame | 0 | 2,475,104 | 13,034,112 |
+
+The cache figures include container objects and vector capacities,
+not the output, geometry, postings, scratch, allocator overhead,
+transient growth or control copies. Both recorders pack identities
+in 32 bits with explicit fixture limits. Retests reconstruct faces
+per hit, not per tile. The counts don't price those transforms,
+lookup traffic, discovery, sorting, repeated shading or cache growth.
+Long sweeps may fill the on-demand directory. A different actor,
+camera, geometry, culling, material or lighting dependency requires
+a new analysis or a rebuild.
+
+### From repaired visibility to the viewer
+
+All three outputs matched whole scalar renders in every pixel, including
+unrounded exposure, film, opening and layer metadata. Returns reuse
+already computed scalar witnesses. [Replace memberships](2026-12-21-rim-adjacent/repost.h)
+only on the hit-selected pixels, including removals from other draws'
+lists; compare every list and population against cold reconstruction.
+Across the two chains there were 17,302 RGB8 changes and 5,111 opening
+changes. Four extra sites in the raw-hit union were harmless.
+
+[Viewer packets](2026-12-21-rim-adjacent/delta.h) carry RGB8 and opening
+independently. Sum of serialized bytes over the same twelve updates:
+115,866 for full requested tiles, 96,602 for full changed planes,
+62,715 for independently masked planes, **61,434** choosing per plane
+whether an eight-byte mask saves space. Include counts, addresses,
+modes, masks and values. An unchanged update costs two bytes. Each
+decode starts with the correct prior viewer and checks all 57,600
+sites, including untouched neighbors. ID-only clears were exercised
+synthetically; all actual opening changes here also changed RGB.
+This excludes initial synchronization, revision identifiers, transport
+and compression. It is not a video packet reuse experiment.

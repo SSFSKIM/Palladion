@@ -1,0 +1,143 @@
+# b0ef67d6e5f800fcca3807a4872d1549ff5855d7 with frozen c63568470b4c1a1cd252736669ff14924d7cd675 Linux CPU
+tie static=0 withHidden=1
+repostControls mixedShift=1 overlap=1 erase=1 hidden=1 grow=1 clipped=1 chain=1
+envelopeControls near=1 tolerance=1 distinctPoses=1 tail=1 order=1 transform=1
+plateCold lazy=0 tests=63078352 static=2523492 sphere=19491 payload_B=12015164 retained_B=13034112
+plateCold lazy=1 tests=63078352 static=0 sphere=19491 payload_B=77964 retained_B=131680
+envelope poses=12 drawChecks=60 nearMiss=0 xMiss=0 yMiss=0 columns=3840 rows=2160 planes=8854 divisions=8842 tileProducts=344 popcounts=688 poseSites=15102 unionSites=6095 unionTiles=139 exports=1 rowScans=23 returnedTiles=139 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=2224
+plate lazy=0 added=0 fillTests=0 poses=6 rootTiles=158 visits=26787 selected=2921 moverTests=260944 acceptedRetests=297771 sphereScan=17054 totalTests=558715 retained_B=13034112
+plate lazy=1 added=2921 fillTests=7158636 poses=6 rootTiles=158 visits=26787 selected=2921 moverTests=260944 acceptedRetests=297771 sphereScan=17054 totalTests=7717351 retained_B=2475104
+repost regions=75 sortTests=74 clippedBits=0 tiles=75 scans=2921 skipped=54679 postsRead=10647 seeks=975 keyTests=1976 maskReads=261 addedBits=3013 removedBits=0 insert=65 erase=0 replace=19 shifted=266 extended=65 itemsBefore=1312 itemsAfter=1377
+repostStorage filmRead_B=5842 keyRead_B=3952 maskRead_B=2088 listMove_B=4256 listWrite_B=1344 init_B=1040 listAllocs=1 listGrowthCopy_B=256 oldIndex_B=25952 newIndex_B=26896 sortCopy_B=0 sortCapacity_B=0 edits_B=1344 editCapacity_B=1536 editAllocs=17 editGrowthCopy_B=1488 overlapBound_B=512 scratchBound_B=2960
+move frame=31 from=0 to=1 selected=6095 changed=2919 missed=0 picks=0 lost=0 arrived=2252
+tileTrace tests=13727356 hits=558803 normals=1676409 parallel=0 rejectS=5775843 rejectT=5103689 barycentricDivides=5695648 depthDivides=558803
+delta arm=tile requestedTiles=75 requested=2921 changed=2919 rgb=2919 ids=0 both=0 idOnly=0 toSky=0 records=75 masks=0 fillReads=1879 rgbWrites=4800 idWrites=4800 addressAndMask_B=152 payload_B=19352 verified=57600
+delta arm=plane requestedTiles=75 requested=2921 changed=2919 rgb=2919 ids=0 both=0 idOnly=0 toSky=0 records=75 masks=0 fillReads=1879 rgbWrites=4800 idWrites=0 addressAndMask_B=152 payload_B=14552 verified=57600
+delta arm=sparse requestedTiles=75 requested=2921 changed=2919 rgb=2919 ids=0 both=0 idOnly=0 toSky=0 records=75 masks=75 fillReads=0 rgbWrites=2919 idWrites=0 addressAndMask_B=752 payload_B=9509 verified=57600
+delta arm=mixed requestedTiles=75 requested=2921 changed=2919 rgb=2919 ids=0 both=0 idOnly=0 toSky=0 records=75 masks=57 fillReads=2 rgbWrites=2921 idWrites=0 addressAndMask_B=608 payload_B=9371 verified=57600
+envelope poses=2 drawChecks=10 nearMiss=0 xMiss=0 yMiss=0 columns=640 rows=360 planes=1559 divisions=1557 tileProducts=56 popcounts=112 poseSites=2423 unionSites=2423 unionTiles=56 exports=1 rowScans=23 returnedTiles=56 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=896
+plate lazy=0 added=0 fillTests=0 poses=1 rootTiles=20 visits=4533 selected=1190 moverTests=44332 acceptedRetests=112255 sphereScan=16697 totalTests=156587 retained_B=13034112
+plate lazy=1 added=308 fillTests=2015744 poses=1 rootTiles=20 visits=4533 selected=1190 moverTests=44332 acceptedRetests=112255 sphereScan=16697 totalTests=2172331 retained_B=2475104
+repost regions=32 sortTests=31 clippedBits=0 tiles=32 scans=1190 skipped=56410 postsRead=4059 seeks=416 keyTests=960 maskReads=125 addedBits=308 removedBits=38 insert=6 erase=0 replace=18 shifted=59 extended=6 itemsBefore=1377 itemsAfter=1383
+repostStorage filmRead_B=2380 keyRead_B=1920 maskRead_B=1000 listMove_B=944 listWrite_B=384 init_B=96 listAllocs=1 listGrowthCopy_B=1200 oldIndex_B=26896 newIndex_B=26992 sortCopy_B=0 sortCapacity_B=0 edits_B=384 editCapacity_B=544 editAllocs=8 editGrowthCopy_B=512 overlapBound_B=1200 scratchBound_B=2656
+move frame=31 from=1 to=2 selected=2423 changed=1190 missed=0 picks=1010 lost=38 arrived=305
+tileTrace tests=8034404 hits=228120 normals=684360 parallel=0 rejectS=3490463 rejectT=2769330 barycentricDivides=3549222 depthDivides=228120
+delta arm=tile requestedTiles=32 requested=1190 changed=1190 rgb=1190 ids=1010 both=1010 idOnly=0 toSky=0 records=32 masks=0 fillReads=858 rgbWrites=2048 idWrites=2048 addressAndMask_B=66 payload_B=8258 verified=57600
+delta arm=plane requestedTiles=32 requested=1190 changed=1190 rgb=1190 ids=1010 both=1010 idOnly=0 toSky=0 records=32 masks=0 fillReads=858 rgbWrites=2048 idWrites=1856 addressAndMask_B=66 payload_B=8066 verified=57600
+delta arm=sparse requestedTiles=32 requested=1190 changed=1190 rgb=1190 ids=1010 both=1010 idOnly=0 toSky=0 records=32 masks=61 fillReads=0 rgbWrites=1190 idWrites=1010 addressAndMask_B=554 payload_B=5134 verified=57600
+delta arm=mixed requestedTiles=32 requested=1190 changed=1190 rgb=1190 ids=1010 both=1010 idOnly=0 toSky=0 records=32 masks=46 fillReads=0 rgbWrites=1190 idWrites=1011 addressAndMask_B=434 payload_B=5015 verified=57600
+envelope poses=16 drawChecks=80 nearMiss=0 xMiss=8 yMiss=0 columns=5120 rows=1440 planes=10934 divisions=10918 tileProducts=208 popcounts=416 poseSites=9045 unionSites=6576 unionTiles=142 exports=1 rowScans=23 returnedTiles=142 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=2272
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=16703 selected=3199 moverTests=0 acceptedRetests=313050 sphereScan=0 totalTests=313050 retained_B=13034112
+plate lazy=1 added=8 fillTests=1524 poses=8 rootTiles=0 visits=16703 selected=3199 moverTests=0 acceptedRetests=313050 sphereScan=0 totalTests=314574 retained_B=2475104
+repost regions=81 sortTests=80 clippedBits=0 tiles=81 scans=3199 skipped=54401 postsRead=8631 seeks=1053 keyTests=2147 maskReads=350 addedBits=0 removedBits=3199 insert=0 erase=81 replace=0 shifted=0 extended=0 itemsBefore=1383 itemsAfter=1302
+repostStorage filmRead_B=6398 keyRead_B=4294 maskRead_B=2800 listMove_B=0 listWrite_B=0 init_B=0 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=26992 newIndex_B=26992 sortCopy_B=0 sortCapacity_B=0 edits_B=1296 editCapacity_B=2048 editAllocs=8 editGrowthCopy_B=2032 overlapBound_B=1024 scratchBound_B=3984
+move frame=31 from=2 to=3 selected=6576 changed=3199 missed=0 picks=530 lost=3199 arrived=0
+tileTrace tests=16064048 hits=597610 normals=1792830 parallel=0 rejectS=6799571 rejectT=5868448 barycentricDivides=6792058 depthDivides=597610
+delta arm=tile requestedTiles=81 requested=3199 changed=3199 rgb=3199 ids=530 both=530 idOnly=0 toSky=0 records=81 masks=0 fillReads=1985 rgbWrites=5184 idWrites=5184 addressAndMask_B=164 payload_B=20900 verified=57600
+delta arm=plane requestedTiles=81 requested=3199 changed=3199 rgb=3199 ids=530 both=530 idOnly=0 toSky=0 records=81 masks=0 fillReads=1985 rgbWrites=5184 idWrites=1024 addressAndMask_B=164 payload_B=16740 verified=57600
+delta arm=sparse requestedTiles=81 requested=3199 changed=3199 rgb=3199 ids=530 both=530 idOnly=0 toSky=0 records=81 masks=97 fillReads=0 rgbWrites=3199 idWrites=530 addressAndMask_B=940 payload_B=11067 verified=57600
+delta arm=mixed requestedTiles=81 requested=3199 changed=3199 rgb=3199 ids=530 both=530 idOnly=0 toSky=0 records=81 masks=71 fillReads=2 rgbWrites=3201 idWrites=530 addressAndMask_B=732 payload_B=10865 verified=57600
+envelope poses=0 drawChecks=0 nearMiss=0 xMiss=0 yMiss=0 columns=0 rows=0 planes=0 divisions=0 tileProducts=0 popcounts=0 poseSites=0 unionSites=0 unionTiles=0 exports=1 rowScans=23 returnedTiles=0 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=0
+plate lazy=0 added=0 fillTests=0 poses=0 rootTiles=0 visits=0 selected=0 moverTests=0 acceptedRetests=0 sphereScan=0 totalTests=0 retained_B=13034112
+plate lazy=1 added=0 fillTests=0 poses=0 rootTiles=0 visits=0 selected=0 moverTests=0 acceptedRetests=0 sphereScan=0 totalTests=0 retained_B=2475104
+repost regions=0 sortTests=0 clippedBits=0 tiles=0 scans=0 skipped=57600 postsRead=0 seeks=0 keyTests=0 maskReads=0 addedBits=0 removedBits=0 insert=0 erase=0 replace=0 shifted=0 extended=0 itemsBefore=1302 itemsAfter=1302
+repostStorage filmRead_B=0 keyRead_B=0 maskRead_B=0 listMove_B=0 listWrite_B=0 init_B=0 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=26992 newIndex_B=26992 sortCopy_B=0 sortCapacity_B=0 edits_B=0 editCapacity_B=0 editAllocs=0 editGrowthCopy_B=0 overlapBound_B=0 scratchBound_B=912
+move frame=31 from=3 to=3 selected=0 changed=0 missed=0 picks=0 lost=0 arrived=0
+delta arm=tile requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+delta arm=plane requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+delta arm=sparse requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+delta arm=mixed requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+envelope poses=16 drawChecks=80 nearMiss=0 xMiss=8 yMiss=0 columns=5120 rows=1440 planes=11273 divisions=11257 tileProducts=252 popcounts=504 poseSites=11280 unionSites=1480 unionTiles=36 exports=1 rowScans=23 returnedTiles=36 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=576
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=252 visits=19491 selected=680 moverTests=378460 acceptedRetests=62875 sphereScan=19491 totalTests=441335 retained_B=13034112
+plate lazy=1 added=0 fillTests=0 poses=8 rootTiles=252 visits=19491 selected=680 moverTests=378460 acceptedRetests=62875 sphereScan=19491 totalTests=441335 retained_B=2475104
+repost regions=16 sortTests=15 clippedBits=0 tiles=16 scans=680 skipped=56920 postsRead=1035 seeks=208 keyTests=333 maskReads=35 addedBits=680 removedBits=764 insert=16 erase=6 replace=19 shifted=250 extended=16 itemsBefore=1302 itemsAfter=1312
+repostStorage filmRead_B=1360 keyRead_B=666 maskRead_B=280 listMove_B=4000 listWrite_B=560 init_B=256 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=26992 newIndex_B=26992 sortCopy_B=0 sortCapacity_B=0 edits_B=656 editCapacity_B=768 editAllocs=15 editGrowthCopy_B=720 overlapBound_B=128 scratchBound_B=1808
+move frame=31 from=3 to=0 selected=1480 changed=680 missed=0 picks=480 lost=0 arrived=680
+tileTrace tests=2244084 hits=127841 normals=383523 parallel=0 rejectS=940991 rejectT=850256 barycentricDivides=905674 depthDivides=127841
+delta arm=tile requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=0 fillReads=344 rgbWrites=1024 idWrites=1024 addressAndMask_B=34 payload_B=4130 verified=57600
+delta arm=plane requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=0 fillReads=344 rgbWrites=1024 idWrites=832 addressAndMask_B=34 payload_B=3938 verified=57600
+delta arm=sparse requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=29 fillReads=0 rgbWrites=680 idWrites=480 addressAndMask_B=266 payload_B=2786 verified=57600
+delta arm=mixed requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=22 fillReads=0 rgbWrites=680 idWrites=481 addressAndMask_B=210 payload_B=2731 verified=57600
+envelope poses=16 drawChecks=80 nearMiss=0 xMiss=8 yMiss=0 columns=5120 rows=1440 planes=11273 divisions=11257 tileProducts=252 popcounts=504 poseSites=11280 unionSites=1480 unionTiles=36 exports=1 rowScans=23 returnedTiles=36 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=576
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=19491 selected=680 moverTests=0 acceptedRetests=43384 sphereScan=0 totalTests=43384 retained_B=13034112
+plate lazy=1 added=0 fillTests=0 poses=8 rootTiles=0 visits=19491 selected=680 moverTests=0 acceptedRetests=43384 sphereScan=0 totalTests=43384 retained_B=2475104
+repost regions=16 sortTests=15 clippedBits=0 tiles=16 scans=680 skipped=56920 postsRead=1119 seeks=208 keyTests=365 maskReads=45 addedBits=764 removedBits=680 insert=6 erase=16 replace=19 shifted=250 extended=6 itemsBefore=1312 itemsAfter=1302
+repostStorage filmRead_B=1360 keyRead_B=730 maskRead_B=360 listMove_B=4000 listWrite_B=400 init_B=96 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=26992 newIndex_B=26992 sortCopy_B=0 sortCapacity_B=0 edits_B=656 editCapacity_B=768 editAllocs=15 editGrowthCopy_B=720 overlapBound_B=128 scratchBound_B=1808
+move frame=31 from=0 to=3 selected=1480 changed=680 missed=0 picks=480 lost=680 arrived=0
+tileTrace tests=1865624 hits=108350 normals=325050 parallel=0 rejectS=777094 rejectT=722039 barycentricDivides=732982 depthDivides=108350
+delta arm=tile requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=0 fillReads=344 rgbWrites=1024 idWrites=1024 addressAndMask_B=34 payload_B=4130 verified=57600
+delta arm=plane requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=0 fillReads=344 rgbWrites=1024 idWrites=832 addressAndMask_B=34 payload_B=3938 verified=57600
+delta arm=sparse requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=29 fillReads=0 rgbWrites=680 idWrites=480 addressAndMask_B=266 payload_B=2786 verified=57600
+delta arm=mixed requestedTiles=16 requested=680 changed=680 rgb=680 ids=480 both=480 idOnly=0 toSky=0 records=16 masks=22 fillReads=0 rgbWrites=680 idWrites=481 addressAndMask_B=210 payload_B=2731 verified=57600
+movePASS frame=31
+tie static=0 withHidden=1
+repostControls mixedShift=1 overlap=1 erase=1 hidden=1 grow=1 clipped=1 chain=1
+envelopeControls near=1 tolerance=1 distinctPoses=1 tail=1 order=1 transform=1
+plateCold lazy=0 tests=63074120 static=2523715 sphere=19348 payload_B=12015484 retained_B=13034112
+plateCold lazy=1 tests=63074120 static=0 sphere=19348 payload_B=77392 retained_B=131680
+envelope poses=12 drawChecks=60 nearMiss=0 xMiss=0 yMiss=0 columns=3840 rows=2160 planes=8858 divisions=8846 tileProducts=329 popcounts=658 poseSites=14840 unionSites=5913 unionTiles=134 exports=1 rowScans=23 returnedTiles=134 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=2144
+plate lazy=0 added=0 fillTests=0 poses=6 rootTiles=149 visits=26610 selected=2915 moverTests=260876 acceptedRetests=290516 sphereScan=16934 totalTests=551392 retained_B=13034112
+plate lazy=1 added=2915 fillTests=6870936 poses=6 rootTiles=149 visits=26610 selected=2915 moverTests=260876 acceptedRetests=290516 sphereScan=16934 totalTests=7422328 retained_B=2475104
+repost regions=78 sortTests=77 clippedBits=0 tiles=78 scans=2915 skipped=54685 postsRead=10506 seeks=1014 keyTests=2018 maskReads=262 addedBits=2936 removedBits=0 insert=66 erase=0 replace=17 shifted=265 extended=66 itemsBefore=1308 itemsAfter=1374
+repostStorage filmRead_B=5830 keyRead_B=4036 maskRead_B=2096 listMove_B=4240 listWrite_B=1328 init_B=1056 listAllocs=1 listGrowthCopy_B=272 oldIndex_B=26208 newIndex_B=26960 sortCopy_B=0 sortCapacity_B=0 edits_B=1328 editCapacity_B=1408 editAllocs=16 editGrowthCopy_B=1360 overlapBound_B=512 scratchBound_B=2832
+move frame=32 from=0 to=1 selected=5913 changed=2913 missed=0 picks=0 lost=0 arrived=2247
+tileTrace tests=12662336 hits=527555 normals=1582665 parallel=0 rejectS=5309838 rejectT=4718827 barycentricDivides=5267342 depthDivides=527555
+delta arm=tile requestedTiles=78 requested=2915 changed=2913 rgb=2913 ids=0 both=0 idOnly=0 toSky=0 records=78 masks=0 fillReads=2077 rgbWrites=4992 idWrites=4992 addressAndMask_B=158 payload_B=20126 verified=57600
+delta arm=plane requestedTiles=78 requested=2915 changed=2913 rgb=2913 ids=0 both=0 idOnly=0 toSky=0 records=78 masks=0 fillReads=2077 rgbWrites=4992 idWrites=0 addressAndMask_B=158 payload_B=15134 verified=57600
+delta arm=sparse requestedTiles=78 requested=2915 changed=2913 rgb=2913 ids=0 both=0 idOnly=0 toSky=0 records=78 masks=78 fillReads=0 rgbWrites=2913 idWrites=0 addressAndMask_B=782 payload_B=9521 verified=57600
+delta arm=mixed requestedTiles=78 requested=2915 changed=2913 rgb=2913 ids=0 both=0 idOnly=0 toSky=0 records=78 masks=55 fillReads=3 rgbWrites=2916 idWrites=0 addressAndMask_B=598 payload_B=9346 verified=57600
+envelope poses=2 drawChecks=10 nearMiss=0 xMiss=0 yMiss=0 columns=640 rows=360 planes=1561 divisions=1559 tileProducts=50 popcounts=100 poseSites=2390 unionSites=2390 unionTiles=50 exports=1 rowScans=23 returnedTiles=50 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=800
+plate lazy=0 added=0 fillTests=0 poses=1 rootTiles=20 visits=4514 selected=1188 moverTests=44248 acceptedRetests=107779 sphereScan=16592 totalTests=152027 retained_B=13034112
+plate lazy=1 added=309 fillTests=1985548 poses=1 rootTiles=20 visits=4514 selected=1188 moverTests=44248 acceptedRetests=107779 sphereScan=16592 totalTests=2137575 retained_B=2475104
+repost regions=33 sortTests=32 clippedBits=0 tiles=33 scans=1188 skipped=56412 postsRead=3959 seeks=429 keyTests=956 maskReads=124 addedBits=308 removedBits=38 insert=6 erase=1 replace=17 shifted=63 extended=5 itemsBefore=1374 itemsAfter=1379
+repostStorage filmRead_B=2376 keyRead_B=1912 maskRead_B=992 listMove_B=1008 listWrite_B=368 init_B=80 listAllocs=1 listGrowthCopy_B=1264 oldIndex_B=26960 newIndex_B=27040 sortCopy_B=0 sortCapacity_B=0 edits_B=384 editCapacity_B=544 editAllocs=8 editGrowthCopy_B=512 overlapBound_B=1264 scratchBound_B=2720
+move frame=32 from=1 to=2 selected=2390 changed=1188 missed=0 picks=1047 lost=38 arrived=305
+tileTrace tests=7483916 hits=213730 normals=641190 parallel=0 rejectS=3241307 rejectT=2602099 barycentricDivides=3281020 depthDivides=213730
+delta arm=tile requestedTiles=33 requested=1188 changed=1188 rgb=1188 ids=1047 both=1047 idOnly=0 toSky=0 records=33 masks=0 fillReads=924 rgbWrites=2112 idWrites=2112 addressAndMask_B=68 payload_B=8516 verified=57600
+delta arm=plane requestedTiles=33 requested=1188 changed=1188 rgb=1188 ids=1047 both=1047 idOnly=0 toSky=0 records=33 masks=0 fillReads=924 rgbWrites=2112 idWrites=1984 addressAndMask_B=68 payload_B=8388 verified=57600
+delta arm=sparse requestedTiles=33 requested=1188 changed=1188 rgb=1188 ids=1047 both=1047 idOnly=0 toSky=0 records=33 masks=64 fillReads=0 rgbWrites=1188 idWrites=1047 addressAndMask_B=580 payload_B=5191 verified=57600
+delta arm=mixed requestedTiles=33 requested=1188 changed=1188 rgb=1188 ids=1047 both=1047 idOnly=0 toSky=0 records=33 masks=44 fillReads=4 rgbWrites=1192 idWrites=1061 addressAndMask_B=420 payload_B=5057 verified=57600
+envelope poses=16 drawChecks=80 nearMiss=0 xMiss=8 yMiss=0 columns=5120 rows=1440 planes=10930 divisions=10914 tileProducts=199 popcounts=398 poseSites=8910 unionSites=6463 unionTiles=138 exports=1 rowScans=23 returnedTiles=138 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=2208
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=16602 selected=3187 moverTests=0 acceptedRetests=306673 sphereScan=0 totalTests=306673 retained_B=13034112
+plate lazy=1 added=1 fillTests=64 poses=8 rootTiles=0 visits=16602 selected=3187 moverTests=0 acceptedRetests=306673 sphereScan=0 totalTests=306737 retained_B=2475104
+repost regions=84 sortTests=83 clippedBits=0 tiles=84 scans=3187 skipped=54413 postsRead=8503 seeks=1092 keyTests=2192 maskReads=352 addedBits=0 removedBits=3187 insert=0 erase=84 replace=0 shifted=0 extended=0 itemsBefore=1379 itemsAfter=1295
+repostStorage filmRead_B=6374 keyRead_B=4384 maskRead_B=2816 listMove_B=0 listWrite_B=0 init_B=0 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=27040 newIndex_B=27040 sortCopy_B=0 sortCapacity_B=0 edits_B=1344 editCapacity_B=2048 editAllocs=8 editGrowthCopy_B=2032 overlapBound_B=1024 scratchBound_B=3984
+move frame=32 from=2 to=3 selected=6463 changed=3187 missed=0 picks=530 lost=3187 arrived=0
+tileTrace tests=14979424 hits=571862 normals=1715586 parallel=0 rejectS=6316833 rejectT=5491167 barycentricDivides=6342848 depthDivides=571862
+delta arm=tile requestedTiles=84 requested=3187 changed=3187 rgb=3187 ids=530 both=530 idOnly=0 toSky=0 records=84 masks=0 fillReads=2189 rgbWrites=5376 idWrites=5376 addressAndMask_B=170 payload_B=21674 verified=57600
+delta arm=plane requestedTiles=84 requested=3187 changed=3187 rgb=3187 ids=530 both=530 idOnly=0 toSky=0 records=84 masks=0 fillReads=2189 rgbWrites=5376 idWrites=1024 addressAndMask_B=170 payload_B=17322 verified=57600
+delta arm=sparse requestedTiles=84 requested=3187 changed=3187 rgb=3187 ids=530 both=530 idOnly=0 toSky=0 records=84 masks=100 fillReads=0 rgbWrites=3187 idWrites=530 addressAndMask_B=970 payload_B=11061 verified=57600
+delta arm=mixed requestedTiles=84 requested=3187 changed=3187 rgb=3187 ids=530 both=530 idOnly=0 toSky=0 records=84 masks=69 fillReads=3 rgbWrites=3190 idWrites=530 addressAndMask_B=722 payload_B=10822 verified=57600
+envelope poses=0 drawChecks=0 nearMiss=0 xMiss=0 yMiss=0 columns=0 rows=0 planes=0 divisions=0 tileProducts=0 popcounts=0 poseSites=0 unionSites=0 unionTiles=0 exports=1 rowScans=23 returnedTiles=0 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=0
+plate lazy=0 added=0 fillTests=0 poses=0 rootTiles=0 visits=0 selected=0 moverTests=0 acceptedRetests=0 sphereScan=0 totalTests=0 retained_B=13034112
+plate lazy=1 added=0 fillTests=0 poses=0 rootTiles=0 visits=0 selected=0 moverTests=0 acceptedRetests=0 sphereScan=0 totalTests=0 retained_B=2475104
+repost regions=0 sortTests=0 clippedBits=0 tiles=0 scans=0 skipped=57600 postsRead=0 seeks=0 keyTests=0 maskReads=0 addedBits=0 removedBits=0 insert=0 erase=0 replace=0 shifted=0 extended=0 itemsBefore=1295 itemsAfter=1295
+repostStorage filmRead_B=0 keyRead_B=0 maskRead_B=0 listMove_B=0 listWrite_B=0 init_B=0 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=27040 newIndex_B=27040 sortCopy_B=0 sortCapacity_B=0 edits_B=0 editCapacity_B=0 editAllocs=0 editGrowthCopy_B=0 overlapBound_B=0 scratchBound_B=912
+move frame=32 from=3 to=3 selected=0 changed=0 missed=0 picks=0 lost=0 arrived=0
+delta arm=tile requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+delta arm=plane requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+delta arm=sparse requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+delta arm=mixed requestedTiles=0 requested=0 changed=0 rgb=0 ids=0 both=0 idOnly=0 toSky=0 records=0 masks=0 fillReads=0 rgbWrites=0 idWrites=0 addressAndMask_B=2 payload_B=2 verified=57600
+envelope poses=16 drawChecks=80 nearMiss=0 xMiss=8 yMiss=0 columns=5120 rows=1440 planes=11287 divisions=11271 tileProducts=240 popcounts=480 poseSites=11120 unionSites=1480 unionTiles=30 exports=1 rowScans=23 returnedTiles=30 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=480
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=240 visits=19348 selected=673 moverTests=376632 acceptedRetests=55899 sphereScan=19348 totalTests=432531 retained_B=13034112
+plate lazy=1 added=0 fillTests=0 poses=8 rootTiles=240 visits=19348 selected=673 moverTests=376632 acceptedRetests=55899 sphereScan=19348 totalTests=432531 retained_B=2475104
+repost regions=17 sortTests=16 clippedBits=0 tiles=17 scans=673 skipped=56927 postsRead=968 seeks=221 keyTests=331 maskReads=33 addedBits=673 removedBits=692 insert=17 erase=4 replace=17 shifted=248 extended=17 itemsBefore=1295 itemsAfter=1308
+repostStorage filmRead_B=1346 keyRead_B=662 maskRead_B=264 listMove_B=3968 listWrite_B=544 init_B=272 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=27040 newIndex_B=27040 sortCopy_B=0 sortCapacity_B=0 edits_B=608 editCapacity_B=896 editAllocs=15 editGrowthCopy_B=848 overlapBound_B=256 scratchBound_B=2064
+move frame=32 from=3 to=0 selected=1480 changed=673 missed=0 picks=517 lost=0 arrived=673
+tileTrace tests=1861624 hits=114329 normals=342987 parallel=0 rejectS=776881 rejectT=710755 barycentricDivides=747976 depthDivides=114329
+delta arm=tile requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=0 fillReads=415 rgbWrites=1088 idWrites=1088 addressAndMask_B=36 payload_B=4388 verified=57600
+delta arm=plane requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=0 fillReads=415 rgbWrites=1088 idWrites=960 addressAndMask_B=36 payload_B=4260 verified=57600
+delta arm=sparse requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=32 fillReads=0 rgbWrites=673 idWrites=517 addressAndMask_B=292 payload_B=2828 verified=57600
+delta arm=mixed requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=20 fillReads=0 rgbWrites=673 idWrites=531 addressAndMask_B=196 payload_B=2746 verified=57600
+envelope poses=16 drawChecks=80 nearMiss=0 xMiss=8 yMiss=0 columns=5120 rows=1440 planes=11287 divisions=11271 tileProducts=240 popcounts=480 poseSites=11120 unionSites=1480 unionTiles=30 exports=1 rowScans=23 returnedTiles=30 object_B=7664 masks_B=7544 scratch_B=320 peakRegion_B=480
+plate lazy=0 added=0 fillTests=0 poses=8 rootTiles=0 visits=19348 selected=673 moverTests=0 acceptedRetests=36551 sphereScan=0 totalTests=36551 retained_B=13034112
+plate lazy=1 added=0 fillTests=0 poses=8 rootTiles=0 visits=19348 selected=673 moverTests=0 acceptedRetests=36551 sphereScan=0 totalTests=36551 retained_B=2475104
+repost regions=17 sortTests=16 clippedBits=0 tiles=17 scans=673 skipped=56927 postsRead=987 seeks=221 keyTests=361 maskReads=46 addedBits=692 removedBits=673 insert=4 erase=17 replace=17 shifted=248 extended=4 itemsBefore=1308 itemsAfter=1295
+repostStorage filmRead_B=1346 keyRead_B=722 maskRead_B=368 listMove_B=3968 listWrite_B=336 init_B=64 listAllocs=0 listGrowthCopy_B=0 oldIndex_B=27040 newIndex_B=27040 sortCopy_B=0 sortCapacity_B=0 edits_B=608 editCapacity_B=896 editAllocs=15 editGrowthCopy_B=848 overlapBound_B=256 scratchBound_B=2064
+move frame=32 from=0 to=3 selected=1480 changed=673 missed=0 picks=517 lost=673 arrived=0
+tileTrace tests=1484992 hits=94981 normals=284943 parallel=0 rejectS=614017 rejectT=583138 barycentricDivides=575674 depthDivides=94981
+delta arm=tile requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=0 fillReads=415 rgbWrites=1088 idWrites=1088 addressAndMask_B=36 payload_B=4388 verified=57600
+delta arm=plane requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=0 fillReads=415 rgbWrites=1088 idWrites=960 addressAndMask_B=36 payload_B=4260 verified=57600
+delta arm=sparse requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=32 fillReads=0 rgbWrites=673 idWrites=517 addressAndMask_B=292 payload_B=2828 verified=57600
+delta arm=mixed requestedTiles=17 requested=673 changed=673 rgb=673 ids=517 both=517 idOnly=0 toSky=0 records=17 masks=20 fillReads=0 rgbWrites=673 idWrites=531 addressAndMask_B=196 payload_B=2746 verified=57600
+movePASS frame=32
