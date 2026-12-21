@@ -1,0 +1,207 @@
+# eb7522c5a5a721e5ddedd39f077ac680152f5845 Linux release, one pinned CPU nice 18, AS <=1GiB. Current generation with live preview and opening labels before side raster, two successive trajectory changes.
+lift24Case illustration 200
+629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff  perf/c11/library/illustration/scene.py
+base package 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_SHA256 80a452395c2e5657d75b841ec53e1e55f60deddd0d851917c14cb6d786457f62 keys 66196eea36224f595d080b335d5c806d358da3d498d65cfafa06b0afe2562666 9e7fffb799e3c07fa41af0fc2bfbbfa9464b745b0378e6fba60e15e867aa8a4c 8270272e5dcafbd29a43e682eb735f4180bf39c4a67fdc760ba5459985afdd6b 32f54b3480c7307b91746b8ea523cbf120021e3d48e68411b0271ca270a7ef37
+lift package cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_SHA256 7796af7ee195d84fe027dd56fbb57f5005e433de72fb8b739963302b6bc7fc5e keys 15315c982a5ae68e8d924a87e79e30e11c6698279da33dd7f681f91b87cb28dc 9356cd1abf3fbc501d7e1d69fc27cd1e96b931e06b2fe3824c77d06f21dc8479 1ddaa8979a00a03697d340c0a9eba5933fe3fb1b3c02dcf10adc44f443ee4071 7621e52a310733febad4f6340edc548ce8a42bd13f4ab841baf870b2c1b1bdb2
+second package 230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_SHA256 83cd98d69321fe988f4b4b16feaa0fa4f7fdce012cc37ae5381ecac8057af77b keys 569d7ce70e93fb0ee8afd43c1e50cc95ddd1c11d8902a2b92b5331376edda2ba c4d8e311dd3ad987ab3eea9fa278137aed4ddd4858a02665af31edcae08e98ce 108408bd1d25dc604451f4f358f12f8e16b488638516a91b4a1f0619717c5834 27aeacf9e9d61203aab198fd0bbb85e66487081501c04fabbf0da918493b26ba
+liftSDK source 629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff driver 8acf3895a10e6e4939d3181bcb20564e1c4542c2bc35b7ddf0b3f1e13b1de2f9 frame 200
+holdOpenControls pixels=1024 areaPoint=1 tiny=1 zeroID=1 empty=1 mask=1 wrongTime=1 changes=3
+holdoutLightControls rates=8,16,64 packedPointSplit=1 variation=1 repeat=1 linearAverage=188 shortRejected=1 fold_B=32 backdrop_B=784
+skipProofControls rebase=1 order=1 erase=1 pointOnly=1 mask=1 complex=1 paint=1 spill=1 pattern=1 mode=1 rankReset=1 unequalTables=1
+progressReplayControls checked=8192 ordered=1 held=1 independent=1 pointOnly=1 overflow=1 erase=1 transient=1
+anchorReplayControls sides=16 pixels=16384 compact=1 explicitClear=1 pointOnly=1 repeatedSide=1 intermittent=1 order=1
+anchorLightControls pixels=581 matched=1 varyingCopy=1 flash=1 erase=2 pointOnly=2 late=1 duplicateRejected=1 cap=1
+liftReplayTap width=64 height=12 labels=768 commands=13 visited=13 dead=0 fill=36 mask=286 alpha=8 claimed=46 claimedZero=4 plane_B=3072 copy_B=3072
+liftReplayControls pixels=768 taps=1 sparse8=1 anchored24=1 clear=1 originalCoordinates=1
+liftSupportControls held=1 incomplete=1 opening_only=1 side_only=1 zero=1 stroke=1 old_only=1 order=1 winding=1 clear=1 successor=1 undo=1 incomplete_edit=1 wrong_predecessor=1 swapped=1 invisible=1
+lift24Controls mapped=1280 clear=1 outside=1 wrap=1 duplicate=1
+liftStoreControls key=1 order=1 bounds=1 exact_float=1 rollback=1 overlap=1 inherit=1 empty=1 zero=1 max=1 signed_zero=1 literal=1 corrupt=1 selected=1024 selected_preflight=1
+liftStoreBegin arm=A package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=11010048 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+lift24Budget phase=A limit_B=1073741824 current_AS_B=34820096 requested_room_B=695029760
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=A ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=0879c5b4ff388e99a2a835751924c29371f2863f391a1ce87778455e3a4e4f9c
+lift24SDKBatch arm=A ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=e1841ec1476b81812ec1d63941fd06837f7315122ec39da63d6daf1b7ea1ff9b
+lift24SDKBatch arm=A ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=005871aba4d00106ff8551746ce716cc03df6afedc18e0b2acc169277d12c5b8
+liftReplayTap width=1920 height=1080 labels=2073600 commands=46080 visited=36882 dead=5898 fill=798638 mask=258762 alpha=228272 claimed=994838 claimedZero=0 plane_B=8294400 copy_B=8294400
+liftLivePreview arm=A restored=0 selected_B=0 rgb_B=512765 labels_B=114577 total_B=627342 before_side_raster=1
+lift24Preview arm=A local=0 RGB=29d32d830806292d10ad0bb19fd0e88a81014db0b4856dee814ea9fd925256f7 owners=f2ddea3bd2f3f2e21cd032d412113db7130104113c4dd6ccd2aa2638d32da34e bank_B=41590648 beforeSides_KiB=300628
+liftReplay arm=A width=1920 height=1080 pixels=2073600 pilot_B=261897 side_B=261897 light_peak_B=47944972 peak_B=48472902
+progressReplay frame=200 arm=pilot programs=8 lastOrdinal=7 seedNonemptyTiles=5225 seedSpanTests=46128 seedImplicit=1064833 seedPixels=1049168 seedBlank=40401 seedWalk=10543856 laterDirty=1468318 laterBlank=37713 intoEmpty=320 emitted=2477085 seedReads_B=249312 seedMaskWrite_B=259200 maskRead_B=2073600 bandEntries=41535 band_B=1680 mask_B=259200 resident_B=261897
+skipProof pairs=7 refused=0 tiles=56700 bothEmpty=20035 complexFlips=4376 dirty64x4=36310 dirty4x4=231799 dirtyLanes=1468318 dirtyToEmpty=320 cleanLanes=13046882 denseWalk=82769920 wideWalk=82631424 narrowWalk=44063872 dirtyWalk=18034391
+skipProofReads oldCmd=323327 newCmd=323320 matchedSpans=326775 differentOp=12620 paintPairs=314155 changedPaint=488 equalRebind=0 alphaCols=491428 maskCols=796927 headers_B=1814400 commands_B=5173176 paints_B=1536672 data_B=58866176 program_B=67390424 maskWrite_B=1814400
+skipRank rows=15519 equalRows=15519 lookups=313667 equalLookups=313667 offDiagonal=488 paintBuild_B=1489824 paintDirect_B=46848 flagRead_B=313667 flagWrite_B=15519 peakFlags_B=2217 grows=1 policy_B=64 directEquivalent_B=96012632 includingFlags_B=67719610
+skipProofWindow queued=14791 probes=31058 moves=8399 maxWaiting=8 spills=155 token_B=16 window_B=128 localMask_B=32 localHeaders_B=32 counters_B=216
+skipPixel arm=pilot frame=200 tiles=41535 pixels=2517486 complex=860783 commands=28578247 fill=4604259 mask=2145151 alpha=981597 physical_overflows=2 header_B=664560 command_B=228625976 paint_B=371088336 data_B=25013984 packed_B=40279776 pixel_state_B=192
+anchorReplay frame=200 arm=sides pairs=16 inherited=30604189 emitted=2573411 blankWrites=42999 intoEmpty=416 maskRead_B=4147200 bandEntries=82847 band_B=1680 mask_B=259200 resident_B=261897
+skipProof pairs=16 refused=0 tiles=129600 bothEmpty=45835 complexFlips=3451 dirty64x4=82847 dirty4x4=511227 dirtyLanes=2573411 dirtyToEmpty=416 cleanLanes=30604189 denseWalk=189050624 wideWalk=188661760 narrowWalk=97334784 dirtyWalk=31053563
+skipProofReads oldCmd=738896 newCmd=738479 matchedSpans=747035 differentOp=20546 paintPairs=726489 changedPaint=491 equalRebind=0 alphaCols=1154636 maskCols=1906607 headers_B=4147200 commands_B=11819000 paints_B=3452448 data_B=140497024 program_B=159915672 maskWrite_B=4147200
+skipRank rows=35472 equalRows=35472 lookups=725998 equalLookups=725998 offDiagonal=491 paintBuild_B=3405312 paintDirect_B=47136 flagRead_B=725998 flagWrite_B=35472 peakFlags_B=2217 grows=1 policy_B=64 directEquivalent_B=226206168 includingFlags_B=160677142
+skipProofWindow queued=18264 probes=35055 moves=9520 maxWaiting=8 spills=138 token_B=16 window_B=128 localMask_B=32 localHeaders_B=32 counters_B=216
+skipPixel arm=sides frame=200 tiles=82847 pixels=2573411 complex=1039800 commands=31053563 fill=4526364 mask=2687028 alpha=1327963 physical_overflows=2 header_B=1325552 command_B=248428504 paint_B=409985040 data_B=32119928 packed_B=41174576 pixel_state_B=192
+holdoutLight anchor8 pixels=1020110 steps=8160880 submitted=1831589 held=6329291 packedTests=811479 runs=1831589 singleton=835488 pointOnlySplits=45 clear=18810 opaque=1608678 partial=204101 finalEncodes=1020110 floatVsDoubleRoundChannels=0
+holdoutLight anchor24 pixels=187367 steps=4496808 submitted=2511636 held=1985172 packedTests=2324269 runs=2358963 singleton=1959883 pointOnlySplits=139 clear=20498 opaque=1807033 partial=531432 finalEncodes=187367 floatVsDoubleRoundChannels=0
+anchorPilot pixels=2073600 submits=2477085 zeroTests=1047947 priorTests=1429138 literals=1820246 transitions=811479 blank=1053490 retainLoads=1429138 previewLoads=1820246 input_B=39633360 literalWrite_B=29123936 literalRead_B=51990144 pilotState_B=33313016
+anchorLight submits=2573411 implicit=30604189 equal=1061454 overrides=1511957 erased=7160 copied=1886233 copiedVarying=1328 folded=187367 centreSlots=2984851 sideLoads=2535967 gapReads=999679 gapLoads=987598 sideInput_B=41174576 allLiteralRead_B=108367184 allRankRead_B=81275388 copiedRead_B=45269592 output_B=99532800 block_B=3857928 map_B=5175552 literalPages_B=29163520 foldPages_B=6782976 retained_B=45277616 allocationMargin_B=2667264 peakBudget_B=47944972 cap_B=335544320 fallback=0
+lift24Render arm=A builds=25 sites=2073600 segments=3501626 commands=1154007 strip_payload_B=130780184 peak_strip_capacity_B=10277920 bank_peak_B=41590648 bank_copy_B=41588192 replay_peak_B=48472902 donor_copy_B=0 scatter_B=0 local_planes_B=0 output_B=107827200 final=57006900b081313f007067a40fbfc77d4c8876b4f83d087964de4e3896fd9b60
+liftSupport slots=25 ordinals=2217 records_B=292644 retained_B=292804 digest=b729120ea222d17101b05ba123c47d49c74c2f5632730bed05d7fd672a1963db draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102022
+lift24Cold draws=55425 strokes=29600 outline_points=2133247 fetched_B=39216 peak_lists_B=22829576 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=361205760 requested_room_B=100663296
+liftLiveFinal arm=A selector_B=0 rgb_B=68382 changed=44375 viewer_copy_B=6220800 both_B=695724 viewer_B=20736184 receipts_B=96
+liftStore arm=A key=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd tiles=8100 replaced=8100 untouched=0 prior_B=200 source_B=107827200 verify_source_B=107827200 address_reads_B=0 raw_B=58060800 verified=2073600 validate_read_B=5701067 hash_B=116121600 zstd1_B=5701067 literals=0 new_payload_B=5701067 new_heap_B=5747840 retired_B=0 retired_heap_B=0 stage_directory_B=453600 staged_B=6201440 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5701067 heap_B=5747840 retained_B=6201640 phase_peak_B=6430400 lifetime_peak_B=6430400 under16MiB=1
+liftStoreInput arm=A planes_B=107827200 selection_B=0 previous_support_B=0 next_support_B=292804
+liftStoreSealed arm=A binding_B=456 support_B=292804 store_B=6201640 total_B=6494900 support=f188a4e215300663e024cccda573d16b061ba7e68da55d7345657199366fc25d peak_KiB=347492
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=261664768 requested_room_B=529331200
+liftStoreVisit key=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd tiles=8100 sites=2073600 read_B=5701067 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=311435264 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=checkSupport ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=0879c5b4ff388e99a2a835751924c29371f2863f391a1ce87778455e3a4e4f9c
+lift24SDKBatch arm=checkSupport ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=e1841ec1476b81812ec1d63941fd06837f7315122ec39da63d6daf1b7ea1ff9b
+lift24SDKBatch arm=checkSupport ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=005871aba4d00106ff8551746ce716cc03df6afedc18e0b2acc169277d12c5b8
+liftSupportFresh key=f188a4e215300663e024cccda573d16b061ba7e68da55d7345657199366fc25d ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102022
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=A ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=0879c5b4ff388e99a2a835751924c29371f2863f391a1ce87778455e3a4e4f9c
+lift24SDKBatch arm=A ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=e1841ec1476b81812ec1d63941fd06837f7315122ec39da63d6daf1b7ea1ff9b
+holdoutLight lift8 pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2885079 singleton=835488 pointOnlySplits=45 clear=1072300 opaque=1608678 partial=204101 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+lift24Check arm=A n=8
+progressExact frame=200 n=8 RGB=29d32d830806292d10ad0bb19fd0e88a81014db0b4856dee814ea9fd925256f7 owners=f2ddea3bd2f3f2e21cd032d412113db7130104113c4dd6ccd2aa2638d32da34e hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=A ticks=8 first=2352245000 last=2355675000 snapshot_B=2105404 capacity_B=2105404 hash=17befc8880238f05e36bab3e81713df8bd83379f71de7233b8ee28ebc924a176
+lift24SDKBatch arm=A ticks=8 first=2356165000 last=2359595000 snapshot_B=2105404 capacity_B=2105404 hash=f3dfaf47ad39436d21419bb95ed935507e51755c1fba06ae5034b3c06fbe2aaf
+lift24SDKBatch arm=A ticks=8 first=2360085000 last=2363515000 snapshot_B=2105404 capacity_B=2105404 hash=68c2ff9a8f521422b335f037ee71301552d106c65729998631c75c03231c84a4
+holdoutLight lift24 pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4246862 singleton=1959883 pointOnlySplits=139 clear=1073313 opaque=2641184 partial=532365 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+lift24Check arm=A n=24
+progressExact frame=200 n=24 RGB=57006900b081313f007067a40fbfc77d4c8876b4f83d087964de4e3896fd9b60 owners=f2ddea3bd2f3f2e21cd032d412113db7130104113c4dd6ccd2aa2638d32da34e hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=A dense_builds=33 dense_pixels=68428800 segments=4622136 commands=1523455 dense_walk=390004480 overflows=6 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=A visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftStoreBegin arm=B package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=285048832 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+lift24Budget phase=B limit_B=1073741824 current_AS_B=285048832 requested_room_B=362807296
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=B ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=3688d9236604c95412e45f905d16c88643291c5549119f2f60e843382898a92b
+lift24SDKBatch arm=B ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=b42443090757594447ef9e522320a38cef1c6cbe754e0bb65cf2a0ec3718ae33
+lift24SDKBatch arm=B ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=b5c000c307fd30d9950c5e166d67535d6131c9930ec9faf689bf2d71c3df8c94
+liftReplayTap width=64 height=2160 labels=138240 commands=2412 visited=2244 dead=147 fill=59410 mask=11776 alpha=20880 claimed=74885 claimedZero=0 plane_B=552960 copy_B=552960
+liftStoreSelected key=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd tiles=540 sites=138240 address_reads_B=4320 directory_B=30240 read_B=734246 literals=0 decoded_B=3870720 hash_B=3870720 emitted_B=3870720 scratch_B=103232 phase_peak_B=6304872
+liftLivePreview arm=B restored=138240 selected_B=3870720 rgb_B=170015 labels_B=4012 total_B=174027 before_side_raster=1
+lift24Preview arm=B local=1 RGB=5a953fb0a22ec508482ab114ba7569757c263cd2ea5e01d0747676e15b55d45f owners=34346a232d0b46e79ef21a8f2178713f11c4e1013a00b8bf9cae547f1f6d1f84 bank_B=2233432 beforeSides_KiB=501836
+liftReplay arm=B width=64 height=2160 pixels=138240 pilot_B=17794 side_B=17794 light_peak_B=4576852 peak_B=4616576
+progressReplay frame=200 arm=pilot programs=8 lastOrdinal=7 seedNonemptyTiles=393 seedSpanTests=2431 seedImplicit=62098 seedPixels=79264 seedBlank=3122 seedWalk=528992 laterDirty=145362 laterBlank=9011 intoEmpty=32 emitted=221504 seedReads_B=14044 seedMaskWrite_B=17280 maskRead_B=138240 bandEntries=3201 band_B=1680 mask_B=17280 resident_B=17794
+skipProof pairs=7 refused=0 tiles=3780 bothEmpty=945 complexFlips=1194 dirty64x4=2808 dirty4x4=16037 dirtyLanes=145362 dirtyToEmpty=32 cleanLanes=822318 denseWalk=4494592 wideWalk=4486144 narrowWalk=1924576 dirtyWalk=1117368
+skipProofReads oldCmd=17418 newCmd=17557 matchedSpans=17482 differentOp=1228 paintPairs=16254 changedPaint=131 equalRebind=4250 alphaCols=33712 maskCols=32179 headers_B=120960 commands_B=279800 paints_B=441024 data_B=2598848 program_B=3440632 maskWrite_B=120960
+skipRank rows=238 equalRows=201 lookups=11898 equalLookups=11873 offDiagonal=4356 paintBuild_B=22848 paintDirect_B=418176 flagRead_B=11898 flagWrite_B=238 peakFlags_B=34 grows=1 policy_B=64 directEquivalent_B=4559992 includingFlags_B=3452768
+skipProofWindow queued=2557 probes=5034 moves=1248 maxWaiting=8 spills=14 token_B=16 window_B=128 localMask_B=32 localHeaders_B=32 counters_B=216
+skipPixel arm=pilot frame=200 tiles=3201 pixels=224626 complex=66047 commands=1646360 fill=212207 mask=156991 alpha=93654 physical_overflows=0 header_B=51216 command_B=13170880 paint_B=22216896 data_B=2005160 packed_B=3594016 pixel_state_B=192
+anchorReplay frame=200 arm=sides pairs=16 inherited=1980660 emitted=231180 blankWrites=10072 intoEmpty=208 maskRead_B=276480 bandEntries=6389 band_B=1680 mask_B=17280 resident_B=17794
+skipProof pairs=16 refused=0 tiles=8640 bothEmpty=2178 complexFlips=1003 dirty64x4=6389 dirty4x4=34912 dirtyLanes=231180 dirtyToEmpty=208 cleanLanes=1980660 denseWalk=10231040 wideWalk=10207232 narrowWalk=4182192 dirtyWalk=1774824
+skipProofReads oldCmd=39976 newCmd=39965 matchedSpans=40513 differentOp=1631 paintPairs=38882 changedPaint=175 equalRebind=5314 alphaCols=85868 maskCols=87325 headers_B=276480 commands_B=639528 paints_B=577248 data_B=6962688 program_B=8455944 maskWrite_B=276480
+skipRank rows=544 equalRows=503 lookups=33413 equalLookups=33393 offDiagonal=5469 paintBuild_B=52224 paintDirect_B=525024 flagRead_B=33413 flagWrite_B=544 peakFlags_B=34 grows=1 policy_B=64 directEquivalent_B=11611368 includingFlags_B=8489901
+skipProofWindow queued=2640 probes=5411 moves=1456 maxWaiting=8 spills=5 token_B=16 window_B=128 localMask_B=32 localHeaders_B=32 counters_B=216
+skipPixel arm=sides frame=200 tiles=6389 pixels=231180 complex=95159 commands=1774824 fill=168617 mask=228858 alpha=116702 physical_overflows=0 header_B=102224 command_B=14198592 paint_B=24680496 data_B=2764480 packed_B=3698880 pixel_state_B=192
+holdoutLight anchor8 pixels=80855 steps=646840 submitted=153533 held=493307 packedTests=72678 runs=153533 singleton=62707 pointOnlySplits=0 clear=6304 opaque=131438 partial=15791 finalEncodes=80855 floatVsDoubleRoundChannels=0
+holdoutLight anchor24 pixels=29137 steps=699288 submitted=229422 held=469866 packedTests=200285 runs=212425 singleton=163442 pointOnlySplits=1 clear=6920 opaque=159936 partial=45569 finalEncodes=29137 floatVsDoubleRoundChannels=0
+anchorPilot pixels=138240 submits=221504 zeroTests=87288 priorTests=134216 literals=148820 transitions=72678 blank=57385 retainLoads=134216 previewLoads=148820 input_B=3544064 literalWrite_B=2381120 literalRead_B=4528576 pilotState_B=2786360
+anchorLight submits=231180 implicit=1980660 equal=103674 overrides=127506 erased=2401 copied=109103 copiedVarying=16 folded=29137 centreSlots=571782 sideLoads=222757 gapReads=101916 gapLoads=96960 sideInput_B=3698880 allLiteralRead_B=9644048 allRankRead_B=7233036 copiedRead_B=2618472 output_B=6635520 block_B=305808 map_B=401152 literalPages_B=2424832 foldPages_B=1179648 retained_B=4367160 allocationMargin_B=209600 peakBudget_B=4576852 cap_B=335544320 fallback=0
+lift24Render arm=B builds=25 sites=138240 segments=93050 commands=62365 strip_payload_B=7019096 peak_strip_capacity_B=525024 bank_peak_B=2233432 bank_copy_B=2230976 replay_peak_B=4616576 donor_copy_B=0 scatter_B=0 local_planes_B=7188480 output_B=7188480 final=bdf0f404e64bc204d630f4b45a895175022c662666390f38d2e6d7d7cc050b78
+liftSuccessor prior=f188a4e215300663e024cccda573d16b061ba7e68da55d7345657199366fc25d key=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1075653
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=300 strokes=125 path_B=112600 snapshot_B=44200 peak_snapshot_B=1768 cumulative_lists_B=259600 peak_list_B=10384
+liftPlan changed_ordinals=24 prior=474 current=474 union_tiles=540 old_only=66 new_only=66 rows=94 box_reads_B=221700 row_probes=456055 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=490045 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28542
+liftRows builds=25 strips=2350 bucketed=24784 swept=21359 segments=93050 emitted=85990 emitted_B=7960432 packed_commands=62365 clears=3429 packed_B=7019096 peak_strip_B=525328 peak_workspace_B=183104 peak_assembly_parts_B=1210485
+lift24Repair tiles=540 departure=66 selection_B=2424 plan_B=490045 fetched_B=242600 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=285048832 requested_room_B=100663296
+liftLiveFinal arm=B selector_B=183 rgb_B=29636 changed=20831 viewer_copy_B=414720 both_B=203846 viewer_B=20736184 receipts_B=96
+liftStore arm=B key=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 tiles=8100 replaced=540 untouched=7560 prior_B=6201640 source_B=7188480 verify_source_B=7188480 address_reads_B=6480 raw_B=3870720 verified=138240 validate_read_B=703562 hash_B=7741440 zstd1_B=703562 literals=0 new_payload_B=703562 new_heap_B=707552 retired_B=734246 retired_heap_B=737936 stage_directory_B=30240 staged_B=737792 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5670383 heap_B=5717456 retained_B=6171256 phase_peak_B=7168192 lifetime_peak_B=7168192 under16MiB=1
+liftStoreInput arm=B planes_B=7188480 selection_B=2424 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=B binding_B=456 support_B=292804 store_B=6171256 total_B=6464516 support=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 peak_KiB=501836
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=285048832 requested_room_B=529331200
+liftStoreVisit key=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 tiles=8100 sites=2073600 read_B=5670383 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=334819328 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=checkSupport ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=3688d9236604c95412e45f905d16c88643291c5549119f2f60e843382898a92b
+lift24SDKBatch arm=checkSupport ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=b42443090757594447ef9e522320a38cef1c6cbe754e0bb65cf2a0ec3718ae33
+lift24SDKBatch arm=checkSupport ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=b5c000c307fd30d9950c5e166d67535d6131c9930ec9faf689bf2d71c3df8c94
+liftSupportFresh key=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102025
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=B ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=3688d9236604c95412e45f905d16c88643291c5549119f2f60e843382898a92b
+lift24SDKBatch arm=B ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=b42443090757594447ef9e522320a38cef1c6cbe754e0bb65cf2a0ec3718ae33
+holdoutLight lift8 pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2881789 singleton=832939 pointOnlySplits=45 clear=1073919 opaque=1605355 partial=202515 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+lift24Check arm=B n=8
+progressExact frame=200 n=8 RGB=9019c183f9ebe3cf27bdbc0f1395b3100d3767abd1c5618fcee4497b2c123a54 owners=331a20ed4edce7717375b10cfb0d454e703a46de619eb27678e3dce5e623974f hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=B ticks=8 first=2352245000 last=2355675000 snapshot_B=2105404 capacity_B=2105404 hash=0017d6480ad50fd1387a563830d02172993ce883b860c37120d7d4d45aad99e2
+lift24SDKBatch arm=B ticks=8 first=2356165000 last=2359595000 snapshot_B=2105404 capacity_B=2105404 hash=9de8d781d94068398933a02cf27e468b9802831631eada6706f4a1f96547ee64
+lift24SDKBatch arm=B ticks=8 first=2360085000 last=2363515000 snapshot_B=2105404 capacity_B=2105404 hash=96f46595e3081e288d3126e676913c4f6533f782f561c891b9c10e0bb95305f0
+holdoutLight lift24 pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4239230 singleton=1953556 pointOnlySplits=135 clear=1074903 opaque=2636962 partial=527365 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+lift24Check arm=B n=24
+progressExact frame=200 n=24 RGB=c0a8ba6791148128c0aa73b9a38d434374595ed00626f48f3fb9ee19659be89f owners=331a20ed4edce7717375b10cfb0d454e703a46de619eb27678e3dce5e623974f hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=B dense_builds=33 dense_pixels=68428800 segments=4622129 commands=1523541 dense_walk=390026496 overflows=6 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=B visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftStoreBegin arm=C package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=261165056 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+lift24Budget phase=C limit_B=1073741824 current_AS_B=261165056 requested_room_B=362807296
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=C ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=979b64f98e2a957834267da6736642ec94eff579af470d7ef9fd33a548a90367
+lift24SDKBatch arm=C ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=5f8732bfbd05e2118c88eb5c2263ee8ab0f2adbd724ed6ed5f8955b3ec83b0a4
+lift24SDKBatch arm=C ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=35c47079d3bc3b4b44d93fdeff329b10e8040489d82f11915e19760df97265ce
+liftReplayTap width=64 height=2032 labels=130048 commands=2398 visited=2248 dead=144 fill=60367 mask=11807 alpha=21040 claimed=75924 claimedZero=0 plane_B=520192 copy_B=520192
+liftStoreSelected key=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 tiles=508 sites=130048 address_reads_B=4064 directory_B=28448 read_B=701834 literals=0 decoded_B=3641344 hash_B=3641344 emitted_B=3641344 scratch_B=103232 phase_peak_B=6274488
+liftLivePreview arm=C restored=130048 selected_B=3641344 rgb_B=150987 labels_B=4429 total_B=155416 before_side_raster=1
+lift24Preview arm=C local=1 RGB=48ae43614f88d5cfef6a9e00e732a96686b04f0093c24379b24cdd1f53b58add owners=7c99c65ace446d827ed8c6306bab3462c14a927ee9f48d4ef478563eb329ad3b bank_B=2215776 beforeSides_KiB=505020
+liftReplay arm=C width=64 height=2032 pixels=130048 pilot_B=16770 side_B=16770 light_peak_B=4597484 peak_B=4635160
+progressReplay frame=200 arm=pilot programs=8 lastOrdinal=7 seedNonemptyTiles=402 seedSpanTests=2432 seedImplicit=52804 seedPixels=80384 seedBlank=3140 seedWalk=524512 laterDirty=146419 laterBlank=9549 intoEmpty=64 emitted=223663 seedReads_B=13792 seedMaskWrite_B=16256 maskRead_B=130048 bandEntries=3268 band_B=1680 mask_B=16256 resident_B=16770
+skipProof pairs=7 refused=0 tiles=3556 bothEmpty=656 complexFlips=1147 dirty64x4=2866 dirty4x4=16124 dirtyLanes=146419 dirtyToEmpty=64 cleanLanes=763917 denseWalk=4467968 wideWalk=4457216 narrowWalk=1889456 dirtyWalk=1091760
+skipProofReads oldCmd=17335 newCmd=17453 matchedSpans=17427 differentOp=1242 paintPairs=16185 changedPaint=121 equalRebind=3620 alphaCols=34192 maskCols=32040 headers_B=113792 commands_B=278304 paints_B=380544 data_B=2597632 program_B=3370272 maskWrite_B=113792
+skipRank rows=238 equalRows=206 lookups=12459 equalLookups=12444 offDiagonal=3726 paintBuild_B=22848 paintDirect_B=357696 flagRead_B=12459 flagWrite_B=238 peakFlags_B=34 grows=1 policy_B=64 directEquivalent_B=4543488 includingFlags_B=3382969
+skipProofWindow queued=2586 probes=5066 moves=1234 maxWaiting=8 spills=11 token_B=16 window_B=128 localMask_B=32 localHeaders_B=32 counters_B=216
+skipPixel arm=pilot frame=200 tiles=3268 pixels=226803 complex=65502 commands=1616272 fill=207662 mask=155214 alpha=94986 physical_overflows=0 header_B=52288 command_B=12930176 paint_B=21977376 data_B=2001600 packed_B=3628848 pixel_state_B=192
+anchorReplay frame=200 arm=sides pairs=16 inherited=1849338 emitted=231430 blankWrites=10621 intoEmpty=352 maskRead_B=260096 bandEntries=6515 band_B=1680 mask_B=16256 resident_B=16770
+skipProof pairs=16 refused=0 tiles=8128 bothEmpty=1526 complexFlips=986 dirty64x4=6515 dirty4x4=35047 dirtyLanes=231430 dirtyToEmpty=352 cleanLanes=1849338 denseWalk=10189824 wideWalk=10162176 narrowWalk=4117376 dirtyWalk=1732659
+skipProofReads oldCmd=39770 newCmd=39804 matchedSpans=40321 differentOp=1588 paintPairs=38733 changedPaint=160 equalRebind=3526 alphaCols=86972 maskCols=86763 headers_B=260096 commands_B=636592 paints_B=405408 data_B=6944384 program_B=8246480 maskWrite_B=260096
+skipRank rows=544 equalRows=512 lookups=35054 equalLookups=35047 offDiagonal=3679 paintBuild_B=52224 paintDirect_B=353184 flagRead_B=35054 flagWrite_B=544 peakFlags_B=34 grows=1 policy_B=64 directEquivalent_B=11559440 includingFlags_B=8282078
+skipProofWindow queued=2601 probes=5156 moves=1362 maxWaiting=8 spills=6 token_B=16 window_B=128 localMask_B=32 localHeaders_B=32 counters_B=216
+skipPixel arm=sides frame=200 tiles=6515 pixels=231430 complex=94281 commands=1732659 fill=159829 mask=225444 alpha=117536 physical_overflows=0 header_B=104240 command_B=13861272 paint_B=24134832 data_B=2743840 packed_B=3702880 pixel_state_B=192
+holdoutLight anchor8 pixels=82316 steps=658528 submitted=155841 held=502687 packedTests=73525 runs=155841 singleton=63401 pointOnlySplits=1 clear=6765 opaque=132623 partial=16453 finalEncodes=82316 floatVsDoubleRoundChannels=0
+holdoutLight anchor24 pixels=29679 steps=712296 submitted=232350 held=479946 packedTests=202671 runs=215203 singleton=165401 pointOnlySplits=7 clear=7429 opaque=159907 partial=47867 finalEncodes=29679 floatVsDoubleRoundChannels=0
+anchorPilot pixels=130048 submits=223663 zeroTests=89124 priorTests=134539 literals=150769 transitions=73525 blank=47732 retainLoads=134539 previewLoads=150769 input_B=3578608 literalWrite_B=2412304 literalRead_B=4564928 pilotState_B=2792144
+anchorLight submits=231430 implicit=1849338 equal=102370 overrides=129060 erased=2608 copied=100369 copiedVarying=19 folded=29679 centreSlots=583236 sideLoads=222521 gapReads=103290 gapLoads=97938 sideInput_B=3702880 allLiteralRead_B=9692272 allRankRead_B=7269204 copiedRead_B=2408856 output_B=6242304 block_B=312616 map_B=411136 literalPages_B=2424832 foldPages_B=1179648 retained_B=4382928 allocationMargin_B=214464 peakBudget_B=4597484 cap_B=335544320 fallback=0
+lift24Render arm=C builds=25 sites=130048 segments=93050 commands=62087 strip_payload_B=6961352 peak_strip_capacity_B=524704 bank_peak_B=2215776 bank_copy_B=2213320 replay_peak_B=4635160 donor_copy_B=0 scatter_B=0 local_planes_B=6762496 output_B=6762496 final=19eae20b36a63f8176071c4219f9c36b2a28328d6989025c90edb272efe8f9b6
+liftSuccessor prior=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 key=26c583ee150e684a51bd0fed36f5eb59e203a0610d88147f4f3ebd6922cbab2e retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1073349
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=300 strokes=125 path_B=112600 snapshot_B=44200 peak_snapshot_B=1768 cumulative_lists_B=259600 peak_list_B=10384
+liftPlan changed_ordinals=24 prior=474 current=472 union_tiles=508 old_only=36 new_only=34 rows=89 box_reads_B=221700 row_probes=456023 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=487741 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28539
+liftRows builds=25 strips=2225 bucketed=24786 swept=21361 segments=93050 emitted=85712 emitted_B=7918688 packed_commands=62087 clears=2412 packed_B=6961352 peak_strip_B=525008 peak_workspace_B=183092 peak_assembly_parts_B=1208205
+lift24Repair tiles=508 departure=36 selection_B=2176 plan_B=487741 fetched_B=242600 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=261165056 requested_room_B=100663296
+liftLiveFinal arm=C selector_B=185 rgb_B=29614 changed=20944 viewer_copy_B=390144 both_B=185215 viewer_B=20736184 receipts_B=96
+liftStore arm=C key=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 tiles=8100 replaced=508 untouched=7592 prior_B=6171256 source_B=6762496 verify_source_B=6762496 address_reads_B=6096 raw_B=3641344 verified=130048 validate_read_B=711908 hash_B=7282688 zstd1_B=711908 literals=0 new_payload_B=711908 new_heap_B=716032 retired_B=701834 retired_heap_B=705744 stage_directory_B=28448 staged_B=744480 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5680457 heap_B=5727744 retained_B=6181544 phase_peak_B=7144496 lifetime_peak_B=7168192 under16MiB=1
+liftStoreInput arm=C planes_B=6762496 selection_B=2176 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=C binding_B=456 support_B=292804 store_B=6181544 total_B=6474804 support=26c583ee150e684a51bd0fed36f5eb59e203a0610d88147f4f3ebd6922cbab2e peak_KiB=505020
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=261165056 requested_room_B=529331200
+liftStoreVisit key=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 tiles=8100 sites=2073600 read_B=5680457 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=310935552 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=checkSupport ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=979b64f98e2a957834267da6736642ec94eff579af470d7ef9fd33a548a90367
+lift24SDKBatch arm=checkSupport ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=5f8732bfbd05e2118c88eb5c2263ee8ab0f2adbd724ed6ed5f8955b3ec83b0a4
+lift24SDKBatch arm=checkSupport ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=35c47079d3bc3b4b44d93fdeff329b10e8040489d82f11915e19760df97265ce
+liftSupportFresh key=26c583ee150e684a51bd0fed36f5eb59e203a0610d88147f4f3ebd6922cbab2e ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102022
+holdRoutes frame=200 midpoints=24 resource_nodes=0 audit_evaluations=0 checks=0
+lift24SDKBatch arm=C ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=979b64f98e2a957834267da6736642ec94eff579af470d7ef9fd33a548a90367
+lift24SDKBatch arm=C ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=5f8732bfbd05e2118c88eb5c2263ee8ab0f2adbd724ed6ed5f8955b3ec83b0a4
+holdoutLight lift8 pixels=2073600 steps=16588800 submitted=16588800 held=0 packedTests=14515200 runs=2882636 singleton=833633 pointOnlySplits=46 clear=1072919 opaque=1606540 partial=203177 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+lift24Check arm=C n=8
+progressExact frame=200 n=8 RGB=1996155d91d74f47129227a0e8a98cc6648b4e5c2ca9e0030cf7a7b12302a483 owners=860f00139ab5d08358a9b51fee015a5bbbaa2acafb0db98cb85ac15e86fd10c4 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=C ticks=8 first=2352245000 last=2355675000 snapshot_B=2105404 capacity_B=2105404 hash=d13c8c367688fb9e83d788afccfa4b07fd8cd8181f7e040b0f0d2173c270fa8c
+lift24SDKBatch arm=C ticks=8 first=2356165000 last=2359595000 snapshot_B=2105404 capacity_B=2105404 hash=7addca2ded80dd9873fa11391828059ae5aa7256d111588d136cc84cfede4565
+lift24SDKBatch arm=C ticks=8 first=2360085000 last=2363515000 snapshot_B=2105404 capacity_B=2105404 hash=3d00feb893cc68e8d490570bd5ad443ef489450b77bd3fa3952ab558758dff40
+holdoutLight lift24 pixels=2073600 steps=49766400 submitted=49766400 held=0 packedTests=47692800 runs=4241469 singleton=1955515 pointOnlySplits=141 clear=1073914 opaque=2637898 partial=529657 finalEncodes=2073600 floatVsDoubleRoundChannels=0
+lift24Check arm=C n=24
+progressExact frame=200 n=24 RGB=1c8cb55503eaaf42a6e83f0eb332b307654c9abf9c96f04eb61e9961a78d6aac owners=860f00139ab5d08358a9b51fee015a5bbbaa2acafb0db98cb85ac15e86fd10c4 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=C dense_builds=33 dense_pixels=68428800 segments=4622130 commands=1523160 dense_walk=389928960 overflows=6 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=C visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+PASS liftChain frame=200 states=3 schedules=8,24 sites=2073600 peak_KiB=505020
+PASS liftSDK children_peak_KiB 505020

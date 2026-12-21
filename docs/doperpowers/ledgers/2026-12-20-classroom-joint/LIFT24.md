@@ -128,3 +128,85 @@ private pin and `perf/c11/pq_incremental/n1/lift24.py` under the
 rebuilds both SDK inputs and checks their package identities.
 The original eight-left keys establish a changed job; they do
 not stand in for the actual midpoint or opening comparisons.
+
+## Keep one current generation through a second edit
+
+[Resident test](lift24-chain.counts) at `eb7522c5a`, same target,
+`lift24.py --chain`. The second edit sets lift to 70. At each edit,
+the planner uses new snapshots and current support, **not** previous
+snapshots, full decoded planes or an earlier repair. Construct a successor
+by retaining the unchanged 2,193 ordinal records and replacing the
+other 24 signatures and their 600 bounds with those obtained during
+damage discovery. It still writes and checks a full 292,644 B record
+array. This is independent of the stored pictures: even an invisible
+edit that changes no tile can change the support.
+
+Each of the 8,100 tile slots owns its current preview, final and
+opening labels. Store the display channels as float words after a
+bitwise round-trip check, predict the final from the pilot, shuffle
+bytes and choose Zstd1 or literal per tile. Before swapping any slot,
+decode **all** staged replacements and verify every submitted word.
+The incumbent generation remains intact on an invalid late value.
+The caller binds the package plus a separate support key within this
+fixed frame and preset. The check is not a general persistent key or
+a concurrency mechanism.
+
+| Lift | Replaced tiles | New payload B | Superseded payload B | Store incl. directory and allocation slack B | Total incl. support and binding B |
+|---:|---:|---:|---:|---:|---:|
+| 35 | 8,100 | 5,701,067 | 0 | 6,201,640 | 6,494,900 |
+| 105 | 540 | 703,562 | 734,246 | 6,171,256 | 6,464,516 |
+| 70 | 508 | 711,908 | 701,834 | 6,181,544 | 6,474,804 |
+
+These are retained bytes after candidate destruction, not peak RSS.
+A fair uncompressed baseline already narrows the same exact colour
+words to float: 58,060,800 B for both rates and labels, not the
+107,827,200 B of the widened verification buffers. The compact
+store trades an extra encode and decode of all inserted tiles for
+lower residency. The second repair read its 6,762,496 B of compact
+input planes twice, for packing and verification. It retained
+7,592 slots without decoding their payloads during replacement.
+
+The verifier separately visits **every** slot of each sealed
+generation, rebuilds the 55,425 bounds and all signatures against
+full stock lists, and compares full images and labels with an
+independent dense evaluation. The verifier's full decoded outputs
+and evaluator expire before the next edit. The six images and
+three opening planes matched, including unchanged A and B hashes
+from the sparse delivery run. Full verification also checks the
+viewer's decoded RGB8 pictures and opening plane against the store
+at all three stages. The process high-water mark of 505,020 KiB
+includes the audits. The largest named store transaction alone
+used 7,168,192 B, excluding caller buffers and allocator internals.
+
+### Do storage and delivery work together?
+
+**Yes for this ordered CPU job.** Before rendering the sixteen new
+side poses, restore just the selected pilot and owner records, send
+the preview and pick updates and apply them at a separate in-memory
+viewer. After side raster, check and install all resident replacements,
+then refine the viewer from the two sources. The producer keeps
+three packet receipts (96 B, within the binding). It never uses
+the viewer's decoded planes as its cache. The viewer retains
+20,736,184 B, including both RGB8 rates and the label plane.
+
+| State | Prior payload read B | Preview RGB / owner B | Selector / final correction B | Total wire B |
+|---|---:|---:|---:|---:|
+| Original | 0 | 512,765 / 114,577 | 0 / 68,382 | 695,724 |
+| First edit | 734,246 | 170,015 / 4,012 | 183 / 29,636 | 203,846 |
+| Second edit | 701,834 | 150,987 / 4,429 | 185 / 29,614 | 185,215 |
+
+For the edit reads, the seven-word layout costs a full tile decode
+even to obtain just the pilot and labels: 3,870,720 then 3,641,344 B.
+The second edit needed fewer tiles but a larger label update and a
+larger replacement payload. No estimate here assumes constant bytes
+per dirty tile. The recipient updates its prior final in place,
+copying 414,720 then 390,144 RGB8 bytes from the revised previews.
+Ordered receipt chaining replaces full-plane label hashing per edit.
+There is no retry, restart, packet reordering or concurrent-reader
+claim. Selection is for this sampled Screen exposure, not an
+unsampled continuous bound.
+
+The earlier store-only control passed all dense checks but
+yielded the guest at the closing priority check (status 77).
+The integrated run above exited cleanly and matched all six
+earlier image hashes, owner hashes and fresh support checks.

@@ -17,6 +17,16 @@ the same 3D camera path, flat materials, no shadows or textures.
 It does **not** establish native parity, speed, temporal convergence,
 or a reason to change the identity of existing renders.
 
+For **full-frame Screen editing** use a separate comparison:
+[preview then refine](REFINE.md#compare-each-new-sample-to-its-own-preview-pose)
+versus [final only](REFINE.md#what-exact-refinement-costs).
+Both preserve *their chosen* midpoint clocks. On a trajectory edit,
+[repair from each matching old rate](LIFT24.md) and send the
+recipient a correction using the **new preview inside the damage**
+and the **old final outside it**. Colour equivalence never certifies
+the opening pick. These Screen trials use a fixed backdrop, so do
+not infer reuse of 3D light or transmission from them.
+
 | Question | Evidence |
 |---|---|
 | How much can one geometric cut explain? | [Analytic crop](RESULT.md), [stock subset](STOCK.md), [where a single line loses](TRANSMISSION.md) |
@@ -29,10 +39,10 @@ or a reason to change the identity of existing renders.
 | Can a pan avoid paying again for the overlap? | [Pan and indexed storage](PREVIEW.md#moving-the-read-window-not-the-camera) |
 | Can a preview improve without repeating its eight instants? | [Exact refinement vs final only](REFINE.md#what-exact-refinement-costs), [nearest pose](REFINE.md#compare-each-new-sample-to-its-own-preview-pose), [full-resolution comparison](refine.png) |
 | Does motion improve across six consecutive exposures? | [Temporal errors and reversals](HOLDOUT.md#does-the-improvement-last-beyond-one-frame-change) |
-| Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [clock policy](CLOCKS.md) |
+| Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [exact cubic work](SKIP.md#exact-preparation-reuse-inside-a-moving-stroke), [clock policy](CLOCKS.md) |
 | What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |
-| What if the editor changes it again? | [Bounded state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
+| What if the editor changes it again? | [Full-frame current generation](LIFT24.md#keep-one-current-generation-through-a-second-edit), [mixed-scene state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
 
 ## How far these results transfer
 
