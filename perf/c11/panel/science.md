@@ -97,3 +97,55 @@ compare the **uncompressed** hash to `scene_roster.ARCHIVE`:
 tools/env python3 -B -m perf.c11.panel.scene_roster
 tools/env python3 -B -m perf.c11.panel.scene_roster --collect "$REF" > "$NEW_JSONL"
 ```
+
+## What the three adaptations reproduce
+
+**5,862 positions in each version.** The highest ink overlap does
+not correspond to the most motion. On the cart, none of 2,721
+transitions reached the broad threshold. Chemistry alone contributes
+178 of 215 broad reference pairs. Even with 97% pooled ink overlap
+it loses 20 of them, and adds six. A score pooled over the shot can
+hide a mistimed transition or a mismatch at a cut.
+
+Original movie vs every 1920×1080 one-step CPU Hybrid64 luma frame,
+same [method and thresholds](chain/README.md#all-positions-not-just-the-stills).
+No masking, warping or removal of holds. Ink is Y′ ≥60. Report broad
+transitions in both, the reference alone and the port alone. **Not**
+a visual approval or a measure of chroma fidelity.
+
+| Shot | Positions | Both | Reference only | Port only | Pooled ink IoU | Worst nonempty frame (IoU) |
+|---|---:|---:|---:|---:|---:|---:|
+| [Impulse](../library/impulse/motion.json) | 2,722 | 0 | 0 | 0 | 99.34% | 11 (0%) |
+| [Thin film](../library/thin_film/motion.json) | 1,207 | 29 | 8 | 0 | 75.90% | 36 (68.20%) |
+| [Squeeze](../library/squeeze/motion.json) | 1,933 | 158 | 20 | 6 | 97.46% | 1917 (38.25%) |
+
+- [Impulse](../library/impulse/source.json) preserves the release's
+  cart jumps. It also preserves a discrepancy that a smoother, more
+  accurate simulation would hide: the two readouts finish at 3.00 and
+  3.01. One integrates velocity a full step while the clock clamps.
+- [Thin film](../library/thin_film/source.json) starts with a carried
+  rule. The SDK's natural line was 30 px wider. Fitting eight phrases
+  to the movie widths raised overlap from [55.56%](../library/thin_film/original-widths.json)
+  to 75.90%, but broad matches fell from 33 to 29. The revised layout
+  stays; report both results. These are fitted development comparisons.
+- [Squeeze](../library/squeeze/source.json) bakes collisions, eight
+  exchanges and a net association. Six simulation checkpoints limit
+  cumulative numerical divergence. The plunger reads the previous
+  volume during compression, 14.4 px behind the wall at 429. The
+  molecule count changes at 1010 and the indicator one position later. These are source behaviors,
+  not a model of a live simulation in the renderer.
+
+[CPU builds and edits](science-inputs.json), Linux x86-64 at
+`494e0b8c6`. Both versions have the same run counts within each shot.
+Changing the force changes 965 positions, 402 new distinct keys.
+Widening the inverted wave changes 317, 232 new. A longer reaction
+halo changes 215, all new. These are exactly the frames with a ring
+in either version, not spill from interpolating an adjacent table row. These are differences from each original;
+none establishes a cache hit or time saving. The science scripts
+produce silent visuals. Timed delivery and concurrent previews remain
+unmeasured.
+
+```sh
+tools/env python3 -B perf/c11/suite.py --edits impulse thin_film squeeze
+tools/env python3 -B -m perf.c11.panel.motion_pair "$BASE_SCENE_MP4" "$SHOT"
+```

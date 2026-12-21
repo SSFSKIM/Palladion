@@ -120,3 +120,20 @@ print(json.dumps(dict(tools=rows[0]["tools"], shots=[{k: v for k, v in r.items()
                                                     for r in rows]), separators=(",", ":"), allow_nan=False))
 PY
 ```
+
+**The predicted advantage over 180p did not repeat.** At
+`494e0b8c6`, the 180p and 1080p screens chose the same mode on all
+six comparable frames, both wrong twice at 4K. Both beat always
+choosing Hybrid64 on average, by only 13 millionths of a squared
+code (237 vs 250 excess). Impulse transferred on all three. On
+Thin film, both chose Analytic instead of Hybrid64 on positions 545
+and 852. These two frames show the same diagram and aren't independent
+examples. No overflows or gap violations were recorded.
+
+All three Squeeze positions (409, 1096, 1288) were refused at all
+sizes for fractional paint: a whole family of content within this
+small repeat is absent. Do not pool the six comparable positions
+with the old 53 or conclude that thumbnail choice is equally good.
+[Raw data](panel/science-grid.json.gz), uncompressed SHA-256
+`ed6a939aeef98b9d0ee8dad54c2bccb2cb57a37f0fb634f224c9cf998675e763`.
+Read the JSON with `grid_transfer.report` as for the original.

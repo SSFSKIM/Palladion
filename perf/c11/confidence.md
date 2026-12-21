@@ -3,8 +3,8 @@
 **Use the benchmark to make decisions on the measured shot and
 device. Don't quote it as a studio rate.** Six original timelines
 from five origin groups have historical paired file measurements.
-The [current library](library/README.md) has 22 development timelines
-from 15 groups, covering 920.7 seconds: 12 math, six illustration, two
+The [current library](library/README.md) has 25 development timelines
+from 18 groups, covering 1,116.1 seconds: 12 math, nine illustration, two
 3D and two mixed. Four additional anchor excerpts do not count here.
 The six timed timelines cover 162.2 seconds by identity, **not** at a
 single common build. A repeated take resolves local noise; it does
@@ -13,6 +13,7 @@ not supply another production.
 | Question | Evidence to use | Still unmeasured by that evidence |
 |---|---|---|
 | Is the sample typical? | [Native motion census](panel/motion.md): the original math draw predicts total length within 1.05% yet overestimates broad transitions by 46.55%. | Rendering time on the population, or the mix of future styles. |
+| Which productions can enter the sample? | [Science draw](panel/science.md): relying on the standard directory missed all base clips in 35/155 chapters, including 14/21 in linear algebra. Alternative layouts recover all 155. | Whether the base scene actually shipped unchanged, or how fast a port will render. |
 | Does the isolated mechanism represent its scene? | [Volume](library/volume/README.md): over 911 positions only three key runs separate the six-face control from the mixed shot, but the latter adds 362 overlay changes. | Device work and the price of compositing. |
 | Can a small test choose a 4K mode? | [Matched CPU grids](grid-transfer.md): the 180p MSE winner loses at 4K on 15/53 positions; the 1080p winner loses on 5/53. | GPU time, native temporal quality and post-encode appearance. |
 | Does time transfer? | [Historical delivery](screen30/README.md) and [a prospective ordering test](panel/chain/delivery.md) where length and key runs predict opposite winners. | An independent production rate, concurrent editing, or the result of the prospective test. |
@@ -23,6 +24,38 @@ starts from existing Manim movies. A verified narrated file proves a
 different property from a fast renderer, or from a silent hardware
 encode. None substitutes for timing a continuously built and delivered
 Palladion production at native settings.
+
+## Are our historically timed lessons typical?
+
+**Treat the timed Doppler lesson as a sustained-motion stress case
+when generalizing.** On its source scene, nearly every pair changes
+broadly. Even its *chapter* is unusually active for Physics 2. The
+timed calculus recap goes the other way in absolute terms: almost
+all changes are small. It still has seven times its chapter's rate
+of broad motion.
+
+Compare the **reference movies**, not the port or hardware files.
+Use the same native luma definition at all three levels (not the
+YUV union). The first two rows correspond to previously timed
+identities; the other three are from the [science draw](panel/science.md).
+Every pair stays in the denominator, including holds.
+
+| Source scene | Broad pairs | Scene | Finished chapter | Finished series |
+|---|---:|---:|---:|---:|
+| Doppler listener | 1,095 / 1,109 | 98.74% | 52.53% | 7.03% |
+| Separation recap | 27 / 1,438 | 1.88% | 0.25% | 0.71% |
+| Impulse | 0 / 2,721 | 0% | 0.14% | 0.24% |
+| Thin film | 37 / 1,206 | 3.07% | 3.64% | 7.03% |
+| Squeeze | 178 / 1,932 | 9.21% | 12.44% | 5.77% |
+
+Scene numerator: last **row** sum of `reference_to_port` in the
+[earlier controls](panel/chain/controls.json) and the three new
+motion records. Chapter and series: sum `y_broad` divided by sum
+`pairs` in the [finished-file census](panel/chapter-motion.md).
+Different cuts and compression can contribute, and a base scene
+need not survive intact. A 14× disparity in a motion rate is **not**
+a 14× rendering penalty. Keep the stress input, but don't use its
+timing as the price of an average science frame.
 
 ## Historical delivery campaigns
 

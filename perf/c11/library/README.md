@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 26 timelines cover **36,177 positions**, and the edits
+The 29 timelines cover **42,039 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 18 origin groups and eight asset labels
+used by W-illus) visible. The 21 origin groups and eight asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -252,3 +252,9 @@ edited cuts as holdouts.
 [The chain rule](../panel/chain/README.md) adds two shots chosen without
 filtering for engine support. Its 3,406 positions count as one origin.
 It is development material, not a new holdout.
+
+[The science draw](../panel/science.md) adds three other origins and
+5,862 positions: an impulse derivation and cart, a thin-film optics
+lesson, and a compression experiment with reacting gas. The complete
+motion comparisons concern the originals. The revisions change force,
+line weight and reaction emphasis respectively.
