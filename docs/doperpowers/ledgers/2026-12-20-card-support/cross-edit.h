@@ -1,0 +1,406 @@
+#pragma once
+// Private CPU comparison after Crossing and CrossFold. Samples' centre
+// coverage + per-lane depth model, not the alternative joint-area policy.
+#include <array>
+#include <bit>
+#include <cstdint>
+
+namespace stack::trial {
+struct CrossEdit {
+private:
+    using Word=std::uint64_t;
+    using I=std::int64_t;
+    static constexpr int w=Cards::width,h=Cards::height,frames=Cards::frames;
+    static constexpr Word full=(Word{1}<<w)-1;
+    static constexpr I unit=I{1}<<24;
+    static constexpr Word mask=(Word{1}<<28)-1;
+    using Row=std::array<Word,w>;
+    using Film=std::array<Row,h*frames>;
+    using Holds=std::array<Word,h*frames>;
+    using Schedule=std::array<Scene,9>; // eight midpoints, then true opening
+    enum Kind {Same,Rim,All};
+    using Route=std::array<Kind,9>;
+    struct Meter {
+        long unchanged=0,moved=0,fallback=0,rows=0,axes=0,empty=0,interior=0;
+        long selected=0,openings=0,visits=0,flat=0,rebuild=0,replace=0;
+        long oldReads=0,newReads=0,extra=0,tagReads=0;
+        long colour=0,pickOnly=0,both=0,words=0,holdRows=0;
+    };
+
+    static Schedule worlds(int variant,int f){
+        Schedule out;
+        for(int k=0;k<8;++k)out[k]=Crossing::pose(variant,(8*f+k+.5)/(8*frames));
+        out[8]=Crossing::pose(variant,double(f)/frames);
+        return out;
+    }
+
+    // A half in [0,1] is an integer multiple of 2^-24. Eight sums
+    // fit 28 bits each, including the all-white endpoint. Neither the
+    // ordered sum nor a subtraction can lose even a half subnormal.
+    static I units(double x){
+        slab::require(x>=0&&x<=1&&x*unit==I(x*unit),"cross non-lattice colour");
+        return I(x*unit);
+    }
+    static Word pack(I r,I g,int id){
+        slab::require(r>=0&&r<=8*unit&&g>=0&&g<=8*unit&&id>=0&&id<=3,"cross range");
+        return Word(r)|(Word(g)<<28)|(Word(id)<<56);
+    }
+    static I red(Word a){return I(a&mask);}
+    static I green(Word a){return I((a>>28)&mask);}
+    static int tag(Word a){return int(a>>56);}
+    static bool held(I r,I g,I norm){return 8*norm==r*r+g*g;}
+
+    struct Acc {I r=0,g=0,norm=0;};
+    struct FoldCost {long rows=0,spans=0,deltas=0,prefix=0,holds=0;};
+    // One extra second moment on the cold span endpoints. Equality
+    // in 8 sum |v|^2 >= |sum v|^2 iff all eight colours agree. Each
+    // side is <=2^55; no tolerance or per-step colour cache is needed.
+    template<bool cold>
+    static Word foldRow(CrossFold& fold,const Schedule& s,int y,Row& row,FoldCost& bill){
+        std::array<Acc,w+1> delta{};
+        std::array<int,w> ids;
+        for(int k=0;k<=8;++k){
+            int end=0;
+            ++bill.rows;
+            fold.row(s[k],y,[&](int lo,int hi,Colour c,int id){
+                slab::require(lo==end&&lo<hi&&hi<=w,"cross span");
+                ++bill.spans;end=hi;
+                if(k==8){
+                    std::fill(ids.begin()+lo,ids.begin()+hi,id);
+                    return;
+                }
+                const I r=units(c.red),g=units(c.green);
+                if(!r&&!g)return;
+                delta[lo].r+=r;delta[lo].g+=g;
+                delta[hi].r-=r;delta[hi].g-=g;
+                if constexpr(cold){
+                    const auto norm=r*r+g*g;
+                    delta[lo].norm+=norm;delta[hi].norm-=norm;
+                }
+                bill.deltas+=2;
+            });
+            slab::require(end==w,"cross row incomplete");
+        }
+        Word uniform=0;
+        Acc v;
+        for(int x=0;x<=w;++x){
+            ++bill.prefix;
+            v.r+=delta[x].r;v.g+=delta[x].g;
+            if constexpr(cold)v.norm+=delta[x].norm;
+            if(x==w)break;
+            row[x]=pack(v.r,v.g,ids[x]);
+            if constexpr(cold)if(held(v.r,v.g,v.norm))uniform|=Word{1}<<x;
+        }
+        slab::require(!v.r&&!v.g&&!v.norm,"cross delta closure");
+        bill.holds+=std::popcount(uniform);
+        return uniform;
+    }
+
+    static bool eq(double a,double b){return std::bit_cast<Word>(a)==std::bit_cast<Word>(b);}
+    static bool eq(P a,P b){return eq(a.x,b.x)&&eq(a.y,b.y);}
+    static bool eq(Plane a,Plane b){return eq(a.z,b.z)&&eq(a.slope,b.slope);}
+    static bool equalFields(const Ink& a,const Ink& b){
+        return eq(a.map.x,b.map.x)&&eq(a.map.y,b.map.y)&&eq(a.radius,b.radius)&&
+               eq(a.opacity,b.opacity)&&eq(a.depth,b.depth);
+    }
+    static bool bounded(const Ink& a){
+        auto fits=[](P p,double r){return abs(p.x)<=r&&abs(p.y)<=r;};
+        return fits(a.map.x,4)&&fits(a.map.y,4)&&fits(a.centre,128)&&fits(a.radius,128)&&
+               a.radius.x>=0&&a.radius.y>=0&&abs(cross(a.map.x,a.map.y))>=.001;
+    }
+    static Kind route(const Scene& a,const Scene& b,Meter& m){
+        if(eq(a.block,b.block)&&eq(a.normal,b.normal)&&eq(a.limit,b.limit)&&
+           equalFields(a.ink[0],b.ink[0])&&eq(a.ink[0].centre,b.ink[0].centre)&&
+           equalFields(a.ink[1],b.ink[1])){
+            if(eq(a.ink[1].centre,b.ink[1].centre)){++m.unchanged;return Same;}
+            if(bounded(a.ink[1])&&bounded(b.ink[1])){++m.moved;return Rim;}
+        }
+        ++m.fallback;return All;
+    }
+
+    struct Cover {Word outer=full,inner=full;};
+    // For a row of pixel centres intersect the two affine strips. Use
+    // the whole pixel, not the lane-zero point or the moving centre. At
+    // this bounded fixture scale 1e-7 is outward guard space, not a
+    // visibility tolerance: the uncertain strip goes to Samples. A
+    // fully contained parallelogram is uncut; its area normalizes to
+    // one within slab::threshold even under the mirrored determinant.
+    static Cover cover(const Ink& ink,int y,Meter& m){
+        Cover c;
+        for(int k=0;k<2;++k){
+            ++m.axes;
+            const P n=k?ink.map.y:ink.map.x;
+            const double r=k?ink.radius.y:ink.radius.x;
+            const double reach=.5*(abs(n.x)+abs(n.y))+1.e-7;
+            const double b=n.y*(y+.5-ink.centre.y);
+            auto strip=[&](double a)->Word{
+                if(a<0)return 0;
+                if(n.x==0)return abs(b)<=a?full:0;
+                const double shift=ink.centre.x-.5;
+                double l=(-a-b)/n.x+shift,u=(a-b)/n.x+shift;
+                if(n.x<0)std::swap(l,u);
+                const int lo=int(std::ceil(std::clamp(l,-1.,double(w))));
+                const int hi=int(std::floor(std::clamp(u,-1.,double(w))))+1;
+                return ((Word{1}<<min(w,hi))-1)&(full<<max(0,lo));
+            };
+            c.outer&=strip(r+reach);
+            c.inner&=strip(r-reach);
+        }
+        return c;
+    }
+    static Word support(const Scene& a,const Scene& b,Kind kind,int y,Meter& m){
+        if(kind==Same)return 0;
+        if(kind==All)return full;
+        ++m.rows;
+        const auto p=cover(a.ink[1],y,m),q=cover(b.ink[1],y,m);
+        const Word possible=p.outer|q.outer,common=p.inner&q.inner;
+        m.empty+=w-std::popcount(possible);
+        m.interior+=std::popcount(common);
+        return possible&~common;
+    }
+
+    static void update(const Schedule& a,const Schedule& b,const Route& plan,int y,
+                       Row& row,const Word& priorUniform,Samples& before,Samples& after,Meter& m){
+        Word any=0;
+        std::array<Word,8> sites{};
+        for(int k=0;k<8;++k){
+            sites[k]=support(a[k],b[k],plan[k],y,m);
+            m.selected+=std::popcount(sites[k]);any|=sites[k];
+        }
+        const Word ids=support(a[8],b[8],plan[8],y,m);
+        m.openings+=std::popcount(ids);
+        const Word uniform=any?priorUniform:0;
+        m.holdRows+=any!=0;
+        for(Word todo=any|ids;todo;todo&=todo-1){
+            const int x=std::countr_zero(todo);
+            const Word bit=Word{1}<<x;
+            const P p{x+.5,y+.5};
+            ++m.visits;
+            const Word old=row[x];
+            I r=red(old),g=green(old);
+            int id=tag(old);
+            if(ids&bit){
+                ++m.tagReads;
+                after.solve(Crossing::local(b[8],p));
+                id=after.pick();
+            }
+            if(any&bit){
+                unsigned steps=0;
+                for(int k=0;k<8;++k)if(sites[k]&bit)steps|=1u<<k;
+                const int n=std::popcount(steps);
+                if(uniform&bit){
+                    ++m.flat;
+                    r-=n*(r/8);g-=n*(g/8);
+                }else if(n>4){
+                    // Use a complete current exposure only when its eight
+                    // solves cost less than recomputing both sides.
+                    ++m.rebuild;
+                    r=g=0;steps=255;m.extra+=8-n;
+                }else ++m.replace;
+                const bool subtract=!(uniform&bit)&&n<=4;
+                for(;steps;steps&=steps-1){
+                    const int k=std::countr_zero(steps);
+                    if(subtract){
+                        ++m.oldReads;
+                        const auto c=before.solve(Crossing::local(a[k],p));
+                        r-=units(c.red);g-=units(c.green);
+                    }
+                    ++m.newReads;
+                    const auto c=after.solve(Crossing::local(b[k],p));
+                    r+=units(c.red);g+=units(c.green);
+                }
+            }
+            const bool paint=r!=red(old)||g!=green(old),pick=id!=tag(old);
+            if(!paint)continue;
+            row[x]=pack(r,g,id);
+            ++m.words;m.colour+=paint;m.pickOnly+=pick&&!paint;m.both+=pick&&paint;
+        }
+    }
+
+    static void controls(){
+        // An opening-only change: the entire shutter aggregate is
+        // unchanged but the green half-pixel leaves site (2,3).
+        Scene a=halves(false);
+        a.ink[0].opacity=0;
+        a.ink[1].map=slab::mirror;
+        a.ink[1].centre={2.5,3.5};
+        Scene b=a;
+        b.ink[1].centre.x+=1;
+        Schedule old{},now{};
+        old.fill(a);now.fill(a);now[8]=b;
+        Row row{};
+        row[2]=pack(0,4*unit,2);
+        Route plan{};
+        Meter m;
+        plan[8]=route(a,b,m);
+        Samples before,after;
+        update(old,now,plan,3,row,full,before,after,m);
+        slab::require(row[2]==pack(0,4*unit,0)&&row[3]==pack(0,0,2)&&
+                      !m.oldReads&&!m.newReads&&!m.colour&&m.pickOnly==2,"cross opening not repaired");
+        // A movement smaller than a footprint can expose a previously
+        // exterior position; testing just the centre misses this one.
+        b=a;b.ink[1].centre.x+=.375;
+        auto r=route(a,b,m);
+        slab::require((support(a,b,r,3,m)&(Word{1}<<3))!=0,"cross new rim");
+        // Now only one midpoint changes: .5 -> .375 at site 2,
+        // zero -> .125 at site 3. Neither opening moves.
+        now=old;now[2]=b;
+        plan={};plan[2]=r;row={};row[2]=pack(0,4*unit,2);
+        update(old,now,plan,3,row,full,before,after,m);
+        slab::require(row[3]==pack(0,unit/8,0)&&row[2]==pack(0,4*unit-unit/8,2),
+                      "cross fractional shutter repair");
+        // Vary the donor. Four selected poses use paired replacement;
+        // five switch to a full exposure. Both must keep slot seven.
+        old[7]=b;
+        for(int n:{4,5}){
+            now=old;plan={};row={};
+            row[2]=pack(0,4*unit-unit/8,2);row[3]=pack(0,unit/8,0);
+            for(int k=0;k<n;++k){now[k]=b;plan[k]=r;}
+            Meter cost;
+            update(old,now,plan,3,row,0,before,after,cost);
+            const I lost=(n+1)*unit/8;
+            slab::require(row[2]==pack(0,4*unit-lost,2)&&row[3]==pack(0,lost,0)&&
+                          cost.oldReads==(n==4?8:0)&&cost.newReads==(n==4?8:16),
+                          "cross paired or dense repair");
+        }
+        b.ink[0].depth.z+=.125;
+        slab::require(route(a,b,m)==All,"cross dependency fallback");
+        a.ink[1].radius={6,6};b=a;b.ink[1].centre.x+=.375;
+        slab::require(!(support(a,b,route(a,b,m),3,m)&(Word{1}<<2)),"cross full interior");
+        // Same exact mean, different trajectories: subtraction of the
+        // mean instead of the old pose must never pass a hold test.
+        slab::require(held(4*unit,0,2*unit*unit)&&!held(4*unit,0,4*unit*unit),
+                      "cross false uniform");
+        std::cout<<"crossEditControls pickOnly=1 outside=1 mirror=1 interior=1"
+                 <<" dependencies=1 varying=1 paired=1 rebuild=1\n";
+    }
+
+    // Read-only postseal audit: neither dense result participates in
+    // support selection, hold construction, or incremental writes.
+    static void verify(const Film& donor,const Film& result,const Holds& holds,const Meter& paid){
+        Samples fresh;
+        CrossFold fallback;
+        FoldCost rebuilt;
+        Meter check;
+        long pixels=0,poses=0,colour=0,pick=0,only=0,opening12=0;
+        for(int f=0;f<frames;++f){
+            const auto a=worlds(1,f),b=worlds(2,f);
+            Route plan;
+            for(int k=0;k<9;++k)plan[k]=route(a[k],b[k],check);
+            for(int y=0;y<h;++y){
+                const int i=f*h+y;
+                Row dense;
+                foldRow<false>(fallback,b,y,dense,rebuilt);
+                slab::require(dense==result[i],"cross full fold mismatch");
+                std::array<Word,9> selected;
+                for(int k=0;k<9;++k)selected[k]=support(a[k],b[k],plan[k],y,check);
+                for(int x=0;x<w;++x){
+                    Colour prior{},now{},initial{};
+                    bool flat=true;
+                    int oldId=0,newId=0;
+                    for(int k=0;k<9;++k){
+                        const P p{x+.5,y+.5};
+                        const auto old=fresh.solve(Crossing::local(a[k],p));
+                        const int prev=fresh.pick();
+                        const auto cur=fresh.solve(Crossing::local(b[k],p));
+                        if(!(selected[k]&(Word{1}<<x)))
+                            slab::require(old.red==cur.red&&old.green==cur.green&&prev==fresh.pick(),
+                                          "cross unsafe omission");
+                        if(k==8){oldId=prev;newId=fresh.pick();}
+                        else{
+                            if(!k)initial=old;
+                            flat&=initial.red==old.red&&initial.green==old.green;
+                            prior.red+=old.red/8;prior.green+=old.green/8;
+                            now.red+=cur.red/8;now.green+=cur.green/8;
+                        }
+                        poses+=2;
+                    }
+                    auto matches=[](Word v,Colour c,int id){
+                        return double(red(v))/(8*unit)==c.red&&double(green(v))/(8*unit)==c.green&&
+                               tag(v)==id;
+                    };
+                    slab::require(matches(donor[i][x],prior,oldId)&&matches(result[i][x],now,newId)&&
+                                  flat==bool(holds[i]&(Word{1}<<x)),"cross fresh drift");
+                    const bool diff=prior.red!=now.red||prior.green!=now.green;
+                    ++pixels;colour+=diff;pick+=oldId!=newId;
+                    only+=!diff&&oldId!=newId;opening12+=f==12&&oldId!=newId;
+                }
+            }
+        }
+        slab::require(colour==paid.colour&&only==paid.pickOnly&&pick==paid.both+only&&
+                      paid.words==colour+only,"cross write census");
+        std::cout<<"crossEditFold variant=2 full=1 rows="<<rebuilt.rows<<" spans="<<rebuilt.spans
+                 <<" deltaWrites="<<rebuilt.deltas<<" prefix="<<rebuilt.prefix<<'\n';
+        fallback.print();
+        std::cout<<"crossEditExact versions=2 pixelsEach="<<pixels<<" scalarSolves="<<poses
+                 <<" colours="<<colour<<" picks="<<pick<<" pickOnly="<<only
+                 <<" opening12="<<opening12<<" auditCopy_B="<<sizeof(Film)
+                 <<" mismatches=0\n";
+    }
+
+public:
+    void run(){
+        controls();
+        Film image;
+        Holds holds; // donor only, never a hold certificate for the edited version
+        FoldCost paid;
+        {
+            CrossFold fold;
+            for(int f=0;f<frames;++f){
+                const auto a=worlds(1,f);
+                for(int y=0;y<h;++y){
+                    const auto i=f*h+y;
+                    holds[i]=foldRow<true>(fold,a,y,image[i],paid);
+                }
+            }
+            std::cout<<"crossEditFold variant=1 full=1 rows="<<paid.rows<<" spans="<<paid.spans
+                     <<" deltaWrites="<<paid.deltas<<" prefix="<<paid.prefix<<" uniform="<<paid.holds
+                     <<" fold_B="<<sizeof(fold)<<'\n';
+            fold.print();
+        }
+        const Film auditOnly=image;
+        Meter m;
+        Samples before,after;
+        for(int f=0;f<frames;++f){
+            const auto a=worlds(1,f),b=worlds(2,f);
+            Route plan;
+            bool active=false;
+            for(int k=0;k<9;++k){
+                plan[k]=route(a[k],b[k],m);
+                active|=plan[k]!=Same;
+            }
+            if(!active)continue;
+            for(int y=0;y<h;++y){
+                const int i=f*h+y;
+                update(a,b,plan,y,image[i],holds[i],before,after,m);
+            }
+        }
+        constexpr long total=9*frames*h*w;
+        const auto solves=m.oldReads+m.newReads+m.tagReads;
+        slab::require(m.unchanged+m.moved+m.fallback==9*frames&&
+                      m.unchanged*w*h+m.empty+m.interior+m.selected+m.openings==total&&
+                      m.newReads==m.selected+m.extra&&m.tagReads==m.openings,"cross route census");
+        std::cout<<"crossEditRoute equalPoses="<<m.unchanged<<" rimPoses="<<m.moved
+                 <<" fullPoses="<<m.fallback<<" boundRows="<<m.rows<<" axes="<<m.axes
+                 <<" samePoseSkipped="<<m.unchanged*w*h<<" exterior="<<m.empty
+                 <<" commonInterior="<<m.interior<<" colourCandidates="<<m.selected
+                 <<" tagCandidates="<<m.openings<<" uniformDonors="<<m.flat
+                 <<" partialPairs="<<m.replace<<" fullExposures="<<m.rebuild
+                 <<" extraUnchanged="<<m.extra<<'\n';
+        std::cout<<"crossEditWork oldColour="<<m.oldReads<<" newColour="<<m.newReads
+                 <<" newOpening="<<m.tagReads<<" directSolves="<<solves<<" denseScalar="<<total
+                 <<" netScalarSaved="<<total-solves<<" visited="<<m.visits<<" writes="<<m.words
+                 <<" colourOnly="<<m.colour-m.both<<" both="<<m.both<<" pickOnly="<<m.pickOnly
+                 <<" heldReads_B="<<m.holdRows*sizeof(Word)<<" endpointRead_B="<<m.visits*sizeof(Word)
+                 <<" endpointWrite_B="<<m.words*sizeof(Word)<<'\n';
+        before.print();after.print();
+        std::cout<<"crossEditStorage endpoint_B="<<sizeof(Word)<<" image_B="<<sizeof(image)
+                 <<" coldHolds_B="<<sizeof(holds)<<" coldRow_B="<<(w+1)*sizeof(Acc)+w*sizeof(int)
+                 <<" editMasks_B="<<9*sizeof(Word)<<" schedules_B="<<2*sizeof(Schedule)
+                 <<" plan_B="<<sizeof(Route)<<" solvers_B="<<2*sizeof(Samples)
+                 <<" meter_B="<<sizeof(m)<<'\n';
+        verify(auditOnly,image,holds,m);
+        std::cout<<"crossEditPASS variants=1,2\n";
+    }
+};
+} // namespace stack::trial
