@@ -150,10 +150,15 @@ def solid(rows, reach, alpha, body, eye):
             corner = offset(offset(ORIGIN, b, 1.4 * j), c, 1.4 * k)
             length = 1.4
             if j == k == 0:
-                # Gold strokes sit ON the thick row strokes, not inside the tubes.
-                # Bias the coincident stroke towards the eye along projection rays.
-                corner = tuple(.997 * x + .003 * e for x, e in zip(corner, eye, strict=True))
-                length *= .997
+                # Move both endpoints along their projection rays. A fixed
+                # fraction hides the stripe when a column points at the eye.
+                # Keep perpendicular clearance above both radii (.035 + .0075).
+                ray = tuple(e - x for x, e in zip(corner, eye, strict=True))
+                along = sum(r*v for r, v in zip(ray, a, strict=True)) / sum(v*v for v in a)
+                normal = offset(ray, a, -along)
+                bias = .045 / E.sqrt(E.maximum(1., sum(x*x for x in normal)))
+                corner = offset(corner, ray, bias)
+                length *= 1 - bias
             yield line(f"edge{i}{j}{k}", corner, a, length, GOLD, 1.5, body)
 
 

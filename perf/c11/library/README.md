@@ -14,7 +14,7 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 23 original timelines here cover **31,668 positions**, and the edits
+The initial 23 timelines covered **31,668 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
@@ -27,7 +27,7 @@ certify fidelity.
 ## What the edits exercise
 
 The [Noto Serif recording](../screen30/noto/README.md) covers both
-versions of all 23 shots. The table below is historical.
+versions of the initial 23 shots. The table below is historical.
 
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
 (the two calculus panel shots and the 13 subsequent translations
@@ -157,6 +157,13 @@ Keep fidelity issues visible when picking shots:
   the originals freeze: the ball can reappear at the opposite end of the
   trajectory, and wave arrowheads can separate from their shafts. Use
   for workload pressure, not equal-picture comparisons with the movies.
+
+### Mixed camera and deformation
+
+[Volume](volume/README.md) adds 1,103 positions to the initial 31,668,
+for 32,771 across those 24 shots. Count the determinant origin once
+across Volume, area_scale and row_swap. The comparisons below predate
+this addition.
 
 ## How much would a retained picture help?
 

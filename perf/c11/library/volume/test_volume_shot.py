@@ -88,6 +88,21 @@ def _basis(draws):
     return models[0][:3, 3], np.array([m[:3, 2] for m in models])
 
 
+def test_gold_edges_clear_the_basis_tubes_without_moving_in_projection(shot):
+    for frame in (192, 430, 690, 843, 930):
+        snap, draws = shot[1][frame]
+        view = np.array(snap.View().Steps(0).ViewFromWorld().M()).reshape(4, 4).T
+        for i in range(3):
+            a, b = [np.array(draws[k].Model(0).M()).reshape(4, 4).T for k in (f"basis{i}", f"edge{i}00")]
+            shift = b[:3, 3] - a[:3, 3]
+            gap = np.linalg.norm(np.cross(a[:3, 2], shift)) / np.linalg.norm(a[:3, 2])
+            assert gap > np.linalg.norm(a[:3, 0]) + np.linalg.norm(b[:3, 0]), (frame, i)
+            for z in (0, 1):
+                p, q = [view @ mat @ [0, 0, z, 1] for mat in (a, b)]
+                assert p[2] < q[2] < 0
+                np.testing.assert_allclose(p[:2]/p[2], q[:2]/q[2], atol=1e-6)
+
+
 def test_real_solid_deforms_and_highlights_only_the_height_step(shot):
     pictures = shot[1]
     rows = np.array([[2., 0., 0.], [1., 2., 0.], [.5, .5, 1.5]])
