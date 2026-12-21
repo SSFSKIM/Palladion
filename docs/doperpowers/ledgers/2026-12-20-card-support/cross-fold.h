@@ -4,6 +4,7 @@
 namespace stack::trial {
 struct CrossFold {
     CrossCuts cuts;
+    EdgeStudy edge;
 private:
     struct Result {Colour c;int id;};
     enum Region {Out,In,Edge};
@@ -17,17 +18,23 @@ private:
     static float halfStore(float x){return float(_Float16(x));}
     static bool inside(double z){return z>=0&&z<=1;}
     static double reach(P n,int width){return .5*(width*abs(n.x)+abs(n.y));}
-    Region shape(const Ink& a,int width){
+    Region shape(const Ink& a,int width,unsigned* walls=nullptr){
         if(a.opacity==0)return Out;
         bool full=true;
         for(int k=0;k<2;++k){
             ++axes;
             P n=k?a.map.y:a.map.x;
             double r=k?a.radius.y:a.radius.x;
-            double d=abs(dot(n,a.centre));
+            const double centre=dot(n,a.centre),d=abs(centre);
             double h=width?reach(n,width)+guard:0;
             if(d>r+h)return Out;
-            if(d+h>r)full=false;
+            if(d+h>r){
+                full=false;
+                if(walls){
+                    if(-centre+h>=r)*walls|=1u<<(2*k);
+                    if( centre+h>=r)*walls|=2u<<(2*k);
+                }
+            }
         }
         return full?In:Edge;
     }
@@ -89,11 +96,11 @@ private:
         return true;
     }
 
-    float layer(const Ink& a,Region cover){
+    float layer(const Ink& a,Region cover,unsigned mask=0){
         ++stores;
         if(cover==In)return halfStore(float(a.opacity));
         ++fractions;
-        double r=fraction(Pose{a.map,a.centre,{}},{},a.radius);
+        double r=edge.solve(a,mask);
         if(a.opacity==1)return float(slab::stored(r));
         r=r<slab::threshold?0:r>1-slab::threshold?1:r;
         return halfStore(float(r)*float(a.opacity));
@@ -107,7 +114,8 @@ private:
             ++blockZ;
             z=s.block.at(p);return inside(z);
         };
-        Region cover[]{shape(s.ink[0],1),shape(s.ink[1],1)};
+        unsigned walls[2]{};
+        Region cover[]{shape(s.ink[0],1,&walls[0]),shape(s.ink[1],1,&walls[1])};
         if(cover[0]==Out&&cover[1]==Out){
             // The blocker is black on black. Only its lane-zero ID matters.
             ++noInk;
@@ -139,7 +147,7 @@ private:
         for(int i=0;i<2;++i)if(m[i]&&cover[i]==Edge){
             unsigned behind=i?(m[0]&m[1]&~green):green;
             if(a[1-i]==1&&behind==m[i]){++hidden;m[i]=0;continue;}
-            a[i]=layer(s.ink[i],Edge);
+            a[i]=layer(s.ink[i],Edge,walls[i]);
         }
         for(int i=0;i<2;++i)if(!a[i])m[i]=0;
         unsigned both=m[0]&m[1];
@@ -201,6 +209,8 @@ public:
         slab::require(requested==uniform+rescued+detailed&&means+flatLanes+noInk==detailed,
                       "cross fold census");
         cuts.print();
+        slab::require(edge.streamed+edge.multi==fractions,"cross edge census");
+        edge.print();
         std::cout<<"crossFold rows="<<rows<<" requested="<<requested<<" spans="<<spans<<" uniformPixels="<<uniform
             <<" retrySpans="<<proofs<<" rescuedPixels="<<rescued<<" detailedPixels="<<detailed
             <<" fixedCalls="<<fullCalls<<" emitted="<<emitted<<" shapeAxes="<<axes
