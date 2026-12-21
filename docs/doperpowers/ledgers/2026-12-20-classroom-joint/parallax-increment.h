@@ -2,6 +2,7 @@
 // Private stock I4 experiment after parallax-soft.h. The only sharing
 // across versions is from the previous paid cache, not Sample::images.
 // See time-resolve.h and classroom-ink/transfer.h for the exact arithmetic.
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -23,7 +24,8 @@ struct Work {
     Meter views,terms;
     size_t pixels=0,runs=0,visible=0,dirty=0,dirtyRuns=0,dirtyViews=0;
     size_t aligned=0,alignedViews=0,priorTerms=0,priorViews=0;
-    size_t folds=0,adds=0,oldRefs=0,relocated=0,transient=0;
+    size_t alignedBoth=0,alignedLitBoth=0,folds=0,adds=0,oldRefs=0,advances=0;
+    size_t relocated=0,transient=0,litComposites=0;
 };
 
 // Separate dictionaries for AgX evaluations and for weighted resolved
@@ -114,7 +116,7 @@ struct Cache {
                 // determine boundaries, not over(). The tone ID names
                 // all three normalized radiance operands bit for bit.
                 auto key=[&](U v)->Key{
-                    return {paint,std::bit_cast<Word>(fraction),Word(v)};
+                    return {paint,std::bit_cast<Word>(fraction),(Word(length)<<32)|v};
                 };
                 const U priorView=views.prior(view);
                 seq.priorLit[r]+=priorView!=0;
@@ -122,7 +124,10 @@ struct Cache {
                     const double duration=double(length)/N;
                     if(state.a==1)return tr::decode(state.o)*duration;
                     V backdrop=tr::sky()*(1-fraction);
-                    if(lit)backdrop+=views.value(view)*fraction;
+                    if(lit){
+                        ++work.litComposites;
+                        backdrop+=views.value(view)*fraction;
+                    }
                     return tr::over(state,backdrop)*duration;
                 };
                 const auto* donor=previous&&(!lit||priorView)?&previous->terms:nullptr;
@@ -159,6 +164,7 @@ struct Cache {
         bool held[2]={bool(prev),bool(prev)};
         U pos=0,start=0,p=first;
         size_t aligned=0,alignedViews=0,priorTerms=0,priorViews=0,viewsHere=0;
+        size_t both=0,litBoth=0;
         for(int r=0;r<seq.n;++r){
             const auto ref=seq.refs[r];
             if(order.size()==order.capacity()){
@@ -167,13 +173,17 @@ struct Cache {
                 work.transient=std::max(work.transient,n);
             }
             order.push_back(ref);
-            while(p<end&&start<pos)start+=prev->order[p++].length;
+            while(p<end&&start<pos){
+                start+=prev->order[p++].length;
+                ++work.advances;
+            }
             // A match at the same start has the same duration by key.
             // Keep it distinct from borrowing another site's equal term.
             const bool match=p<end&&start==pos;
             if(match)++work.oldRefs;
             viewsHere+=2*seq.lit[r];
             priorViews+=seq.priorLit[r];
+            const auto before=aligned;
             for(int c=0;c<2;++c){
                 const U origin=seq.old[r].part[c];
                 priorTerms+=origin!=0;
@@ -182,12 +192,14 @@ struct Cache {
                     alignedViews+=seq.lit[r];
                 }else held[c]=false;
             }
+            if(aligned==before+2){++both;litBoth+=seq.lit[r];}
             pos+=ref.length;
         }
         check(pos==N,"incomplete exposure");
         offset[i+1]=U(order.size());
         if(!held[0]||!held[1]){
             ++work.dirty; work.dirtyRuns+=seq.n; work.dirtyViews+=viewsHere;
+            work.alignedBoth+=both; work.alignedLitBoth+=litBoth;
             work.aligned+=aligned; work.alignedViews+=alignedViews;
             work.priorTerms+=priorTerms; work.priorViews+=priorViews;
         }
@@ -223,7 +235,9 @@ inline void build(Cache& dst,const nearby::Sample& sample,int f,const Cache* pri
     check(work.runs==dst.order.size()&&work.pixels==sweep::count&&
           work.terms.calls==2*work.runs&&work.views.calls<=work.terms.calls&&
           work.aligned<=work.priorTerms&&work.alignedViews<=work.priorViews&&
-          work.priorViews<=work.dirtyViews&&work.priorTerms<=2*work.dirtyRuns,
+          2*work.alignedBoth<=work.aligned&&2*work.alignedLitBoth<=work.alignedViews&&
+          work.views.fresh+work.priorViews<=work.dirtyViews&&
+          work.terms.fresh+work.priorTerms<=2*work.dirtyRuns,
           "incremental film accounting");
 }
 
@@ -237,7 +251,9 @@ inline void report(int r,int f,const Cache& dst,const Work& b,size_t held){
         std::cout<<"incrementTable r="<<r<<" frame="<<200+f<<" cold="<<!held<<" kind="<<name
                  <<" requests="<<bill.calls<<" local="<<bill.local<<" copied="<<bill.fromPrior
                  <<" fresh="<<bill.fresh<<" lookups="<<bill.probes<<" comparisons="<<bill.compares
-                 <<" keyCompare_B="<<2*bill.compares*sizeof(Key)<<" donorValue_B="<<bill.fromPrior*sizeof(V)
+                 <<" keyCompareBound_B="<<2*bill.compares*sizeof(Key)<<" donorValue_B="<<bill.fromPrior*sizeof(V)
+                 <<" hashes="<<bill.probes+m.entries.size()<<" headReadBound_B="<<(bill.probes+m.entries.size())*sizeof(U)
+                 <<" headWrites_B="<<m.entries.size()*sizeof(U)
                  <<" entryWrite_B="<<m.entries.size()*sizeof(Memo::Entry)
                  <<" heads_B="<<sizeof(m.heads)<<" capacity_B="<<m.heap()<<'\n';
     };
@@ -247,17 +263,21 @@ inline void report(int r,int f,const Cache& dst,const Work& b,size_t held){
              <<" sites="<<b.pixels<<" poses="<<poses<<" comparisons="<<poses-b.pixels
              <<" lightAdds="<<b.visible<<" runs="<<b.runs<<" stockViews="<<b.views.calls
              <<" dirtySites="<<b.dirty<<" dirtyRuns="<<b.dirtyRuns
+             <<" alignedBothRuns="<<b.alignedBoth<<" alignedLitBothRuns="<<b.alignedLitBoth
              <<" dirtyViews="<<b.dirtyViews<<" alignedTerms="<<b.aligned
              <<" alignedViews="<<b.alignedViews<<" priorTermsDirty="<<b.priorTerms
              <<" priorViewsDirty="<<b.priorViews<<" newViews="<<b.views.fresh
              <<" newTerms="<<b.terms.fresh<<" heldColours="<<2*b.pixels-b.folds
              <<" refolds="<<b.folds<<" orderedAdds="<<b.adds<<'\n';
     const size_t picture=dst.out.data.capacity()*sizeof(Image::Site);
-    const size_t scratch=sizeof(Sequence)+sizeof(ink::State)+3*sizeof(V)+sizeof(Work);
+    const size_t scratch=sizeof(Sequence)+2*sizeof(ink::State)+3*sizeof(V)+sizeof(Work);
     std::cout<<"incrementStorage r="<<r<<" frame="<<200+f<<" cold="<<!held
              <<" ticks_B="<<N*sizeof(int64_t)<<" raw_B="<<poses*16
+             <<" paintKey_B="<<b.runs*sizeof(Word)<<" toneRead_B="<<b.litComposites*sizeof(V)
              <<" light_B="<<b.visible*(2*sizeof(V)+sizeof(double))
-             <<" priorRefs="<<b.oldRefs<<" orderWrite_B="<<dst.order.size()*sizeof(Ref)
+             <<" priorRefRead_B="<<(b.advances+2*b.oldRefs)*sizeof(U)
+             <<" priorOffsetRead_B="<<(held?2*b.pixels*sizeof(U):0)
+             <<" offsetsWritten_B="<<b.pixels*sizeof(U)<<" orderWrite_B="<<dst.order.size()*sizeof(Ref)
              <<" contributionRead_B="<<b.adds*sizeof(V)
              <<" heldRead_B="<<(2*b.pixels-b.folds)*2*sizeof(V)
              <<" pictureWrite_B="<<b.pixels*sizeof(Image::Site)
@@ -331,13 +351,31 @@ inline void controls(){
     });
     Lights sky{};
     compare(merged,sky,merged,light,[](const Work& a,const Work& b){
-        check(a.views.calls==0&&b.views.fresh==1&&b.dirty==1,"sky acquired light");
+        check(a.views.calls==0&&b.views.fresh==2&&b.dirty==1,"sky acquired light");
     });
     compare(merged,light,merged,light,[](const Work&,const Work& b){
         check(!b.dirty&&!b.folds&&!b.views.fresh&&!b.terms.fresh,"unchanged site recomputed");
     });
+    auto partial=light;
+    for(auto& x:partial){
+        x.alpha=.5;x.base=x.base*.5;x.edit=x.edit*.5;
+    }
+    compare(merged,light,merged,partial,[](const Work&,const Work& b){
+        check(!b.views.fresh&&b.terms.fresh==2&&b.folds==2,"lost sky fraction");
+    });
+    // Equal exact-real totals, but summing the two half-ULPs first
+    // changes the actual normalized operand. Never sort the radiances.
+    Lights round{};
+    for(auto& x:round)x.alpha=1;
+    round[0].base.x=1;
+    round[1].base.x=round[2].base.x=0x1p-53;
+    auto other=round;
+    std::swap(other[0],other[2]);
+    compare(merged,round,merged,other,[](const Work&,const Work& b){
+        check(b.views.fresh==1&&b.folds==1,"chronological sum collapsed");
+    });
     std::cout<<"incrementControls taps=1 split=1 merge=1 colourOnly=1 paintOnly=1"
-             <<" order=1 sky=1 held=1 exact=1\n";
+             <<" order=1 sky=1 held=1 fraction=1 halfUlp=1 exact=1\n";
 }
 } // namespace room::refine::increment_detail
 
@@ -346,10 +384,14 @@ inline void increment(int r,int f,const nearby::Sample& prior,const nearby::Samp
     namespace inc=increment_detail;
     check(r>=1&&r<=5&&f>=0&&f<2,"incremental version");
     if(r==1&&!f)inc::controls();
-    inc::Cache old,current;
-    inc::Work cold,update;
-    inc::build(old,prior,f,nullptr,cold);
-    inc::report(r,f,old,cold,0);
+    inc::Cache old;
+    {
+        inc::Work cold;
+        inc::build(old,prior,f,nullptr,cold);
+        inc::report(r,f,old,cold,0);
+    }
+    inc::Cache current;
+    inc::Work update;
     inc::build(current,now,f,&old,update);
     inc::report(r,f,current,update,old.bytes());
 
