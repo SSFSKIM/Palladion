@@ -183,8 +183,8 @@ class Engine {
   // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
   // layer reads has moved: the one retry whose answer the lineage changes).
   void callLastStageWaiter();
-  // Product tickets registered and not yet called.
-  std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called; }
+  // Product subscriptions still waiting for a callback or detachment.
+  std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
   // and the check's result (a schedule that puts a core event between the check and the answer). Set before the first
   // job is added.
@@ -198,9 +198,11 @@ class Engine {
     std::function<void(Key)> before;
     std::function<void(Key, std::uint64_t, const graph::Resolution&, const ProductWalk&, const gpu::RoomTicket&)> after;
     std::function<void(const Event&)> posted;
+    std::shared_ptr<gpu::ResidentRange> resident;  // a release deliberately later than engine teardown
   };
   Engine(gpu::Device&, EngineOptions, ProductProbe*);
   void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
+  bool takePosted(Event&);
   ProductProbe* productProbe_ = nullptr;
   struct AttRt;
   struct JobRt;
@@ -230,7 +232,7 @@ class Engine {
   void doRecord(const Effect& e);
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
-  void registerPlacement(Req req, gpu::RoomTicket ticket = {});  // before Recorded; empty to recheck
+  void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
@@ -301,9 +303,9 @@ class Engine {
   RecordTimes recordTimes_;
   std::string lastStageRefusal_;  // under eM_
   Req lastStageWait_;             // under eM_
-  // Product tickets registered (whenRoom) and called, a test's check that none outlives its instantiation.
+  // Only an actual callback counts as called. An obsolete subscription can also detach.
   struct TicketCounts {
-    std::atomic<std::uint64_t> registered{0}, called{0};
+    std::atomic<std::uint64_t> registered{0}, called{0}, detached{0};
   };
   std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve

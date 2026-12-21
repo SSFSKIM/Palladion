@@ -141,7 +141,7 @@ target_link_libraries(pld_loop_product_test PRIVATE
   pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace GTest::gtest_main)
 target_include_directories(pld_loop_product_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_product_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
-add_test(NAME pld_loop_product_test COMMAND pld_loop_product_test --gtest_filter=ProductWalk.Divergences)
+add_test(NAME pld_loop_product_test COMMAND pld_loop_product_test --gtest_filter=ProductWalk.Divergences:ProductWalk.DeviceCreation)
 if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
   set(_walk_family Pilot)
 else()

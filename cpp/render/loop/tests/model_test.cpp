@@ -3286,6 +3286,51 @@ WorldConfig splitProducts(bool alone) {
   return w;
 }
 
+// The derived root fits exactly, but making the second product is
+// refused on the Device. The first charge cannot come back independently.
+WorldConfig productDevice(bool returns) {
+  auto w = splitProducts(true);
+  w.name = returns ? "product/device-return" : "product/device-impossible";
+  w.derivedLimit = 2;
+  w.deviceLimit = returns ? 2 : 1;
+  w.initialPending = returns ? 1 : 0;
+  w.impossibleAllowed = !returns;
+  return w;
+}
+
+TEST(DeviceRoom, ProductCreation) {
+  const auto r = run(productDevice(false));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  EXPECT_EQ(r.witness.colds, 1u);
+  EXPECT_GE(r.witness.productWaits, 2u);
+}
+TEST(DeviceRoom, ProductCreationReturn) {
+  const auto r = run(productDevice(true));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_EQ(r.witness.colds, 0u);
+  EXPECT_GT(r.witness.productWaits, 0u);
+}
+TEST(DeviceRoom, ProductCreationResident) {
+  auto w = productDevice(false);
+  w.name = "product/device-resident";
+  w.jobs.front().positions.front().reads.resize(1);
+  w.jobs.front().positions.front().ranges = {RangeNeed{11, 1}};
+  const auto r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  expectRed(w, Mutation::NoProductDetach, "no leak: a room waiter");
+  expectRed(w, Mutation::DetachLiveProduct, "return: stranded wait");
+  expectRed(w, Mutation::RawProductCallback, "lifetime: use-after-free");
+}
+TEST(DeviceRoom, ProductCreationArm) {
+  expectRed(productDevice(false), Mutation::ProductDeviceAsRoot, "return: wrong product ticket arm");
+}
+
 TEST(DeviceRoom, SplitProducts) {
   WorldConfig w = splitProducts(false);
   // Run both workers to the end of their first instantiation before the

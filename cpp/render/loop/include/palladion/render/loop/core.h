@@ -145,6 +145,10 @@ enum class Mutation : std::uint8_t {
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
   SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
   RevokeResolversOnly,     // leave product holders parked behind the edit submit gate         -> return
+  NoProductDetach,         // wait for a Device return that cannot occur                       -> no leak
+  DetachLiveProduct,       // remove a waiting worker's only wake                             -> return
+  RawProductCallback,      // a late callback borrows a dead inbox                            -> lifetime
+  StrongProductCallback,   // a late callback owns the inbox after shutdown                   -> lifetime
   ProductDeviceAsRoot,     // conflate a Device product ticket with derived capacity          -> return
   AcquireAfterWait,        // a Keep retains more products after a refused acquisition          -> return
   HandlesAfterPost,        // worker retains product handles past its lease answer             -> return
@@ -474,6 +478,7 @@ struct Event {
   JobSpec spec;
   std::vector<UnitSpec> units;
   std::vector<RangeNeed> ranges;
+  std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
   std::string text;
   std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
@@ -533,7 +538,8 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
-  Req probe;  // Reclaim under Device pressure: the kept placement's ticket to recheck before judgement
+  Req probe;  // Reclaim under Device pressure: the kept ticket to recheck before judgement
+  std::vector<Req> detach;  // obsolete Device product subscriptions (the marks may never move)
   Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   FrameId frame = 0;
@@ -893,7 +899,9 @@ class Core {
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
     // pending request kept), never resolving again for nothing.
-    bool productWait = false;
+    Req productWait;  // independently drained by Room, even after revocation
+    Obstacle productObstacle = Obstacle::None;
+    std::uint64_t productRequest = 0;
     // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
     AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
@@ -1013,7 +1021,8 @@ class Core {
     std::uint32_t stream = 0;
     std::uint32_t pos = 0;
     std::uint64_t returnsEpoch = 0;
-    Req probe;  // Reclaim: only this placement's refusal can be judged from its answer
+    Req probe;  // Reclaim: only this placement or product refusal can be judged from its answer
+    bool deviceProduct = false;
     bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
@@ -1104,7 +1113,8 @@ class Core {
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
   void instanceFinal(Attempt&, const Unit&, const std::string&);
   void placementFinal(Attempt& a, const std::string& text);
-  const Unit* deviceWait() const;
+  Req deviceWait() const;
+  const Unit* devicePlacement() const;
   AttemptId deviceTurn_ = 0;  // from the Device wake until the answer to that retry, not until success
   void judgeDevice(Req probe, const DeviceRoom& room);
   bool revokeDeviceHolders(Attempt& winner);

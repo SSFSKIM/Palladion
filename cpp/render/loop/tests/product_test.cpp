@@ -23,7 +23,10 @@ struct Plans {
   std::map<ir::Hash, unsigned> ids;
   std::array<Bytes, 4> bytes{};
 
-  Plans() {
+  explicit Plans(bool reclaimThread = false) {
+    gpu::DeviceOptions options;
+    options.reclaimThread = reclaimThread;
+    w.td = gpu::trace::TraceDevice::create(w.cls, gpu::trace::factsFor(w.cls), options);
     using namespace graph;
     using namespace graph::test;
     NodeKind k;
@@ -90,7 +93,85 @@ struct Plans {
 }  // namespace products
 
 struct EngineTestPeer {
-  static products::Path drive(products::Plans& plan, const products::Scenario& s, Mutation mutation) {
+  // Also drive a whole failing job: both real creation tickets must
+  // drain even though neither can fire until its owner's first pin drops.
+  static void deviceReplay(products::Plans& plan, const products::Scenario& s,
+                           bool resident = false, Mutation mutation = Mutation::None) {
+    plan.bytes = s.bytes;
+    auto& td = *plan.w.td;
+    auto& dev = td.device();
+    td.refuseAllocationsAfter(~0ull);
+    dev.derivedBudget().setLimit(s.limit);
+    Engine::ProductProbe hooks;
+    unsigned refusals = 0;
+    hooks.before = [&](Key k) { td.refuseAllocationsAfter(resident || k == 2 ? 0 : ~0ull); };
+    hooks.after = [](auto&&...) {};
+    hooks.posted = [&](const Event& d) {
+      EXPECT_EQ(d.answer, Answer::Wait);
+      EXPECT_EQ(d.obstacle, Obstacle::Device);
+      EXPECT_EQ(d.productHeld, resident ? 0 : s.charge(0));
+      ++refusals;
+    };
+    EngineOptions options;
+    options.core.mutation = mutation;
+    std::unique_ptr<Engine> owner(new Engine(dev, options, &hooks));
+    Engine& e = *owner;
+    std::weak_ptr<Engine::Inbox> inbox = e.inbox_;
+    for (const auto& [hash, i] : plan.ids) e.keys_.emplace(hash, i + 1);
+    auto job = plan.job;
+    job.spec.streams.front().positions = 1;
+    e.seedJob(job, 0, plan.desc);
+    Event event;
+    event.kind = Event::Kind::AddJob;
+    event.spec = job.spec;
+    e.post(event);
+    unsigned rooms = 0, detached = 0;
+    while (e.takePosted(event)) {
+      ASSERT_LT(e.core_.processed(), 64u);
+      if (event.kind == Event::Kind::Room) ++rooms;
+      detached += event.detached.size();
+      std::vector<Effect> out;
+      e.core_.step(event, out);
+      for (const auto& x : out) {
+        if (x.kind == Effect::Kind::Describe || x.kind == Effect::Kind::Finish) {
+          Event a;
+          a.kind = x.kind == Effect::Kind::Describe ? Event::Kind::Described : Event::Kind::Finished;
+          a.job = x.job;
+          if (resident && x.kind == Effect::Kind::Describe) a.ranges = {RangeNeed{11, 256}};
+          e.post(a);
+        } else if (x.kind == Effect::Kind::Instantiate) {
+          e.doInstantiate(x, false);
+        } else {
+          ASSERT_EQ(x.lane, Lane::Scheduler);
+          e.execSched(x);
+        }
+      }
+    }
+    // The cohort may wake a first refusal immediately. Count real
+    // returns, not a fixed number of retries per resolution.
+    EXPECT_GE(refusals, 2u);
+    EXPECT_EQ(rooms + detached, refusals);
+    if (resident) EXPECT_GT(detached, 0u);
+    EXPECT_EQ(e.core_.attemptRecords().size(), 2u);
+    EXPECT_TRUE(e.core_.attemptRecords().rbegin()->second.cold);
+    EXPECT_EQ(e.core_.failure(1), Failure::Impossible);
+    EXPECT_TRUE(e.core_.failureText(1).starts_with("the loop judged the instance final: a product creation"));
+    EXPECT_EQ(e.productTicketsOutstanding(), 0u);
+    EXPECT_EQ(dev.derivedBudget().used(), 0u);
+    EXPECT_TRUE(e.core_.quiescent());
+    owner.reset();
+    if (resident) {
+      ASSERT_TRUE(hooks.resident);
+      if (!inbox.expired()) std::printf("[mutant] strong-product-callback -> inbox alive past teardown\n");
+      EXPECT_EQ(inbox.expired(), mutation != Mutation::StrongProductCallback);
+      hooks.resident->retire();  // invokes the late callback after shutdown
+      hooks.resident.reset();
+      EXPECT_TRUE(inbox.expired());
+    }
+    EXPECT_EQ(dev.errorCount(), 0u);
+  }
+
+  static products::Path drive(products::Plans& plan, const products::Scenario& s, Mutation mutation, bool winnerWalk = false) {
     using namespace products;
     plan.bytes = s.bytes;
     auto& td = *plan.w.td;
@@ -103,7 +184,8 @@ struct EngineTestPeer {
     options.core.mutation = mutation;
     Engine::ProductProbe hooks;
     Engine e(dev, options, &hooks);
-    e.seedJob(plan.job, 1, plan.desc);
+    const auto pos = winnerWalk ? 0u : 1u;
+    e.seedJob(plan.job, pos, plan.desc);
     auto& c = e.core_;
     const auto id = [&](unsigned i) -> Key { return s.reverse ? s.n - i : i + 1; };
     const auto index = [&](Key k) -> unsigned {
@@ -122,8 +204,8 @@ struct EngineTestPeer {
       d.pos = i;
       c.step(d, effects);
     }
-    const auto it = std::find_if(effects.begin(), effects.end(), [](const Effect& x) {
-      return x.kind == Effect::Kind::Instantiate && x.pos == 1;
+    const auto it = std::find_if(effects.begin(), effects.end(), [pos](const Effect& x) {
+      return x.kind == Effect::Kind::Instantiate && x.pos == pos;
     });
     if (it == effects.end()) throw std::runtime_error("missing Instantiate");
     const auto work = *it;
@@ -197,7 +279,10 @@ struct EngineTestPeer {
       if ((d.answer == Answer::Wait) != (path.result != Wait::None)) throw std::runtime_error("missing ticket");
       effects.clear();
       c.step(d, effects);
-      const auto& stages = c.positionRecords().at({1, 0, 1}).stages;
+      if (winnerWalk && std::ranges::none_of(effects, [&](const Effect& x) {
+            return x.kind == Effect::Kind::Reclaim && x.flag && x.probe == work.req;
+          })) throw std::runtime_error("D2: the Device product refusal has no matching reclaim probe");
+      const auto& stages = c.positionRecords().at({1, 0, pos}).stages;
       path.verdict = std::ranges::any_of(stages, [&](const StageNote& n) {
         return n.att == work.att && n.stage == StageNote::Stage::Instantiate;
       });
@@ -242,6 +327,23 @@ Scenario flat(unsigned n) {
   s.bytes.fill(256);
   s.limit = n * 256;
   return s;
+}
+
+TEST(ProductWalk, DeviceCreation) {
+  Plans plan;
+  auto s = flat(2);
+  s.refuse = 1;
+  plan.plan(s);
+  const auto got = EngineTestPeer::drive(plan, s, Mutation::None, true);
+  EXPECT_EQ(compare(derive(s), got), "");
+  EXPECT_EQ(got.result, Wait::Device);
+  EngineTestPeer::deviceReplay(plan, s);
+  for (bool thread : {false, true}) {
+    Plans resident(thread);
+    resident.plan(s);
+    EngineTestPeer::deviceReplay(resident, s, true);
+    EngineTestPeer::deviceReplay(resident, s, true, Mutation::StrongProductCallback);
+  }
 }
 
 TEST(ProductWalk, Divergences) {

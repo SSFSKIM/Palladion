@@ -446,6 +446,11 @@ class World {
   std::map<Req, std::vector<Generation>> workerTails;
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::set<Req> productWaiters;
+  std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
+  // At device close, a detached callback can run on the last resident
+  // drop after the inbox dies. A weak callback cannot enter then.
+  enum class LateAccess { None, Weak, Borrowed };
+  LateAccess lateAccess = LateAccess::None;
   std::set<Req> resolving;  // partial insts whose next key has not been asked yet
   std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream

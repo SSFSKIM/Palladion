@@ -85,11 +85,12 @@ struct Engine::Inbox {
   std::condition_variable cv;
   std::deque<Event> q;
   // A Device judgement can register the same ticket again. Its first callback wins, and even a
-  // synchronous callback waits for Recorded. Erasing and queuing are one FIFO operation: a second
+  // synchronous callback waits for Recorded or Instantiated. Erasing and queuing are one FIFO operation: a second
   // callback cannot see a delivery claimed but not yet posted and let Reclaimed overtake it.
   struct Placement {
     gpu::RoomTicket ticket;
     bool recorded = false, due = false;
+    std::shared_ptr<TicketCounts> product;
   };
   std::map<Req, Placement> placements;
   void queueRoom(Req req) {  // under m
@@ -98,6 +99,7 @@ struct Engine::Inbox {
     room.req = req;
     room.ns = now();
     q.push_back(std::move(room));
+    if (auto& counts = placements.at(req).product) counts->called.fetch_add(1);
     placements.erase(req);
   }
   void placementDue(Req req) {
@@ -132,7 +134,8 @@ struct Engine::Inbox {
       if (closed) return;
       q.push_back(std::move(e));
       const auto& answer = q.back();
-      if (answer.kind == Event::Kind::Recorded && answer.flag) {
+      if ((answer.kind == Event::Kind::Recorded && answer.flag) ||
+          (answer.kind == Event::Kind::Instantiated && answer.answer == Answer::Wait)) {
         auto& placement = placements.at(answer.req);
         placement.recorded = true;
         if (placement.due) queueRoom(answer.req);
@@ -409,6 +412,14 @@ std::string immediateTransferRefusal(const gpu::Device& d) {
   return {};
 }
 }  // namespace
+
+bool Engine::takePosted(Event& e) {
+  std::lock_guard lock(inbox_->m);
+  if (inbox_->q.empty()) return false;
+  e = std::move(inbox_->q.front());
+  inbox_->q.pop_front();
+  return true;
+}
 
 void Engine::seedJob(EngineJob job, std::uint32_t pos, std::shared_ptr<const Described> d) {
   auto rt = std::make_unique<JobRt>();
@@ -1166,6 +1177,7 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         auto& rt = ranges_[e.range];
         if (!rt) rt = std::make_unique<RangeRt>();
+        if (productProbe_) productProbe_->resident = r;
         rt->range = std::move(r);
       }
       post(a);
@@ -1316,6 +1328,17 @@ void Engine::execSched(const Effect& e) {
       r.req = e.req;
       if (e.flag || e.productPressure) evictProducts();
       r.flag = reclaimFreed(dev_.reclaim());
+      // The callback and detach serialize on the same inbox lock. If
+      // Room won, it is already queued; otherwise acknowledge the detach
+      // on Reclaimed and suppress every late callback for this request.
+      if (!e.detach.empty()) {
+        std::lock_guard lock(inbox_->m);
+        for (Req req : e.detach)
+          if (inbox_->placements.erase(req)) {
+            productTickets_->detached.fetch_add(1);
+            r.detached.push_back(req);
+          }
+      }
       if (e.flag) {
         // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge
         // is read after pressure has evicted the store entries no live instance still holds.
@@ -1419,25 +1442,9 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // worker-local references: a later shared_ptr drop cannot wake a ticket
   // when the store still owns the generation.
   const gpu::RoomTicket ticket = buildInstance(e, retry, d);
+  if (ticket) registerPlacement(e.req, ticket, true);
   post(d);
   if (productProbe_) productProbe_->posted(d);
-  if (ticket) {
-    productTickets_->registered.fetch_add(1);
-    const bool kept = dev_.derivedBudget().whenRoom(ticket, [in = inbox_, req = e.req, n = productTickets_] {
-      n->called.fetch_add(1);
-      Event x;
-      x.kind = Event::Kind::Room;
-      x.req = req;
-      in->post(x);
-    });
-    if (!kept) {
-      productTickets_->called.fetch_add(1);
-      Event x;  // none to keep: the retry is due now (a spurious call is allowed)
-      x.kind = Event::Kind::Room;
-      x.req = e.req;
-      post(x);
-    }
-  }
 }
 
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
@@ -1854,20 +1861,29 @@ void Engine::doRecord(const Effect& e) {
   }
 }
 
-// Retain the refusal's own marks before publishing Recorded. With no new ticket, check those same
+// Retain the refusal's own marks before publishing Recorded or Instantiated. With no new ticket, check those same
 // marks for a Device judgement. The layer can call back inline: never enter it under the inbox lock.
-void Engine::registerPlacement(Req req, gpu::RoomTicket ticket) {
+void Engine::registerPlacement(Req req, gpu::RoomTicket ticket, bool product) {
   {
     std::lock_guard l(inbox_->m);
     if (ticket) {
-      inbox_->placements.emplace(req, Inbox::Placement{ticket});
+      if (product) productTickets_->registered.fetch_add(1);
+      inbox_->placements.emplace(req, Inbox::Placement{ticket, false, false, product ? productTickets_ : nullptr});
     } else {
       auto it = inbox_->placements.find(req);
       if (it == inbox_->placements.end()) return;  // Room already queued
       ticket = it->second.ticket;
     }
   }
-  if (!dev_.frameBudget().whenRoom(ticket, [in = inbox_, req] { in->placementDue(req); }))
+  // gpu.h:478–480,568–581,1657–1663. Product tickets have device
+  // scope. The layer owns the callback until its event, which may never
+  // come; close calls no waiter. Neither the first registration nor a
+  // recheck may require a live inbox after interest has ended.
+  std::weak_ptr<Inbox> weak = inbox_;
+  auto hold = options_.core.mutation == Mutation::StrongProductCallback ? inbox_ : nullptr;
+  if (!dev_.frameBudget().whenRoom(ticket, [weak, hold, req] {
+        if (auto in = hold ? hold : weak.lock()) in->placementDue(req);
+      }))
     inbox_->placementDue(req);  // frame gone: nothing can call the ticket
 }
 
