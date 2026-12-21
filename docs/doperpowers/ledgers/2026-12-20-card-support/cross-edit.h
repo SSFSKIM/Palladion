@@ -22,6 +22,7 @@ private:
     using Route=std::array<Kind,9>;
     struct Meter {
         long unchanged=0,moved=0,fallback=0,rows=0,axes=0,empty=0,interior=0;
+        long walls=0,divisions=0,clipped=0,blocked=0;
         long selected=0,openings=0,visits=0,flat=0,rebuild=0,replace=0;
         long oldReads=0,newReads=0,extra=0,tagReads=0;
         long colour=0,pickOnly=0,both=0,words=0,holdRows=0;
@@ -148,8 +149,44 @@ private:
         }
         return c;
     }
+    // A moving footprint cannot contribute without at least one
+    // eligible lane. The opening tag observes lane zero alone. These
+    // depth and block predicates are identical before and after a Rim
+    // edit. No red opacity or shape assumption enters this rejection.
+    static Word visible(const Scene& s,int y,Word rim,bool opening,Meter& m){
+        if(!rim)return 0;
+        const Plane ink=s.ink[1].depth,block=s.block;
+        // Mask of sites with n.p <= c at possibly one (ink) or
+        // certainly every (block) requested lane. The four offsets
+        // form two antipodal pairs. Widen toward extra work, never
+        // toward rejection. This is a bounded, dyadic study, not
+        // a bound for arbitrary shader arithmetic.
+        auto side=[&](P n,double c,bool certain){
+            ++m.walls;
+            const double extent=opening?0:max(abs(dot(n,offsets[0])),abs(dot(n,offsets[1])));
+            const double shift=opening?dot(n,offsets[0]):0;
+            const double b=c-n.y*(y+.5)-n.x*.5-shift+(certain?-1:1)*(extent+1.e-9);
+            if(b>=max(0.,n.x*(w-1)))return full;
+            if(b<min(0.,n.x*(w-1)))return Word{0};
+            ++m.divisions;
+            const double cut=std::clamp(b/n.x,0.,double(w-1));
+            const int end=n.x>0?int(cut)+1:int(std::ceil(cut));
+            const Word low=(Word{1}<<end)-1;
+            return n.x>0?low:full^low;
+        };
+        auto slab=[&](Plane p,bool certain){
+            return side(p.slope,1-p.z,certain)&side(p.slope*(-1),p.z,certain);
+        };
+        const Word inside=rim&slab(ink,false);
+        m.clipped+=std::popcount(rim^inside);
+        if(!inside)return 0;
+        Word hidden=inside&side(s.normal,s.limit,true);
+        if(hidden)hidden&=slab(block,true);
+        if(hidden&&!eq(ink,block))hidden&=side(ink.slope-block.slope,block.z-ink.z,true);
+        m.blocked+=std::popcount(hidden);
+        return inside^hidden;
+    }
     static Word support(const Scene& a,const Scene& b,Kind kind,int y,Meter& m,bool opening=false){
-        (void)opening;
         if(kind==Same)return 0;
         if(kind==All)return full;
         ++m.rows;
@@ -157,7 +194,7 @@ private:
         const Word possible=p.outer|q.outer,common=p.inner&q.inner;
         m.empty+=w-std::popcount(possible);
         m.interior+=std::popcount(common);
-        return possible&~common;
+        return visible(a,y,possible&~common,opening,m);
     }
 
     static void update(const Schedule& a,const Schedule& b,const Route& plan,int y,
@@ -168,7 +205,7 @@ private:
             sites[k]=support(a[k],b[k],plan[k],y,m);
             m.selected+=std::popcount(sites[k]);any|=sites[k];
         }
-        const Word ids=support(a[8],b[8],plan[8],y,m);
+        const Word ids=support(a[8],b[8],plan[8],y,m,true);
         m.openings+=std::popcount(ids);
         const Word uniform=any?priorUniform:0;
         m.holdRows+=any!=0;
@@ -332,7 +369,7 @@ private:
                 foldRow<false>(fallback,b,y,dense,rebuilt);
                 slab::require(dense==result[i],"cross full fold mismatch");
                 std::array<Word,9> selected;
-                for(int k=0;k<9;++k)selected[k]=support(a[k],b[k],plan[k],y,check);
+                for(int k=0;k<9;++k)selected[k]=support(a[k],b[k],plan[k],y,check,k==8);
                 for(int x=0;x<w;++x){
                     Colour prior{},now{},initial{};
                     bool flat=true;
@@ -343,7 +380,7 @@ private:
                         const int prev=fresh.pick();
                         const auto cur=fresh.solve(Crossing::local(b[k],p));
                         if(!(selected[k]&(Word{1}<<x)))
-                            slab::require(old.red==cur.red&&old.green==cur.green&&prev==fresh.pick(),
+                            slab::require((k==8||(old.red==cur.red&&old.green==cur.green))&&prev==fresh.pick(),
                                           "cross unsafe omission");
                         if(k==8){oldId=prev;newId=fresh.pick();}
                         else{
@@ -420,7 +457,7 @@ public:
         constexpr long total=9*frames*h*w;
         const auto solves=m.oldReads+m.newReads+m.tagReads;
         slab::require(m.unchanged+m.moved+m.fallback==9*frames&&
-                      m.unchanged*w*h+m.empty+m.interior+m.selected+m.openings==total&&
+                      m.unchanged*w*h+m.empty+m.interior+m.clipped+m.blocked+m.selected+m.openings==total&&
                       m.newReads==m.selected+m.extra&&m.tagReads==m.openings,"cross route census");
         std::cout<<"crossEditRoute equalPoses="<<m.unchanged<<" rimPoses="<<m.moved
                  <<" fullPoses="<<m.fallback<<" boundRows="<<m.rows<<" axes="<<m.axes
@@ -429,6 +466,8 @@ public:
                  <<" tagCandidates="<<m.openings<<" uniformDonors="<<m.flat
                  <<" partialPairs="<<m.replace<<" fullExposures="<<m.rebuild
                  <<" extraUnchanged="<<m.extra<<'\n';
+        std::cout<<"crossVisibility walls="<<m.walls<<" divisions="<<m.divisions
+                 <<" clipped="<<m.clipped<<" blocked="<<m.blocked<<'\n';
         std::cout<<"crossEditWork oldColour="<<m.oldReads<<" newColour="<<m.newReads
                  <<" newOpening="<<m.tagReads<<" directSolves="<<solves<<" denseScalar="<<total
                  <<" netScalarSaved="<<total-solves<<" visited="<<m.visits<<" writes="<<m.words
