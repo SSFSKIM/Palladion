@@ -72,7 +72,6 @@ change(sweep "struct Item {" "struct Item {
   pqorder::Plan plan;")
 change(sweep "      it.bucket_off.clear();" "      if (it.plan.bucket(it, HA, bill)) return;
       it.bucket_off.clear();")
-change(sweep "p.j1 = floor_clamped(mx + 1e-2f," "p.j1 = floor_clamped(float(std::floor(double(mx) + 1e-2)),")
 change(sweep "std::vector<std::pair<int, int>> pt;" "pqorder::View pt;")
 change(sweep "  std::vector<int> tiles;" "")
 slice(touched "  void touched_tiles(" "  // Whether analytic area")
