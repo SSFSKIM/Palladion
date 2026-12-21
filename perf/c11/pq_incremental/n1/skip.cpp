@@ -99,7 +99,8 @@ struct Walk {
                 while(todo){
                     const int lx=std::countr_zero(todo);
                     todo&=todo-1;
-                    if(!h[1])continue; // negative: leave stale colour when a tile empties
+                    // A newly empty tile still owes a zero sample.
+                    // The stock reset with no commands produces it.
                     const auto lane=p.read(h,lx,ly);
                     stream.submit(base+size_t(ly)*width+lx,j,lane.first);
                     erase+=!h[1];
