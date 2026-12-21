@@ -167,3 +167,42 @@ The larger benefit is avoiding intermediate viewer updates. Both
 previews on both grids were compared across all 129,600 endpoints
 including picks. Independent snapshot differences reproduced the
 net, restored and tag-only counts. No claimed latency crossover.
+
+## Dense restore without a heap allocation per changed site
+
+**Prefer a contiguous generation for the compact window; keep
+sparse swaps for hot scattered edits.** The [fourth build flag](../../../../perf/c11/pq_incremental/n1/beam_slab.h)
+`-DPQ_SLAB` changes only the current source layout and how the next
+one is constructed. Keep an eight-byte key/mode and cumulative
+end per site, with one arena of compressed bodies. The archived
+edge supplies the exact target size. Write changed bodies directly
+to the new generation, copy the gaps, and publish only after every
+extent and slot has been checked. No pointers into old storage.
+
+[Measured at f6c32bd5f](slab-return.counts), same three history
+flags and both grids. The two direct viewer previews, all four
+returns and all independent forward checks passed unchanged.
+
+| Across four returns | Dispersed | Window |
+|---|---:|---:|
+| Target-source allocations, separate tails → contiguous | 2,350 → 8 | 47,763 → 8 |
+| Unchanged payload copied, B | 1,388,398 | 114,618 |
+| Target directory written, B | 518,400 | 518,400 |
+| Largest source replay scratch bound, B | 191,142 → 655,083 | 1,032,265 → 962,546 |
+| Whole retained set at last C, B | 1,942,629 → 1,813,261 | 3,189,881 → 3,060,513 |
+
+The eight builds of storage are **four directories plus four
+arenas**, not total allocations. Each compressed return also
+created a decoder and one decompression workspace. The replay
+bound includes the target while its predecessor is still live;
+do not add that payload again. Record-time staging separately
+includes growth of the pending body buffer. The pointer-only
+history above requires **zero** replacement allocations on return
+but keeps the displaced bodies. No table ranks the arms by time.
+
+The staged and archive consumers build no expanded Delta. A
+separate legacy-adapter control at `9247534fe` enabled logging on
+the first storeControls revision and summed the three vectors'
+capacities plus those of their nested edge vectors. The reported
+delta changed from a spurious zero to the observed 2,478 B. This
+does not change any of the staged trial's measured payloads.
