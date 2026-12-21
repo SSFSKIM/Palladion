@@ -96,3 +96,74 @@ the snapshots. Across both grids this checked 453,600 endpoints and
 3,628,800 pose records; these are seven states per grid, not seven
 fresh renders. The audit itself made 226,814 / 226,800 RGB transfers,
 reported separately. No elapsed-time or device claim.
+
+## Dense history: keep the fast and compact options separate
+
+At [40d9b11fb](archive.counts) the same two edit chains with
+`-DPQ_HISTORY -DPQ_ARCHIVE -DPQ_SCRUB` passed the same checks.
+**Use the pointer swaps above for a hot edit.** Compacting the
+archive reduces retained storage substantially in the window, but
+even a return must now reconstruct compressed slot bodies. This is
+not evidence for making the archive the default.
+
+| Retained at last C, B | Dispersed, pointer → compact | Window, pointer → compact |
+|---|---:|---:|
+| Two source edges | 81,446 → 52,279 | 1,523,082 → 652,874 |
+| Two linear edges | 41,744 → 30,464 | 657,680 → 446,215 |
+| History including cursor | 140,988 → 100,541 | 2,301,873 → 1,220,200 |
+| Whole set with viewer, before optional seek | 1,983,076 → 1,942,629 | 4,271,554 → 3,189,881 |
+
+The [source archive](../../../../perf/c11/pq_incremental/n1/beam_archive.h)
+stores positions, mode and length differences, XOR of the common
+extent and the unmatched bytes. Keep compressed or literal blocks.
+A flip stages replacements before publishing. It never reconstructs
+the decoded Site arrays. But over four flips the window required
+47,763 new compressed tail allocations and the same number of frees,
+read 1,302,836 B of archive and 2,226,253 B of donor bodies, and
+wrote 2,226,253 B. The dispersed case made 2,350 such allocations
+for a whole-set saving of just 40,447 B. The largest additional
+source replay bound was 1,032,265 B window, 191,142 B dispersed,
+including the target tails before exchange. Avoid adding these
+again to the store peak. Build scratch alone reached 1,173,218 B
+in the window. The retained advantage is not a peak guarantee.
+
+Most raw XORs between different colours were still nearly full
+width. The [linear archive](return-light-archive.h) instead stores
+the displaced side of a change. On each pass, decode one side and
+encode its replacement, swapping a block at a time. This allows
+repetition within a side to pay even if the other side was unique.
+It does not rely on byte-identical recompression. Retained sizes
+can vary with direction: compare storage on returning to the same
+state. Both the B and C round trips held the same book sizes as at
+their preceding visits with two recorded edges.
+
+## Direct viewer scrub, no intervening picture
+
+[Compose](return-seek.h) the two ordered display toggles by address.
+An identity toggle contributes nothing, even if that endpoint was
+written twice. A changed tag with no colour change still matters.
+The recipient can go C → A → C with **no edit of the underlying
+scene state**. This is a temporary preview, not permission to edit
+an A picture while the sender still owns C.
+
+| Per one-way transition | Dispersed | Window |
+|---|---:|---:|
+| Sequential endpoint writes → direct | 2,558 → 1,131 | 46,022 → 20,622 |
+| Sequential log reads → direct, B | 14,067 → 4,992 | 110,388 → 51,615 |
+| Changed in B then exactly restored | 339 | 5,795 |
+| Tag-only changes still delivered | 37 | 310 |
+| Additional direct body and object, B | 5,304 | 51,927 |
+| Builder scratch, B | 238,122 | 693,867 |
+| Direct replay scratch, B | 102,629 | 117,172 |
+
+For repeated A/C previews, not a one-off skip. Building the shortcut
+itself reads both input streams once, including order predictors,
+then encodes the result. The input pass is extra to the ordinary
+return counters printed before composing. Even counting only input
+and replay reads, the window spends 213,618 B to build and use the
+shortcut twice vs 220,776 B for two sequential seeks; that small
+difference ignores construction writes, compression and scratch.
+The larger benefit is avoiding intermediate viewer updates. Both
+previews on both grids were compared across all 129,600 endpoints
+including picks. Independent snapshot differences reproduced the
+net, restored and tag-only counts. No claimed latency crossover.
