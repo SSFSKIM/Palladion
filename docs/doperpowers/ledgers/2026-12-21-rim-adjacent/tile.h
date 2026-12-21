@@ -1,6 +1,25 @@
 #pragma once
 #include <bit>
 namespace residual {
+// Borrowed only while the tile pool is sealed. Hits index this
+// list, not the pool; keep the scalar intersection tie order.
+struct FaceList {
+    const vector<Face>& pool;
+    const vector<unsigned>& ids;
+    mutable long loads=0;
+    size_t size()const{return ids.size();}
+    const Face& operator[](size_t i)const{++loads;return pool[ids[i]];}
+    const Face& at(size_t i)const{++loads;return pool.at(ids.at(i));}
+    struct Cursor {
+        const FaceList* view;
+        size_t i;
+        bool operator!=(Cursor c)const{return c.i!=i;}
+        void operator++(){++i;}
+        const Face& operator*()const{return (*view)[i];}
+    };
+    Cursor begin()const{return {this,0};}
+    Cursor end()const{return {this,size()};}
+};
 class Tile {
     using Mask=uint64_t;
     static constexpr Mask bit(int x,int y){return Mask{1}<<(8*(y%8)+x%8);}
@@ -12,7 +31,6 @@ class Tile {
                same(a.u,b.u)&&same(a.v,b.v)&&same(a.w,b.w);
     }
     long built=0,unique=0,tiles=0,sites=0,entries=0;
-    vector<Face> scratch;
     vector<Face> pool;
     array<vector<unsigned>,64> links;
     long nodes=0,scalarNodes=0,leaf=0,scalarLeaf=0,started=0,culled=0;
@@ -119,8 +137,7 @@ public:
                 const int j=std::countr_zero(bits);
                 Pixel p{x+j%8,y+j/8};
                 ++sites;
-                scratch.clear();
-                for(auto id:links[j])scratch.push_back(pool.at(id));
+                FaceList scratch{pool,links[j]};
                 use(p,scratch);
                 // Oracle only. Check ordered face identity and every
                 // transformed field before discarding this query.
@@ -144,9 +161,9 @@ public:
             <<" boxPlanes="<<nodePlanes<<" facePlanes="<<facePlanes<<" pointTests="<<points
             <<" walls_B="<<sizeof(Walls)<<" pool_B="<<peakPool*sizeof(Face)
             <<" links_B="<<peakLinks*sizeof(unsigned)<<" directory_B="<<sizeof(links)
-            <<" peakTiles="<<peakTiles<<" gatherWrites_B="<<entries*sizeof(Face)<<'\n';
+            <<" peakTiles="<<peakTiles<<" refWrites_B="<<entries*sizeof(unsigned)<<'\n';
         cout<<"tile count="<<tiles<<" sites="<<sites<<" entries="<<entries
-            <<" built="<<built<<" distinct="<<unique<<" gathered_B="<<scratch.capacity()*sizeof(Face)<<'\n';
+            <<" built="<<built<<" distinct="<<unique<<" view_B="<<sizeof(FaceList)<<'\n';
         curved::insist(sites==3016&&entries==149917&&built==unique,"duplicate tile face build");
     }
 };

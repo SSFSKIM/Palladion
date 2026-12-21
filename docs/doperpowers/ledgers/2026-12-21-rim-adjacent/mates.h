@@ -78,7 +78,7 @@ class Mates {
     // In the sorted control the events of an undirected signed edge
     // form 00...011...1. At most one pair straddles that boundary.
     // Only exactly two opposite events can leave NO segment to test.
-    bool unmatched(const vector<Face>& faces,int signedDraw,Key key){
+    bool unmatched(const auto& faces,int signedDraw,Key key){
         ++slowEdges;
         int n=0;
         bool reverse=false;
@@ -97,7 +97,7 @@ class Mates {
         return n!=2||!reverse;
     }
 
-    bool slow(const Camera& c,Pixel p,const vector<Face>& faces){
+    bool slow(const Camera& c,Pixel p,const auto& faces){
         ++slowLists;
         for(const auto& face:faces)if(background(face.draw->id)){
             const auto& ids=face.draw->faces.at(face.index);
@@ -112,7 +112,7 @@ class Mates {
     // Camera::collect walks each draw's BVH leaves in increasing face
     // ordinal. Use that only to establish uniqueness and reuse one
     // vertex scratch array. A reordered/duplicate input takes slow().
-    bool test(const Camera& c,Pixel p,const vector<Face>& faces,size_t lo,size_t hi){
+    bool test(const Camera& c,Pixel p,const auto& faces,size_t lo,size_t hi){
         ++groups;
         const auto& m=mesh[faces[lo].draw->id];
         bool found=false;
@@ -158,7 +158,7 @@ public:
         parity.resize(largest);
     }
 
-    bool classify(const Camera& c,Pixel p,const vector<Face>& faces){
+    bool classify(const Camera& c,Pixel p,const auto& faces){
         ++bill.queries;bill.faces+=long(faces.size());
         array<diversity::Range,28> depth{};
         array<int,28> used{};

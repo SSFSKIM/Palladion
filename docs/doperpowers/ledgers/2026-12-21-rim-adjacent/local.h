@@ -89,7 +89,7 @@ struct Local {
         return true;
     }
     static bool background(int id){return id!=1&&id!=5&&id!=6;}
-    bool classify(const Camera& c,Pixel p,const vector<Face>& faces){
+    bool classify(const Camera& c,Pixel p,const auto& faces){
         ++queries;
         curved::insist(faces.size()<65536,"unexpected face count");
         array<diversity::Range,28> depth{};

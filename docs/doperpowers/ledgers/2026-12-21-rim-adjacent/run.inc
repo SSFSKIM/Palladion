@@ -10,6 +10,19 @@ sed -n '239,294p' "$w" > "$tmp/draws.inc"
 sed -n '1,126p' "$s/study.cpp" > "$tmp/sphere_base.inc"
 sed -n '1,20p' "$r/study.cpp" > "$tmp/rim_base.inc"
 sed -n '17,18s|#include "|#include "../2026-12-20-rim-transfer/|;1,146p' "$t/study.cpp" > "$tmp/transfer_base.inc"
+# Overload only the container type of the frozen stack and ray code;
+# original vector paths remain available to all comparison controls.
+{
+    sed -n '/^void stackAt(/,/^}/{s/vector<Face>/residual::FaceList/g;p;}' \
+        "$tmp/docs/doperpowers/ledgers/2026-12-17-shot-ggx/world.h"
+    echo 'namespace transfer::lighting {'
+    sed -n '/^struct Rays {/,/^};/{
+        s/struct Rays {/struct TileRays {/
+        s/vector<Face>/residual::FaceList/g
+        p
+    }' "$t/light.h"
+    echo '}'
+} > "$tmp/list.inc"
 one clang++-20 -std=c++20 -O2 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off \
     -I"$r" -I"$s" -I"$t" -I"$tmp" -I"$b" docs/doperpowers/ledgers/2026-12-21-rim-adjacent/study.cpp -o "$tmp/adjacent"
 one "$tmp/adjacent"

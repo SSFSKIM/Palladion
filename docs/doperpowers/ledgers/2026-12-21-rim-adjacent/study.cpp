@@ -13,11 +13,12 @@ using transfer::Order;
 #include "local.h"
 #include "mates.h"
 #include "tile.h"
+#include "list.inc"
 
 namespace residual {
 // Standalone active-pose path. No fixed lanes or old centroid
 // result as input. Refuse any unexpected prefix on this frozen set.
-Result shade(const Camera& c,Pixel p,const vector<Face>& faces,const Mask& m,
+Result shade(const Camera& c,Pixel p,const FaceList& faces,const Mask& m,
              const array<double,4>* weights,transfer::lighting::Work& paid){
     namespace l=transfer::lighting;
     using l::Use;
@@ -26,7 +27,7 @@ Result shade(const Camera& c,Pixel p,const vector<Face>& faces,const Mask& m,
     Sample scratch;
     Result out;
     l::Energy e;
-    l::Rays ray{c,p,faces,phase,scratch};
+    l::TileRays ray{c,p,faces,phase,scratch};
     if(!weights){
         curved::insist(ray.estimate(m.sphere,m.wet,m.joint,e,paid)==l::Ok,"centroid failed");
         out.suffix[0]=std::move(scratch.suffix);
@@ -43,7 +44,7 @@ Result shade(const Camera& c,Pixel p,const vector<Face>& faces,const Mask& m,
         }
         term(Use::Sphere,ball);
         if(phase==Cover::Wet)term(Use::Wave,{1-ball.a,.5-ball.x,.5-ball.y});
-        l::Rays background{c,p,faces,Cover::Split,scratch};
+        l::TileRays background{c,p,faces,Cover::Split,scratch};
         for(int k=0;k<4;++k)if((*weights)[k]>0){
             scratch.suffix.clear();
             curved::insist(background.trace(Use::Background,ballLight::lanes[k],(*weights)[k],
@@ -68,6 +69,7 @@ void compare(const World& world){
     Bill mass,before;
     long active=0,queried=0,sharedFaces=0,quad=0;
     Tile tile;
+    long groupReads=0,mateReads=0,rayReads=0;
     curved::Shape mesh;
     for(int i:{0,1}){
         const int frame=31+i;
@@ -79,7 +81,7 @@ void compare(const World& world){
             Camera c(world,320,frame+j/15.);
             curved::Eye eye(frame,2.*j/15,1);
             auto center=eye.project(eye.centre);
-            tile.each(c,base.sampled,[&](Pixel p,const vector<Face>& faces){
+            tile.each(c,base.sampled,[&](Pixel p,const FaceList& faces){
                 ++active;
                 auto strips=transfer::wet(c,p,gate);
                 const auto mask=transfer::makeMask(base.tracks.at(p),j,p,center,poses[j],strips,clip);
@@ -88,7 +90,11 @@ void compare(const World& world){
                 if(mask.sphere.a<1){
                     ++queried;
                     route=local.classify(c,p,faces);
+                    groupReads+=faces.loads;
+                    faces.loads=0;
                     curved::insist(route==mates.classify(c,p,faces),"topology route mismatch");
+                    mateReads+=faces.loads;
+                    faces.loads=0;
                 }
                 array<double,4> wt{};
                 if(route){
@@ -96,6 +102,7 @@ void compare(const World& world){
                     wt=weights(p,mask,center,poses[j],strips,mass);
                 }
                 const auto y=shade(c,p,faces,mask,route?&wt:nullptr,paid);
+                rayReads+=faces.loads;
                 // Controls only after the candidate has committed its result.
                 const bool expected=flag(c,p,mask,{},{},old);
                 curved::insist(route==expected,"route mismatch");
@@ -114,6 +121,8 @@ void compare(const World& world){
         }
     }
     tile.print();
+    cout<<"borrow localLookups="<<groupReads<<" matesLookups="<<mateReads
+        <<" rayLookups="<<rayReads<<'\n';
     paid.print("standalone");
     old.print();
     local.print();
