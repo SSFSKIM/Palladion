@@ -29,7 +29,12 @@ TEST(Exact, FloatSolidMatchesBytePaintWithoutQuantizing) {
     paint.rgba[i] = 0;
   }
   auto bytes = b.bytes();
-  EXPECT_THROW(pdl::parse(bytes.data(), bytes.size()), std::runtime_error);
+  try {
+    (void)pdl::parse(bytes.data(), bytes.size());
+    FAIL() << "PDL v1 accepted a float solid";
+  } catch (const std::runtime_error& e) {
+    EXPECT_STREQ(e.what(), "pdl: float solid requires PDL v2");
+  }
   bytes[4] = 2;
   const auto list = pdl::parse(bytes.data(), bytes.size());
   EXPECT_EQ(render_exact(list, 0, 1).px, old.px);

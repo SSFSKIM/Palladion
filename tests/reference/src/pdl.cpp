@@ -89,7 +89,8 @@ DisplayList parse(const uint8_t* data, size_t size) {
     p.xform = c.aff();
     p.stop_start = c.u32(); p.stop_count = c.u32(); p.spread = c.u32();
     c.u32();
-    if (p.kind > (version == 1 ? Radial : FloatSolid)) bad("bad paint kind");
+    if (p.kind == FloatSolid && version == 1) bad("float solid requires PDL v2");
+    if (p.kind > FloatSolid) bad("bad paint kind");
     if (p.kind == FloatSolid) {
       for (int i = 0; i < 4; ++i)
         if (!(p.geom[i] >= 0 && p.geom[i] <= 1)) bad("float solid channel outside [0, 1]");
