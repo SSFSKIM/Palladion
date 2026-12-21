@@ -29,18 +29,18 @@ inline void check(bool ok,const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-template<int W,int H,int Limit=16,bool Anchored=false> class Pass {
-    static_assert(W>0&&W%64==0&&H>0&&H%4==0&&t::kTileRows==4&&t::kTileWords==4);
-    static constexpr size_t cols=W/64,tiles=cols*(H/4),pixels=size_t(W)*H;
-    static constexpr size_t maskBytes=tiles*sizeof(Rows);
+template<int MaxW,int MaxH,int Limit=16,bool Anchored=false> class Pass {
+    static_assert(MaxW>0&&MaxW%64==0&&MaxH>0&&MaxH%4==0&&t::kTileRows==4&&t::kTileWords==4);
+    const int W,H;
+    const size_t cols,tiles,pixels,maskBytes;
     struct Selected {
         Rows masks;
         std::array<U,4> header;
         size_t x;
     };
-    using Band=std::array<Selected,cols>;
-    static_assert(maskBytes+t::kMaxPaints+sizeof(Band)<400*1024);
-    std::unique_ptr<Rows[]> mask=std::make_unique_for_overwrite<Rows[]>(tiles);
+    using Band=std::array<Selected,MaxW/64>;
+    static_assert(size_t(MaxW)*MaxH/256*sizeof(Rows)+t::kMaxPaints+sizeof(Band)<400*1024);
+    std::unique_ptr<Rows[]> mask;
     pqskip::RankProof proof;
     scalar::Cost work;
     int last=-1;
@@ -112,6 +112,15 @@ template<int W,int H,int Limit=16,bool Anchored=false> class Pass {
         last=j;
     }
 public:
+    // A compact LocalRows program stacks whole 64x4 tiles vertically.
+    // Bound the payload by area, not the original framebuffer height.
+    Pass(int width=MaxW,int height=MaxH)
+        :W(width),H(height),cols(size_t(W)/64),tiles(cols*(size_t(H)/4)),
+         pixels(size_t(W)*size_t(H)),maskBytes(tiles*sizeof(Rows)) {
+        check(W>0&&W<=MaxW&&W%64==0&&H>0&&H%4==0&&pixels<=size_t(MaxW)*MaxH,
+              "replay raster exceeds budget");
+        mask=std::make_unique_for_overwrite<Rows[]>(tiles);
+    }
     void step(const Buffer* old,const Buffer& now,int j,auto&& submit) requires (!Anchored) {
         check(j>last&&j<Limit&&(j==0)==(poses==0)&&(old!=nullptr)==(poses!=0)&&old!=&now,
               "invalid progressive stream order");
