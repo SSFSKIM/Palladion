@@ -291,3 +291,28 @@ def test_bare_cut_curve_has_no_unambiguous_cartesian_input(ax):
     for query in (ax.i2gp, ax.i2gc):
         with pytest.raises(NotImplementedError, match="plot_parametric_curve"):
             query(1., g)
+
+
+@pytest.mark.parametrize("fn", [lambda t: (t, np.ones(len(t))), lambda t: np.vstack((t, t*t))])
+def test_cut_vectorized_queries_keep_the_callback_batch_and_component_rows(ax, fn):
+    g = ax.plot_parametric_curve(fn, use_vectorized=True, samples=4, t_range=(0., 2.),
+                                 discontinuities=[1.], dt=.25)
+    inputs = np.array([0., .75, 1.25, 1.5])
+    np.testing.assert_allclose(ax.i2gp(inputs, g), ax.c2p(*fn(inputs)))
+    np.testing.assert_allclose(ax.i2gc(inputs, g)[1], fn(inputs))
+    for query in (ax.i2gp, ax.i2gc):
+        with pytest.raises(OutsideSamples):
+            query(np.array([.5, 1.]), g)
+
+
+def test_cut_vectorized_queries_mask_only_the_moving_column_in_a_gap(ax):
+    g = ax.plot_parametric_curve(lambda t: (t, np.ones(len(t))), use_vectorized=True, samples=4,
+                                 t_range=(0., 2.), discontinuities=[1.], dt=.25)
+    inputs = np.array([.5, X.param(), 1.5], dtype=object)
+    points = ax.i2gp(inputs, g)
+    coords = ax.i2gc(inputs, g)[1]
+    np.testing.assert_allclose(np.asarray(points[:, ::2], float), ax.c2p([.5, 1.5], [1., 1.]))
+    assert points[2, 1] == 0.
+    reads = [*points[:2, 1], *np.asarray(coords)[:, 1]]
+    assert all(math.isnan(float(v)) for v in X.substitute(reads, {0: 1.}))
+    assert list(map(float, X.substitute(reads, {0: .75}))) == pytest.approx([*ax.c2p(.75, 1.)[:2], .75, 1.])

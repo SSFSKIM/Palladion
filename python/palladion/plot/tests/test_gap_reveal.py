@@ -69,3 +69,21 @@ def test_dashed_plot_keeps_its_break_after_reversal_and_placement():
     right, left = d.get_subpaths()
     assert right[-1, 0] > 1.5 > left[0, 0]
     assert list(d.node.verbs).count(PathVerb.MoveTo) == 2
+
+
+@pytest.mark.parametrize("edit", [lambda d: d.get_subcurve(.2, .8), lambda d: d.copy().insert_n_curves(1)])
+def test_dashed_plot_break_follows_the_retained_cubics(edit):
+    g = P.FunctionGraph(lambda x: x*x, x_range=(0., 2., .25), discontinuities=[1.])
+    d = edit(P.DashedVMobject(g))
+    left, right = d.get_subpaths()
+    assert left[-1, 0] < 1. < right[0, 0]
+    assert list(d.node.verbs).count(PathVerb.MoveTo) == 2
+    assert list(d.node.verbs).index(PathVerb.MoveTo, 1) == 1 + len(left)//4
+
+
+def test_replacing_a_dashed_plot_with_as_many_continuous_cubics_drops_the_break():
+    g = P.FunctionGraph(lambda x: x*x, x_range=(0., 2., .25), discontinuities=[1.])
+    d = P.DashedVMobject(g)
+    d.set_points_as_corners([i*P.RIGHT for i in range(9)])
+    assert len(d.get_subpaths()) == 1
+    assert list(d.node.verbs).count(PathVerb.MoveTo) == 1

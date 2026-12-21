@@ -279,19 +279,42 @@ def _spans(graph):
     return [(min(a, b), max(a, b)) for a, b in _plotted_pieces(graph)]
 
 
-def _on_trace(graph, read):
+def _on_trace(graph, read, *, vectorized=False):
     """Keep analytic reads on the captured support. Ordinary traces extrapolate."""
     if not _has_cuts(graph):
         return read
     held = _spans(graph)
 
+    def guard(x):
+        inside = _on_pieces(held, x)
+        if not isinstance(inside, X.Expr) and not inside:
+            raise OutsideSamples(f"input {x} is outside the plot's pieces {held}: "
+                                 "choose an input inside one piece")
+        return inside
+
     def checked(x):
         if isinstance(x, np.ndarray) and x.ndim:
+            if vectorized:
+                # Validate the whole batch before calling the function. Its
+                # contract is arrays, not one scalar call per parameter.
+                moving = {}
+                for index, t in np.ndenumerate(x):
+                    inside = guard(_fixed(t))
+                    if isinstance(inside, X.Expr):
+                        moving[index] = inside
+                value = read(x)
+                if not moving:
+                    return value
+                rows = np.array([np.broadcast_to(row, x.shape) for row in value], dtype=object)
+                for index, inside in moving.items():
+                    for row in rows[:2]:
+                        row[index] = X.where(inside, row[index], math.nan)
+                return pack(rows)
             # Parametric points have one row per component, as in c2p.
             rows = np.asarray([checked(t) for t in x.flat]).T
             return pack(rows.reshape(*rows.shape[:-1], *x.shape))
         x = _fixed(x)
-        inside = _on_pieces(held, x)
+        inside = guard(x)
         if isinstance(inside, X.Expr):
             value = read(x)
             if isinstance(value, (tuple, list, np.ndarray)):
@@ -299,9 +322,6 @@ def _on_trace(graph, read):
                 # disappears in a gap. Keep the planar z coordinate zero.
                 return pack([X.where(inside, c, math.nan) for c in value[:2]] + list(value[2:]))
             return X.where(inside, value, math.nan)
-        if not inside:
-            raise OutsideSamples(f"input {x} is outside the plot's pieces {held}: "
-                                 "choose an input inside one piece")
         return read(x)
 
     return checked
@@ -315,7 +335,7 @@ def _path_reader(graph, *, coords=False):
             raise NotImplementedError("no unambiguous input for this curve; use axes.plot_parametric_curve "
                                       "and supply its parameter")
         return None  # an uncut bare curve can still be searched by x
-    return _on_trace(graph, raw if coords else graph.function)
+    return _on_trace(graph, raw if coords else graph.function, vectorized=getattr(graph, "use_vectorized", False))
 
 
 def _ordinate(graph):
