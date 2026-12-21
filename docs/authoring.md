@@ -75,7 +75,7 @@ not a line segment.
 
 ## Choose the timeline notation
 
-Each `scene.play` starts its arguments together. Successive calls run in order. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
+In `scene.play`, unanchored actions start together. An anchor such as `.at(fade.end)` can place an action later in the same play. The next play starts when the last action finishes. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
 
 ```python
 scene.timeline = P.Sequential(
@@ -101,7 +101,7 @@ snap = saved.animate(run_time=0).set_value(point.live.get_center()[0]).at(fade.e
 scene.play(fade, sweep, snap)
 ```
 
-The marker jumps to x = −1 at frame 15 and stays there as the point continues to x = 2. Change only the fade to one second and the marker records x = 0 at frame 30. Taking an unanchored snapshot in the next play would be too late: the first play ends when its **longest** action finishes.
+The marker jumps to x = −1 at frame 15 and stays there as the point continues to x = 2. Change only the fade to one second and the marker records x = 0 at frame 30. An unanchored snapshot in the next play would always record x = 2, at the end of the sweep.
 
 A wait advances time. Use `P.expr.time()` for elapsed scene seconds, including waits. To keep a position fixed, save the coordinate at the cut, as above, rather than trying to freeze the clock.
 
