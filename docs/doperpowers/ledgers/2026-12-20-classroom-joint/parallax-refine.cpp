@@ -40,6 +40,8 @@
 #include "parallax-light.h"
 #include "parallax-exact-light.h"
 #include "parallax-geometry.h"
+#include <functional>
+#include <filesystem>
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -85,6 +87,55 @@ struct Film {
     }
 };
 
+// A logical odd slot refers to one real SDK record. There is no
+// synthesized opening record in this transport; the camera epoch is
+// fixed by the shot and checked against each timestamp.
+struct Split {
+    pqbeam::time::ClockReader<8> centres;
+    optional<pqbeam::time::ClockReader<16>> sides;
+    explicit Split(const char* file):centres(file){}
+    static int side(int k){
+        check(k>0&&k<48&&(k&1),"not a shutter midpoint");
+        return k%6==3?-1:2*(k/6)+(k%6==5);
+    }
+    int64_t tick(int f,int k)const{
+        const int q=side(k);
+        const auto t=q<0?centres.tick(f,k/6):sides.value().tick(f,q);
+        check(t==(200+f)*duration+k*(duration/48),"split phase mismatch");
+        return t;
+    }
+    int index(int f,int64_t t)const{
+        int k=int((t-(200+f)*duration)/(duration/48));
+        check(tick(f,k)==t,"absent midpoint");
+        return k;
+    }
+    const pqbeam::Record& at(int i,int f,int k)const{
+        const int q=side(k);
+        return q<0?centres.at(i,f,k/6):sides.value().at(i,f,q);
+    }
+};
+
+void verifyPackets(const char* full,const char* centre,const char* side){
+    Reader48 dense(full);
+    Split src(centre);
+    src.sides.emplace(side);
+    long fans=0;
+    for(int f=0;f<2;++f)for(int k=1;k<48;k+=2){
+        check(src.tick(f,k)==dense.tick(f,k),"split SDK time disagreement");
+        for(int i=0;i<count;++i){
+            const auto& a=src.at(i,f,k);const auto& b=dense.at(i,f,k);
+            check(a.raw==b.raw&&a.owner==b.owner&&a.type==b.type&&a.edges.size()==b.edges.size(),
+                  "split raw/owner/field mismatch");
+            static_assert(sizeof(pqbeam::Edge)==5*sizeof(double));
+            for(size_t e=0;e<a.edges.size();++e){
+                check(!memcmp(&a.edges[e],&b.edges[e],sizeof(pqbeam::Edge)),"split edge mismatch");
+                ++fans;
+            }
+        }
+    }
+    cout<<"splitAgreement records="<<2*24*count<<" edges="<<fans<<" mismatches=0\n";
+}
+
 // Chronological control: independent stock geometry, current All and
 // unbroken resolve, with no path table, lighting cache or stored centres.
 Image fresh(const World& w,const auto& src,const vector<Pixel>& sites,int f,int n,const char* name){
@@ -97,7 +148,7 @@ Image fresh(const World& w,const auto& src,const vector<Pixel>& sites,int f,int 
         const auto tick=(200+f)*duration+(2*j+1)*(duration/(2*n));
         int k=src.index(f,tick);
         check(src.tick(f,k)==tick,"missing stock midpoint");
-        auto c=parallax::pose(w,tick,src.tick(0,0));
+        auto c=parallax::pose(w,tick,200*duration);
         for(int i=0;i<count;++i){
             const auto& r=src.at(i,f,k);
             rows[i]=sweep::read(r);
@@ -138,14 +189,14 @@ struct Exposure {
     unsigned visited=0;
     long edges=0,edgePeak=0,replayed=0;
 
-    void sample(const World& w,const Reader48& src,const vector<Pixel>& sites,
+    void sample(const World& w,const auto& src,const vector<Pixel>& sites,
                 int f,int j,Film& film,Pilot::Slab* save){
         const int k=2*j+1;
         const auto tick=src.tick(f,k);
         check(tick==(200+f)*duration+k*(duration/48)&&!(visited&(1u<<j))&&
               bool(save)==(j%3==1),"duplicate or misplaced nested pose");
         visited|=1u<<j;
-        auto c=parallax::pose(w,tick,src.tick(0,0));
+        auto c=parallax::pose(w,tick,200*duration);
         size_t visible=0;
         for(int i=0;i<count;++i){
             const auto& r=src.at(i,f,k);
@@ -178,7 +229,7 @@ struct Exposure {
         }
         if(save)check(save->visible.size()==visible,"pilot response count");
     }
-    void replay(const Reader48& src,int f,int j,Film& film,const Pilot::Slab& slab){
+    void replay(const auto& src,int f,int j,Film& film,const Pilot::Slab& slab){
         const int k=2*j+1;
         check(j%3==1&&slab.tick==src.tick(f,k),"wrong pilot position");
         size_t index=0;
@@ -194,39 +245,43 @@ struct Exposure {
 };
 
 struct Pair {Image preview,final;};
-Pair progressive(const World& w,const Reader48& src,const vector<Pixel>& sites,int f){
+struct Stage {
     Exposure work;
     Pilot pilot;
-    Pair result;
-    {
+    long saved=0,owners=0,lit=0;
+
+    Image preview(const World& w,const auto& src,const vector<Pixel>& sites,int f){
         Film first(8);
         for(int a=0;a<8;++a)work.sample(w,src,sites,f,3*a+1,first,&pilot.slabs[a]);
-        result.preview=first.finish("nested8");
+        auto result=first.finish("nested8");
+        saved=work.light.poses;owners=work.light.owners;lit=work.light.lit;
+        check(work.geometry.scans==8*count&&saved>0&&lit>0,"missing pilot");
+        cout<<"nestedPreview frame="<<200+f<<" poses=8 sides=0 visible="<<saved
+            <<" owners="<<owners<<" ggx="<<lit<<" retainedLight_B="<<pilot.bytes()
+            <<" writes_B="<<saved*sizeof(Light)<<endl;
+        return result;
     }
-    const long saved=work.light.poses,owners=work.light.owners,lit=work.light.lit;
-    check(work.geometry.scans==8*count&&saved>0&&lit>0,"missing pilot");
-    cout<<"nestedPreview frame="<<200+f<<" poses=8 sides=0 visible="<<saved
-        <<" owners="<<owners<<" ggx="<<lit<<" retainedLight_B="<<pilot.bytes()
-        <<" writes_B="<<saved*sizeof(Light)<<endl;
-    Film final(24);
-    for(int j=0;j<24;++j){
-        if(j%3==1)work.replay(src,f,j,final,pilot.slabs[j/3]);
-        else work.sample(w,src,sites,f,j,final,nullptr);
+    Image finish(const World& w,const auto& src,const vector<Pixel>& sites,int f){
+        Film final(24);
+        for(int j=0;j<24;++j){
+            if(j%3==1)work.replay(src,f,j,final,pilot.slabs[j/3]);
+            else work.sample(w,src,sites,f,j,final,nullptr);
+        }
+        auto result=final.finish("nested24");
+        check(work.visited==(1u<<24)-1&&work.replayed==saved&&work.geometry.scans==24*count&&
+              work.geometry.visible==work.light.poses&&work.geometry.used==24&&!work.geometry.bypass,
+              "incomplete nested work");
+        cout<<"nestedFinal frame="<<200+f<<" poses=16 replayed="<<saved<<" visible="<<work.light.poses-saved
+            <<" owners="<<work.light.owners-owners<<" ggx="<<work.light.lit-lit
+            <<" reads_B="<<saved*sizeof(Light)<<" centreStateReads="<<8*count
+            <<" streamCapacity_B="<<final.runs.capacity()*sizeof(ink::TimeRuns)
+            <<" bothEdgeCopies="<<work.edges<<" edgePeak_B="<<work.edgePeak<<'\n';
+        work.geometry.print();
+        work.light.print("nested24",200+f);
+        work.calc.print();
+        return result;
     }
-    result.final=final.finish("nested24");
-    check(work.visited==(1u<<24)-1&&work.replayed==saved&&work.geometry.scans==24*count&&
-          work.geometry.visible==work.light.poses&&work.geometry.used==24&&!work.geometry.bypass,
-          "incomplete nested work");
-    cout<<"nestedFinal frame="<<200+f<<" poses=16 replayed="<<saved<<" visible="<<work.light.poses-saved
-        <<" owners="<<work.light.owners-owners<<" ggx="<<work.light.lit-lit
-        <<" reads_B="<<saved*sizeof(Light)<<" centreStateReads="<<8*count
-        <<" streamCapacity_B="<<final.runs.capacity()*sizeof(ink::TimeRuns)
-        <<" bothEdgeCopies="<<work.edges<<" edgePeak_B="<<work.edgePeak<<'\n';
-    work.geometry.print();
-    work.light.print("nested24",200+f);
-    work.calc.print();
-    return result;
-}
+};
 
 void run(const World& w,const Reader& reference,const Reader48& src){
     parallax::admit(w,reference);
@@ -239,7 +294,8 @@ void run(const World& w,const Reader& reference,const Reader48& src){
             auto tick=src.tick(f,j);
             check(tick==(200+f)*duration+j*(duration/48)&&src.index(f,tick)==j,"48-left grid");
         }
-        auto pair=progressive(w,src,sites,f);
+        Stage stage;
+        const Pair pair{stage.preview(w,src,sites,f),stage.finish(w,src,sites,f)};
         pair.preview.compare(fresh(w,reference,sites,f,8,"stock8"));
         pair.final.compare(fresh(w,src,sites,f,24,"stock24"));
         auto fine=fresh(w,reference,sites,f,64,"stock64");
@@ -261,8 +317,39 @@ void run(const World& w,const Reader& reference,const Reader48& src){
 }
 } // namespace room::refine
 
+#ifdef PQ_STREAM_CLOCK
+void streamPlayback(const char* centres,const char* sides,const std::function<void(bool)>& emit){
+    using namespace room::refine;
+    const room::World w(std::cin);
+    std::vector<room::Pixel> sites;
+    for(int i=0;i<room::sweep::count;++i)sites.push_back(pixel(i));
+    std::array<Stage,2> stages;
+    std::array<Pair,2> images;
+    emit(false);
+    Split src(centres);
+    for(int f=0;f<2;++f)images[f].preview=stages[f].preview(w,src,sites,f);
+    room::check(!std::filesystem::exists(sides),"premature side packet");
+    std::cout<<"splitReady frames=2 poses=16 pilot_B="<<std::filesystem::file_size(centres)
+             <<" decoded_B="<<src.centres.bytes()<<" side_B=0 retainedLight_B="
+             <<stages[0].pilot.bytes()+stages[1].pilot.bytes()<<std::endl;
+    emit(true);
+    src.sides.emplace(sides);
+    for(int f=0;f<2;++f)images[f].final=stages[f].finish(w,src,sites,f);
+    std::cout<<"splitComplete frames=2 newPoses=32 side_B="<<std::filesystem::file_size(sides)
+             <<" decodedSide_B="<<src.sides->bytes()<<std::endl;
+    for(int f=0;f<2;++f){
+        images[f].preview.compare(fresh(w,src,sites,f,8,"stock8"));
+        images[f].final.compare(fresh(w,src,sites,f,24,"stock24"));
+    }
+    std::cout<<"splitExact frames=2 sites=1440 channelsPerPixel=12 rates=8,24 mismatches=0\n";
+}
+#else
 int main(int argc,char** argv)try{
     using namespace room;
+    if(argc==5&&std::string_view(argv[1])=="--split"){
+        refine::verifyPackets(argv[2],argv[3],argv[4]);
+        return 0;
+    }
     check(argc==3,"expected CLOCK CLOCK48 < room.txt");
     std::cout<<std::setprecision(15);
     pqbeam::time::controls();
@@ -280,3 +367,4 @@ int main(int argc,char** argv)try{
     std::cerr<<"FAIL parallax-refine: "<<e.what()<<'\n';
     return 1;
 }
+#endif

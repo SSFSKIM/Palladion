@@ -108,6 +108,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(pq-beam-clock EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock.cpp")
   add_executable(pq-beam-clock48 EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock.cpp")
   target_compile_definitions(pq-beam-clock48 PRIVATE PQ_CLOCK_48=1)
+  add_executable(pq-beam-stream EXCLUDE_FROM_ALL
+    "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock.cpp"
+    "${CMAKE_SOURCE_DIR}/docs/doperpowers/ledgers/2026-12-20-classroom-joint/parallax-refine.cpp")
+  target_compile_definitions(pq-beam-stream PRIVATE PQ_STREAM_CLOCK=1)
   add_executable(pq-beam-eight EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_eight.cpp")
   add_executable(pq-beam-pan EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_pan.cpp")
   # Same compilation options as pld_eval, not the stock-lane FP overrides.
@@ -119,9 +123,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(pq-clock-slice PRIVATE pld_eval)
   target_sources(pq-beam-clock PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
   target_sources(pq-beam-clock48 PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
+  target_sources(pq-beam-stream PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
   target_sources(pq-beam-eight PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
   target_sources(pq-beam-pan PRIVATE $<TARGET_OBJECTS:pq-clock-slice>)
-  foreach(t IN ITEMS pq-beam-revision pq-beam-clock pq-beam-clock48 pq-beam-eight pq-beam-pan)
+  foreach(t IN ITEMS pq-beam-revision pq-beam-clock pq-beam-clock48 pq-beam-stream pq-beam-eight pq-beam-pan)
     target_include_directories(${t} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
       "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src" "${CMAKE_SOURCE_DIR}/perf/pq_shot" "${ink_src}")
     target_compile_options(${t} PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)

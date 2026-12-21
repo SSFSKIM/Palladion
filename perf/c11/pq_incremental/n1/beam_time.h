@@ -15,7 +15,7 @@ constexpr int frames=2,sites=16*90;
 constexpr size_t prefix=20,stamp=12;
 
 template<int steps> inline size_t slot(int f,int j){
-    static_assert(steps==128||steps==48);
+    static_assert(steps==128||steps==48||steps==8||steps==16);
     demand(f>=0&&f<frames&&j>=0&&j<steps);
     return size_t(f*steps+j);
 }

@@ -74,7 +74,7 @@ def proof(out, batch):
     return dict(records=pair("clockProof"), steps=pair("clockSteps"))
 
 
-def main(root):
+def main(root, stream=False):
     for name in (*FILES, BIND):
         need(not os.path.lexists(EXPORT/name), "existing clock output "+name)
     ctx = context()
@@ -100,6 +100,18 @@ def main(root):
     finally:
         client.stop(wait=30)
     need(pin == B and digest(pkg) == B[1], "not the prior SDK B")
+    # In this mode publish the actual mixed images before even creating
+    # the dense reference. Use the same verified package in both processes.
+    if stream:
+        stages = (EXPORT/"CENTRES", EXPORT/"SIDES")
+        need(all(not os.path.lexists(p) for p in stages), "occupied stream paths")
+        sender = BUILD / "bin/pq-beam-stream"
+        print("splitSender", digest(sender), "package", B[0], flush=True)
+        sp.run([sender, "stream", pkg, B[0], *stages], cwd=root, check=True, timeout=180)
+        sealed = [fingerprint(p) for p in stages]
+        need(not os.path.lexists(EXPORT/"CLOCK") and digest(pkg) == B[1],
+             "premature reference or changed SDK input")
+        print("splitSealed", *sealed, flush=True)
     # No monolithic 128-pose key: the reference path exceeded the guard
     # even for one exposure. Compare all poses under a second grouping.
     clock, fresh = paths = [EXPORT/name for name in FILES]
@@ -137,6 +149,8 @@ def main(root):
     with (EXPORT/BIND).open("x") as out:
         json.dump(meta, out, sort_keys=True)
     verify(paths)
+    if stream:
+        need([fingerprint(p) for p in stages] == sealed, "changed mixed packet")
     print("PASS clock sender wire_B", pins["CLOCK"][0], "control_B", pins["FRESH1"][0],
           "stream_hash_reads_B", 3*pins["CLOCK"][0]+2*pins["FRESH1"][0],
           "children_maxrss_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
@@ -155,9 +169,10 @@ if __name__ == "__main__":
     if args[:1] == ["--verify"]:
         verify(args[1:] or [EXPORT/name for name in FILES])
     else:
-        need(not args, "usage: beam_clock.py [--nested] [--verify [CLOCK FRESH1]]")
+        stream = args == ["--stream"] and SETTINGS["poses"] == 48
+        need(not args or stream, "usage: beam_clock.py [--nested [--stream < room.txt]] [--verify [CLOCK FRESH1]]")
         tmp = Path(os.environ["TMPDIR"])
         need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
         need(all(p.is_file() for p in (CPU, SENDER, DAEMON, IR)), "missing binaries")
         with TemporaryDirectory(prefix="bt-", dir=tmp.resolve()) as scratch:
-            main(Path(scratch))
+            main(Path(scratch), stream)
