@@ -4,5 +4,6 @@
 # neither takes no number (the schema owner rules). Set `fingerprint` to what the
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
-version = 34
-fingerprint = "62edc7d10c5aca9a3bc455abb83bebb1c6931ba5913c772534451fc8cc2d3095"
+# 35: ParametricCurve.cuts records exact, pre-scaling parameter gaps.
+version = 35
+fingerprint = "41a7c2de6c0fa49653721dccf8497d1b8fec7e4f51e6cdde0463d5e16e3a91f0"

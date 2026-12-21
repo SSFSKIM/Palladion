@@ -1,0 +1,84 @@
+{
+  "both": {
+    "delta_ns": [
+      603369892.0,
+      621492981.5,
+      644051906.0
+    ],
+    "winner": "redraw",
+    "typical_ns": {
+      "redraw": 3077448719.0,
+      "seed-read": 3690552831.5
+    },
+    "elapsed_ns": {
+      "redraw": 18416049018,
+      "seed-read": 22153878577
+    }
+  },
+  "prediction": "redraw",
+  "regret_ns": 0,
+  "write_first": {
+    "delta_ns": [
+      307956025.5,
+      423116602.5,
+      357456879.5
+    ],
+    "winner": "redraw",
+    "typical_ns": {
+      "redraw": 1763399491.5,
+      "seed-redraw": 2120856371.0
+    },
+    "elapsed_ns": {
+      "redraw": 10556893239,
+      "seed-redraw": 12733952254
+    }
+  },
+  "read_edit": {
+    "delta_ns": [
+      323430268.0,
+      232376007.0,
+      273357758.5
+    ],
+    "winner": "seed-redraw",
+    "typical_ns": {
+      "seed-redraw": 1302815347.5,
+      "seed-read": 1576173106.0
+    },
+    "elapsed_ns": {
+      "seed-redraw": 7813296047,
+      "seed-read": 9471624114
+    }
+  },
+  "same_write": {
+    "delta_ns": [
+      -14211030.5,
+      -36109013.0,
+      24471148.0
+    ],
+    "winner": null,
+    "typical_ns": {
+      "seed-redraw": 2120856371.0,
+      "seed-read": 2128574058.0
+    },
+    "elapsed_ns": {
+      "seed-redraw": 12733952254,
+      "seed-read": 12682254463
+    }
+  },
+  "redraw_after_write": {
+    "delta_ns": [
+      -13805371.0,
+      2109385.0,
+      -11233880.0
+    ],
+    "winner": null,
+    "typical_ns": {
+      "redraw": 1313702280.0,
+      "seed-redraw": 1302815347.5
+    },
+    "elapsed_ns": {
+      "redraw": 7859155779,
+      "seed-redraw": 7813296047
+    }
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "shots": [
+    {
+      "name": "cube_shell",
+      "family": "3d",
+      "project": "cube-shell",
+      "asset_family": "indexed-cube",
+      "split": "development",
+      "features": [
+        "shared-mesh",
+        "transparency",
+        "relight",
+        "local-motion",
+        "orbit"
+      ],
+      "frames": 180,
+      "fps": 30,
+      "script": "perf/c11/library/cube_shell/scene.py",
+      "inputs": {
+        "perf/c11/library/cube_shell/scene.py": "645291cffade7a63a9cc3db62582bf4fee5dade54f3a7fb03c62f2cc514b171e"
+      },
+      "input_sha256": "2dd4c63f8d0bf4c8db3fd1d80271c7b2c405955222587c4b42b72368785e4388",
+      "edit": "light",
+      "edit_sha256": "15d3ed1c2f03be54c0663aa534fb1d902d5ae5b5fcc121c47a77530d0889711f",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "4d555a1f3f99c7a055730f56a14e03a1ef2a8134e32eca72efe29880b799ac90",
+          "schema_version": 33,
+          "positions": 180,
+          "nodes": {
+            "Group": 1,
+            "Surface": 216,
+            "Light": 2,
+            "Tracker": 1,
+            "Camera": 1
+          },
+          "blobs": 0,
+          "key_digest": "be2ff48824e96f10db2381b2f0a195927725c78a5c355ea0350958ab27e9f965",
+          "distinct": 121,
+          "runs": 121
+        },
+        "edit": {
+          "package_hash": "9c3438ab3c67cdfbdacc8ad33782b04d571a7d6973a63637e50b0795a5bbe83c",
+          "schema_version": 33,
+          "positions": 180,
+          "nodes": {
+            "Group": 1,
+            "Surface": 216,
+            "Light": 2,
+            "Tracker": 1,
+            "Camera": 1
+          },
+          "blobs": 0,
+          "key_digest": "f5d79958f173afbe2fd060ac5434c5f3b9e05718bd4e473efd6f500c6b52921e",
+          "distinct": 121,
+          "runs": 121
+        },
+        "revision": {
+          "changed": 149,
+          "first": 31,
+          "last": 179,
+          "shared_distinct": 1,
+          "new_distinct": 120
+        }
+      }
+    }
+  ],
+  "gaps": {},
+  "projects": 1,
+  "asset_families": 1,
+  "by_family": {
+    "3d": 1
+  },
+  "positions": 180,
+  "missing_families": [
+    "math",
+    "illustration",
+    "cinematic",
+    "character",
+    "mixed",
+    "production"
+  ],
+  "provenance": "CPU inputs only; no rendering, visual match or delivery timing"
+}

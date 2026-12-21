@@ -1,5 +1,10 @@
 # C11 math: reference shots to port
 
+**[Finished chapter motion](chapter-motion.md).** A math-only rate
+missed broad transitions in the remaining 104 chapters by 81%.
+The [science draw](science.md) checks which chapters a standard scene
+directory leaves out.
+
 **[Full development motion census](motion.md).** Across all 632 movies,
 the unfiltered chapter draw missed total length by 1.05% but broad motion
 by 46.55%. The 116-movie panel retains all 106 selections. Count the ten

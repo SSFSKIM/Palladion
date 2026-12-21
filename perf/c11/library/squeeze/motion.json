@@ -1,0 +1,60 @@
+{
+  "name": "squeeze",
+  "input_sha256": "1663c46a277f3e165bcd345f41ed4e8f10e45b89ae6bafe74d29b5c83d797d57",
+  "movie_sha256": "6b7a3d883dd85b3f8a8ec823147451b9c4e05c276b7ecb0e170d620337c749b3",
+  "package_hash": "1189d7a867d957b7fd57a9ca6a4b19efed6d2b03a0096a90e93ec17087d23930",
+  "key_digest": "7b280217791ca83d54d3cc023b7da87e4a2b4d30e76d2f5c12c830467bbb5cb4",
+  "reference_to_port": [
+    [
+      47,
+      0,
+      0
+    ],
+    [
+      46,
+      1655,
+      6
+    ],
+    [
+      0,
+      20,
+      158
+    ]
+  ],
+  "only_reference_broad": [
+    128,
+    133,
+    392,
+    464,
+    466,
+    467,
+    561,
+    562,
+    563,
+    710,
+    788,
+    996,
+    1011,
+    1197,
+    1337,
+    1338,
+    1340,
+    1421,
+    1429,
+    1868
+  ],
+  "only_port_broad": [
+    357,
+    555,
+    983,
+    1415,
+    1646,
+    1860
+  ],
+  "ink": {
+    "intersection": 212692419,
+    "union": 218243270,
+    "worst_position": 1917,
+    "worst_iou": 0.38246828143021916
+  }
+}

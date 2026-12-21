@@ -1,5 +1,9 @@
 # Can a smaller grid choose the best raster mode?
 
+[All four previously missing positions](#filling-the-missing-positions-changes-the-result)
+now have native measurements, reported separately from the original
+counts below.
+
 **Use 1080p for the first screen of 4K raster choices, then check
 4K itself.** At 320×180 the lowest-error mode was wrong on 15 of
 53 comparable frames at 4K. Using 1080p cut that to five. The
@@ -95,4 +99,100 @@ settings and package hashes alone don't prove a frame was delivered.
 tools/env python3 -B -m perf.c11.grid_transfer
 tools/env python3 -B -m perf.c11.grid_transfer --collect > "$NEW_JSON"
 tools/env python3 -B perf/c11/render_quality.py recap 38 --height 2160 --out "$NEW_IMAGES"
+```
+
+## Prospective replication on new science shots
+
+With the [science draw](panel/science.md), repeat the same choice
+on just the three new originals. Keep this nine-position development
+follow-up separate. Before measuring: expect lower mean excess
+4K MSE for a choice from 1080p than for one from 180p or always
+using Hybrid64. Compare over the common frames where both proxy
+winners are unique. Use the same cutoffs, tie handling and three
+unfiltered time strata. Leave in every refusal and do not choose
+an easier frame. Compare the earlier 18-shot report separately with
+the no-argument command above; --collect follows the live library.
+
+```sh
+tools/env python3 -B - <<'PY' > "$NEW_JSON"
+import json
+from perf.c11 import grid_transfer as gt
+names = {"thin_film", "impulse", "squeeze"}
+rows = [gt.measure(item) for item in gt.draw() if item["name"] in names]
+assert {r["name"] for r in rows} == names and all(r["tools"] == rows[0]["tools"] for r in rows)
+print(json.dumps(dict(tools=rows[0]["tools"], shots=[{k: v for k, v in r.items() if k != "tools"}
+                                                    for r in rows]), separators=(",", ":"), allow_nan=False))
+PY
+```
+
+**The predicted advantage over 180p did not repeat.** At
+`494e0b8c6`, the 180p and 1080p screens chose the same mode on all
+six comparable frames, both wrong twice at 4K. Both beat always
+choosing Hybrid64 on average, by only 13 millionths of a squared
+code (237 vs 250 excess). Impulse transferred on all three. On
+Thin film, both chose Analytic instead of Hybrid64 on positions 545
+and 852. These two frames show the same diagram and aren't independent
+examples. No overflows or gap violations were recorded.
+
+All three Squeeze positions (409, 1096, 1288) were refused at all
+sizes for fractional paint: a whole family of content within this
+small repeat is absent. Do not pool the six comparable positions
+with the old 53 or conclude that thumbnail choice is equally good.
+[Raw data](panel/science-grid.json.gz), uncompressed SHA-256
+`ed6a939aeef98b9d0ee8dad54c2bccb2cb57a37f0fb634f224c9cf998675e763`.
+Read the JSON with `grid_transfer.report` as for the original.
+
+## Filling the missing positions changes the result
+
+**The chemistry refusals hid exactly the cases where the screens
+disagreed.** The [float-solid follow-up](panel/float-solid.json.gz)
+at `c1c910f87` revisits the same three science originals and
+Tetrahedron. No redraw of the sample, changes to the packages or
+snapping to byte colours. [PDL v2](../../tests/reference/PDL-FORMAT.md)
+lets the exact-area and Tier 0 readers take the evaluated float32 RGB.
+
+| Science choice at 4K | Incorrect / 9 | Mean excess MSE × 10⁶ |
+|---|---:|---:|
+| Select at 180p | 5 | 2,489 |
+| Select at 1080p | 2 | 158 |
+| Always Hybrid64 | 5 | 2,498 |
+
+All nine lower-resolution predictions were unique at each size.
+On all three Squeeze positions 180p picked Hybrid64; 1080p and 4K
+picked Analytic. The two Thin film misses remain. At Squeeze 409
+the native 4K Analytic MSE is 0.02252 vs 0.02912 for Hybrid64,
+but its largest channel error is **24 vs 15**. The mean result does
+not settle that trade-off. The whole new contrast comes from one
+shot. This is a **follow-up after seeing missing data**, not a new
+blind replication or a speed comparison.
+
+On Tetrahedron 616, Analytic won by MSE at all sizes. Hybrid64 and
+Mask64 each had 49 fragment overflows at 180p, eight at 1080p and
+none at 4K, with no gap violations. Filling that one position in
+the earlier 18-shot study gives 15/54 and 5/54 misses respectively.
+Keep the two studies separate.
+
+On Linux x86-64, re-exporting all 21 originals at the selected
+positions reproduced all **177** previously available PDL hashes.
+For the four remeasured shots, all 24 previously comparable
+frame/size results matched in full, including the reference image
+and the three candidate image hashes. The other 12 frame/size
+results in this capture were previously refused.
+
+Rebuild with the science command above adding `"tetrahedron"` to
+`names`. The uncompressed archive digest is
+`0769c7747ac65cdfed18cec55cbf42dc8515892a803ca5bf911372d19a3c459e`. To replay offline:
+
+```sh
+tools/env python3 -B - <<'PY'
+import gzip, json
+from perf.c11 import grid_transfer as gt
+with gzip.open("perf/c11/panel/float-solid.json.gz") as f:
+    rows = json.load(f)["shots"]
+science = [s for s in rows if s["name"] != "tetrahedron"]
+print(json.dumps(gt.report(dict(shots=science)), indent=2))
+replacement, = [s for s in rows if s["name"] == "tetrahedron"]
+initial = [replacement if s["name"] == "tetrahedron" else s for s in gt.load()["shots"]]
+print(json.dumps(gt.report(dict(shots=initial)), indent=2))
+PY
 ```

@@ -1,0 +1,32 @@
+{
+  "name": "tangent_native",
+  "input_sha256": "f4869636ace7bc5e756c40ca4a6c2a6825f0206b9a981cc2191f9d9e9e3b4379",
+  "movie_sha256": "f4519083693df94539c984a9a304c7f78fe38b1e7f266104189318430c77bb34",
+  "package_hash": "83e04f9b08faac72bd2478337352e27d88124fd975ff5ff982d6c1712a0c2ac7",
+  "key_digest": "0615a64afdde7cd5ca88901183299a2f54c3faa2d3a7c84050492e71e8f5929c",
+  "reference_to_port": [
+    [
+      1655,
+      3,
+      0
+    ],
+    [
+      103,
+      638,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 58637916,
+    "union": 62670450,
+    "worst_position": 382,
+    "worst_iou": 0.8836470750678879
+  }
+}

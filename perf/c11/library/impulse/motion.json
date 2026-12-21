@@ -1,0 +1,32 @@
+{
+  "name": "impulse",
+  "input_sha256": "f1d54a1d80c802767d5333723f105a8c7999301ea46926eda114acf6d916a025",
+  "movie_sha256": "c0c5216611ccbac45fba5fdd48ae7cc0835c16b1922c5569d66cf5f20764d538",
+  "package_hash": "7a5bd5371c6aed6083f96146ae3c633211e24f32a633aa1f0a3316039abf47c5",
+  "key_digest": "cd64a6ade03f4848497c135d28591830ebd7eecd9f70938d21ec0dcbacb7b7b6",
+  "reference_to_port": [
+    [
+      1777,
+      0,
+      0
+    ],
+    [
+      64,
+      880,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 167235740,
+    "union": 168351739,
+    "worst_position": 11,
+    "worst_iou": 0
+  }
+}

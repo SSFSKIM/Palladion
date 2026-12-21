@@ -1,4 +1,4 @@
-# perf/tools/pdl/ — owner K5 (C1 FD2): Tier 0's reader of PDL v1 (the Wave-0 display lists and
+# perf/tools/pdl/ — owner K5 (C1 FD2): Tier 0's reader of PDL (the Wave-0 display lists and
 # S1's fixtures), `pld-tier0` over it, and the judgement of Tier 0 against K4's exact-area
 # reference through the harness's commands (it links nothing from tests/reference/).
 find_package(blake3 CONFIG REQUIRED)

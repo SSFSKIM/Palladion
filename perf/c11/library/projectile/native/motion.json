@@ -1,0 +1,32 @@
+{
+  "name": "projectile_native",
+  "input_sha256": "37ada5577941a0becbb01d7740ca53680ebb041b913d65c49e03a2e86b0a33c4",
+  "movie_sha256": "39097df169680bd7d883977d19fc844d272d0ae5f3da8b78e193c49fcf3f12be",
+  "package_hash": "54ff034479ca85efe1f63f4b8418a8e95ff901bd33ab76c1898238874be5a918",
+  "key_digest": "f6453940baaba2253cd7fedae5b0702dbdc5504b6156cabc5ce2faf93252e0ed",
+  "reference_to_port": [
+    [
+      847,
+      4,
+      0
+    ],
+    [
+      75,
+      2098,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 108124888,
+    "union": 109398503,
+    "worst_position": 1647,
+    "worst_iou": 0.958031195430195
+  }
+}
