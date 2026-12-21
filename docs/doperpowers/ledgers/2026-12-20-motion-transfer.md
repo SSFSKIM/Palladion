@@ -435,3 +435,32 @@ identity, facing and transformed positions. The extra ray log and
 controls are audit work; the measured 40 B list view includes its
 references to audit and counting state. No projection-mode,
 full-frame or elapsed-time claim.
+
+## Reject one cone, accept a wall of its neighbour
+
+**Do not test every surviving box for containment.** The minimum
+corner certifies all enclosed vertices and child boxes, but its
+cost outweighed the saved tests. Instead share an existing rejection.
+Two adjacent pixel cones use the same separating plane with opposite
+signs. If the box maximum falls below −1e−8, its minimum for the
+opposite wall exceeds +1e−8. This proves just that wall, not the
+entire adjacent cone. Pass a mask by value down the traversal.
+Only the near plane gets an explicit minimum test.
+
+[Same guarded run](2026-12-21-rim-adjacent/walls.counts) and
+ordered comparisons as the [direct control](2026-12-21-rim-adjacent/direct.counts).
+Count one dot per evaluated box extreme or triangle vertex against
+a plane, not one per triangle test. Excludes setup and mask work.
+
+| Variant | Box maxima | Extra minima | Triangle vertices | Total dots |
+|---|---:|---:|---:|---:|
+| No inheritance | 1,681,731 | 0 | 1,860,292 | 3,542,023 |
+| Explicit minimum, `9838c17db` | 1,312,311 | 1,140,839 | 1,359,498 | 3,812,648 |
+| Reuse rejection, `ba4a65bd7` | 1,327,555 | 2,912 | 1,452,061 | 2,782,528 |
+
+Verified opposite rounded coefficients and offsets on 40,768
+wall pairs. This check rejected `8d4ff1cc4`: screen y increases
+down, reversing the order of the row planes. The correction stores
+both axes in screen order while preserving the original evaluation
+order. All 149,917 face entries, 387,006 ray decisions and 3,016
+active lighting results still matched. No timing inference.
