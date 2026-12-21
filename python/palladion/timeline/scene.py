@@ -305,16 +305,14 @@ class Scene:
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
         _guard_score("Scene.wait")
-        from palladion.compat import idioms as _idioms
 
         from .animation import Wait
 
         self._require_active_script("wait")
         if stop_condition is not None:
-            r = _idioms.row("Scene", "wait_until")
+            r = idioms.scene_row(self, idioms.row("Scene", "wait_until"))
             file, line = call_site()
-            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)` is Python asked at each frame, "
-                                                 f"which a package does not run: {r.form}.", file, line)
+            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {r.form}.", file, line)
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
         self._append(Wait(duration, frozen_frame=frozen_frame), call_site())

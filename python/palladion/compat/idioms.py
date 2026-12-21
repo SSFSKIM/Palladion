@@ -49,6 +49,28 @@ def row(receiver: str, name: str) -> Row:
     raise KeyError(f"no idiom row for {name!r} at {receiver!r}")
 
 
+# Temporary recipes for fixtures already using the historical clock. The normal
+# coverage table must not tell a new scene to opt out of solving its cues.
+_HISTORICAL = {
+    "wait_until": "for a measured wait of F frames use `Wait((F - 0.5) / fps, frozen_frame=False)`",
+    "pause": "for a pause of d seconds use `Wait(d, frozen_frame=True)`",
+    "renderer": (
+        "keep the time in the script, under `Scene(frame_clock=\"manim\")`, each length raised to one frame "
+        "(`1 / fps`) where it is shorter, as Manim's `validate_run_time` raises it: add "
+        "`len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static "
+        "`Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene "
+        "has a time-based updater (one that takes `dt`) and nothing stops it early; any other wait counts as a play "
+        "(`frozen_frame=False` included)"),
+}
+
+
+def scene_row(scene, r: Row) -> Row:
+    name = "renderer" if r.name == "time" else r.name
+    if name in _HISTORICAL and getattr(scene, "frame_clock", None) == "manim":
+        return r._replace(form=_HISTORICAL[name])
+    return r
+
+
 def _written(r: Row) -> str:
     if r.receiver == "top":
         return f"`{r.name}`"
@@ -84,7 +106,7 @@ def install(cls: type, receiver: str) -> None:
     def __getattr__(self, name: str):
         r = rows.get(name)
         if r is not None:
-            raise_idiom(r, IdiomError)
+            raise_idiom(scene_row(self, r) if receiver == "Scene" else r, IdiomError)
         if inherited is not None:
             return inherited(self, name)
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
