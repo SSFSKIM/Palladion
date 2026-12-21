@@ -360,8 +360,11 @@ class ParametricFunction(Mobject):
                 points = [self.function(float(scale(t))) for t in ts]
             for p in points:
                 if varies(p):
-                    raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
-                                    "write the function with numpy's functions so it traces")
+                    reason = (f"samples={n} requests fixed points" if samples is not None else
+                              "the function could not be traced and fell back to fixed points")
+                    remedy = "omit samples= and " if samples is not None else ""
+                    raise TypeError(f"{name}: {reason}, but the curve reads a changing value; "
+                                    f"{remedy}use traceable arithmetic (e.g. numpy.cos instead of math.cos)")
                 x, y = _planar(p, name)
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,

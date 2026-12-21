@@ -98,6 +98,28 @@ def test_a_point_on_a_graph_follows_a_tracker() -> None:
         np.testing.assert_allclose(at(p, v), ax.i2gp(v, g), atol=1e-12)
 
 
+@pytest.mark.parametrize("cosine", [X.cos, np.cos])
+def test_live_curve_with_explicit_samples_needs_the_samples_removed(cosine) -> None:
+    stretch = Tracker().read("value")
+
+    def ellipse(a):
+        return stretch * cosine(a), X.sin(a), 0.
+
+    with pytest.raises(TypeError, match=r"omit samples="):
+        ParametricFunction(ellipse, t_range=(0., math.tau), samples=88)
+    curve = ParametricFunction(ellipse, t_range=(0., math.tau))
+    assert isinstance(curve.node, CoreCurve)
+    assert any(leaf is stretch for leaf in X.leaves(curve.node.components[0]))
+
+
+def test_implicit_sampling_calls_for_a_traceable_function() -> None:
+    stretch = Tracker().read("value")
+    with pytest.raises(TypeError, match=r"numpy[.]cos") as error:
+        FunctionGraph(lambda x: stretch * math.cos(x))
+    assert "omit samples=" not in str(error.value)
+    assert isinstance(FunctionGraph(lambda x: stretch * np.cos(x)).node, CoreCurve)
+
+
 def test_a_graph_of_a_tracker_is_traced_and_its_points_are_not_numbers() -> None:
     ax = Axes()
     k = Tracker().read("value")
