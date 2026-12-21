@@ -24,6 +24,7 @@
 #include "holdout_light.h"
 #include "holdout_open.h"
 #include "holdout_score.h"
+#include "holdout_crop.h"
 #include "refine_light.h"
 #include "refine_score.h"
 #include "refine_replay.h"
@@ -406,6 +407,10 @@ void audit(const Job& job,const Output& sealed){
         std::cout<<"refineBackground n="<<n<<" RGB="<<c[0]<<','<<c[1]<<','<<c[2]<<'\n';
     }
     r::score(sealed.pilot,sealed.mixed,high,reference,sealed.mask,bg);
+    pqhold::inspect(job.first,sealed.pilot,"8mid");
+    pqhold::inspect(job.first,sealed.mixed,"mixed");
+    pqhold::inspect(job.first,high,"24mid");
+    pqhold::inspect(job.first,reference,"64mid");
     std::cout<<"refineAuditMemory uniform_pairs_B="<<bytes(high)+bytes(reference)<<'\n';
 }
 } // namespace
