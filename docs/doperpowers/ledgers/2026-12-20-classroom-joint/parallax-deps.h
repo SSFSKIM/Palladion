@@ -46,7 +46,7 @@ struct Dependencies {
         static_assert(sizeof(pqbeam::Edge)==sizeof(Words));
         for(size_t i=0;i<n;++i){
             ++fanTests;
-            if(std::bit_cast<std::array<double,5>>(old.edges[i])!=std::bit_cast<std::array<double,5>>(now.edges[i])){
+            if(std::bit_cast<Words>(old.edges[i])!=std::bit_cast<Words>(now.edges[i])){
                 ++changed;
                 return false;
             }
@@ -89,6 +89,8 @@ inline void dependencyControls(){
     check(!d.reuse(hidden,almost)&&!d.reuse(almost,hidden),"hidden light donor");
     hidden.type=Type::Zero;
     check(!d.reuse(hidden,paint),"zero-to-visible donor");
+    hidden.raw[3]=0;
+    check(!d.reuse(hidden,hidden),"zero has no visible response");
 
     Record a=paint;
     a.type=Type::Boundary;
