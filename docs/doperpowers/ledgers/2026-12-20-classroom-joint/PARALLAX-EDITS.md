@@ -109,3 +109,46 @@ the binary verifies those identities, the clocks and view/Tier 1
 sections. Each record in `revisionBound` is size:SHA-256 for centres,
 sides, opening and dense control in that order. No public cache key,
 production code, original schedule or preset changes.
+
+## Why a small overlay can change a bright reflection
+
+[Dense C clocks](parallax-witness.counts), `203166e2d`. The 48-left
+source reproduces C's prior hash. Independently reconstructing the
+8mid images from the shared instants in a separate 128-left source
+gave the same continuous fields and exactly the earlier 8mid−24mid
+panel RGB8 squared errors (4,654 and 10,676).
+
+At (926,421), frame 201, red display codes from the same moving
+[shot](parallax-witness.h):
+
+| Midpoints | Runs | Grouped | Mapping each instant separately |
+|---:|---:|---:|---:|
+| 8 | 2 | 155.21 | 155.21 |
+| 16 | 2 | 229.30 | 155.21 |
+| 24 | 3 | 214.42 | 155.21 |
+| 32 | 4 | 203.08 | 155.22 |
+| 64 | 7 | 203.05 | 155.19 |
+
+At eight samples the only bright response falls under a faint overlay
+(alpha .015686), then seven dark samples share one clear run. At 24,
+the first **packed clear** sample still has red radiance 25.33 and
+three transmission edges. This sample pools with 21 dark responses
+at .203 **before** tone mapping. The corresponding 64-step run begins
+with 27.68 and 13.46. No point-only splits occurred; suppressing the
+point fields did not move these results. The separate-view column
+holds each schedule's exact samples fixed and removes only pooling.
+It diagnoses the interaction, not a replacement for the correlated
+resolve: applied everywhere it would also change bare motion blur.
+
+Over all 1,440 frame transitions the 8/16/24/32mid errors relative to
+64mid were 1.676 / .765 / .398 / .212 continuous RGB codes RMS,
+with 253 / 35 / 15 / 7 transitions off by more than one rounded code.
+64mid is a finite comparator. This isolates a sensitivity to **rate**;
+a fixed-rate change of the authoring input is a different test.
+
+Build both clock senders, daemon and IR tool as above. Run
+`beam_revise.py --witness` with a new empty private PLD_CUT_EXPORT,
+then [strict standalone build](PARALLAX-QUALITY.md#reproduce-the-nested-cut)
+`parallax-refine CLOCK128 CLOCK48 --witness < room.txt`. At this pin
+the launcher also checked for the unused stream binary; the subsequent
+preflight checks the 128-clock sender instead.

@@ -16,6 +16,7 @@ from beam_revision import (BUILD, DAEMON, IR, ROOT, SCRIPT, SOURCE, build, diges
 
 STREAM = BUILD / "bin/pq-beam-stream"
 DENSE = BUILD / "bin/pq-beam-clock48"
+FULL = BUILD / "bin/pq-beam-clock"
 # Package identities from the fixed-backdrop lift24 test on this branch.
 VERSIONS = (
     (35, "9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd"),
@@ -62,7 +63,7 @@ def exercise(root, witness):
             out = Path(os.environ["PLD_CUT_EXPORT"])
             need(out.is_absolute() and out.is_dir() and not out.is_symlink() and not any(out.iterdir()),
                  "expected empty private export")
-            for sender, name in ((DENSE, "CLOCK48"), (BUILD/"bin/pq-beam-clock", "CLOCK128")):
+            for sender, name in ((DENSE, "CLOCK48"), (FULL, "CLOCK128")):
                 dest = out / name
                 sp.run([sender, "send", pkg, identity, dest], cwd=root, check=True, timeout=180)
                 size, sha = fingerprint(dest)
@@ -100,6 +101,7 @@ if __name__ == "__main__":
     need(0 < resource.getrlimit(resource.RLIMIT_AS)[0] <= 1 << 30, "expected 1 GiB AS ceiling")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
-    need(all(p.is_file() for p in (DAEMON, IR, STREAM, DENSE)), "missing binaries")
+    sender = FULL if sys.argv[1:] else STREAM
+    need(all(p.is_file() for p in (DAEMON, IR, sender, DENSE)), "missing binaries")
     with TemporaryDirectory(prefix="rev-", dir=tmp.resolve()) as scratch:
         exercise(Path(scratch), bool(sys.argv[1:]))

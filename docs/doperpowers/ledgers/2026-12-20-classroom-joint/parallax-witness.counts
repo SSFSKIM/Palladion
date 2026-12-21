@@ -1,0 +1,210 @@
+# 203166e2d215bdcaeca5f47900b63ab62e5715cc Private CPU, SDK C. Same fixture/guard as parallax-revise.counts. beam_revise.py --witness then parallax-refine CLOCK128 CLOCK48 --witness
+lift70 package 230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_SHA256 83cd98d69321fe988f4b4b16feaa0fa4f7fdce012cc37ae5381ecac8057af77b keys 108408bd1d25dc604451f4f358f12f8e16b488638516a91b4a1f0619717c5834 27aeacf9e9d61203aab198fd0bbb85e66487081501c04fabbf0da918493b26ba
+clockSteps frame=200 digest=5f88f4a26654bd9e155757486ed4de57ea46cfbcdfadc090db1afe652a7dfa2e
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=7ee03b4f47a0ec2d2ed55b73e91ca78be964f660af7cf81afd382ebc0129589c
+clockSteps frame=201 digest=c29912234a0c3d021ac57a3d9daac15792dd4d4fe78b8dc189f73a0bb153c2fb
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=ced3f626a447565c71282e94f50c2a3fdb64d0622ffc9b9e0dddb8a091241b62
+clockOutput bytes=368954 records=138240
+PASS clock send
+witnessClock CLOCK48 368954 6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700
+clockSteps frame=200 digest=cfc5beb9973e2b2c0a2b398251c87d844a02e5db3d7d9d8e1b7be6020549d619
+clockSlices frame=200 groups=8 poses_per_group=16 self_checked=8 draws=283776 total_B=33683680 largest_B=4210460
+clockProof frame=200 digest=ceb2357e61ebbf6da7d2277a9b818f9bccdd30a32b4f819d45875961d7b82829
+clockSteps frame=201 digest=e56665a9df93281636475025d03e5a83ce86c66a3a5b5fd5663021bc1f194426
+clockSlices frame=201 groups=8 poses_per_group=16 self_checked=8 draws=283776 total_B=33683680 largest_B=4210460
+clockProof frame=201 digest=c03f5224db554cbe67bc628647b8d86e839e06d21803259a43a8a114e1cc3861
+clockOutput bytes=880067 records=368640
+PASS clock send
+witnessClock CLOCK128 880067 6e3f5ff841adb1f4990915a9583f41c18d38bab96924ea6fca50891b6f86caa5 sender 58894fb3f6df7a1794454e6e195cfe06fe0ecb8b763ee15c087eddb4c8b09aca
+parallaxMotion ticks=256 projectedError=1.13686837721616e-12 baselineMetres=0.00190724938117507 sensorAccepted=192 movingRefused=192
+singletonControls grouped=1 separate=2 nonlinear=1
+nestedAudit frame=200 n=8 visible=5790 calls=7284 ggx=989
+timeResolve inspect pixels=1440 steps=11520 comparisons=10080 runs=3059 singleton=1468 longest=8 opaque=1531 clear=752 skyOnly=0 viewsPerColour=1528 checked8=1440 audit8ViewsPerColour=1528
+nestedAudit frame=200 n=16 visible=11572 calls=14846 ggx=1948
+timeResolve inspect pixels=1440 steps=23040 comparisons=21600 runs=4454 singleton=2750 longest=16 opaque=2146 clear=760 skyOnly=0 viewsPerColour=2308 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=200 n=24 visible=17352 calls=22140 ggx=2929
+timeResolve inspect pixels=1440 steps=34560 comparisons=33120 runs=5748 singleton=3963 longest=24 opaque=2707 clear=763 skyOnly=0 viewsPerColour=3041 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=200 n=32 visible=23145 calls=29546 ggx=3912
+timeResolve inspect pixels=1440 steps=46080 comparisons=44640 runs=7043 singleton=5184 longest=32 opaque=3259 clear=764 skyOnly=0 viewsPerColour=3784 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=200 n=64 visible=46277 calls=59104 ggx=7794
+timeResolve inspect pixels=1440 steps=92160 comparisons=90720 runs=11845 singleton=9591 longest=64 opaque=5340 clear=768 skyOnly=0 viewsPerColour=6505 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=200 n=8 visible=5790 calls=7284 ggx=989
+timeResolve shared8 pixels=1440 steps=11520 comparisons=10080 runs=3059 singleton=1468 longest=8 opaque=1531 clear=752 skyOnly=0 viewsPerColour=1528 checked8=1440 audit8ViewsPerColour=1528
+qualityScore 8mid-24mid C 200 n=1440 sse=4249.76445256878 rms=0.991837573107592 peak=20.797320581225 signed=-20.797320581225 at=924,418,R different=515 over1=138 rmsByte=1.0379377702034 signedByte=-21 atByte=924,418,R rmsY=0.00592809178187787 peakY=0.120720206432965
+qualityScore 8mid-64mid C 200 n=1440 sse=4601.11251582863 rms=1.03202342106514 peak=20.6526438456538 signed=-20.6526438456538 at=924,418,R different=527 over1=144 rmsByte=1.07840760520453 signedByte=-21 atByte=924,418,R rmsY=0.00612729555323575 peakY=0.120040919349594
+qualityScore 16mid-64mid C 200 n=1440 sse=245.913197680589 rms=0.238588246388943 peak=3.42069043593918 signed=3.42069043593918 at=922,414,R different=276 over1=9 rmsByte=0.327730693416725 signedByte=3 atByte=922,414,R rmsY=0.00121640313225363 peakY=0.0157395891297943
+qualityScore 24mid-64mid C 200 n=1440 sse=223.929176686146 rms=0.227674016010254 peak=6.48777939720665 signed=-6.48777939720665 at=923,416,R different=167 over1=5 rmsByte=0.29658550700087 signedByte=-7 atByte=923,416,R rmsY=0.00124265764840597 peakY=0.0346616543573597
+qualityScore 32mid-64mid C 200 n=1440 sse=85.8371583858691 rms=0.140959968038169 peak=3.4650572185335 signed=3.4650572185335 at=922,414,R different=163 over1=2 rmsByte=0.234224488709253 signedByte=3 atByte=922,414,R rmsY=0.000773562691885763 peakY=0.0162584344134154
+witnessStep n=8 j=0 tick=2364495000 split=1 tapOnly=0 owner=0 red=0.01568603515625 a=0.01568603515625 taps=0,0,0,0 edges=3 lightR=62.2208036504416 weight=1
+witnessStep n=8 j=1 tick=2365965000 split=1 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=8 j=2 tick=2367435000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=8 j=3 tick=2368905000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=8 j=4 tick=2370375000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=8 j=5 tick=2371845000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=8 j=6 tick=2373315000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=8 j=7 tick=2374785000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+nestedAudit frame=201 n=8 visible=7935 calls=9303 ggx=781
+timeResolve inspect pixels=1440 steps=11520 comparisons=10080 runs=2845 singleton=1226 longest=8 opaque=1135 clear=1037 skyOnly=0 viewsPerColour=1710 checked8=1440 audit8ViewsPerColour=1710
+witnessAt x=926 y=421 frame=201 n=8 runs=2 tapOnly=0 meanA=0.00196075439453125 minR=0.202615449638973 maxR=62.2208036504416 grouped=155.207100922584 rounded=155 noTaps=155.207100922584 singleton=155.207100922584
+witnessStep n=16 j=0 tick=2364127500 split=1 tapOnly=0 owner=0 red=0.039215087890625 a=0.039215087890625 taps=0,0,0,0 edges=3 lightR=87.6713794387615 weight=1
+witnessStep n=16 j=1 tick=2364862500 split=1 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=3 lightR=34.6843443116928 weight=1
+witnessStep n=16 j=2 tick=2365597500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=3 tick=2366332500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=4 tick=2367067500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=5 tick=2367802500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=6 tick=2368537500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=7 tick=2369272500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=8 tick=2370007500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=9 tick=2370742500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=10 tick=2371477500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=11 tick=2372212500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=12 tick=2372947500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=13 tick=2373682500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=14 tick=2374417500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=16 j=15 tick=2375152500 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+nestedAudit frame=201 n=16 visible=15855 calls=18511 ggx=1591
+timeResolve inspect pixels=1440 steps=23040 comparisons=21600 runs=4006 singleton=2311 longest=16 opaque=1614 clear=1049 skyOnly=0 viewsPerColour=2392 checked8=0 audit8ViewsPerColour=0
+witnessAt x=926 y=421 frame=201 n=16 runs=2 tapOnly=0 meanA=0.00245094299316406 minR=0.202615449638973 maxR=87.6713794387615 grouped=229.303503319553 rounded=229 noTaps=229.303503319553 singleton=155.211165376854
+witnessStep n=24 j=0 tick=2364005000 split=1 tapOnly=0 owner=0 red=0.050994873046875 a=0.050994873046875 taps=0,0,0,0 edges=3 lightR=90.7439222432797 weight=1
+witnessStep n=24 j=1 tick=2364495000 split=1 tapOnly=0 owner=0 red=0.01568603515625 a=0.01568603515625 taps=0,0,0,0 edges=3 lightR=62.2208036504416 weight=1
+witnessStep n=24 j=2 tick=2364985000 split=1 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=3 lightR=25.3312162370165 weight=1
+witnessStep n=24 j=3 tick=2365475000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=4 tick=2365965000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=5 tick=2366455000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=6 tick=2366945000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=7 tick=2367435000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=8 tick=2367925000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=9 tick=2368415000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=10 tick=2368905000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=11 tick=2369395000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=12 tick=2369885000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=13 tick=2370375000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=14 tick=2370865000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=15 tick=2371355000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=16 tick=2371845000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=17 tick=2372335000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=18 tick=2372825000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=19 tick=2373315000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=20 tick=2373805000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=21 tick=2374295000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=22 tick=2374785000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=24 j=23 tick=2375275000 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+nestedAudit frame=201 n=24 visible=23783 calls=27713 ggx=2348
+timeResolve inspect pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3395 longest=24 opaque=2059 clear=1050 skyOnly=0 viewsPerColour=3068 checked8=0 audit8ViewsPerColour=0
+witnessAt x=926 y=421 frame=201 n=24 runs=3 tapOnly=0 meanA=0.00277837117513021 minR=0.202615449638973 maxR=90.7439222432797 grouped=214.418432815862 rounded=214 noTaps=214.418432815862 singleton=155.213878155925
+witnessStep n=32 j=0 tick=2363943750 split=1 tapOnly=0 owner=0 red=0.058837890625 a=0.058837890625 taps=0,0,0,0 edges=3 lightR=92.1246987231048 weight=1
+witnessStep n=32 j=1 tick=2364311250 split=1 tapOnly=0 owner=0 red=0.0274505615234375 a=0.0274505615234375 taps=0,0,0,0 edges=3 lightR=75.9838001289233 weight=1
+witnessStep n=32 j=2 tick=2364678750 split=1 tapOnly=0 owner=0 red=0.007843017578125 a=0.007843017578125 taps=0,0,0,0 edges=3 lightR=48.4900008039603 weight=1
+witnessStep n=32 j=3 tick=2365046250 split=1 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=20.5913590529979 weight=1
+witnessStep n=32 j=4 tick=2365413750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=5 tick=2365781250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=6 tick=2366148750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=7 tick=2366516250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=8 tick=2366883750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=9 tick=2367251250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=10 tick=2367618750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=11 tick=2367986250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=12 tick=2368353750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=13 tick=2368721250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=14 tick=2369088750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=15 tick=2369456250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=16 tick=2369823750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=17 tick=2370191250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=18 tick=2370558750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=19 tick=2370926250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=20 tick=2371293750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=21 tick=2371661250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=22 tick=2372028750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=23 tick=2372396250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=24 tick=2372763750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=25 tick=2373131250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=26 tick=2373498750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=27 tick=2373866250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=28 tick=2374233750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=29 tick=2374601250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=30 tick=2374968750 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=32 j=31 tick=2375336250 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+nestedAudit frame=201 n=32 visible=31708 calls=36993 ggx=3190
+timeResolve inspect pixels=1440 steps=46080 comparisons=44640 runs=6254 singleton=4495 longest=32 opaque=2522 clear=1052 skyOnly=0 viewsPerColour=3732 checked8=0 audit8ViewsPerColour=0
+witnessAt x=926 y=421 frame=201 n=32 runs=4 tapOnly=0 meanA=0.00294160842895508 minR=0.202615449638973 maxR=92.1246987231048 grouped=203.078980260618 rounded=203 noTaps=203.078980260618 singleton=155.215230944183
+witnessStep n=64 j=0 tick=2363851875 split=1 tapOnly=0 owner=0 red=0.066650390625 a=0.066650390625 taps=0,0,0,0 edges=3 lightR=93.9943906565194 weight=1
+witnessStep n=64 j=1 tick=2364035625 split=1 tapOnly=0 owner=0 red=0.050994873046875 a=0.050994873046875 taps=0,0,0,0 edges=3 lightR=90.0147368995764 weight=1
+witnessStep n=64 j=2 tick=2364219375 split=1 tapOnly=0 owner=0 red=0.035308837890625 a=0.035308837890625 taps=0,0,0,0 edges=3 lightR=82.9156438785553 weight=1
+witnessStep n=64 j=3 tick=2364403125 split=1 tapOnly=0 owner=0 red=0.0196075439453125 a=0.0196075439453125 taps=0,0,0,0 edges=3 lightR=69.0923699273066 weight=1
+witnessStep n=64 j=4 tick=2364586875 split=1 tapOnly=0 owner=0 red=0.0117645263671875 a=0.0117645263671875 taps=0,0,0,0 edges=3 lightR=55.3608219952233 weight=1
+witnessStep n=64 j=5 tick=2364770625 split=1 tapOnly=0 owner=0 red=0.0039215087890625 a=0.0039215087890625 taps=0,0,0,0 edges=3 lightR=41.6136631330968 weight=1
+witnessStep n=64 j=6 tick=2364954375 split=1 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=3 lightR=27.6839590852915 weight=1
+witnessStep n=64 j=7 tick=2365138125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=13.4582893700533 weight=1
+witnessStep n=64 j=8 tick=2365321875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=9 tick=2365505625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=10 tick=2365689375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=11 tick=2365873125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=12 tick=2366056875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=13 tick=2366240625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=14 tick=2366424375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=15 tick=2366608125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=16 tick=2366791875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=17 tick=2366975625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=18 tick=2367159375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=19 tick=2367343125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=20 tick=2367526875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=21 tick=2367710625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=22 tick=2367894375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=23 tick=2368078125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=24 tick=2368261875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=25 tick=2368445625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=26 tick=2368629375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=27 tick=2368813125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=28 tick=2368996875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=29 tick=2369180625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=30 tick=2369364375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=31 tick=2369548125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=32 tick=2369731875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=33 tick=2369915625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=34 tick=2370099375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=35 tick=2370283125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=36 tick=2370466875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=37 tick=2370650625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=38 tick=2370834375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=39 tick=2371018125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=40 tick=2371201875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=41 tick=2371385625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=42 tick=2371569375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=43 tick=2371753125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=44 tick=2371936875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=45 tick=2372120625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=46 tick=2372304375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=47 tick=2372488125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=48 tick=2372671875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=49 tick=2372855625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=50 tick=2373039375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=51 tick=2373223125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=52 tick=2373406875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=53 tick=2373590625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=54 tick=2373774375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=55 tick=2373958125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=56 tick=2374141875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=57 tick=2374325625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=58 tick=2374509375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=59 tick=2374693125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=60 tick=2374876875 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=61 tick=2375060625 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=62 tick=2375244375 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+witnessStep n=64 j=63 tick=2375428125 split=0 tapOnly=0 owner=0 red=0 a=0 taps=0,0,0,0 edges=0 lightR=0.202615449638973 weight=1
+nestedAudit frame=201 n=64 visible=63432 calls=74034 ggx=6442
+timeResolve inspect pixels=1440 steps=92160 comparisons=90720 runs=10605 singleton=8696 longest=64 opaque=4260 clear=1057 skyOnly=0 viewsPerColour=6345 checked8=0 audit8ViewsPerColour=0
+witnessAt x=926 y=421 frame=201 n=64 runs=7 tapOnly=0 meanA=0.00294137001037598 minR=0.202615449638973 maxR=93.9943906565194 grouped=203.054563936446 rounded=203 noTaps=203.054563936446 singleton=155.192147622352
+nestedAudit frame=201 n=8 visible=7935 calls=9303 ggx=781
+timeResolve shared8 pixels=1440 steps=11520 comparisons=10080 runs=2845 singleton=1226 longest=8 opaque=1135 clear=1037 skyOnly=0 viewsPerColour=1710 checked8=1440 audit8ViewsPerColour=1710
+qualityScore 8mid-24mid C 201 n=1440 sse=10460.4188182415 rms=1.55608266006768 peak=59.2113318932786 signed=-59.2113318932786 at=926,421,R different=392 over1=75 rmsByte=1.57203571724573 signedByte=-59 atByte=926,421,R rmsY=0.00945918332913383 peakY=0.312913612218281
+qualityScore 8mid-64mid C 201 n=1440 sse=7346.93682622483 rms=1.30410115439155 peak=47.847463013862 signed=-47.847463013862 at=926,421,R different=410 over1=77 rmsByte=1.33159609046743 signedByte=-48 atByte=926,421,R rmsY=0.00763447038657713 peakY=0.238918932507999
+qualityScore 16mid-64mid C 201 n=1440 sse=2337.22212237955 rms=0.735543091490709 peak=26.2489393831073 signed=26.2489393831073 at=926,421,R different=247 over1=15 rmsByte=0.766787430102348 signedByte=26 atByte=926,421,R rmsY=0.00517750954283387 peakY=0.182335068987499
+qualityScore 24mid-64mid C 201 n=1440 sse=455.037652307949 rms=0.324550134626531 peak=11.3638688794166 signed=11.3638688794166 at=926,421,R different=161 over1=7 rmsByte=0.368304423199272 signedByte=11 atByte=926,421,R rmsY=0.00218971285015998 peakY=0.0739946797102814
+qualityScore 32mid-64mid C 201 n=1440 sse=109.10903950395 rms=0.158923636087889 peak=3.57416695792179 signed=-3.57416695792179 at=930,425,B different=153 over1=4 rmsByte=0.242001683495828 signedByte=-4 atByte=930,425,G rmsY=0.00101580822088152 peakY=0.0262092244872065
+qualityScore 8mid-64mid C jump n=1440 sse=12141.093600837 rms=1.6764362002555 peak=47.9853720680843 signed=-47.9853720680843 at=926,421,R different=796 over1=253 rmsByte=1.73044631365565 signedByte=-48 atByte=926,421,R rmsY=0.009797754183237 peakY=0.239841639050692
+qualityScore 16mid-64mid C jump n=1440 sse=2531.08414304406 rms=0.765440466127919 peak=26.0818265023734 signed=26.0818265023734 at=926,421,R different=474 over1=35 rmsByte=0.822147143719375 signedByte=26 atByte=926,421,R rmsY=0.0052644250050438 peakY=0.181316457270362
+qualityScore 24mid-64mid C jump n=1440 sse=683.862838645336 rms=0.397871314648032 peak=11.3846547469286 signed=11.3846547469286 at=926,421,R different=309 over1=15 rmsByte=0.473364631203129 signedByte=11 atByte=926,421,R rmsY=0.00252829785282796 peakY=0.0740986765283612
+qualityScore 32mid-64mid C jump n=1440 sse=194.223264367227 rms=0.212035584216176 peak=3.57416695792179 signed=-3.57416695792179 at=930,425,B different=306 over1=7 rmsByte=0.333333333333333 signedByte=-4 atByte=930,425,G rmsY=0.00127596160181008 peakY=0.0262092244872065
+PASS parallax-refine frames=2 sites=1440 peak_KiB=47116
