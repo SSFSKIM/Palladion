@@ -88,9 +88,9 @@ def snapshot(ev, keys, frame):
                      style[:3], style[3], style[4:7], style[7], style[8], z), strict=True))
 
 
-def fingerprint(ev, keys, frame):
-    return np.concatenate([np.r_[ev.points(k, frame).ravel(), ev.style(k, frame), ev.prop(k, "z_index", frame)]
-                           for k in keys])
+def fingerprint(ev, keys, frame, *, visible=None):
+    return np.concatenate([np.r_[ev.points(k, frame).ravel(), ev.style(k, frame), ev.prop(k, "z_index", frame),
+                                 ev.visible(k, frame) if visible is None else visible] for k in keys])
 
 
 def observe(value, added, cut):
@@ -141,6 +141,38 @@ def evaluated(exe, s, tmp, typeset):
     return ev
 
 
+def tree_script(setup, plays):
+    items = []
+    for i, args in enumerate(plays):
+        cut = "last" if i == len(plays) - 1 else f"cut{i + 1}"
+        items.append(args[0] if len(args) == 1 else f"P.Parallel({', '.join(args)})")
+        items.append(f"P.Wait(.5, key='{cut}')")
+    return [*setup, f"s.timeline = P.Sequential({', '.join(items)})"]
+
+
+def tree_checks(case, pending, ev, exe, tmp):
+    """An independently authored explicit tree; plain tree reads are of the base,
+    so compare the two packages, not Python after assigning s.timeline.
+    """
+    lines = tree_script(*case.program())
+    env = {}
+    plain_reads.HOOK[0] = None
+    try:
+        exec("\n".join(lines), env)
+        keys = key_handles(env["a"].family_members_with_points(), "original")
+        if case.composition == "replace":
+            env["target"].node.key = keys[0] = "target"
+    except REFUSALS as e:
+        return {"tree/script": dict(status="refused", **diagnostic(e))}
+    try:
+        tree = evaluated(exe, env["s"], tmp, case.carrier in (*TYPES, "row"))
+    except (*REFUSALS, AssertionError) as e:
+        return {"tree/package": dict(status="build_refused", **diagnostic(e))}
+    return {f"{cut}/tree": compare(fingerprint(ev, watched, ev.spans[cut][0]),
+                                    fingerprint(tree, keys, tree.spans[cut][0]))
+            for cut, watched, _ in pending}
+
+
 def script(case, exe, tmp):
     setup, plays = case.program()
     group = case.carrier in GROUPS
@@ -157,9 +189,12 @@ def script(case, exe, tmp):
         if "target" in env:
             env["target"].node.key = "target"
         try:
-            follower = P.Dot(a.live.get_center(), key="follower")
-            s.add(follower)
-            lines.append("s.add(P.Dot(a.live.get_center(), key='follower'))")
+            # Replacement introduces a new identity; unlike Transform, it
+            # does not rebind arbitrary live references to the old one.
+            follow = "target" if case.verb == "ReplacementTransform" or case.composition == "replace" else "a"
+            lines.append(f"s.add(P.Dot({follow}.live.get_center(), key='follower'))")
+            exec(lines[-1], env)
+            follower = follow
         except REFUSALS as e:
             cells["last/live"] = dict(status="refused", **diagnostic(e))
             follower = None
@@ -169,16 +204,22 @@ def script(case, exe, tmp):
             line = f"s.play({', '.join(args)})"
             lines.append(line)
             exec(line, env)
-            if case.composition == "replace":
+            if case.composition in ("replace", "live_owner"):
                 members[0], keys[0] = env["target"], "target"
             if case.verb == "ReplacementTransform":
                 keys = ["target"]
-            env["leaf"] = members[0]
+            if group or glyph:
+                first = "target" if case.composition in ("replace", "live_owner") else "a.family_members_with_points()[0]"
+                lines.append("leaf = " + first)
+                env["leaf"] = members[0]
+            lines.append(f"# {cut}")
             reads = READS + (() if glyph or group else PATH) + PAINT
             observed = {}
+            if group:
+                reads += ("leaf.get_center()", "mate.get_center()")
             for name in reads:
                 subject = "leaf" if name in PAINT and (group or glyph) else "a"
-                read = f"{subject}.{name}"
+                read = name if "." in name else f"{subject}.{name}"
                 try:
                     observed[name] = observe(eval(read, env), added, cut)
                 except REFUSALS as e:
@@ -198,18 +239,19 @@ def script(case, exe, tmp):
             s.play(P.Wait(.5, key=cut))
             lines.append(f"s.play(P.Wait(.5, key='{cut}'))")
             pending.append((cut, keys[:], observed))
-        if copy_keys:
+        if copy_keys or follower:
+            original = "target" if case.verb == "ReplacementTransform" else "a"
             lines.extend(["s.play(t.animate.set_value(.85))", "s.play(P.Wait(.5, key='tracker'))",
-                          "s.play(a.animate.shift(P.DOWN))", "s.wait(.5)"])
+                          f"s.play({original}.animate.shift(P.DOWN))", "s.wait(.5)"])
             exec("\n".join(lines[-4:]), env)
     except REFUSALS as e:
         cells["script"] = dict(status="refused", **diagnostic(e))
-        return lines, cells
+        return lines, {"script": cells["script"]}
     try:
         ev = evaluated(exe, s, tmp, glyph or case.carrier == "row")
     except (*REFUSALS, AssertionError) as e:
         cells["package"] = dict(status="build_refused", **diagnostic(e))
-        return lines, cells
+        return lines, {"package": cells["package"]}
     if case.verb == "Transform":
         # The source key is now hidden. A held morph is drawn by its own node.
         [ev.ids["held"]] = [str(n["id"]) for n in ev.nodes if "key" not in n
@@ -219,53 +261,133 @@ def script(case, exe, tmp):
     for cut, watched, observed in pending:
         frame = ev.spans[cut][0]
         want = snapshot(ev, watched, frame)
+        if group:
+            for name, k in zip(("leaf", "mate"), watched[:2], strict=True):
+                want[name + ".get_center()"] = snapshot(ev, [k], frame)["get_center()"]
         for name, get in observed.items():
             cells[f"{cut}/{name}"] = compare(get(ev, frame), want[name])
         if follower is not None:
-            cells[f"{cut}/live"] = compare(snapshot(ev, ["follower"], frame)["get_center()"], want["get_center()"])
-    if copy_keys:
+            center = want["leaf.get_center()"] if group and follower == "target" else want["get_center()"]
+            cells[f"{cut}/live"] = compare(snapshot(ev, ["follower"], frame)["get_center()"], center)
+    if copy_keys or follower:
         later = ev.spans["tracker"][0]
-        for label, when, expected in (("last", frame, frame), ("tracker", later, later), ("original", -1, later)):
-            cells[f"{label}/copy"] = compare(fingerprint(ev, copy_keys, when), fingerprint(ev, watched, expected))
+    if copy_keys:
+        # Count the copy once. A copy that coincides at first but follows a
+        # later tracker edit was NOT a correct answer on the baseline.
+        phases = {}
+        for label, when, expected in (("now", frame, frame), ("tracker", later, later), ("original", -1, later)):
+            phases[label] = compare(fingerprint(ev, copy_keys, when), fingerprint(ev, watched, expected, visible=True))
+        wrong = any(v["status"] == "mismatch" for v in phases.values())
+        cells["last/copy"] = dict(status="mismatch" if wrong else "match", phases=phases)
+    if follower is not None:
+        subject = watched[:1] if follower == "target" else watched
+        for label, when in (("tracker", later), ("original", -1)):
+            cells[f"{label}/live"] = compare(snapshot(ev, ["follower"], when)["get_center()"],
+                                              snapshot(ev, subject, when)["get_center()"])
+    if case.composition != "single":
+        cells.update(tree_checks(case, pending, ev, exe, tmp))
     return lines, cells
 
 
+def assessment(case, key, cell):
+    """Editorial labels, not frequencies from an author corpus. Knowable means
+    at this line, not that the SDK can cheaply prove the answer. None = no
+    accepted program whose read can be judged.
+    """
+    if case.composition in ("replace", "live_owner"):
+        why = "An edited row moves together; the label or next layout needs the new occupant."
+    elif case.verb in ("Transform", "ReplacementTransform"):
+        why = "Layout or reuse after a morph is ordinary choreography."
+    elif case.composition in ("same", "channels", "repaint"):
+        why = "Authors synchronize movement and paint, or two independent paint channels."
+    elif case.composition in ("after_position", "after_fill"):
+        why = "A captured parameter followed by another edit is ordinary sequential choreography."
+    elif case.argument == "tracker" or case.binding != "none":
+        why = "Reusing tracker-driven geometry or styling is natural for charts and annotations."
+    elif key.endswith("copy"):
+        why = "Duplicating a finished drawing for the next beat preserves the original."
+    else:
+        why = "Layout, measurement and style matching after a play are routine."
+    plausible = True
+    if key.endswith("points") and case.carrier == "plot":
+        plausible, why = False, "Inspecting raw plot control points is a specialist probe, not ordinary layout."
+    if key.endswith("z_index") and case.binding != "stroke":
+        plausible, why = False, "Reading the default stack index without a stacking edit is a control."
+    if key.endswith(("script", "package")):
+        knowable, basis = None, "No settled package cut: the script or build itself was rejected."
+    else:
+        knowable = True
+        basis = ("Fixed durations and literal initial tracker; no runtime input, external clock, bake or "
+                 "later write at this cut. A live binding can remain symbolic.")
+    cell.update(plausible=plausible, why=why, knowable=knowable, basis=basis)
+
+
 def run(programs, exe, tmp, baseline=None):
+    """One refused program/build is one result, not N hypothetical failed reads.
+    Otherwise count each distinct read, including the entire copy as one.
+    """
     start = time.monotonic()
     reports = {}
-    before = baseline["scripts"] if baseline else {}
     for case in programs:
+        old = baseline["scripts"][case.name]["cells"] if baseline else {}
         try:
             lines, cells = script(case, exe, tmp)
         finally:
             plain_reads.HOOK[0] = None
-        old = before.get(case.name, {}).get("cells", {})
         for key, cell in cells.items():
-            if cell["status"] == "refused":
-                cell["plausible"] = True
-                cell["why"] = "Reading or reusing a posed object to arrange the next beat."
-                cell["knowable"] = key != "script"
-            if old.get(key, {}).get("status") == "match" and cell["status"] == "refused":
-                cell["regression"] = True
-        reports[case.name] = dict(axes=asdict(case), script=lines, cells=cells)
+            if cell["status"] in ("refused", "build_refused"):
+                assessment(case, key, cell)
+                if key.endswith(("script", "package")):
+                    # A whole program can now be blocked, not just a getter.
+                    cell["regression"] = any(
+                        v["status"] == "match" and (not key.startswith("tree/") or k.endswith("/tree"))
+                        for k, v in old.items())
+                elif old.get(key, {}).get("status") == "match":
+                    cell["regression"] = True
+        states = {v["status"] for v in cells.values()}
+        status = next(k for k in ("mismatch", "build_refused", "refused", "match") if k in states)
+        reports[case.name] = dict(axes=asdict(case), script=lines, cells=cells, status=status)
+        if case.composition != "single":
+            reports[case.name]["tree"] = tree_script(*case.program())
     counts = Counter(cell["status"] for r in reports.values() for cell in r["cells"].values())
     counts["regressions"] = sum(bool(c.get("regression")) for r in reports.values() for c in r["cells"].values())
-    return dict(seconds=round(time.monotonic() - start, 2), counts=counts, scripts=reports)
+    scripts = Counter(r["status"] for r in reports.values())
+    scripts["regressions"] = sum(any(c.get("regression") for c in r["cells"].values()) for r in reports.values())
+    return dict(seconds=round(time.monotonic() - start, 2), counts=counts, script_counts=scripts, scripts=reports)
 
 
-def failures(report):
-    for name, row in report["scripts"].items():
-        for key, cell in row["cells"].items():
-            if cell["status"] == "mismatch" or cell.get("regression"):
-                yield f"{name}/{key}", cell
+def reproducer(row, keys):
+    """Author-side program. Put a failed getter at the cut where it was made;
+    copies and followers are already in the script. The CLI re-runs the oracle.
+    """
+    lines = list(row["script"])
+    for key in keys:
+        if "/" not in key:
+            continue
+        cut, name = key.split("/")
+        mark = f"# {cut}"
+        if mark not in lines or name in ("tree", "live"):
+            continue
+        if name == "copy":
+            if "saved = a.copy()" in lines:
+                continue
+            name = "copy()"
+        subject = "leaf" if name in PAINT and any(line.startswith("leaf =") for line in lines) else "a"
+        expr = name if "." in name else f"{subject}.{name}"
+        lines.insert(lines.index(mark) + 1, f"print({expr})")
+    if any("tree" in k for k in keys):
+        lines.extend(["# Explicit counterpart", *row["tree"]])
+    return "\n".join(lines)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--baseline", type=Path)
-    ap.add_argument("--only", default="")
+    ap.add_argument("--baseline", type=Path, help="report from the same generator against the earlier SDK")
+    ap.add_argument("--only", default="", help="program name or substring")
     ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--quiet", action="store_true", help="summary only; all programs are still in the JSON")
+    ap.add_argument("--check", action="store_true", help="return nonzero on mismatch or a new refusal")
     args = ap.parse_args()
     baseline = json.loads(args.baseline.read_text()) if args.baseline else None
     programs = [c for c in dict.fromkeys(SMOKE if args.fast else cases()) if args.only in c.name]
@@ -282,13 +404,19 @@ def main():
             stack.callback(Client().stop, wait=10)
         report = run(programs, os.environ["PALLADION_PLD_IR"], root, baseline)
     args.out.write_text(json.dumps(report, indent=2) + "\n")
-    print("scripts", *STATES, "regressions", "seconds")
-    print(len(programs), *(report["counts"][k] for k in (*STATES, "regressions")), report["seconds"])
-    for key, cell in failures(report):
-        print(key, cell)
-    if args.only:
-        for row in report["scripts"].values():
-            print("\n".join(row["script"]))
+    print("unit", *STATES, "regressions", f"({report['seconds']} s)")
+    for unit, counts in (("scripts", report["script_counts"]), ("cells", report["counts"])):
+        print(unit, *(counts[k] for k in STATES), counts["regressions"] if baseline else "-")
+    if not args.quiet:
+        for name, row in report["scripts"].items():
+            failed = {k: v for k, v in row["cells"].items() if v["status"] == "mismatch" or v.get("regression")}
+            if failed or args.only:
+                print(name)
+                for key, cell in failed.items():
+                    print(key, cell)
+                print(reproducer(row, failed))
+    if args.check and (report["counts"]["mismatch"] or report["counts"]["regressions"]):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
