@@ -52,3 +52,88 @@ and all self-checks. Realize the same requested instants in bounded
 groups where the snapshot representation permits it, and report any
 window that cannot be admitted. No wall-time or native performance
 claim follows from this controller.
+
+## Outcome
+
+**Carry 16mid forward as a separate quality option in the CPU
+experiments. Do not replace the preset.** It reduced the error in
+frame-to-frame changes in all three smoothly moving pairs, without
+losing or adding a single strong narrow extremum (threshold 16)
+in any of the ten frames. The other two pairs tied at every tested
+rate. The result concerns the five windows chosen above, not all
+animation and not elapsed time.
+
+[Full receipt](holdout-full.counts), [score definitions and zoom
+detail](../../../../perf/c11/pq_incremental/n1/holdout_score.md).
+Each triple is 8left / 8mid / 16mid. Jump RMS is in continuous
+RGB codes over all pixels. The >1 count instead rounds each endpoint
+before subtracting; any channel qualifies.
+
+| Pair | Jump RMS | Jump off by >1, pixels | Peak absolute jump error, codes |
+|---|---:|---:|---:|
+| Parallax | 2.748 / .849 / .197 | 150,527 / 45,717 / 15,154 | 84.36 / 36.10 / 11.54 |
+| Zoom | 2.845 / .655 / .190 | 28,658 / 18,935 / 7,986 | 100.37 / 40.55 / 11.94 |
+| Pulse | .710 / .103 / .033 | 6,545 / 1,356 / 522 | 46.83 / 14.29 / 5.22 |
+| Frame table | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Held | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+
+The lower RMS at **eight** is not a uniform improvement. On the
+zoom, 8mid missed 1,934 of the reference's 38,869 rounded changes
+between pictures; 8left missed 1,386. At 16mid that fell to 191.
+Even at 16mid the pulse lost seven weak extrema under the threshold-1
+test. These are not object counts.
+
+### What happened inside each exposure?
+
+The separate `holdWithin` diagnostic compares consecutive instantaneous
+composited linear RGB values before integration, not point alpha, owners
+or rounded frame differences. Count a varying site once per exposure,
+then sum the two exposures. A miss here means the 64 samples vary but
+all of the candidate's samples agree. Even very small differences
+count. Conversely 16mid saw variation absent from 64mid at nine
+parallax sites and two zoom sites: the grids are not nested.
+
+| Pair | Varying at 64mid | Misses at 8left / 8mid / 16mid | Incorrect picks using first 8mid |
+|---|---:|---:|---:|
+| Parallax | 420,512 | 19,719 / 18,481 / 7,751 | 15,373 |
+| Zoom | 54,323 | 3,239 / 3,100 / 736 | 2,749 |
+| Pulse | 9,793 | 827 / 741 / 344 | 418 |
+| Frame table | 96,113 | 0 / 0 / 0 | 0 |
+| Held | 0 | 0 / 0 / 0 | 0 |
+
+The frame-table pair is **not static**. Its [rounded frame
+index](../../../../perf/c11/library/standing_wave/scene.py#L250)
+switches at the midpoint. All three schedules captured the same
+mixture, and both endpoint images matched 64mid. Four 16-step
+reference batches per exposure each collapsed to a single stored
+step, while a single 16mid batch spanning the switch stored 16.
+The pair therefore took **8** full reference resolves versus **32**
+at 16mid. Exploit adjacent identical poses before preparing strips;
+do not assume the sample count predicts the work. The held pair
+matched at both endpoints too, with only two 16mid solves.
+
+Opening-only selection matched all **20,736,000** labels in the
+independent 8left check. Using the first centre instead would change
+18,540. See [what still needs an opening](CLOCKS.md).
+
+### Reproduction and limits
+
+Source `1c3d0d852`, Linux release, `pq-holdout palladiond pld-ir`.
+On one pinned CPU at nice 18 with a private short TMPDIR,
+PALLADION_ROOT set and `ulimit -v 1048576`, run
+`tools/env python3 -Bu perf/c11/pq_incremental/n1/holdout.py SHOT FIRST`
+once per row. The program checks the source, SDK timeline, package,
+ordinary eight-step keys, full snapshot and independent realizations.
+The 64mid groups carry open runs across boundaries. Where a resource
+could switch representation, all 64 ticks are checked before slicing.
+This is not a monolithic 64-step snapshot or key.
+
+An earlier pair of [measurements](holdout.counts) ended with the guest
+guard yielding after the zoom driver passed (shell status 77). Review
+also found that frame differences alone could not answer the within-
+exposure question. The complete run adds that diagnostic, checks the
+inherited address-space ceiling and resets retained strip capacity per
+arm. Scores, opening checks and frame identities matched the original
+two rows. All five complete runs exited cleanly; highest child RSS
+574,024 KiB. These work counts include neither a native comparison nor
+a measurement of how long the extra opening costs.
