@@ -57,6 +57,9 @@ inline bool eligible(Material a,Material b){
     return a.opacity>0&&a.opacity<=1&&b.opacity>0&&b.opacity<=1&&
            (a.opacity==1)==(b.opacity==1);
 }
+} // namespace residual
+#include "brush.h"
+namespace residual {
 inline void revise(World& world,int frame){
     Picture film(siteCount);
     Tile cold;
@@ -90,10 +93,15 @@ inline void revise(World& world,int frame){
             ++selected;
         }
         Tile patch;
+        Brush brush;
         for(int j=0;j<8;++j){
             Camera c(world,width,frame+j/15.);
             patch.fixed(c,[&](Pixel p,auto& row){
-                film[site(p)].consume(c,j,row);
+                brush.begin(p);
+                film[site(p)].consume(c,j,row,[&](int k,int draw,Material m,V n,V view){
+                    return brush.capture(k,draw,m,n,view);
+                });
+                brush.end();
                 entries+=row.candidates;
             },&requests);
         }
@@ -121,6 +129,25 @@ inline void revise(World& world,int frame){
         curved::insist(changes&&codeMissed&&changes<=selected&&selected<siteCount,"inert material control");
         patch.print(selected*8,entries,4*entries);
         baseline=std::move(edited);
+        // Subsequent edit changes both paint and transmission for
+        // the pane. The world is fixed except the same material.
+        auto next=d.m;
+        if(id==5)next.emission={2,.125,3.5};
+        else{next.base={.8,.35,.02};next.opacity=.125;}
+        auto rough=next;rough.rough+=.125;
+        curved::insist(!brush.accepts(id,rough)&&!brush.accepts(id,unsafe)&&brush.accepts(id,next),
+                       "brush admitted stale lighting");
+        d.m=next;
+        brush.run(film,world);
+        auto fresh=reference(world,frame);
+        long affected=0;
+        for(int i=0;i<siteCount;++i){
+            affected+=!same(baseline[i],fresh[i]);
+            curved::insist(same(film[i],fresh[i])&&
+                           same(film[i].exposure.code(),fresh[i].exposure.code()),"brush replay drift");
+        }
+        curved::insist(affected>0,"inert brush edit");
+        baseline=std::move(fresh);
     }
     cout<<"relightPASS frame="<<frame<<'\n';
 }

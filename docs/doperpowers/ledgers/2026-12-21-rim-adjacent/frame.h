@@ -7,7 +7,9 @@ struct FilmRun {
     int opening=-1;
     uint16_t layers=0;
     long shades=0;
-    void consume(const Camera& c,int j,auto& row){
+    static V normalShade(int,int,Material m,V n,V view){return ::shade(m,n,view).total();}
+    template<class Apply=decltype(&normalShade)>
+    void consume(const Camera& c,int j,auto& row,Apply apply=normalShade){
         Film pose;
         for(int k=0;k<4;++k){
             auto& hits=row.hits[k];
@@ -20,7 +22,7 @@ struct FilmRun {
                 curved::insist(draw.id==h.draw,"material key changed");
                 layers|=uint16_t(1u<<h.draw);
                 const auto& m=draw.m;
-                pose.add({::shade(m,h.normal,view).total(),1},.25*through*m.opacity);
+                pose.add({apply(k,h.draw,m,h.normal,view),1},.25*through*m.opacity);
                 ++shades;
                 through*=1-m.opacity;
                 if(!through)break;

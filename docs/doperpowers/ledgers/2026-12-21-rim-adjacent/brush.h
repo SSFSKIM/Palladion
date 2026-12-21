@@ -1,0 +1,69 @@
+#pragma once
+namespace residual {
+// Private fixed-roughness split of film.h::shade. Preserve intermediate
+// rounding, including the order of multiplying base, E and diffuse.
+struct Terms {
+    double diffuse=-1,specular=0;
+    static Terms build(double rough,V n,V view){
+        const double nl=dot(n,sun);
+        if(nl<=0)return {};
+        const double nv=max(dot(n,view),1e-4);
+        const V h=normalize(sun+view);
+        const double nh=clamp(dot(n,h),0.,1.),vh=clamp(dot(view,h),0.,1.);
+        const double a2=sq(max(.002,sq(rough)));
+        const double D=a2/(kPi*sq(1+nh*nh*(a2-1)));
+        const double g=nl*sqrt(nv*nv*(1-a2)+a2)+nv*sqrt(nl*nl*(1-a2)+a2);
+        const double F=.04+.96*pow(1-vh,5);
+        return {nl*(1-F)/kPi,nl*F*D*.5/max(1e-7,g)};
+    }
+    V apply(Material m)const{
+        V other=m.emission+V{.08,.09,.11}*(m.base*.96+V{.04,.04,.04});
+        if(diffuse<0)return other;
+        return other+m.base*E*diffuse+E*specular;
+    }
+};
+struct Brush {
+    vector<Terms> terms;
+    vector<uint8_t> ops;
+    vector<uint16_t> slots;
+    void begin(Pixel p){
+        slots.push_back(uint16_t(site(p)));
+    }
+    V capture(int lane,int id,Material m,V n,V view){
+        curved::insist(id>0&&id<=13&&lane>=0&&lane<4,"brush opcode");
+        ops.push_back(uint8_t(16*lane+id));
+        const auto t=Terms::build(m.rough,n,view);
+        terms.push_back(t);
+        return t.apply(m);
+    }
+    void end(){ops.push_back(0);}
+    bool accepts(int,Material)const{return true;}
+    void run(Picture& film,const World& world)const{
+        curved::insist(slots.size()%8==0,"brush incomplete");
+        const size_t count=slots.size()/8;
+        size_t op=0,term=0;
+        for(size_t i=0;i<slots.size();++i){
+            const int j=int(i/count);
+            auto& out=film.at(slots[i]);
+            if(!j)out={};
+            if(!j)out.opening=0;
+            Film pose;
+            int lane=-1;
+            double through=1;
+            for(int code=ops.at(op++);code;code=ops.at(op++)){
+                const int k=code>>4,id=code&15;
+                if(lane!=k){through=1;lane=k;}
+                if(!j&&!k&&!out.opening)out.opening=id;
+                const auto& m=world.draws.at(id-1).m;
+                const auto value=terms.at(term++).apply(m);
+                out.layers|=uint16_t(1u<<id);
+                ++out.shades;
+                pose.add({value,1},.25*through*m.opacity);
+                through*=1-m.opacity;
+            }
+            out.exposure.add(pose,(j?2.:1.)/15);
+        }
+        curved::insist(op==ops.size()&&term==terms.size(),"brush unconsumed operations");
+    }
+};
+} // namespace residual
