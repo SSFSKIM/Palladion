@@ -5,6 +5,7 @@ namespace residual {
 struct FilmRun {
     Film exposure;
     int opening=-1;
+    uint16_t layers=0;
     long shades=0;
     void consume(const Camera& c,int j,auto& row){
         Film pose;
@@ -17,6 +18,7 @@ struct FilmRun {
             for(const auto& h:hits){
                 const auto& draw=*c.poses.at(h.draw-1).d;
                 curved::insist(draw.id==h.draw,"material key changed");
+                layers|=uint16_t(1u<<h.draw);
                 const auto& m=draw.m;
                 pose.add({::shade(m,h.normal,view).total(),1},.25*through*m.opacity);
                 ++shades;
@@ -37,6 +39,7 @@ struct FilmRun {
             const V view=normalize(ray)*(-1);
             double through=1;
             for(const auto& h:hits){
+                layers|=uint16_t(1u<<h.draw);
                 const auto& m=faces[h.at].draw->m;
                 pose.add({::shade(m,h.normal,view).total(),1},.25*through*m.opacity);
                 ++shades;

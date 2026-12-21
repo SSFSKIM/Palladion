@@ -5,7 +5,7 @@ using Picture=vector<FilmRun>;
 inline int site(Pixel p){return p.first+width*p.second;}
 inline bool same(V a,V b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
 inline bool same(const FilmRun& a,const FilmRun& b){
-    return a.opening==b.opening&&a.shades==b.shades&&a.exposure.w==b.exposure.w&&
+    return a.opening==b.opening&&a.layers==b.layers&&a.shades==b.shades&&a.exposure.w==b.exposure.w&&
            same(a.exposure.L,b.exposure.L);
 }
 inline Picture reference(const World& world,int frame){
@@ -20,6 +20,43 @@ inline Picture reference(const World& world,int frame){
     }
     return out;
 }
+// Only material edits, same poses, culling convention, opaque stops
+// and local shading. A changed transparency class requires a rebuild.
+struct EditIndex {
+    struct Item {uint16_t tile;uint64_t bits;};
+    array<vector<Item>,14> list;
+    long scans=0,posted=0;
+    explicit EditIndex(const Picture& film){
+        for(int y=0;y<height;y+=8)for(int x=0;x<width;x+=8){
+            array<uint64_t,14> bits{};
+            for(int j=0;j<64;++j){
+                Pixel p{x+j%8,y+j/8};
+                if(p.second>=height)continue;
+                ++scans;
+                for(unsigned m=film[site(p)].layers;m;m&=m-1){
+                    bits.at(std::countr_zero(m))|=uint64_t{1}<<j;
+                    ++posted;
+                }
+            }
+            for(int i=1;i<=13;++i)if(bits[i])
+                list[i].push_back({uint16_t(site({x,y})),bits[i]});
+        }
+    }
+    void print()const{
+        size_t storage=sizeof(*this),count=0;
+        for(const auto& v:list){
+            storage+=v.capacity()*sizeof(Item);
+            count+=v.size();
+        }
+        cout<<"relightIndex scans="<<scans<<" posted="<<posted<<" items="<<count
+            <<" retained_B="<<storage<<" maskPayload_B="<<siteCount*sizeof(uint16_t)
+            <<" filmStride_B="<<sizeof(FilmRun)<<'\n';
+    }
+};
+inline bool eligible(Material a,Material b){
+    return a.opacity>0&&a.opacity<=1&&b.opacity>0&&b.opacity<=1&&
+           (a.opacity==1)==(b.opacity==1);
+}
 inline void revise(World& world,int frame){
     Picture film(siteCount);
     Tile cold;
@@ -27,25 +64,64 @@ inline void revise(World& world,int frame){
         Camera c(world,width,frame+j/15.);
         cold.fixed(c,[&](Pixel p,auto& row){film[site(p)].consume(c,j,row);});
     }
+    const EditIndex index(film);
+    index.print();
     auto baseline=reference(world,frame);
     for(int i=0;i<siteCount;++i)curved::insist(same(film[i],baseline[i]),"base drift");
-    // Local emission change on moving opaque sphere. No indirect
-    // lighting or shadows in this shader. Only the material changes.
-    auto& m=world.draws.at(4).m;
-    curved::insist(world.draws.at(4).id==5&&m.opacity==1,"missing light");
-    m.emission={.25,1.75,6};
-    vector<bool> redo(siteCount);
-    long selected=0,changes=0,missed=0;
-    for(int i=0;i<siteCount;++i){
-        redo[i]=film[i].opening==5;
-        selected+=redo[i];
+    // Two sequential revisions. Draw 12 shares its plane with 13,
+    // so a first-hit tag is especially poor evidence of its colour.
+    for(int id:{5,12}){
+        auto& d=world.draws.at(id-1);
+        auto m=d.m;
+        curved::insist(d.id==id,"draw identity changed");
+        if(id==5)m.emission={.25,1.75,6};
+        else{m.opacity=.8;m.base={.2,.7,.3};}
+        auto unsafe=m;
+        unsafe.opacity=m.opacity==1?.5:1;
+        curved::insist(!eligible(d.m,unsafe)&&eligible(d.m,m),"material admission");
+        d.m=m;
+        // Reset only the affected output words; re-evaluate each in
+        // order from all eight poses, without a previous-pose cache.
+        long selected=0,shades=0,entries=0;
+        const auto& requests=index.list.at(id);
+        for(auto item:requests)for(auto bits=item.bits;bits;bits&=bits-1){
+            const int j=std::countr_zero(bits);
+            film.at(item.tile+j%8+width*(j/8))={};
+            ++selected;
+        }
+        Tile patch;
+        for(int j=0;j<8;++j){
+            Camera c(world,width,frame+j/15.);
+            patch.fixed(c,[&](Pixel p,auto& row){
+                film[site(p)].consume(c,j,row);
+                entries+=row.candidates;
+            },&requests);
+        }
+        // Post-seal fresh evaluation over the entire picture, including
+        // every skipped site and all eight contributions per pixel.
+        auto edited=reference(world,frame);
+        long changes=0,missed=0,codeChanges=0,codeMissed=0;
+        auto rgb=[](V c){
+            return array<int,3>{int(floor(c.x+.5)),int(floor(c.y+.5)),int(floor(c.z+.5))};
+        };
+        for(int i=0;i<siteCount;++i){
+            const auto& a=film[i];const auto& b=edited[i];
+            const V x=a.exposure.code(),y=b.exposure.code();
+            curved::insist(same(a,b)&&same(x,y)&&isfinite(dot2(x))&&a.layers==baseline[i].layers,
+                           "material replay changed film or dependencies");
+            const bool first=baseline[i].opening==id;
+            if(a.layers&(1u<<id))shades+=a.shades;
+            if(!same(baseline[i],b)){++changes;missed+=!first;}
+            if(rgb(x)!=rgb(baseline[i].exposure.code())){++codeChanges;codeMissed+=!first;}
+        }
+        cout<<"relight frame="<<frame<<" id="<<id<<" tiles="<<requests.size()
+            <<" selected="<<selected<<" changed="<<changes<<" missedByOpening="<<missed
+            <<" codes="<<codeChanges<<" codeMissed="<<codeMissed<<" shades="<<shades
+            <<" rays="<<selected*32<<" faceTests="<<4*entries<<'\n';
+        curved::insist(changes&&codeMissed&&changes<=selected&&selected<siteCount,"inert material control");
+        patch.print(selected*8,entries,4*entries);
+        baseline=std::move(edited);
     }
-    auto edited=reference(world,frame);
-    for(int i=0;i<siteCount;++i){
-        if(!same(baseline[i],edited[i])){++changes;missed+=!redo[i];}
-    }
-    cout<<"relight frame="<<frame<<" selected="<<selected<<" changed="<<changes
-        <<" missed="<<missed<<'\n';
-    curved::insist(changes&&!missed,"opening-only material map lost shading");
+    cout<<"relightPASS frame="<<frame<<'\n';
 }
 } // namespace residual

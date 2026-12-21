@@ -323,17 +323,18 @@ public:
     };
     long streamMax=0,streamDepth=0,streamHits=0;
     bool streamed=false;
-    template<class Publish>
-    void fixed(const Camera& c,Publish publish){
+    struct Region {int tile;Mask bits;};
+    template<class Publish,class Requests=vector<Region>>
+    void fixed(const Camera& c,Publish publish,const Requests* requests=nullptr){
         wallControls();
         streamed=true;
         array<Bundle,64> rows;
-        for(int y=0;y<c.height;y+=8)for(int x=0;x<c.width;x+=8){
+        auto process=[&](int x,int y,Mask wanted){
             Mask mask=0;
             ++tiles;
             for(int j=0;j<64;++j){
                 Pixel p{x+j%8,y+j/8};
-                if(p.first>=c.width||p.second>=c.height)continue;
+                if(p.first>=c.width||p.second>=c.height||!(wanted&(Mask{1}<<j)))continue;
                 mask|=Mask{1}<<j;
                 auto& row=rows[j];
                 row.candidates=0;
@@ -397,6 +398,11 @@ public:
                 publish(p,row);
             }
             unique+=long(distinct.size());
+        };
+        if(requests){
+            for(auto item:*requests)process(item.tile%c.width,item.tile/c.width,item.bits);
+        }else{
+            for(int y=0;y<c.height;y+=8)for(int x=0;x<c.width;x+=8)process(x,y,~Mask{0});
         }
         noMaterialization();
     }
