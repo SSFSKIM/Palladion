@@ -1922,7 +1922,7 @@ TEST(RecycleNeeded, AViewNotDeclaredRecyclableSaysSo) {
       std::uint32_t said = 0;
       for (const Unit& u : in.instance->units)
         for (const NeededInput& x : u.needed) said += x.verdict == Verdict::NotRecyclable;
-      if (a == Answer::Publish) EXPECT_EQ(said, 8u);
+      EXPECT_EQ(said, 8u);
       EXPECT_EQ(in.instance->print().find("produced elsewhere"), std::string::npos);
       Runner run(*d->w->td);
       std::string e;
