@@ -226,7 +226,7 @@ class ParametricFunction(Mobject):
         self._has_cuts = False
         if (_pieces is not None or discontinuities is not None) and not self._ranged():
             times = self._piece_times(_pieces)
-            self._has_cuts = times != self._times
+            self._has_cuts = _pieces is not None or times != self._times
             self._times = times
             self.t_min, self.t_max = times[0], times[-1]
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
