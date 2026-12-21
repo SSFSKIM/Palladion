@@ -1,5 +1,8 @@
 #pragma once
 #include "retime.h"
+#include "envelope.h"
+#include "repost.h"
+#include "delta.h"
 namespace residual {
 using Dirty=vector<Tile::Region>;
 inline Camera moved(const World& world,int frame,int variant,int j){
@@ -32,14 +35,38 @@ inline void ties(){
 }
 inline void moveStudy(const World& world,int frame){
     ties();
-    Picture film=snapshot(world,frame,0);
+    repostControls();
+    envelopeControls(Camera(world,width,frame));
+    const Picture original=snapshot(world,frame,0);
+    Picture film=original;
     EditIndex index(film);
     int prior=0;
     for(int next:{1,2,3,3,0}){
-        Dirty request;
-        if(prior!=next)for(auto item:index.list.at(5))request.push_back({item.tile,item.bits});
-        // Whole-frame scalar oracle, never input to selection.
-        const auto fresh=snapshot(world,frame,next);
+        // Only draw 5's translation can change. Filter by the
+        // actual pose, not variant identity or playing time.
+        Envelope cover;
+        for(int j=0;j<8;++j){
+            auto a=moved(world,frame,prior,j),b=moved(world,frame,next,j);
+            if(same(a.poses[4].origin,b.poses[4].origin))continue;
+            cover.add(a,5);cover.add(b,5);
+        }
+        const Dirty request=cover.requests();
+        cover.print();
+        const Picture before=film; // audit and separate viewer initialization
+        Tile patch;
+        long entries=0;
+        if(!request.empty())for(int j=0;j<8;++j){
+            const auto c=moved(world,frame,next,j);
+            patch.fixed(c,[&](Pixel p,auto& row){
+                auto& out=film.at(site(p));
+                if(!j)out={};
+                out.consume(c,j,row);
+                entries+=row.candidates;
+            },&request);
+        }
+        repost(index,film,request);
+        // The no-op and return have existing whole-frame witnesses.
+        const auto fresh=next==0?original:prior==next?before:snapshot(world,frame,next);
         int changed=0,picks=0,missed=0,lost=0,arrived=0,selected=0;
         vector<bool> marked(siteCount);
         for(auto item:request)for(auto bits=item.bits;bits;bits&=bits-1){
@@ -48,7 +75,7 @@ inline void moveStudy(const World& world,int frame){
             marked[i]=true;++selected;
         }
         for(int i=0;i<siteCount;++i){
-            const auto& a=film[i];const auto& b=fresh[i];
+            const auto& a=before[i];const auto& b=fresh[i];
             if(!same(a,b)){
                 ++changed;missed+=!marked[i];
                 picks+=a.opening!=b.opening;
@@ -64,8 +91,22 @@ inline void moveStudy(const World& world,int frame){
                        "motion control inert or dense");
         if(prior==0&&next==1)curved::insist(!picks&&arrived,"shutter-only change missing");
         if(prior==1&&next==2)curved::insist(picks,"opening change missing");
-        if(next==3)curved::insist(EditIndex(fresh).list[5].empty(),"sphere still visible");
+        if(selected)patch.print(selected*8,entries,4*entries);
+        for(int i=0;i<siteCount;++i)
+            curved::insist(same(film[i],fresh[i])&&same(film[i].exposure.code(),fresh[i].exposure.code()),
+                           "motion film mismatch");
+        const EditIndex expected(fresh);
+        curved::insist(index.posted==expected.posted,"motion census mismatch");
+        for(int id=1;id<=13;++id){
+            const auto& a=index.list[id];const auto& b=expected.list[id];
+            curved::insist(a.size()==b.size(),"motion index size");
+            for(size_t i=0;i<a.size();++i)
+                curved::insist(a[i].tile==b[i].tile&&a[i].bits==b[i].bits,"motion index mismatch");
+        }
+        if(next==3)curved::insist(index.list[5].empty(),"sphere still visible");
+        delta(before,film,request);
         prior=next;
     }
+    cout<<"movePASS frame="<<frame<<'\n';
 }
 } // namespace residual
