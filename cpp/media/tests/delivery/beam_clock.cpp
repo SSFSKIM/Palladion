@@ -61,6 +61,34 @@ static_assert(std::endian::native==std::endian::little && sizeof(pqbeam::Edge)==
 void need(bool ok,const char* what) { if (!ok) throw std::runtime_error(what); }
 
 #ifdef PQ_STREAM_CLOCK
+template<int Count> constexpr int slot(int j) {
+  static_assert(Count==K || Count==2*K);
+  if constexpr (Count==K) return 6*j+3;
+  else return 6*(j/2)+(j%2 ? 5 : 1);
+}
+
+// Synchronous callback. An exception while writing leaves the packet
+// unsealed. Invalid calls are terminal even if playback catches them.
+class Delivery {
+  enum Stage { Fresh, InCentres, Preview, InSides, Done, Failed } stage=Fresh;
+  void expect(bool ok) {
+    if (!ok) {
+      stage=Failed;
+      throw std::logic_error("expected centres then sides once each");
+    }
+  }
+ public:
+  void begin(bool sides) {
+    expect(stage==(sides ? Preview : Fresh));
+    stage=sides ? InSides : InCentres;
+  }
+  void seal() {
+    expect(stage==InCentres || stage==InSides);
+    stage=stage==InCentres ? Preview : Done;
+  }
+  void complete() { expect(stage==Done); }
+};
+
 // Check against the independently ordered odd positions in CLOCK48:
 // each consecutive triple is left side, centre, right side.
 static_assert([] {
@@ -123,8 +151,8 @@ struct Proof {
     hashes.insert(hashes.end(),hash.bytes.begin(),hash.bytes.end());
     bytes+=slab.size();
   }
-  void report(int frame) const {
-    need(hashes.size()==32*S,"incomplete slabs");
+  void report(int frame,int count=S) const {
+    need(hashes.size()==32*size_t(count),"incomplete slabs");
     std::cout<<"clockProof frame="<<frame<<" digest="<<ir::blake3(hashes).hex()<<'\n'
              <<"clockAudit hash_input_B="<<bytes+hashes.size()
              <<" scratch_B="<<slab.capacity()+hashes.capacity()<<'\n';
@@ -133,8 +161,8 @@ struct Proof {
 
 // Independent of partition and FlatBuffer layout. Bind each step's
 // canonical draws plus the entity words omitted from semantic keys.
-struct Steps {
-  std::array<ir::Hash,S> values{};
+template<int Count> struct Steps {
+  std::array<ir::Hash,Count> values{};
   ir::Hash view{},tier{};
   size_t groups=0,bytes=0,max_bytes=0,draws=0;
   const schema::FrameSnapshot& accept(const std::vector<uint8_t>& data,
@@ -171,7 +199,7 @@ struct Steps {
     return snap;
   }
   void report(int frame,int batch) const {
-    need(groups*batch==S,"incomplete groups");
+    need(groups*batch==Count,"incomplete groups");
     std::vector<uint8_t> chain;
     auto push=[&](const ir::Hash& hash) {
       need(!hash.is_zero(),"missing step hash");
@@ -186,16 +214,19 @@ struct Steps {
   }
 };
 
-void send(const eval::SceneEvaluator& e,const char* path) {
+template<int Count,int Group>
+size_t send(const eval::SceneEvaluator& e,const char* path,auto schedule,auto bind) {
+  static_assert(Count%Group==0 && (Group==8 || Group==16));
   need(!std::filesystem::exists(path),"existing CLOCK");
-  ClockWriter out(path);
+  wire::ClockWriter<Count> out(path);
   pqbeam::TimeHistory history;
   t::ThreadPool pool(1);
   t::StripBuilder builder(pool);
   t::StripBuffer stock;
   for (int f=0;f<N;++f) {
     const int frame=A+f;
-    auto ticks=clock_for(e,frame,S);
+    const auto ticks=schedule(frame);
+    need(ticks.size()==Count,"wrong packet schedule");
     size_t fetch=0,draws=0,segments=0,commands=0,points=0;
     auto resource=[&](const schema::Hash256& h) {
       ir::Hash hash;
@@ -205,16 +236,17 @@ void send(const eval::SceneEvaluator& e,const char* path) {
       return value;
     };
     Proof proof;
-    Steps steps;
-    for (int start=0;start<S;start+=Batch) {
-      const auto group=std::span<const Tick>(ticks).subspan(start,Batch);
+    Steps<Count> steps;
+    for (int start=0;start<Count;start+=Group) {
+      const auto group=std::span<const Tick>(ticks).subspan(start,Group);
       auto bytes=eval::clock_slice(e,group);
       const auto& snap=steps.accept(bytes,group,start,1);
+      bind(f,steps.view,steps.tier);
       t::OverlayLists lists;
       t::overlay_lists(snap,W,H,resource,t::kFlattenTolerance,lists);
-      need(lists.steps.size()==Batch,"missing expanded steps");
+      need(lists.steps.size()==Group,"missing expanded steps");
       for (const auto& p:lists.paths) points+=p.points().size();
-      for (int k=0;k<Batch;++k) {
+      for (int k=0;k<Group;++k) {
         const int j=start+k;
         const auto& list=lists.steps[k];
         need(!list.draws.empty() && list.width==W && list.height==H,"display list");
@@ -230,20 +262,90 @@ void send(const eval::SceneEvaluator& e,const char* path) {
         out.add(f,j,ticks[j],rows);
       }
     }
-    steps.report(frame,Batch);
+    steps.report(frame,Group);
     std::cout<<"clockFrame frame="<<frame<<" count="<<ticks.size()<<" first="<<ticks.front()
              <<" last="<<ticks.back()<<" end="<<e.grid().frame_start(frame+1)
              <<" resource_B="<<fetch
              <<" expanded_draws="<<draws<<" points="<<points<<" segments="<<segments
              <<" commands="<<commands<<'\n';
-    proof.report(frame);
+    proof.report(frame,Count);
   }
   const auto n=out.finish();
   need(n && n==std::filesystem::file_size(path),"clock file size");
   history.report();
-  std::cout<<"clockOutput bytes="<<n<<" records="<<N*S*M<<'\n';
+  std::cout<<"clockOutput bytes="<<n<<" records="<<N*Count*M<<'\n';
+  return n;
 }
 
+#ifdef PQ_STREAM_CLOCK
+void stream(const eval::SceneEvaluator& e,const char* centres,const char* sides) {
+  namespace fs=std::filesystem;
+  auto absent=[](const char* path) {
+    need(fs::symlink_status(path).type()==fs::file_type::not_found,"occupied stream output");
+  };
+  auto target=[&](const char* name) {
+    const auto p=fs::absolute(name);
+    need(p.has_filename() && fs::is_directory(p.parent_path()),"invalid stream output");
+    absent(name);
+    return fs::canonical(p.parent_path())/p.filename();
+  };
+  need(target(centres)!=target(sides),"aliased stream outputs");
+
+  // SDK timestamps only. No snapshot, drawing or complementary packet
+  // is prepared before the corresponding playback request.
+  std::array<std::vector<Tick>,N> grid;
+  for (int f=0;f<N;++f) grid[f]=clock_for(e,A+f,S);
+  std::array<ir::Hash,N> views{},tiers{};
+  auto produce=[&]<int Count>(const char* path) {
+    constexpr bool pilot=Count==K;
+    auto schedule=[&](int frame) {
+      std::array<Tick,Count> ticks;
+      for (int j=0;j<Count;++j) ticks[j]=grid.at(frame-A).at(slot<Count>(j));
+      return ticks;
+    };
+    auto bind=[&](int f,const ir::Hash& view,const ir::Hash& tier) {
+      if constexpr (pilot) { views[f]=view; tiers[f]=tier; }
+      else need(views[f]==view && tiers[f]==tier,"changed view or Tier 1 across stream");
+    };
+    std::cout<<"clockStreamBegin packet="<<(pilot?"centres":"sides")
+             <<" frames="<<N<<" poses_per_frame="<<Count<<std::endl;
+    // One actual, self-checked SDK group per frame per packet.
+    return send<Count,Count>(e,path,schedule,bind);
+  };
+
+  Delivery order;
+  size_t centreBytes=0,sideBytes=0;
+  auto present=[](const char* path,size_t bytes) {
+    need(fs::symlink_status(path).type()==fs::file_type::regular && bytes && fs::file_size(path)==bytes,
+         "absent stream output or wrong size");
+  };
+  streamPlayback(centres,sides,[&](bool extra) {
+    order.begin(extra);
+    absent(sides);
+    if (!extra) {
+      absent(centres);
+      centreBytes=produce.template operator()<K>(centres);
+      present(centres,centreBytes);
+      absent(sides);
+    } else {
+      present(centres,centreBytes);
+      sideBytes=produce.template operator()<2*K>(sides);
+      present(sides,sideBytes);
+    }
+    order.seal();
+    std::cout<<"clockStreamSealed packet="<<(extra?"sides":"centres")
+             <<" bytes="<<(extra?sideBytes:centreBytes)<<" records="<<N*M*(extra?2*K:K)<<std::endl;
+  });
+  order.complete();
+  present(centres,centreBytes);
+  present(sides,sideBytes);
+  orderControls();
+  std::cout<<"clockStreamTotal groups="<<2*N<<" poses="<<N*3*K<<" records="<<N*3*K*M
+           <<" centres_B="<<centreBytes<<" sides_B="<<sideBytes
+           <<" grid_capacity_B="<<(grid[0].capacity()+grid[1].capacity())*sizeof(Tick)
+           <<" section_hashes_B="<<sizeof(views)+sizeof(tiers)<<'\n';
+}
+#else
 bool same(const Record& a,const Record& b) {
   if (a.raw!=b.raw || a.owner!=b.owner || a.type!=b.type || a.edges.size()!=b.edges.size())
     return false;
@@ -265,7 +367,7 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control,ch
     // Repartition without rendering, in a fresh process. Phase 0
     // contains exactly the prior eight left edges and must reproduce
     // their ordinary SDK frame key, not a putative dense key.
-    Steps steps;
+    Steps<S> steps;
     constexpr int stride=S/K;
     for (int phase=stride-1;phase>=0;--phase) {
       std::array<Tick,K> group;
@@ -315,12 +417,17 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control,ch
   std::cout<<"clockMatch ticks="<<N*S<<" records="<<N*S*M<<" coarse_ticks="<<N*K
            <<" coarse_records="<<checked<<" mismatches=0 reader_B="<<src.bytes()<<'\n';
 }
+#endif
 } // namespace
 
 int main(int argc,char** argv) try {
+#ifdef PQ_STREAM_CLOCK
+  need(argc==6 && std::string_view(argv[1])=="stream","stream package hash CENTRES SIDES");
+#else
   const bool produce=argc==5 && std::string_view(argv[1])=="send";
   need(produce || (argc==8 && std::string_view(argv[1])=="audit"),
        "send|audit package hash CLOCK [FRESH1 coarse_key200 coarse_key201]");
+#endif
   std::string error;
   auto bytes=palladion::ir::read_file(argv[2],error);
   if (!bytes) throw std::runtime_error(error);
@@ -329,7 +436,11 @@ int main(int argc,char** argv) try {
   need(pkg && pkg->built() && pkg->package_hash.hex()==argv[3],"wrong package");
   auto e=palladion::eval::SceneEvaluator::create(*pkg,diag);
   need(e && e->duration()==360 && e->grid().num()==60*e->grid().den(),"wrong grid");
-  if (produce) send(*e,argv[4]);
+#ifdef PQ_STREAM_CLOCK
+  stream(*e,argv[4],argv[5]);
+#else
+  if (produce) send<S,Batch>(*e,argv[4],[&](int frame){return clock_for(*e,frame,S);},
+                            [](int,const auto&,const auto&){});
   else {
     audit(*e,argv[4],argv[5],argv+6);
 #ifdef PQ_CLOCK_48
@@ -339,6 +450,7 @@ int main(int argc,char** argv) try {
 #endif
     pqbeam::clockControls();
   }
+#endif
   struct rusage ru{};
   need(!getrusage(RUSAGE_SELF,&ru),"usage");
   std::cout<<"clockChild peak_KiB="<<ru.ru_maxrss<<"\nPASS clock "<<argv[1]<<'\n';
