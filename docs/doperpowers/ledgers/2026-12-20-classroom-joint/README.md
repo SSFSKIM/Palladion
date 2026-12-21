@@ -1,5 +1,9 @@
 # Mixed 2D and 3D: what to carry through the shutter
 
+For a wider population, start with [dispersed and contiguous stock
+replay](SCATTER.md). The large view-cache gain on the narrow panel
+does **not** transfer to either of those inputs.
+
 For the [mixed viewer's full-versus-delta decision](PANEL-STUDY.md),
 measure it separately from reuse of the view transform. The
 [paired crops](PANEL-STUDY.md#alternative-only-inspect-the-narrow-bands-cost-and-picture)
