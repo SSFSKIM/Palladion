@@ -139,7 +139,17 @@ inline void routeControls(Viewer& viewer,bool final,const d::Bytes& a,const d::B
              <<" test_copy_B="<<copy<<" test_hash_B="<<hashed<<" test_buffer_B="<<peak<<'\n';
 }
 
+// A second receiver only sees the incoming packet pair. The already
+// decoded viewer is supplied to the separate comparison after that.
+struct Observer {
+    virtual void receive(bool final,const d::Bytes&,const d::Bytes&)=0;
+    virtual void verify(bool final,const Viewer&)const=0;
+protected:
+    ~Observer()=default;
+};
+
 struct Live {
+    Observer* observer=nullptr;
     const d::Layout layout;
     Receipts sent;
     Viewer viewer;
@@ -187,7 +197,9 @@ struct Live {
                         owners::body(Selected{map,labels},Selected{map,frame.owners},frame.tiles,spans),label);
         }
         routeControls(viewer,false,rgb,ids);
+        if(observer)observer->receive(false,rgb,ids);
         viewer.preview(rgb,ids);
+        if(observer)observer->verify(false,viewer);
         sent.low=d::tail(rgb);sent.labels=d::tail(ids);
         first=rgb.size()+ids.size();
         wire+=first;
@@ -216,7 +228,9 @@ struct Live {
                                         false,stats,mask),colour);
         }
         routeControls(viewer,true,choose,rgb);
+        if(observer)observer->receive(true,choose,rgb);
         viewer.finish(choose,rgb);
+        if(observer)observer->verify(true,viewer);
         sent.high=d::tail(rgb);
         wire+=choose.size()+rgb.size();
         waiting=false;

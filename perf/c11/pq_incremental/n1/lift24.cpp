@@ -33,6 +33,8 @@
 #include "lift24_delivery.h"
 #include "lift24_live.h"
 #include "lift24_park.h"
+#include "lift24_fold.h"
+#include <memory>
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -572,8 +574,9 @@ void controls(){
 
 // Only the viewer retains decoded planes. Never pass that state to the
 // producer. The independent full-frame verifier expires after each edit.
+using Proof=std::array<std::string,5>;
 void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,const Live& live,
-                  const char* path,const char* hash,const char* arm,int id){
+                  const char* path,const char* hash,const char* arm,int id,Proof* proof=nullptr){
     admit("store audit",P*(siteBytes+1)+400*MiB);
     Output decoded;
     decoded.scene=state.scene;
@@ -589,6 +592,20 @@ void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
     });
     need(visits==P&&!live.waiting,"incomplete resident raster");
     live.viewer.audit(decoded);
+    // A repeated (package,frame) has a fresh dense reference from its
+    // first visit in this process. Compare against that identity, not
+    // the preceding editor generation or any receiver state.
+    if(proof){
+        Proof now{key.hex(),state.support->key().hex(),digest<RGB>(decoded.pilot),
+                  digest<RGB>(decoded.final),digest<uint32_t>(decoded.owners)};
+        bool repeat=!proof->front().empty();
+        if(repeat)need(*proof==now,"revisited frame differs from dense publication");
+        else *proof=now;
+        std::cout<<"liftRevisit arm="<<arm<<" frame="<<id<<" repeat="<<repeat
+                 <<" key="<<now[0]<<" support="<<now[1]<<" low="<<now[2]
+                 <<" high="<<now[3]<<" labels="<<now[4]<<std::endl;
+        if(repeat)return;
+    }
     const auto fetched=withSDK(path,hash,[&](const auto& e){
         Resources resources(e);
         {
@@ -661,13 +678,45 @@ struct Resident {
     }
 };
 
-void chain(char** argv,bool window,bool parking){
+namespace wire=pqlift::transit;
+struct FoldProbe final:wire::Observer {
+    wire::Fold receiver;
+    size_t peakEdit=0;
+    explicit FoldProbe(int id):receiver(uint32_t(id)){}
+    void receive(bool final,const wire::d::Bytes& a,const wire::d::Bytes& b)override{
+        if(final)receiver.finish(a,b);
+        else receiver.preview(a,b);
+        peakEdit=std::max(peakEdit,receiver.peakBytes());
+    }
+    void compare(bool final,const wire::Viewer& oracle,bool scrub)const{
+        const auto held=receiver.bytes(),before=receiver.wireBytes();
+        wire::Viewer out(oracle.layout.frame);
+        std::cout<<"liftFoldRead frame="<<oracle.layout.frame<<" final="<<final<<" scrub="<<scrub<<'\n';
+        receiver.inspect(out);
+        need(out.low.pixels==oracle.low.pixels&&out.ids==oracle.ids&&
+             out.low.id==oracle.low.id&&out.labelReceipt==oracle.labelReceipt&&
+             (final?(out.high.pixels==oracle.high.pixels&&out.high.id==oracle.high.id):
+                    out.high.pixels.empty()&&out.high.id.is_zero()),"folded receiver differs from live viewer");
+        need(receiver.bytes()==held&&receiver.wireBytes()==before,"seek changed folded receiver");
+        std::cout<<"liftFoldChecked frame="<<oracle.layout.frame<<" final="<<final<<" scrub="<<scrub
+                 <<" channels="<<(final?6:3)*P<<" labels="<<P<<" mismatch=0"<<std::endl;
+    }
+    void verify(bool final,const wire::Viewer& oracle)const override{compare(final,oracle,false);}
+};
+
+void chain(char** argv,bool window,bool parking,bool fold){
     controls();
     l::storeControls();
     constexpr int order[3][4]={{198,199,200,201},{201,198,200,199},{200,201,199,198}};
     const int first=window?198:200,n=window?4:1;
     std::array<std::optional<Resident>,4> slots;
     for(int i=0;i<n;++i)slots[i].emplace(first+i);
+    std::array<std::unique_ptr<FoldProbe>,4> probes;
+    std::array<std::array<Proof,4>,3> verified;
+    if(fold)for(int i=0;i<n;++i){
+        probes[i]=std::make_unique<FoldProbe>(first+i);
+        slots[i]->live.observer=probes[i].get();
+    }
     // A read-only seek must not re-encode the three planes. Keep the
     // cold record through presentation, consume it only on an edit.
     std::array<pqlift::transit::Park,4> cache;
@@ -682,17 +731,23 @@ void chain(char** argv,bool window,bool parking){
         return sum;
     };
     ir::Hash previous{};
-    for(int step=0;step<3;++step){
-        const auto path=argv[1+2*step],hash=argv[2+2*step];
+    // Exercise both directions of every transition, including two
+    // distinct routes back to the original. No cache reset at a return.
+    constexpr int tour[]={0,1,2,0,2,1,0};
+    const int rounds=fold?int(std::size(tour)):3;
+    for(int step=0;step<rounds;++step){
+        const int version=tour[step];
+        const auto path=argv[1+2*version],hash=argv[2+2*version];
         const auto package=ir::Hash::from_hex(hash).value();
-        const char* arm=std::array{"A","B","C"}[step];
+        const char* arm=std::array{"A","B","C"}[version];
+        if(fold)std::cout<<"liftTour step="<<step<<" arm="<<arm<<std::endl;
         size_t wire=0,producer=0,consumer=0,editPeak=0,seekPeak=0,active=0;
         // One evaluator per version. Revise in non-playback order;
         // never expose an incomplete group as a finished window.
         withSDK(path,hash,[&](const auto& e){
             unsigned done=0;
             for(int j=0;j<n;++j){
-                const auto i=window?order[step][j]-first:0;
+                const auto i=window?order[step%3][j]-first:0;
                 need(i>=0&&i<n&&!(done&(1u<<i)),"duplicate or missing position");
                 auto& frame=*slots[i];
                 auto& v=frame.live.viewer;
@@ -701,7 +756,15 @@ void chain(char** argv,bool window,bool parking){
                     cache[i].restore(v);
                     editPeak=std::max(editPeak,held(i)+cache[i].peakBytes());
                 }
+                if(fold)probes[i]->peakEdit=0;
                 wire+=frame.update(e,package,previous,arm);
+                if(fold){
+                    auto& probe=*probes[i];
+                    size_t other=0;
+                    for(int r=0;r<n;++r)if(r!=i)other+=probes[r]->receiver.bytes();
+                    editPeak=std::max(editPeak,other+probe.peakEdit);
+                    need(probe.receiver.wireBytes()==frame.live.wireBytes(),"fold wire mismatch");
+                }
                 if(parking){
                     need(!frame.live.waiting,"incomplete viewer at eviction");
                     admit("park",96*MiB);
@@ -721,17 +784,25 @@ void chain(char** argv,bool window,bool parking){
         }
         std::cout<<"liftWindow arm="<<arm<<" first="<<first<<" frames="<<n<<" producer_B="<<producer
                  <<" viewer_B="<<consumer<<" wire_B="<<wire<<" peak_KiB="<<peak()<<std::endl;
-        // Parked playback seeks backwards, then revisits 201 and 198.
+        size_t folded=0;
+        if(fold)for(const auto& p:probes)folded+=p->receiver.bytes();
+        // Cold playback seeks backwards, then revisits 201 and 198.
         // Only the first visit needs the independent dense render.
         if(parking)need(held(-1)==consumer,"parked byte census");
         constexpr int seeks[]={3,2,1,0,3,0};
-        const int visits=parking?int(std::size(seeks)):n;
+        const int visits=(parking||fold)?int(std::size(seeks)):n;
         for(int j=0;j<visits;++j){
-            const int i=parking?seeks[j]:j;
+            const int i=(parking||fold)?seeks[j]:j;
             auto& f=*slots[i];
             const auto wireBefore=f.live.wireBytes();
             auto present=[&]{
-                if(j<n)auditCurrent(f.store,f.generation,f.state,f.live,path,hash,arm,f.id);
+                if(fold){
+                    const auto& probe=*probes[i];
+                    probe.compare(true,f.live.viewer,true);
+                    seekPeak=std::max(seekPeak,folded-probe.receiver.bytes()+probe.receiver.peakBytes());
+                }
+                if(j<n)auditCurrent(f.store,f.generation,f.state,f.live,path,hash,arm,f.id,
+                                   fold?&verified[version][i]:nullptr);
                 if(parking){
                     const auto decoded=held(i)+cache[i].bytes()+f.live.viewer.bytes();
                     active=std::max(active,decoded);
@@ -749,9 +820,14 @@ void chain(char** argv,bool window,bool parking){
         if(parking)std::cout<<"liftParkWindow arm="<<arm<<" retained_B="<<consumer
                             <<" active_B="<<active<<" edit_codec_peak_B="<<editPeak
                             <<" seek_codec_peak_B="<<seekPeak<<" seeks="<<visits<<std::endl;
+        if(fold)std::cout<<"liftFoldWindow step="<<step<<" arm="<<arm<<" retained_B="<<folded
+                         <<" edit_peak_B="<<editPeak<<" seek_peak_B="<<seekPeak
+                         <<" oracle_B="<<consumer<<" wire_B="<<wire<<" seeks="<<visits<<std::endl;
         previous=package;
     }
-    std::cout<<"PASS liftChain first="<<first<<" frames="<<n<<" states=3 schedules=8,24 sites="<<P
+    if(fold)wire::foldControls();
+    std::cout<<"PASS liftChain first="<<first<<" frames="<<n<<" states=3 rounds="<<rounds
+             <<" schedules=8,24 sites="<<P
              <<" peak_KiB="<<peak()<<'\n';
 }
 } // namespace
@@ -759,10 +835,11 @@ void chain(char** argv,bool window,bool parking){
 int main(int argc,char** argv)try{
     if(argc==8){
         const bool parking=std::string(argv[7])=="park";
-        const bool window=parking||std::string(argv[7])=="window";
+        const bool fold=std::string(argv[7])=="fold";
+        const bool window=fold||parking||std::string(argv[7])=="window";
         need(palladion::ir::self_check()&&(window||std::string(argv[7])=="200"),"wrong chain job");
         std::cout<<std::setprecision(15);
-        chain(argv,window,parking);
+        chain(argv,window,parking,fold);
         return 0;
     }
     need(argc==6&&palladion::ir::self_check()&&std::string(argv[5])=="200"&&
