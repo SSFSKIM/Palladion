@@ -20,7 +20,12 @@ class Picture {
         check(n<=16383,"scatter picture population");
         return n;
     }
+    struct DisplayPage {
+        std::array<std::array<uint8_t,3>,pageSize> pixels;
+        std::array<uint64_t,pageSize/64> valid{};
+    };
     struct Page {
+        DisplayPage display;
         std::array<V,pageSize> rgb;
         std::array<H,pageSize> next{},refs{};
     };
@@ -46,6 +51,7 @@ class Picture {
     size_t writes=0,linearWrites=0,linearRGB=0,checkCodes=0,present=0,changed=0,distinct=0,wide=0;
     size_t hashes=0,tests=0,oldTests=0,unlinkTests=0,maxChain=0,shared=0,reused=0,released=0;
     size_t spillAlloc=0,spillFree=0,highWater=0;
+    size_t displayReads=0,displayMisses=0,displayLookups=0;
     mutable size_t reads=0,picks=0,readCodes=0,auditReads=0,auditCodes=0;
 
     size_t address(size_t i,int f)const{
@@ -96,7 +102,11 @@ class Picture {
             h=H(++issued);
         }
         auto& p=page(h);
-        p.rgb[lane(h)]=v;
+        // Handle identity lasts only until its last reference goes
+        // away. Reused slots must never inherit the prior display byte.
+        const auto at=lane(h);
+        p.display.valid[at/64]&=~(uint64_t{1}<<(at%64));
+        p.rgb[at]=v;
         p.refs[lane(h)]=1;
         p.next[lane(h)]=head;
         head=h;
@@ -228,12 +238,27 @@ public:
         bool operator==(const Display&)const=default;
     };
     Display display(size_t i,int f){
-        const auto frame=get(i,f);
-        auto rgb=[](V v){
-            auto b=motion_detail::rounded(v);
-            return RGB{uint8_t(b.x),uint8_t(b.y),uint8_t(b.z)};
+        auto rgb=[&](H h){
+            ++displayLookups;
+            auto& cache=page(h).display;
+            const auto at=lane(h);
+            auto& mask=cache.valid[at/64];
+            const auto bit=uint64_t{1}<<(at%64);
+            if(!(mask&bit)){
+                const auto b=motion_detail::rounded(ink::transfer_detail::codes(value(h)));
+                cache.pixels[at]={uint8_t(b.x),uint8_t(b.y),uint8_t(b.z)};
+                ++readCodes;++displayMisses;
+                mask|=bit;
+            }
+            return cache.pixels[at];
         };
-        return {rgb(frame.codes.base),rgb(frame.codes.edit),frame.selected};
+        const auto a=address(i,f),k=a%lanes;
+        const auto& b=blocks[a/lanes];
+        const auto pick=tag(b,k);
+        const auto base=rgb(b.data[k].base);
+        const H edit=b.extra?b.extra->edit[k]:0;
+        ++displayReads;++reads;
+        return {base,edit?rgb(edit):base,pick};
     }
     // Verification snapshots are not playback reads or encodes.
     Frame snapshot(size_t i,int f)const{return read(i,f,auditReads,auditCodes);}
@@ -241,12 +266,20 @@ public:
     // Keep freed slots for later edits; count every page at high water,
     // not just occupied entries. No page or colour is ever relocated.
     size_t bytes()const{
-        return sizeof(*this)+blocks.capacity()*sizeof(Block)+extended*sizeof(Extra)+
+        return sizeof(*this)-sizeof(auditReads)-sizeof(auditCodes)+
+               blocks.capacity()*sizeof(Block)+extended*sizeof(Extra)+
                heads.capacity()*sizeof(H)+pages.capacity()*sizeof(std::unique_ptr<Page>)+
                (capacity()/pageSize)*sizeof(Page);
     }
     void print(const char* label)const{
         check(live<=present+distinct && released+live==issued+reused,"picture reference bill");
+        check(displayMisses<=displayLookups&&displayLookups<=2*displayReads&&
+              displayReads<=reads&&displayMisses<=readCodes,"display bill");
+        std::cout<<"scatterDisplay "<<label<<" published="<<displayReads
+                 <<" lookups="<<displayLookups<<" hits="<<displayLookups-displayMisses
+                 <<" transfers="<<displayMisses<<" invalidations="<<issued+reused
+                 <<" display_B="<<(capacity()/pageSize)*sizeof(DisplayPage)
+                 <<" auditOnly_B="<<sizeof(auditReads)+sizeof(auditCodes)<<'\n';
         std::cout<<"scatterPicture "<<label<<" sites="<<sites<<" endpoints="<<present
                  <<" coralDistinct="<<distinct<<" wide="<<wide<<" extensions="<<extended
                  <<" paletteRGB="<<live<<" capacityRGB="<<capacity()<<" freeRGB="<<issued-live
