@@ -70,7 +70,8 @@ TRUNK = {
         "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
         "one_stroke": "cbfff4c5ed3fd714bf24832bd888d2ca984da98348ee03679e97733994d6335b",
         "orbit": "51af3e7fc60fb63f1c35756c9b89213f22f755d01ff84a581198176024ea428b",
-        "tangent_zoom": "cb96c5ba19d8b8c7afebb2bbbff0c22436b8ea1b97623e36ec3a6e39f950281a",
+        "tangent_zoom": "90fe4e48731763cbe86d859d911db6c361b8ad363df0ee87e406f4264a083ef2",
+        "routes": "959b204bd764f01e49bbe43bc3520afaf83508023420f30bd59de17ff29206b0",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
         # A strip takes its width from the partition, not the sampled point.
         # This changes its corner expressions; all 160 frame keys on both
@@ -103,7 +104,8 @@ MODEL = {
         "birthday": "73473b2e05cc62d5f801eb19229efdebf5b04d166a2b660d14e2e6dcdb854764",
         "one_stroke": "184af2b4786341d96878d26191ccbce9ccb93d65775a80c6141eeb60f19be280",
         "orbit": "9181ffdcf2cbb7b535566f071cd480a484e70cfa641c2a2a2d0ab7d346d42a30",
-        "tangent_zoom": "cb96c5ba19d8b8c7afebb2bbbff0c22436b8ea1b97623e36ec3a6e39f950281a",
+        "tangent_zoom": "90fe4e48731763cbe86d859d911db6c361b8ad363df0ee87e406f4264a083ef2",
+        "routes": "34cd07c9a341795ea18a4db56165c7ed17fc209da4b9cb7dcffcc0561df08671",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
         "midpoint": "56fe32765e1c88574c6c659054791b61fd09b1fe2e88d285be1768c8f8d5b743",
         "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
