@@ -3,6 +3,11 @@
 [What the delivery benchmark represents](confidence.md): count original
 shots and screen time separately from files, edits and repeated takes.
 
+The [native revision panel](native-panel.md) measures six silent
+examples and their edits, including duration changes. Its ordered CPU
+keys, solved timings and 1080p overlay digests are separate from the
+historical translations and hardware measurements.
+
 **Text changed with #444.** The [Noto Serif recording](screen30/noto/README.md)
 separates that build from earlier trials. Identical scene names, durations
 and cache-hit counts do not imply the same pictures. The CPU catalog
