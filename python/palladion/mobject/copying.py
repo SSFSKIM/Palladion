@@ -4,7 +4,8 @@ A copy of a handle is a new handle whose node, and each node of its family, is a
 core node with the same properties and resources, unkeyed (a key names one node, and
 the original keeps it) and with no clips (the timeline acts on nodes it names). A
 handle met twice in one family is copied once, so the copy shares as the original
-does. Expressions are values and are shared.
+does. Expressions are shared except for reads within a copied family, which follow
+the corresponding copies.
 """
 
 from __future__ import annotations
@@ -221,6 +222,54 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
         _alias(real, new, memo)
 
     return copy_placed(handle, memo, family=family)
+
+
+def rebind_reads(memo: dict) -> None:
+    """Close an author's copy over its own drawing, once all aliases are known.
+
+    A read names both a physical node and, for a live box, the role that a
+    Transform follows. Rebind both, including reads in geometry the handle
+    may lower again. A reference outside the copy remains live. Revisit
+    earlier copies in the same deepcopy: a follower can precede its leader.
+    Internal shadows and compiler copies are not new authoring graphs.
+    """
+    from dataclasses import replace
+
+    from palladion import expr as X
+    from palladion.core.nodes import ReadTarget
+    from palladion.expr.containers import expressions, mapped
+
+    from .animate import RoleBox
+    from .handle import Mobject
+
+    def leaf(e):
+        if e.op != X.Op.Read or not isinstance(e.owner, ReadTarget):
+            return None
+        r = e.owner
+        node = memo.get(id(r.node), r.node)
+        frame = memo.get(id(r.frame), r.frame)
+        role = {"role": memo.get(id(r.role), r.role)} if isinstance(r, RoleBox) else {}
+        if node is r.node and frame is r.frame and (not role or role["role"] is r.role):
+            return None
+        return X.read(replace(r, node=node, frame=frame, **role))
+
+    seen, roots, fields = set(), [], []
+    for obj in memo.values():
+        if not isinstance(obj, (Mobject, Node)) or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        for name, value in vars(obj).items():
+            if name.startswith("_") and name not in ("_props", "_pts", "_style", "_background", "_correction"):
+                continue
+            before = len(roots)
+            expressions(value, roots)
+            if len(roots) != before:
+                fields.append((obj, name, value))
+    if roots:
+        changes = {id(e): r for e, r in zip(roots, X.replace_leaves(roots, leaf), strict=True) if r is not e}
+        if changes:
+            for obj, name, value in fields:
+                vars(obj)[name] = mapped(value, changes)
 
 
 def _handles(handle) -> list:

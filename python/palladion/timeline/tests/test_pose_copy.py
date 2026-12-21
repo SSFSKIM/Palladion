@@ -194,3 +194,53 @@ def test_a_second_play_on_a_late_selection_moves_the_equations_own_glyph(structu
     copied, part = copy.deepcopy([eq, selection])
     assert part[0] is copied.declare_glyphs()[1]
     np.testing.assert_allclose(part.get_center(), center + UP)
+
+
+@pytest.mark.parametrize("order", ["group", "member-first"])
+def test_a_copied_path_and_paint_take_their_reads_from_the_copy(pld_ir, order):
+    from palladion import Add, Line
+    from palladion.animation.tests.golden import Evaluated
+
+    a = Dot(fill_opacity=.25)
+    f = Line(UP, a.live.get_center(), expression_points=True).set_stroke(opacity=a.live.get_fill_opacity())
+    g = VGroup(f, a)
+    s = Scene(fps=10)
+    s.add(g)
+    s.play(a.animate.shift(RIGHT))
+    if order == "group":
+        other, leader = g.copy()
+    else:
+        other, leader = copy.deepcopy([f, a])
+    other.node.key = "line"
+    s.play(Add(other, leader))
+    s.play(a.animate.shift(RIGHT).set_fill(opacity=.75))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(ev.points("line", -1)[-1], RIGHT, atol=1e-12)
+    assert ev.prop("line", "stroke_opacity", -1) == [.25]
+
+
+@pytest.mark.parametrize("played", [True, False])
+def test_an_independent_copy_follows_its_own_leader(pld_ir, played):
+    import palladion as P
+    from palladion.animation.tests.golden import Evaluated
+
+    def center(ev, key, frame):
+        pts = ev.points(key, frame)
+        return (pts.min(0) + pts.max(0)) / 2
+
+    s = P.Scene(fps=10)
+    a = P.Dot()
+    g = P.VGroup(a, P.Dot().move_to(a.live.get_center()))
+    s.add(g)
+    if played:
+        s.play(a.animate.shift(P.UP))
+    saved = g.copy()
+    saved[0].node.key, saved[1].node.key = "leader", "copy"
+    s.play(P.Add(saved))
+    s.play(P.Transform(a, P.Square().shift(P.RIGHT)))
+    s.play(saved[0].animate.shift(P.LEFT))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame in (-16, -11, -6, -1):
+        np.testing.assert_allclose(center(ev, "copy", frame), center(ev, "leader", frame), atol=1e-12)

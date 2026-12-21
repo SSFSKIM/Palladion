@@ -204,13 +204,15 @@ def _there(handle, name: str, depth: int):
 
 def deepcopy_at_line(handle, memo):
     """All handle copies read the whole pose and share one alias map per operation."""
-    from .copying import copy_placed
+    from .copying import copy_placed, rebind_reads
 
     state = HOOK[0]
-    if state is None or _OFF or _IN_CALL or "_real" in handle.__dict__:
+    if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
-    there = state.answer(handle, "copy", copy_memo=memo)
-    return copy_placed(handle, memo) if there is None else there
+    there = None if state is None else state.answer(handle, "copy", copy_memo=memo)
+    result = copy_placed(handle, memo) if there is None else there
+    rebind_reads(memo)
+    return result
 
 
 def _recorded(name: str, fn, *, record: bool = True):
