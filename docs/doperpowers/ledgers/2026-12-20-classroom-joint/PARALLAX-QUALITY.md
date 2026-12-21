@@ -391,3 +391,29 @@ binary in addition to CLOCK and FRESH1. The deliberate negative
 check supplies CENTRES again in place of SIDES. The signed edge
 packet, selection and display tests remain private, with no preset,
 device or production protocol change.
+
+### Reject before materializing the draw list
+
+The gate itself still built a full draw vector and a parallel tag
+array, only to discard almost everything. Move the same reach test
+into the [pinned bridge](../../../../perf/c11/pq_incremental/n1/motion.cmake)
+before appending a descriptor. Keep validation, path lookup, full
+tile coverage and admitted order. This is restricted to cold
+requests; other motion trials still need the unfiltered ordinal.
+
+[Integrated and legacy controls](parallax-admit.counts),
+`da8871013`, same mixed stream job and a separate fresh
+`beam_eight.py --panel` plus `--panel --verify`. Peak bytes of
+draw-vector capacity per opening fell from 229,824 to 672, per
+centre group from 1,835,456 to 3,808 and per side group from
+3,670,464 to 7,392. New peaks include old and new buffers during
+growth. The separate tag arrays (2,241 / 17,928 / 35,856 B)
+are gone. These are not whole-process peaks: input snapshots,
+paths, retained lighting and resolve state still exist.
+
+All three mixed packet hashes and the viewer bills were unchanged.
+Both older eight-step packets reproduced the original hashes as
+well. The gate still visits every input draw and performs the same
+corner and tight tests. Further reduction in snapshot work needs
+selection before the existing snapshot boundary, not another
+layout of the survivors.
