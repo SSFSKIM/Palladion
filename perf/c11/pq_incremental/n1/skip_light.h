@@ -2,6 +2,7 @@
 // Private 16-midpoint experiment. The caller proves every omitted
 // sample equals the previous packed stock, or transparent at step 0.
 #include "holdout_light.h"
+#include "skip_half.h"
 #include <memory>
 #include <span>
 #include <vector>
@@ -29,11 +30,13 @@ class Stream {
     size_t pixels;
     std::vector<Block> blocks;
     std::array<Linear,steps+1> background{};
+    HalfLight* table=nullptr;
+    Linear encoded{};
     size_t heads=0,sums=0,submitted=0,atZero=0,first=0,prefix=0;
     size_t equal=0,splits=0,pointOnly=0,opaque=0,clear=0,implicit=0,weights=0,finalSums=0;
     bool sealed=false;
 
-    void close(Linear& acc,const Open& lane,int end){
+    float record(const Open& lane,int end){
         namespace cpu=pqhold::light_detail::cpu;
         const int m=end-int(lane.start);
         pqhold::light_detail::require(m>0&&m<=steps,"invalid sparse duration");
@@ -41,8 +44,19 @@ class Stream {
         const float a=cpu::half(lane.raw[3]);
         pqhold::light_detail::require(a>=0&&a<=1,"invalid sparse opacity");
         opaque+=a==1;clear+=a==0;
+        return a;
+    }
+    void close(Linear& acc,const Open& lane,int end){
+        const float a=record(lane,end);
+        const int m=end-int(lane.start);
+        const float share=float(m)/float(steps);
+        if(table){
+            auto v=table->transfer<false>(lane.raw,a,background[1],encoded);
+            for(unsigned c=0;c<3;++c)acc[c]+=share*v[c];
+            return;
+        }
         for(unsigned c=0;c<3;++c)
-            acc[c]+=(float(m)/float(steps))*cpu::light(lane.raw,c,background[m][c],float(m));
+            acc[c]+=share*pqhold::light_detail::cpu::light(lane.raw,c,background[m][c],float(m));
     }
 
 public:
@@ -58,6 +72,12 @@ public:
             background[1][c]=float(_Float16(float(std::copysign(std::min(l,65504.),v))));
             for(int j=2;j<=steps;++j)background[j][c]=background[j-1][c]+background[1][c];
         }
+    }
+
+    Stream(std::array<float,3> authoredSRGB,HalfLight& pair,size_t pixelCount=1920*1080)
+        :Stream(authoredSRGB,pixelCount){
+        table=&pair;
+        encoded=table->prepare(background);
     }
 
     // Time is per lane. Gaps carry the previous sample. A changed
@@ -96,6 +116,15 @@ public:
                     continue;
                 }
                 const auto& lane=(*b.head)[k];
+                if(table&&!lane.start){
+                    float alpha=record(lane,steps);
+                    if(alpha==0){
+                        ++table->unsplit;++table->blankUses;table->clear+=3;
+                        out[p+k]=blank;
+                    }else out[p+k]=table->transfer<true>(lane.raw,alpha,background[1],encoded);
+                    continue;
+                }
+                if(table)++table->split;
                 Linear acc{};
                 if(lane.start){acc=(*b.sums)[k];++finalSums;}
                 close(acc,lane,steps);
@@ -123,7 +152,7 @@ public:
         const size_t scan=heads*width-
             (blocks.back().head&&pixels%width?width-pixels%width:0);
         std::cout<<"skipLight pixels="<<pixels<<" poses="<<total<<" submitted="<<submitted
-            <<" skipped="<<total-submitted<<" initialImplicit="<<pixels-atZero
+            <<" implicitLogicalSteps="<<total-submitted<<" initialImplicit="<<pixels-atZero
             <<" blankPrefixSteps="<<prefix+steps*implicit<<" neverSubmitted="<<implicit
             <<" packedTests="<<tests<<" equal="<<equal<<" pointOnlySplits="<<pointOnly
             <<" runs="<<pixels+splits<<" opaque="<<opaque<<" clear="<<clear
@@ -173,6 +202,44 @@ inline void lightControls(){
     pqhold::light_detail::require(rejected&&bill.runs==n+5&&bill.pointOnly==2&&
         n+s.splits==bill.runs&&s.pointOnly==bill.pointOnly&&s.heads==2&&s.sums==2&&
         s.implicit==n-4&&s.equal==2,"skip light controls");
+    // Exercise both tables, miss -> hit, signed zero, dark, the sRGB
+    // toe, full scale and non-domain words. Reuse the tables under a
+    // different backdrop; partial-over values must never leak across.
+    HalfLight table;
+    constexpr std::array<std::uint16_t,12> words{
+        0,1,0x1000,0x292d,0x292e,0x3400,0x3800,0x3bff,0x3c00,0x3c01,0x8000,0xb800};
+    constexpr size_t cases=4*words.size();
+    for(auto background:{std::array<float,3>{},bg}){
+        Stream fast(background,table,cases);
+        std::array<pqhold::RGB,cases> actual{};
+        auto source=[&](size_t i,int j){
+            auto h=words[i/4];
+            Stock r{h,h,h,0x3c00};
+            if(i&1)r[3]=0x3800;
+            if(i&2){
+                if(j>=5&&j<12)return Stock{};
+                if(j>=13)r[7]=0x3800;
+            }
+            return r;
+        };
+        for(int j:{0,5,12,13})for(size_t i=0;i<cases;++i)fast.submit(i,j,source(i,j));
+        fast.finish(actual);
+        pqhold::Backdrop backdrop(background,16);
+        pqhold::LightBill control;
+        for(size_t i=0;i<cases;++i){
+            pqhold::Fold oracle;
+            for(int j=0;j<16;++j)oracle.add(j,source(i,j),backdrop,control);
+            auto expected=oracle.finish(backdrop,control);
+            for(int c=0;c<3;++c)pqhold::light_detail::require(
+                std::bit_cast<std::uint64_t>(expected[c])==std::bit_cast<std::uint64_t>(actual[i][c]),
+                "half-domain transfer changed continuous code");
+        }
+        pqhold::light_detail::require(fast.pointOnly==control.pointOnly&&
+            cases+fast.splits==control.runs,"half-domain transfer changed boundaries");
+    }
+    pqhold::light_detail::require(table.dFills==9&&table.cFills==9&&table.dReads>table.dFills&&
+        table.cReads>table.cFills&&table.rangeMiss&&table.over,"missing transfer controls");
+    std::cout<<"skipHalfControls pixels="<<2*cases<<" dark=1 negativeZero=1 hdr=1 sharedBackgrounds=2\n";
     std::cout<<"skipLightControls pixels="<<n<<" blankBlock=1 late=1 erased=1 returning=1"
              <<" duplicateRejected=1 pointOnly="<<bill.pointOnly<<'\n';
 }
