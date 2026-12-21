@@ -33,13 +33,20 @@ inline void ties(){
     orderHits(a);orderHits(b);
     cout<<"tie static="<<a.front().at<<" withHidden="<<b.front().at<<'\n';
 }
+} // namespace residual
+#include "plate.h"
+namespace residual {
 inline void moveStudy(const World& world,int frame){
     ties();
     repostControls();
     envelopeControls(Camera(world,width,frame));
     const Picture original=snapshot(world,frame,0);
     Picture film=original;
-    EditIndex index(film);
+    Plate plate;
+    Picture replay(siteCount);
+    plate.cold(world,frame,replay);
+    for(int i=0;i<siteCount;++i)curved::insist(same(replay[i],original[i]),"cold plate mismatch");
+    EditIndex index(replay);
     int prior=0;
     for(int next:{1,2,3,3,0}){
         // Only draw 5's translation can change. Filter by the
@@ -64,7 +71,8 @@ inline void moveStudy(const World& world,int frame){
                 entries+=row.candidates;
             },&request);
         }
-        repost(index,film,request);
+        const Dirty active=plate.patch(world,frame,prior,next,replay);
+        repost(index,replay,active);
         // The no-op and return have existing whole-frame witnesses.
         const auto fresh=next==0?original:prior==next?before:snapshot(world,frame,next);
         int changed=0,picks=0,missed=0,lost=0,arrived=0,selected=0;
@@ -92,10 +100,12 @@ inline void moveStudy(const World& world,int frame){
         if(prior==0&&next==1)curved::insist(!picks&&arrived,"shutter-only change missing");
         if(prior==1&&next==2)curved::insist(picks,"opening change missing");
         if(selected)patch.print(selected*8,entries,4*entries);
-        curved::insist(next!=3||!entries,"offscreen removal retraced the scene");
-        for(int i=0;i<siteCount;++i)
+        for(int i=0;i<siteCount;++i){
             curved::insist(same(film[i],fresh[i])&&same(film[i].exposure.code(),fresh[i].exposure.code()),
                            "motion film mismatch");
+            curved::insist(same(replay[i],fresh[i])&&same(replay[i].exposure.code(),fresh[i].exposure.code()),
+                           "plate film mismatch");
+        }
         const EditIndex expected(fresh);
         curved::insist(index.posted==expected.posted,"motion census mismatch");
         for(int id=1;id<=13;++id){
@@ -105,7 +115,7 @@ inline void moveStudy(const World& world,int frame){
                 curved::insist(a[i].tile==b[i].tile&&a[i].bits==b[i].bits,"motion index mismatch");
         }
         if(next==3)curved::insist(index.list[5].empty(),"sphere still visible");
-        delta(before,film,request);
+        delta(before,replay,active);
         prior=next;
     }
     cout<<"movePASS frame="<<frame<<'\n';

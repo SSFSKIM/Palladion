@@ -324,7 +324,7 @@ public:
     long streamMax=0,streamDepth=0,streamHits=0;
     bool streamed=false;
     struct Region {int tile;Mask bits;};
-    template<class Publish,class Requests=vector<Region>>
+    template<bool Ordinals=false,class Publish,class Requests=vector<Region>>
     void fixed(const Camera& c,Publish publish,const Requests* requests=nullptr){
         wallControls();
         streamed=true;
@@ -350,7 +350,7 @@ public:
                     for(int k=0;k<4;++k){
                         V n;
                         const double z=face.intersect(row.ray[k],n,bill);
-                        if(z>=.1&&z<=100)row.hits[k].push_back({row.candidates,face.draw->id,z,n});
+                        if(z>=.1&&z<=100)row.hits[k].push_back({Ordinals?face.index:row.candidates,face.draw->id,z,n});
                     }
                     ++row.candidates;++entries;
                 }
@@ -388,7 +388,7 @@ public:
                         const double z=check[i].direct(row.ray[k],n);
                         if(z>=.1&&z<=100){
                             const auto& h=raw.at(matched++);
-                            curved::insist(h.at==i&&h.draw==check[i].draw->id&&h.z==z&&
+                            curved::insist(h.at==(Ordinals?check[i].index:i)&&h.draw==check[i].draw->id&&h.z==z&&
                                            h.normal.x==n.x&&h.normal.y==n.y&&h.normal.z==n.z,
                                            "stream hit changed");
                         }
@@ -406,6 +406,7 @@ public:
         }
         noMaterialization();
     }
+    long traceCount()const{return bill.tests;}
     void noMaterialization()const{
         curved::insist(pool.capacity()==0&&peakLinks==0,"whole tile still materialized");
     }
