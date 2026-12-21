@@ -106,9 +106,9 @@ public:
         if(walk){
             for(int b=first;b<=last;++b)masks[b]=0;
             for(int y=q.next[top];y<bottom;y=q.next[y+1]){
-                ++walkVisits;
+                ++walkVisits;++q.cost.rowVisits;
                 const auto& row=q.row[y];
-                if(rect.r<=row.l||rect.l>=row.r)continue;
+                if(rect.r<=row.l||rect.l>=row.r){++q.cost.rowsOutside;continue;}
                 masks[(y-q.t)/64]|=Word{1}<<((y-q.t)%64);
                 ++count;
             }
@@ -145,7 +145,8 @@ public:
         // first, so duplicate compact starts link in stock DFS order.
         for(int b=first;b<=last;++b)for(Word bits=masks[b];bits;bits&=bits-1){
             const int y=q.t+64*b+std::countr_zero(bits);
-            ++q.cost.rowVisits;++d.rows;++rows;
+            if(!walk)++q.cost.rowVisits;
+            ++d.rows;++rows;
             int l=rect.l,r=rect.r;
             bool keep=true;
             for(int i=0;i<used;++i){
@@ -247,6 +248,6 @@ inline void rowControls(){
                   "dense walk disjoint row accounting");
         }
     }
-    std::cout<<"scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1 density=1\n";
+    std::cout<<"scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1 density=1 disjoint=1\n";
 }
 } // namespace room::scatter
