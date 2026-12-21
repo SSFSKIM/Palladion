@@ -3,10 +3,13 @@
 // values and picks survive. No geometry, exposure state or future input.
 #include <array>
 #include <bit>
+#include <cmath>
+#include <limits>
 #include <memory>
 
 namespace room::scatter {
 class Picture {
+    friend void pictureControls();
     using H=std::uint16_t;
     using Pick=revision::Pick;
     using Frame=revision::Frame;
@@ -40,10 +43,10 @@ class Picture {
     std::vector<std::unique_ptr<Page>> pages;
     size_t issued=0,live=0,extended=0;
     H available=0;
-    size_t writes=0,splitWrites=0,present=0,changed=0,distinct=0,wide=0;
+    size_t writes=0,linearWrites=0,linearRGB=0,checkCodes=0,present=0,changed=0,distinct=0,wide=0;
     size_t hashes=0,tests=0,oldTests=0,unlinkTests=0,maxChain=0,shared=0,reused=0,released=0;
     size_t spillAlloc=0,spillFree=0,highWater=0;
-    mutable size_t reads=0,picks=0,readCodes=0;
+    mutable size_t reads=0,picks=0,readCodes=0,auditReads=0,auditCodes=0;
 
     size_t address(size_t i,int f)const{
         check(i<sites && (f==0 || f==1),"scatter picture address");
@@ -116,22 +119,21 @@ class Picture {
         --live;
         ++released;
     }
-    static ink::Value encode(const ink::Value& v,bool split){
-        auto base=ink::transfer_detail::codes(v.base);
-        return {base,split?ink::transfer_detail::codes(v.edit):base};
+    // Count actual transfer calls, not an estimate from accepted writes.
+    static ink::Value encode(const ink::Value& v,bool split,size_t& calls){
+        auto codes=[&](V x){++calls;return ink::transfer_detail::codes(x);};
+        const V base=codes(v.base);
+        return {base,split?codes(v.edit):base};
     }
-    Frame read(size_t i,int f,bool account)const{
+    Frame read(size_t i,int f,size_t& requests,size_t& calls)const{
         const auto a=address(i,f),k=a%lanes;
         const auto& b=blocks[a/lanes];
         const auto pick=tag(b,k);
         const H edit=b.extra?b.extra->edit[k]:0;
         const V base=value(b.data[k].base);
         const ink::Value linear{base,edit?value(edit):base};
-        if(account){
-            ++reads;
-            readCodes+=1+bool(edit);
-        }
-        return {encode(linear,edit!=0),linear,pick};
+        ++requests;
+        return {encode(linear,edit!=0,calls),linear,pick};
     }
     size_t capacity()const{return ((issued+pageSize-1)/pageSize)*pageSize;}
 
@@ -144,13 +146,27 @@ public:
     Picture& operator=(const Picture&)=delete;
 
     void put(size_t i,int f,const Frame& frame){
-        const auto a=address(i,f),k=a%lanes;
-        auto& b=blocks[a/lanes];
-        auto& entry=b.data[k];
+        const auto a=address(i,f);
         const auto& v=frame.linear;
         const bool split=!revision::same(v.base,v.edit);
-        check(revision::same(encode(v,split),frame.codes),"unrecoverable scatter codes");
-        const auto pick=frame.selected;
+        check(revision::same(encode(v,split,checkCodes),frame.codes),"unrecoverable scatter codes");
+        install(a,v,frame.selected,split);
+    }
+    void putLinear(size_t i,int f,const ink::Value& linear,Pick pick){
+        const auto a=address(i,f);
+        const bool split=!revision::same(linear.base,linear.edit);
+        // Match codes()'s input guard without its clamp or sRGB transfer.
+        check(std::isfinite(dot2(linear.base)) && (!split || std::isfinite(dot2(linear.edit))),
+              "invalid scatter linear value");
+        install(a,linear,pick,split);
+        ++linearWrites;
+        linearRGB+=1+split;
+    }
+private:
+    void install(size_t a,const ink::Value& v,Pick pick,bool split){
+        const size_t k=a%lanes;
+        auto& b=blocks[a/lanes];
+        auto& entry=b.data[k];
         const H upper=H(pick.id>>17);
         const H oldEdit=b.extra?b.extra->edit[k]:0;
         const H oldUpper=b.extra?b.extra->upper[k]:0;
@@ -177,7 +193,6 @@ public:
         highWater=std::max(highWater,bytes());
         ++writes;
         oldTests+=bool(entry.base)+(split && oldEdit);
-        splitWrites+=split;
         present+=!entry.base;
         changed+=entry.base && (baseChange || editChange);
         distinct+=split;distinct-=bool(oldEdit);
@@ -198,15 +213,16 @@ public:
             }
         }
     }
+public:
     Pick selected(size_t i,int f)const{
         const auto a=address(i,f);
         const auto result=tag(blocks[a/lanes],a%lanes);
         ++picks;
         return result;
     }
-    Frame get(size_t i,int f)const{return read(i,f,true);}
+    Frame get(size_t i,int f)const{return read(i,f,reads,readCodes);}
     // Verification snapshots are not playback reads or encodes.
-    Frame snapshot(size_t i,int f)const{return read(i,f,false);}
+    Frame snapshot(size_t i,int f)const{return read(i,f,auditReads,auditCodes);}
     // Same capacity accounting as LightStore (no allocator headers).
     // Keep freed slots for later edits; count every page at high water,
     // not just occupied entries. No page or colour is ever relocated.
@@ -229,8 +245,11 @@ public:
                  <<" oldRGBTests="<<oldTests<<" materialTests="<<writes
                  <<" unlinkProbes="<<unlinkTests<<" shared="<<shared<<" slotReuse="<<reused
                  <<" released="<<released<<" extraAlloc="<<spillAlloc<<" extraFree="<<spillFree
-                 <<" movedRGB=0 relinks=0 checkEncodesRGB="<<writes+splitWrites
-                 <<" reads="<<reads<<" readEncodesRGB="<<readCodes<<" pickOnlyReads="<<picks<<'\n';
+                 <<" movedRGB=0 relinks=0 checkedWrites="<<writes-linearWrites
+                 <<" linearWrites="<<linearWrites<<" linearInputsRGB="<<linearRGB
+                 <<" checkEncodesRGB="<<checkCodes<<" reads="<<reads
+                 <<" readEncodesRGB="<<readCodes<<" pickOnlyReads="<<picks
+                 <<" auditReads="<<auditReads<<" auditEncodesRGB="<<auditCodes<<'\n';
     }
 };
 
@@ -244,6 +263,30 @@ inline void pictureControls(){
         try{run();}catch(const std::runtime_error&){return;}
         throw std::logic_error("invalid picture operation accepted");
     };
+    // Mix both write paths at one address. The collapsed pair requires
+    // one transfer, and a split visible only in the zero sign requires two.
+    {
+        Picture s(1);
+        const V base{0.,.25,.5};
+        auto split=make(base,{-0.,.25,.5},{UINT32_MAX,true});
+        auto equal=make(base,base,{0,false});
+        s.putLinear(0,0,split.linear,split.selected);
+        s.putLinear(0,1,equal.linear,equal.selected);
+        check(s.selected(0,0)==split.selected && s.linearWrites==2 && s.linearRGB==3 &&
+              !s.checkCodes && !s.readCodes && !s.auditCodes,"eager scatter transfer");
+        check(chain::equal(s.snapshot(0,0),split) && chain::equal(s.snapshot(0,1),equal) &&
+              s.auditReads==2 && s.auditCodes==3 && !s.readCodes,"scatter audit transfer");
+        auto invalid=equal.linear;
+        invalid.edit.y=std::numeric_limits<double>::infinity();
+        refuse([&]{s.putLinear(0,0,invalid,equal.selected);});
+        check(chain::equal(s.get(0,0),split) && s.readCodes==2 && s.auditCodes==3 &&
+              !s.checkCodes,"bad linear write or hidden transfer");
+        s.put(0,0,equal);
+        s.putLinear(0,1,split.linear,split.selected);
+        check(chain::equal(s.get(0,0),equal) && chain::equal(s.snapshot(0,1),split) &&
+              s.writes==4 && s.linearWrites==3 && s.checkCodes==1 &&
+              s.readCodes==3 && s.auditCodes==5,"mixed picture encodes");
+    }
     // Cross both a page boundary and a partial last pick block. Pair
     // addresses are interleaved even when writes arrive frame by frame.
     constexpr size_t n=129;
@@ -305,6 +348,7 @@ inline void pictureControls(){
         verify();
     }
     std::cout<<"scatterPictureControls distinct=516 swap=1 shared=1 partial=1 wide=1"
-             <<" tagOnly=1 signedZero=1 invalidCodes=1 reuse=1\n";
+             <<" tagOnly=1 signedZero=1 invalidCodes=1 reuse=1"
+             <<" linearOnly=1 invalidLinear=1 checkedRGB=1 playbackRGB=3 auditRGB=5\n";
 }
 } // namespace room::scatter

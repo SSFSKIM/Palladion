@@ -17,17 +17,22 @@ class Source {
     static constexpr U population=16200,pageBits=14,pageSize=1u<<pageBits;
     static constexpr U addressMask=(1u<<21)-1,label0=1u<<21,label1=1u<<22,wide=1u<<23;
     static constexpr size_t limit=64u<<20;
+    static constexpr U bodyShift=24,slotShift=50;
+    static_assert(wide<(1u<<bodyShift)&&limit==(1u<<(slotShift-bodyShift))&&
+                  population<=(1u<<(64-slotShift)));
     static_assert(pqbeam::tape::positions<=addressMask+1&&sizeof(Raw)==16);
     static_assert(sizeof(boundary::Edge)==5*sizeof(double));
 
-    // The first word stores x*1080+y plus flags. Slot is the original
-    // position, not the ordinal in the change list. Two independent
-    // masks rank the raw transitions and the boundary lists.
+    // From low to high: x*1080+y (21), flags (3), paged body (26),
+    // original slot (14). Keep visibility beside the raw transitions
+    // without growing the directory or conflating it with damage.
     struct Entry {
-        U address,body;
-        H slot,bits,raw,hard;
-        U labels()const{return U(bool(address&label0))+U(bool(address&label1));}
-        U stride()const{return address&wide?16:9;}
+        std::uint64_t location;
+        H bits,raw,visible,hard;
+        U slot()const{return U(location>>slotShift);}
+        U key()const{return U(location)&addressMask;}
+        U labels()const{return U(bool(location&label0))+U(bool(location&label1));}
+        U stride()const{return location&wide?16:9;}
         U directory()const{return labels()*4+std::popcount(raw)*stride();}
     };
     static_assert(sizeof(Entry)==16);
@@ -43,6 +48,7 @@ class Source {
     bool coldInput=false,loaded=false,streamed=false;
     struct Access {
         size_t pixels=0,slots=0,active=0,owners=0,ownerBytes=0;
+        size_t visibility=0,starts=0;
         size_t reads=0,implicit=0,rawBytes=0,hard=0,edges=0,lists=0,fans=0,endBytes=0,peak=0;
     };
     mutable Access access;
@@ -57,7 +63,8 @@ class Source {
         return index[i];
     }
     const Byte* body(const Entry& e)const{
-        return pages[e.body>>pageBits].data.get()+(e.body&(pageSize-1));
+        const U offset=U(e.location>>bodyShift)&(limit-1);
+        return pages[offset>>pageBits].data.get()+(offset&(pageSize-1));
     }
     template<class T> static T load(const Byte* src){
         T v;
@@ -76,8 +83,10 @@ class Source {
             capacity+=cap;
         }
         auto& p=pages.back();
-        check(p.used<pageSize&&pages.size()<=(1u<<(32-pageBits)),"scatter page address");
-        e.body=U((pages.size()-1)<<pageBits)|U(p.used);
+        // Even dedicated oversize pages charge at least pageSize.
+        check(p.used<pageSize&&pages.size()<=limit/pageSize,"scatter page address");
+        const auto offset=((pages.size()-1)<<pageBits)|p.used;
+        e.location|=std::uint64_t(offset)<<bodyShift;
         auto* dst=p.data.get()+p.used;
         p.used+=n;
         payload+=n;
@@ -92,14 +101,14 @@ class Source {
     void append(const pqbeam::Site& s,size_t slot,H bits){
         const U key=pqbeam::repair::key(s);
         check(slot<population&&bits&&(index.empty()||
-              (slot>index.back().slot&&key>(index.back().address&addressMask))),
+              (slot>index.back().slot()&&key>index.back().key())),
               "scatter source order");
-        Entry e{key,0,H(slot),bits,0,0};
+        Entry e{key|(std::uint64_t(slot)<<slotShift),bits,0,0,0};
         changes+=std::popcount(bits);
         activeHalves+=bool(bits&255)+bool(bits>>8);
         const U a=s.steps[0].owner,b=s.steps[8].owner;
-        if(a)e.address|=label0;
-        if(b!=a)e.address|=label1; // includes an explicit second-frame clear
+        if(a)e.location|=label0;
+        if(b!=a)e.location|=label1; // includes an explicit second-frame clear
         starts+=e.labels();
         size_t edgeCount=0,edgeHeap=0;
         const Raw blank{};
@@ -109,14 +118,16 @@ class Source {
             if(r.raw!=(k?s.steps[k-1].raw:blank)){
                 e.raw|=H(1u<<k);
                 // Full half words on any nonbinary tap, even minus zero.
-                if(!(e.address&wide))for(U l=4;l<8;++l){
+                if(!(e.location&wide))for(U l=4;l<8;++l){
                     ++tapChecks;
-                    if(r.raw[l]!=0&&r.raw[l]!=0x3c00){e.address|=wide;break;}
+                    if(r.raw[l]!=0&&r.raw[l]!=0x3c00){e.location|=wide;break;}
                 }
             }
             // Zero and Constant share a tag only after ruling out visible Zero.
             const double alpha=double(std::bit_cast<_Float16>(r.raw[3]));
-            check(alpha>=0&&alpha<=1&&(alpha==1||r.type!=pqbeam::Type::Zero),"scatter source alpha");
+            const bool opaque=alpha==1;
+            check(alpha>=0&&alpha<=1&&(opaque||r.type!=pqbeam::Type::Zero),"scatter source alpha");
+            e.visible|=H(U(!opaque)<<k);
             check(r.type<=pqbeam::Type::Boundary&&
                   (r.type==pqbeam::Type::Boundary)==!r.edges.empty(),"scatter transmission");
             if(r.type==pqbeam::Type::Boundary)e.hard|=H(1u<<k);
@@ -128,7 +139,7 @@ class Source {
         check(edgeCount<=limit/sizeof(boundary::Edge),"scatter edge budget");
         const U runs=std::popcount(e.raw),groups=std::popcount(e.hard);
         updates+=runs;
-        full+=(e.address&wide)?runs:0;
+        full+=(e.location&wide)?runs:0;
         lists+=groups;fans+=edgeCount;
         const size_t n=e.directory()+4*groups+edgeCount*sizeof(boundary::Edge);
         if(n){
@@ -137,11 +148,11 @@ class Source {
             auto put=[&](const auto& v){
                 std::memcpy(out,&v,sizeof(v));out+=sizeof(v);
             };
-            if(e.address&label0)put(a);
-            if(e.address&label1)put(b);
+            if(e.location&label0)put(a);
+            if(e.location&label1)put(b);
             for(U mask=e.raw;mask;mask&=mask-1){
                 const auto& words=s.steps[std::countr_zero(mask)].raw;
-                if(e.address&wide)put(words);
+                if(e.location&wide)put(words);
                 else{
                     std::memcpy(out,words.data(),8);out+=8;
                     Byte taps=0;
@@ -196,22 +207,35 @@ public:
     }
     Pixel pixel(size_t i)const{
         ++access.pixels;
-        const auto key=item(i).address&addressMask;
+        const auto key=item(i).key();
         return {int(key/1080),int(key%1080)};
     }
-    size_t slot(size_t i)const{++access.slots;return item(i).slot;}
+    size_t slot(size_t i)const{++access.slots;return item(i).slot();}
     H auditBits(size_t i)const{return item(i).bits;}
     bool active(size_t i,int f)const{
         frame(f);++access.active;
         return item(i).bits&(255u<<(8*f));
     }
+    // Both masks describe the current eight samples, including an
+    // inactive half. Neither query needs a page or a decoded tuple.
+    unsigned visibleMask(size_t i,int f)const{
+        frame(f);++access.visibility;
+        return (item(i).visible>>(8*f))&255u;
+    }
+    unsigned rawStarts(size_t i,int f)const{
+        frame(f);++access.starts;
+        // Raw changes are bitwise, not State::operator==. The stored
+        // history spans both frames; force a local start only here so
+        // read(i,1,0) still ranks a hold against the preceding frame.
+        return ((item(i).raw>>(8*f))&255u)|1u;
+    }
     U owner(size_t i,int f)const{
         frame(f);++access.owners;
         const auto& e=item(i);
-        const bool second=f&&(e.address&label1);
-        if(!second&&!(e.address&label0))return 0;
+        const bool second=f&&(e.location&label1);
+        if(!second&&!(e.location&label0))return 0;
         access.ownerBytes+=4;
-        return load<U>(body(e)+(second&&(e.address&label0)?4:0));
+        return load<U>(body(e)+(second&&(e.location&label0)?4:0));
     }
     joint::Input read(size_t i,int f,int j)const{
         const auto& e=item(i);
@@ -222,7 +246,7 @@ public:
             const U rank=std::popcount(through)-1;
             const auto* src=body(e)+4*e.labels()+rank*e.stride();
             access.rawBytes+=e.stride();
-            if(e.address&wide)words=load<Raw>(src);
+            if(e.location&wide)words=load<Raw>(src);
             else{
                 std::memcpy(words.data(),src,8);
                 for(U l=0;l<4;++l)words[4+l]=(src[8]&(1u<<l))?0x3c00:0;
@@ -277,6 +301,16 @@ public:
                  <<" buildBound_B="<<bytes()+overlap+decodedPeak+scratch
                  <<" borrowedDelta_B="<<borrowed<<" withDeltaBound_B="<<bytes()+overlap+decodedPeak+scratch+borrowed<<'\n';
         const auto& a=access;
+        // Both halfword capacities are included in directory_B. The
+        // raw comparison and opacity test already serve staging; masks
+        // require no second pass. Access counts logical halfword reads.
+        std::cout<<"scatterSourceMasks stage="<<label<<" sites="<<size()
+                 <<" reusedAlphaTests="<<compares<<" reusedRawCompares="<<compares
+                 <<" visibilityPacks="<<compares
+                 <<" maskWrite_B="<<2*sizeof(H)*size()
+                 <<" maskCapacity_B="<<2*sizeof(H)*index.capacity()
+                 <<" visibleCalls="<<a.visibility<<" rawStartsCalls="<<a.starts
+                 <<" maskRead_B="<<(a.visibility+a.starts)*sizeof(H)<<'\n';
         std::cout<<"scatterSourceRead stage="<<label<<" pixels="<<a.pixels<<" slots="<<a.slots
                  <<" active="<<a.active<<" openings="<<a.owners<<" reads="<<a.reads
                  <<" implicit="<<a.implicit<<" hard="<<a.hard<<" edgeRequests="<<a.edges
@@ -299,14 +333,19 @@ inline void sourceControls(){
     d.changed[3].x=1919;d.changed[3].y=1079;
     auto& a=d.changed[1].steps;
     a[0].owner=UINT32_MAX; a[8].owner=0;
+    a[1].raw[3]=0x3bff; // visible even one half step below opaque
+    a[2].raw[3]=a[3].raw[3]=0x3c00; // inactive half, still classified
+    a[4].raw[3]=0x8000;
     a[7].raw={1,0x8000,0,0x3800,0,0x3c00,0x3c00,0};
-    a[8].raw=a[7].raw;
-    a[9].owner=99; // no packed change and not an opening
+    a[8].raw=a[7].raw; // frame starts on the preceding hold
+    a[10].owner=99; // no packed change and not an opening
     a[15].raw[7]=0x3c00;
     auto& b=d.changed[2].steps;
     for(auto& r:b)r.raw={0,0,0,0x3c00,0x3c00,0,0x3c00,0};
     b[0].owner=b[8].owner=7;
     b[1].type=pqbeam::Type::Zero; // opaque: no transmission is needed
+    b[10].raw[0]=0x8000; // raw transitions even if State compares equal
+    b[13].raw[7]=0x3c00; // tap-only split and return
     // Same raw words at three slots, different fan sequences.
     const pqbeam::Edge fan{{1,-0.},{1,1},.5};
     const pqbeam::Edge other{{1,1},{0,1},-.125};
@@ -320,6 +359,7 @@ inline void sourceControls(){
     z[8].owner=UINT32_MAX;
     for(int k=0;k<16;++k)z[k].raw[5]=uint16_t(k+1);
     z[15].raw[7]=0x8000;
+    z[15].raw[3]=0x3c00;
     z[8].type=pqbeam::Type::Boundary;
     z[8].edges.assign(500,fan); // crosses the normal page limit
 
@@ -330,14 +370,26 @@ inline void sourceControls(){
     beam::Pair expected(std::vector<pqbeam::Site>(d.changed),200);
     d={};
     check(sample.size()==4,"scatter site count");
+    // Low byte first. Neither owner changes nor hidden fan transitions
+    // are raw starts. In particular b[8] must reopen b[0], not clear it.
+    constexpr unsigned visible[]={0xffff,0xfff3,0,0x7fff};
+    constexpr unsigned starts[]={0x0101,0x83b7,0x6d01,0xffff};
     for(size_t i=0;i<sample.size();++i){
         check(sample.slot(i)==slots[i]&&sample.pixel(i)==expected.sites[i],"scatter address");
         check(sample.auditBits(i)==bits[i],"scatter sample mask");
         for(int f=0;f<2;++f){
             check(sample.active(i,f)==bool(bits[i]&(255u<<(8*f)))&&
                   sample.owner(i,f)==expected.step(i,f,0).owner,"scatter opening or endpoint");
+            check(sample.visibleMask(i,f)==((visible[i]>>(8*f))&255),"scatter visible mask");
+            const auto mask=sample.rawStarts(i,f);
+            check(mask==((starts[i]>>(8*f))&255),"scatter raw starts");
+            ink::State held{};
             for(int j=0;j<8;++j){
                 const auto x=sample.read(i,f,j),y=expected.read(i,f,j);
+                if(mask&(1u<<j))held=x.screen;
+                check(revision::same(held.o,y.screen.o)&&revision::same(held.a,y.screen.a),
+                      "scatter held colour");
+                for(int t=0;t<4;++t)check(revision::same(held.b[t],y.screen.b[t]),"scatter held tap");
                 check(revision::same(x.screen.o,y.screen.o)&&revision::same(x.screen.a,y.screen.a)&&
                       !x.cut&&x.opacity==0&&x.line.x==0&&x.line.y==0&&x.line.b==-1,"scatter colour");
                 for(int t=0;t<4;++t)check(revision::same(x.screen.b[t],y.screen.b[t]),"scatter tap");
@@ -354,6 +406,10 @@ inline void sourceControls(){
         throw std::logic_error("invalid scatter source accepted");
     };
     reject([&]{sample.read(0,0,8);});
+    reject([&]{sample.visibleMask(4,0);});
+    reject([&]{sample.visibleMask(0,-1);});
+    reject([&]{sample.rawStarts(4,1);});
+    reject([&]{sample.rawStarts(0,2);});
     reject([&]{sample.owner(0,-1);});
     reject([&]{sample.pixel(4);});
     reject([&]{sample.edit(d);});
@@ -375,7 +431,13 @@ inline void sourceControls(){
         r.raw[3]=uint16_t(alpha);
         reject([&]{Source t;t.edit(d);});
     }
+    Source empty;
+    empty.reserve(1);
+    empty.put(pqbeam::Site{},16199,1);
+    check(empty.slot(0)==16199&&empty.visibleMask(0,1)==255&&empty.rawStarts(0,1)==1,
+          "scatter streamed empty body");
     std::cout<<"scatterSourceControls address=1 endpoint=1 zero=1 alpha=1 taps=1 literal=1"
+             <<" visible=1 rawStarts=1 crossHold=1 inactive=1"
              <<" signed=1 hidden=1 page=1 mask=1 order=1 exact=1\n";
 }
 } // namespace room::scatter
