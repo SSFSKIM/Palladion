@@ -201,7 +201,11 @@ struct Plate {
             <<" selected="<<selected<<" moverTests="<<sphere.traceCount()
             <<" acceptedRetests="<<bill.tests<<" sphereScan="<<scanned
             <<" totalTests="<<fill+bill.tests+sphere.traceCount()<<" retained_B="<<bytes()<<'\n';
-        curved::insist(next!=3||(!sphere.traceCount()&&!fill),"offscreen removal retraced the scene");
+        // A first reveal may need static hits at a site previously
+        // touched only by an unchanged shutter pose. Offscreen draws
+        // require no mover traversal, even in that case.
+        curved::insist(next!=3||!sphere.traceCount(),"offscreen sphere traversed");
+        curved::insist(!fill||(lazy&&added),"retraced resident background");
         return requests;
     }
 };

@@ -49,8 +49,9 @@ inline void moveStudy(const World& world,int frame){
     for(int i=0;i<siteCount;++i)curved::insist(same(replay[i],original[i]),"cold plate mismatch");
     Picture local=replay;
     EditIndex index(replay);
+    Picture absent;
     int prior=0;
-    for(int next:{1,2,3,3,0}){
+    for(int next:{1,2,3,3,0,3}){
         // Only draw 5's translation can change. Filter by the
         // actual pose, not variant identity or playing time.
         Envelope cover;
@@ -74,6 +75,7 @@ inline void moveStudy(const World& world,int frame){
             },&request);
         }
         const Dirty active=plate.patch(world,frame,prior,next,replay);
+        const auto resident=sparse.end[0].size();
         const Dirty lazy=sparse.patch(world,frame,prior,next,local);
         curved::insist(lazy.size()==active.size(),"mover-only request count");
         for(size_t i=0;i<lazy.size();++i)
@@ -81,7 +83,11 @@ inline void moveStudy(const World& world,int frame){
                            "mover-only request mask");
         repost(index,replay,active);
         // The no-op and return have existing whole-frame witnesses.
-        const auto fresh=next==0?original:prior==next?before:snapshot(world,frame,next);
+        const auto fresh=next==0?original:next==3&&!absent.empty()?absent:snapshot(world,frame,next);
+        if(next==3&&absent.empty())absent=fresh;
+        // All affected sites were seen on the way back on screen.
+        if(prior==0&&next==3)
+            curved::insist(sparse.end[0].size()==resident,"warm withdrawal retraced the scene");
         int changed=0,picks=0,missed=0,lost=0,arrived=0,selected=0;
         vector<bool> marked(siteCount);
         for(auto item:request)for(auto bits=item.bits;bits;bits&=bits-1){
