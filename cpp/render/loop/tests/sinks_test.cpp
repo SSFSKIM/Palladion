@@ -306,7 +306,7 @@ class Gpu {
   // Whether that segment's judged readbacks report an overflow (`peek`: asked again later, nothing to record).
   std::function<bool(const SubmittedSegment&, bool peek)> overflow;
   std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
-  // A submission that overflows waits (up to 1 s) for this many submissions pending before it completes: the ones behind
+  // A submission that overflows waits (up to 10 s) for this many submissions pending before it completes: the ones behind
   // it then complete right after it, before its retry is made.
   std::size_t overflowBehind = 0;
   // True: that submission is not completed yet (asked again).
@@ -323,7 +323,7 @@ class Gpu {
     outputs_[{att, round}] = std::move(slots);
   }
   void start() {
-    waitUntil_ = std::chrono::steady_clock::now() + 1s;
+    waitUntil_ = std::chrono::steady_clock::now() + 10s;
     th_ = std::thread([this] { run(); });
   }
   void stop() {
@@ -1020,6 +1020,7 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
     return s.pos == 0 && s.round == 0 && !s.readbacks.empty() && !(peek ? forced.load() : forced.exchange(true));
   };
   r.gpu->overflowBehind = 2;  // position 1 completes (and keeps its hold) right after position 0's overflow
+  r.estimateNs = 1000;        // ... so both are in flight at once
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();
