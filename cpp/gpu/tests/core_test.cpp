@@ -14244,6 +14244,7 @@ TEST(IndexedDraw, TheBackendGetsThePinnedRangesBufferAddressAndExtent) {
     EXPECT_EQ(draws[1].offset, 252u);
     EXPECT_EQ(draws[1].count, 1u);
     EXPECT_NE(f.submitAll(x.r), 0u);
+    f.t->completeAll();  // before `pipe` goes: it outlives the recording that drew with it (gpu.h, Pipeline)
     EXPECT_EQ(f.d().errorCount(), 0u);
 }
 
