@@ -96,7 +96,7 @@ inline void revise(World& world,int frame){
             ++selected;
         }
         Tile patch;
-        Brush brush(id,m,selected,priorShades,priorLit);
+        Brush brush(id,m,selected,priorShades,priorLit,true);
         for(int j=0;j<8;++j){
             Camera c(world,width,frame+j/15.);
             patch.fixed(c,[&](Pixel p,auto& row){
@@ -139,7 +139,7 @@ inline void revise(World& world,int frame){
         if(id==5)next.emission={2,.125,3.5};
         else{next.base={.8,.35,.02};next.opacity=.125;}
         auto rough=next;rough.rough+=.125;
-        curved::insist(!brush.accepts(id,rough)&&!brush.accepts(id,unsafe)&&brush.accepts(id,next),
+        curved::insist(brush.accepts(id,rough)&&!brush.accepts(id,unsafe)&&brush.accepts(id,next),
                        "brush admitted stale lighting");
         d.m=next;
         brush.run(film,world);
