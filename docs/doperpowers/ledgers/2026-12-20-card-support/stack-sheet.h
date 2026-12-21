@@ -79,7 +79,7 @@ inline void sheet(){
         Samples samples;
         Select select;
         Reference ref;
-        long changed=0,redOnBlack=0,poses=0,shown=0;
+        long changed=0,redOnBlack=0,poses=0,shown=0,blocked=0;
         int peak=0;
         double gap=0;
         for(int f=0;f<Cards::frames;++f){
@@ -93,6 +93,10 @@ inline void sheet(){
                         const auto v=Cards::local(world,{x+.5,y+.5});
                         const auto a=samples.solve(v),b=select.solve(v),c=ref.solve(v);
                         ++poses;
+                        auto exposed=v;
+                        exposed.limit=-2; // strictly outside for both fixture normals
+                        const auto clear=ref.solve(exposed);
+                        blocked+=clear.red-c.red>1e-9||clear.green-c.green>1e-9;
                         close(b,c);
                         gap=max(gap,max(abs(b.red-c.red),abs(b.green-c.green)));
                         ordinary.red+=a.red/8;ordinary.green+=a.green/8;
@@ -119,10 +123,11 @@ inline void sheet(){
                 if(f==8)std::cout<<"sceneRow same="<<same<<" y="<<y<<" rg="<<line<<'\n';
             }
         }
+        if(!blocked)throw std::runtime_error("blocker never occluded ink");
         if(!changed||!peak||!shown)throw std::runtime_error("missing edge control");
         std::cout<<"sceneCase same="<<same<<" width="<<width<<" height="<<height
                  <<" frames="<<Cards::frames<<" poses="<<poses<<" maxGap="<<gap
-                 <<" changed="<<changed<<" spuriousRed="<<redOnBlack
+                 <<" blockedPoses="<<blocked<<" changed="<<changed<<" spuriousRed="<<redOnBlack
                  <<" maxCode="<<peak<<" changedAt8="<<shown<<'\n';
         select.print();
     }
