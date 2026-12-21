@@ -162,3 +162,31 @@ sizes and single-slab held admission. The first three cases retained
 identical pilot, mixed and dense hashes, score lines and delivery
 rows. The 24-tick resource audit uses the entire ordered grid,
 not just the contiguous eighths or the extra subset.
+
+## Exact alternative: two independent change histories
+
+A safe way to avoid the missing-flash problem is not to guess a
+spatial margin. Keep the first eight samples, but let every one of
+the sixteen new times **independently** contribute wherever the
+stock drawing program could change. The initial state of each
+stream is transparent. A lane absent from the pilot can light up
+in the next stream; an empty replacement for a previously drawn
+lane still owes a zero. Prove unchanged programs within each stream
+using the [ordered comparison](SKIP.md), not colour or final alpha.
+
+Merge the two histories at publication, not by averaging their
+pictures. A hold in one stream can alternate with a different hold
+in the other, so a span crossing an intervening pilot time may have
+to be split again. A constant pixel can reuse its finished pilot
+colour only when both histories prove the same constant packed
+state under this fixed backdrop. Both observations matter even
+with no camera movement.
+
+The useful comparison for a viewer who wants an immediate preview
+is **both publications** against a full 8mid pilot plus new work
+for the final exposure. For a viewer who wants only the final
+picture, compare to a single selected solve instead; the first
+publication is then a cost, not a benefit. Keep initial preparation,
+additional solves, proof operands, history storage, history reads,
+delivery and the opening query separate. In particular do not add
+the initial RGB transfer to just one progressive method.
