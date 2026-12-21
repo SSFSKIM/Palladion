@@ -120,7 +120,7 @@ def _inputs(path):
 
 # Same source movie, frame count and revision, independent staged bytes.
 # Never change the input digest of a historical study when adding a cut.
-NATIVE_CUTS = {name + "_native": name for name in ("recap", "area_scale", "row_swap")}
+NATIVE_CUTS = {name + "_native": name for name in ("recap", "area_scale", "row_swap", "standing_wave")}
 
 
 def catalog(names):
