@@ -26,8 +26,20 @@ struct Brush {
     vector<Terms> terms;
     vector<uint8_t> ops;
     vector<uint16_t> slots;
+    const int target;
+    const Material initial;
+    const size_t count;
+    size_t poses=0;
+    Brush(int id,Material m,size_t pixels,size_t shades):target(id),initial(m),count(pixels){
+        curved::insist(count&&siteCount<=65536,"brush site domain");
+        slots.reserve(count);
+        ops.reserve(8*count+shades);
+        terms.reserve(shades);
+    }
     void begin(Pixel p){
-        slots.push_back(uint16_t(site(p)));
+        if(poses<count)slots.push_back(uint16_t(site(p)));
+        else curved::insist(slots[poses%count]==site(p),"changed brush visit order");
+        ++poses;
     }
     V capture(int lane,int id,Material m,V n,V view){
         curved::insist(id>0&&id<=13&&lane>=0&&lane<4,"brush opcode");
@@ -37,16 +49,25 @@ struct Brush {
         return t.apply(m);
     }
     void end(){ops.push_back(0);}
-    bool accepts(int,Material)const{return true;}
+    bool accepts(int id,Material m)const{
+        return id==target&&m.rough==initial.rough&&eligible(initial,m);
+    }
+    void report(long changed)const{
+        cout<<"brush id="<<target<<" selected="<<count<<" changed="<<changed
+            <<" terms="<<terms.size()<<" opBytes="<<ops.size()
+            <<" slots_B="<<slots.capacity()*sizeof(uint16_t)
+            <<" retained_B="<<sizeof(*this)+terms.capacity()*sizeof(Terms)+ops.capacity()
+                                      +slots.capacity()*sizeof(uint16_t)
+            <<" poseAdds="<<poses<<" layerAdds="<<terms.size()<<'\n';
+    }
     void run(Picture& film,const World& world)const{
-        curved::insist(slots.size()%8==0,"brush incomplete");
-        const size_t count=slots.size()/8;
+        curved::insist(poses==8*count&&slots.size()==count&&ops.size()==terms.size()+poses&&
+                       accepts(target,world.draws.at(target-1).m),"brush invalid");
         size_t op=0,term=0;
-        for(size_t i=0;i<slots.size();++i){
+        for(size_t i=0;i<poses;++i){
             const int j=int(i/count);
-            auto& out=film.at(slots[i]);
-            if(!j)out={};
-            if(!j)out.opening=0;
+            auto& out=film.at(slots[i%count]);
+            if(!j){out={};out.opening=0;}
             Film pose;
             int lane=-1;
             double through=1;

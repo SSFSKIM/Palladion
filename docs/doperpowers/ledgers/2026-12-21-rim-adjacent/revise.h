@@ -85,15 +85,17 @@ inline void revise(World& world,int frame){
         d.m=m;
         // Reset only the affected output words; re-evaluate each in
         // order from all eight poses, without a previous-pose cache.
-        long selected=0,shades=0,entries=0;
+        long selected=0,shades=0,entries=0,priorShades=0;
         const auto& requests=index.list.at(id);
         for(auto item:requests)for(auto bits=item.bits;bits;bits&=bits-1){
             const int j=std::countr_zero(bits);
-            film.at(item.tile+j%8+width*(j/8))={};
+            auto& prior=film.at(item.tile+j%8+width*(j/8));
+            priorShades+=prior.shades;
+            prior={};
             ++selected;
         }
         Tile patch;
-        Brush brush;
+        Brush brush(id,m,selected,priorShades);
         for(int j=0;j<8;++j){
             Camera c(world,width,frame+j/15.);
             patch.fixed(c,[&](Pixel p,auto& row){
@@ -146,7 +148,8 @@ inline void revise(World& world,int frame){
             curved::insist(same(film[i],fresh[i])&&
                            same(film[i].exposure.code(),fresh[i].exposure.code()),"brush replay drift");
         }
-        curved::insist(affected>0,"inert brush edit");
+        curved::insist(affected>0&&priorShades==shades,"inert brush edit or changed layer count");
+        brush.report(affected);
         baseline=std::move(fresh);
     }
     cout<<"relightPASS frame="<<frame<<'\n';
