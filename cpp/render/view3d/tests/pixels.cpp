@@ -1254,6 +1254,23 @@ TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
   EXPECT_FALSE(intervals.complete(3));
 }
 
+// Equality alone could accept matching cleared outputs, or two camera
+// controls which both missed a translucent build on an interior step.
+void check_w3d_capture(const Result& picture) {
+  const U pixels = picture.width * picture.height;
+  ASSERT_EQ(picture.entity.size(), pixels);
+  ASSERT_EQ(picture.linear.size(), pixels * 4);
+  ASSERT_EQ(picture.rgba8.size(), pixels * 4);
+  ASSERT_TRUE(std::ranges::any_of(picture.entity, [](U v) { return v != 0; }));
+  for (U k = 0; k < steps; ++k) ASSERT_GT(picture.accepted[k][0], 0u) << "no nodes at step " << k;
+  bool varied = false;
+  for (U k = 0; k < pixels; ++k) {
+    varied |= picture.linear[4 * k] != picture.linear[0];
+    if (picture.rgba8[4 * k + 3] != 255) FAIL() << "missing packed output at pixel " << k;
+  }
+  ASSERT_TRUE(varied) << "flat picture";
+}
+
 // The moving square is clipped in z, but its projected bounds still select
 // two by two tiles within a single triangle of each of nine static sheets.
 // Exactly nine fragments, one tail32 ticket and no edges per pixel. Move
@@ -1351,7 +1368,10 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(orbit.work.restricted_views, 0u);
   ASSERT_EQ(orbit.work.view_raster_pixels, count * steps);
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, camera, resources, cache, shapes, {}, dense));
-  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(dense, orbit));
+  if (!trace) {
+    ASSERT_NO_FATAL_FAILURE(check_w3d_capture(orbit));
+    ASSERT_NO_FATAL_FAILURE(exact(dense, orbit));
+  }
   for (bool shrink : {false, true}) {
     Result poisoned;
     c.poison = true;
@@ -1742,13 +1762,7 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_TRUE(std::ranges::all_of(picture.rgba8, [=](auto v) { return v == marker; }));
         ASSERT_TRUE(std::ranges::all_of(picture.linear, [=](auto v) { return v == 0x01010101u * marker; }));
       } else {
-        ASSERT_TRUE(std::ranges::any_of(picture.entity, [](U v) { return v != 0; }));
-        bool varied = false;
-        for (U k = 0; k < pixels; ++k) {
-          varied |= picture.linear[4 * k] != picture.linear[0];
-          if (picture.rgba8[4 * k + 3] != 255) FAIL() << "missing packed output at pixel " << k;
-        }
-        ASSERT_TRUE(varied) << "flat picture";
+        ASSERT_NO_FATAL_FAILURE(check_w3d_capture(picture));
       }
       if (arm) {
         if (!regional) {
@@ -1817,6 +1831,7 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       ASSERT_EQ(regional.attempts, 1u);
       ASSERT_EQ(regional.fitted, (1u << steps) - 1);
       ASSERT_EQ(regional.middle, seed.middle);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(seed));
       // Trace stamps colour by attempt number; the cold seed can retry.
       if (trace && seed.attempts != regional.attempts) {
         ASSERT_EQ(seed.entity, regional.entity);
