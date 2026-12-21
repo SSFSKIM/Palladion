@@ -223,6 +223,18 @@ class TodaySource final : public JobSource {
   std::shared_ptr<const graph::Plan> p_;
 };
 
+// Each position its own graph, so each publishes the product it reads.
+class SeededSource final : public JobSource {
+ public:
+  explicit SeededSource(std::vector<std::shared_ptr<TodaySource>> each) : each_(std::move(each)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    return each_.at(pos)->describe(s, pos);
+  }
+
+ private:
+  std::vector<std::shared_ptr<TodaySource>> each_;
+};
+
 // The GPU, played by the test: completes the oldest submission, having written each judged readback (zeros: no
 // overflow, unless `overflow` says so for that segment) and each position's output (its pattern) into the slot the
 // engine holds for that attempt's round.
@@ -327,6 +339,7 @@ struct Rig {
   std::shared_ptr<const graph::Plan> plan;
   std::unique_ptr<Gpu> gpu;
   std::unique_ptr<Engine> engine;
+  std::shared_ptr<JobSource> source;  // null: every position the rig's graph
 
   // `held`: the hook holds the wrapped held_frame slot (the default); false: the production rule, the output root.
   // `tune` adjusts the engine's options; `device` the trace device's. `pool`: the test kinds' chain t.fill -> t.pool ->
@@ -372,13 +385,27 @@ struct Rig {
     j.spec.id = kJob;
     j.spec.window = window;
     j.spec.streams.push_back(StreamSpec{positions, 0});
-    j.source = std::make_shared<TodaySource>(g, canonical, plan);
+    j.source = source ? source : std::make_shared<TodaySource>(g, canonical, plan);
     j.registry = w.snapshot();
     j.preset = preset;
     j.pipelines = w.pipelines();
     j.sinks.push_back(std::move(sink));
     gpu->start();
     engine->add(std::move(j));
+  }
+  // A chain with a shared pool of another seed at each position: each publishes its own product.
+  void seedEach(std::uint32_t positions) {
+    std::vector<std::shared_ptr<TodaySource>> each;
+    for (std::uint32_t p = 0; p < positions; ++p) {
+      auto gp = std::make_shared<const graph::Graph>(
+          graph::test::chain(*w.snapshot(), {{"t.pool_shared", graph::test::seed(p + 1)},
+                                             {"t.offset", graph::test::amount(0.5f)}}));
+      graph::test::Planned made = graph::test::plan_of(*gp, *preset, w.r);
+      EXPECT_TRUE(made.plan) << made.error;
+      each.push_back(std::make_shared<TodaySource>(
+          gp, std::make_shared<const graph::Canonical>(std::move(made.canonical)), made.plan));
+    }
+    source = std::make_shared<SeededSource>(std::move(each));
   }
   Failure end() {
     if (!engine->wait(kJob, 30s)) {
@@ -698,7 +725,8 @@ TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
 // A position whose work is final and whose products still wait for trust has released its frame: its output's hold is
 // kept, and the core counts its chunk (S4), until the commit. Its mark waits on the submission behind it, held here.
 TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
-  Rig r;
+  Rig r(true, 0, 0, {}, {}, /*pool=*/true);
+  r.seedEach(4);
   std::atomic<bool> seen{false};
   std::atomic<std::uint64_t> charged{0};
   const auto until = std::chrono::steady_clock::now() + 5s;

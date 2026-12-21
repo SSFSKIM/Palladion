@@ -3863,29 +3863,237 @@ TEST(Hang, DeliveryNeverComes) {
   for (const std::string& e : lost.witness.ends) std::printf("[hang] watchdog end %s\n", e.c_str());
 }
 
-// readback-hold-kept-until-commit (the plan's "A readback hold the loop keeps", the sinks row's evidence): the loop keeps
-// a position's output hold from its segment's hook until the position commits, and a commit waits on every position
-// before it. Position 1 finishes first and keeps its frame and its held readback chunk for its commit; position 0's first
-// try overflows, and its retry grows its frame by one in a budget of two that only position 1's frame and hold can make
-// room in. S4 revokes position 1 (Eligible is revocable): its hold is discarded and its output produced again. Kept until
-// commit instead (the mutant), the growth waits on a holder that waits on it.
-WorldConfig heldUntilCommit() {
-  WorldConfig w = world("readback-hold-kept-until-commit", 2);
+// ---- The readback holds the loop keeps (S4) ------------------------------------------------------------------------
+// The loop keeps a position's output hold from its segment's hook until the position's I/O ends, and a commit waits on
+// every position before it. The hold's chunk stays charged past its frame, so the core counts it as the attempt's.
+
+// readback-hold-kept-until-commit: position 1 finishes first, returns its frame and keeps one byte of it for its
+// commit; position 0's first try overflows, and its retry grows by two in a budget of three, which only that byte can
+// make room for. S4 revokes position 1: its hold is discarded and its output produced again.
+WorldConfig keptHold() {
+  WorldConfig w = world("readback-hold-kept-until-commit", 3);
   JobPlan j = job(1, 2, 1, 0, 2);
   j.positions[0].frame.overflow = true;
-  j.positions[0].frame.demand = 2;
-  j.positions[1].frame.segments = 2;
-  j.positions[1].frame.holdChunk = 1;
+  j.positions[0].frame.demand = 3;
+  j.positions[1].frame.bytes = 2;
+  j.positions[1].frame.outputs = {{0, 1}};
   w.jobs.push_back(j);
   return w;
 }
 TEST(Credit, ReadbackHoldKeptUntilCommitIsRevoked) {
-  const Result r = run(heldUntilCommit());
+  const Result r = run(keptHold());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u) << "no kept hold was revoked";
+}
+TEST(Mutant, ReadbackHoldKeptUntilCommit) { expectRed(keptHold(), Mutation::EligibleHeld, "cover"); }
+TEST(Mutant, HoldUncounted) { expectRed(keptHold(), Mutation::HoldUncounted, "return: stranded frame ticket"); }
+
+// ... two holds of one chunk are one charge.
+WorldConfig keptHoldsShareAChunk() {
+  WorldConfig w = keptHold();
+  w.name = "readback-holds-share-a-chunk";
+  w.jobs[0].positions[1].frame.outputs = {{0, 1}, {0, 1}};
+  return w;
+}
+TEST(Credit, ReadbackHoldsShareAChunk) {
+  const Result r = run(keptHoldsShareAChunk());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
-TEST(Mutant, ReadbackHoldKeptUntilCommit) { expectRed(heldUntilCommit(), Mutation::EligibleHeld, "cover"); }
+TEST(Mutant, HoldSummedPerHold) { expectRed(keptHoldsShareAChunk(), Mutation::HoldSummedPerHold, "charge"); }
+
+// ... kept while the attempt is Final, its own product not trusted yet (position 2's submission, made before its mark,
+// is still in flight): its frame is back and its hold is a holding.
+WorldConfig keptHoldAtFinal() {
+  WorldConfig w = keptHold();
+  w.name = "readback-hold-kept-at-final";
+  w.core.frameLimit = 4;
+  JobPlan& j = w.jobs[0];
+  j.spec.window = 3;
+  j.spec.streams[0].positions = 3;
+  j.positions[0].frame.demand = 4;
+  j.positions[1].frame.bytes = 1;
+  j.positions[1].reads = {kK};
+  j.positions.push_back(PositionPlan{});
+  w.products[kK] = UnitPlan{};
+  return w;
+}
+TEST(Credit, ReadbackHoldKeptAtFinal) {
+  const WorldConfig w = keptHoldAtFinal();
+  // Position 1 recorded and submitted first, position 2 last; then position 1 completes and returns its frame.
+  const Pick pick = [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    std::size_t best = acts.size();
+    std::uint32_t rank = ~0u;
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      std::uint32_t r = 0;
+      if (acts[i].kind == Action::Kind::Pool) {
+        const Effect& e = x.pool[acts[i].index];
+        const AttemptId att = e.kind == Effect::Kind::Submit ? e.entries.front().att : e.att;
+        const std::uint32_t pos = c.attemptRecords().at(att).pos;
+        r = 1 + (pos == 1 ? 0 : pos == 0 ? 1 : 2);
+      } else if (acts[i].kind == Action::Kind::Deliver) {
+        r = 9;
+      }
+      if (r < rank) rank = r, best = i;
+    }
+    return best;
+  };
+  const auto prefix = steer(w, pick, [](const World&, const Core& c) {
+    for (const auto& [id, a] : c.attemptRecords())
+      if (a.pos == 1 && c.phase(id) == Phase::Final && c.holdCharged(id)) return true;
+    return false;
+  });
+  ASSERT_TRUE(prefix) << "position 1 was never final with its hold counted";
+  const Result r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.revokedAtFinal, 0u) << "no hold was revoked while its attempt waited for trust";
+  if (coverageRun()) return;
+  WorldConfig m = w;
+  m.core.mutation = Mutation::EligibleHeld;
+  const Result kept = explore(m, *prefix);
+  EXPECT_FALSE(kept.ok);
+  EXPECT_TRUE(kept.violation.starts_with("cover:")) << kept.violation.substr(0, 200);
+}
+
+// ... and against a wait the core's figures do not cover, the device's: position 0's placement asks two bytes more, in
+// a device of three, beside the byte position 1 keeps.
+WorldConfig keptHoldOnTheDevice() {
+  WorldConfig w = world("device/readback-hold-kept", 8);
+  w.pooled = true;
+  w.deviceLimit = 3;
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].frame.bindCharge = 2;
+  j.positions[1].frame.outputs = {{0, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(DeviceRoom, ReadbackHoldKept) {
+  const Result r = run(keptHoldOnTheDevice());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdsDiscarded, 0u);
+}
+TEST(Mutant, HoldAsReturning) { expectRed(keptHoldOnTheDevice(), Mutation::HoldAsReturning, "return: stranded Device ticket"); }
+
+// A committed position's hold returns by itself, when its sink's I/O ends: position 1's reader and producer need four
+// bytes of a device of four, and nothing is judged final while position 0's byte is with its sink.
+WorldConfig holdInItsSink() {
+  WorldConfig w = world("device/readback-hold-in-its-sink", 8);
+  w.pooled = true;
+  w.deviceLimit = 4;
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].frame.outputs = {{0, 1}};
+  j.positions[1].frame.bindCharge = 2;
+  j.positions[1].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(DeviceRoom, ReadbackHoldInItsSink) {
+  const Result r = run(holdInItsSink());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, HoldForgottenAtCommit) {
+  expectRed(holdInItsSink(), Mutation::HoldForgottenAtCommit, "return: false Device finality");
+}
+
+// ... and its drop is fresh evidence: position 1 waits for the whole pool, which holds that chunk, of another size, and
+// with no reclaim thread only the core's reclaim after the drop gives it up.
+WorldConfig holdDropMakesIdle() {
+  WorldConfig w = world("readback-hold-drop-makes-idle", 3);
+  w.pooled = true;
+  w.core.reclaimThread = false;
+  JobPlan j = job(1, 2, 2, 0, 2);
+  j.positions[0].frame.parts = {{0, 1}, {2, 1}};
+  j.positions[0].frame.outputs = {{1, 1}};
+  j.positions[1].frame.bytes = 3;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldDropMakesIdle) {
+  const Result r = run(holdDropMakesIdle());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.reclaims, 0u);
+}
+TEST(Mutant, HoldDropStale) { expectRed(holdDropMakesIdle(), Mutation::HoldDropStale, "return: stranded frame ticket"); }
+
+// readback-hold-of-a-lent-chunk: the frame's one-byte readback part is lent an idle chunk of three, and the hold must
+// charge the rest, which the master class's child has no room for: refused in the hook (gpu.h, ReadsInHook). The
+// position goes cold once and takes no loan, so its chunk is charged whole at admission and the hold is granted.
+WorldConfig lentHold() {
+  WorldConfig w = world("readback-hold-of-a-lent-chunk", 4);
+  w.pooled = true;
+  w.core.reserveForm = ReserveForm::Standing;
+  w.core.reserveBytes = 1;
+  w.initialIdle = {{2, 3}};
+  JobPlan j = job(1, 2, 2, 0, 2);
+  j.positions[0].frame.parts = {{0, 1}, {2, 1}};
+  j.positions[0].frame.outputs = {{1, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ReadbackHoldOfALentChunk) {
+  const Result r = run(lentHold());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdRefusals, 0u);
+  EXPECT_EQ(r.witness.unlentHoldRefusals, 0u);
+}
+TEST(Mutant, HoldMayBorrow) { expectRed(lentHold(), Mutation::HoldMayBorrow, "progress"); }
+// ... its no-loan attempt revoked anywhere, before its hook too: the mark is the position's until it commits.
+TEST(Credit, ReadbackHoldOfALentChunkRevoked) {
+  WorldConfig w = lentHold();
+  w.name = "readback-hold-of-a-lent-chunk/revoked";
+  w.jobs[0].spec.streams[0].positions = 1;
+  w.jobs[0].positions.resize(1);
+  w.revokes = 1;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.holdRefusals, 0u);
+  EXPECT_EQ(r.witness.unlentHoldRefusals, 0u);
+}
+// ... refused without a loan too: the job ends by name after the one turn.
+TEST(Credit, ReadbackHoldRefusedWithoutALoan) {
+  WorldConfig w = lentHold();
+  w.name = "readback-hold-refused-without-a-loan";
+  w.refuseHolds = true;
+  w.attemptBound = 2;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"hold-refused;"});
+  EXPECT_GT(r.witness.unlentHoldRefusals, 0u);
+}
+
+// Holds kept, committed and discarded against a client's cancel of the job, or a revocation at any point: none leaks,
+// and no commit is without its output.
+TEST(Model, ReadbackHoldsLost) {
+  for (bool cancel : {true, false}) {
+    WorldConfig w = world(std::string("readback-holds-lost/") + (cancel ? "cancel" : "revoke"), 2);
+    JobPlan j = job(1, 2, 1, 0, 2);
+    for (PositionPlan& p : j.positions) p.frame.outputs = {{0, 1}};
+    w.jobs.push_back(j);
+    (cancel ? w.jobCancels : w.revokes) = 1;
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, cancel ? (std::set<std::string>{"cancelled;", "none;"}) : std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.holdsDiscarded, 0u);
+  }
+}
 
 }  // namespace
 }  // namespace palladion::render::loop::model

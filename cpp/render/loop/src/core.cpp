@@ -135,6 +135,7 @@ const char* name(Mutation m) {
     case Mutation::HoldAsReturning: return "hold-as-returning";
     case Mutation::HoldForgottenAtCommit: return "hold-forgotten-at-commit";
     case Mutation::HoldDropStale: return "hold-drop-stale";
+    case Mutation::HoldSummedPerHold: return "hold-summed-per-hold";
     case Mutation::HoldMayBorrow: return "hold-may-borrow";
     case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
     case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";

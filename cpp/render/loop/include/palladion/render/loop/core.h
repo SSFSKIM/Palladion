@@ -227,6 +227,7 @@ enum class Mutation : std::uint8_t {
   HoldAsReturning,           // a kept hold is taken for a return under way                              -> progress
   HoldForgottenAtCommit,     // ... is forgotten at the commit's answer, its sink's I/O still to end     -> progress
   HoldDropStale,             // a hold's drop is no fresh evidence for the device judgement              -> progress
+  HoldSummedPerHold,         // a released frame's holds are charged a hold, not a chunk (the engine's)    -> charge
   HoldMayBorrow,             // a position whose hold was refused is readmitted with a loan              -> progress
   LostDeliveredOnStop,       // a stopped job's winning commit never ends Delivered (the sink's answer lost) -> delivered
   // The record's checks, each judged where the record is written (the model's recordStep): a record fault that only
