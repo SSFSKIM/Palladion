@@ -46,6 +46,8 @@ namespace room::refine {
 void verifyPackets(const char* full,const char* centre,const char* side);
 }
 void streamPlayback(const char* centres,const char* sides,const std::function<void(bool)>& emit);
+void revisionPlayback(const std::function<void(int)>& next);
+void revisionStage(int r,const char* centres,const char* sides,const std::function<void(bool)>& emit);
 #endif
 
 namespace {
@@ -124,6 +126,30 @@ void orderControls() {
   rejects([](Delivery& d){d.begin(false); d.seal(); d.complete();});
   rejects([](Delivery& d){d.begin(false); d.seal(); d.begin(true); d.seal(); d.begin(true);});
   std::cout<<"clockStreamControls partition=1 order=1 reentry=1 duplicate=1 missing=1\n";
+}
+
+void revisionControls() {
+  // No SDK calls: challenge the outer sequence independently of the
+  // inner centres/sides controls. Caught failures must not permit retry.
+  auto stage=[] {};
+  auto rejects=[](auto attempt) {
+    Revisions chain;
+    try { attempt(chain); chain.complete(); } catch (const std::logic_error&) { return; }
+    throw std::runtime_error("invalid revision sequence accepted");
+  };
+  rejects([&](auto& c){c.run(1,stage);});
+  rejects([&](auto& c){c.run(0,stage); c.run(2,stage);});
+  rejects([&](auto& c){c.run(0,stage); c.run(1,stage);});
+  rejects([&](auto& c){c.run(0,stage); c.run(0,stage);});
+  rejects([&](auto& c){
+    c.run(0,[&]{try { c.run(1,stage); } catch (const std::logic_error&) {}});
+    c.run(1,stage); c.run(2,stage);
+  });
+  rejects([&](auto& c){
+    for (int i=0;i<3;++i) c.run(i,stage);
+    try { c.run(3,stage); } catch (const std::logic_error&) {}
+  });
+  std::cout<<"clockRevisionControls order=1 missing=1 duplicate=1 reentry=1 extra=1\n";
 }
 #endif
 
