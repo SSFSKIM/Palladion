@@ -431,6 +431,7 @@ class DashedVMobject(_Dashed, VMobject):
         self.dashed_ratio = dashed_ratio
         self.num_dashes = num_dashes
         source = _dashed_source(vmobject)  # a plot: a path of its control points
+        self._piece_slices = getattr(vmobject, "_piece_slices", ())
         super().__init__(color=color, **kwargs)
         base = source.copy()  # unkeyed, its members too
         sources = dict(zip((id(m) for m in base._submobjects), source._submobjects, strict=True))
@@ -457,6 +458,35 @@ class DashedVMobject(_Dashed, VMobject):
             if role in ("tip", "start_tip"):  # the others' roles are `member<i>`
                 setattr(self, role, member)
             self.add(member)
+
+    def _plot_breaks(self, spans):
+        # Manim infers connectivity from proximity. A plot also has
+        # explicit pen lifts, even for coincident controls. Preserve them
+        # in both the engine path and placement while editing these curves.
+        pieces = self._piece_slices
+        if len(pieces) < 2 or pieces[-1].stop != len(self._pts):
+            return spans
+        bounds = sorted({p.start for p in pieces} | {i for i, _ in spans} | {len(self._pts)})
+        return list(zip(bounds, bounds[1:]))
+
+    def _structure(self, points):
+        return self._plot_breaks(super()._structure(points))
+
+    def _subpath_spans(self):
+        return self._plot_breaks(super()._subpath_spans())
+
+    def _reverse_points(self) -> None:
+        if len(self._piece_slices) > 1 and self._piece_slices[-1].stop == len(self._pts):
+            from palladion.mobject.handle import _guard_edit
+
+            _guard_edit(self)
+            n = len(self._pts)
+            self._piece_slices = tuple(slice(n - p.stop, n - p.start) for p in reversed(self._piece_slices))
+        super()._reverse_points()
+
+    def reverse_direction(self):
+        self._reverse_points()
+        return self
 
     def _key_members(self, vmobject, kept) -> None:
         """Keys the kept members' nodes as their sources are under the source's key
