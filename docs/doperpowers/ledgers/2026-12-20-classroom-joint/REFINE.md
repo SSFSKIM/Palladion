@@ -296,3 +296,74 @@ same solves and outputs as before. Mutating any single side in a
 stepped control also forced rejection. All twelve publications
 matched their fresh dense controls. The initial bypass report omitted
 pilot work; these receipts use the corrected accounting.
+
+## Compare each new sample to its own preview pose
+
+**Keep the exact centre-relative method for preview research, not
+for final-only work.** At `b7aa04312`, retain the eight pilot strip
+programs without dispatch queues and index them by logical pilot
+time. Each of the sixteen missing poses is only one 24mid step from
+its own centre. Compare against that program, including both sides
+of every held centre. An omitted lane inherits the centre, not the
+previous side. A zero override is a real erase. Free the program
+after its last use.
+
+Only changes in the pilot's packed state become literals. When the
+first actual side difference arrives, start a 24-step fold for
+that pixel, replaying the intervening pilot runs in order. If no
+side differs, the pilot's runs have all tripled and its colour can
+be copied, even if the pilot itself varied. This applies per pixel
+as well as to the earlier whole-shutter shortcut.
+
+[All five pairs](anchors.counts) matched both uniform controls
+including picks, with independent post-seal checks. Compared with
+two independent histories, the pilot is unchanged:
+
+| Pair | Extra resolves after preview | Total incl. preview | Direct only | Max pilot strip bank B | Max light budget B |
+|---|---:|---:|---:|---:|---:|
+| Parallax | 5,382,923 | 10,592,830 | 9,862,956 | 40,900,336 | 49,634,156 |
+| Zoom | 312,337 | 639,788 | 551,031 | 2,180,688 | 4,641,364 |
+| Pulse | 92,576 | 218,737 | 200,883 | 3,813,880 | 1,620,924 |
+| Frame table | 0 | 274,655 | 274,655 | 1,033,440 | 2,560,644 |
+| Held | 0 | 2,106,048 | 2,106,048 | 5,162,464 | 21,664,236 |
+
+On parallax the preview premium fell from 30.8% to 7.4% in
+pixel solves. Command visits dropped from 146,037,033 to 122,546,685,
+but rank comparison operands rose from 424,024,553 to 447,442,593 B.
+Copying the programs alone read and wrote 81,682,320 B each way.
+Do not add independent maxima to estimate RSS: the bank drains as
+side state grows. Peak process RSS before audit on this pair was
+442,092 KiB vs 462,772 for two histories and 238,048 for direct.
+Full images are retained in this comparison. All 48 display
+programs still need preparation.
+
+### Deliver the exact correction, not a second picture
+
+Two additional fixed encodings used the same verified pilot, same
+84-byte update envelope, same lossless Zstd1-or-literal choice,
+and exactly the same changed pixels. Store gaps between touched
+cells and their masks separately. Take modular differences of the
+channel words, predict red and blue differences from green, fold the
+sign and separate byte planes. The second version also transposes
+complete octets into bit planes. With continuous values this acts
+on *bits*, not floating-point subtraction. Every decoded pixel was
+checked, including those not written.
+
+| Pair | RGB8: XOR / bytes / bits (B) | Float32: XOR / bytes / bits (B) |
+|---|---:|---:|
+| Parallax | 294,074 / 195,946 / 181,944 | 3,375,195 / 2,620,294 / 2,615,489 |
+| Zoom | 37,986 / 23,342 / 26,281 | 220,939 / 182,618 / 234,812 |
+| Pulse | 11,627 / 7,995 / 7,228 | 82,079 / 68,938 / 70,764 |
+| Table or held | 168 / 168 / 168 | 168 / 168 / 168 |
+
+Use **byte planes** as the conservative choice here: they reduced
+bytes on every nonempty update at both precisions. Bit planes gave
+the smallest parallax RGB8 update, but even lost to XOR on continuous
+zoom. Both new layouts scan all pixels and then reread the changed
+ones. For parallax RGB8 the reread alone is 5,862,576 B; bit planes
+also transpose 45,801 octets in each direction. The pilot, recipient
+storage and comparison work are not free.
+
+Build `pq-anchors palladiond pld-ir`, then `anchors.py SHOT FIRST`
+under the same guard. The correction trials are post-seal; they
+cannot steer sampling or change the opening query.
