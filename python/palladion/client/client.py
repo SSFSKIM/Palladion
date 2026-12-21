@@ -1020,8 +1020,9 @@ class Client:
                      if their_build == self.build_id else
                      f"use a palladiond built from this client's checkout (this client's is {self.daemon})")
             return (f". It speaks {PREDECESSOR_NAME} ({their_protocol}) and this client speaks {mine}, so the "
-                    f"daemon is the older side: {where}, and restart the daemon from that build (the next connect "
-                    "starts it at that build's own socket; the old daemon is left as it is)")
+                    f"daemon is the older side: {where}, then make a new Client without a socket override, which "
+                    "starts the rebuilt daemon at that build's own socket (this Client keeps the old build's id "
+                    "and socket; the old daemon is left as it is)")
         return (f". It speaks protocol {their_protocol} and this client speaks {mine}; neither is a protocol whose "
                 "age this client knows, so it cannot tell which side is older: use a client and a palladiond "
                 "from the same checkout and build, and restart the daemon from that build")
