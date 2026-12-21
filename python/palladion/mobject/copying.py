@@ -240,7 +240,24 @@ def rebind_reads(memo: dict) -> None:
     from palladion.expr.containers import expressions, mapped
 
     from .animate import RoleBox
+    from .collection import projection
     from .handle import Mobject
+    from .membership import members_now
+
+    roles = {}
+
+    def role_of(h):
+        if id(h) in memo:
+            return memo[id(h)]
+        if h.node is not None:
+            return h
+        # A temporary selection (Group(a, b).live) is not itself a
+        # member of the copy. Its reduction still follows the copied roles.
+        if id(h) not in roles:
+            old = members_now(h)
+            now = [role_of(m) for m in old]
+            roles[id(h)] = projection(h, now) if any(a is not b for a, b in zip(old, now)) else h
+        return roles[id(h)]
 
     def leaf(e):
         if e.op != X.Op.Read or not isinstance(e.owner, ReadTarget):
@@ -248,10 +265,13 @@ def rebind_reads(memo: dict) -> None:
         r = e.owner
         node = memo.get(id(r.node), r.node)
         frame = memo.get(id(r.frame), r.frame)
-        role = {"role": memo.get(id(r.role), r.role)} if isinstance(r, RoleBox) else {}
-        if node is r.node and frame is r.frame and (not role or role["role"] is r.role):
-            return None
-        return X.read(replace(r, node=node, frame=frame, **role))
+        if isinstance(r, RoleBox):
+            role = role_of(r.role)
+            if role is not r.role:
+                return X.read(replace(r, node=node, frame=frame, role=role))
+        if node is not r.node or frame is not r.frame:
+            return X.read(replace(r, node=node, frame=frame))
+        return None
 
     seen, roots, fields = set(), [], []
     for obj in memo.values():

@@ -220,7 +220,7 @@ def test_a_copied_path_and_paint_take_their_reads_from_the_copy(pld_ir, order):
     assert ev.prop("line", "stroke_opacity", -1) == [.25]
 
 
-@pytest.mark.parametrize("played", ["none", "member", "group"])
+@pytest.mark.parametrize("played", ["none", "member", "group", "selection"])
 def test_an_independent_copy_follows_its_own_leader(pld_ir, played):
     import palladion as P
     from palladion.animation.tests.golden import Evaluated
@@ -231,10 +231,11 @@ def test_an_independent_copy_follows_its_own_leader(pld_ir, played):
 
     s = P.Scene(fps=10)
     a = P.Dot()
-    g = P.VGroup(a, P.Dot().move_to(a.live.get_center()))
+    role = P.Group(a) if played == "selection" else a
+    g = P.VGroup(a, P.Dot().move_to(role.live.get_center()))
     s.add(g)
     if played != "none":
-        s.play((a if played == "member" else g).animate.shift(P.UP))
+        s.play((g if played == "group" else a).animate.shift(P.UP))
     saved = g.copy()
     saved[0].node.key, saved[1].node.key = "leader", "copy"
     s.play(P.Add(saved))

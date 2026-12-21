@@ -13,7 +13,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from palladion.mobject.collection import Group, VGroup
+from palladion.mobject.collection import projection as _group
 from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import members_now
 
@@ -64,14 +64,6 @@ class _Version:
 
 class _Drawable(Mobject):
     _VECTOR = True
-
-
-def _group(original, children):
-    # A projection, not a newly authored group: do not register as a parent of
-    # an original, which would change membership.follow on the next export.
-    group = VGroup() if original._VECTOR else Group()
-    group._submobjects = list(children)
-    return group
 
 
 def _site(item):
