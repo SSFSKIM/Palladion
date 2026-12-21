@@ -52,6 +52,7 @@ template<class Real> class Rings {
     // once. A zero endpoint goes to both arcs. Treat an all-zero wall
     // as all inside, before examining any endpoints.
     template<class Sink> bool split(Ring& ring,Wall h,Sink& out){
+        peak=max(peak,long(ring.n));
         ++extrema;
         const auto reach=(abs(h.x)+abs(h.y))*Real(.5);
         if(h.c>=reach)return true;
@@ -64,12 +65,13 @@ template<class Real> class Rings {
         }
         ++cuts;
         auto a=ring.last();
-        Real da=h.at(a);
+        const Real last=h.at(a);
+        Real da=last;
         const int n=ring.n;
-        distances+=n+1;reads+=n+1;
+        distances+=n;reads+=n+1;
         for(int i=0;i<n;++i){
             const auto b=ring.pop();
-            const Real db=h.at(b);
+            const Real db=i==n-1?last:h.at(b);
             if((da<0&&db>0)||(da>0&&db<0)){
                 auto u=a,v=b;
                 auto x=da,y=db;
@@ -230,6 +232,25 @@ inline void ringStudy() {
     std::cout<<"stackRingStress extra=1025 cumulativeCollapsed="<<collapsed
              <<" cumulativePoseCodes="<<levels<<" floatMax="<<smallPeak
              <<" doubleMax="<<widePeak<<" sliver="<<last[0].red<<'\n';
-    std::cout<<"stackRingPASS comparisons=4097\n";
+    // Probe both sides of quantization thresholds, not another
+    // random sweep. A lost sliver alone need not move an RGB8 code.
+    long differing=0;
+    for(int code=0;code<255;++code){
+        const double level=(code+.5)/255;
+        const double mid=level<=.04045?level/12.92:std::pow((level+.055)/1.055,2.4);
+        for(int sign:{-1,1}){
+            auto edge=halves(false);
+            edge.ink[0].centre={};
+            edge.ink[0].radius.x=.5*(mid+sign*0x1p-36);
+            edge.ink[1].opacity=0;
+            const auto arms=compare(edge);
+            const auto expected=code+(sign>0);
+            if(slab::grey(arms[0].red)!=expected||slab::grey(arms[2].red)!=expected)
+                throw std::runtime_error("double quantization sides");
+            differing+=slab::grey(arms[1].red)!=expected;
+        }
+    }
+    std::cout<<"stackRingThreshold probes=510 floatDiff="<<differing<<" doubleDiff=0\n";
+    std::cout<<"stackRingPASS comparisons=4607\n";
 }
 } // namespace stack::trial
