@@ -153,6 +153,23 @@ inline void revise(World& world,int frame){
         curved::insist(affected>0&&priorShades==shades,"inert brush edit or changed layer count");
         brush.report(affected);
         baseline=std::move(fresh);
+        // Roughness alone: distinguish replaying old factors from
+        // recomputing the nonlinear highlight on the same geometry.
+        d.m.rough=id==5?.08:.12;
+        brush.run(film,world);
+        fresh=reference(world,frame);
+        int linear=0,visible=0,peak=0;
+        for(int i=0;i<siteCount;++i){
+            const auto a=baseline[i].exposure.code(),b=fresh[i].exposure.code();
+            const auto ca=rgb(a),cb=rgb(b);
+            linear+=!same(baseline[i],fresh[i]);visible+=ca!=cb;
+            for(int ch=0;ch<3;++ch)peak=max(peak,abs(ca[ch]-cb[ch]));
+            curved::insist(same(film[i],fresh[i])&&same(film[i].exposure.code(),b),
+                           "roughness-only replay drift");
+        }
+        cout<<"brushPolish id="<<id<<" linear="<<linear<<" rgb="<<visible<<" peak="<<peak<<'\n';
+        if(id==5)curved::insist(visible,"inert sphere polish");
+        baseline=std::move(fresh);
     }
     cout<<"relightPASS frame="<<frame<<'\n';
 }

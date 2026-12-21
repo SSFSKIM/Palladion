@@ -60,6 +60,7 @@ struct Brush {
         return t.apply(m);
     }
     void end(){ops.push_back(0);}
+    bool adjustable=false;
     bool accepts(int id,Material m)const{
         return id==target&&m.rough==initial.rough&&eligible(initial,m);
     }
@@ -74,6 +75,9 @@ struct Brush {
         test.capture(0,1,m,view*(-1),view);
         test.end();
         test.seal();
+        auto smooth=m;smooth.rough=.08;
+        test.adjustable=true;
+        curved::insist(test.accepts(12,smooth),"adjustable brush refused polish");
         curved::insist(test.unlit==1&&test.ops.size()==4,"lost unlit operation");
         curved::insist(reserved==test.terms.data(),"sealing duplicated live terms");
     }
