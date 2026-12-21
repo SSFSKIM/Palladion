@@ -713,26 +713,20 @@ Engine::Holding Engine::holding() {
 }
 
 namespace {
-// The plan's node of the Output root a bytes sink reads: the one in the form it names (Sink::bytesLayout). A frame can ask
-// for several outputs at once (S16). None, with why, when no root or more than one is that. A plan whose one bytes root
-// is in a form no output kind has (a test's kind) is read as it is.
+// The plan's node of the Output root a bytes sink reads: the one in the form of its layout (Sink::bytesLayout). A frame
+// can ask for several outputs at once (S16), one a layout. None, with why, when no root or more than one is that.
 std::optional<std::uint32_t> bytesRoot(const graph::Plan& p, BytesLayout layout, std::string* why) {
   const std::string form = layout == BytesLayout::Nv12 ? kNv12Form : kRgba8Form;
-  std::vector<std::uint32_t> named, bytes;
+  std::vector<std::uint32_t> named;
   std::string forms;
-  bool known = false;
   for (const graph::Root& r : p.roots) {
     if (r.kind != graph::RootKind::Output || !p.nodes[r.node].main) continue;
     const std::string& f = p.products[*p.nodes[r.node].main].form;
-    if (f == kSurfaceForm) continue;
     if (f == form) named.push_back(r.node);
-    bytes.push_back(r.node);
-    known |= f == kRgba8Form || f == kNv12Form;
     forms += (forms.empty() ? "" : ", ") + f;
   }
   if (named.size() == 1) return named.front();
-  if (named.empty() && bytes.size() == 1 && !known) return bytes.front();
-  *why = "the sink reads its output's bytes in form '" + form + "', and the plan's outputs in bytes are " +
+  *why = "the sink reads its output's bytes in form '" + form + "', and the plan's outputs are " +
          (forms.empty() ? "none" : "in " + forms);
   return std::nullopt;
 }
@@ -753,7 +747,7 @@ std::vector<Engine::OutputSlot> Engine::outputSlots(const Described* d, BytesLay
       const gpu::SlotDecl& decl = u.graph.slots[s];
       if (site.role == graph::SlotSite::Role::Product && !site.shadow && site.node == root &&
           decl.kind == gpu::SlotKind::Bytes && decl.memory == gpu::Memory::Readback)
-        slots.push_back(s);
+        slots.push_back(options_.heldSlotOf ? options_.heldSlotOf(u, s) : s);
     }
   }
   std::vector<OutputSlot> out;

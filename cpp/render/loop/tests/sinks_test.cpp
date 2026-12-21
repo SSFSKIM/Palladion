@@ -32,6 +32,7 @@
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
+#include "output_world.h"
 #include "support.h"
 
 namespace palladion::render::loop {
@@ -49,11 +50,19 @@ constexpr JobId kJob = 1;
 constexpr std::uint32_t kW = 64, kH = 64;  // World's raster
 constexpr std::size_t kFrame = std::size_t(kW) * kH * 4;
 
-// What position `pos`'s output holds: a pattern no two positions share.
+// What position `pos`'s RGBA8 output holds: a pattern no two positions share.
 std::vector<std::uint8_t> pattern(std::uint32_t pos) {
   std::vector<std::uint8_t> b(kFrame);
   for (std::size_t i = 0; i < b.size(); ++i) b[i] = std::uint8_t(pos * 37u + i * 11u + (i >> 8) * 3u);
   return b;
+}
+
+constexpr std::size_t kNv12Frame = std::size_t(kW) * kH * 3 / 2;
+// ... and its output of `size` bytes: its NV12 output's are its own.
+std::vector<std::uint8_t> outputOf(std::uint32_t pos, std::size_t size) {
+  std::vector<std::uint8_t> b = pattern(size == kNv12Frame ? pos + 1000 : pos);
+  if (size == kNv12Frame) b.resize(size);
+  return size == b.size() ? b : std::vector<std::uint8_t>{};
 }
 
 media::VideoFormat format() { return {kW, kH, {30, 1}}; }
@@ -163,11 +172,12 @@ TEST(LoopSinks, AChildThatNeverReadsFailsItsOwnPosition) {
 
 // ---- The engine on the trace device -------------------------------------------------------------------------------
 
-// The output kind's implementation (the stand-in's, or t.encode's) wrapped, test-only, to copy its product into `slots`
+// The output kind's implementation (the stand-in's, t.encode's or, outside graph's test kinds, the loop's own) wrapped, test-only, to copy its product into `slots`
 // own Readback slots, `held_frame`, which no frame keeps: the slots the hook holds until N3's readback-root row makes the
 // root's own slot holdable.
 void heldFrameSlot(const std::string& id, graph::Executable& x, std::uint32_t slots) {
-  if (id != "standin.encode" && id != "t.encode") return;
+  const bool nv12 = id == output_implementation(graph::OutputKind::Nv12);
+  if (id != "standin.encode" && id != "t.encode" && !nv12 && id != output_implementation(graph::OutputKind::Rgba8)) return;
   auto at = std::make_shared<std::atomic<std::uint32_t>>(0);  // the held slot's index among the fragment's own slots
   auto plan = x.plan;
   x.plan = [plan, at, slots](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
@@ -183,12 +193,19 @@ void heldFrameSlot(const std::string& id, graph::Executable& x, std::uint32_t sl
     }
     return f;
   };
+  auto record = x.record;
+  x.record = [record](graph::RecordContext& c) {
+    if (c.tmpl.kind == gpu::PassKind::Copy && c.tmpl.name == "copy_frame")
+      c.list.copy(c.pass, 0, 0, 4);
+    else
+      record(c);
+  };
   auto sizes = x.sizes;
-  x.sizes = [sizes, at, slots](const graph::SizeContext& c) {
+  x.sizes = [sizes, at, slots, nv12](const graph::SizeContext& c) {
     graph::Sizes s = sizes ? sizes(c) : graph::Sizes{};
     const std::uint32_t n = *at;
     if (s.slots.size() < n + slots) s.slots.resize(n + slots, 0);
-    for (std::uint32_t k = 0; k < slots; ++k) s.slots[n + k] = std::uint64_t(c.width) * c.height * 4;
+    for (std::uint32_t k = 0; k < slots; ++k) s.slots[n + k] = nv12 ? nv12_bytes(c.width, c.height) : rgba8_bytes(c.width, c.height);
     return s;
   };
 }
@@ -209,6 +226,41 @@ std::vector<std::uint32_t> heldSlotOf(const graph::Unit& u) {
         u.graph.slots[s].memory == gpu::Memory::Readback && !judged.count(s))
       held.push_back(s);
   return held;
+}
+
+// ... the one the wrap copied output slot `chosen` to, by its size (one layout's differs from the other's).
+std::uint32_t heldSlotFor(const graph::Unit& u, std::uint32_t chosen) {
+  for (std::uint32_t s : heldSlotOf(u))
+    if (u.graph.slots[s].bytes == u.graph.slots[chosen].bytes) return s;
+  ADD_FAILURE() << "no held slot holds output slot " << chosen;
+  return chosen;
+}
+
+// The loop's own output kinds, over a picture made by one pass in the composite's place.
+void registerOutputs(graph::Registry& r, std::uint32_t heldSlots) {
+  test::world(
+      r,
+      [](graph::Registry& in) {
+        using namespace graph::test;
+        add(in, impl("engine.composite", "check.picture", "", {regions::kPicture, "", {}},
+                     [](std::span<const graph::NodeShape>, const graph::PlanContext&) {
+                       graph::Fragment f;
+                       f.passes = {pass("picture", gpu::PassKind::Compute,
+                                        {use(graph::SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+                       return f;
+                     }));
+        line(in, "engine.composite", {"check.picture"});
+      },
+      [heldSlots](graph::Registry& in) {
+        register_output_forms(in);
+        for (graph::OutputKind k : {graph::OutputKind::Rgba8, graph::OutputKind::Nv12}) {
+          graph::Implementation i = output_implementation_of(k);
+          if (heldSlots) heldFrameSlot(i.id, i.exec, heldSlots);
+          const std::string kind = i.kind, id = i.id;
+          graph::test::add(in, std::move(i));
+          graph::test::line(in, kind, {id});
+        }
+      });
 }
 
 class TodaySource final : public JobSource {
@@ -325,7 +377,7 @@ class Gpu {
         if (auto it = outs.find({s.att, s.round}); it != outs.end() && !s.producer)
           for (std::uint32_t slot : it->second) {
             std::span<std::byte> b = td_.bytes(*s.recording, slot);
-            const std::vector<std::uint8_t> want = pattern(s.pos);
+            const std::vector<std::uint8_t> want = outputOf(s.pos, b.size());
             if (b.size() == want.size()) std::memcpy(b.data(), want.data(), want.size());
           }
       }
@@ -357,20 +409,27 @@ struct Rig {
   std::unique_ptr<Engine> engine;
   std::shared_ptr<JobSource> source;  // null: every position the rig's graph
   Class cls = Class::Master;
+  std::uint64_t estimateNs = 0;
 
-  // `held`: the hook holds the wrapped held_frame slot (the default); false: the production rule, the output root.
+  // `held`: the hook holds the wrapped held_frame slot (the default); false: the output root's own.
   // `tune` adjusts the engine's options; `device` the trace device's. `pool`: the test kinds' chain t.fill -> t.pool ->
   // t.encode, whose frame unit is judged (an overflow forced per position), in place of today's 3D frame over the
   // stand-ins (whose one judged work is a product every position shares). `slots`: how many own slots the wrap copies
-  // the output to.
+  // the output to. `outputs`: the loop's own output kinds at these roots, chosen by the production rule (a wrapped slot in
+  // place of the chosen one while `held`); empty: the test kinds', whose slot the test names.
   explicit Rig(bool held = true, std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0,
                const std::function<void(EngineOptions&)>& tune = {}, std::optional<gpu::DeviceOptions> device = {},
-               bool pool = false, std::uint32_t slots = 1)
+               bool pool = false, std::uint32_t slots = 1, const std::set<graph::OutputKind>& outputs = {})
       : w(!pool, gpu::DeviceClass::VulkanCore, held ? heldOptions(slots) : graph::test::ExecOptions{}) {
+    if (!outputs.empty()) {
+      w.r = graph::Registry{};
+      registerOutputs(w.r, held ? slots : 0);
+    }
     if (device) w.td = gpu::trace::TraceDevice::create(w.cls, gpu::trace::factsFor(w.cls), *device);
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
     g = std::make_shared<const graph::Graph>(
-        pool ? graph::test::chain(*w.snapshot(), {{"t.pool", graph::test::seed(1)}})
+        !outputs.empty() ? graph::test::built(test::picture_graph(*w.snapshot(), outputs, kW, kH))
+        : pool ? graph::test::chain(*w.snapshot(), {{"t.pool", graph::test::seed(1)}})
              : graph::test::built(graph::test::today_3d(*w.snapshot(), 1, false, false)));
     graph::test::Planned p = graph::test::plan_of(*g, *preset, w.r);
     EXPECT_TRUE(p.plan) << p.error;
@@ -385,7 +444,9 @@ struct Rig {
     o.onOutputSlots = [player](AttemptId att, std::uint32_t round, const std::vector<std::uint32_t>& slots) {
       player->outputAt(att, round, slots);
     };
-    if (held)
+    if (held && !outputs.empty())
+      o.heldSlotOf = heldSlotFor;
+    else if (held)
       o.outputSlots = [](AttemptId, std::uint32_t, const graph::Unit& u) {
         return u.kind == graph::Unit::Kind::Frame ? heldSlotOf(u) : std::vector<std::uint32_t>{};
       };
@@ -403,6 +464,7 @@ struct Rig {
     j.spec.id = kJob;
     j.spec.window = window;
     j.spec.cls = cls;
+    j.estimateNs = estimateNs;
     j.spec.streams.push_back(StreamSpec{positions, 0});
     j.source = source ? source : std::make_shared<TodaySource>(g, canonical, plan);
     j.registry = w.snapshot();
@@ -454,9 +516,10 @@ struct Collected {
   std::vector<std::uint32_t> positions;
   std::map<std::uint32_t, std::vector<std::uint8_t>> frames;
   std::function<bool(std::uint32_t)> gate;
-  std::shared_ptr<Sink> sink() {
+  std::shared_ptr<Sink> sink(BytesLayout layout = BytesLayout::Rgba8) {
     media::LoopRawSinkOptions o;
     o.format = format();
+    o.layout = layout;
     o.deliver = [this](std::uint32_t p, std::span<const std::uint8_t> b) {
       if (gate && !gate(p)) return false;
       std::lock_guard l(m);
@@ -475,12 +538,12 @@ struct Collected {
   }
 };
 
-void expectFrames(Collected& c, std::uint32_t n) {
+void expectFrames(Collected& c, std::uint32_t n, std::size_t size = kFrame) {
   std::lock_guard l(c.m);
   ASSERT_EQ(c.positions.size(), n);
   for (std::uint32_t i = 0; i < n; ++i) {
     EXPECT_EQ(c.positions[i], i) << "delivered out of order";
-    EXPECT_TRUE(c.frames[i] == pattern(i)) << "position " << i << "'s bytes are not what its output held";
+    EXPECT_TRUE(c.frames[i] == outputOf(i, size)) << "position " << i << "'s bytes are not what its output held";
   }
 }
 
@@ -528,9 +591,11 @@ struct TempDir {
 // The FFV1 file decodes to the raw sink's frames bit for bit (M1's evidence, on the trace device): the raw sink's run
 // and the FFV1 sink's run of the same job, each through the hold with completions shuffled.
 void ffv1MatchesRaw(bool held) {
+  std::set<graph::OutputKind> outputs;
+  if (!held) outputs = {graph::OutputKind::Rgba8};
   Collected raw;
   {
-    Rig r(held, 300, 5);
+    Rig r(held, 300, 5, {}, {}, false, 1, outputs);
     r.start(10, 3, raw.sink());
     ASSERT_EQ(r.end(), Failure::None) << r.text();
     expectFrames(raw, 10);
@@ -539,7 +604,7 @@ void ffv1MatchesRaw(bool held) {
   ASSERT_FALSE(dir.p.empty());
   const std::string file = (dir.p / "out.mkv").string();
   {
-    Rig r(held, 300, 9);
+    Rig r(held, 300, 9, {}, {}, false, 1, outputs);
     media::LoopReadbackSinkOptions o;
     o.format = format();
     o.output = file;
@@ -692,21 +757,27 @@ TEST(SinkLoop, HoldRefusedForGoodEndsTheJob) {
   EXPECT_EQ(r.counts().retries, 0u) << "a hold refused for good was retried";
 }
 
-// A frame can have an output in each layout (S16): the sink's form names the one it reads. A plan with two bytes outputs
-// and none in that form fails the job by name before anything is committed.
-TEST(SinkLoop, OutputsInAnotherLayoutFailByName) {
-  Rig r(/*held=*/false);
-  auto two = std::make_shared<graph::Plan>(*r.plan);
-  graph::Root output;
-  for (const graph::Root& x : two->roots)
-    if (x.kind == graph::RootKind::Output) output = x;
-  two->products[*two->nodes[output.node].main].form = kNv12Form;
-  r.plan = two;
+// A frame can have an output in each layout (S16): each sink is given the bytes of the one it reads.
+TEST(SinkLoop, EachLayoutsSinkReadsItsOwnOutput) {
+  for (const BytesLayout layout : {BytesLayout::Rgba8, BytesLayout::Nv12}) {
+    SCOPED_TRACE(layout == BytesLayout::Nv12 ? "NV12" : "RGBA8");
+    Rig r(true, 100, 5, {}, {}, false, 1, {graph::OutputKind::Rgba8, graph::OutputKind::Nv12});
+    Collected c;
+    r.start(6, 3, c.sink(layout));
+    ASSERT_EQ(r.end(), Failure::None) << r.text();
+    expectFrames(c, 6, layout == BytesLayout::Nv12 ? kNv12Frame : kFrame);
+    expectDelivered(r, 6);
+  }
+}
+
+// A plan with no output in the sink's layout ends the job by name before it renders.
+TEST(SinkLoop, NoOutputInTheSinksLayoutFailsByName) {
+  Rig r(true, 0, 0, {}, {}, false, 1, {graph::OutputKind::Nv12});
   Collected c;
   r.start(4, 2, c.sink());
   ASSERT_EQ(r.end(), Failure::Instantiation) << r.text();
-  EXPECT_NE(r.text().find("reads its output's bytes in form 'loop.rgba8.v1'"), std::string::npos) << r.text();
-  EXPECT_NE(r.text().find("loop.nv12.v1"), std::string::npos) << r.text();
+  EXPECT_NE(r.text().find("the sink reads its output's bytes in form 'loop.rgba8.v1', and the plan's outputs are in "
+                          "loop.nv12.v1"), std::string::npos) << r.text();
   EXPECT_TRUE(c.got().empty());
 }
 
@@ -759,22 +830,17 @@ TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
 }
 
 // A position whose work is final and whose product still waits for trust has released its frame: its output's hold is
-// kept, and the core counts its chunk (S4), until the commit. Its mark waits on the submissions made before it, one of
-// which is held back here until the core has been seen to count such a hold.
+// kept, and the core counts its chunk (S4), until the commit. Trust waits on the submissions made before it was asked:
+// the last one in flight is held back until the core has been seen to count such a hold.
 TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
-  Rig r(true, 0, 0, [](EngineOptions& o) { o.core.tq = 1'000'000'000; }, {}, /*pool=*/true);
+  Rig r(true, 0, 0, {}, {}, /*pool=*/true);
   r.seedEach(4);
+  r.estimateNs = 1000;  // several submissions in flight at once
   std::atomic<std::uint64_t> charged{0};
   const auto until = std::chrono::steady_clock::now() + 5s;
   Engine* engine = r.engine.get();
-  r.gpu->pause = [&, first = gpu::Serial(0)](const std::vector<SubmittedSegment>&) mutable {
-    if (charged || std::chrono::steady_clock::now() > until) return false;
-    const std::vector<gpu::Serial> p = r.w.td->pending();
-    if (!first) {
-      if (p.size() < 2) return true;  // the first to complete makes its mark behind another's submission
-      first = p.front();
-    }
-    if (p.front() == first) return false;
+  r.gpu->pause = [&](const std::vector<SubmittedSegment>&) {
+    if (charged || std::chrono::steady_clock::now() > until || r.w.td->pending().size() > 1) return false;
     engine->read([&](const Core& core) {
       for (const auto& [id, a] : core.attemptRecords())
         if (core.phase(id) == Phase::Final && core.holdCharged(id)) charged = core.holdCharged(id);
@@ -974,7 +1040,7 @@ TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
 // until N3's readback-root row (branch c12/n3-readback-root) lands: today N3 keeps every root's slot, the layer refuses a
 // hold on a kept slot for good, and so every loop-path output job ends by name (HoldRefused) at its first frame.
 TEST(SinkLoop, DISABLED_ThroughTheOutputRoot) {
-  Rig r(false, 300, 11);
+  Rig r(false, 300, 11, {}, {}, false, 1, {graph::OutputKind::Rgba8});
   Collected c;
   r.start(12, 4, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();

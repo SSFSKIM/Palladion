@@ -1874,13 +1874,16 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
   }
-  const std::uint64_t siblings = heldBy(w) - (creation ? 0 : frameCharged(u->frame));
+  const std::uint64_t kept = holdCharged(w.id);
+  const std::uint64_t siblings = heldBy(w) - kept - (creation ? 0 : frameCharged(u->frame));
   const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
       : config_.reportedBudget ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
   std::string why = (creation ? "a product creation of " : "a placement of ") +
       std::to_string(creation ? w.productRequest : u->requestBytes) +
-      " bytes with " + std::to_string(siblings) + " sibling frame bytes for position " + std::to_string(w.pos) +
+      " bytes with " + std::to_string(siblings) + " sibling frame bytes" +
+      (kept ? " and " + std::to_string(kept) + " bytes of its output's kept readback holds" : "") + " for position " +
+      std::to_string(w.pos) +
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
       reported + ", residents " + std::to_string(residents) + " bytes, pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
@@ -2207,10 +2210,6 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
     if (f.att != w.id || (id == u.frame && config_.mutation != Mutation::DoubleCountPlacement)) continue;
     siblings += f.bytes;
     if (f.child) child += f.bytes;
-  }
-  if (const auto h = holds_.find(w.id); h != holds_.end() && config_.mutation != Mutation::HoldNoSibling) {
-    siblings += h->second.bytes();
-    child += h->second.childBytes();
   }
   const auto exceeds = [&](std::uint64_t other, std::uint64_t limit) {
     return other > limit || u.requestBytes > limit - other;

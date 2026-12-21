@@ -28,15 +28,15 @@
 
 namespace palladion::media {
 
-// The bytes of one frame as an output kind leaves them in Readback memory, tightly packed: sink.h's FrameLayout, for
-// sinks without the RHI. RGBA8 is engine.out.rgba8's (sRGB-encoded, 4 x width bytes a row); NV12 is engine.out.nv12's
-// (width bytes of luma a row, then interleaved CbCr rows).
-enum class ByteLayout : uint8_t { Rgba8, Nv12 };
-uint64_t frameBytes(const VideoFormat&, ByteLayout);
+// The bytes of one frame as an output kind leaves them in Readback memory, tightly packed: RGBA8 is engine.out.rgba8's
+// (sRGB-encoded, 4 x width bytes a row); NV12 is engine.out.nv12's (width bytes of luma a row, then interleaved CbCr
+// rows).
+using render::loop::BytesLayout;
+uint64_t frameBytes(const VideoFormat&, BytesLayout);
 
 struct LoopRawSinkOptions {
     VideoFormat format;
-    ByteLayout layout = ByteLayout::Rgba8;
+    BytesLayout layout = BytesLayout::Rgba8;
     // Called with each committed position's bytes, in position order, on the stream's thread; the span is valid during
     // the call. False is a failed I/O: the stream fails by name.
     std::function<bool(uint32_t position, std::span<const uint8_t> bytes)> deliver;
@@ -48,7 +48,7 @@ struct LoopReadbackSinkOptions {
     VideoFormat format;
     std::string output;  // the file ffmpeg writes
     std::string ffmpeg = pinnedTool("ffmpeg");
-    ByteLayout layout = ByteLayout::Rgba8;
+    BytesLayout layout = BytesLayout::Rgba8;
     // The ffmpeg encoder and its options; empty: FFV1 (lossless; Matroska), bgra from RGBA8 and yuv420p from NV12.
     std::vector<std::string> codecArgs;
 };

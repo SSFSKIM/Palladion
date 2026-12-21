@@ -8,8 +8,8 @@
 
 namespace palladion::media {
 
-uint64_t frameBytes(const VideoFormat& f, ByteLayout layout) {
-    return layout == ByteLayout::Nv12 ? f.nv12Bytes(f.width) : uint64_t(f.width) * 4 * f.height;
+uint64_t frameBytes(const VideoFormat& f, BytesLayout layout) {
+    return layout == BytesLayout::Nv12 ? f.nv12Bytes(f.width) : uint64_t(f.width) * 4 * f.height;
 }
 
 namespace {
@@ -17,13 +17,11 @@ namespace {
 // What both sinks share: a bytes sink's contract (loop/sink.h) around one consumer of whole frames in position order.
 class BytesSink : public render::loop::Sink {
 public:
-    BytesSink(const VideoFormat& format, ByteLayout layout)
-        : frameBytes_(frameBytes(format, layout)),
-          layout_(layout == ByteLayout::Nv12 ? render::loop::BytesLayout::Nv12 : render::loop::BytesLayout::Rgba8) {}
+    BytesSink(const VideoFormat& format, BytesLayout layout) : frameBytes_(frameBytes(format, layout)), layout_(layout) {}
 
     std::uint32_t ring() const override { return 0; }
     bool readsBytes() const override { return true; }
-    render::loop::BytesLayout bytesLayout() const override { return layout_; }
+    BytesLayout bytesLayout() const override { return layout_; }
     std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }
     void onRelease(std::function<void(std::uint32_t)>) override {}  // no surfaces: nothing is ever released
 
@@ -75,7 +73,7 @@ protected:
 
 private:
     const uint64_t frameBytes_;
-    const render::loop::BytesLayout layout_;
+    const BytesLayout layout_;
     mutable std::mutex m_;
     uint32_t next_ = 0;  // positions committed, so the next one expected
     bool finished_ = false;
@@ -134,7 +132,7 @@ std::shared_ptr<render::loop::Sink> createLoopReadbackSink(const LoopReadbackSin
     }
     std::string why;
     auto child = ChildProcess::start(
-        o.ffmpeg, readbackFfmpegArgs(o.format, o.layout == ByteLayout::Nv12, o.codecArgs, o.output), &why);
+        o.ffmpeg, readbackFfmpegArgs(o.format, o.layout == BytesLayout::Nv12, o.codecArgs, o.output), &why);
     if (!child) {
         if (error) *error = why;
         return nullptr;

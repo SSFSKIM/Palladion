@@ -54,6 +54,7 @@ struct UnitPlan {
   // `holdRemainder`, the rest of a larger lent readback chunk holdReadback charges to the frame and its budget.
   std::uint64_t bindCharge = 0;
   std::uint64_t holdRemainder = 0;
+  std::uint64_t carryCharge = 0;  // `bindCharge`, of its carried retry's placement
   // N2's named exception to a grant's guarantee (#439): a carried retry whose frame had a range returned between its
   // growth's dry run and its record (its earlier round's recording ending in that window) is refused at record with
   // the budget kind, carrying this shortfall, at most `returnRefusals` times; `returnPersistent`: whether or not a

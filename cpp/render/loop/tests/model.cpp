@@ -1837,8 +1837,10 @@ void World::execPool(Core& core, const Effect& e) {
         placementRefusal(Refusal::Bind, Obstacle::Device, fr.bytes);
         break;
       }
-      if (e.unit < inst.plans.size() && inst.plans[e.unit].bindCharge && !carried) {
-        const std::uint64_t extra = inst.plans[e.unit].bindCharge;
+      const std::uint64_t extra = e.unit >= inst.plans.size() ? 0
+                                  : carried                  ? inst.plans[e.unit].carryCharge
+                                                             : inst.plans[e.unit].bindCharge;
+      if (extra) {
         // allocBlock: refused when the pool has no room for the new chunk, when its frame's child cannot pay for it,
         // or while a growth waits on its chain (every frame's chain shares the root).
         bool growthWaits = false;

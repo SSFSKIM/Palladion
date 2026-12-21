@@ -3982,10 +3982,14 @@ TEST(DeviceRoom, ReadbackHoldKept) {
 TEST(Mutant, HoldAsReturning) { expectRed(keptHoldOnTheDevice(), Mutation::HoldAsReturning, "return: stranded Device ticket"); }
 
 // The winner's own hold is a sibling holding of its retry: position 0's output is held and its frame back, and what
-// overflowed is a product beside it (an ids root's), whose retry takes a chunk of two more bytes in a device of three. No
-// other holder can return anything: the attempt is unwound, its hold with it, and made again cold.
-WorldConfig ownHoldBesideARetry(bool device) {
-  WorldConfig w = world(std::string(device ? "device/" : "") + "readback-hold-beside-its-own-retry", device ? 8 : 3);
+// overflowed is a product beside it (an ids root's), whose retry on its frame of one byte needs two more in a limit of
+// three. No other holder can return anything: the attempt is unwound, its hold with it, and made again cold.
+enum class RetryNeeds { DevicePlacement, RootPlacement, Growth };
+WorldConfig ownHoldBesideARetry(RetryNeeds what) {
+  const char* const names[] = {"device/readback-hold-beside-its-own-retry", "readback-hold-beside-its-own-retry/placement",
+                               "readback-hold-beside-its-own-retry/growth"};
+  const bool device = what == RetryNeeds::DevicePlacement;
+  WorldConfig w = world(names[int(what)], device ? 8 : 3);
   w.pooled = device;
   w.deviceLimit = device ? 3 : 0;
   JobPlan j = job(1, 2, 1, 0, 1);
@@ -3994,28 +3998,27 @@ WorldConfig ownHoldBesideARetry(bool device) {
   j.positions[0].beside = {kK};
   UnitPlan ids;
   ids.overflow = true;
-  ids.demand = 3;
+  ids.demand = what == RetryNeeds::Growth ? 3 : 1;
+  ids.carryCharge = what == RetryNeeds::Growth ? 0 : 2;
   w.products[kK] = ids;
   w.jobs.push_back(j);
   return w;
 }
-TEST(DeviceRoom, ReadbackHoldBesideItsOwnRetry) {
-  const Result r = run(ownHoldBesideARetry(true));
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectComplete(r);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  EXPECT_GT(r.witness.holdsDiscarded, 0u) << "the winner's own hold was never in its way";
-}
-TEST(Mutant, HoldNoSibling) {
-  expectRed(ownHoldBesideARetry(true), Mutation::HoldNoSibling, "return: stranded Device ticket");
-}
-// ... and against the frame budget, where the retry waits on its growth.
 TEST(Credit, ReadbackHoldBesideItsOwnRetry) {
-  const Result r = run(ownHoldBesideARetry(false));
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectComplete(r);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  EXPECT_GT(r.witness.holdsDiscarded, 0u);
+  for (RetryNeeds what : {RetryNeeds::DevicePlacement, RetryNeeds::RootPlacement, RetryNeeds::Growth}) {
+    const Result r = run(ownHoldBesideARetry(what));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.holdsDiscarded, 0u) << "the winner's own hold was never in its way";
+  }
+}
+// Neither judgement that ends such a wait can do without the hold: the Device one, and the pool fallback's.
+TEST(Mutant, HoldNoSibling) {
+  expectRed(ownHoldBesideARetry(RetryNeeds::DevicePlacement), Mutation::HoldNoSibling, "return: stranded Device ticket");
+}
+TEST(Mutant, HoldNoSiblingAtTheRoot) {
+  expectRed(ownHoldBesideARetry(RetryNeeds::RootPlacement), Mutation::HoldNoSibling, "return: stranded frame ticket");
 }
 
 // Holds out of two frames of one attempt, each charged where its frame was and returned for itself.

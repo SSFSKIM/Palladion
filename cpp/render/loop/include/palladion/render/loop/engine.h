@@ -150,6 +150,9 @@ struct EngineOptions {
   // in place of the production rule (each Output root's Readback product slot). A test names a slot no frame keeps, or
   // one that is no Readback slot (a hold refused for good).
   std::function<std::vector<std::uint32_t>(AttemptId att, std::uint32_t round, const graph::Unit&)> outputSlots;
+  // Tests only: the slot whose hold is taken in place of the one the production rule chose for the sink's layout (a slot
+  // no frame keeps, holding the same bytes).
+  std::function<std::uint32_t(const graph::Unit&, std::uint32_t chosen)> heldSlotOf;
   // Tests only: told, at record, the output slots of each unit of an attempt's round that has any (the GPU a test plays
   // writes the output there).
   std::function<void(AttemptId att, std::uint32_t round, const std::vector<std::uint32_t>& slots)> onOutputSlots;
