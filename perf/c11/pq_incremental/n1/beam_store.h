@@ -3,6 +3,9 @@
 #include "beam_patch.h"
 #include <memory>
 #include <type_traits>
+#ifdef PQ_ARCHIVE
+#include "beam_archive.h"
+#endif
 
 namespace pqbeam {
 
@@ -57,6 +60,22 @@ class Store {
             resident=resident-live.length+body.size();
             tails=tails-(live.length!=0)+!body.empty();
         }
+#ifdef PQ_ARCHIVE
+        // Reserve the final tail once and let the decoder fill it. A
+        // failed allocation abandons this unpublished Pending.
+        uint8_t* target(size_t pos,const Slot& live,U flags,U length){
+            append(pos,live,flags,{});
+            auto& entry=pages.back().back();
+            if(length){
+                entry.tail=std::make_unique_for_overwrite<uint8_t[]>(length);
+                entry.length=length;
+                payload+=length;
+                resident+=length;
+                ++tails;
+            }
+            return entry.tail.get();
+        }
+#endif
         size_t headers()const{
             size_t n=pages.capacity()*sizeof(pages[0]);
             for(const auto& page:pages)n+=page.capacity()*sizeof(Slot);
@@ -66,7 +85,11 @@ class Store {
 public:
     class EdgeLog {
         friend class Store;
+#ifdef PQ_ARCHIVE
+        archive::Tape saved;
+#else
         Pending saved;
+#endif
         const Store* owner=nullptr;
         uint64_t here=0,other=0;
         size_t flips=0;
@@ -74,6 +97,12 @@ public:
         EdgeLog()=default;
         EdgeLog(const EdgeLog&)=delete;
         EdgeLog& operator=(const EdgeLog&)=delete;
+#ifdef PQ_ARCHIVE
+        size_t bytes()const{return sizeof(*this)+saved.bytes();}
+        void print(const char* label)const{
+            saved.print(label,flips,sizeof(*this),sizeof(Slot));
+        }
+#else
         size_t bytes()const{return sizeof(*this)+saved.headers()+saved.payload;}
         void print(const char* label)const{
             // Logical slot traffic per exchange (record or flip). Only
@@ -86,6 +115,7 @@ public:
                 <<" tails_B="<<saved.payload<<" total_B="<<bytes()
                 <<" perSwapRead_B="<<traffic<<" perSwapWrite_B="<<traffic<<'\n';
         }
+#endif
     };
 private:
     // Position order and membership were validated by visitIndexed.
@@ -233,6 +263,15 @@ private:
                 next.released+=!edge&&original.length!=0;
             });
         demand(issued!=UINT64_MAX);
+#ifdef PQ_ARCHIVE
+        static_assert(std::is_nothrow_move_assignable_v<archive::Tape>);
+        archive::Tape encoded;
+        if(edge){
+            encoded.build(directory,pending);
+            // Commit frees displaced bodies instead of retaining them.
+            next.released=tails+next.allocated-pending.tails;
+        }
+#endif
         next.peakResident=bytes()+pending.payload;
         next.encoderPeak=sizeof(writer)+writer.cost.allocated+
             sizeof(tape::Plan)+sizeof(tape::Fans)+sizeof(tape::Words)+sizeof(Slot);
@@ -252,7 +291,11 @@ private:
         // same parent. Never recycle an end number, even for empty edges.
         if(edge||pending.count)current=++issued;
         if(edge){
+#ifdef PQ_ARCHIVE
+            edge->saved=std::move(encoded);
+#else
             edge->saved=std::move(pending);
+#endif
             edge->owner=this;
             edge->other=previous;
             edge->here=current;
@@ -289,13 +332,26 @@ public:
     }
     void flip(EdgeLog& edge){
         demand(edge.owner==this&&edge.here==current);
+#ifdef PQ_ARCHIVE
+        Pending pending;
+        pending.resident=payload;
+        pending.tails=tails;
+        Work next{};
+        edge.saved.restore(directory,pending,next);
+        next.peakResident=bytes()+pending.payload;
+        exchange(pending);
+        work=next;
+#else
         const auto before=bytes();
         exchange(edge.saved);
+#endif
         std::swap(edge.here,edge.other);
         current=edge.here;
         ++edge.flips;
+#ifndef PQ_ARCHIVE
         work={};
         work.peakResident=std::max(before,bytes());
+#endif
         external={};
     }
     void report(const char* label)const{
@@ -410,15 +466,22 @@ inline void storeControls(){
     std::cout<<"storeStagedControls suffix=1 truncated=1 empty=1 unchanged=1 masks=1 bodies=1\n";
 
     // Record via the same packet path as record<Batch>, without files.
-    // Full decoded comparisons alone would not detect re-encoding or a
-    // fresh allocation on return. The original compressed tails must move
-    // back to their own slots, including the two changes at slot 1.
+    // The archive restores exact compressed bytes, the pointer arm even
+    // restores the identities of the original displaced allocations.
     Store live{cold};
     using Log=Store::EdgeLog;
     Log ab,bc;
     auto pointers=[](const Store& x){
+#ifdef PQ_ARCHIVE
+        std::vector<uint8_t> p;
+        for(const auto& slot:x.directory){
+            for(auto v:{slot.header,slot.length})for(int j=0;j<4;++j)p.push_back(uint8_t(v>>(8*j)));
+            if(slot.length)p.insert(p.end(),slot.tail.get(),slot.tail.get()+slot.length);
+        }
+#else
         std::vector<const uint8_t*> p;
         for(const auto& slot:x.directory)p.push_back(slot.tail.get());
+#endif
         return p;
     };
     auto denied=[](auto fn){
@@ -444,7 +507,11 @@ inline void storeControls(){
     demand(onward.delta.index==d.index&&onward.delta.bits==d.bits);
     compare(c,all(live));
     const auto pc=pointers(live);
+#ifdef PQ_ARCHIVE
+    const auto total=ab.bytes()+bc.bytes();
+#else
     const auto total=live.bytes()+ab.bytes()+bc.bytes();
+#endif
     denied([&]{live.flip(ab);}); // C is not B
     Store other{cold};
     other.stage<Batch>(first,false);
@@ -453,12 +520,22 @@ inline void storeControls(){
     compare(c,all(other));
     auto back=[&](Log& edge,const auto& sites,const auto& addresses){
         live.flip(edge);
+#ifdef PQ_ARCHIVE
+        if(pointers(live)!=addresses)throw std::logic_error("archive changed compressed source");
+        demand(ab.bytes()+bc.bytes()==total);
+#else
         demand(live.bytes()+ab.bytes()+bc.bytes()==total&&pointers(live)==addresses);
+#endif
         size_t space=0,allocated=0;
         for(const auto& slot:live.directory){space+=slot.length;allocated+=bool(slot.tail);}
         demand(live.payload==space&&live.tails==allocated);
+#ifdef PQ_ARCHIVE
+        demand(!live.work.prior.sites&&!live.external.sites&&!live.work.encoderPeak&&
+               live.work.writes==3&&live.work.allocated<=3&&live.work.released<=3);
+#else
         demand(!live.work.prior.sites&&!live.external.sites&&!live.work.writes&&
                !live.work.allocated&&!live.work.released);
+#endif
         compare(sites,all(live));
     };
     back(bc,b,pb);
@@ -486,8 +563,42 @@ inline void storeControls(){
     other.flip(empty);
     other.revise(first);
     denied([&]{other.flip(empty);});
+#ifdef PQ_ARCHIVE
+    // Two-plus blocks. No tail on either side of the first mode swap;
+    // one-sided literals at both ends, interrupted by position gaps.
+    Rows edits;
+    auto& wide=edits[0];
+    wide.resize(2060);
+    for(int j=0;j<2060;++j){wide[j].x=j/1080;wide[j].y=j%1080;}
+    wide.back().steps[15].owner=UINT32_MAX;
+    Store many{encode(wide)};
+    const auto before=pointers(many);
+    for(auto& site:wide)for(auto& step:site.steps)step.type=Type::Zero;
+    wide[1024].steps[0].raw[7]=0x8000;
+    wide.back().steps[15].owner=0;
+    wide.erase(wide.begin()+1,wide.begin()+5);
+    edits[1]=wide;
+    struct Discard {
+        void reserve(size_t){}
+        void put(const Site&,size_t,uint16_t){}
+    };
+    Log large;
+    many.stage<Discard>(repair::encodeRows(edits,false),false,&large);
+    const auto after=pointers(many);
+    demand(before!=after&&many.tails==1);
+    many.flip(large);demand(pointers(many)==before);
+    many.flip(large);demand(pointers(many)==after);
+    Log singleton;
+    auto tiny=wide[0];
+    for(auto& step:tiny.steps)step.type=Type::Constant;
+    many.stage<Batch>(repair::encodeRows(Rows{{{tiny},{tiny}}},false),false,&singleton);
+    many.flip(singleton);demand(pointers(many)==after);
+    std::cout<<"storeEdgeControls suffix=1 truncated=1 empty=1 store=1 order=1 branch=1"
+             <<" masks=1 archive=1 compressedBytes=1 pages=1 modeOnly=1 undoRedo=1\n";
+#else
     std::cout<<"storeEdgeControls suffix=1 truncated=1 empty=1 store=1 order=1 branch=1"
              <<" masks=1 pointers=1 conserved=1 undoRedo=1\n";
+#endif
     demand(d.index==std::vector<size_t>({1,2,3}));
     demand(d.bits==std::vector<uint16_t>({0x4000,2,0x8000}));
     compare({c[1],c[2],c[3]},d.changed);
