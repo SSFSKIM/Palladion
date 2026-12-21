@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -250,6 +252,17 @@ struct FrameRenderer::Impl {
   Buffer* view_tables = nullptr;  // the OpenColorIO views' tables, written once
   Buffer *run_ow = nullptr, *run_s = nullptr, *frame_out = nullptr;  // shutter steps > 1
   Buffer *read_rgba = nullptr, *read_entity = nullptr, *read_points = nullptr;
+  // read_async's buffers. Each is free, copying (a PendingRead has it) or held (a ReadPixels' pixels
+  // have it, and release it from any thread). The states are shared with the pixels' releases, which
+  // may outlive the renderer; the buffers themselves are the recording thread's.
+  struct ReadRing {
+    enum class State : uint8_t { Free, Copying, Held };
+    std::mutex m;
+    std::condition_variable released;
+    std::vector<State> state;
+  };
+  std::shared_ptr<ReadRing> ring = std::make_shared<ReadRing>();
+  std::vector<Buffer*> ring_buffers;  // as ring->state
 
   std::vector<tier0::StripBuffer> strips;
   tier0::OverlayLists lists;
@@ -351,6 +364,21 @@ struct FrameRenderer::Impl {
     read_entity = buffer(bytes, kBufReadback | kBufCopyDst, "frame.read.entity");
   }
 
+  // The last frame submitted on the output's slot (`fallback` when no slot holds its target).
+  SubmitSerial slot_serial(const FrameOutput& o, SubmitSerial fallback) const {
+    for (const Slot& s : slot)
+      if (s.target == o.target) return s.serial;
+    return fallback;
+  }
+
+  void free_read(uint32_t index) {
+    {
+      std::lock_guard<std::mutex> l(ring->m);
+      ring->state[index] = ReadRing::State::Free;
+    }
+    ring->released.notify_all();
+  }
+
   void finish_read(CommandEncoder* enc, const FrameOutput& o) {
     const SubmitSerial copy = dev.submit(enc);
     try {
@@ -360,10 +388,7 @@ struct FrameRenderer::Impl {
     }
     // The bytes copied are those of the last frame submitted on the output's slot, finished or not (a stale output
     // reads its replacement): the window (finish) closes at that frame's serial; the copy's own outcome is wait's.
-    SubmitSerial through = copy;
-    for (const Slot& s : slot)
-      if (s.target == o.target) through = s.serial;
-    if (dev.failedBetween(made, through))
+    if (dev.failedBetween(made, slot_serial(o, copy)))
       frame_failed("FrameRenderer::read: a submission on the device failed since the renderer was made, at or before the "
                    "output's slot's last frame; make a new renderer");
   }
@@ -377,6 +402,13 @@ struct FrameRenderer::Impl {
     }
     for (Buffer* b : {dummy_ro, view_tables, run_ow, run_s, frame_out, read_rgba, read_entity, read_points})
       if (b) dev.destroy(b);
+    {
+      // A buffer whose pixels are still held is left as it is (frame.h, trim_reads).
+      std::lock_guard<std::mutex> l(ring->m);
+      for (size_t i = 0; i < ring_buffers.size(); ++i)
+        if (ring_buffers[i] && ring->state[i] != ReadRing::State::Held) dev.destroy(ring_buffers[i]);
+      ring_buffers.clear();
+    }
     for (auto& row : composites)
       for (Composite& c : row) {
         if (c.pipeline) dev.destroy(c.pipeline);
@@ -869,6 +901,127 @@ CpuFrame FrameRenderer::read(const FrameOutput& o) {
     std::memcpy(f.entity.data(), e, entity_bytes);
   }
   return f;
+}
+
+std::optional<PendingRead> FrameRenderer::read_async(const FrameOutput& o, std::uint32_t buffers) {
+  Impl& I = *impl_;
+  using State = Impl::ReadRing::State;
+  if (!o.target || o.width != I.width || o.height != I.height)
+    throw std::invalid_argument("FrameRenderer::read_async: not a finished frame of this renderer");
+  const uint32_t row = (o.width * 4 + 255) / 256 * 256;
+  uint32_t index = ~0u;
+  {
+    std::lock_guard<std::mutex> l(I.ring->m);
+    for (uint32_t i = 0; i < I.ring->state.size(); ++i)
+      if (I.ring->state[i] == State::Free) {
+        index = i;
+        break;
+      }
+    if (index == ~0u && I.ring->state.size() < buffers) {
+      index = uint32_t(I.ring->state.size());
+      I.ring->state.push_back(State::Free);
+      I.ring_buffers.push_back(nullptr);
+    }
+    if (index == ~0u) return std::nullopt;
+    I.ring->state[index] = State::Copying;
+  }
+  PendingRead p;
+  p.buffer = index;
+  p.width = o.width;
+  p.height = o.height;
+  p.row_bytes = row;
+  try {
+    // Exactly one frame's rows: every copy writes the whole buffer, so an earlier copy's failure is
+    // never the next one's (rhi.h, mapRead).
+    if (!I.ring_buffers[index])
+      I.ring_buffers[index] = I.buffer(uint64_t(row) * o.height, kBufReadback | kBufCopyDst, "frame.read.async");
+    CommandEncoder* enc = I.dev.beginCommands();
+    enc->copyTextureToBuffer(o.target, I.ring_buffers[index], 0, row);
+    p.serial = I.dev.submit(enc);
+  } catch (...) {
+    I.free_read(index);
+    throw;
+  }
+  p.through = I.slot_serial(o, p.serial);
+  return p;
+}
+
+bool FrameRenderer::read_completed(const PendingRead& p) { return impl_->dev.completed(p.serial); }
+
+ReadPixels FrameRenderer::map_read(const PendingRead& p) {
+  Impl& I = *impl_;
+  using State = Impl::ReadRing::State;
+  {
+    std::lock_guard<std::mutex> l(I.ring->m);
+    if (p.buffer >= I.ring->state.size() || I.ring->state[p.buffer] != State::Copying)
+      throw std::logic_error("FrameRenderer::map_read: the read was mapped or cancelled already");
+  }
+  const void* m = nullptr;
+  try {
+    // read()'s gate: the copy's own outcome, then the window up to the output's frame, then the buffer.
+    try {
+      I.dev.wait(p.serial);
+    } catch (const rhi::SubmissionFailed& e) {
+      submission_failed("FrameRenderer::read_async's copy", e);
+    }
+    if (I.dev.failedBetween(I.made, p.through))
+      frame_failed("FrameRenderer::read_async: a submission on the device failed since the renderer was made, at or "
+                   "before the output's slot's last frame; make a new renderer");
+    if (!(m = I.dev.mapRead(I.ring_buffers[p.buffer])))
+      frame_failed("FrameRenderer::read_async: the device refused the read buffer, which a failed submission wrote; "
+                   "make a new renderer");
+  } catch (...) {
+    I.free_read(p.buffer);
+    throw;
+  }
+  {
+    std::lock_guard<std::mutex> l(I.ring->m);
+    I.ring->state[p.buffer] = State::Held;
+  }
+  ReadPixels r;
+  r.width = p.width;
+  r.height = p.height;
+  r.row_bytes = p.row_bytes;
+  // Should the control block's allocation throw, shared_ptr calls the release itself.
+  r.pixels = std::shared_ptr<const std::uint8_t>(
+      static_cast<const std::uint8_t*>(m), [ring = I.ring, index = p.buffer](const std::uint8_t*) {
+        {
+          std::lock_guard<std::mutex> l(ring->m);
+          ring->state[index] = State::Free;
+        }
+        ring->released.notify_all();
+      });
+  return r;
+}
+
+void FrameRenderer::cancel_read(const PendingRead& p) {
+  Impl& I = *impl_;
+  {
+    std::lock_guard<std::mutex> l(I.ring->m);
+    if (p.buffer >= I.ring->state.size() || I.ring->state[p.buffer] != Impl::ReadRing::State::Copying)
+      throw std::logic_error("FrameRenderer::cancel_read: the read was mapped or cancelled already");
+  }
+  I.free_read(p.buffer);
+}
+
+void FrameRenderer::wait_read_released() {
+  Impl::ReadRing& R = *impl_->ring;
+  using State = Impl::ReadRing::State;
+  std::unique_lock<std::mutex> l(R.m);
+  R.released.wait(l, [&] {
+    return std::find(R.state.begin(), R.state.end(), State::Free) != R.state.end() ||
+           std::find(R.state.begin(), R.state.end(), State::Held) == R.state.end();
+  });
+}
+
+void FrameRenderer::trim_reads() {
+  Impl& I = *impl_;
+  std::lock_guard<std::mutex> l(I.ring->m);
+  for (size_t i = 0; i < I.ring_buffers.size(); ++i)
+    if (I.ring_buffers[i] && I.ring->state[i] == Impl::ReadRing::State::Free) {
+      I.dev.destroy(I.ring_buffers[i]);
+      I.ring_buffers[i] = nullptr;
+    }
 }
 
 }  // namespace palladion::render::frame
