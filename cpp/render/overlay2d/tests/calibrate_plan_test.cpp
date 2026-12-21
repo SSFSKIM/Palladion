@@ -927,6 +927,63 @@ TEST(Overlay2dCalibratePlan, TheComplexFallbackLowersThroughThePlanCharges) {
   EXPECT_EQ(plan_charge_failure(charges, fit.charges.size()), "");
 }
 
+// The simple row's fallback (four terms, no deepest thread's data words) lowers as the complex row's does: on a sitting
+// whose times do not show that term, its Calibrated fit's tight points lower through the plan charges with no refusal
+// and charge the fit exactly, so its sweep verdict can pass.
+TEST(Overlay2dCalibratePlan, TheSimpleFallbackLowersThroughThePlanCharges) {
+  namespace check = graph::check;
+  const std::vector<CalPoint> plan = calibration_plan();
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  const std::string run = "simple-fallback-charges";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Simple);
+  ASSERT_EQ(specs.size(), 3u);
+  ASSERT_EQ(specs[1].name, kFallbackFit);
+  const std::vector<check::SweepPoint> points = synthetic_sitting_points(run, Row::Simple, kSimpleDepthThreadDataWords);
+  const check::CostCalibration fit = check::calibrate_cost(points, specs[1].spec);
+  ASSERT_EQ(fit.provenance, graph::Cost::Provenance::Calibrated) << fit.refusal;
+  ASSERT_FALSE(fit.charges.empty());
+  std::string error;
+  const std::vector<SitPoint> sits = sitting_points(plan, ResolveForm::Boundary, &error);
+  ASSERT_EQ(error, "");
+  const std::vector<PlanCharge> charges = plan_charges(*dev, fit, points, plan, sits, Row::Simple);
+  ASSERT_EQ(charges.size(), fit.charges.size());
+  for (const PlanCharge& c : charges) EXPECT_EQ(c.error, "") << c.point;
+  EXPECT_EQ(plan_charge_failure(charges, fit.charges.size()), "");
+}
+
+// Each list row's fallback is fixed in code, one term short of the row (the complex row's deepest thread's bound cuts,
+// the simple row's deepest thread's data words), and the rule picks it only where the row's own fit leaves that term
+// zero-priced: a sitting whose times show the term publishes the row, one whose times do not publishes the fallback.
+TEST(Overlay2dCalibratePlan, AListRowFallsToItsFallbackOnlyWhereItsTermIsZeroPriced) {
+  namespace check = graph::check;
+  const std::string run = "fallback-rule";
+  for (const auto& [row, dropped] : {std::pair<Row, const char*>{Row::Simple, kSimpleDepthThreadDataWords},
+                                     {Row::Complex, kComplexDepthThreadBoundCuts}}) {
+    SCOPED_TRACE(row_name(row));
+    const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, row);
+    ASSERT_EQ(specs.size(), 3u);
+    ASSERT_EQ(specs[1].name, kFallbackFit);
+    std::vector<std::string> want = calibration_terms(row);
+    std::erase(want, std::string(dropped));
+    EXPECT_EQ(fallback_terms(row), want);
+    EXPECT_EQ(publishable_candidates(specs), (std::vector<std::string>{"row", kFallbackFit}));
+    const auto chosen = [&](const std::vector<check::SweepPoint>& points) {
+      std::map<std::string, check::CostCalibration> fits;
+      for (const check::NamedSpec& n : specs) fits[n.name] = check::calibrate_cost(points, n.spec);
+      return publishable_fit(specs, [&](const std::string& n) {
+        return fits.at(n).provenance == graph::Cost::Provenance::Calibrated;
+      });
+    };
+    EXPECT_EQ(chosen(synthetic_sitting_points(run, row)), "row") << "every term priced: the row";
+    const std::vector<check::SweepPoint> unshown = synthetic_sitting_points(run, row, dropped);
+    const check::CostCalibration full = check::calibrate_cost(unshown, specs[0].spec);
+    EXPECT_NE(full.provenance, graph::Cost::Provenance::Calibrated);
+    EXPECT_NE(full.refusal.find(std::string("term '") + dropped + "' zero-priced"), std::string::npos) << full.refusal;
+    EXPECT_EQ(chosen(unshown), kFallbackFit) << "its term zero-priced: the fallback";
+  }
+  EXPECT_TRUE(fallback_terms(Row::Fused).empty());
+}
+
 // Rule 16 (ii) (2) reads the real lowering (form C): a tight point's frame is lowered on the sweep's own path (its
 // fixture rows, dispatch_ns = the point's chunk_groups), and the chunks it emits must be the partition the point was
 // measured at, priced by the candidate's cut exactly in fs. A 7,680-group simple split measured at K = 64 (120 groups
@@ -1542,6 +1599,27 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
               std::string::npos)
         << d.out;
     std::remove(differs.c_str());
+  }
+  {  // the simple row's fallback, named by its verdict, refits and publishes the simple initializer without the term
+    const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Simple);
+    const std::vector<check::SweepPoint> points = synthetic_sitting_points(run, Row::Simple, kSimpleDepthThreadDataWords);
+    const check::CostCalibration fallback = check::calibrate_cost(points, specs[1].spec);
+    ASSERT_EQ(fallback.provenance, graph::Cost::Provenance::Calibrated) << fallback.refusal;
+    const std::string path = write_sitting("boundary-fallback-simple", specs, points, &fallback.envelope, "", "",
+                                           std::nullopt, true, kFallbackFit);
+    const ToolRun t = run_refit({path, clean[Row::Complex]});
+    EXPECT_EQ(t.exit, 0) << t.out;
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"simple\", \"fit\": \"fallback\", \"outcome\": \"fitted\"}"),
+              std::string::npos)
+        << t.out;
+    const std::size_t at = t.out.find("static const graph::Cost apple_simple{");
+    ASSERT_NE(at, std::string::npos) << t.out;
+    EXPECT_EQ(t.out.substr(at, t.out.find('\n', at) - at).find(kSimpleDepthThreadDataWords), std::string::npos)
+        << "the fallback's initializer prices four terms";
+    std::size_t n = 0;
+    for (std::size_t i = t.out.find("apple_simple{"); i != std::string::npos; i = t.out.find("apple_simple{", i + 1)) ++n;
+    EXPECT_EQ(n, 1u) << t.out;
+    std::remove(path.c_str());
   }
   {  // an artifact written before the fallback (its specs "row" and "no-depth" alone) refits its "row" as before
     const auto all = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, Row::Complex);

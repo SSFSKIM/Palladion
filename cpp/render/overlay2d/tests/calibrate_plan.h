@@ -101,14 +101,17 @@ inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string&
   return spec;
 }
 
-/// A row's fallback ("fallback"): the complex row's terms without its deepest thread's bound cuts, the seven-term form
-/// published where the full row does not pass (the coordinator's ruling of 2026-12-19: the eight-term form where it
-/// passes with every term priced, else the seven-term form where it passes; publishable_fit). None for the other rows.
+/// A list row's fallback ("fallback"): its terms without the one term the sweep can fail to show, published where the
+/// full row does not pass (publishable_fit: the full row where it passes with every term priced, else the fallback
+/// where it passes). The complex row drops its deepest thread's bound cuts (the coordinator's ruling of 2026-12-19); the
+/// simple row drops its deepest thread's data words (ruling of 2026-12-21: a term of at most 2 words a chunk, which a
+/// sitting whose tiny points carry the mini's slow latency mode does not show; the fixed term then charges it). Fixed
+/// here before any sitting, never chosen from one. None for the fused row.
 inline constexpr char kFallbackFit[] = "fallback";
 inline std::vector<std::string> fallback_terms(Row r) {
-  if (r != Row::Complex) return {};
+  if (r == Row::Fused) return {};
   std::vector<std::string> t = calibration_terms(r);
-  std::erase(t, std::string(kComplexDepthThreadBoundCuts));
+  std::erase(t, std::string(r == Row::Complex ? kComplexDepthThreadBoundCuts : kSimpleDepthThreadDataWords));
   return t;
 }
 /// Every fit of one row's artifact, by name, for the run and the class: "row" (the row's terms), "fallback" where the

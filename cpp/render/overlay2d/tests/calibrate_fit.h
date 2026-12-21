@@ -222,8 +222,9 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
   // fused row's "row", a list row's "simple.row" or "complex.row".
   const bool owed = !c.refused && c.refusal.find(kChainOwed) != std::string::npos;
   const bool publishable =
-      selected && (fit == "row" || fit == "simple.row" || fit == "complex.row" || fit == "complex.fallback");
-  const std::string var = fit == "simple.row"                                 ? "apple_simple"
+      selected && (fit == "row" || fit == "simple.row" || fit == "complex.row" || fit == "simple.fallback" ||
+                   fit == "complex.fallback");
+  const std::string var = fit == "simple.row" || fit == "simple.fallback"     ? "apple_simple"
                           : fit == "complex.row" || fit == "complex.fallback" ? "apple_complex"
                                                                               : "apple";
   if (publishable && (c.provenance == graph::Cost::Provenance::Calibrated || owed)) {
