@@ -42,3 +42,52 @@ from `frozen-frozen64` to obtain the live schedule difference.
 `viewTerm` separately isolates instantaneous versus grouped film
 conversion. Neither subtraction applies to RMS. The 64mid
 comparator is finite; two frames show one jump, not sustained shimmer.
+
+## Result: carry the current eye through the whole solve
+
+[Measured at `5236b7cb2`](parallax.counts). The target followed
+its prescribed path to within 1.14e−12 pixels at all 256 ticks.
+Moving the eye **1.907 mm** between openings shifted the calibrated
+chair point six pixels, but a wall or object behind it moved only
+2.942 pixels. That point was occluded at the first opening: the
+nearer hit was 0.558 m in front. All twelve shifted lane IDs agreed
+near the target while **all twelve depths changed** and the rail's
+area across three pixels increased by 0.174 pixel. A cache keyed
+only by that integer screen displacement and those labels would be
+wrong. The rigid sensor rule accepted all 192 expected shifted cases
+in its original domain and rejected every corresponding eye move.
+
+Use a common clock for the overlay and the backdrop. On the 101
+sites where a transmitted rail met an overlay boundary, advancing
+only the backdrop reduced jump RMS from 7.321 to 7.230, while
+centring both reduced it to **0.421**. On the 430 clear rail sites
+the two midpoint-backdrop alternatives agreed. Jump differences
+are against 64mid with the *moving* view in all rows.
+
+| Clock | Full-panel RMS | Peak code | Pixels off by >1 | Missed rail observations / 625 | Lost / new horizontal extrema |
+|---|---:|---:|---:|---:|---:|
+| 8 left | 11.463 | 77.52 | 988 | 7 | 102 / 400 |
+| 8 backdrop only centred | 8.042 | 30.64 | 858 | 20 | 89 / 248 |
+| 8 centred | 1.045 | 6.03 | 242 | 5 | 14 / 184 |
+| 16 centred | .300 | 2.65 | 18 | 2 | 7 / 1 |
+| 32 centred | .171 | 1.84 | 7 | 1 | 1 / 2 |
+
+The last two columns sum both endpoint diagnostics, not jumps.
+Sixteen samples removed most spurious peaks but did not eliminate
+misses. The remaining one observation missed at 32 does not set
+a sampling bound.
+
+**Freezing the shading eye is a different error from undersampling.**
+Even at 64mid it changed the jump by 1.572 codes RMS with a peak of
+8.16 and 232 pixel jumps off by more than one rounded code. This
+held support, centroid positions, oriented normals, visibility and
+film grouping fixed. Increasing the sample rate cannot stand in for
+checking the view dependence of cached lighting.
+
+Rebuild CLOCK and FRESH1 as in the [mixed clock
+recipe](../2026-12-21-lift-rows.md#mixed-shutter-clock-compare-actual-instants).
+Verify the exact CLOCK digest recorded in the receipt. Use the
+[credited room staging](../2026-12-20-classroom-ink/README.md#coordinator-reproduction)
+and the same strict clang++-20 flags for this driver. The producer
+and independent packet check precede playback. No execution-time
+comparison or native preset change.
