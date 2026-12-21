@@ -45,7 +45,7 @@ Four things change from the prototype:
 
 - **The result is `Y5`, not RGBA8.** The prototype quantized straight to 8 bits over the background. That is not what the stored chain computes. The function ends at `Y5`'s half-float words, rounded by `N3`'s integer rule, and the composite and #625's encode follow. A fused kernel performs the same rounding and skips only the store. `N3` measured that rounding at under 1% in a bandwidth-bound kernel, not on this function; if a matched run here shows a material cost, or a clip shows banding, the stored and fused definitions change together.
 - **No limit on draws per tile.** The prototype fails a frame when more than 512 draws reach one tile. Here such a tile is drawn like any other. The first version gives a frame with a tile that deep to the CPU executor, and its composite must be cut into bounded dispatches too, or be finished on the CPU. A paged GPU route is a later improvement.
-- **One transfer function.** The composite calls the driver's `pow` to decode sRGB, and to encode the background under translucent 2D, so Metal and Vulkan could end one code apart. N5 pins both directions in its own arithmetic, using only operations both backends round alike, in the stored and fused paths together, and reports what it costs. `engine.composite` is this team's code.
+- **One transfer function.** The composite calls the driver's `pow` to decode sRGB, and to encode the background under translucent 2D, so Metal and Vulkan could end one code apart. The composite also divides when it closes a run of equal shutter steps, and Vulkan lets a divide be slightly off. N5 pins the transfer in both directions and those quotients in its own arithmetic, in the stored and fused paths together, and reports what it costs. Vulkan does not promise round-to-nearest even for add and multiply unless a shader declares it, which ours do not, so equality is held by a check on each device against the CPU, in the gate. `engine.composite` is this team's code; for frames with 3D the change is a small row of its own, with a count of changed pixels.
 - **No contraction,** in every kernel, because fusion requires it.
 
 ### The tile record **[binding — it joins the two executors, carries reuse, and is what `C2` extends]**
@@ -103,7 +103,7 @@ The prototype's seven passes map onto ordered pass templates in `cpp/graph`. The
 | C. A choice of executor per frame, made before sizing | `N3` builds one callback, "do you fit this frame?", on implementations and fused forms. Members that don't fit are dropped, and a frame nothing fits is refused by name | a conservative choice for the whole job |
 | D. A private store for kept coverage | needed, form open; `N3` designs it with G before R's GPU half | on the Mac R keeps the CPU executor's records in host memory, with no graph change; elsewhere frames are drawn fresh |
 | E. Exact stream sizes from a worker's prepared result | already possible: build the coverage in `sizes`, keep it in the frame's data, copy it out once | nothing to wait for |
-| F. The loop's publish-or-keep rule | the loop's, before its fourth milestone | fusion rarely runs |
+| F. The loop's publish-or-keep rule | the loop builds it: an overlay a fused form could skip is kept, unless another frame already described wants it. An edit that repeats an unchanged 2D-only frame then redraws it, a case R covers | fusion rarely runs |
 
 For C, this unit supplies an answer conservative enough that the GPU never discovers a tile too deep, and three members in order: the GPU executor, CPU coverage with GPU composite, and all CPU. Giving frames to the CPU for throughput on the L4 is not part of C; it waits for a measurement.
 
@@ -133,14 +133,14 @@ On a fixture of abutting shapes, the third form gets 94,644 pixels wrong by up t
 ### P: the CPU executor — direct
 
 - **Purpose:** the Mac's coverage builder, and the member that can run any frame.
-- **Acceptance:** equals the oracle on every frame of the corpus, at one thread and many, on ARM and x86. It also finishes a frame to `Y5` without the GPU, as the last member that always fits. It reads `N1`'s frame description, not a display list. Cost per core and at full width is reported against the prototype on all three workloads, with the small-shapes gap on ARM worked on and explained.
+- **Acceptance:** equals the oracle on every frame of the corpus, at one thread and many, on ARM and x86. It also finishes a frame to `Y5` without the GPU, as the last member that always fits. It reads `N1`'s frame description, not a display list. Cost per core and at full width is reported against the prototype on all three workloads, with the small-shapes gap on ARM worked on and explained. The longest uninterrupted stretch of a heavy frame's coverage build is measured, because an edit waits behind it in the worker pool, and is cut if it could be felt.
 - **Edges:** blocked-by: F; blocks: G.1.
 - **Contracts:** X1, X2. **Required:** yes. **Status:** not-dispatched.
 
 ### G: the GPU executor and the node — direct
 
 - **Purpose:** the function on both GPUs, behind `engine.overlay2d`.
-- **Acceptance:** *G.1:* the GPU composites the CPU executor's records into `Y5` on both backends, equal to the oracle. *G.2:* the full GPU executor equals the oracle on both. Both hold under forced retries, the finest dispatch cuts and stepped recording. A frame with one very deep tile, run through the loop, is shown to take the CPU route, to stay within the dispatch bounds and to equal the oracle. Every pass declares a cost that `N3`'s rules accept. The standing compare arm runs every member of the group.
+- **Acceptance:** *G.1:* the GPU composites the CPU executor's records into `Y5` on both backends, equal to the oracle. *G.2:* the full GPU executor equals the oracle on both. Both hold under forced retries, the finest dispatch cuts and stepped recording. A frame with one very deep tile, run through the loop, is shown to take the CPU route, to stay within the dispatch bounds and to equal the oracle. Every pass declares a cost that `N3`'s rules accept. Vulkan has no dispatch limit today, so G measures one on the L4 and gives it to `N3` before it relies on the deep-tile route. The standing compare arm runs every member of the group.
 - **Edges:** blocked-by: F, P (G.1); external: `N4`'s overlay node on main, to start. The owner allows G to be built and tested alone before the loop is finished. Until then no preset selects the new group and no user render reaches it. G closes only after `N2`, `N3` and `N4`'s loop, and request C, because its deep-tile check runs through the loop. Blocks: O, R, S.
 - **Contracts:** X1, X2, X3. **Required:** yes. **Status:** not-dispatched.
 
