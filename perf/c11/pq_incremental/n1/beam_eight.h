@@ -46,21 +46,13 @@ inline int64_t readLabels(tape::Reader& r,int f,std::span<U> out){
     return tick;
 }
 
-struct Builder {
-    const bool midpoint;
+// Shared opening-only codec. No display records or display clock
+// need to be allocated to send a selection before the first centre.
+struct LabelWriter {
     tape::Writer w;
-    std::vector<Block> frame;
-    int next=0;
-    bool opened=false;
     size_t runs=0,rle=0,literals=0,labelBytes=0,labelScratch=0;
-    size_t framePeak=0,auditEdges=0,auditTests=0;
-    explicit Builder(bool m):midpoint(m),frame(count){
-        w.put(m?mid:left,4);w.put(200,4);
-        for(U v:{2u,8u,918u,344u,16u,90u})w.put(v,2);
-        demand(w.out.size()==prefix);
-    }
-    void open(int f,int64_t tick,std::span<const U> labels){
-        demand(midpoint&&!opened&&tick==start(f)&&next==f*8&&labels.size()==count);
+    void appendLabels(int f,int64_t tick,std::span<const U> labels){
+        demand(tick==start(f)&&labels.size()==count);
         const size_t begin=w.out.size();
         tape::Writer packed;
         packed.out.reserve(literal);
@@ -85,6 +77,23 @@ struct Builder {
         demand(readLabels(check,f,back)==tick&&check.data.empty()&&
                std::equal(back.begin(),back.end(),labels.begin()));
         labelScratch=std::max(labelScratch,packed.cost.allocated+sizeof(back));
+    }
+};
+
+struct Builder : LabelWriter {
+    const bool midpoint;
+    std::vector<Block> frame;
+    int next=0;
+    bool opened=false;
+    size_t framePeak=0,auditEdges=0,auditTests=0;
+    explicit Builder(bool m):midpoint(m),frame(count){
+        w.put(m?mid:left,4);w.put(200,4);
+        for(U v:{2u,8u,918u,344u,16u,90u})w.put(v,2);
+        demand(w.out.size()==prefix);
+    }
+    void open(int f,int64_t tick,std::span<const U> labels){
+        demand(midpoint&&!opened&&next%8==0&&f==next/8);
+        appendLabels(f,tick,labels);
         opened=true;
     }
 
