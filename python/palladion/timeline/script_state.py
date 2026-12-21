@@ -411,7 +411,7 @@ class ScriptState:
         if (type(play) is ReplacementTransform and not self._replacements and scene.frame_clock != "manim"
                 and not scene._manim.members):
             if self._occupants is None:
-                self._occupants = SequentialSlots(scene._manim)
+                self._occupants = SequentialSlots(scene._manim, self)
             try:
                 self._occupants.change(play, self._introductions)
             except (ManimRaises, Unmodelled):

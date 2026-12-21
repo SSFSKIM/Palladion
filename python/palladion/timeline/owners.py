@@ -329,16 +329,24 @@ def held_selection(h, lookup):
     return replace(whole, authored=authored, members=members)
 
 
+@dataclass
+class _Projection:
+    version: tuple
+    original: object  # keep the identity used as the cache key alive
+    view: object
+    aliases: dict
+
+
 class SequentialSlots:
     """The compile's structural writes at cuts ordered by the script itself.
     No step through frames, no search through lists of Python parents."""
 
-    def __init__(self, manim):
+    def __init__(self, manim, state):
         graph = SL.SceneList(manim.mobjects, manim.foreground, members=_members_now)
         self.owners = Owners(graph)
         self.held = {}
         self.views = {}
-        self.membership = None
+        self.state = state
 
     def change(self, item, entries):
         graph = self.owners.scene_list
@@ -347,28 +355,49 @@ class SequentialSlots:
         for write in graph.writes[n:]:
             self.owners.record(write, item, n)
         self.held = self.owners.final()
-        self.views.clear()
 
     def view(self, h):
-        from palladion.mobject.collection import projection
+        from palladion.expr.containers import mapped
         from palladion.mobject.handle import MEMBERSHIP
 
         if not self.held or h.node is not None:
             return h
-        if self.membership != MEMBERSHIP[0]:
-            # An off-stage selection is still editable, even when it
-            # includes an on-stage owner with an already-replaced slot.
-            self.views.clear()
-            self.membership = MEMBERSHIP[0]
-        if id(h) in self.views:
-            return self.views[id(h)][1]
+        # An off-stage selection can itself be edited between plays.
+        version = len(self.owners.edges), MEMBERSHIP[0]
+        prior = self.views.get(id(h))
+        if prior is not None and prior.version == version:
+            return prior.view
         held = held_selection(h, lambda x: self.held.get(id(x)))
         old = _members_now(h)
-        now = tuple(self.view(m) for m in (old if held is None else held.members))
-        if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
+        children = old if held is None else held.members
+        now = tuple(self.view(m) for m in children)
+        if prior is None and len(old) == len(now) and all(a is b for a, b in zip(old, now)):
             return h
-        result = projection(h, now)
-        self.views[id(h)] = h, result
+
+        # Retain the actual collection class and all member aliases, even
+        # indirect ones (e.g. a matrix's cell grid and flat entry list).
+        # A projection must never register as a parent of an original.
+        aliases = {}
+        for child in children:
+            if id(child) in self.views:
+                aliases.update(self.views[id(child)].aliases)
+        if held is not None and held.owner is h:
+            for (i, _), member in zip(held.slots, now, strict=True):
+                aliases[id(old[i])] = member
+        result = object.__new__(type(h))
+        data = vars(result)
+        data.update(mapped(vars(h), {}, aliases.copy()))
+        data.pop("_members_view", None)
+        data.pop("_slot_owner", None)
+        data.update(_parents={}, _submobjects=list(now))
+        previous = h if prior is None else prior.view
+        pose = self.state.state(previous)
+        data.update(_style=dict(pose._style), _background=dict(pose._background))
+        if id(previous) in self.state.unknown:
+            self.state.unknown[id(result)] = self.state.unknown[id(previous)]
+            self.state.pinned.append(result)
+        aliases[id(h)] = result
+        self.views[id(h)] = _Projection(version, h, result, aliases)
         return result
 
 

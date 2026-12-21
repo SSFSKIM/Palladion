@@ -528,3 +528,34 @@ def test_a_selection_does_not_bake_away_its_members_rotated_frame(pld_ir):
     np.testing.assert_allclose(center(ev, "a"), P.RIGHT, atol=1e-9)
     for position in (at, saved):
         np.testing.assert_allclose(position, P.RIGHT, atol=1e-9)
+
+
+@pytest.mark.parametrize("kind", ["matrix", "dict", "group"])
+def test_copy_of_a_changed_slot_keeps_its_collection_and_paint(kind):
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        old, new = P.Dot(), P.Dot(P.UP)
+        owner = (P.MobjectMatrix([[old]]) if kind == "matrix" else
+                 P.VDict({"x": old}) if kind == "dict" else P.VGroup(old))
+        s = P.Scene(fps=10)
+        s.add(owner)
+        s.play(owner.animate.set_fill(opacity=.45))
+        s.play(P.ReplacementTransform(old, new))
+        saved = owner.copy()
+        assert type(saved) is type(owner)
+        assert saved.get_fill_opacity() == pytest.approx(.45)
+        assert owner.get_fill_opacity() == pytest.approx(.45)
+        if kind == "matrix":
+            assert saved.get_rows()[0][0] is saved.get_entries()[0]
+            member = saved.get_entries()[0]
+        else:
+            member = saved["x"] if kind == "dict" else saved[0]
+        assert member.get_y() == pytest.approx(1.)
+        assert member is not new
+        s.play(owner.animate.fade(.5))
+        s.play(P.ReplacementTransform(new, P.Dot(P.DOWN)))
+        assert owner.copy().get_fill_opacity() == pytest.approx(.225)
+        assert member.get_y() == pytest.approx(1.)
+        assert s.to_wire()
