@@ -274,3 +274,44 @@ CLOCK hashes against the receipts, then run `parallax-refine` and
 `parallax-curvature` built separately with the strict flags above.
 Both receive the 128-left CLOCK path first and the 48-left CLOCK
 path second, with the same room on stdin.
+
+## Finish both previews before complementary realization
+
+The [split trial](parallax-stream.counts) at `f2db44864` removes
+the predecoded Screen requirement of the preceding experiment.
+The [producer](../../../../cpp/media/tests/delivery/beam_clock.cpp)
+obtains both SDK timestamp grids first. The
+[consumer](parallax-refine.cpp) requests only the centres, resolves
+both 8mid images in memory, **then** requests the sides. The call
+is synchronous. At `splitReady` the SIDES file does not exist and
+none of its 32 poses have been realized, expanded or rasterized.
+This is a CPU publication point, not display timing.
+
+| Two exposures | Poses | Snapshot B | Stock segments | Screen packet B | Decoded Screen B |
+|---|---:|---:|---:|---:|---:|
+| Centres | 16 | 4,210,808 | 2,241,237 | 86,447 | 1,239,360 |
+| Sides | 32 | 8,420,920 | 4,482,497 | 136,378 | 2,479,048 |
+| Fresh 48-left control | 96 | 25,262,760 | 13,447,439 | 327,692 | 7,437,240 |
+
+The two preview light banks retain 1,009,664 B together. The
+222,825 B split stream carries only the requested 24mid records,
+not all 48 left edges. This is not a codec comparison on identical
+input. In particular it **does not carry opening picks**. The
+16 complementary slots per frame are not a 16mid exposure.
+
+All four images compared bitwise to independent chronological
+resolves on the split input. That alone would miss a shared
+source error. After sealing both files, regenerate the dense SDK
+input under the separate 16-versus-8 grouping test. The launcher
+requires direct agreement on all 69,120 records and 10,005 signed
+edges. Swapping the packets was refused. Independent 48-left and
+128-left SHA-256s, all six scores and both nested work bills
+matched the preceding run.
+
+At this pin add `pq-beam-stream` to the previous build. Use
+`beam_clock.py --nested --stream < room.txt` instead of the
+48-left generation command, with the same separate fresh export.
+The driver uses the checkout as the playback working directory
+for the pinned AgX files. Check the ordinary 128-left job separately.
+For the explicit swapped negative pass SIDES before CENTRES to
+`pq-beam-stream check-split CLOCK CENTRES SIDES` in the nested export.
