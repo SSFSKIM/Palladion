@@ -211,7 +211,8 @@ private:
                 }
             }
             const bool paint=r!=red(old)||g!=green(old),pick=id!=tag(old);
-            if(!paint)continue;
+            // Exposure colour cannot certify a lane-zero opening hit.
+            if(!paint&&!pick)continue;
             row[x]=pack(r,g,id);
             ++m.words;m.colour+=paint;m.pickOnly+=pick&&!paint;m.both+=pick&&paint;
         }
@@ -286,7 +287,13 @@ private:
         for(int f=0;f<frames;++f){
             const auto a=worlds(1,f),b=worlds(2,f);
             Route plan;
-            for(int k=0;k<9;++k)plan[k]=route(a[k],b[k],check);
+            for(int k=0;k<9;++k){
+                plan[k]=route(a[k],b[k],check);
+                // Check fixture coverage only after sealing; the planner
+                // never selects work from these version-specific times.
+                const bool edited=(4<=f&&f<12)||(f==12&&k==8);
+                slab::require(edited==(plan[k]!=Same),"cross edit schedule");
+            }
             for(int y=0;y<h;++y){
                 const int i=f*h+y;
                 Row dense;
@@ -327,6 +334,9 @@ private:
                 }
             }
         }
+        // At frame 12 every midpoint is Same, and the omission
+        // check above proved equality at all those sites.
+        slab::require(opening12>0,"start-only edit changed no opening ID");
         slab::require(colour==paid.colour&&only==paid.pickOnly&&pick==paid.both+only&&
                       paid.words==colour+only,"cross write census");
         std::cout<<"crossEditFold variant=2 full=1 rows="<<rebuilt.rows<<" spans="<<rebuilt.spans
