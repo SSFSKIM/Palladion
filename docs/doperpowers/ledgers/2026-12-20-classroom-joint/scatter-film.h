@@ -79,6 +79,7 @@ class Film {
     film_detail::Pool<V> prefixes;
     film_detail::Pool<Alternate> edits;
     refine::Tiny<16> view;
+    long bypass=0,bypassEdit=0;
     ink::TimeBill bill;
     size_t next=0,finished=0;
     int pose=0;
@@ -138,8 +139,18 @@ class Film {
                 V base=sum.rgb/w;
                 V edit=s.alt?edits.get(s.alt).rgb/w:base;
                 altRead+=bool(s.alt);
-                back+=view(base)*(w/length);
-                other+=view(edit)*(w/length);
+                // One cold decision per exposure, not a scene hint.
+                // After four tablefuls with zero reuse, stop probing.
+                if(bill.views>64&&!view.matches()){
+                    ++bypass;
+                    const auto value=t::film(base);
+                    back+=value*(w/length);
+                    if(revision::same(base,edit))other=back;
+                    else{other+=t::film(edit)*(w/length);++bypassEdit;}
+                }else{
+                    back+=view(base)*(w/length);
+                    other+=view(edit)*(w/length);
+                }
             }
             a=t::over(state,back);
             b=s.alt?t::over(state,other):a;
@@ -212,7 +223,12 @@ public:
             <<" prefixRead_B="<<prefixRead*sizeof(V)<<" prefixWrite_B="<<prefixWrite*sizeof(V)
             <<" editRead_B="<<altRead*sizeof(V)<<" editWrite_B="<<altWrite*sizeof(V)<<'\n';
         bill.print(label);
-        view.report(-1,f,8,bill,label);
+        ink::TimeBill probed=bill;
+        probed.views-=bypass;
+        view.report(-1,f,8,probed,label);
+        std::cout<<"scatterView stage="<<label<<" frame="<<200+f
+                 <<" total="<<bill.views<<" probed="<<probed.views<<" bypass="<<bypass
+                 <<" bypassEdit="<<bypassEdit<<" baseFresh="<<bill.views-view.matches()<<'\n';
     }
 };
 

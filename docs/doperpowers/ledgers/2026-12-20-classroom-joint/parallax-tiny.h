@@ -21,6 +21,7 @@ template<unsigned N> class Tiny {
     }
     friend void tinyControls();
 public:
+    size_t matches()const{return hits;}
     V operator()(V input){
         const auto key=std::bit_cast<Key>(input);
         // TimeRuns invokes in pairs, base then auxiliary material.

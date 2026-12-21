@@ -18,6 +18,8 @@ class Rows {
     std::vector<Lane> lane;
     int stride=0;
     const Grid* grid=nullptr;
+    bool walk=false;
+    long walks=0,walkVisits=0;
     long builds=0,columns=0,sites=0,lines=0,words=0,peak=0;
     long probes=0,empty=0,bandReads=0,entries=0,occupied=0,live=0;
     long normals=0,degenerate=0,setups=0,bounds=0,redundant=0,rows=0,gates=0;
@@ -54,9 +56,14 @@ class Rows {
     }
 
 public:
+    bool walking()const{return walk;}
     void begin(const Grid& q){
         check(q.slots.size()<=UINT16_MAX,"scatter grid outside sparse holdout");
         grid=&q;
+        // At one occupied position per 64-cell band-column on
+        // average, stop constructing and probing the transpose.
+        walk=64*q.slots.size()>=size_t(q.r-q.l)*(q.b-q.t);
+        if(walk){++walks;return;}
         stride=q.r-q.l+1;
         const int n=stride*((q.b-q.t+63)/64);
         ++builds;columns+=n;sites+=long(q.slots.size());
@@ -96,7 +103,16 @@ public:
         q.cost.rowWindows+=bottom-top;
         Masks masks;
         int count=0;
-        for(int b=first;b<=last;++b){
+        if(walk){
+            for(int b=first;b<=last;++b)masks[b]=0;
+            for(int y=q.next[top];y<bottom;y=q.next[y+1]){
+                ++walkVisits;
+                const auto& row=q.row[y];
+                if(rect.r<=row.l||rect.l>=row.r)continue;
+                masks[(y-q.t)/64]|=Word{1}<<((y-q.t)%64);
+                ++count;
+            }
+        }else for(int b=first;b<=last;++b){
             const int y=q.t+b*64;
             masks[b]=window(b,left,right,std::max(0,top-y),std::min(64,bottom-y));
             occupied+=masks[b]!=0;
@@ -155,6 +171,7 @@ public:
         const long reads=(columns+2*sites+builds)*sizeof(Offset)+words*sizeof(Word)
                          +lines*4*sizeof(int); // l,r,offset,next
         std::cout<<"scatterRowBuild stage="<<label<<" grids="<<builds<<" sites="<<sites
+                 <<" walks="<<walks<<" walkVisits="<<walkVisits
                  <<" rowsRead="<<lines<<" wordsRead="<<words<<" bitVisits="<<2*sites
                  <<" prefixCells="<<columns<<" buildRead_B="<<reads<<" buildWrite_B="<<writes
                  <<" peakDirectory_B="<<peak<<" object_B="<<sizeof(*this)
@@ -206,6 +223,22 @@ inline void rowControls(){
             check(q.slots[i].site==ref.slots[i].site&&q.slots[i].head==ref.slots[i].head,
                   "scatter slot head");
     }
-    std::cout<<"scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1\n";
+    // Same three requests: crossing the density cut must survive
+    // reuse of the Rows object and still emit in the identical order.
+    for(int width:{64,65,64}){
+        std::vector<Pixel> points{{0,0},{width-1,2},{1,1}};
+        rd::Traffic a,b;
+        rd::Grid q(points,a),ref(points,b);
+        joint::Sparse paid,stock;
+        rows.begin(q);
+        rows.emit(c,global,full,3,q,paid);
+        rd::emit(c,global,full,3,ref,stock);
+        check(rows.walking()==(width==64)&&q.spans.size()==3&&q.spans.size()==ref.spans.size(),
+              "row density boundary");
+        for(int i=0;i<3;++i)
+            check(q.slots[i].head==ref.slots[i].head&&q.spans[i].end==ref.spans[i].end,
+                  "density slot order");
+    }
+    std::cout<<"scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1 density=1\n";
 }
 } // namespace room::scatter
