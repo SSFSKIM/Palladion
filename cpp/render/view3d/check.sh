@@ -51,6 +51,9 @@ if [[ ${3-} == card-cost ]]; then
   # environment from the first device can leak into the cost device.
   unset GTEST_FILTER
   mkdir -p "$2/cost"
+  # NVIDIA's utilization sample looks back across validation's exit.
+  # Let that interval expire before (not instead of) the quiet check.
+  if [[ $PALLADION_GATE_HOST == l4 ]]; then sleep 2; fi
   tools/measure --quiet-gpu env PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" \
     PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1 \
     PALLADION_GPU_ARTIFACTS="$2/cost" "$1" --gtest_filter=ViewCost.CardCost \
