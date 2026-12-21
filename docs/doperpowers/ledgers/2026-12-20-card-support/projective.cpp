@@ -172,6 +172,19 @@ struct Bill {
 #include "stack-rings.h"
 #include "stack-sheet.h"
 #include "stack-rows.h"
+#ifdef CROSSING_STUDY
+#include "cross-world.h"
+int main(){
+  try {
+    stack::trial::checkWorld();
+    stack::trial::crossCutControls();
+    std::cout<<"crossPASS\n";
+  } catch(const std::exception& e){
+    std::cerr<<"crossFAIL "<<e.what()<<'\n';
+    return 1;
+  }
+}
+#else
 int main() {
   const Matrix identity{{1,0},{0,1}};
   const std::array<Matrix,6> paths{{identity,{{2,0},{0,1}},{{1,0},{0,2}},{{1,-1},{1,1}},
@@ -231,3 +244,4 @@ int main() {
   stack::trial::modelStudy();
   return 0;
 }
+#endif
