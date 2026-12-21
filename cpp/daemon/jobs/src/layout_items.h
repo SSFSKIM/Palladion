@@ -71,6 +71,7 @@ class Items {
   static std::optional<double> uniform_scale(const Affine& a);
   static std::optional<double> uniform_scale3(const Affine& a);
   static Extent sized(const Affine& m, double width, double height, double depth);
+  Affine glyph_transform(const schema::TypesetResult& t, std::uint32_t glyph, ir::Diagnostics& d);
   bool placed(const schema::TypesetResult& t, const Affine& m, Bounds& b, ir::Diagnostics& d,
               std::optional<double>* baseline = nullptr);
   bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
@@ -83,6 +84,7 @@ class Items {
   std::vector<char> holds_view_;  // the view group and its ancestors (Composition.view_group)
   std::vector<const schema::TypesetResult*> typeset_;
   std::optional<std::vector<eval::NodeFacts>> facts_;  // binding times, asked for once
+  std::function<std::optional<std::vector<double>>(std::span<const std::uint32_t>)> constant_;
   bool refused_ = false;  // a base value was refused during the current measure
 };
 

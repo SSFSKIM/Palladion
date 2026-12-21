@@ -131,6 +131,77 @@ TEST(LayoutItems, OnlyAConstantGlyphPlacementChangesTheBox) {
   EXPECT_NEAR(box.max()->x() - box.min()->x(), l->typeset(text)->width(), kTol);
 }
 
+// A glyph placed by a tracker nothing animates is measured where it is drawn. A tracker that
+// moves takes no part in the layout. Neither is refused: the script built before its glyphs
+// were measured.
+TEST(LayoutItems, AGlyphPlacedByAStillTrackerIsMeasuredWhereItIsDrawn) {
+  for (const bool tweened : {false, true})
+    for (const bool grouped : {false, true}) {
+      SCOPED_TRACE(std::string(tweened ? "tweened" : "still") + (grouped ? " in a group" : " as an item"));
+      et::Package p;
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      const auto tracker = p.add(std::move(k), 0, "Tracker");
+      p.base(tracker, S::PropertyId::Value, et::constant({5, 0}));
+      const auto iv = p.frames(10);
+      p.t().root = p.seq({p.frames(1), iv});
+      if (tweened) p.tween(tracker, S::PropertyId::Value, iv, et::from_current(), et::constant({7, 0}));
+      auto r = std::make_unique<S::ReadT>();
+      r->node = tracker;
+      r->channel = S::ReadChannel::Property;
+      r->property = S::PropertyId::Value;
+      p.pkg->composition->reads.push_back(std::move(r));
+      const auto row = jt::flex(p, 0, et::constant({0}));
+      const auto item = grouped ? p.group(row) : row;
+      const auto text = jt::text(p, item, "H");
+      const auto glyph = letter(p, text, 0);
+      const auto zero = p.b.constant(0.0);
+      p.base(glyph, S::PropertyId::Translation, et::expr({p.b.read(0).id, zero.id, zero.id}));
+      ir::Diagnostics d;
+      auto l = jt::build(p, d);
+      ASSERT_TRUE(l) << et::messages(d);
+      auto evaluator = ev::SceneEvaluator::create(*l->c, d);
+      ASSERT_TRUE(evaluator) << et::messages(d);
+      const auto frame = evaluator->evaluate(0);
+      const auto& ink = frame.nodes[glyph].bounds;
+      const auto& slot = *l->of(grouped ? item : text)[0];
+      if (tweened) {
+        EXPECT_NEAR(slot.max()->x() - slot.min()->x(), l->typeset(text)->width(), kTol);
+      } else {
+        EXPECT_NEAR(slot.min()->x(), ink.min[0], kTol);
+        EXPECT_NEAR(slot.max()->x(), ink.max[0], kTol);
+      }
+    }
+}
+
+// What hangs on a glyph beneath a group is drawn at the chosen item's origin, not at the text's.
+TEST(LayoutItems, APathBeneathAGroupedGlyphIsMeasuredAtTheGlyph) {
+  et::Package p;
+  const auto row = jt::flex(p, 0, et::constant({0}));
+  const auto group = p.group(row);
+  const auto text = jt::text(p, group, "HHH");
+  const std::array letters{letter(p, text, 0), letter(p, text, 1), letter(p, text, 2)};
+  const auto glyph = letters[2];
+  p.base(glyph, S::PropertyId::Translation, et::constant({4, 0, 0}));
+  const auto square = p.path(glyph, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  auto evaluator = ev::SceneEvaluator::create(*l->c, d);
+  ASSERT_TRUE(evaluator) << et::messages(d);
+  const auto frame = evaluator->evaluate(0);
+  auto drawn = frame.nodes[square].bounds;
+  for (const auto g : letters)
+    for (int i = 0; i < 2; ++i) {
+      drawn.min[i] = std::min(drawn.min[i], frame.nodes[g].bounds.min[i]);
+      drawn.max[i] = std::max(drawn.max[i], frame.nodes[g].bounds.max[i]);
+    }
+  const auto& slot = *l->of(group)[0];
+  expect_near({slot.min()->x(), slot.min()->y(), slot.max()->x(), slot.max()->y()},
+              {drawn.min[0], drawn.min[1], drawn.max[0], drawn.max[1]});
+}
+
 // A row aligned on baselines holds a text, an equation and a 2 by 2 square. CSS: each item's
 // baseline lies b below its top (a typeset item's height above its baseline; the square has
 // none and is aligned by its bottom edge, b = 2), the line's baseline lies A = max(b) below the

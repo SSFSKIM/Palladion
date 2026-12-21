@@ -245,3 +245,17 @@ def test_moving_a_letter_replaces_the_line_box_and_moving_it_back_restores_it(ma
     glyphs[-1].shift(P.RIGHT)
     ev = _run(scene_of(row), tmp_path, pld_ir)
     assert built_slot(ev, "word") == moved
+
+
+def test_a_letter_placed_by_a_still_tracker_builds_as_if_the_value_were_written(measured, tmp_path, pld_ir):  # noqa: F811
+    slots = []
+    for i, tracked in enumerate((False, True)):
+        text = P.Text("HH", key="word")
+        t = P.ValueTracker(2.)
+        text.declare_glyphs()[-1].shift([t.value if tracked else 2., 0, 0])
+        s = scene_of(P.Flex(text, P.Square()))
+        s.add(t)
+        out = tmp_path / str(i)
+        out.mkdir()
+        slots.append(built_slot(_run(s, out, pld_ir), "word"))
+    assert slots[0] == slots[1]

@@ -158,8 +158,9 @@ Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
 // no room). An expression's binding time is the validator's: validate()'s facts carried
 // through the scene reads (reads.h, facts_through_reads), so a read of a tweened tracker, or of
 // one a runtime input drives, varies. One that is Constant only through a read (a node no clip
-// animates) cannot be evaluated before layout: refused, with refused_ set, rather than measured
-// as the identity and drawn at another size.
+// animates) is refused, with refused_ set, rather than measured as the identity and drawn at
+// another size. A Glyph's is resolved where what it reads is a base value in turn: its text built
+// before its glyphs were measured one by one.
 std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diagnostics& d) {
   const eval::PropertyInfo& info = *eval::property_info(id);
   std::array<double, 4> v = info.unset;
@@ -191,6 +192,13 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
       outputs.push_back(o);
     }
     if (read) {
+      if (n->kind_as_Glyph()) {
+        if (!constant_) constant_ = eval::constant_evaluator(pkg_, graph);
+        if (const auto x = constant_(outputs)) {
+          for (std::size_t k = 0; k < info.components && k < x->size(); ++k) v[k] = (*x)[k];
+          return v;
+        }
+      }
       at_node(d, pkg_, node,
               std::string("its base ") + S::EnumNamePropertyId(id) +
                   " is constant but read from the scene (another node's value that nothing animates), which the "
@@ -243,6 +251,24 @@ const S::PathData* Items::path_data(const S::Node& n) const {
   const std::uint32_t r = p->source_as_PathResource()->data()->index();
   if (r >= build_.resource_count()) return nullptr;
   return flatbuffers::GetRoot<S::PathData>(build_.resource(r).data());
+}
+
+// A glyph's whole transform in its typeset, for what is beneath it: T(origin) * local * L of its
+// chosen item, choice 0's at the empty choice (cpp/eval/src/scene.cpp, local_of).
+Items::Affine Items::glyph_transform(const S::TypesetResult& t, std::uint32_t glyph, ir::Diagnostics& d) {
+  Affine local = transform(glyph, true, d);
+  if (!t.items() || t.items()->size() == 0) return local;
+  const auto& g = *pkg_.composition()->nodes()->Get(glyph)->kind_as_Glyph();
+  const auto count = g.alternates() ? g.alternates()->size() : 0;
+  const auto choice = eval::glyph_choice(base(glyph, S::PropertyId::Choice, d)[0], 1 + count).value_or(0);
+  const auto* a = t.items()->Get(choice == 0 ? g.item() : g.alternates()->Get(choice - 1)->item())->transform();
+  Affine linear;
+  linear.m[0][0] = a->Get(0), linear.m[1][0] = a->Get(1);
+  linear.m[0][1] = a->Get(2), linear.m[1][1] = a->Get(3);
+  local = local * linear;
+  local.m[0][3] += a->Get(4);
+  local.m[1][3] += a->Get(5);
+  return local;
 }
 
 // A declaration alone (paint, animation, etc.) must not change layout. Once
@@ -337,8 +363,10 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
                 ": make that node an item of its own, or place the group by its transform outside the container");
   }
   for (const std::uint32_t k : children_[node]) {
-    if (children_[k].empty() && pkg_.composition()->nodes()->Get(k)->kind_as_Glyph()) continue;
-    ok = contribute(item, k, to_item * transform(k, true, d), b, d) && ok;
+    const bool glyph = pkg_.composition()->nodes()->Get(k)->kind_as_Glyph() != nullptr;
+    if (glyph && children_[k].empty()) continue;
+    const S::TypesetResult* t = glyph ? typeset_[node] : nullptr;
+    ok = contribute(item, k, to_item * (t ? glyph_transform(*t, k, d) : transform(k, true, d)), b, d) && ok;
   }
   return ok;
 }
