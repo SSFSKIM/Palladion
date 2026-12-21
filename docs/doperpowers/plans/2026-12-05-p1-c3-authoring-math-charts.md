@@ -45,6 +45,21 @@ The practical test is an unfamiliar narrated explanation and a substantial revis
 - **Mathematical vocabulary and composition.** Probe constructions and calculus, changes of basis, phase flow, probability, networks, complex mappings and moving parameter domains. Test labels, connector routes, charts and camera framing *after* changing the content. Judge what is emphasized and what stays legible, not just whether boxes collide.
 - **Authoring and scale.** Record public-document discovery, edits to source and choreography, build latency, package and peak memory, frames redrawn and render cost. Keep end-to-end lesson measurements separate from microbenchmarks. Feed recurring misses into reusable SDK operations, documentation or diagnostics according to what failed.
 
+**First aim (owner, 2026-12-22): "structurally SDK native manim implementation can do as well or better than Manim CE itself. That should be our aim".** A finished video is one instance; what counts is that the SDK does what CE does, at least as well, by its structure. This sets what to work on first. It does not bring back CE execution, translation or class-by-class copying: CE is the opponent in a comparison, not the specification.
+
+Measure it head to head, by capability and not by name. (The inventory in `compat/table.py` counts names: a present name says nothing about behaviour.) For each family of that inventory, choose a few ordinary tasks and one revision of each before writing either side. Write each task idiomatically in CE 0.20.1 and in Palladion, by authors who don't see the other's version. Judge:
+
+1. *Can it be said* with public API, and how directly.
+2. *Is it right*, against independent mathematics, at rest and in motion.
+3. *Does it survive the revision*: what follows by itself, what is repaired by hand.
+4. *Does it compose*: the same task inside a group, beside another animation, after a replacement.
+5. *Does it look as good or better* in motion, judged without knowing which is which.
+6. *Time to the first picture and to the finished film.*
+
+Record each family as better, equal or worse, with the evidence. The aim is met when none is worse and the structural claims (relations that stay live, identity through change, timing from narration, seeking, speed) are shown rather than asserted. A family where CE is better goes to the front of the queue. Known today to be worse: a CE script always reads the state its last `play` left, because the scene is mutable, while ours can answer wrongly or refuse. The generated matrix of reads against the package measures that and gates its fix.
+
+The narrated lessons below remain the test of transfer to unseen work, after and beside this comparison.
+
 **Completion bar for this wider goal (owner, 2026-12-22: "go ahead").** Twelve unseen narrated lessons across geometry and proof, calculus, linear algebra, differential equations, complex functions, probability and statistics, discrete mathematics and multivariable calculus, each with a substantial revision. All from the public guide alone, with no engine or SDK change and no manual repair of dependent animation; the owner judges the finished videos good enough to publish. A lesson that forces an engine or SDK change is fixed, becomes regression evidence, and is replaced by a new unseen one. The number and the areas are the owner's to change. This does not alter Phase 1 acceptance below. Order of work: the integration defects of the final review, then narrated lessons, breadth found by those lessons, layout that adapts to changed content, and guide, diagnostics and latency; the last four overlap. Ordinary 3D scenes depend on `C5`, and the finished audio on `C7`.
 
 ### Generalization pilot — registered before comparison
