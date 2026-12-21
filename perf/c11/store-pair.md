@@ -5,7 +5,16 @@
 includes both files (241 new frames written). It motivates this trial;
 it is **not** the before arm. The artist input stays fixed, but use the
 current schema, recheck both package hashes and require the same
-packages across all three arms. No forecast from pixel counts.
+packages across all three arms. Schema 34 package hashes from the
+Linux release at `70d6b6458`, original and edit:
+
+- `ccf0843569259bc709b52a90a51c1cc3acfc08ceee47d7c5dc32369fe7382023`
+- `25c4102415422e17582e50af5cface885174ec306e3cb63e45afc8a84cad1d8a`
+
+No forecast from pixel counts. This compares store paths as a whole,
+including where pixels are copied or mapped. It does not isolate the
+cost of waiting. Full-ring counts track blocked attempts, not distinct
+frames or time spent.
 
 Plan SHA-256 `168e5f68251919e351e7309f4f7bc117030a2bc950bdda3c3c83b00f9e03a151`.
 Run only on a booked `palladion-l4-spot2`. One executable, one boot,

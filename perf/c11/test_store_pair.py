@@ -43,6 +43,8 @@ def test_cannot_call_a_sync_fallback_or_partial_write_async():
     def log():
         return "device\n" + "".join("C11 store: "+json.dumps(x)+"\n" for x in stats)
 
+    # A saturated ring can lead to multiple admission attempts per copy.
+    stats[0]["full_waits"] = 125
     assert store.counters(log(), "async-store") == stats
     for k, v in (("route", "sync-store"), ("stored", 119), ("deferred", 0), ("errors", 1), ("write_ms", -1)):
         old = stats[1][k]

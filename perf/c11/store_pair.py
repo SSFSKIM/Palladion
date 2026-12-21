@@ -29,7 +29,8 @@ def check_stats(stats, arm):
     for rec, n in zip(stats, expected, strict=True):
         require(rec["route"] == arm and rec["errors"] == 0 and rec["stored"] == n
                 and rec["deferred"] == (n if arm == "async-store" else 0)
-                and 0 <= rec["full_waits"] <= rec["deferred"],
+                and type(rec["full_waits"]) is int and rec["full_waits"] >= 0
+                and (arm == "async-store" or rec["full_waits"] == 0),
                 "wrong store path, fallback or partial publication")
         for k in ("hash_ms", "zstd_ms", "write_ms", "push_wait_ms", "publish_ms", "finish_wait_ms"):
             require(math.isfinite(rec[k]) and rec[k] >= 0, "invalid writer cost")
