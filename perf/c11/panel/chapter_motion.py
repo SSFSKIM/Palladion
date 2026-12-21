@@ -48,6 +48,7 @@ def measure(probe, path, row):
 
 
 def collect(probe, root):
+    probe = probe.resolve(strict=True)
     for row in masters.load():
         path = root/row["project"]/"source"/row["file"]
         yield measure(probe, path, row)

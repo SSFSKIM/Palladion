@@ -79,7 +79,7 @@ These sensitivities are not fresh forecasts.
   contain 631,388 active and 8,358 broad luma pairs out of 1,078,864.
   Applying those pooled rates to their finished lengths misses the
   totals by −0.02% and −4.62%. But the chapter mean absolute **rate**
-  errors are 7.44 and 0.89 percentage points. Cuts, omitted clips and
+  errors are 7.43 and 0.89 percentage points. Cuts, omitted clips and
   repairs are not isolated here.
 - Use those **finished chapters**, including cuts, as the next source.
   Their color-broad rate is 9,142 / 1,085,449. It predicts 15,626
@@ -92,7 +92,7 @@ These sensitivities are not fresh forecasts.
 | Calculus AB | 1 | −6.36% | +375.84% | 3.98 / 0.67 |
 | Linear algebra | 14 | −1.33% | −19.31% | 5.59 / 0.57 |
 | Physics 1 | 18 | −0.02% | +238.18% | 9.96 / 0.60 |
-| Physics 2 | 26 | −13.44% | −88.69% | 11.29 / 6.53 |
+| Physics 2 | 26 | −13.44% | −88.69% | 11.28 / 6.53 |
 | Chemistry | 45 | −11.35% | −87.01% | 9.20 / 6.10 |
 | Combined | 104 | −8.15% | −81.09% | 9.32 / 4.46 |
 
@@ -123,6 +123,13 @@ chemistry). A pair can already be active and cross the broad threshold
 when color is included. The largest extra active count, 79, is in the
 thin-film chapter, also absent at the conventional path. Don't infer
 that the one selected thin-film shot explains them.
+
+The largest extra broad count is in ideal gases (Chemistry 3.03):
+1,430 of 2,690 color-broad pairs fall below the luma threshold for
+broad motion. The equilibrium-shift chapter (Chemistry 7.05) has
+the largest added footprint, 20,834,022 pixels summed across pairs.
+Power and compound circuits (Physics 2 11.02) gains the most touched
+tiles, 9,880. These diagnostics don't change the frozen selections.
 
 ### Which minute?
 
