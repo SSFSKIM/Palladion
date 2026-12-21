@@ -404,3 +404,15 @@ def test_a_known_stroke_and_a_later_overwrite_survive_unknown_fill(pld_ir):
     ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     np.testing.assert_allclose(stroke, ev.prop("a", "stroke_color", -1))
     assert ev.prop("a", "fill_opacity", -1) == [.45]
+
+
+def test_an_unplayed_selection_can_change_after_reading_a_projected_row():
+    s = P.Scene(fps=10)
+    old = P.Dot()
+    row = P.VGroup(old, P.Dot(P.RIGHT))
+    s.add(row)
+    s.play(P.ReplacementTransform(old, P.Dot(P.UP)))
+    outer = P.VGroup(row)
+    assert outer.get_y() == pytest.approx(.5)
+    outer.add(P.Dot(5 * P.UP))
+    assert outer.get_y() == pytest.approx(2.5)

@@ -338,6 +338,7 @@ class SequentialSlots:
         self.owners = Owners(graph)
         self.held = {}
         self.views = {}
+        self.membership = None
 
     def change(self, item, entries):
         graph = self.owners.scene_list
@@ -350,9 +351,15 @@ class SequentialSlots:
 
     def view(self, h):
         from palladion.mobject.collection import projection
+        from palladion.mobject.handle import MEMBERSHIP
 
         if not self.held or h.node is not None:
             return h
+        if self.membership != MEMBERSHIP[0]:
+            # An off-stage selection is still editable, even when it
+            # includes an on-stage owner with an already-replaced slot.
+            self.views.clear()
+            self.membership = MEMBERSHIP[0]
         if id(h) in self.views:
             return self.views[id(h)][1]
         held = held_selection(h, lambda x: self.held.get(id(x)))
