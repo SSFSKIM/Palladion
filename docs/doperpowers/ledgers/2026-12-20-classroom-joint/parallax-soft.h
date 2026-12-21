@@ -43,7 +43,7 @@ inline V shade(const V& paint,double alpha,const Sum& s){
     return t::over({paint,alpha,{}},back);
 }
 
-// Independent quadratic pose-level oracle, with no run compression,
+// Independent cubic pose-level oracle, with no run compression,
 // prefix accumulation or component splitting.
 inline V direct(const States& states,const nearby::Lights& lights,double gain){
     V result{};

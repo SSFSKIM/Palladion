@@ -211,3 +211,86 @@ directories. Run `beam_revise.py --nearby` and
 with `--bracket`. Each uses the dense 48-left sender; SDK packages
 and clocks are recorded. Both ends of the shorter sweep reproduced
 the original longer sweep's clock hashes and step records.
+
+## Cost of softening one boundary
+
+**Compare the narrow band visually before considering a policy change.**
+The [private CPU estimate](parallax-soft.counts) at `c564776cb` uses
+the two SDK packages immediately across the jump, 69.995 and 69.990.
+Both dense clock digests and all four per-frame step commitments match
+the bracket. The work unit below is two 16×90 frames at 24mid, per
+version. This concerns **one** candidate, not the cost of every
+continuous rule and not an implementation of current I4.
+
+[Diagnostic rule](parallax-soft.h): retain the current spatially
+conditioned light at each instant. Adjacent steps share light with
+factor `max(0, 1 − d/band)`, where d is the maximum absolute change in
+encoded premultiplied RGB and area alpha. At destination i the weight
+of source j is its transmission `1 − a_j` times the product of the
+intervening factors (empty product one). Sum weighted sky and covered
+mass and premultiplied scene radiance, normalizing by total weight.
+Apply the view to the mean radiance on covered mass, then the
+**destination's own** paint and alpha by the original transfer.
+An opaque destination needs no backdrop. The source transmission
+weight keeps a disappearing sliver from donating full strength;
+zero-weight sources, including fully hidden poses, donate nothing.
+No history, previous image or preselected highlight enters the rule.
+
+Point coverage still affects spatial shading. It does not itself set
+a temporal barrier. The weight is continuous in the paint/area inputs
+before quantization; this does **not** guarantee continuity of the
+whole engine, including sampling, visibility or packed inputs.
+A change within the band can pass light across a moving edge. This
+can change the look even if the edit becomes more stable.
+
+| Band | Red edit at witness | Largest rounded edit anywhere | Largest rounded departure from stock | Positive links before / after |
+|---|---:|---:|---:|---:|
+| Stock | −10.821 | 11 | 0 | — |
+| 1/64 | −.930 | 1 | 13 | 589 / 582 |
+| 1/16 | +.154 | 3 | 41 | 2,223 / 2,218 |
+| 1/4 | +.006 | 1 | 75 | 7,948 / 7,945 |
+
+The first numeric column uses continuous codes. Edit differences
+compare new to old within one rule; departures compare rules for
+the same input. At 1/64 the departure affected 12 then 13 of 2,880
+rounded pixels. The 13-code peak was at (923,416), not the original
+jump. A smaller edit residual is **not** evidence the colour is right.
+All 1,664 single-run sites per pair of frames stayed bit-identical
+for each band and version; explicit bare, static translucent and
+opaque motion controls passed too.
+
+### Work and temporary storage, not timing
+
+Within a run all links are one. A forward and backward weighted sum
+over runs therefore gives every run's neighbourhood without comparing
+all pairs. Zero links end a chain. The check against an independent
+pairwise sum over **steps** used the same local weight definition;
+maximum difference across all three bands was below 1.5e−13 codes.
+The cubic check (each pair recomputes its path product), both
+versions' stored inputs and comparison images
+are diagnostic work, not required for the scan.
+
+* Same 69,120 step inputs, 10,875 / 10,871 runs and **6,113 / 6,105**
+  base-colour view transforms as stock for all three bands. Mapping
+  every visible pose independently would instead consider 41,134 /
+  41,135 poses and change bare motion blur.
+* At 1/64: 7,995 / 7,991 adjacent-run distance tests. 436 / 437
+  multi-run chains containing 1,025 / 1,019 runs. For length L ≥ 2
+  the scan uses (2L−3) forward and (3L−2) backward scaled additions
+  of five doubles (RGB, covered weight, total weight): **2,945 /
+  2,910** extra vector additions including scaling. These are source
+  operations, not instructions. This excludes ordinary per-step sums,
+  pointer/control work, normalizations and data movement.
+* Stock needs one open run. This serial CPU implementation reserves
+  a 24 × 120 B chain per active pixel, **2,880 B** before counters,
+  result and scalar temporaries. The longest 1/64 chain used 16
+  slots (1,920 B); both wider trials reached 24 on at least one
+  input. This is not an allocation for a whole frame. GPU occupancy,
+  spill traffic and the cost of preserving partial chains between
+  submissions are unknown. The estimate assumes the same analytical
+  room sky and one output colour, not arbitrary display layers.
+
+Reproduce with `beam_revise.py --estimate` in a fresh private export,
+then `parallax-refine --estimate DIR < room.txt` under the same strict
+build and guard as the bracket. `gain` is the reciprocal band.
+The production resolve, cache keys and native comparison are unchanged.

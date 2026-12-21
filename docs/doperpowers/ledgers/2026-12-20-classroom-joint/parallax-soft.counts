@@ -1,0 +1,50 @@
+# c564776cb094554ede9b51a29117675411e79e81 Private CPU; beam_revise.py --estimate then parallax-refine --estimate DIR. Same guard and asset as parallax-bracket.counts.
+lift69.995 package 1068dec79a6964d220e703825f769f720d05b9d38afe21950ff011f49584f0b4 file_SHA256 539a9481fa2911e5fe422f9ea285216c9c0b01362dc24e3b459d9e03f5dbc1a9 keys 92ff7d31db141a96b120f2d174fb45ec5325e0afa960e102d299d129207a84db 17c190f538f6b8f46e3a05582d979b6fe9764fe693a51e936423c886e81283cb
+clockSteps frame=200 digest=0ff44cd578c468f3a6306ed65d45ac1785834faa961fe44ada70c1ef2749ce38
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=e0231432af614276de5a76fc9601ce12cd3633ec02b338a7335e2d9315ec73a5
+clockSteps frame=201 digest=325069c51e929da399de3106bfa749a533de053ac66386923e7e8a6914a505c8
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=2c895bc8fc32029c2f9acd7d3c460e9593531807c103117769e3a6c952717e72
+clockOutput bytes=369005 records=138240
+PASS clock send
+witnessClock CLOCK48 369005 62e34de476f5724d03e6dc9479c80fe032b28c32bd0e956a47b7acf3231ea057 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.995
+lift69.990 package 381e7258cd4b26a4f48483fa87a2029ab03153930589eae0362d2b6d1dc2e9ee file_SHA256 7ca054a0be440827053e15a6921b6269800dd1bc066ba482e4bbb5bc319b3934 keys a95c9be61e7c1fa0d4b47323203d87309a1d91e50c75098b6d4cf59d23eed393 973e9a9e593446738983455330236b34f2ddfaa828b6871f55d515b1347a7e0a
+clockSteps frame=200 digest=38165191f487019885c32181935a1e2d960c7733268425c93f97be40983f88b3
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=87247b7dfd4f9d9fab11bbef00243846ca6b7cf931b225fc43c8da7a103c9e25
+clockSteps frame=201 digest=be251cf92cfccf7b3515325f3d15ccd29565bc92248045b9c6541af59693c094
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=ee72cdc3897164c73406bc84bd29276ce1150f0167c48f7350130fecdd87883a
+clockOutput bytes=369017 records=138240
+PASS clock send
+witnessClock CLOCK48 369017 c40f9b096cd21ba57e9b49291e39331104e84fc2cc39645b6e4494e129125a2f sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.990
+softControls bare=1 static=1 opaque=1 sky=1 manyChains=1
+nestedAudit frame=200 n=24 visible=17351 calls=22139 ggx=2929
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5748 singleton=3971 longest=24 opaque=2703 clear=763 skyOnly=0 viewsPerColour=3045 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23783 calls=27713 ggx=2349
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3396 longest=24 opaque=2059 clear=1050 skyOnly=0 viewsPerColour=3068 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=200 n=24 visible=17350 calls=22138 ggx=2928
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5744 singleton=3967 longest=24 opaque=2708 clear=763 skyOnly=0 viewsPerColour=3036 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23785 calls=27715 ggx=2349
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3396 longest=24 opaque=2058 clear=1050 skyOnly=0 viewsPerColour=3069 checked8=0 audit8ViewsPerColour=0
+softWitness gain=64 oldR=244.307143063978 newR=243.376742604718 deltaR=-0.930400459260426
+qualityScore stockEdit n=2880 sse=349.802353024568 rms=0.201212284545247 peak=10.8214666080733 signed=-10.8214666080733 at=930,425,R different=65 over1=1 rmsByte=0.218104205471707 signedByte=-11 atByte=930,425,R rmsY=0.00150734297137103 peakY=0.0801271096617882
+qualityScore softEdit gain=64 n=2880 sse=19.7901406763481 rms=0.0478594352374115 peak=1.13378353345658 signed=-1.13378353345658 at=930,425,B different=67 over1=0 rmsByte=0.0919188450431905 signedByte=-1 atByte=918,383,B rmsY=0.000251867240346695 peakY=0.00764745441779591
+softCost gain=64 version=0 runs=10875 views=6113 tests=7995 links=589 chains=436 buffered=1025 longest=16 entry_B=120 allocated_B=2880 static=1664 directMax=1.13686837721616e-13
+qualityScore softDeparture gain=64 version=0 n=2880 sse=577.437964759772 rms=0.25852098130156 peak=12.5485082220069 signed=12.5485082220069 at=923,416,R different=12 over1=10 rmsByte=0.257075792253886 signedByte=13 atByte=923,416,R rmsY=0.00161736908872318 peakY=0.0695741177987407
+softCost gain=64 version=1 runs=10871 views=6105 tests=7991 links=582 chains=437 buffered=1019 longest=16 entry_B=120 allocated_B=2880 static=1664 directMax=1.13686837721616e-13
+qualityScore softDeparture gain=64 version=1 n=2880 sse=852.267401485807 rms=0.314073335953808 peak=12.5429351235976 signed=12.5429351235976 at=923,416,R different=13 over1=11 rmsByte=0.319323648658524 signedByte=13 atByte=923,416,R rmsY=0.00211045653008305 peakY=0.0724796552439922
+softWitness gain=16 oldR=245.595588983407 newR=245.749732509126 deltaR=0.154143525718695
+qualityScore softEdit gain=16 n=2880 sse=34.7762872428634 rms=0.0634431497145419 peak=2.23576323395707 signed=-2.23576323395707 at=927,422,R different=73 over1=1 rmsByte=0.109713431434064 signedByte=-3 atByte=927,422,R rmsY=0.000382462447784284 peakY=0.0152740449502783
+softCost gain=16 version=0 runs=10875 views=6113 tests=7995 links=2223 chains=1367 buffered=3590 longest=23 entry_B=120 allocated_B=2880 static=1664 directMax=1.4210854715202e-13
+qualityScore softDeparture gain=16 version=0 n=2880 sse=17427.2732374963 rms=1.42022727533276 peak=40.2125607868755 signed=40.2125607868755 at=927,422,R different=45 over1=30 rmsByte=1.42732915563248 signedByte=41 atByte=927,422,R rmsY=0.00943836462972576 peakY=0.228485900836944
+softCost gain=16 version=1 runs=10871 views=6105 tests=7991 links=2218 chains=1358 buffered=3576 longest=24 entry_B=120 allocated_B=2880 static=1664 directMax=1.4210854715202e-13
+qualityScore softDeparture gain=16 version=1 n=2880 sse=17116.4057544292 rms=1.40750327915665 peak=37.9507722185953 signed=37.9507722185953 at=927,422,R different=44 over1=30 rmsByte=1.41400894491382 signedByte=38 atByte=926,422,R rmsY=0.00937779351914176 peakY=0.213119324831249
+softWitness gain=4 oldR=250.936888865613 newR=250.94338428557 deltaR=0.00649541995696268
+qualityScore softEdit gain=4 n=2880 sse=18.179189756638 rms=0.045870174280242 peak=0.915923552979805 signed=-0.915923552979805 at=931,419,G different=70 over1=0 rmsByte=0.095621747100325 signedByte=-1 atByte=918,383,B rmsY=0.00022297251467023 peakY=0.00517884197208285
+softCost gain=4 version=0 runs=10875 views=6113 tests=7995 links=7948 chains=1252 buffered=9200 longest=24 entry_B=120 allocated_B=2880 static=1664 directMax=1.4210854715202e-13
+qualityScore softDeparture gain=4 version=0 n=2880 sse=75869.4974203194 rms=2.96330758293085 peak=75.1134773281739 signed=75.1134773281739 at=926,422,R different=67 over1=51 rmsByte=2.96446937978852 signedByte=75 atByte=926,422,R rmsY=0.0211277683502889 peakY=0.467768149413842
+softCost gain=4 version=1 runs=10871 views=6105 tests=7991 links=7945 chains=1251 buffered=9196 longest=24 entry_B=120 allocated_B=2880 static=1664 directMax=1.4210854715202e-13
+qualityScore softDeparture gain=4 version=1 n=2880 sse=76195.7241138562 rms=2.9696716232969 peak=75.0349505218218 signed=75.0349505218218 at=926,422,R different=66 over1=51 rmsByte=2.96517206420983 signedByte=75 atByte=926,422,R rmsY=0.0211940933443328 peakY=0.46732030268402
+PASS estimate frames=2 versions=2 rate=24
