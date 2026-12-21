@@ -24,6 +24,9 @@ class Tape {
     size_t count=0,packed=0,raw=0,shared=0,literals=0;
     size_t growth=0,encoder=0,buildPeak=0,compressedInput=0,compressedOutput=0;
     struct Pass {
+#ifdef PQ_SLAB
+        size_t held=0,copied=0,headerWrites=0,offsetReads=0,arenas=0,workBuffers=0,decoderCreates=0;
+#endif
         size_t decoder=0,workspace=0,headers=0,allocated=0,released=0;
         size_t read=0,written=0,peak=0,pages=0;
     } bill;
@@ -47,10 +50,14 @@ public:
         Encoder ctx{ZSTD_createCCtx(),ZSTD_freeCCtx};
         demand(bool(ctx));
         blocks.reserve((count+records-1)/records);
+#ifdef PQ_SLAB
+        const auto at=[&](size_t j){return pending[j];};
+#else
         const auto at=[&](size_t j)->const auto&{
             constexpr auto width=std::remove_cvref_t<decltype(pending)>::block;
             return pending.pages[j/width][j%width];
         };
+#endif
         U next=0;
         for(size_t start=0;start<count;){
             // One exceptionally large site can use a dedicated block.
@@ -118,21 +125,33 @@ public:
         pending.reserve(count);
         using Decoder=std::unique_ptr<ZSTD_DCtx,decltype(&ZSTD_freeDCtx)>;
         Decoder ctx{nullptr,ZSTD_freeDCtx};
+#ifdef PQ_SLAB
+        size_t largest=0;
+        for(const auto& b:blocks)if(b.stored!=b.raw)largest=std::max(largest,b.raw);
+        Buffer scratch;
+        if(largest)scratch=std::make_unique_for_overwrite<B[]>(largest);
+#endif
         U next=0;
         for(const auto& block:blocks){
             const auto n=block.count;
             const B* plane=block.data.get();
+#ifndef PQ_SLAB
             Buffer scratch;
+#endif
             if(block.stored!=block.raw){
                 if(!ctx)ctx.reset(ZSTD_createDCtx());
+#ifndef PQ_SLAB
                 scratch=std::make_unique_for_overwrite<B[]>(block.raw);
+#endif
                 demand(ctx&&ZSTD_decompressDCtx(ctx.get(),scratch.get(),block.raw,
                                                 plane,block.stored)==block.raw);
                 plane=scratch.get();
                 cost.decoder=std::max(cost.decoder,ZSTD_sizeof_DCtx(ctx.get()));
             }
+#ifndef PQ_SLAB
             cost.workspace=std::max(cost.workspace,cost.decoder+(scratch?block.raw:0)+
                                      sizeof(ctx)+sizeof(scratch));
+#endif
             size_t both=columns*n,one=both+block.shared;
             for(size_t i=0;i<n;++i){
                 const U pos=next+get(plane+i,n,2);
@@ -158,13 +177,32 @@ public:
             demand(both==columns*n+block.shared&&one==block.raw);
         }
         demand(pending.count==count&&pending.payload==cost.written);
+#ifdef PQ_SLAB
+        // Last checked operation, including all held suffixes. Count
+        // whole-generation capacity, not just the changed body bytes.
+        pending.finish();
+        cost.workspace=cost.decoder+largest+sizeof(ctx)+sizeof(scratch);
+        cost.headers=sizeof(pending)+pending.fresh.headers();
+        cost.peak=cost.workspace+cost.headers+pending.fresh.capacityBytes+sizeof(cost)+sizeof(work);
+        cost.allocated=pending.fresh.allocations();
+        cost.released=count?live.allocations():0;
+        bill.workBuffers+=bool(scratch);
+        bill.decoderCreates+=bool(ctx);
+        bill.held+=pending.bill.held;
+        bill.copied+=pending.bill.copied;
+        bill.headerWrites+=pending.bill.headers;
+        bill.offsetReads+=pending.bill.offsetReads;
+        bill.arenas+=pending.fresh.capacityBytes;
+#endif
         work.writes=count;
         work.written=count+cost.written;
         work.released=cost.released;
         work.allocated=cost.allocated;
+#ifndef PQ_SLAB
         cost.headers=sizeof(pending)+pending.headers();
         cost.peak=cost.workspace+cost.headers+cost.written+sizeof(cost)+sizeof(work);
         bill.pages+=pending.pages.size();
+#endif
         bill.decoder=std::max(bill.decoder,cost.decoder);
         bill.workspace=std::max(bill.workspace,cost.workspace);
         bill.headers=std::max(bill.headers,cost.headers);
@@ -189,13 +227,26 @@ public:
         // Logical body traffic over all flips. Scratch is additional to
         // retained history and the starting store; it includes the target
         // allocations while all displaced tails remain live.
+#ifdef PQ_SLAB
+        std::cout<<"beamSlabReplay stage="<<label<<" flips="<<flips
+            <<" changed="<<count*flips<<" held="<<bill.held<<" unchangedCopy_B="<<bill.copied
+            <<" directoryRead_B="<<bill.headerWrites+bill.offsetReads<<" directoryWrite_B="<<bill.headerWrites
+            <<" row_B="<<slot<<" arenaReserved_B="<<bill.arenas
+            <<" workspaceAllocs="<<bill.workBuffers<<" decoderCreates="<<bill.decoderCreates<<'\n';
+#endif
         std::cout<<"beamArchiveReplay stage="<<label<<" flips="<<flips
+#ifdef PQ_SLAB
+            <<" slotExchanges=0 archiveRead_B="<<packed*flips
+#else
             <<" slotExchanges="<<count*flips<<" archiveRead_B="<<packed*flips
+#endif
             <<" expanded_B="<<raw*flips<<" decompressed_B="<<compressedInput*flips
             <<" donorRead_B="<<bill.read<<" targetWrite_B="<<bill.written
             <<" allocations="<<bill.allocated<<" frees="<<bill.released
+#ifndef PQ_SLAB
             <<" pendingSlabs="<<bill.pages<<" pendingWrite_B="<<slot*count*flips
             <<" exchangeRead_B="<<2*slot*count*flips<<" exchangeWrite_B="<<2*slot*count*flips
+#endif
             <<" decoder_B="<<bill.decoder<<" workspace_B="<<bill.workspace
             <<" pendingHeaders_B="<<bill.headers<<" replayScratchBound_B="<<bill.peak<<'\n';
     }

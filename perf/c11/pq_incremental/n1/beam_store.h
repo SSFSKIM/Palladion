@@ -3,19 +3,35 @@
 #include "beam_patch.h"
 #include <memory>
 #include <type_traits>
+#ifdef PQ_SLAB
+#ifndef PQ_ARCHIVE
+#error "PQ_SLAB requires PQ_ARCHIVE"
+#endif
+#include "beam_slab.h"
+#endif
 #ifdef PQ_ARCHIVE
 #include "beam_archive.h"
 #endif
 
 namespace pqbeam {
 
+#ifdef PQ_SLAB
+// The dense comparison stores offsets into one complete generation.
+// No old-generation pointers survive a successful installation.
+#else
 // Each slot owns one current compressed body, without a predecessor
 // pointer or an append-only pool. The mode byte shares the address
 // word: flat clear histories need no heap allocation. A resize cannot
 // move a neighbour or invalidate an index.
+#endif
 class Store {
     using U=tape::U;
     using View=std::span<const uint8_t>;
+#ifdef PQ_SLAB
+    using Slot=slab::Head;
+    using Pending=slab::Pending;
+    slab::Directory directory;
+#else
     struct Slot {
         U header,length;
         std::unique_ptr<uint8_t[]> tail;
@@ -35,11 +51,13 @@ class Store {
         Slot& operator=(const Slot& s){return *this=Slot(s);}
     };
     std::vector<Slot> directory;
+#endif
     size_t payload=0,tails=0;
     // Live logs belong to one fixed Store for its lifetime. End names
     // identify publications, not equal content or the number of changes.
     uint64_t current=0,issued=0;
 
+#ifndef PQ_SLAB
     // Keep the visitor's staging as the history itself. A staged header
     // uses the position instead of the pixel key (the live slot keeps
     // the key). Reserve only a small slab directory at the packet bound:
@@ -82,9 +100,14 @@ class Store {
             return n;
         }
     };
+#endif
 public:
     class EdgeLog {
         friend class Store;
+#ifdef PQ_SLAB
+        friend void storeControls();
+        size_t targetBytes=0;
+#endif
 #ifdef PQ_ARCHIVE
         archive::Tape saved;
 #else
@@ -118,6 +141,7 @@ public:
 #endif
     };
 private:
+#ifndef PQ_SLAB
     // Position order and membership were validated by visitIndexed.
     // No payload read, allocation or failure is possible after admission.
     void exchange(Pending& saved)noexcept{
@@ -134,6 +158,7 @@ private:
         std::swap(tails,saved.tails);
         saved.payload=combined-payload;
     }
+#endif
 
     struct Reads {
         size_t sites=0,bytes=0,fans=0,peak=0;
@@ -143,6 +168,9 @@ private:
         }
     };
     struct Work {
+#ifdef PQ_SLAB
+        slab::Bill slab;
+#endif
         size_t packet=0,writes=0,written=0,allocated=0,released=0,peakResident=0;
         size_t encoderPeak=0,growth=0,fanTests=0,tableTests=0;
         Reads index,prior;
@@ -154,7 +182,16 @@ private:
         tape::Reader r{data,{}};
         const U count=U(r.get(4));
         demand(count&&count<=16200);
+#ifdef PQ_SLAB
+        // Keep offsets into this packet only until its suffix validates.
+        // The final arena excludes the packet's keys and modes.
+        demand(data.size()<=slab::limit);
+        std::vector<U> offsets;
+        offsets.reserve(count);
+        directory.rows.reserve(count);
+#else
         directory.reserve(count);
+#endif
         U next=0;
         for(U i=0;i<count;++i){
             const U gap=r.var();
@@ -169,12 +206,31 @@ private:
             tape::readBody(r,s,mode);
             for(const auto& step:s.steps)repair::valid(step);
             const size_t n=start.size()-r.data.size();
+#ifdef PQ_SLAB
+            directory.push(id,mode,n);
+            offsets.push_back(U(data.size()-start.size()));
+#else
             directory.emplace_back(id,mode,start.first(n));
+#endif
             payload+=n;tails+=n!=0;
             work.index.add(1+n,r.cost.fans-oldFans,r.cost.allocated);
         }
         demand(r.data.empty());
+#ifdef PQ_SLAB
+        directory.allocate(payload);
+        for(size_t i=0;i<count;++i){
+            const auto first=directory.offset(i),len=directory.offset(i+1)-first;
+            if(len)std::memcpy(directory.bytes.get()+first,data.data()+offsets[i],len);
+        }
+        work.allocated=directory.allocations();
+        work.slab.staging=sizeof(offsets)+offsets.capacity()*sizeof(U);
+        work.slab.stagingAlloc=1;
+        work.slab.repacked=payload;
+        work.slab.headers=count*sizeof(Slot);
+        work.slab.target=directory.headers()+payload;
+#else
         work.allocated=tails;
+#endif
         work.peakResident=bytes();
     }
     Site read(size_t i,Reads& counter)const{
@@ -188,6 +244,24 @@ private:
         return out;
     }
     Delta revise(View packet,bool log=false){
+#ifdef PQ_SLAB
+        // Legacy expanded callers still get Delta, but their update must
+        // publish a complete generation just like a staged packet.
+        struct Expanded {
+            Delta result;
+            void reserve(size_t bound){
+                result.index.reserve(bound);
+                result.changed.reserve(bound);
+                result.bits.reserve(bound);
+            }
+            void put(const Site& site,size_t pos,uint16_t bits){
+                result.index.push_back(pos);
+                result.bits.push_back(bits);
+                result.changed.push_back(site);
+            }
+        };
+        return stage<Expanded>(packet,log).result;
+#else
         work={};external={};
         work.packet=packet.size();
         work.peakResident=bytes();
@@ -226,6 +300,7 @@ private:
         work.fanTests=writer.cost.compares;
         work.tableTests=writer.cost.tests;
         return result;
+#endif
     }
     // Stream the same full-site decoder into two private destinations.
     // The new playback batch is never an alias of caller state. Keep only
@@ -283,14 +358,25 @@ private:
             <<" replacements_B="<<pending.payload<<" updatePeak_B="<<updatePeak
             <<" donorPeak_B="<<sizeof(Site)+next.prior.peak<<" writer_B="<<next.encoderPeak
             <<" packet_B="<<packet.size()<<" oldStore_B="<<bytes()<<std::endl;
+#ifdef PQ_SLAB
+        slab::Generation target(directory,pending.resident,tails);
+        target.forward(pending);
+        next.peakResident=bytes()+target.bill.target;
+        const auto former=payload;
+        target.publish(directory,payload,tails,next);
+#else
         // Sorted keys were matched to live slots while decoding; moves
         // and the return cannot allocate or throw after this point.
         exchange(pending);
+#endif
         const auto previous=current;
         // A redo can remain parked while we record another child of the
         // same parent. Never recycle an end number, even for empty edges.
         if(edge||pending.count)current=++issued;
         if(edge){
+#ifdef PQ_SLAB
+            edge->targetBytes=former;
+#endif
 #ifdef PQ_ARCHIVE
             edge->saved=std::move(encoded);
 #else
@@ -321,7 +407,11 @@ public:
         first=int(h[1]);
     }
     size_t size()const{return directory.size();}
+#ifdef PQ_SLAB
+    size_t bytes()const{return sizeof(*this)+directory.headers()+directory.capacityBytes;}
+#else
     size_t bytes()const{return sizeof(*this)+directory.capacity()*sizeof(Slot)+payload;}
+#endif
     Site at(size_t i)const{return read(i,external);}
     Delta apply(const char* path){return revise(repairPacket(path),true);}
     template<class Batch> Batch applyStaged(const char* path){
@@ -332,7 +422,15 @@ public:
     }
     void flip(EdgeLog& edge){
         demand(edge.owner==this&&edge.here==current);
-#ifdef PQ_ARCHIVE
+#ifdef PQ_SLAB
+        Work next{};
+        slab::Generation target(directory,edge.targetBytes,tails);
+        edge.saved.restore(directory,target,next);
+        next.peakResident=bytes()+target.bill.target;
+        edge.targetBytes=payload;
+        target.publish(directory,payload,tails,next);
+        work=next;
+#elif defined(PQ_ARCHIVE)
         Pending pending;
         pending.resident=payload;
         pending.tails=tails;
@@ -360,8 +458,16 @@ public:
             return r.sites?sizeof(tape::Reader)+sizeof(tape::Fans)+sizeof(tape::Words)+
                            sizeof(Site)+r.peak:0;
         };
+#ifdef PQ_SLAB
+        w.slab.print(label);
+        std::cout<<"beamStore "<<label<<" sites="<<size()<<" packet_B="<<w.packet
+            <<" object_B="<<sizeof(*this)<<" slots_B="<<directory.headers()
+            <<" arena_B="<<directory.capacityBytes<<" arenaSlack_B="<<directory.capacityBytes-payload
+            <<" slotSlack_B="<<directory.headers()-size()*sizeof(Slot)
+#else
         std::cout<<"beamStore "<<label<<" sites="<<size()<<" packet_B="<<w.packet
             <<" object_B="<<sizeof(*this)<<" slots_B="<<directory.capacity()*sizeof(Slot)
+#endif
             <<" tails="<<tails<<" tail_B="<<payload<<" resident_B="<<bytes()
             <<" peak_resident_B="<<w.peakResident
             <<" indexed="<<w.index.sites<<" indexed_B="<<w.index.bytes
@@ -474,10 +580,18 @@ inline void storeControls(){
     auto pointers=[](const Store& x){
 #ifdef PQ_ARCHIVE
         std::vector<uint8_t> p;
+#ifdef PQ_SLAB
+        for(size_t i=0;i<x.size();++i){
+            const auto slot=x.directory[i];
+            for(auto v:{slot.header,slot.length})for(int j=0;j<4;++j)p.push_back(uint8_t(v>>(8*j)));
+            if(slot.length)p.insert(p.end(),slot.body().begin(),slot.body().end());
+        }
+#else
         for(const auto& slot:x.directory){
             for(auto v:{slot.header,slot.length})for(int j=0;j<4;++j)p.push_back(uint8_t(v>>(8*j)));
             if(slot.length)p.insert(p.end(),slot.tail.get(),slot.tail.get()+slot.length);
         }
+#endif
 #else
         std::vector<const uint8_t*> p;
         for(const auto& slot:x.directory)p.push_back(slot.tail.get());
@@ -518,6 +632,18 @@ inline void storeControls(){
     other.stage<Batch>(second,false);
     denied([&]{other.flip(bc);}); // same end number and content, different store
     compare(c,all(other));
+#ifdef PQ_SLAB
+    // A size disagreement detected at the very last byte must leave
+    // both the current generation and the redo direction untouched.
+    ++bc.targetBytes;
+    denied([&]{live.flip(bc);});
+    --bc.targetBytes;
+    demand(pointers(live)==pc);
+    --bc.targetBytes;
+    denied([&]{live.flip(bc);});
+    ++bc.targetBytes;
+    demand(pointers(live)==pc);
+#endif
     auto back=[&](Log& edge,const auto& sites,const auto& addresses){
         live.flip(edge);
 #ifdef PQ_ARCHIVE
@@ -527,7 +653,15 @@ inline void storeControls(){
         demand(live.bytes()+ab.bytes()+bc.bytes()==total&&pointers(live)==addresses);
 #endif
         size_t space=0,allocated=0;
+#ifdef PQ_SLAB
+        for(size_t i=0;i<live.size();++i){
+            const auto slot=live.directory.at(i);
+            space+=slot.length;allocated+=slot.length!=0;
+        }
+        demand(space==live.directory.capacityBytes&&live.work.allocated==2&&live.work.released==2);
+#else
         for(const auto& slot:live.directory){space+=slot.length;allocated+=bool(slot.tail);}
+#endif
         demand(live.payload==space&&live.tails==allocated);
 #ifdef PQ_ARCHIVE
         demand(!live.work.prior.sites&&!live.external.sites&&!live.work.encoderPeak&&
@@ -553,6 +687,9 @@ inline void storeControls(){
     demand(live.stage<Batch>(second,false,&same).delta.changed.empty());
     denied([&]{live.flip(bc);});
     live.flip(same);
+#ifdef PQ_SLAB
+    demand(!live.work.allocated&&!live.work.released&&!live.work.slab.copied&&pointers(live)==pc);
+#endif
     back(bc,b,pb);
     live.stage<Batch>(second,false); // unrecorded edit also leaves the old end
     denied([&]{live.flip(ab);});
@@ -571,6 +708,12 @@ inline void storeControls(){
     wide.resize(2060);
     for(int j=0;j<2060;++j){wide[j].x=j/1080;wide[j].y=j%1080;}
     wide.back().steps[15].owner=UINT32_MAX;
+#ifdef PQ_SLAB
+    // A nonempty held run surrounded by replacements, including clear
+    // slots on both sides. Any stale offset here will survive two flips.
+    wide[2].steps[0].raw.fill(0x3800);
+    wide[3].steps[15].owner=47;
+#endif
     Store many{encode(wide)};
     const auto before=pointers(many);
     for(auto& site:wide)for(auto& step:site.steps)step.type=Type::Zero;
@@ -585,14 +728,39 @@ inline void storeControls(){
     Log large;
     many.stage<Discard>(repair::encodeRows(edits,false),false,&large);
     const auto after=pointers(many);
+#ifdef PQ_SLAB
+    demand(before!=after&&many.tails==3);
+    compare({wide[0]},std::vector<Site>{many.at(0)});
+    const Store independent=many;
+    const auto afterBytes=many.bytes();
+#else
     demand(before!=after&&many.tails==1);
+#endif
     many.flip(large);demand(pointers(many)==before);
     many.flip(large);demand(pointers(many)==after);
+#ifdef PQ_SLAB
+    demand(many.work.allocated==2&&many.work.released==2&&many.bytes()==afterBytes);
+    demand(pointers(independent)==after);
+    demand(many.work.slab.held==4&&many.work.slab.copied==
+           many.directory[2].length+many.directory[3].length);
+#endif
     Log singleton;
     auto tiny=wide[0];
     for(auto& step:tiny.steps)step.type=Type::Constant;
     many.stage<Batch>(repair::encodeRows(Rows{{{tiny},{tiny}}},false),false,&singleton);
     many.flip(singleton);demand(pointers(many)==after);
+#ifdef PQ_SLAB
+    demand(many.work.slab.held==many.size()-1&&many.work.slab.copied==many.payload);
+    Store clear{encode({tiny})};
+    Log modeOnly;
+    const auto noBody=pointers(clear);
+    clear.stage<Discard>(repair::encodeRows(Rows{{{wide[0]},{wide[0]}}},false),false,&modeOnly);
+    demand(!clear.payload&&pointers(clear)!=noBody);
+    clear.flip(modeOnly);
+    demand(pointers(clear)==noBody&&clear.work.allocated==1&&clear.work.released==1);
+    std::cout<<"storeSlabControls emptyArena=1 noOp=1 held=1 multiBlock=1"
+             <<" short=1 excess=1 atomic=1 deepCopy=1 stable=1\n";
+#endif
     std::cout<<"storeEdgeControls suffix=1 truncated=1 empty=1 store=1 order=1 branch=1"
              <<" masks=1 archive=1 compressedBytes=1 pages=1 modeOnly=1 undoRedo=1\n";
 #else
