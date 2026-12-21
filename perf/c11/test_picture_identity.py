@@ -24,6 +24,19 @@ def test_equal_scores_do_not_imply_equal_reconstructions():
             changes(before, bad)
 
 
+def test_record_the_actual_hevc_picture_type_not_the_keyframe_flag():
+    from perf.c11.cue_reconstruction import vcl_type
+
+    def nal(kind):
+        return bytes([0, 0, 0, 3]) + bytes([kind << 1, 1, 0x80])
+    assert vcl_type(nal(39) + nal(20)) == 20
+    assert vcl_type(nal(21)) == 21
+    assert vcl_type(nal(1)) == 1
+    for malformed in (nal(39), nal(19)[:-1], nal(19) + bytes(1), nal(19) + nal(1)):
+        with pytest.raises(ValueError):
+            vcl_type(malformed)
+
+
 def test_cpu_rgb24_is_tight_and_retains_color_on_black():
     tool = suite.BIN/"pld-picture-pairs"
     if not all(p.exists() for p in [*suite.TOOLS, tool]):
