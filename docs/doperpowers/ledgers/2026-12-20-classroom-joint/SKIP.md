@@ -275,3 +275,33 @@ parallax but **raised** them from 129,856 to 186,512 on zoom and
 486,010 to 725,335 on pulse. The next comparison should compress
 the proof and consume the current spans on a miss rather than
 computing them twice more. No native speed conclusion.
+
+## Compact strip proofs
+
+Keep current integer spans on misses. [Compact plans](../../../../perf/pq_shot/compact_order.h)
+scatter from them instead of repeating the geometry tests. Links
+use relative tile and piece indices, deltas retain their stable
+ranks. Recheck membership under the new origin. Recycle typed
+8/16/32-bit blocks; charge slab capacity even when unused.
+
+[Same moving pairs](order24-compact.counts), `232142639`, explicit
+`pq-order24-compact` and `order24.py SHOT FIRST --compact`. All 144
+stock comparisons and six dense images and pick planes passed.
+Span tests were exactly half of stock on all three pairs. Proof
+reads below are indices only; key reads include replay on a miss.
+
+| Pair | Proof reads B, prior → compact | Compact key reads B | Sort inputs left | Plan capacity B, prior → compact |
+|---|---:|---:|---:|---:|
+| Parallax | 63,097,208 → 18,924,533 | 6,551,774 | 6,431,111 | 3,867,056 → 1,873,232 |
+| Zoom | 1,467,408 → 402,091 | 254,936 | 333,746 | 158,540 → 99,952 |
+| Pulse | 723,940 → 212,894 | 835,392 | 747,497 | 188,540 → 126,816 |
+
+Plan capacity is the maximum **after** a build, including headers;
+the dynamic growth high-water mark in the receipt includes old/new
+overlap separately. On parallax 63,975 block requests led to 2,306
+storage growths instead of 82,666, and builder capacity fell from
+14,649,464 to 12,681,316 B. On pulse 825,264 B were key replay
+alone; proof plus key reads actually rose from 751,104 to 1,048,286 B.
+The difference buys fewer geometric tests. Keep the compact variant
+for the large moving illustration; the small cases still warrant
+comparison with a fused-only sweep before choosing a default.

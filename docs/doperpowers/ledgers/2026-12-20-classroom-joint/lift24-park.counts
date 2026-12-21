@@ -1,0 +1,628 @@
+# 3c1719c75ba320e69e98ce9825242d419b82e781 Linux release one pinned CPU nice 18 AS <=1GiB. lift24.py --park, four frame-bound stores and one active viewer.
+lift24Case illustration 200
+629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff  perf/c11/library/illustration/scene.py
+base package 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_SHA256 80a452395c2e5657d75b841ec53e1e55f60deddd0d851917c14cb6d786457f62 keys 66196eea36224f595d080b335d5c806d358da3d498d65cfafa06b0afe2562666 9e7fffb799e3c07fa41af0fc2bfbbfa9464b745b0378e6fba60e15e867aa8a4c 8270272e5dcafbd29a43e682eb735f4180bf39c4a67fdc760ba5459985afdd6b 32f54b3480c7307b91746b8ea523cbf120021e3d48e68411b0271ca270a7ef37
+lift package cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_SHA256 7796af7ee195d84fe027dd56fbb57f5005e433de72fb8b739963302b6bc7fc5e keys 15315c982a5ae68e8d924a87e79e30e11c6698279da33dd7f681f91b87cb28dc 9356cd1abf3fbc501d7e1d69fc27cd1e96b931e06b2fe3824c77d06f21dc8479 1ddaa8979a00a03697d340c0a9eba5933fe3fb1b3c02dcf10adc44f443ee4071 7621e52a310733febad4f6340edc548ce8a42bd13f4ab841baf870b2c1b1bdb2
+second package 230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_SHA256 83cd98d69321fe988f4b4b16feaa0fa4f7fdce012cc37ae5381ecac8057af77b keys 569d7ce70e93fb0ee8afd43c1e50cc95ddd1c11d8902a2b92b5331376edda2ba c4d8e311dd3ad987ab3eea9fa278137aed4ddd4858a02665af31edcae08e98ce 108408bd1d25dc604451f4f358f12f8e16b488638516a91b4a1f0619717c5834 27aeacf9e9d61203aab198fd0bbb85e66487081501c04fabbf0da918493b26ba
+liftSDK source 629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff driver bcbb52ffe9c2c6a1515994c49a052dda4e06605d89093d3dbab0c332c662fd74 scope park
+liftReplayTap width=64 height=12 labels=768 commands=13 visited=13 dead=0 fill=36 mask=286 alpha=8 claimed=46 claimedZero=4 plane_B=3072 copy_B=3072
+liftReplayControls pixels=768 taps=1 sparse8=1 anchored24=1 clear=1 originalCoordinates=1
+liftSupportControls held=1 incomplete=1 opening_only=1 side_only=1 zero=1 stroke=1 old_only=1 order=1 winding=1 clear=1 successor=1 undo=1 incomplete_edit=1 wrong_predecessor=1 swapped=1 invisible=1
+lift24Controls mapped=1280 clear=1 outside=1 wrap=1 duplicate=1
+liftStoreControls key=1 order=1 bounds=1 exact_float=1 rollback=1 overlap=1 inherit=1 empty=1 zero=1 max=1 signed_zero=1 literal=1 corrupt=1 selected=1024 selected_preflight=1
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=11022336 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+liftStoreBegin arm=A frame=198 key=832d5b4c1984d9afa0cbc6d7cec0f9fd79892fef4ae88ee1711f074fc93307db
+lift24Budget phase=A limit_B=1073741824 current_AS_B=34832384 requested_room_B=695029760
+lift24SDKBatch arm=A frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=ab623a598a3b9156847d5fd15df169d2cbf6014cf0f3c6e97d2c6cb1c99569ea
+lift24SDKBatch arm=A frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=ad42d1c20894604355354c8c9dfb7248fc63eba2b56ab6cf9c868f883dd5c6d8
+lift24SDKBatch arm=A frame=198 ticks=16 first=2328725000 last=2339995000 snapshot_B=4210460 capacity_B=4210460 hash=e9c94b61995b67a42383e4c6fd04d319414fd6658e1013601dd43ade45210bb8
+liftReplayTap width=1920 height=1080 labels=2073600 commands=45488 visited=36233 dead=5786 fill=785032 mask=257541 alpha=223856 claimed=978732 claimedZero=0 plane_B=8294400 copy_B=8294400
+liftLiveControls frame=198 final=0 wrong_frame_refused=2 selector=0 test_copy_B=625552 test_hash_B=625488 test_buffer_B=511174
+liftLivePreview arm=A restored=0 selected_B=0 rgb_B=511174 labels_B=114378 total_B=625552 frame=198 cumulative_B=625552 before_side_raster=1
+lift24Preview arm=A frame=198 local=0 RGB=97ad49a481109bac9c9a670ad7d4b18cb39bd7f9fbe3b05d10378ec24ebcf6c4 owners=6b146c09abb4c06b932e1c514300a82ee98c2e4b3b3b43b1449a317bb7dda3f7 bank_B=41419064 beforeSides_KiB=300556
+liftReplay arm=A frame=198 width=1920 height=1080 pixels=2073600 pilot_B=261897 side_B=261897 light_peak_B=47768236 peak_B=48296166
+lift24Render arm=A frame=198 builds=25 sites=2073600 segments=3501719 commands=1140337 strip_payload_B=130282344 peak_strip_capacity_B=10246432 bank_peak_B=41419064 bank_copy_B=41416608 replay_peak_B=48296166 donor_copy_B=0 scatter_B=0 local_planes_B=0 output_B=107827200 final=73783f237c090f3280d21a086da897e69829c0835e5005ddd203efcdc6535bb6
+liftSupport slots=25 ordinals=2217 records_B=292644 retained_B=292804 digest=e7c405a077e43f9daab0550abdc47dd49eb4224d125ed64620a242cf755cc041 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102140
+lift24Cold draws=55425 strokes=29600 outline_points=2133365 fetched_B=39216 peak_lists_B=22829576 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=360837120 requested_room_B=100663296
+liftLiveControls frame=198 final=1 wrong_frame_refused=1 selector=0 test_copy_B=81662 test_hash_B=81630 test_buffer_B=81662
+liftLiveFinal arm=A selector_B=0 rgb_B=81662 changed=51313 viewer_copy_B=6220800 both_B=707214 frame=198 cumulative_B=707214 preflight_hash_B=81630 viewer_B=20736200 receipts_B=96
+liftStore arm=A key=832d5b4c1984d9afa0cbc6d7cec0f9fd79892fef4ae88ee1711f074fc93307db tiles=8100 replaced=8100 untouched=0 prior_B=200 source_B=107827200 verify_source_B=107827200 address_reads_B=0 raw_B=58060800 verified=2073600 validate_read_B=5726354 hash_B=116121600 zstd1_B=5726354 literals=0 new_payload_B=5726354 new_heap_B=5772704 retired_B=0 retired_heap_B=0 stage_directory_B=453600 staged_B=6226304 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5726354 heap_B=5772704 retained_B=6226504 phase_peak_B=6455264 lifetime_peak_B=6455264 under16MiB=1
+liftStoreInput arm=A frame=198 planes_B=107827200 selection_B=0 previous_support_B=0 next_support_B=292804
+liftStoreSealed arm=A frame=198 binding_B=488 support_B=292804 store_B=6226504 total_B=6519796 wire_B=707214 support=c7b9f7d72a98b300c360f0664c7c75d56a700993f19d4afabe917d5ee9fa291f peak_KiB=347396
+lift24Budget phase=park limit_B=1073741824 current_AS_B=261296128 requested_room_B=100663296
+liftParkControls frame=198 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=198 sites=2073600 compared=2073600 cells=12834 changed=51313 compare_read_B=12441600 changed_read_B=307878 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14707814 encoder_peak_B=582696 correction_assembly_B=451838 packet_hash_B=707118 pilot_B=511174 correction_B=81662 labels_B=114378 compact_copy_B=707214 input_B=20736480 park_B=707494 viewer_B=200 retained_B=707694 fixed_B=784 extra_peak_B=17797600 phase_peak_B=38534080
+liftStoreBegin arm=A frame=199 key=762f29530962b877a131d60a0a7be8b2b715506c9ca32aa903cb78bd04e3e493
+lift24Budget phase=A limit_B=1073741824 current_AS_B=261296128 requested_room_B=695029760
+lift24SDKBatch arm=A frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=041f7d05c1e930274bfc32f4b8a7f4a33d4ecc38fff5bf56acd43cd2965a5dd7
+lift24SDKBatch arm=A frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=6241985564373b4ab562e69732b2ccb1b222af55c5362920b38dd879e2954334
+lift24SDKBatch arm=A frame=199 ticks=16 first=2340485000 last=2351755000 snapshot_B=4210460 capacity_B=4210460 hash=91fc027eae3db82d6adacbd2c74a9a7fa931899a06d20d854472a9049f304fea
+liftReplayTap width=1920 height=1080 labels=2073600 commands=45715 visited=36549 dead=5840 fill=791753 mask=259158 alpha=225344 claimed=987670 claimedZero=0 plane_B=8294400 copy_B=8294400
+liftLiveControls frame=199 final=0 wrong_frame_refused=2 selector=0 test_copy_B=629469 test_hash_B=629405 test_buffer_B=515019
+liftLivePreview arm=A restored=0 selected_B=0 rgb_B=515019 labels_B=114450 total_B=629469 frame=199 cumulative_B=629469 before_side_raster=1
+lift24Preview arm=A frame=199 local=0 RGB=2def86aac989992b94d505a1c43720c43e2fb68ec7e2010faf7fe82aea3581f3 owners=12baef1f034a82b1de4209781d19b987561593d6136641e303be9e007aea628e bank_B=41494104 beforeSides_KiB=347396
+liftReplay arm=A frame=199 width=1920 height=1080 pixels=2073600 pilot_B=261897 side_B=261897 light_peak_B=47990148 peak_B=48518078
+lift24Render arm=A frame=199 builds=25 sites=2073600 segments=3501698 commands=1146590 strip_payload_B=130490896 peak_strip_capacity_B=10266560 bank_peak_B=41494104 bank_copy_B=41491648 replay_peak_B=48518078 donor_copy_B=0 scatter_B=0 local_planes_B=0 output_B=107827200 final=24959d9815614baac69a5b29d8d7babfdad7bd2e4d9647b52ed697343a9123e7
+liftSupport slots=25 ordinals=2217 records_B=292644 retained_B=292804 digest=f5bacb61b39d5d60192f5fbe76f22031f4aa095e7fbc2da25945f24cce7b34d0 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102084
+lift24Cold draws=55425 strokes=29600 outline_points=2133309 fetched_B=39216 peak_lists_B=22829576 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=376954880 requested_room_B=100663296
+liftLiveControls frame=199 final=1 wrong_frame_refused=1 selector=0 test_copy_B=77613 test_hash_B=77581 test_buffer_B=77613
+liftLiveFinal arm=A selector_B=0 rgb_B=77613 changed=49186 viewer_copy_B=6220800 both_B=707082 frame=199 cumulative_B=707082 preflight_hash_B=77581 viewer_B=20736200 receipts_B=96
+liftStore arm=A key=762f29530962b877a131d60a0a7be8b2b715506c9ca32aa903cb78bd04e3e493 tiles=8100 replaced=8100 untouched=0 prior_B=200 source_B=107827200 verify_source_B=107827200 address_reads_B=0 raw_B=58060800 verified=2073600 validate_read_B=5738857 hash_B=116121600 zstd1_B=5738857 literals=0 new_payload_B=5738857 new_heap_B=5785504 retired_B=0 retired_heap_B=0 stage_directory_B=453600 staged_B=6239104 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5738857 heap_B=5785504 retained_B=6239304 phase_peak_B=6468064 lifetime_peak_B=6468064 under16MiB=1
+liftStoreInput arm=A frame=199 planes_B=107827200 selection_B=0 previous_support_B=0 next_support_B=292804
+liftStoreSealed arm=A frame=199 binding_B=488 support_B=292804 store_B=6239304 total_B=6532596 wire_B=707082 support=9ed0348c4e40f7267fc4b5fa12835e71541c796da1989320523852574706e4a8 peak_KiB=363124
+lift24Budget phase=park limit_B=1073741824 current_AS_B=277413888 requested_room_B=100663296
+liftParkControls frame=199 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=199 sites=2073600 compared=2073600 cells=12695 changed=49186 compare_read_B=12441600 changed_read_B=295116 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14701009 encoder_peak_B=582696 correction_assembly_B=445033 packet_hash_B=706986 pilot_B=515019 correction_B=77613 labels_B=114450 compact_copy_B=707082 input_B=20736480 park_B=707362 viewer_B=200 retained_B=707562 fixed_B=784 extra_peak_B=17797396 phase_peak_B=38533876
+liftStoreBegin arm=A frame=200 key=f2d8e38178d190ccfb12d390f30fc09f3886b2fcfd75b24b02ad295c9685734c
+lift24Budget phase=A limit_B=1073741824 current_AS_B=277413888 requested_room_B=695029760
+lift24SDKBatch arm=A frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=0879c5b4ff388e99a2a835751924c29371f2863f391a1ce87778455e3a4e4f9c
+lift24SDKBatch arm=A frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=e1841ec1476b81812ec1d63941fd06837f7315122ec39da63d6daf1b7ea1ff9b
+lift24SDKBatch arm=A frame=200 ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=005871aba4d00106ff8551746ce716cc03df6afedc18e0b2acc169277d12c5b8
+liftReplayTap width=1920 height=1080 labels=2073600 commands=46080 visited=36882 dead=5898 fill=798638 mask=258762 alpha=228272 claimed=994838 claimedZero=0 plane_B=8294400 copy_B=8294400
+liftLiveControls frame=200 final=0 wrong_frame_refused=2 selector=0 test_copy_B=627342 test_hash_B=627278 test_buffer_B=512765
+liftLivePreview arm=A restored=0 selected_B=0 rgb_B=512765 labels_B=114577 total_B=627342 frame=200 cumulative_B=627342 before_side_raster=1
+lift24Preview arm=A frame=200 local=0 RGB=29d32d830806292d10ad0bb19fd0e88a81014db0b4856dee814ea9fd925256f7 owners=f2ddea3bd2f3f2e21cd032d412113db7130104113c4dd6ccd2aa2638d32da34e bank_B=41590648 beforeSides_KiB=363124
+liftReplay arm=A frame=200 width=1920 height=1080 pixels=2073600 pilot_B=261897 side_B=261897 light_peak_B=47944972 peak_B=48472902
+lift24Render arm=A frame=200 builds=25 sites=2073600 segments=3501626 commands=1154007 strip_payload_B=130780184 peak_strip_capacity_B=10277920 bank_peak_B=41590648 bank_copy_B=41588192 replay_peak_B=48472902 donor_copy_B=0 scatter_B=0 local_planes_B=0 output_B=107827200 final=57006900b081313f007067a40fbfc77d4c8876b4f83d087964de4e3896fd9b60
+liftSupport slots=25 ordinals=2217 records_B=292644 retained_B=292804 digest=b729120ea222d17101b05ba123c47d49c74c2f5632730bed05d7fd672a1963db draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102022
+lift24Cold draws=55425 strokes=29600 outline_points=2133247 fetched_B=39216 peak_lists_B=22829576 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=384372736 requested_room_B=100663296
+liftLiveControls frame=200 final=1 wrong_frame_refused=1 selector=0 test_copy_B=68382 test_hash_B=68350 test_buffer_B=68382
+liftLiveFinal arm=A selector_B=0 rgb_B=68382 changed=44375 viewer_copy_B=6220800 both_B=695724 frame=200 cumulative_B=695724 preflight_hash_B=68350 viewer_B=20736200 receipts_B=96
+liftStore arm=A key=f2d8e38178d190ccfb12d390f30fc09f3886b2fcfd75b24b02ad295c9685734c tiles=8100 replaced=8100 untouched=0 prior_B=200 source_B=107827200 verify_source_B=107827200 address_reads_B=0 raw_B=58060800 verified=2073600 validate_read_B=5701067 hash_B=116121600 zstd1_B=5701067 literals=0 new_payload_B=5701067 new_heap_B=5747968 retired_B=0 retired_heap_B=0 stage_directory_B=453600 staged_B=6201568 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5701067 heap_B=5747968 retained_B=6201768 phase_peak_B=6430528 lifetime_peak_B=6430528 under16MiB=1
+liftStoreInput arm=A frame=200 planes_B=107827200 selection_B=0 previous_support_B=0 next_support_B=292804
+liftStoreSealed arm=A frame=200 binding_B=488 support_B=292804 store_B=6201768 total_B=6495060 wire_B=695724 support=f188a4e215300663e024cccda573d16b061ba7e68da55d7345657199366fc25d peak_KiB=370444
+lift24Budget phase=park limit_B=1073741824 current_AS_B=284831744 requested_room_B=100663296
+liftParkControls frame=200 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=200 sites=2073600 compared=2073600 cells=12656 changed=44375 compare_read_B=12441600 changed_read_B=266250 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14686452 encoder_peak_B=582696 correction_assembly_B=430476 packet_hash_B=695628 pilot_B=512765 correction_B=68382 labels_B=114577 compact_copy_B=695724 input_B=20736480 park_B=696004 viewer_B=200 retained_B=696204 fixed_B=784 extra_peak_B=17785911 phase_peak_B=38522391
+liftStoreBegin arm=A frame=201 key=fb535f765c355974aec23df709717226c924fe8061d91b5618765c3a4b1071fa
+lift24Budget phase=A limit_B=1073741824 current_AS_B=284831744 requested_room_B=695029760
+lift24SDKBatch arm=A frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=d59df448498b8b8113b356123365d502ac4f65eaddc8d801595ff56c59bc79ba
+lift24SDKBatch arm=A frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=7cc70169c6f3d27b8a871665c48e12a764eaf2e6ccb76d44d7c1b38a6987039c
+lift24SDKBatch arm=A frame=201 ticks=16 first=2364005000 last=2375275000 snapshot_B=4210460 capacity_B=4210460 hash=ee5724b0bb9be279d24ac0d769f1815422f72ea0895ae71b612756584b6ac87f
+liftReplayTap width=1920 height=1080 labels=2073600 commands=46181 visited=37057 dead=5951 fill=801717 mask=259269 alpha=228240 claimed=999373 claimedZero=0 plane_B=8294400 copy_B=8294400
+liftLiveControls frame=201 final=0 wrong_frame_refused=2 selector=0 test_copy_B=620989 test_hash_B=620925 test_buffer_B=506206
+liftLivePreview arm=A restored=0 selected_B=0 rgb_B=506206 labels_B=114783 total_B=620989 frame=201 cumulative_B=620989 before_side_raster=1
+lift24Preview arm=A frame=201 local=0 RGB=cc188607e4180d231fe1a645aa3f719815042645972c4fc739bcaba08088a4c5 owners=7a0f9969200943ce574b7f86a890c4af152a53a05eb5aca3b972de2584d6ad2b bank_B=41666712 beforeSides_KiB=370444
+liftReplay arm=A frame=201 width=1920 height=1080 pixels=2073600 pilot_B=261897 side_B=261897 light_peak_B=47817604 peak_B=48345534
+lift24Render arm=A frame=201 builds=25 sites=2073600 segments=3502230 commands=1154287 strip_payload_B=130980600 peak_strip_capacity_B=10303136 bank_peak_B=41666712 bank_copy_B=41664256 replay_peak_B=48345534 donor_copy_B=0 scatter_B=0 local_planes_B=0 output_B=107827200 final=e2f052568c3696356b7c952d58894bd2c4f956900f9908788ee00f6d08580151
+liftSupport slots=25 ordinals=2217 records_B=292644 retained_B=292804 digest=704ff2a6102372bbf70f4291fd92498e571ef79c6201063a02c6f3250373934d draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102056
+lift24Cold draws=55425 strokes=29600 outline_points=2133281 fetched_B=39216 peak_lists_B=22829576 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=396812288 requested_room_B=100663296
+liftLiveControls frame=201 final=1 wrong_frame_refused=1 selector=0 test_copy_B=60102 test_hash_B=60070 test_buffer_B=60102
+liftLiveFinal arm=A selector_B=0 rgb_B=60102 changed=39091 viewer_copy_B=6220800 both_B=681091 frame=201 cumulative_B=681091 preflight_hash_B=60070 viewer_B=20736200 receipts_B=96
+liftStore arm=A key=fb535f765c355974aec23df709717226c924fe8061d91b5618765c3a4b1071fa tiles=8100 replaced=8100 untouched=0 prior_B=200 source_B=107827200 verify_source_B=107827200 address_reads_B=0 raw_B=58060800 verified=2073600 validate_read_B=5644844 hash_B=116121600 zstd1_B=5644844 literals=0 new_payload_B=5644844 new_heap_B=5691760 retired_B=0 retired_heap_B=0 stage_directory_B=453600 staged_B=6145360 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5644844 heap_B=5691760 retained_B=6145560 phase_peak_B=6374320 lifetime_peak_B=6374320 under16MiB=1
+liftStoreInput arm=A frame=201 planes_B=107827200 selection_B=0 previous_support_B=0 next_support_B=292804
+liftStoreSealed arm=A frame=201 binding_B=488 support_B=292804 store_B=6145560 total_B=6438852 wire_B=681091 support=8a138a654291bc1b93164135e02bab2a0233bd526486eb44cd6a93b592edb2d2 peak_KiB=382552
+lift24Budget phase=park limit_B=1073741824 current_AS_B=297271296 requested_room_B=100663296
+liftParkControls frame=201 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=201 sites=2073600 compared=2073600 cells=12461 changed=39091 compare_read_B=12441600 changed_read_B=234546 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14670026 encoder_peak_B=582696 correction_assembly_B=414050 packet_hash_B=680995 pilot_B=506206 correction_B=60102 labels_B=114783 compact_copy_B=681091 input_B=20736480 park_B=681371 viewer_B=200 retained_B=681571 fixed_B=784 extra_peak_B=17771072 phase_peak_B=38507552
+liftWindow arm=A first=198 frames=4 producer_B=25986304 viewer_B=2793031 wire_B=2791111 peak_KiB=382552
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=297271296 requested_room_B=100663296
+liftRestore frame=201 consume=0 sites=2073600 read_B=681091 packet_hash_B=680995 decode_calls=3 zstd_decodes=3 decoded_B=14670026 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=39091 patch_read_B=117273 patch_write_B=117273 patch_directory_B=259224 plain_hash_B=20736000 input_B=681571 park_B=681371 viewer_B=20736200 retained_B=21417571 fixed_B=784 extra_peak_B=21150834 phase_peak_B=21832405
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=297271296 requested_room_B=529331200
+liftStoreVisit key=fb535f765c355974aec23df709717226c924fe8061d91b5618765c3a4b1071fa tiles=8100 sites=2073600 read_B=5644844 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=396812288 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=d59df448498b8b8113b356123365d502ac4f65eaddc8d801595ff56c59bc79ba
+lift24SDKBatch arm=checkSupport frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=7cc70169c6f3d27b8a871665c48e12a764eaf2e6ccb76d44d7c1b38a6987039c
+lift24SDKBatch arm=checkSupport frame=201 ticks=16 first=2364005000 last=2375275000 snapshot_B=4210460 capacity_B=4210460 hash=ee5724b0bb9be279d24ac0d769f1815422f72ea0895ae71b612756584b6ac87f
+liftSupportFresh key=8a138a654291bc1b93164135e02bab2a0233bd526486eb44cd6a93b592edb2d2 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102056
+lift24SDKBatch arm=A frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=d59df448498b8b8113b356123365d502ac4f65eaddc8d801595ff56c59bc79ba
+lift24SDKBatch arm=A frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=7cc70169c6f3d27b8a871665c48e12a764eaf2e6ccb76d44d7c1b38a6987039c
+lift24Check arm=A frame=201 n=8
+progressExact frame=201 n=8 RGB=cc188607e4180d231fe1a645aa3f719815042645972c4fc739bcaba08088a4c5 owners=7a0f9969200943ce574b7f86a890c4af152a53a05eb5aca3b972de2584d6ad2b hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=A frame=201 ticks=8 first=2364005000 last=2367435000 snapshot_B=2105404 capacity_B=2105404 hash=7a6917e25bdcc751f6aa3dc94215de24d4c94b9a8fa03769e04fd0e398a37746
+lift24SDKBatch arm=A frame=201 ticks=8 first=2367925000 last=2371355000 snapshot_B=2105404 capacity_B=2105404 hash=489754d2fd66d8a13d130c773e97f30ab1a9d14f47bafc64bc8619f0ecdc5a9a
+lift24SDKBatch arm=A frame=201 ticks=8 first=2371845000 last=2375275000 snapshot_B=2105404 capacity_B=2105404 hash=bade2d499a4d770144e936ef5f6485ba1d4002f7a33f363a835b77c47a1ce779
+lift24Check arm=A frame=201 n=24
+progressExact frame=201 n=24 RGB=e2f052568c3696356b7c952d58894bd2c4f956900f9908788ee00f6d08580151 owners=7a0f9969200943ce574b7f86a890c4af152a53a05eb5aca3b972de2584d6ad2b hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=A frame=201 dense_builds=33 dense_pixels=68428800 segments=4622960 commands=1523827 dense_walk=390099712 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=A frame=201 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=A frame=201 decoded_window_B=23529031 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=274841600 requested_room_B=100663296
+liftRestore frame=200 consume=0 sites=2073600 read_B=695724 packet_hash_B=695628 decode_calls=3 zstd_decodes=3 decoded_B=14686452 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=44375 patch_read_B=133125 patch_write_B=133125 patch_directory_B=259224 plain_hash_B=20736000 input_B=696204 park_B=696004 viewer_B=20736200 retained_B=21432204 fixed_B=784 extra_peak_B=21167260 phase_peak_B=21863464
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=274841600 requested_room_B=529331200
+liftStoreVisit key=f2d8e38178d190ccfb12d390f30fc09f3886b2fcfd75b24b02ad295c9685734c tiles=8100 sites=2073600 read_B=5701067 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=374382592 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=0879c5b4ff388e99a2a835751924c29371f2863f391a1ce87778455e3a4e4f9c
+lift24SDKBatch arm=checkSupport frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=e1841ec1476b81812ec1d63941fd06837f7315122ec39da63d6daf1b7ea1ff9b
+lift24SDKBatch arm=checkSupport frame=200 ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=005871aba4d00106ff8551746ce716cc03df6afedc18e0b2acc169277d12c5b8
+liftSupportFresh key=f188a4e215300663e024cccda573d16b061ba7e68da55d7345657199366fc25d ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102022
+lift24SDKBatch arm=A frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=0879c5b4ff388e99a2a835751924c29371f2863f391a1ce87778455e3a4e4f9c
+lift24SDKBatch arm=A frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=e1841ec1476b81812ec1d63941fd06837f7315122ec39da63d6daf1b7ea1ff9b
+lift24Check arm=A frame=200 n=8
+progressExact frame=200 n=8 RGB=29d32d830806292d10ad0bb19fd0e88a81014db0b4856dee814ea9fd925256f7 owners=f2ddea3bd2f3f2e21cd032d412113db7130104113c4dd6ccd2aa2638d32da34e hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=A frame=200 ticks=8 first=2352245000 last=2355675000 snapshot_B=2105404 capacity_B=2105404 hash=17befc8880238f05e36bab3e81713df8bd83379f71de7233b8ee28ebc924a176
+lift24SDKBatch arm=A frame=200 ticks=8 first=2356165000 last=2359595000 snapshot_B=2105404 capacity_B=2105404 hash=f3dfaf47ad39436d21419bb95ed935507e51755c1fba06ae5034b3c06fbe2aaf
+lift24SDKBatch arm=A frame=200 ticks=8 first=2360085000 last=2363515000 snapshot_B=2105404 capacity_B=2105404 hash=68c2ff9a8f521422b335f037ee71301552d106c65729998631c75c03231c84a4
+lift24Check arm=A frame=200 n=24
+progressExact frame=200 n=24 RGB=57006900b081313f007067a40fbfc77d4c8876b4f83d087964de4e3896fd9b60 owners=f2ddea3bd2f3f2e21cd032d412113db7130104113c4dd6ccd2aa2638d32da34e hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=A frame=200 dense_builds=33 dense_pixels=68428800 segments=4622136 commands=1523455 dense_walk=390004480 overflows=6 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=A frame=200 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=A frame=200 decoded_window_B=23529031 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=199 consume=0 sites=2073600 read_B=707082 packet_hash_B=706986 decode_calls=3 zstd_decodes=3 decoded_B=14701009 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=49186 patch_read_B=147558 patch_write_B=147558 patch_directory_B=259224 plain_hash_B=20736000 input_B=707562 park_B=707362 viewer_B=20736200 retained_B=21443562 fixed_B=784 extra_peak_B=21181817 phase_peak_B=21889379
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=338255872 requested_room_B=529331200
+liftStoreVisit key=762f29530962b877a131d60a0a7be8b2b715506c9ca32aa903cb78bd04e3e493 tiles=8100 sites=2073600 read_B=5738857 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=388026368 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=041f7d05c1e930274bfc32f4b8a7f4a33d4ecc38fff5bf56acd43cd2965a5dd7
+lift24SDKBatch arm=checkSupport frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=6241985564373b4ab562e69732b2ccb1b222af55c5362920b38dd879e2954334
+lift24SDKBatch arm=checkSupport frame=199 ticks=16 first=2340485000 last=2351755000 snapshot_B=4210460 capacity_B=4210460 hash=91fc027eae3db82d6adacbd2c74a9a7fa931899a06d20d854472a9049f304fea
+liftSupportFresh key=9ed0348c4e40f7267fc4b5fa12835e71541c796da1989320523852574706e4a8 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102084
+lift24SDKBatch arm=A frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=041f7d05c1e930274bfc32f4b8a7f4a33d4ecc38fff5bf56acd43cd2965a5dd7
+lift24SDKBatch arm=A frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=6241985564373b4ab562e69732b2ccb1b222af55c5362920b38dd879e2954334
+lift24Check arm=A frame=199 n=8
+progressExact frame=199 n=8 RGB=2def86aac989992b94d505a1c43720c43e2fb68ec7e2010faf7fe82aea3581f3 owners=12baef1f034a82b1de4209781d19b987561593d6136641e303be9e007aea628e hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=A frame=199 ticks=8 first=2340485000 last=2343915000 snapshot_B=2105404 capacity_B=2105404 hash=edf81381eebe983f32a08500135771b3e89f658626b8d8abce6b1b046e9ee1e2
+lift24SDKBatch arm=A frame=199 ticks=8 first=2344405000 last=2347835000 snapshot_B=2105404 capacity_B=2105404 hash=19d32fa8d22bef5da22233ef6bcf9e80f1b8302be9182b668a4be281a179d294
+lift24SDKBatch arm=A frame=199 ticks=8 first=2348325000 last=2351755000 snapshot_B=2105404 capacity_B=2105404 hash=3ee6915cc34b188d4c7d7e5ee0dc612eb7313ab581f6d9572364b675608e6b8d
+lift24Check arm=A frame=199 n=24
+progressExact frame=199 n=24 RGB=24959d9815614baac69a5b29d8d7babfdad7bd2e4d9647b52ed697343a9123e7 owners=12baef1f034a82b1de4209781d19b987561593d6136641e303be9e007aea628e hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=A frame=199 dense_builds=33 dense_pixels=68428800 segments=4622242 commands=1513474 dense_walk=387449344 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=A frame=199 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=A frame=199 decoded_window_B=23529031 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=274841600 requested_room_B=100663296
+liftRestore frame=198 consume=0 sites=2073600 read_B=707214 packet_hash_B=707118 decode_calls=3 zstd_decodes=3 decoded_B=14707814 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=51313 patch_read_B=153939 patch_write_B=153939 patch_directory_B=259224 plain_hash_B=20736000 input_B=707694 park_B=707494 viewer_B=20736200 retained_B=21443694 fixed_B=784 extra_peak_B=21188622 phase_peak_B=21896316
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=274841600 requested_room_B=529331200
+liftStoreVisit key=832d5b4c1984d9afa0cbc6d7cec0f9fd79892fef4ae88ee1711f074fc93307db tiles=8100 sites=2073600 read_B=5726354 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=374382592 requested_room_B=69631432
+lift24SDK package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=ab623a598a3b9156847d5fd15df169d2cbf6014cf0f3c6e97d2c6cb1c99569ea
+lift24SDKBatch arm=checkSupport frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=ad42d1c20894604355354c8c9dfb7248fc63eba2b56ab6cf9c868f883dd5c6d8
+lift24SDKBatch arm=checkSupport frame=198 ticks=16 first=2328725000 last=2339995000 snapshot_B=4210460 capacity_B=4210460 hash=e9c94b61995b67a42383e4c6fd04d319414fd6658e1013601dd43ade45210bb8
+liftSupportFresh key=c7b9f7d72a98b300c360f0664c7c75d56a700993f19d4afabe917d5ee9fa291f ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102140
+lift24SDKBatch arm=A frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=ab623a598a3b9156847d5fd15df169d2cbf6014cf0f3c6e97d2c6cb1c99569ea
+lift24SDKBatch arm=A frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=ad42d1c20894604355354c8c9dfb7248fc63eba2b56ab6cf9c868f883dd5c6d8
+lift24Check arm=A frame=198 n=8
+progressExact frame=198 n=8 RGB=97ad49a481109bac9c9a670ad7d4b18cb39bd7f9fbe3b05d10378ec24ebcf6c4 owners=6b146c09abb4c06b932e1c514300a82ee98c2e4b3b3b43b1449a317bb7dda3f7 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=A frame=198 ticks=8 first=2328725000 last=2332155000 snapshot_B=2105404 capacity_B=2105404 hash=18301730827379ecc9020409625f4c5a6956433dc023a1dea52bd4a7b43a211c
+lift24SDKBatch arm=A frame=198 ticks=8 first=2332645000 last=2336075000 snapshot_B=2105404 capacity_B=2105404 hash=36241f5101a5044db21f0773feb3e6d1f23157e8de152b6c6bcfeff016bdd167
+lift24SDKBatch arm=A frame=198 ticks=8 first=2336565000 last=2339995000 snapshot_B=2105404 capacity_B=2105404 hash=61f14dd762b0936cefb87f5988eb4ae48468613cf0957d2e51645485ee4991b6
+lift24Check arm=A frame=198 n=24
+progressExact frame=198 n=24 RGB=73783f237c090f3280d21a086da897e69829c0835e5005ddd203efcdc6535bb6 owners=6b146c09abb4c06b932e1c514300a82ee98c2e4b3b3b43b1449a317bb7dda3f7 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=A frame=198 dense_builds=33 dense_pixels=68428800 segments=4622270 commands=1505145 dense_walk=385317120 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=A frame=198 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=A frame=198 decoded_window_B=23529031 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=0 sites=2073600 read_B=681091 packet_hash_B=680995 decode_calls=3 zstd_decodes=3 decoded_B=14670026 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=39091 patch_read_B=117273 patch_write_B=117273 patch_directory_B=259224 plain_hash_B=20736000 input_B=681571 park_B=681371 viewer_B=20736200 retained_B=21417571 fixed_B=784 extra_peak_B=21150834 phase_peak_B=21832405
+liftSeek arm=A frame=201 decoded_window_B=23529031 revisit=1
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=198 consume=0 sites=2073600 read_B=707214 packet_hash_B=707118 decode_calls=3 zstd_decodes=3 decoded_B=14707814 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=51313 patch_read_B=153939 patch_write_B=153939 patch_directory_B=259224 plain_hash_B=20736000 input_B=707694 park_B=707494 viewer_B=20736200 retained_B=21443694 fixed_B=784 extra_peak_B=21188622 phase_peak_B=21896316
+liftSeek arm=A frame=198 decoded_window_B=23529031 revisit=1
+liftParkWindow arm=A retained_B=2793031 active_B=23529031 edit_codec_peak_B=40619012 seek_codec_peak_B=23981653 seeks=6
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=338255872 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=1 sites=2073600 read_B=681091 packet_hash_B=680995 decode_calls=3 zstd_decodes=3 decoded_B=14670026 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=39091 patch_read_B=117273 patch_write_B=117273 patch_directory_B=259224 plain_hash_B=20736000 input_B=681571 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21150834 phase_peak_B=21832405
+liftStoreBegin arm=B frame=201 key=7ce264a354d8f366254d1c20de449df9511f3e193ddfa714b776d0a1695d06f1
+lift24Budget phase=B limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=B frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=148c83b2dbc1c1808d8af325280868d009995dddec5b0c7e79e703436e9589fb
+lift24SDKBatch arm=B frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=49e0a949b0f641d5e3d9ebc051edfc064c0dcc84d40268f0ddcef88ed55739ef
+lift24SDKBatch arm=B frame=201 ticks=16 first=2364005000 last=2375275000 snapshot_B=4210460 capacity_B=4210460 hash=03cae46d2185840f8b5352b0590ea4962675791922c362cf585f4014899496a7
+liftReplayTap width=64 height=2224 labels=142336 commands=2590 visited=2427 dead=191 fill=62834 mask=12415 alpha=21488 claimed=78860 claimedZero=0 plane_B=569344 copy_B=569344
+liftStoreSelected key=fb535f765c355974aec23df709717226c924fe8061d91b5618765c3a4b1071fa tiles=556 sites=142336 address_reads_B=4448 directory_B=31136 read_B=684896 literals=0 decoded_B=3985408 hash_B=3985408 emitted_B=3985408 scratch_B=103232 phase_peak_B=6248792
+liftLiveControls frame=201 final=0 wrong_frame_refused=2 selector=0 test_copy_B=161299 test_hash_B=161235 test_buffer_B=157028
+liftLivePreview arm=B restored=142336 selected_B=3985408 rgb_B=157028 labels_B=4271 total_B=161299 frame=201 cumulative_B=842390 before_side_raster=1
+lift24Preview arm=B frame=201 local=1 RGB=af6ed99119ede09b28d77e92964f0aec2a616eba2d7fada9c6878362da8f0ec7 owners=708d53f498c3f2f828da87a0cff8290929fa9be3ab55a05b87139ae81055168e bank_B=2298184 beforeSides_KiB=538376
+liftReplay arm=B frame=201 width=64 height=2224 pixels=142336 pilot_B=18306 side_B=18306 light_peak_B=4447524 peak_B=4488272
+lift24Render arm=B frame=201 builds=25 sites=142336 segments=93269 commands=64488 strip_payload_B=7222288 peak_strip_capacity_B=532832 bank_peak_B=2298184 bank_copy_B=2295728 replay_peak_B=4488272 donor_copy_B=0 scatter_B=0 local_planes_B=7401472 output_B=7401472 final=975f13ca69f77406343013ef93b2df3e7bb5abfc3cabdf75d6b42d9e9c9f5301
+liftSuccessor prior=8a138a654291bc1b93164135e02bab2a0233bd526486eb44cd6a93b592edb2d2 key=3dc81f7b21b0416dc483d19d87408eb750707db8833b0fa0dbe1ce2222e46d74 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1075653
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=302 strokes=125 path_B=112600 snapshot_B=44416 peak_snapshot_B=1984 cumulative_lists_B=259600 peak_list_B=10384
+liftPlan changed_ordinals=24 prior=487 current=484 union_tiles=556 old_only=72 new_only=69 rows=97 box_reads_B=221700 row_probes=457029 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=490045 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28548
+liftRows builds=25 strips=2425 bucketed=25501 swept=22228 segments=93269 emitted=88874 emitted_B=8207024 packed_commands=64488 clears=3394 packed_B=7222288 peak_strip_B=533136 peak_workspace_B=188500 peak_assembly_parts_B=1218521
+lift24Repair tiles=556 departure=72 selection_B=2512 plan_B=490045 fetched_B=242600 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=201 final=1 wrong_frame_refused=2 selector=1 test_copy_B=22406 test_hash_B=22342 test_buffer_B=22222
+liftLiveFinal arm=B selector_B=184 rgb_B=22222 changed=15830 viewer_copy_B=427008 both_B=183705 frame=201 cumulative_B=864796 preflight_hash_B=22190 viewer_B=20736200 receipts_B=96
+liftStore arm=B key=7ce264a354d8f366254d1c20de449df9511f3e193ddfa714b776d0a1695d06f1 tiles=8100 replaced=556 untouched=7544 prior_B=6145560 source_B=7401472 verify_source_B=7401472 address_reads_B=6672 raw_B=3985408 verified=142336 validate_read_B=662664 hash_B=7970816 zstd1_B=662664 literals=0 new_payload_B=662664 new_heap_B=666816 retired_B=684896 retired_heap_B=688640 stage_directory_B=31136 staged_B=697952 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5622612 heap_B=5669936 retained_B=6123736 phase_peak_B=7072272 lifetime_peak_B=7072272 under16MiB=1
+liftStoreInput arm=B frame=201 planes_B=7401472 selection_B=2512 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=B frame=201 binding_B=488 support_B=292804 store_B=6123736 total_B=6417028 wire_B=183705 support=3dc81f7b21b0416dc483d19d87408eb750707db8833b0fa0dbe1ce2222e46d74 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=201 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=201 sites=2073600 compared=2073600 cells=12387 changed=38468 compare_read_B=12441600 changed_read_B=230808 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14667939 encoder_peak_B=582696 correction_assembly_B=411963 packet_hash_B=679392 pilot_B=505439 correction_B=59479 labels_B=114570 compact_copy_B=679488 input_B=20736480 park_B=679768 viewer_B=200 retained_B=679968 fixed_B=784 extra_peak_B=17769682 phase_peak_B=38506162
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=198 consume=1 sites=2073600 read_B=707214 packet_hash_B=707118 decode_calls=3 zstd_decodes=3 decoded_B=14707814 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=51313 patch_read_B=153939 patch_write_B=153939 patch_directory_B=259224 plain_hash_B=20736000 input_B=707694 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21188622 phase_peak_B=21896316
+liftStoreBegin arm=B frame=198 key=bf28fb361c6aba20f3093a7fba2e07f5ba753708dd5c12a39e9d73829462d2e3
+lift24Budget phase=B limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=B frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=9afa7b2d5cd472d64b7680d56e3f621a33ec912e3b2435ecf241f9b79c5c4264
+lift24SDKBatch arm=B frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=2fc95f4c3ad39d7a964b78e6328914af1bd0efe95f6dc82ad419d358f2ad15c6
+lift24SDKBatch arm=B frame=198 ticks=16 first=2328725000 last=2339995000 snapshot_B=4210460 capacity_B=4210460 hash=3a443901d72482400bc5e0afbb392d050f575db49637bd3bbd1402e76f403291
+liftReplayTap width=64 height=1796 labels=114944 commands=1960 visited=1838 dead=139 fill=44252 mask=10515 alpha=18720 claimed=58244 claimedZero=0 plane_B=459776 copy_B=459776
+liftStoreSelected key=832d5b4c1984d9afa0cbc6d7cec0f9fd79892fef4ae88ee1711f074fc93307db tiles=449 sites=114944 address_reads_B=3592 directory_B=25144 read_B=746020 literals=0 decoded_B=3218432 hash_B=3218432 emitted_B=3218432 scratch_B=103232 phase_peak_B=6329736
+liftLiveControls frame=198 final=0 wrong_frame_refused=2 selector=0 test_copy_B=178985 test_hash_B=178921 test_buffer_B=175621
+liftLivePreview arm=B restored=114944 selected_B=3218432 rgb_B=175621 labels_B=3364 total_B=178985 frame=198 cumulative_B=886199 before_side_raster=1
+lift24Preview arm=B frame=198 local=1 RGB=307af9bd2e88284207afe3ce9c15005937353ebce03e5cfc0a6a4b199b5a6120 owners=ad3efc6fe8ac13054de79f5961de6202bdd975311aebada20ff0f2fad8769bcc bank_B=1999488 beforeSides_KiB=538376
+liftReplay arm=B frame=198 width=64 height=1796 pixels=114944 pilot_B=14879 side_B=14879 light_peak_B=4367684 peak_B=4401578
+lift24Render arm=B frame=198 builds=25 sites=114944 segments=89969 commands=51757 strip_payload_B=6277004 peak_strip_capacity_B=497776 bank_peak_B=1999488 bank_copy_B=1997032 replay_peak_B=4401578 donor_copy_B=0 scatter_B=0 local_planes_B=5977088 output_B=5977088 final=e8386af3bd84c3bd322513ea712dce4522870fa677edb16167349523d6616b0f
+liftSuccessor prior=c7b9f7d72a98b300c360f0664c7c75d56a700993f19d4afabe917d5ee9fa291f key=7c73b604e039258f67b31f77df1d79358cabf453b7ee512d7448d2f7497a4872 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1073349
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=250 strokes=100 path_B=106200 snapshot_B=38300 peak_snapshot_B=1532 cumulative_lists_B=225000 peak_list_B=9000
+liftPlan changed_ordinals=24 prior=395 current=395 union_tiles=449 old_only=54 new_only=54 rows=78 box_reads_B=221700 row_probes=452133 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=487741 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28624
+liftRows builds=25 strips=1950 bucketed=21658 swept=17408 segments=89969 emitted=70316 emitted_B=7025152 packed_commands=51757 clears=3234 packed_B=6277004 peak_strip_B=498080 peak_workspace_B=175308 peak_assembly_parts_B=1172021
+lift24Repair tiles=449 departure=54 selection_B=2012 plan_B=487741 fetched_B=236200 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=198 final=1 wrong_frame_refused=2 selector=1 test_copy_B=42294 test_hash_B=42230 test_buffer_B=42114
+liftLiveFinal arm=B selector_B=180 rgb_B=42114 changed=27763 viewer_copy_B=344832 both_B=221279 frame=198 cumulative_B=928493 preflight_hash_B=42082 viewer_B=20736200 receipts_B=96
+liftStore arm=B key=bf28fb361c6aba20f3093a7fba2e07f5ba753708dd5c12a39e9d73829462d2e3 tiles=8100 replaced=449 untouched=7651 prior_B=6226504 source_B=5977088 verify_source_B=5977088 address_reads_B=5388 raw_B=3218432 verified=114944 validate_read_B=733218 hash_B=6436864 zstd1_B=733218 literals=0 new_payload_B=733218 new_heap_B=736552 retired_B=746020 retired_heap_B=748920 stage_directory_B=25144 staged_B=761696 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5713552 heap_B=5760336 retained_B=6214136 phase_peak_B=7216960 lifetime_peak_B=7216960 under16MiB=1
+liftStoreInput arm=B frame=198 planes_B=5977088 selection_B=2012 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=B frame=198 binding_B=488 support_B=292804 store_B=6214136 total_B=6507428 wire_B=221279 support=7c73b604e039258f67b31f77df1d79358cabf453b7ee512d7448d2f7497a4872 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=198 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=198 sites=2073600 compared=2073600 cells=12797 changed=50736 compare_read_B=12441600 changed_read_B=304416 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14705976 encoder_peak_B=582696 correction_assembly_B=450000 packet_hash_B=705721 pilot_B=509914 correction_B=80998 labels_B=114905 compact_copy_B=705817 input_B=20736480 park_B=706097 viewer_B=200 retained_B=706297 fixed_B=784 extra_peak_B=17795676 phase_peak_B=38532156
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=200 consume=1 sites=2073600 read_B=695724 packet_hash_B=695628 decode_calls=3 zstd_decodes=3 decoded_B=14686452 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=44375 patch_read_B=133125 patch_write_B=133125 patch_directory_B=259224 plain_hash_B=20736000 input_B=696204 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21167260 phase_peak_B=21863464
+liftStoreBegin arm=B frame=200 key=fdf9b40ef87b139093e3c165c4a22234bd59eee47708d01592bf6c236ec3e9bd
+lift24Budget phase=B limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=B frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=3688d9236604c95412e45f905d16c88643291c5549119f2f60e843382898a92b
+lift24SDKBatch arm=B frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=b42443090757594447ef9e522320a38cef1c6cbe754e0bb65cf2a0ec3718ae33
+lift24SDKBatch arm=B frame=200 ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=b5c000c307fd30d9950c5e166d67535d6131c9930ec9faf689bf2d71c3df8c94
+liftReplayTap width=64 height=2160 labels=138240 commands=2412 visited=2244 dead=147 fill=59410 mask=11776 alpha=20880 claimed=74885 claimedZero=0 plane_B=552960 copy_B=552960
+liftStoreSelected key=f2d8e38178d190ccfb12d390f30fc09f3886b2fcfd75b24b02ad295c9685734c tiles=540 sites=138240 address_reads_B=4320 directory_B=30240 read_B=734246 literals=0 decoded_B=3870720 hash_B=3870720 emitted_B=3870720 scratch_B=103232 phase_peak_B=6305000
+liftLiveControls frame=200 final=0 wrong_frame_refused=2 selector=0 test_copy_B=174027 test_hash_B=173963 test_buffer_B=170015
+liftLivePreview arm=B restored=138240 selected_B=3870720 rgb_B=170015 labels_B=4012 total_B=174027 frame=200 cumulative_B=869751 before_side_raster=1
+lift24Preview arm=B frame=200 local=1 RGB=5a953fb0a22ec508482ab114ba7569757c263cd2ea5e01d0747676e15b55d45f owners=34346a232d0b46e79ef21a8f2178713f11c4e1013a00b8bf9cae547f1f6d1f84 bank_B=2233432 beforeSides_KiB=538376
+liftReplay arm=B frame=200 width=64 height=2160 pixels=138240 pilot_B=17794 side_B=17794 light_peak_B=4576852 peak_B=4616576
+lift24Render arm=B frame=200 builds=25 sites=138240 segments=93050 commands=62365 strip_payload_B=7019096 peak_strip_capacity_B=525024 bank_peak_B=2233432 bank_copy_B=2230976 replay_peak_B=4616576 donor_copy_B=0 scatter_B=0 local_planes_B=7188480 output_B=7188480 final=bdf0f404e64bc204d630f4b45a895175022c662666390f38d2e6d7d7cc050b78
+liftSuccessor prior=f188a4e215300663e024cccda573d16b061ba7e68da55d7345657199366fc25d key=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1075653
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=300 strokes=125 path_B=112600 snapshot_B=44200 peak_snapshot_B=1768 cumulative_lists_B=259600 peak_list_B=10384
+liftPlan changed_ordinals=24 prior=474 current=474 union_tiles=540 old_only=66 new_only=66 rows=94 box_reads_B=221700 row_probes=456055 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=490045 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28542
+liftRows builds=25 strips=2350 bucketed=24784 swept=21359 segments=93050 emitted=85990 emitted_B=7960432 packed_commands=62365 clears=3429 packed_B=7019096 peak_strip_B=525328 peak_workspace_B=183104 peak_assembly_parts_B=1210485
+lift24Repair tiles=540 departure=66 selection_B=2424 plan_B=490045 fetched_B=242600 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=200 final=1 wrong_frame_refused=2 selector=1 test_copy_B=29819 test_hash_B=29755 test_buffer_B=29636
+liftLiveFinal arm=B selector_B=183 rgb_B=29636 changed=20831 viewer_copy_B=414720 both_B=203846 frame=200 cumulative_B=899570 preflight_hash_B=29604 viewer_B=20736200 receipts_B=96
+liftStore arm=B key=fdf9b40ef87b139093e3c165c4a22234bd59eee47708d01592bf6c236ec3e9bd tiles=8100 replaced=540 untouched=7560 prior_B=6201768 source_B=7188480 verify_source_B=7188480 address_reads_B=6480 raw_B=3870720 verified=138240 validate_read_B=703562 hash_B=7741440 zstd1_B=703562 literals=0 new_payload_B=703562 new_heap_B=707296 retired_B=734246 retired_heap_B=737856 stage_directory_B=30240 staged_B=737536 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5670383 heap_B=5717408 retained_B=6171208 phase_peak_B=7168064 lifetime_peak_B=7168064 under16MiB=1
+liftStoreInput arm=B frame=200 planes_B=7188480 selection_B=2424 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=B frame=200 binding_B=488 support_B=292804 store_B=6171208 total_B=6464500 wire_B=203846 support=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=200 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=200 sites=2073600 compared=2073600 cells=12580 changed=43572 compare_read_B=12441600 changed_read_B=261432 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14683823 encoder_peak_B=582696 correction_assembly_B=427847 packet_hash_B=690909 pilot_B=508998 correction_B=67602 labels_B=114405 compact_copy_B=691005 input_B=20736480 park_B=691285 viewer_B=200 retained_B=691485 fixed_B=784 extra_peak_B=17781364 phase_peak_B=38517844
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=199 consume=1 sites=2073600 read_B=707082 packet_hash_B=706986 decode_calls=3 zstd_decodes=3 decoded_B=14701009 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=49186 patch_read_B=147558 patch_write_B=147558 patch_directory_B=259224 plain_hash_B=20736000 input_B=707562 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21181817 phase_peak_B=21889379
+liftStoreBegin arm=B frame=199 key=755109dddf5812fcafb7cceead2f0394573756ad1dd36eb7f0b42f6da187abde
+lift24Budget phase=B limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=B frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=f3a3b5436478030175daf7a169aed2be1a7f77ddb135c00c687d1c5be848561a
+lift24SDKBatch arm=B frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=7d1f580cd1290f818a9657d8df0f248e92976008eba78285f44776c9437267ac
+lift24SDKBatch arm=B frame=199 ticks=16 first=2340485000 last=2351755000 snapshot_B=4210460 capacity_B=4210460 hash=311a7e1ed670b7f093bd3ff16385a0cd196e20c4a946e6420de0ac5350856b7a
+liftReplayTap width=64 height=2016 labels=129024 commands=2236 visited=2072 dead=142 fill=52931 mask=11201 alpha=19424 claimed=67574 claimedZero=0 plane_B=516096 copy_B=516096
+liftStoreSelected key=762f29530962b877a131d60a0a7be8b2b715506c9ca32aa903cb78bd04e3e493 tiles=504 sites=129024 address_reads_B=4032 directory_B=28224 read_B=765383 literals=0 decoded_B=3612672 hash_B=3612672 emitted_B=3612672 scratch_B=103232 phase_peak_B=6342536
+liftLiveControls frame=199 final=0 wrong_frame_refused=2 selector=0 test_copy_B=184909 test_hash_B=184845 test_buffer_B=181251
+liftLivePreview arm=B restored=129024 selected_B=3612672 rgb_B=181251 labels_B=3658 total_B=184909 frame=199 cumulative_B=891991 before_side_raster=1
+lift24Preview arm=B frame=199 local=1 RGB=c654696df7124d82c8748e4f6580e568702c692a20be3f1edd2dad5500f028fe owners=d417ca9b92ca5eb43b4534e6a885579b58a6626918cb3121e6feb14288cc82c1 bank_B=2115176 beforeSides_KiB=538376
+liftReplay arm=B frame=199 width=64 height=2016 pixels=129024 pilot_B=16640 side_B=16640 light_peak_B=4452780 peak_B=4490196
+lift24Render arm=B frame=199 builds=25 sites=129024 segments=92109 commands=57982 strip_payload_B=6650800 peak_strip_capacity_B=502048 bank_peak_B=2115176 bank_copy_B=2112720 replay_peak_B=4490196 donor_copy_B=0 scatter_B=0 local_planes_B=6709248 output_B=6709248 final=65dcffae59a608b7d701461d0cb886ed7cd91c37381b4428bc4771955917ec60
+liftSuccessor prior=9ed0348c4e40f7267fc4b5fa12835e71541c796da1989320523852574706e4a8 key=3ed3b9c67fa7dbe6f09b3087cc614714514eb3f33a4a1e29043a5974d553ac68 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1073349
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=275 strokes=125 path_B=106200 snapshot_B=41500 peak_snapshot_B=1660 cumulative_lists_B=255200 peak_list_B=10208
+liftPlan changed_ordinals=24 prior=444 current=444 union_tiles=504 old_only=60 new_only=60 rows=88 box_reads_B=221700 row_probes=454429 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=487741 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28591
+liftRows builds=25 strips=2200 bucketed=23520 swept=19670 segments=92109 emitted=79895 emitted_B=7554488 packed_commands=57982 clears=3399 packed_B=6650800 peak_strip_B=502352 peak_workspace_B=200496 peak_assembly_parts_B=1182225
+lift24Repair tiles=504 departure=60 selection_B=2256 plan_B=487741 fetched_B=236200 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=199 final=1 wrong_frame_refused=2 selector=1 test_copy_B=38469 test_hash_B=38405 test_buffer_B=38285
+liftLiveFinal arm=B selector_B=184 rgb_B=38285 changed=25394 viewer_copy_B=387072 both_B=223378 frame=199 cumulative_B=930460 preflight_hash_B=38253 viewer_B=20736200 receipts_B=96
+liftStore arm=B key=755109dddf5812fcafb7cceead2f0394573756ad1dd36eb7f0b42f6da187abde tiles=8100 replaced=504 untouched=7596 prior_B=6239304 source_B=6709248 verify_source_B=6709248 address_reads_B=6048 raw_B=3612672 verified=129024 validate_read_B=737683 hash_B=7225344 zstd1_B=737683 literals=0 new_payload_B=737683 new_heap_B=741440 retired_B=765383 retired_heap_B=768640 stage_directory_B=28224 staged_B=769664 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5711157 heap_B=5758304 retained_B=6212104 phase_peak_B=7237728 lifetime_peak_B=7237728 under16MiB=1
+liftStoreInput arm=B frame=199 planes_B=6709248 selection_B=2256 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=B frame=199 binding_B=488 support_B=292804 store_B=6212104 total_B=6505396 wire_B=223378 support=3ed3b9c67fa7dbe6f09b3087cc614714514eb3f33a4a1e29043a5974d553ac68 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=199 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=199 sites=2073600 compared=2073600 cells=12634 changed=48248 compare_read_B=12441600 changed_read_B=289488 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14698017 encoder_peak_B=582696 correction_assembly_B=442041 packet_hash_B=702544 pilot_B=511775 correction_B=76628 labels_B=114237 compact_copy_B=702640 input_B=20736480 park_B=702920 viewer_B=200 retained_B=703120 fixed_B=784 extra_peak_B=17793167 phase_peak_B=38529647
+liftWindow arm=B first=198 frames=4 producer_B=25894352 viewer_B=2780870 wire_B=832208 peak_KiB=538376
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=0 sites=2073600 read_B=679488 packet_hash_B=679392 decode_calls=3 zstd_decodes=3 decoded_B=14667939 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=38468 patch_read_B=115404 patch_write_B=115404 patch_directory_B=259224 plain_hash_B=20736000 input_B=679968 park_B=679768 viewer_B=20736200 retained_B=21415968 fixed_B=784 extra_peak_B=21148747 phase_peak_B=21828715
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=338255872 requested_room_B=529331200
+liftStoreVisit key=7ce264a354d8f366254d1c20de449df9511f3e193ddfa714b776d0a1695d06f1 tiles=8100 sites=2073600 read_B=5622612 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=388026368 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=148c83b2dbc1c1808d8af325280868d009995dddec5b0c7e79e703436e9589fb
+lift24SDKBatch arm=checkSupport frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=49e0a949b0f641d5e3d9ebc051edfc064c0dcc84d40268f0ddcef88ed55739ef
+lift24SDKBatch arm=checkSupport frame=201 ticks=16 first=2364005000 last=2375275000 snapshot_B=4210460 capacity_B=4210460 hash=03cae46d2185840f8b5352b0590ea4962675791922c362cf585f4014899496a7
+liftSupportFresh key=3dc81f7b21b0416dc483d19d87408eb750707db8833b0fa0dbe1ce2222e46d74 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102061
+lift24SDKBatch arm=B frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=148c83b2dbc1c1808d8af325280868d009995dddec5b0c7e79e703436e9589fb
+lift24SDKBatch arm=B frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=49e0a949b0f641d5e3d9ebc051edfc064c0dcc84d40268f0ddcef88ed55739ef
+lift24Check arm=B frame=201 n=8
+progressExact frame=201 n=8 RGB=010c07d24854a79426071ee082f0b7b89d12ee9a774f5748587b84c6a6644fef owners=70193e8e635c91587d7d2d38982d81567f3df0747dd91b3d2e8fccff3692926d hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=B frame=201 ticks=8 first=2364005000 last=2367435000 snapshot_B=2105404 capacity_B=2105404 hash=8fb94ae009e68199f147166cd205290b92c1c504494daf2c60cc0d41a126e499
+lift24SDKBatch arm=B frame=201 ticks=8 first=2367925000 last=2371355000 snapshot_B=2105404 capacity_B=2105404 hash=d8deedf32d24fff63813402201cc7cb4d9c2bb0360f00936d2712aeb854c46a3
+lift24SDKBatch arm=B frame=201 ticks=8 first=2371845000 last=2375275000 snapshot_B=2105404 capacity_B=2105404 hash=be71c7c2ba77bba3003152806d971c3b75f3fe3329be8f2b16867a1bdbb41094
+lift24Check arm=B frame=201 n=24
+progressExact frame=201 n=24 RGB=3d140cb2c4d428eb8ef0e8d227d995599cd9566825ff1cb0914bca3d98c54b3a owners=70193e8e635c91587d7d2d38982d81567f3df0747dd91b3d2e8fccff3692926d hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=B frame=201 dense_builds=33 dense_pixels=68428800 segments=4622964 commands=1523995 dense_walk=390142720 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=B frame=201 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=B frame=201 decoded_window_B=23516870 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=274841600 requested_room_B=100663296
+liftRestore frame=200 consume=0 sites=2073600 read_B=691005 packet_hash_B=690909 decode_calls=3 zstd_decodes=3 decoded_B=14683823 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=43572 patch_read_B=130716 patch_write_B=130716 patch_directory_B=259224 plain_hash_B=20736000 input_B=691485 park_B=691285 viewer_B=20736200 retained_B=21427485 fixed_B=784 extra_peak_B=21164631 phase_peak_B=21856116
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=274841600 requested_room_B=529331200
+liftStoreVisit key=fdf9b40ef87b139093e3c165c4a22234bd59eee47708d01592bf6c236ec3e9bd tiles=8100 sites=2073600 read_B=5670383 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=374382592 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=3688d9236604c95412e45f905d16c88643291c5549119f2f60e843382898a92b
+lift24SDKBatch arm=checkSupport frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=b42443090757594447ef9e522320a38cef1c6cbe754e0bb65cf2a0ec3718ae33
+lift24SDKBatch arm=checkSupport frame=200 ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=b5c000c307fd30d9950c5e166d67535d6131c9930ec9faf689bf2d71c3df8c94
+liftSupportFresh key=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102025
+lift24SDKBatch arm=B frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=3688d9236604c95412e45f905d16c88643291c5549119f2f60e843382898a92b
+lift24SDKBatch arm=B frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=b42443090757594447ef9e522320a38cef1c6cbe754e0bb65cf2a0ec3718ae33
+lift24Check arm=B frame=200 n=8
+progressExact frame=200 n=8 RGB=9019c183f9ebe3cf27bdbc0f1395b3100d3767abd1c5618fcee4497b2c123a54 owners=331a20ed4edce7717375b10cfb0d454e703a46de619eb27678e3dce5e623974f hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=B frame=200 ticks=8 first=2352245000 last=2355675000 snapshot_B=2105404 capacity_B=2105404 hash=0017d6480ad50fd1387a563830d02172993ce883b860c37120d7d4d45aad99e2
+lift24SDKBatch arm=B frame=200 ticks=8 first=2356165000 last=2359595000 snapshot_B=2105404 capacity_B=2105404 hash=9de8d781d94068398933a02cf27e468b9802831631eada6706f4a1f96547ee64
+lift24SDKBatch arm=B frame=200 ticks=8 first=2360085000 last=2363515000 snapshot_B=2105404 capacity_B=2105404 hash=96f46595e3081e288d3126e676913c4f6533f782f561c891b9c10e0bb95305f0
+lift24Check arm=B frame=200 n=24
+progressExact frame=200 n=24 RGB=c0a8ba6791148128c0aa73b9a38d434374595ed00626f48f3fb9ee19659be89f owners=331a20ed4edce7717375b10cfb0d454e703a46de619eb27678e3dce5e623974f hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=B frame=200 dense_builds=33 dense_pixels=68428800 segments=4622129 commands=1523541 dense_walk=390026496 overflows=6 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=B frame=200 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=B frame=200 decoded_window_B=23516870 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=199 consume=0 sites=2073600 read_B=702640 packet_hash_B=702544 decode_calls=3 zstd_decodes=3 decoded_B=14698017 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=48248 patch_read_B=144744 patch_write_B=144744 patch_directory_B=259224 plain_hash_B=20736000 input_B=703120 park_B=702920 viewer_B=20736200 retained_B=21439120 fixed_B=784 extra_peak_B=21178825 phase_peak_B=21881945
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=338255872 requested_room_B=529331200
+liftStoreVisit key=755109dddf5812fcafb7cceead2f0394573756ad1dd36eb7f0b42f6da187abde tiles=8100 sites=2073600 read_B=5711157 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=388026368 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=f3a3b5436478030175daf7a169aed2be1a7f77ddb135c00c687d1c5be848561a
+lift24SDKBatch arm=checkSupport frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=7d1f580cd1290f818a9657d8df0f248e92976008eba78285f44776c9437267ac
+lift24SDKBatch arm=checkSupport frame=199 ticks=16 first=2340485000 last=2351755000 snapshot_B=4210460 capacity_B=4210460 hash=311a7e1ed670b7f093bd3ff16385a0cd196e20c4a946e6420de0ac5350856b7a
+liftSupportFresh key=3ed3b9c67fa7dbe6f09b3087cc614714514eb3f33a4a1e29043a5974d553ac68 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102086
+lift24SDKBatch arm=B frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=f3a3b5436478030175daf7a169aed2be1a7f77ddb135c00c687d1c5be848561a
+lift24SDKBatch arm=B frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=7d1f580cd1290f818a9657d8df0f248e92976008eba78285f44776c9437267ac
+lift24Check arm=B frame=199 n=8
+progressExact frame=199 n=8 RGB=005e443723495160be2e503f741586cfd278bcc0bad258c48381b234e03bee13 owners=d5634b2a84b134e996e5966fdec65fb4a0b027d2db833b6bc1c073b6f3d20ebc hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=B frame=199 ticks=8 first=2340485000 last=2343915000 snapshot_B=2105404 capacity_B=2105404 hash=e1e040121e265b3f33645a2177571ec453b65380e9ff6b73b7263f71c2567b80
+lift24SDKBatch arm=B frame=199 ticks=8 first=2344405000 last=2347835000 snapshot_B=2105404 capacity_B=2105404 hash=9ec9a1f9ee2c31e34988b28f370ef5a3935f3d96b9cb74d702554483d30479b4
+lift24SDKBatch arm=B frame=199 ticks=8 first=2348325000 last=2351755000 snapshot_B=2105404 capacity_B=2105404 hash=89962670675dc0825b6da6897d517dc59a82c3858f2d54a1d6991645aa42178c
+lift24Check arm=B frame=199 n=24
+progressExact frame=199 n=24 RGB=699805268c8f92c444d953f94367f15466b2e647586d200f1fa34bfa69ced167 owners=d5634b2a84b134e996e5966fdec65fb4a0b027d2db833b6bc1c073b6f3d20ebc hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=B frame=199 dense_builds=33 dense_pixels=68428800 segments=4622255 commands=1513782 dense_walk=387528192 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=B frame=199 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=B frame=199 decoded_window_B=23516870 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=274841600 requested_room_B=100663296
+liftRestore frame=198 consume=0 sites=2073600 read_B=705817 packet_hash_B=705721 decode_calls=3 zstd_decodes=3 decoded_B=14705976 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=50736 patch_read_B=152208 patch_write_B=152208 patch_directory_B=259224 plain_hash_B=20736000 input_B=706297 park_B=706097 viewer_B=20736200 retained_B=21442297 fixed_B=784 extra_peak_B=21186784 phase_peak_B=21893081
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=274841600 requested_room_B=529331200
+liftStoreVisit key=bf28fb361c6aba20f3093a7fba2e07f5ba753708dd5c12a39e9d73829462d2e3 tiles=8100 sites=2073600 read_B=5713552 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=374382592 requested_room_B=69631432
+lift24SDK package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=9afa7b2d5cd472d64b7680d56e3f621a33ec912e3b2435ecf241f9b79c5c4264
+lift24SDKBatch arm=checkSupport frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=2fc95f4c3ad39d7a964b78e6328914af1bd0efe95f6dc82ad419d358f2ad15c6
+lift24SDKBatch arm=checkSupport frame=198 ticks=16 first=2328725000 last=2339995000 snapshot_B=4210460 capacity_B=4210460 hash=3a443901d72482400bc5e0afbb392d050f575db49637bd3bbd1402e76f403291
+liftSupportFresh key=7c73b604e039258f67b31f77df1d79358cabf453b7ee512d7448d2f7497a4872 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102137
+lift24SDKBatch arm=B frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=9afa7b2d5cd472d64b7680d56e3f621a33ec912e3b2435ecf241f9b79c5c4264
+lift24SDKBatch arm=B frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=2fc95f4c3ad39d7a964b78e6328914af1bd0efe95f6dc82ad419d358f2ad15c6
+lift24Check arm=B frame=198 n=8
+progressExact frame=198 n=8 RGB=43f33b5c19548af82eb9638f3ac61f840f2efaa72cf5f3046337283befdeedc0 owners=9b0e56c64864e6585bf5a921f2e3e2a94d99d09bada4250fd2b19efd091438e7 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=B frame=198 ticks=8 first=2328725000 last=2332155000 snapshot_B=2105404 capacity_B=2105404 hash=9c53da493dc505e34cc7687d8a1fc447fa2367a669e20da13dc71a6ba627abf1
+lift24SDKBatch arm=B frame=198 ticks=8 first=2332645000 last=2336075000 snapshot_B=2105404 capacity_B=2105404 hash=81a76cafd435c455f0b73a1781522d6f65815a2dbd3857943a11d04d697be0f6
+lift24SDKBatch arm=B frame=198 ticks=8 first=2336565000 last=2339995000 snapshot_B=2105404 capacity_B=2105404 hash=02407066e24712c15ced4b7a1fa4ee9f067c7b6e7adc2ed26549e5b1c924aeb6
+lift24Check arm=B frame=198 n=24
+progressExact frame=198 n=24 RGB=0a0779ef1d4659f91720b95a44b59960851f17a4eb3b8cb2621e8795b7dd9400 owners=9b0e56c64864e6585bf5a921f2e3e2a94d99d09bada4250fd2b19efd091438e7 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=B frame=198 dense_builds=33 dense_pixels=68428800 segments=4622269 commands=1505124 dense_walk=385311744 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=B frame=198 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=B frame=198 decoded_window_B=23516870 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=0 sites=2073600 read_B=679488 packet_hash_B=679392 decode_calls=3 zstd_decodes=3 decoded_B=14667939 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=38468 patch_read_B=115404 patch_write_B=115404 patch_directory_B=259224 plain_hash_B=20736000 input_B=679968 park_B=679768 viewer_B=20736200 retained_B=21415968 fixed_B=784 extra_peak_B=21148747 phase_peak_B=21828715
+liftSeek arm=B frame=201 decoded_window_B=23516870 revisit=1
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=198 consume=0 sites=2073600 read_B=705817 packet_hash_B=705721 decode_calls=3 zstd_decodes=3 decoded_B=14705976 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=50736 patch_read_B=152208 patch_write_B=152208 patch_directory_B=259224 plain_hash_B=20736000 input_B=706297 park_B=706097 viewer_B=20736200 retained_B=21442297 fixed_B=784 extra_peak_B=21186784 phase_peak_B=21893081
+liftSeek arm=B frame=198 decoded_window_B=23516870 revisit=1
+liftParkWindow arm=B retained_B=2780870 active_B=23516870 edit_codec_peak_B=40617622 seek_codec_peak_B=23967654 seeks=6
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=338255872 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=200 consume=1 sites=2073600 read_B=691005 packet_hash_B=690909 decode_calls=3 zstd_decodes=3 decoded_B=14683823 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=43572 patch_read_B=130716 patch_write_B=130716 patch_directory_B=259224 plain_hash_B=20736000 input_B=691485 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21164631 phase_peak_B=21856116
+liftStoreBegin arm=C frame=200 key=3e5e2051e160559f449883a1186b9dff34ede057049a7cf6445fefca1225e603
+lift24Budget phase=C limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=C frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=979b64f98e2a957834267da6736642ec94eff579af470d7ef9fd33a548a90367
+lift24SDKBatch arm=C frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=5f8732bfbd05e2118c88eb5c2263ee8ab0f2adbd724ed6ed5f8955b3ec83b0a4
+lift24SDKBatch arm=C frame=200 ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=35c47079d3bc3b4b44d93fdeff329b10e8040489d82f11915e19760df97265ce
+liftReplayTap width=64 height=2032 labels=130048 commands=2398 visited=2248 dead=144 fill=60367 mask=11807 alpha=21040 claimed=75924 claimedZero=0 plane_B=520192 copy_B=520192
+liftStoreSelected key=fdf9b40ef87b139093e3c165c4a22234bd59eee47708d01592bf6c236ec3e9bd tiles=508 sites=130048 address_reads_B=4064 directory_B=28448 read_B=701834 literals=0 decoded_B=3641344 hash_B=3641344 emitted_B=3641344 scratch_B=103232 phase_peak_B=6274440
+liftLiveControls frame=200 final=0 wrong_frame_refused=2 selector=0 test_copy_B=155416 test_hash_B=155352 test_buffer_B=150987
+liftLivePreview arm=C restored=130048 selected_B=3641344 rgb_B=150987 labels_B=4429 total_B=155416 frame=200 cumulative_B=1054986 before_side_raster=1
+lift24Preview arm=C frame=200 local=1 RGB=48ae43614f88d5cfef6a9e00e732a96686b04f0093c24379b24cdd1f53b58add owners=7c99c65ace446d827ed8c6306bab3462c14a927ee9f48d4ef478563eb329ad3b bank_B=2215776 beforeSides_KiB=538376
+liftReplay arm=C frame=200 width=64 height=2032 pixels=130048 pilot_B=16770 side_B=16770 light_peak_B=4597484 peak_B=4635160
+lift24Render arm=C frame=200 builds=25 sites=130048 segments=93050 commands=62087 strip_payload_B=6961352 peak_strip_capacity_B=524704 bank_peak_B=2215776 bank_copy_B=2213320 replay_peak_B=4635160 donor_copy_B=0 scatter_B=0 local_planes_B=6762496 output_B=6762496 final=19eae20b36a63f8176071c4219f9c36b2a28328d6989025c90edb272efe8f9b6
+liftSuccessor prior=1f6d6c445872e81fbb85069609da57ff726d0028640ebdcf8670efd6d28ece04 key=26c583ee150e684a51bd0fed36f5eb59e203a0610d88147f4f3ebd6922cbab2e retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1073349
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=300 strokes=125 path_B=112600 snapshot_B=44200 peak_snapshot_B=1768 cumulative_lists_B=259600 peak_list_B=10384
+liftPlan changed_ordinals=24 prior=474 current=472 union_tiles=508 old_only=36 new_only=34 rows=89 box_reads_B=221700 row_probes=456023 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=487741 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28539
+liftRows builds=25 strips=2225 bucketed=24786 swept=21361 segments=93050 emitted=85712 emitted_B=7918688 packed_commands=62087 clears=2412 packed_B=6961352 peak_strip_B=525008 peak_workspace_B=183092 peak_assembly_parts_B=1208205
+lift24Repair tiles=508 departure=36 selection_B=2176 plan_B=487741 fetched_B=242600 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=200 final=1 wrong_frame_refused=2 selector=1 test_copy_B=29799 test_hash_B=29735 test_buffer_B=29614
+liftLiveFinal arm=C selector_B=185 rgb_B=29614 changed=20944 viewer_copy_B=390144 both_B=185215 frame=200 cumulative_B=1084785 preflight_hash_B=29582 viewer_B=20736200 receipts_B=96
+liftStore arm=C key=3e5e2051e160559f449883a1186b9dff34ede057049a7cf6445fefca1225e603 tiles=8100 replaced=508 untouched=7592 prior_B=6171208 source_B=6762496 verify_source_B=6762496 address_reads_B=6096 raw_B=3641344 verified=130048 validate_read_B=711908 hash_B=7282688 zstd1_B=711908 literals=0 new_payload_B=711908 new_heap_B=715712 retired_B=701834 retired_heap_B=705456 stage_directory_B=28448 staged_B=744160 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5680457 heap_B=5727664 retained_B=6181464 phase_peak_B=7144128 lifetime_peak_B=7168064 under16MiB=1
+liftStoreInput arm=C frame=200 planes_B=6762496 selection_B=2176 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=C frame=200 binding_B=488 support_B=292804 store_B=6181464 total_B=6474756 wire_B=185215 support=26c583ee150e684a51bd0fed36f5eb59e203a0610d88147f4f3ebd6922cbab2e peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=200 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=200 sites=2073600 compared=2073600 cells=12591 changed=43685 compare_read_B=12441600 changed_read_B=262110 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14684191 encoder_peak_B=582696 correction_assembly_B=428215 packet_hash_B=692967 pilot_B=510804 correction_B=67501 labels_B=114758 compact_copy_B=693063 input_B=20736480 park_B=693343 viewer_B=200 retained_B=693543 fixed_B=784 extra_peak_B=17783069 phase_peak_B=38519549
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=1 sites=2073600 read_B=679488 packet_hash_B=679392 decode_calls=3 zstd_decodes=3 decoded_B=14667939 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=38468 patch_read_B=115404 patch_write_B=115404 patch_directory_B=259224 plain_hash_B=20736000 input_B=679968 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21148747 phase_peak_B=21828715
+liftStoreBegin arm=C frame=201 key=2678f47b8ac2a45cd405c40df2803370723d717ababa7b639b4cb26954d3f61a
+lift24Budget phase=C limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=C frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=5423c6180bbbfc038e241b2bb8effe410fd1f41c65739029989847eff241f2e4
+lift24SDKBatch arm=C frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=f3f3b1c3c6f8426837fc80d6226c89b3cb25d4616cb30d204924f048f68bb262
+lift24SDKBatch arm=C frame=201 ticks=16 first=2364005000 last=2375275000 snapshot_B=4210460 capacity_B=4210460 hash=b74c0e41e2b713e5e81c4631dcb273e98df1c10bbed745bf820af4d0ace2dd11
+liftReplayTap width=64 height=2080 labels=133120 commands=2555 visited=2403 dead=159 fill=64179 mask=12232 alpha=21536 claimed=80225 claimedZero=0 plane_B=532480 copy_B=532480
+liftStoreSelected key=7ce264a354d8f366254d1c20de449df9511f3e193ddfa714b776d0a1695d06f1 tiles=520 sites=133120 address_reads_B=4160 directory_B=29120 read_B=660720 literals=0 decoded_B=3727360 hash_B=3727360 emitted_B=3727360 scratch_B=103232 phase_peak_B=6226968
+liftLiveControls frame=201 final=0 wrong_frame_refused=2 selector=0 test_copy_B=149401 test_hash_B=149337 test_buffer_B=144796
+liftLivePreview arm=C restored=133120 selected_B=3727360 rgb_B=144796 labels_B=4605 total_B=149401 frame=201 cumulative_B=1014197 before_side_raster=1
+lift24Preview arm=C frame=201 local=1 RGB=a608ee27d8901a4952c1e2def5f5a33dab7987caa37e808579fba88c8cef1c62 owners=e0e89989a0a2ebf7705d5d99804c34f9fab808f101b093d9e1f7d98050d4cab2 bank_B=2272984 beforeSides_KiB=538376
+liftReplay arm=C frame=201 width=64 height=2080 pixels=133120 pilot_B=17154 side_B=17154 light_peak_B=4472428 peak_B=4510872
+lift24Render arm=C frame=201 builds=25 sites=133120 segments=93269 commands=64572 strip_payload_B=7150208 peak_strip_capacity_B=543904 bank_peak_B=2272984 bank_copy_B=2270528 replay_peak_B=4510872 donor_copy_B=0 scatter_B=0 local_planes_B=6922240 output_B=6922240 final=03ebd6ded82a61d5225b62bec6be3f5e345264e1a778afd5c7244750782b2cff
+liftSuccessor prior=3dc81f7b21b0416dc483d19d87408eb750707db8833b0fa0dbe1ce2222e46d74 key=0671dea2474e0a20dc80876911f745af49144b40c18ed5c5a68ed2ab62b5ded5 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1075397
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=302 strokes=125 path_B=112600 snapshot_B=44416 peak_snapshot_B=1984 cumulative_lists_B=259600 peak_list_B=10384
+liftPlan changed_ordinals=24 prior=484 current=484 union_tiles=520 old_only=36 new_only=36 rows=91 box_reads_B=221700 row_probes=457063 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=489789 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28550
+liftRows builds=25 strips=2275 bucketed=25531 swept=22246 segments=93269 emitted=88954 emitted_B=8150608 packed_commands=64572 clears=2277 packed_B=7150208 peak_strip_B=544208 peak_workspace_B=188924 peak_assembly_parts_B=1229569
+lift24Repair tiles=520 departure=36 selection_B=2224 plan_B=489789 fetched_B=242600 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=201 final=1 wrong_frame_refused=2 selector=1 test_copy_B=21893 test_hash_B=21829 test_buffer_B=21709
+liftLiveFinal arm=C selector_B=184 rgb_B=21709 changed=15435 viewer_copy_B=399360 both_B=171294 frame=201 cumulative_B=1036090 preflight_hash_B=21677 viewer_B=20736200 receipts_B=96
+liftStore arm=C key=2678f47b8ac2a45cd405c40df2803370723d717ababa7b639b4cb26954d3f61a tiles=8100 replaced=520 untouched=7580 prior_B=6123736 source_B=6922240 verify_source_B=6922240 address_reads_B=6240 raw_B=3727360 verified=133120 validate_read_B=665348 hash_B=7454720 zstd1_B=665348 literals=0 new_payload_B=665348 new_heap_B=669136 retired_B=660720 retired_heap_B=664768 stage_directory_B=29120 staged_B=698256 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5627240 heap_B=5674304 retained_B=6128104 phase_peak_B=7050752 lifetime_peak_B=7072272 under16MiB=1
+liftStoreInput arm=C frame=201 planes_B=6922240 selection_B=2224 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=C frame=201 binding_B=488 support_B=292804 store_B=6128104 total_B=6421396 wire_B=171294 support=0671dea2474e0a20dc80876911f745af49144b40c18ed5c5a68ed2ab62b5ded5 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=201 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=201 sites=2073600 compared=2073600 cells=12405 changed=38073 compare_read_B=12441600 changed_read_B=228438 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14666808 encoder_peak_B=582696 correction_assembly_B=410832 packet_hash_B=679012 pilot_B=505298 correction_B=58933 labels_B=114877 compact_copy_B=679108 input_B=20736480 park_B=679388 viewer_B=200 retained_B=679588 fixed_B=784 extra_peak_B=17768995 phase_peak_B=38505475
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=199 consume=1 sites=2073600 read_B=702640 packet_hash_B=702544 decode_calls=3 zstd_decodes=3 decoded_B=14698017 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=48248 patch_read_B=144744 patch_write_B=144744 patch_directory_B=259224 plain_hash_B=20736000 input_B=703120 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21178825 phase_peak_B=21881945
+liftStoreBegin arm=C frame=199 key=02aba77bb73a3a98a6c5f64177defced0b8c5392ce2ba90b5490cf5c939fcbac
+lift24Budget phase=C limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=C frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=0fb41d0283ca23d3b1f01bff9a9281ad5c594dbea97c40c6b9c5ce57ebea3b73
+lift24SDKBatch arm=C frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=5f227f75d3709eabe4df58f53c42a7c3517cb7340e380dde4021e9253ca02294
+lift24SDKBatch arm=C frame=199 ticks=16 first=2340485000 last=2351755000 snapshot_B=4210460 capacity_B=4210460 hash=14b3eceaa09c388325e00618ab01da7771c88fe32e12038b74132a398d3ae603
+liftReplayTap width=64 height=1896 labels=121344 commands=2216 visited=2072 dead=134 fill=53226 mask=11095 alpha=20160 claimed=68310 claimedZero=0 plane_B=485376 copy_B=485376
+liftStoreSelected key=755109dddf5812fcafb7cceead2f0394573756ad1dd36eb7f0b42f6da187abde tiles=474 sites=121344 address_reads_B=3792 directory_B=26544 read_B=736063 literals=0 decoded_B=3397632 hash_B=3397632 emitted_B=3397632 scratch_B=103232 phase_peak_B=6315336
+liftLiveControls frame=199 final=0 wrong_frame_refused=2 selector=0 test_copy_B=163332 test_hash_B=163268 test_buffer_B=159195
+liftLivePreview arm=C restored=121344 selected_B=3397632 rgb_B=159195 labels_B=4137 total_B=163332 frame=199 cumulative_B=1093792 before_side_raster=1
+lift24Preview arm=C frame=199 local=1 RGB=4894ce412ab3fce052315b3a9c2e1e2c531cadfe9c167bf2a56a9224573eb4b7 owners=103962580704e3eb22a3c3b6437191a432f4c7f7984e807d6f5f29b796f9417d bank_B=2118216 beforeSides_KiB=538376
+liftReplay arm=C frame=199 width=64 height=1896 pixels=121344 pilot_B=15680 side_B=15680 light_peak_B=4618284 peak_B=4653780
+lift24Render arm=C frame=199 builds=25 sites=121344 segments=92109 commands=57771 strip_payload_B=6653536 peak_strip_capacity_B=516544 bank_peak_B=2118216 bank_copy_B=2115760 replay_peak_B=4653780 donor_copy_B=0 scatter_B=0 local_planes_B=6309888 output_B=6309888 final=c1ecfedd4d75eef6d18e7ba2c9d0e057975b42aa9cbd4adb0dd310be260afcc2
+liftSuccessor prior=3ed3b9c67fa7dbe6f09b3087cc614714514eb3f33a4a1e29043a5974d553ac68 key=85c7edab1a45a3ee008091ab1f394611a506edb19eb61b20aceae8a3849ebf49 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1073221
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=275 strokes=125 path_B=106200 snapshot_B=41500 peak_snapshot_B=1660 cumulative_lists_B=255200 peak_list_B=10208
+liftPlan changed_ordinals=24 prior=444 current=444 union_tiles=474 old_only=30 new_only=30 rows=83 box_reads_B=221700 row_probes=454430 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=487613 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28596
+liftRows builds=25 strips=2075 bucketed=23512 swept=19662 segments=92109 emitted=79684 emitted_B=7572224 packed_commands=57771 clears=2384 packed_B=6653536 peak_strip_B=516848 peak_workspace_B=180968 peak_assembly_parts_B=1197157
+lift24Repair tiles=474 departure=30 selection_B=2016 plan_B=487613 fetched_B=236200 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=199 final=1 wrong_frame_refused=2 selector=1 test_copy_B=38869 test_hash_B=38805 test_buffer_B=38685
+liftLiveFinal arm=C selector_B=184 rgb_B=38685 changed=25566 viewer_copy_B=364032 both_B=202201 frame=199 cumulative_B=1132661 preflight_hash_B=38653 viewer_B=20736200 receipts_B=96
+liftStore arm=C key=02aba77bb73a3a98a6c5f64177defced0b8c5392ce2ba90b5490cf5c939fcbac tiles=8100 replaced=474 untouched=7626 prior_B=6212104 source_B=6309888 verify_source_B=6309888 address_reads_B=5688 raw_B=3397632 verified=121344 validate_read_B=744868 hash_B=6795264 zstd1_B=744868 literals=0 new_payload_B=744868 new_heap_B=748672 retired_B=736063 retired_heap_B=739712 stage_directory_B=26544 staged_B=775216 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5719962 heap_B=5767264 retained_B=6221064 phase_peak_B=7216080 lifetime_peak_B=7237728 under16MiB=1
+liftStoreInput arm=C frame=199 planes_B=6309888 selection_B=2016 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=C frame=199 binding_B=488 support_B=292804 store_B=6221064 total_B=6514356 wire_B=202201 support=85c7edab1a45a3ee008091ab1f394611a506edb19eb61b20aceae8a3849ebf49 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=199 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=199 sites=2073600 compared=2073600 cells=12645 changed=48420 compare_read_B=12441600 changed_read_B=290520 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14698564 encoder_peak_B=582696 correction_assembly_B=442588 packet_hash_B=704908 pilot_B=513188 correction_B=76976 labels_B=114840 compact_copy_B=705004 input_B=20736480 park_B=705284 viewer_B=200 retained_B=705484 fixed_B=784 extra_peak_B=17794928 phase_peak_B=38531408
+lift24Budget phase=restore limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=198 consume=1 sites=2073600 read_B=705817 packet_hash_B=705721 decode_calls=3 zstd_decodes=3 decoded_B=14705976 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=50736 patch_read_B=152208 patch_write_B=152208 patch_directory_B=259224 plain_hash_B=20736000 input_B=706297 park_B=280 viewer_B=20736200 retained_B=20736480 fixed_B=784 extra_peak_B=21186784 phase_peak_B=21893081
+liftStoreBegin arm=C frame=198 key=9db3693eb0c8d07b6a28aa762a2e0d5f4e7ed3fab6429a69b93060384089a7e0
+lift24Budget phase=C limit_B=1073741824 current_AS_B=338255872 requested_room_B=362807296
+lift24SDKBatch arm=C frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=af8d757ee1f4c7ee2d3ba752afabb0afd691e995764cbee708eebf6596aba437
+lift24SDKBatch arm=C frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=7f9195a1666229ceef9ef872ebf8e9895a12545686359c24ba7081db5d60335f
+lift24SDKBatch arm=C frame=198 ticks=16 first=2328725000 last=2339995000 snapshot_B=4210460 capacity_B=4210460 hash=599bd3dd1d85aebbda749f7b366a20443ef784b918b9eaa237233abdce1d6c1c
+liftReplayTap width=64 height=1700 labels=108800 commands=1936 visited=1807 dead=135 fill=44235 mask=10483 alpha=18288 claimed=58249 claimedZero=0 plane_B=435200 copy_B=435200
+liftStoreSelected key=bf28fb361c6aba20f3093a7fba2e07f5ba753708dd5c12a39e9d73829462d2e3 tiles=425 sites=108800 address_reads_B=3400 directory_B=23800 read_B=731922 literals=0 decoded_B=3046400 hash_B=3046400 emitted_B=3046400 scratch_B=103232 phase_peak_B=6317368
+liftLiveControls frame=198 final=0 wrong_frame_refused=2 selector=0 test_copy_B=161335 test_hash_B=161271 test_buffer_B=157632
+liftLivePreview arm=C restored=108800 selected_B=3046400 rgb_B=157632 labels_B=3703 total_B=161335 frame=198 cumulative_B=1089828 before_side_raster=1
+lift24Preview arm=C frame=198 local=1 RGB=8904cf192117fc7e4a69c300c4b676eb246da12905d82d6f7a1b37ec28fb1ab2 owners=88a36ca0114db3b0755b8ca5d66c693b213f39b56edd5cafb3479c6772ce8590 bank_B=1976304 beforeSides_KiB=538376
+liftReplay arm=C frame=198 width=64 height=1700 pixels=108800 pilot_B=14111 side_B=14111 light_peak_B=4459172 peak_B=4491530
+lift24Render arm=C frame=198 builds=25 sites=108800 segments=89969 commands=51498 strip_payload_B=6198132 peak_strip_capacity_B=493104 bank_peak_B=1976304 bank_copy_B=1973848 replay_peak_B=4491530 donor_copy_B=0 scatter_B=0 local_planes_B=5657600 output_B=5657600 final=89fb6f92c928e9060b2086726fde6481472195cdfb7bf0b1b5a7d199915aab38
+liftSuccessor prior=7c73b604e039258f67b31f77df1d79358cabf453b7ee512d7448d2f7497a4872 key=f5b9018cc509dc819519c9ad6c2025a2e53615c0fff855364eb7b4f319a817f6 retained_ordinals=2193 replaced_ordinals=24 replaced_boxes=600 mask_read_B=2217 inherited_read_B=289476 replacement_read_B=3168 records_written_B=292644 proof_input_B=292644 key_input_B=192 extra_expansions=0 extra_draw_hashes=0 retained_B=292804 plan_and_both_supports_B=1073221
+liftGather role=discovery calls=25 draws=600 strokes=150 path_B=130000 snapshot_B=76200 peak_snapshot_B=3048 cumulative_lists_B=445100 peak_list_B=17804
+liftGather role=overlap calls=25 draws=250 strokes=100 path_B=106200 snapshot_B=38300 peak_snapshot_B=1532 cumulative_lists_B=225000 peak_list_B=9000
+liftPlan changed_ordinals=24 prior=395 current=401 union_tiles=425 old_only=24 new_only=30 rows=74 box_reads_B=221700 row_probes=452172 proof_read_B=292644 signature_read_B=70944 key_input_B=2496 replacement_init_B=3168 replacement_box_write_B=2400 replacement_capacity_B=33792 retained_B=487613 discovery_lists_B=445100 planning_bands_B=2160 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=28627
+liftRows builds=25 strips=1850 bucketed=21707 swept=17457 segments=89969 emitted=70057 emitted_B=6958280 packed_commands=51498 clears=2324 packed_B=6198132 peak_strip_B=493408 peak_workspace_B=175348 peak_assembly_parts_B=1166897
+lift24Repair tiles=425 departure=24 selection_B=1796 plan_B=487613 fetched_B=236200 support_B=292804
+lift24Budget phase=store commit limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftLiveControls frame=198 final=1 wrong_frame_refused=2 selector=1 test_copy_B=42006 test_hash_B=41942 test_buffer_B=41826
+liftLiveFinal arm=C selector_B=180 rgb_B=41826 changed=27936 viewer_copy_B=326400 both_B=203341 frame=198 cumulative_B=1131834 preflight_hash_B=41794 viewer_B=20736200 receipts_B=96
+liftStore arm=C key=9db3693eb0c8d07b6a28aa762a2e0d5f4e7ed3fab6429a69b93060384089a7e0 tiles=8100 replaced=425 untouched=7675 prior_B=6214136 source_B=5657600 verify_source_B=5657600 address_reads_B=5100 raw_B=3046400 verified=108800 validate_read_B=735978 hash_B=6092800 zstd1_B=735978 literals=0 new_payload_B=735978 new_heap_B=739400 retired_B=731922 retired_heap_B=735128 stage_directory_B=23800 staged_B=763200 fixed_scratch_B=14720 encoder_B=118056 decoder_B=95984 object_B=200 directory_B=453600 payload_B=5717608 heap_B=5764608 retained_B=6218408 phase_peak_B=7206096 lifetime_peak_B=7216960 under16MiB=1
+liftStoreInput arm=C frame=198 planes_B=5657600 selection_B=1796 previous_support_B=292804 next_support_B=292804
+liftStoreSealed arm=C frame=198 binding_B=488 support_B=292804 store_B=6218408 total_B=6511700 wire_B=203341 support=f5b9018cc509dc819519c9ad6c2025a2e53615c0fff855364eb7b4f319a817f6 peak_KiB=538376
+lift24Budget phase=park limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftParkControls frame=198 wrong_frame=1 stale_low=1 stale_high=1 stale_labels=1 decoded_B=0 attempts=4 shell_B=200
+liftPark frame=198 sites=2073600 compared=2073600 cells=12777 changed=50909 compare_read_B=12441600 changed_read_B=305454 label_copy_B=8294400 plain_hash_B=20736000 encode_calls=3 zstd_attempts=3 encode_raw_B=14706431 encoder_peak_B=582696 correction_assembly_B=450455 packet_hash_B=705130 pilot_B=510011 correction_B=80643 labels_B=114572 compact_copy_B=705226 input_B=20736480 park_B=705506 viewer_B=200 retained_B=705706 fixed_B=784 extra_peak_B=17795418 phase_peak_B=38531898
+liftWindow arm=C first=198 frames=4 producer_B=25922208 viewer_B=2784321 wire_B=762051 peak_KiB=538376
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=0 sites=2073600 read_B=679108 packet_hash_B=679012 decode_calls=3 zstd_decodes=3 decoded_B=14666808 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=38073 patch_read_B=114219 patch_write_B=114219 patch_directory_B=259224 plain_hash_B=20736000 input_B=679588 park_B=679388 viewer_B=20736200 retained_B=21415588 fixed_B=784 extra_peak_B=21147616 phase_peak_B=21827204
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=338255872 requested_room_B=529331200
+liftStoreVisit key=2678f47b8ac2a45cd405c40df2803370723d717ababa7b639b4cb26954d3f61a tiles=8100 sites=2073600 read_B=5627240 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=388026368 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=5423c6180bbbfc038e241b2bb8effe410fd1f41c65739029989847eff241f2e4
+lift24SDKBatch arm=checkSupport frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=f3f3b1c3c6f8426837fc80d6226c89b3cb25d4616cb30d204924f048f68bb262
+lift24SDKBatch arm=checkSupport frame=201 ticks=16 first=2364005000 last=2375275000 snapshot_B=4210460 capacity_B=4210460 hash=b74c0e41e2b713e5e81c4631dcb273e98df1c10bbed745bf820af4d0ace2dd11
+liftSupportFresh key=0671dea2474e0a20dc80876911f745af49144b40c18ed5c5a68ed2ab62b5ded5 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102063
+lift24SDKBatch arm=C frame=201 ticks=1 first=2363760000 last=2363760000 snapshot_B=263480 capacity_B=263480 hash=5423c6180bbbfc038e241b2bb8effe410fd1f41c65739029989847eff241f2e4
+lift24SDKBatch arm=C frame=201 ticks=8 first=2364495000 last=2374785000 snapshot_B=2105404 capacity_B=2105404 hash=f3f3b1c3c6f8426837fc80d6226c89b3cb25d4616cb30d204924f048f68bb262
+lift24Check arm=C frame=201 n=8
+progressExact frame=201 n=8 RGB=a1040832543fad6d939af028e524e99a0c5dd9e7c5977ca8acb5c79583ee8236 owners=c5fc973b1d70f9ac687187b636ed6f85620c110920b5a4fe3a376e2bd047287b hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=C frame=201 ticks=8 first=2364005000 last=2367435000 snapshot_B=2105404 capacity_B=2105404 hash=42b55fe333133773340319ff03e003c4a975ce6b13ce21b85ba1fd4b239bfe22
+lift24SDKBatch arm=C frame=201 ticks=8 first=2367925000 last=2371355000 snapshot_B=2105404 capacity_B=2105404 hash=94b818b4abc3a1d9f0ee202fe13bb65feff5c10fdd946fef875811447010a50d
+lift24SDKBatch arm=C frame=201 ticks=8 first=2371845000 last=2375275000 snapshot_B=2105404 capacity_B=2105404 hash=9369ee70fc1aef697078e54394a429afccfb5990a9c70ecd5dc54e0e0f8e8e2d
+lift24Check arm=C frame=201 n=24
+progressExact frame=201 n=24 RGB=9fcc7c94ef4096e88d2cda235bbdd2bd49cd89c26d4ad4afa31bb0cc3ac64f2e owners=c5fc973b1d70f9ac687187b636ed6f85620c110920b5a4fe3a376e2bd047287b hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=C frame=201 dense_builds=33 dense_pixels=68428800 segments=4622964 commands=1524125 dense_walk=390176000 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=C frame=201 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=C frame=201 decoded_window_B=23520321 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=274841600 requested_room_B=100663296
+liftRestore frame=200 consume=0 sites=2073600 read_B=693063 packet_hash_B=692967 decode_calls=3 zstd_decodes=3 decoded_B=14684191 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=43685 patch_read_B=131055 patch_write_B=131055 patch_directory_B=259224 plain_hash_B=20736000 input_B=693543 park_B=693343 viewer_B=20736200 retained_B=21429543 fixed_B=784 extra_peak_B=21164999 phase_peak_B=21858542
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=274841600 requested_room_B=529331200
+liftStoreVisit key=3e5e2051e160559f449883a1186b9dff34ede057049a7cf6445fefca1225e603 tiles=8100 sites=2073600 read_B=5680457 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=374382592 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=979b64f98e2a957834267da6736642ec94eff579af470d7ef9fd33a548a90367
+lift24SDKBatch arm=checkSupport frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=5f8732bfbd05e2118c88eb5c2263ee8ab0f2adbd724ed6ed5f8955b3ec83b0a4
+lift24SDKBatch arm=checkSupport frame=200 ticks=16 first=2352245000 last=2363515000 snapshot_B=4210460 capacity_B=4210460 hash=35c47079d3bc3b4b44d93fdeff329b10e8040489d82f11915e19760df97265ce
+liftSupportFresh key=26c583ee150e684a51bd0fed36f5eb59e203a0610d88147f4f3ebd6922cbab2e ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102022
+lift24SDKBatch arm=C frame=200 ticks=1 first=2352000000 last=2352000000 snapshot_B=263480 capacity_B=263480 hash=979b64f98e2a957834267da6736642ec94eff579af470d7ef9fd33a548a90367
+lift24SDKBatch arm=C frame=200 ticks=8 first=2352735000 last=2363025000 snapshot_B=2105404 capacity_B=2105404 hash=5f8732bfbd05e2118c88eb5c2263ee8ab0f2adbd724ed6ed5f8955b3ec83b0a4
+lift24Check arm=C frame=200 n=8
+progressExact frame=200 n=8 RGB=1996155d91d74f47129227a0e8a98cc6648b4e5c2ca9e0030cf7a7b12302a483 owners=860f00139ab5d08358a9b51fee015a5bbbaa2acafb0db98cb85ac15e86fd10c4 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=C frame=200 ticks=8 first=2352245000 last=2355675000 snapshot_B=2105404 capacity_B=2105404 hash=d13c8c367688fb9e83d788afccfa4b07fd8cd8181f7e040b0f0d2173c270fa8c
+lift24SDKBatch arm=C frame=200 ticks=8 first=2356165000 last=2359595000 snapshot_B=2105404 capacity_B=2105404 hash=7addca2ded80dd9873fa11391828059ae5aa7256d111588d136cc84cfede4565
+lift24SDKBatch arm=C frame=200 ticks=8 first=2360085000 last=2363515000 snapshot_B=2105404 capacity_B=2105404 hash=3d00feb893cc68e8d490570bd5ad443ef489450b77bd3fa3952ab558758dff40
+lift24Check arm=C frame=200 n=24
+progressExact frame=200 n=24 RGB=1c8cb55503eaaf42a6e83f0eb332b307654c9abf9c96f04eb61e9961a78d6aac owners=860f00139ab5d08358a9b51fee015a5bbbaa2acafb0db98cb85ac15e86fd10c4 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=C frame=200 dense_builds=33 dense_pixels=68428800 segments=4622130 commands=1523160 dense_walk=389928960 overflows=6 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=C frame=200 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=C frame=200 decoded_window_B=23520321 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=199 consume=0 sites=2073600 read_B=705004 packet_hash_B=704908 decode_calls=3 zstd_decodes=3 decoded_B=14698564 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=48420 patch_read_B=145260 patch_write_B=145260 patch_directory_B=259224 plain_hash_B=20736000 input_B=705484 park_B=705284 viewer_B=20736200 retained_B=21441484 fixed_B=784 extra_peak_B=21179372 phase_peak_B=21884856
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=338255872 requested_room_B=529331200
+liftStoreVisit key=02aba77bb73a3a98a6c5f64177defced0b8c5392ce2ba90b5490cf5c939fcbac tiles=8100 sites=2073600 read_B=5719962 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=388026368 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=0fb41d0283ca23d3b1f01bff9a9281ad5c594dbea97c40c6b9c5ce57ebea3b73
+lift24SDKBatch arm=checkSupport frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=5f227f75d3709eabe4df58f53c42a7c3517cb7340e380dde4021e9253ca02294
+lift24SDKBatch arm=checkSupport frame=199 ticks=16 first=2340485000 last=2351755000 snapshot_B=4210460 capacity_B=4210460 hash=14b3eceaa09c388325e00618ab01da7771c88fe32e12038b74132a398d3ae603
+liftSupportFresh key=85c7edab1a45a3ee008091ab1f394611a506edb19eb61b20aceae8a3849ebf49 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102091
+lift24SDKBatch arm=C frame=199 ticks=1 first=2340240000 last=2340240000 snapshot_B=263480 capacity_B=263480 hash=0fb41d0283ca23d3b1f01bff9a9281ad5c594dbea97c40c6b9c5ce57ebea3b73
+lift24SDKBatch arm=C frame=199 ticks=8 first=2340975000 last=2351265000 snapshot_B=2105404 capacity_B=2105404 hash=5f227f75d3709eabe4df58f53c42a7c3517cb7340e380dde4021e9253ca02294
+lift24Check arm=C frame=199 n=8
+progressExact frame=199 n=8 RGB=3f9bfaa10476c8272b4b771a22340d9e9e308bf67f04afd9bc98c92c40c54a2f owners=caa297678da937bad0593fa4bd6d58e33aa5f920f6f5a883dac28bb239274ec4 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=C frame=199 ticks=8 first=2340485000 last=2343915000 snapshot_B=2105404 capacity_B=2105404 hash=96cf99a20de70beaf35e4adae537407e1b963863a1e2f9ce0060764a444168f9
+lift24SDKBatch arm=C frame=199 ticks=8 first=2344405000 last=2347835000 snapshot_B=2105404 capacity_B=2105404 hash=e50e2191dc26bcd982a71fc76052b84e0e0b56121b8a588c2973b87d350e30cc
+lift24SDKBatch arm=C frame=199 ticks=8 first=2348325000 last=2351755000 snapshot_B=2105404 capacity_B=2105404 hash=7ec259565fb586efe9daf36e83dcf67b4878d21709248cb0197c2d34c1e74072
+lift24Check arm=C frame=199 n=24
+progressExact frame=199 n=24 RGB=1ec8ee95b6292a552a970d5b426d9199cd34861603ba3b3f9107edfe1c9296e0 owners=caa297678da937bad0593fa4bd6d58e33aa5f920f6f5a883dac28bb239274ec4 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=C frame=199 dense_builds=33 dense_pixels=68428800 segments=4622255 commands=1513527 dense_walk=387462912 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=C frame=199 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=C frame=199 decoded_window_B=23520321 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=274841600 requested_room_B=100663296
+liftRestore frame=198 consume=0 sites=2073600 read_B=705226 packet_hash_B=705130 decode_calls=3 zstd_decodes=3 decoded_B=14706431 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=50909 patch_read_B=152727 patch_write_B=152727 patch_directory_B=259224 plain_hash_B=20736000 input_B=705706 park_B=705506 viewer_B=20736200 retained_B=21441706 fixed_B=784 extra_peak_B=21187239 phase_peak_B=21892945
+lift24Budget phase=store audit limit_B=1073741824 current_AS_B=274841600 requested_room_B=529331200
+liftStoreVisit key=9db3693eb0c8d07b6a28aa762a2e0d5f4e7ed3fab6429a69b93060384089a7e0 tiles=8100 sites=2073600 read_B=5717608 decoded_B=58060800 hash_B=58060800 emitted_B=107827200 scratch_B=103232
+lift24Budget phase=SDK limit_B=1073741824 current_AS_B=374382592 requested_room_B=69631432
+lift24SDK package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_B=840856 capacity_B=1048576
+lift24SDKBatch arm=checkSupport frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=af8d757ee1f4c7ee2d3ba752afabb0afd691e995764cbee708eebf6596aba437
+lift24SDKBatch arm=checkSupport frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=7f9195a1666229ceef9ef872ebf8e9895a12545686359c24ba7081db5d60335f
+lift24SDKBatch arm=checkSupport frame=198 ticks=16 first=2328725000 last=2339995000 snapshot_B=4210460 capacity_B=4210460 hash=599bd3dd1d85aebbda749f7b366a20443ef784b918b9eaa237233abdce1d6c1c
+liftSupportFresh key=f5b9018cc509dc819519c9ad6c2025a2e53615c0fff855364eb7b4f319a817f6 ordinals=2217 boxes=55425 record_compare_read_B=585288 proof_input_B=292644 key_input_B=192 fetched_B=39216 cumulative_lists_B=35685632 peak_list_B=22829472 fresh_support_B=292804 draw_hashes=55425 ordinal_input_B=1995300 input_strokes=29600 bound_points=3102140
+lift24SDKBatch arm=C frame=198 ticks=1 first=2328480000 last=2328480000 snapshot_B=263480 capacity_B=263480 hash=af8d757ee1f4c7ee2d3ba752afabb0afd691e995764cbee708eebf6596aba437
+lift24SDKBatch arm=C frame=198 ticks=8 first=2329215000 last=2339505000 snapshot_B=2105404 capacity_B=2105404 hash=7f9195a1666229ceef9ef872ebf8e9895a12545686359c24ba7081db5d60335f
+lift24Check arm=C frame=198 n=8
+progressExact frame=198 n=8 RGB=fcd742e4706d97c11060b2a4635c681e7f41e5e50b81347b1ecf61f976d66698 owners=6ddc5214369bf26bb35b02ab74a4c6632bf31b3f2aaf7da20c14ea1cdec0aca9 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24SDKBatch arm=C frame=198 ticks=8 first=2328725000 last=2332155000 snapshot_B=2105404 capacity_B=2105404 hash=b4490feeabe15668e5e3582c819808119956058cd65160a7739394d4a18614e1
+lift24SDKBatch arm=C frame=198 ticks=8 first=2332645000 last=2336075000 snapshot_B=2105404 capacity_B=2105404 hash=118fb155fba579c8bb504851dfb9ed2978ebacea0305c56c13c631e6c625091b
+lift24SDKBatch arm=C frame=198 ticks=8 first=2336565000 last=2339995000 snapshot_B=2105404 capacity_B=2105404 hash=f637218c3a2debf657ef0f695732c1152484465395239d8afca0334208d19800
+lift24Check arm=C frame=198 n=24
+progressExact frame=198 n=24 RGB=98b03a4731923e2bfff548447b00d133f969456ae67791146c0e88a7a9add7f5 owners=6ddc5214369bf26bb35b02ab74a4c6632bf31b3f2aaf7da20c14ea1cdec0aca9 hashInput_B=58060800 channels=6220800 labels=2073600 wrongChannels=0 wrongBytes=0 wrongOwners=0
+lift24Audit arm=C frame=198 dense_builds=33 dense_pixels=68428800 segments=4622268 commands=1504799 dense_walk=385228544 overflows=0 fetched_B=65360 planes_B=199065600
+liftStoreAudit arm=C frame=198 visited=2073600 decoded_B=107827200 seen_B=2073600 fetch_support_B=39216
+liftSeek arm=C frame=198 decoded_window_B=23520321 revisit=0
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=201 consume=0 sites=2073600 read_B=679108 packet_hash_B=679012 decode_calls=3 zstd_decodes=3 decoded_B=14666808 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=38073 patch_read_B=114219 patch_write_B=114219 patch_directory_B=259224 plain_hash_B=20736000 input_B=679588 park_B=679388 viewer_B=20736200 retained_B=21415588 fixed_B=784 extra_peak_B=21147616 phase_peak_B=21827204
+liftSeek arm=C frame=201 decoded_window_B=23520321 revisit=1
+lift24Budget phase=seek limit_B=1073741824 current_AS_B=338255872 requested_room_B=100663296
+liftRestore frame=198 consume=0 sites=2073600 read_B=705226 packet_hash_B=705130 decode_calls=3 zstd_decodes=3 decoded_B=14706431 decoder_peak_B=95984 label_copy_B=8294400 pilot_copy_B=6220800 changed=50909 patch_read_B=152727 patch_write_B=152727 patch_directory_B=259224 plain_hash_B=20736000 input_B=705706 park_B=705506 viewer_B=20736200 retained_B=21441706 fixed_B=784 extra_peak_B=21187239 phase_peak_B=21892945
+liftSeek arm=C frame=198 decoded_window_B=23520321 revisit=1
+liftParkWindow arm=C retained_B=2784321 active_B=23520321 edit_codec_peak_B=40610836 seek_codec_peak_B=23971560 seeks=6
+PASS liftChain first=198 frames=4 states=3 schedules=8,24 sites=2073600 peak_KiB=538376
+PASS liftSDK children_peak_KiB 538376

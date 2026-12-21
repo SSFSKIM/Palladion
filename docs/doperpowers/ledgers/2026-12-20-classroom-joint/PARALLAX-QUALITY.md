@@ -168,3 +168,31 @@ perturbation test could not exclude a change to a pre-film double
 in 6 steps at 8mid and 46 at 64mid (largest input radius 1.11e−11).
 Those are not observed code changes. The rounded matches above are
 observations on the chosen domains, not an absolute support proof.
+
+## Discover candidates over the eye path
+
+Use the entire eye box to rule out faces, **not** to predict depth
+or final ownership. The [path trial](parallax-geometry.h) keeps 73
+faces (4,424 B plan) and projects them at the actual pose. Test
+rounded extrema on the original rectangle before omitting a constant
+gate. Keep the original gate order for crossings and compute current
+planes, depth order, winding and conditional moments. Unsupported
+requests take the stock path.
+
+[Receipt](parallax-path.counts), `59289c40b`, same six schedules,
+including a cold build for each frame and schedule. Across 272 poses
+no fallback was used. All 176,404 ordered span events, 14,898 cached
+planes including losing rivals, 391,680 cells and 123,383 retained
+vertices passed the stock differential. The original 306 score lines
+and the exact-light counters were unchanged. Separate controls force
+three fallbacks and check the 149,760 B cell output even when the
+Screen is entirely opaque.
+
+At 64mid across both frames, including both builds, projection dot
+products fell from 835,308 to 103,464, cross products from 64,848
+to 27,749 and row gates from 2,131,514 to 1,124,015. Count the extra
+68,329 gate bounds, 184,320 grid checks and 9,344 face entries read.
+The front end still feeds 659,677 local depth dots, 490,643 clipping
+pairs and 242,886 splits. These are separate types of work, not a
+combined speedup. Stock and additional discovery in the receipt
+are audits, not work silently omitted on a fallback.

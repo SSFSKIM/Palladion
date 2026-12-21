@@ -34,15 +34,15 @@ not infer reuse of 3D light or transmission from them.
 | Which work shrinks, and which grows? | [Rank versus bands](RANK.md), [deferred apertures](SELECT.md), [per-pose reuse costs](LIGHT-REUSE.md) |
 | What still fails at lower precision? | [Signed clipping](INTEGRAL.md), [collapsed masks and escalation](SECTOR.md) |
 | What changes when only the animation changes? | [Colour revisions](../2026-12-20-ink-regions.md), [trajectory repair](../2026-12-21-lift-rows.md), [preview, final and clicks](LIFT24.md), [mixed scene](REVISION.md) |
-| Does moving the backdrop to shutter midpoints suffice? | [Sensor motion](TIME-QUALITY.md), [moving eye and disocclusion](PARALLAX-QUALITY.md), [exact moving-view light](PARALLAX-QUALITY.md#what-can-stay-fixed-while-the-eye-moves), [sampling versus nonlinear grouping](PHASE.md), [packet](../../../../perf/c11/pq_incremental/n1/beam_time.md) |
+| Does moving the backdrop to shutter midpoints suffice? | [Sensor motion](TIME-QUALITY.md), [moving eye and disocclusion](PARALLAX-QUALITY.md), [camera-path discovery](PARALLAX-QUALITY.md#discover-candidates-over-the-eye-path), [exact moving-view light](PARALLAX-QUALITY.md#what-can-stay-fixed-while-the-eye-moves), [sampling versus nonlinear grouping](PHASE.md), [packet](../../../../perf/c11/pq_incremental/n1/beam_time.md) |
 | Can cold selection save work before a first edit? | [Panel](PREVIEW.md#cold-close-up-before-the-first-edit), [exact packets](panel.counts) |
 | Can a pan avoid paying again for the overlap? | [Pan and indexed storage](PREVIEW.md#moving-the-read-window-not-the-camera) |
 | Can a preview improve without repeating its eight instants? | [Exact refinement vs final only](REFINE.md#what-exact-refinement-costs), [nearest pose](REFINE.md#compare-each-new-sample-to-its-own-preview-pose), [full-resolution comparison](refine.png) |
 | Does motion improve across six consecutive exposures? | [Temporal errors and reversals](HOLDOUT.md#does-the-improvement-last-beyond-one-frame-change) |
-| Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [exact cubic work](SKIP.md#exact-preparation-reuse-inside-a-moving-stroke), [integer strip order](SKIP.md#exact-integer-strip-order-under-continuous-motion), [clock policy](CLOCKS.md) |
+| Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [exact cubic work](SKIP.md#exact-preparation-reuse-inside-a-moving-stroke), [compact strip order](SKIP.md#compact-strip-proofs), [clock policy](CLOCKS.md) |
 | What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [static light curvature](CENTROID.md), [moving glint](PARALLAX-QUALITY.md#integrating-a-moving-glint-within-a-pixel) |
-| What if the editor changes it again? | [Four resident frames](LIFT24.md#four-frames-resident-together), [mixed-scene state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
+| What if the editor changes it again? | [Four resident frames](LIFT24.md#four-frames-resident-together), [one decoded viewer](LIFT24.md#scrub-with-one-decoded-viewer), [mixed-scene state](COMPACT.md), [skipping a superseded preview](COALESCE.md), [continuous window](QUALITY.md) |
 
 ## How far these results transfer
 

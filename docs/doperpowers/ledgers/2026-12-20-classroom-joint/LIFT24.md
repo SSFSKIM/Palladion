@@ -248,3 +248,41 @@ checksums, were refused before mutation. The first run hard-coded
 This receipt is from the corrected run. All 24 image and owner
 hashes matched across the two runs, and the replay counters now
 identify the actual frame even when requests arrive out of order.
+
+## Scrub with one decoded viewer
+
+**Park cold positions, not the one being edited.** The [four-frame
+trial](lift24-park.counts) at `3c1719c75` uses the same packages,
+orders and guards with `lift24.py --park`. For measurement, it parks
+even the latest frame after each completed publication. The measured
+active case keeps that frame's cold copy while viewing it.
+
+| State | Four parked B | One also decoded B | Seek codec peak B | Edit parking codec peak B |
+|---|---:|---:|---:|---:|
+| A | 2,793,031 | 23,529,031 | 23,981,653 | 40,619,012 |
+| B | 2,780,870 | 23,516,870 | 23,967,654 | 40,617,622 |
+| C | 2,784,321 | 23,520,321 | 23,971,560 | 40,610,836 |
+
+Compare 82,944,800 B continuously decoded. The last two columns
+include other parked positions and named codec buffers, not the
+producer, live transport scratch or full-frame auditor. Process peak
+including all audits was 538,376 KiB. Producer payloads and wire
+sizes did not change; allocator capacities varied slightly.
+
+Each [local record](../../../../perf/c11/pq_incremental/n1/lift24_park.h)
+is independent: absolute RGB8 pilot, correction to its own final,
+absolute opening labels. Retain the three live receipts, **not** the
+local packet tails, as the next edit's donor identity. Verify the
+three decoded hashes before any swap. Each round seeks 201,200,199,
+198,201,198. Read-only seeks discard decoded planes without encoding
+or sending; only a new edit consumes its donor record. All 24 image
+comparisons, opening labels and live packet bills matched the
+unparked run, including 44 wrong-frame refusals. The cold path
+also rejected 48 foreign-frame or stale-receipt restores.
+
+This trades memory for real work. Twelve parks encoded 176,277,050
+raw bytes and copied 8,352,462 compact bytes. Eighteen seeks plus
+eight edit restores read 18,080,467 compact bytes, decoded 381,923,100
+raw bytes and hashed 539,136,000 plain bytes. Do not infer lower
+latency. A hot edit should not pay this full-plane round trip just
+to change a small region.

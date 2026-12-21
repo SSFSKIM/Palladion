@@ -1,0 +1,100 @@
+# 59289c40b4fb490be83d57dc181f3100535773bd private Linux CPU; same asset, CLOCK digest, guard and original stock diagnostics as parallax.counts. Camera-path differential.
+clockSteps frame=200 digest=fdb5e671652b5a556abe655752385dcd1abe3f5d4928012c129a42e86da4b8b8
+clockProof frame=200 digest=6b668e14444fc3aef6c220d00e41b2bdab860bff3574c18e24493a57c40653bb
+clockSteps frame=201 digest=22619e0bc72c731525b9adf1176a1c2aab50c8d3fcd1bd208d84192d1f0d792e
+clockProof frame=201 digest=ff1b4adfbe8dfa6caac1ea702e9e989fe894cad263fffd4bb17a61ea9dc8ac5d
+PASS clock send
+PASS FRESH1
+clockSteps frame=200 digest=fdb5e671652b5a556abe655752385dcd1abe3f5d4928012c129a42e86da4b8b8
+clockProof frame=200 digest=6b668e14444fc3aef6c220d00e41b2bdab860bff3574c18e24493a57c40653bb
+clockSteps frame=201 digest=22619e0bc72c731525b9adf1176a1c2aab50c8d3fcd1bd208d84192d1f0d792e
+clockProof frame=201 digest=ff1b4adfbe8dfa6caac1ea702e9e989fe894cad263fffd4bb17a61ea9dc8ac5d
+PASS clock audit
+PASS clock sender wire_B 777932 control_B 637928 stream_hash_reads_B 3609652 children_maxrss_KiB 223068
+pathControls endpoints=2 holes=1 opaque=1 outsideEye=1 optics=1 crop=1 opaque_B=149760 events=2371 vertices=7849
+parallaxWork arm=8left frame=200 poses=8 offsetPoses=0 visible=5942 boundary=683 rail=590 transmitted=572 crossing=66 railAreaSum=192.550095124991 railShareSum=190.309325084515
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=8 fallback=0 poses=8 gridChecks=11520 reads=584 planRead_B=18688 triangleRead_B=46720 faceDots=5256 divisions=2336 tileLookups=577 planeDenDots=577 setups=577 edgeCrosses=1731 gateDots=8655 flatCorrections=192 extraSlopeDots=768 gateBounds=4285 redundant=1213 rejected=40 rows=25744 gates=70541 ranks=19444 spans=5329 expiry=34766
+pathLocal visible=5942 cached=440 depthDots=39059 opened=10868 edgeDots=32604 affine=28191 early=5312 sky=0 escalated=630 clipPairs=31871 clipSplits=15792 hard=683 owners=7488 peakMap_B=12288 peakQueue_B=46132 peakPool_B=16480 peakLocal_B=3072 peakFace_B=4032 peakPolygons_B=12608 peakOutput_B=250680
+pathFront freshProjectDots=52404 newProjectDots=14940 freshCross=4068 newCross=1804 freshFormDots=13055 newFormDots=9423 freshGates=134118 newGates=70541 bounds=4285
+pathAudit cells=11520 spans=5329 planes=440 polygons=920 vertices=3668 extraBoxes=4576 extraGates=134118 mismatches=0
+pathStock calls=8 paidFallbackCalls=0
+parallaxWork arm=8left frame=201 poses=8 offsetPoses=0 visible=7823 boundary=644 rail=554 transmitted=534 crossing=66 railAreaSum=203.860954140103 railShareSum=201.811096291249
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=8 fallback=0 poses=8 gridChecks=11520 reads=584 planRead_B=18688 triangleRead_B=46720 faceDots=5256 divisions=2336 tileLookups=575 planeDenDots=575 setups=575 edgeCrosses=1725 gateDots=8625 flatCorrections=189 extraSlopeDots=756 gateBounds=4271 redundant=1207 rejected=40 rows=25307 gates=69794 ranks=21407 spans=5064 expiry=38772
+pathLocal visible=7823 cached=437 depthDots=42899 opened=12622 edgeDots=37866 affine=30277 early=7195 sky=0 escalated=628 clipPairs=28908 clipSplits=13573 hard=644 owners=9209 peakMap_B=24576 peakQueue_B=48212 peakPool_B=14840 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=12896 peakOutput_B=263728
+pathFront freshProjectDots=52032 newProjectDots=14940 freshCross=4048 newCross=1798 freshFormDots=12995 newFormDots=9381 freshGates=131975 newGates=69794 bounds=4271
+pathAudit cells=11520 spans=5064 planes=437 polygons=878 vertices=3487 extraBoxes=4556 extraGates=131975 mismatches=0
+pathStock calls=8 paidFallbackCalls=0
+parallaxWork arm=8mixed frame=200 poses=8 offsetPoses=8 visible=5942 boundary=683 rail=604 transmitted=581 crossing=60 railAreaSum=188.793313047772 railShareSum=188.361109940113
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=8 fallback=0 poses=8 gridChecks=11520 reads=584 planRead_B=18688 triangleRead_B=46720 faceDots=5256 divisions=2336 tileLookups=577 planeDenDots=577 setups=577 edgeCrosses=1731 gateDots=8655 flatCorrections=192 extraSlopeDots=768 gateBounds=4286 redundant=1212 rejected=40 rows=25633 gates=70381 ranks=19442 spans=5278 expiry=34531
+pathLocal visible=5942 cached=440 depthDots=38796 opened=10957 edgeDots=32871 affine=27839 early=5296 sky=0 escalated=646 clipPairs=31716 clipSplits=16099 hard=683 owners=7455 peakMap_B=12288 peakQueue_B=46132 peakPool_B=16296 peakLocal_B=3072 peakFace_B=4032 peakPolygons_B=13184 peakOutput_B=251624
+pathFront freshProjectDots=52404 newProjectDots=14940 freshCross=4068 newCross=1804 freshFormDots=13055 newFormDots=9423 freshGates=133561 newGates=70381 bounds=4286
+pathAudit cells=11520 spans=5278 planes=440 polygons=926 vertices=3698 extraBoxes=4576 extraGates=133561 mismatches=0
+pathStock calls=8 paidFallbackCalls=0
+parallaxWork arm=8mixed frame=201 poses=8 offsetPoses=8 visible=7823 boundary=644 rail=463 transmitted=447 crossing=62 railAreaSum=197.693364695753 railShareSum=196.100365786741
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=8 fallback=0 poses=8 gridChecks=11520 reads=584 planRead_B=18688 triangleRead_B=46720 faceDots=5256 divisions=2336 tileLookups=573 planeDenDots=573 setups=573 edgeCrosses=1719 gateDots=8595 flatCorrections=188 extraSlopeDots=752 gateBounds=4253 redundant=1205 rejected=40 rows=25221 gates=69370 ranks=21403 spans=5003 expiry=38454
+pathLocal visible=7823 cached=436 depthDots=42537 opened=12010 edgeDots=36030 affine=30527 early=7283 sky=0 escalated=540 clipPairs=27204 clipSplits=13680 hard=644 owners=9205 peakMap_B=24576 peakQueue_B=48212 peakPool_B=14816 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=12160 peakOutput_B=265304
+pathFront freshProjectDots=52032 newProjectDots=14940 freshCross=4036 newCross=1792 freshFormDots=12955 newFormDots=9347 freshGates=131546 newGates=69370 bounds=4253
+pathAudit cells=11520 spans=5003 planes=436 polygons=888 vertices=3540 extraBoxes=4556 extraGates=131546 mismatches=0
+pathStock calls=8 paidFallbackCalls=0
+parallaxWork arm=8mid frame=200 poses=8 offsetPoses=0 visible=6047 boundary=689 rail=618 transmitted=594 crossing=62 railAreaSum=193.131313948279 railShareSum=192.466183743549
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=8 fallback=0 poses=8 gridChecks=11520 reads=584 planRead_B=18688 triangleRead_B=46720 faceDots=5256 divisions=2336 tileLookups=577 planeDenDots=577 setups=577 edgeCrosses=1731 gateDots=8655 flatCorrections=192 extraSlopeDots=768 gateBounds=4286 redundant=1212 rejected=40 rows=25902 gates=71099 ranks=19637 spans=5336 expiry=34939
+pathLocal visible=6047 cached=440 depthDots=39248 opened=11144 edgeDots=33432 affine=28104 early=5387 sky=0 escalated=660 clipPairs=32231 clipSplits=16373 hard=689 owners=7594 peakMap_B=12288 peakQueue_B=46260 peakPool_B=16352 peakLocal_B=3072 peakFace_B=4032 peakPolygons_B=13760 peakOutput_B=254080
+pathFront freshProjectDots=52404 newProjectDots=14940 freshCross=4068 newCross=1804 freshFormDots=13055 newFormDots=9423 freshGates=134950 newGates=71099 bounds=4286
+pathAudit cells=11520 spans=5336 planes=440 polygons=937 vertices=3739 extraBoxes=4576 extraGates=134950 mismatches=0
+pathStock calls=8 paidFallbackCalls=0
+parallaxWork arm=8mid frame=201 poses=8 offsetPoses=0 visible=7969 boundary=640 rail=480 transmitted=464 crossing=62 railAreaSum=203.98350574271 railShareSum=204.99284885087
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=8 fallback=0 poses=8 gridChecks=11520 reads=584 planRead_B=18688 triangleRead_B=46720 faceDots=5256 divisions=2336 tileLookups=573 planeDenDots=573 setups=573 edgeCrosses=1719 gateDots=8595 flatCorrections=188 extraSlopeDots=752 gateBounds=4253 redundant=1205 rejected=40 rows=25242 gates=69413 ranks=21549 spans=5051 expiry=39113
+pathLocal visible=7969 cached=436 depthDots=43216 opened=12273 edgeDots=36819 affine=30943 early=7412 sky=0 escalated=557 clipPairs=27927 clipSplits=14044 hard=640 owners=9391 peakMap_B=24576 peakQueue_B=48356 peakPool_B=14816 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=11696 peakOutput_B=267128
+pathFront freshProjectDots=52032 newProjectDots=14940 freshCross=4036 newCross=1792 freshFormDots=12955 newFormDots=9347 freshGates=131651 newGates=69413 bounds=4253
+pathAudit cells=11520 spans=5051 planes=436 polygons=886 vertices=3527 extraBoxes=4556 extraGates=131651 mismatches=0
+pathStock calls=8 paidFallbackCalls=0
+parallaxWork arm=16mid frame=200 poses=16 offsetPoses=0 visible=12091 boundary=1383 rail=1222 transmitted=1180 crossing=124 railAreaSum=386.694760865514 railShareSum=386.27999324758
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=16 fallback=0 poses=16 gridChecks=23040 reads=1168 planRead_B=37376 triangleRead_B=93440 faceDots=10512 divisions=4672 tileLookups=1154 planeDenDots=1154 setups=1154 edgeCrosses=3462 gateDots=17310 flatCorrections=384 extraSlopeDots=1536 gateBounds=8571 redundant=2425 rejected=80 rows=51814 gates=142151 ranks=39261 spans=10669 expiry=69873
+pathLocal visible=12091 cached=880 depthDots=78484 opened=22226 edgeDots=66678 affine=56258 early=10785 sky=0 escalated=1306 clipPairs=66693 clipSplits=34248 hard=1383 owners=15521 peakMap_B=12288 peakQueue_B=46300 peakPool_B=16472 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=12736 peakOutput_B=253712
+pathFront freshProjectDots=104760 newProjectDots=20196 freshCross=8136 newCross=3535 freshFormDots=26110 newFormDots=18846 freshGates=269947 newGates=142151 bounds=8571
+pathAudit cells=23040 spans=10669 planes=880 polygons=1903 vertices=7579 extraBoxes=9150 extraGates=269947 mismatches=0
+pathStock calls=16 paidFallbackCalls=0
+parallaxWork arm=16mid frame=201 poses=16 offsetPoses=0 visible=15922 boundary=1283 rail=1056 transmitted=1018 crossing=128 railAreaSum=408.098100372713 railShareSum=404.734177525703
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=16 fallback=0 poses=16 gridChecks=23040 reads=1168 planRead_B=37376 triangleRead_B=93440 faceDots=10512 divisions=4672 tileLookups=1146 planeDenDots=1146 setups=1146 edgeCrosses=3438 gateDots=17190 flatCorrections=377 extraSlopeDots=1508 gateBounds=8508 redundant=2408 rejected=80 rows=50478 gates=138948 ranks=43092 spans=10112 expiry=78321
+pathLocal visible=15922 cached=873 depthDots=86545 opened=25196 edgeDots=75588 affine=61349 early=14713 sky=0 escalated=1209 clipPairs=57162 clipSplits=27646 hard=1283 owners=18746 peakMap_B=24576 peakQueue_B=48428 peakPool_B=14816 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=11712 peakOutput_B=268688
+pathFront freshProjectDots=104052 newProjectDots=20196 freshCross=8076 newCross=3511 freshFormDots=25920 newFormDots=18698 freshGates=263266 newGates=138948 bounds=8508
+pathAudit cells=23040 spans=10112 planes=873 polygons=1729 vertices=6896 extraBoxes=9110 extraGates=263266 mismatches=0
+pathStock calls=16 paidFallbackCalls=0
+parallaxWork arm=32mid frame=200 poses=32 offsetPoses=0 visible=24170 boundary=2755 rail=2417 transmitted=2335 crossing=251 railAreaSum=773.216821283752 railShareSum=769.245003637102
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=32 fallback=0 poses=32 gridChecks=46080 reads=2336 planRead_B=74752 triangleRead_B=186880 faceDots=21024 divisions=9344 tileLookups=2308 planeDenDots=2308 setups=2308 edgeCrosses=6924 gateDots=34620 flatCorrections=768 extraSlopeDots=3072 gateBounds=17143 redundant=4849 rejected=160 rows=103467 gates=283928 ranks=78456 spans=21306 expiry=139651
+pathLocal visible=24170 cached=1760 depthDots=156860 opened=44212 edgeDots=132636 affine=112648 early=21585 sky=0 escalated=2585 clipPairs=132218 clipSplits=66059 hard=2755 owners=30845 peakMap_B=12288 peakQueue_B=46324 peakPool_B=16408 peakLocal_B=3072 peakFace_B=4032 peakPolygons_B=13344 peakOutput_B=254144
+pathFront freshProjectDots=209520 newProjectDots=30708 freshCross=16272 newCross=6997 freshFormDots=52220 newFormDots=37692 freshGates=539071 newGates=283928 bounds=17143
+pathAudit cells=46080 spans=21306 planes=1760 polygons=3776 vertices=15034 extraBoxes=18300 extraGates=539071 mismatches=0
+pathStock calls=32 paidFallbackCalls=0
+parallaxWork arm=32mid frame=201 poses=32 offsetPoses=0 visible=31856 boundary=2564 rail=2088 transmitted=2019 crossing=255 railAreaSum=816.448219377634 railShareSum=814.649172739859
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=32 fallback=0 poses=32 gridChecks=46080 reads=2336 planRead_B=74752 triangleRead_B=186880 faceDots=21024 divisions=9344 tileLookups=2293 planeDenDots=2293 setups=2293 edgeCrosses=6879 gateDots=34395 flatCorrections=753 extraSlopeDots=3012 gateBounds=17025 redundant=4817 rejected=160 rows=100978 gates=278070 ranks=86202 spans=20213 expiry=156578
+pathLocal visible=31856 cached=1745 depthDots=173015 opened=50233 edgeDots=150699 affine=122782 early=29463 sky=0 escalated=2393 clipPairs=114004 clipSplits=55340 hard=2564 owners=37445 peakMap_B=24576 peakQueue_B=48476 peakPool_B=14824 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=12832 peakOutput_B=273184
+pathFront freshProjectDots=208116 newProjectDots=30708 freshCross=16152 newCross=6952 freshFormDots=51845 newFormDots=37407 freshGates=526650 newGates=278070 bounds=17025
+pathAudit cells=46080 spans=20213 planes=1745 polygons=3514 vertices=13983 extraBoxes=18222 extraGates=526650 mismatches=0
+pathStock calls=32 paidFallbackCalls=0
+parallaxWork arm=64mid frame=200 poses=64 offsetPoses=0 visible=48346 boundary=5502 rail=4820 transmitted=4650 crossing=496 railAreaSum=1546.24684348405 railShareSum=1537.6299016051
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=64 fallback=0 poses=64 gridChecks=92160 reads=4672 planRead_B=149504 triangleRead_B=373760 faceDots=42048 divisions=18688 tileLookups=4615 planeDenDots=4615 setups=4615 edgeCrosses=13845 gateDots=69225 flatCorrections=1536 extraSlopeDots=6144 gateBounds=34279 redundant=9695 rejected=320 rows=206950 gates=567887 ranks=156912 spans=42621 expiry=279311
+pathLocal visible=48346 cached=3520 depthDots=313726 opened=88496 edgeDots=265488 affine=225230 early=43188 sky=0 escalated=5158 clipPairs=263664 clipSplits=133462 hard=5502 owners=61784 peakMap_B=12288 peakQueue_B=46348 peakPool_B=16480 peakLocal_B=3072 peakFace_B=4032 peakPolygons_B=13440 peakOutput_B=257328
+pathFront freshProjectDots=419088 newProjectDots=51732 freshCross=32540 newCross=13918 freshFormDots=104425 newFormDots=75369 freshGates=1078209 newGates=567887 bounds=34279
+pathAudit cells=92160 spans=42621 planes=3520 polygons=7619 vertices=30342 extraBoxes=36602 extraGates=1078209 mismatches=0
+pathStock calls=64 paidFallbackCalls=0
+parallaxWork arm=64mid frame=201 poses=64 offsetPoses=0 visible=63690 boundary=5129 rail=4174 transmitted=4031 crossing=517 railAreaSum=1631.99257951689 railShareSum=1626.78046418776
+pathBuild count=1 ready=1 boxes=573 faces=347 dots=9684 projects=920 divisions=3448 nodePayload_B=36672 leafPayload_B=29148 normals=73 degenerate=0 retained=73 entry_B=32 copy_B=4064 held_B=4424
+pathDiscovery used=64 fallback=0 poses=64 gridChecks=92160 reads=4672 planRead_B=149504 triangleRead_B=373760 faceDots=42048 divisions=18688 tileLookups=4586 planeDenDots=4586 setups=4586 edgeCrosses=13758 gateDots=68790 flatCorrections=1507 extraSlopeDots=6028 gateBounds=34050 redundant=9634 rejected=320 rows=201957 gates=556128 ranks=172370 spans=40422 expiry=313073
+pathLocal visible=63690 cached=3491 depthDots=345951 opened=100314 edgeDots=300942 affine=245637 early=58906 sky=0 escalated=4784 clipPairs=226979 clipSplits=109424 hard=5129 owners=74810 peakMap_B=24576 peakQueue_B=48508 peakPool_B=14840 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=13168 peakOutput_B=270512
+pathFront freshProjectDots=416220 newProjectDots=51732 freshCross=32308 newCross=13831 freshFormDots=103700 newFormDots=74818 freshGates=1053305 newGates=556128 bounds=34050
+pathAudit cells=92160 spans=40422 planes=3491 polygons=7000 vertices=27890 extraBoxes=36442 extraGates=1053305 mismatches=0
+pathStock calls=64 paidFallbackCalls=0
+parallaxProcess softASBytes=1006632960 peakRSSBytes=43413504
+PASS parallax-quality arms=6 sites=1440
