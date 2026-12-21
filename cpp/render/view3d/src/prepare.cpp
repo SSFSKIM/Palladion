@@ -405,6 +405,46 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 
 }  // namespace
 
+void detail::write_plane_glyphs(const PreparedView& p, const scene::FrameDescription& desc, uint32_t step,
+                                std::span<std::byte> destination) {
+  if (destination.size() != p.glyphs.size() * sizeof(CardGlyph))
+    throw std::invalid_argument("view3d: wrong plane glyph upload size");
+  if (p.glyphs.empty()) return;
+
+  // pack_cards appends each outline on first use. Later instances can
+  // refer back to it; the next glyph need not start the next outline.
+  std::vector<size_t> boundaries;
+  for (const auto& g : p.glyphs) {
+    const size_t first = size_t(g.loc[0]) * 8;
+    if (boundaries.empty() || first > boundaries.back()) boundaries.push_back(first);
+  }
+  boundaries.push_back(p.curves.size());
+  const auto& cam = at_step(desc.view->steps, step);
+  const auto& size = p.steps[step].size;
+  const auto pv = mul(projection(cam, double(size[0]) / size[1]), of(cam.view_from_world));
+  for (const auto& card : p.cards) {
+    const auto& draw = p.records[size_t(step) * p.record_count + card.draw];
+    auto* out = destination.data() + size_t(card.first_glyph) * sizeof(CardGlyph);
+    // A lit card also interpolates world position and uses the handedness
+    // of the path transform. Keep its original geometry byte for byte.
+    if (!(draw.meta[0] & kFlagDisplay)) {
+      std::memcpy(out, p.glyphs.data() + card.first_glyph, size_t(card.glyphs) * sizeof(CardGlyph));
+      continue;
+    }
+    const auto& planes = desc.scene3->cards[card.draw - p.meshes.size()].plane;
+    // Use the same double matrix as card_glyph_map, not the float vertex matrix.
+    const auto clip = mul(pv, of(at_step(planes, step)));
+    const PlaneSupport support(clip.m.data(), size[0], size[1]);
+    for (uint32_t j = 0; j < card.glyphs; ++j) {
+      auto g = p.glyphs[card.first_glyph + j];
+      const size_t first = size_t(g.loc[0]) * 8;
+      const size_t end = *std::upper_bound(boundaries.begin(), boundaries.end(), first);
+      support.expand(g, std::span(p.curves).subspan(first, end - first), draw.mvp);
+      std::memcpy(out + size_t(j) * sizeof g, &g, sizeof g);
+    }
+  }
+}
+
 struct ShapeCache::Impl {
   SlugCache shapes;
   explicit Impl(std::uint64_t keep_frames) : shapes(keep_frames) {}

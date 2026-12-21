@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace palladion::render::view3d::detail {
 namespace {
@@ -184,6 +185,92 @@ CardGlyphMap card_glyph_map(const double mvp[16], const float xf[6], std::uint32
   const int bits = card_piece_bits(width, height);
   for (int r = 0; r < 3; ++r) m[size_t(r)] = plane_pieces(dd(A[r][0] * k), dd(A[r][1] * k), dd(A[r][2] * k), x0, y0, bits);
   return m;
+}
+
+PlaneSupport::PlaneSupport(const double clip[16], uint32_t width, uint32_t height) {
+  // N maps a plane point to (centred pixel x, centred pixel y, 1) times
+  // clip W. Only the slopes of N^-1 and its last constant are needed.
+  const double x = .5 * width, y = .5 * height;
+  const double a = x * clip[0], b = x * clip[4], c = x * clip[12];
+  const double d = -y * clip[1], e = -y * clip[5], f = -y * clip[13];
+  w[0] = clip[3];
+  w[1] = clip[7];
+  w[2] = clip[15];
+  const double det = a * (e*w[2] - f*w[1]) + b * (f*w[0] - d*w[2]) + c * (d*w[1] - e*w[0]);
+  if (!det || !std::isfinite(det)) return;
+  inverse[0][0] = (e*w[2] - f*w[1]) / det;
+  inverse[0][1] = (c*w[1] - b*w[2]) / det;
+  inverse[1][0] = (f*w[0] - d*w[2]) / det;
+  inverse[1][1] = (a*w[2] - c*w[0]) / det;
+  inverse[2][0] = (d*w[1] - e*w[0]) / det;
+  inverse[2][1] = (b*w[0] - a*w[1]) / det;
+
+  // F is the inverse projection with denominator h and gradient g.
+  // The shader tests F(p) + DF(p)t, |t|_inf <= .5. This is exactly
+  // F(p + t*h(p)/(h(p)-g.t)). Bound its screen reach over the viewport,
+  // then add 3/8 for the furthest lane and 1/8 for rasterization slack.
+  const double gx = std::abs(inverse[2][0]), gy = std::abs(inverse[2][1]);
+  const double least = (a*e - b*d) / det - x*gx - y*gy;
+  const double change = .5 * (gx + gy);
+  if (least > change) radius = .5 * least / (least - change) + .5;
+}
+
+void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves, const float raster[16]) const {
+  if (!(radius > 0)) return;
+  // A path-space bounding box can inflate without bound under shear.
+  // Transform the quadratic controls first (two float4s per curve).
+  double lo[2]{INFINITY, INFINITY}, hi[2]{-INFINITY, -INFINITY};
+  for (size_t i = 0; i < curves.size(); i += 8) {
+    for (size_t j = i; j < i + 6; j += 2) {
+      const double x = curves[j], y = curves[j+1];
+      for (int k = 0; k < 2; ++k) {
+        const double u = glyph.xf[k]*x + glyph.xf[k+2]*y + glyph.xfe[k];
+        lo[k] = std::min(lo[k], u);
+        hi[k] = std::max(hi[k], u);
+      }
+    }
+  }
+  if (!(lo[0] < hi[0] && lo[1] < hi[1])) return;
+  double max_w = w[2], min_w = w[2];
+  for (int k = 0; k < 2; ++k) {
+    max_w += std::max(w[k]*lo[k], w[k]*hi[k]);
+    min_w += std::min(w[k]*lo[k], w[k]*hi[k]);
+  }
+  // For u = F(q), F(q+v) = (u + W*A*v)/(1 + W*g.v), with A
+  // the first two inverse rows' slopes. Subtract each box edge R
+  // before bounding: u-R is already on the inside. A horizon in
+  // either the shape or the expanded support invalidates the bound.
+  const auto& g = inverse[2];
+  const double den = 1 - max_w * radius * (std::abs(g[0]) + std::abs(g[1]));
+  if (!(min_w > 0 && den > 0)) return;
+  const double scale = max_w * radius / den;
+  float box[4];
+  for (int i = 0; i < 4; ++i) {
+    const int k = i % 2;
+    const double edge = i < 2 ? lo[k] : hi[k];
+    const double pad = scale * (std::abs(inverse[k][0] - edge*g[0]) + std::abs(inverse[k][1] - edge*g[1]));
+    const double bound = i < 2 ? edge - pad : edge + pad;
+    if (!(std::abs(bound) <= std::numeric_limits<float>::max())) return;
+    float value = float(bound);
+    if (i < 2 ? value > bound : value < bound)
+      value = std::nextafter(value, i < 2 ? -INFINITY : INFINITY);
+    box[i] = value;
+  }
+
+  // Check the actual narrowed launch rectangle. Don't change the
+  // clipping policy: if any corner could cross W, near or far, leave
+  // the ordinary glyph in place. Lateral viewport clipping is fine.
+  for (double x : {box[0], box[2]}) for (double y : {box[1], box[3]}) {
+    auto row = [&](int j) { return raster[j]*x + raster[j+4]*y + raster[j+12]; };
+    auto magnitude = [&](int j) {
+      return std::abs(raster[j]*x) + std::abs(raster[j+4]*y) + std::abs(raster[j+12]);
+    };
+    const double guard = 8 * std::numeric_limits<float>::epsilon() * (magnitude(2) + magnitude(3));
+    if (!(row(2) > guard && row(3) - row(2) > guard)) return;
+  }
+  std::copy_n(box, 4, glyph.box);
+  glyph.xf[0] = glyph.xf[3] = 1;
+  glyph.xf[1] = glyph.xf[2] = glyph.xfe[0] = glyph.xfe[1] = 0;
 }
 
 }  // namespace palladion::render::view3d::detail

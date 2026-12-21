@@ -3,12 +3,14 @@
 
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <set>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
 #include "plane_proxy.h"
+#include "../src/card.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
@@ -221,6 +223,8 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   ASSERT_EQ(p.glyphs.size(), std::size(bases));
   const auto boxes = plane_boxes(p, 64, 64);
   ASSERT_TRUE(boxes);
+  auto production = p.glyphs;
+  detail::write_plane_glyphs(p, *desc, 0, std::as_writable_bytes(std::span(production)));
   const auto& clip = p.records.at(0).mvp;
   ASSERT_EQ(clip[0], 1.f/32);
   ASSERT_EQ(clip[5], 1.f/32);
@@ -253,6 +257,10 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
       return mask;
     };
     EXPECT_EQ(support(source), legacy[k]);  // The failing default remains a control.
+    EXPECT_EQ(support(production[k]), 15u);
+    // Keep even the highly sheared outline tight in card space.
+    EXPECT_FLOAT_EQ(production[k].box[2] - production[k].box[0], 2 + 2*radius);
+    EXPECT_FLOAT_EQ(production[k].box[3] - production[k].box[1], 2 + 2*radius);
     const auto& g = boxes->at(k);
     EXPECT_EQ(support(g), 15u);
     EXPECT_EQ(g.box[2] - g.box[0], 2 + 2*radius);  // Even after shear by 32.
@@ -263,6 +271,47 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   p.records[0].meta[0] |= kFlagDisplay;
   p.records[0].mvp[3] = .25f;
   EXPECT_FALSE(plane_boxes(p, 64, 64));
+}
+
+TEST(View3dPrepare, CardSupportFollowsTheCurrentProjectionAndKeepsClippedOrLitGlyphs) {
+  auto s = preset();
+  s.output_width = s.output_height = 64;
+  auto view = ortho();
+  view.frame_size = {64, 64};
+  view.steps.front().ortho_height = 64;
+  auto perspective = view.steps.front();
+  perspective.projection = schema::Projection::Perspective;
+  perspective.ortho_height = 0;
+  perspective.vertical_fov = float(2 * std::atan(.5));
+  view.steps.push_back(perspective);
+  auto clipped = identity;
+  clipped[14] = 4;  // on near
+  auto tilted = identity;
+  tilted[2] = .125f;
+  scene::DescriptionBuilder b;
+  b.view(view);
+  auto mark = plane_trial::squares(64, 64)->scene3->cards.front().content->draws.front();
+  mark.transform[4] = 0;
+  b.card({identity}, RadiometricDomain::DisplayReferred, {mark}, 1);
+  b.card({tilted}, RadiometricDomain::DisplayReferred, {mark}, 2);
+  b.card({clipped}, RadiometricDomain::DisplayReferred, {mark}, 3);
+  b.card({identity}, RadiometricDomain::SceneReferred, {mark}, 4);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+  const auto p = prepare_view(*desc, s, {});
+  ASSERT_EQ(p.glyphs.size(), 4u);
+  ASSERT_EQ(p.steps3d, 2u);
+  for (uint32_t step : {0u, 1u}) {
+    std::vector<CardGlyph> upload(p.glyphs.size());
+    detail::write_plane_glyphs(p, *desc, step, std::as_writable_bytes(std::span(upload)));
+    const double pixel = step ? 5. / 64 : 1.;
+    EXPECT_NEAR(upload[0].box[2], plane_trial::radius + pixel, 1e-6);
+    EXPECT_LT(upload[1].box[0], -plane_trial::radius - .875 * pixel);
+    EXPECT_GT(upload[1].box[2], plane_trial::radius + .875 * pixel);
+    for (size_t i : {2u, 3u})
+      EXPECT_EQ(std::memcmp(&upload[i], &p.glyphs[i], sizeof(CardGlyph)), 0);
+  }
 }
 
 TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {

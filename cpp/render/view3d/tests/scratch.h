@@ -32,7 +32,7 @@ inline void register_undeclared(graph::Registry& r) {
   graph::Registry source = r;
   register_view3d(source);
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id.ends_with(".plane")) continue;
     auto copy = *item;
     copy.exec.plan = [make = item->exec.plan](auto nodes, const auto& pc) {
       auto f = make(nodes, pc);

@@ -4,6 +4,9 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <span>
+
+#include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d::detail {
 
@@ -18,5 +21,20 @@ using CardGlyphMap = std::array<CardPlane, 3>;
 CardGlyphMap card_glyph_map(const double mvp[16], const float xf[6], std::uint32_t width, std::uint32_t height,
                             std::array<std::uint32_t, 2> anchor);
 std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t width, std::uint32_t height);
+
+// Inverse map of centred screen pixels to the card plane, common to
+// one draw's glyphs. A zero radius means no safe expansion was found.
+struct PlaneSupport {
+  PlaneSupport(const double clip[16], std::uint32_t width, std::uint32_t height);
+  void expand(CardGlyph&, std::span<const float> curves, const float raster[16]) const;
+
+ private:
+  double inverse[3][2]{}, w[3]{}, radius = 0;
+};
+
+// Each view has its own glyph upload. Replace only the raster enclosures
+// of eligible display glyphs; retain the original inverse maps and depth.
+void write_plane_glyphs(const PreparedView&, const scene::FrameDescription&, std::uint32_t step,
+                        std::span<std::byte> destination);
 
 }  // namespace palladion::render::view3d::detail

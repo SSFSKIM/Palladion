@@ -13,6 +13,7 @@
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "card.h"
 #include "pool_bounds.h"
 
 namespace palladion::render::view3d {
@@ -296,8 +297,9 @@ Sizes sizes(const SizeContext& c, bool apple) {
   return s;
 }
 
-void prepare_step(const CpuContext& c) {
-  const auto& v = frame(c.frame).view3d;
+void prepare_step(const CpuContext& c, bool plane) {
+  const auto& data = frame(c.frame);
+  const auto& v = data.view3d;
   const U k = c.nodes.front()->params[2].u;
   Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
   const auto q = pages(c.sizes);
@@ -321,7 +323,12 @@ void prepare_step(const CpuContext& c) {
     put(Step, std::span(&step, 1));
   }
   put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  put(Glyphs, std::span(v.glyphs));
+  if (plane && !c.stream[Glyphs].empty()) {
+    detail::write_plane_glyphs(v, *data.source, k, c.stream[Glyphs]);
+    written += c.stream[Glyphs].size();
+  } else {
+    put(Glyphs, std::span(v.glyphs));
+  }
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
   put(Entities, std::span(v.entities));
@@ -519,7 +526,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c) * 64}, {0}};
   };
   x.sizes = [metal](const SizeContext& c) { return sizes(c, metal); };
-  x.cpu = prepare_step;
+  x.cpu = [](const CpuContext& c) { prepare_step(c, false); };
   x.record = [requested](RecordContext& c) { record(c, requested); };
   x.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
     return judge_pools(requested, metal, words);
@@ -527,6 +534,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+  // Different pixels: not a tuning field or member of the stock identity
+  // group. Only a preset explicitly requesting this group can select it.
+  i.id += ".plane";
+  x.cpu = [](const CpuContext& c) { prepare_step(c, true); };
+  if (!r.add_implementation(i, &error)) throw std::logic_error(error);
 }
 
 void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts) {

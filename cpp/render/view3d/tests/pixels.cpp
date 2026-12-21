@@ -296,34 +296,6 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
-// A private implementation identity: never publish a changed picture
-// under the ordinary view key. Only replace the quad in the CPU upload.
-void register_plane_trial(Registry& r) {
-  Registry base = r;
-  register_view3d(base);
-  for (const auto& item : base.implementations()) {
-    if (item->kind != "engine.view3d") continue;
-    auto copy = *item;
-    copy.id += ".plane";
-    copy.exec.cpu = [prepare = item->exec.cpu](const CpuContext& c) {
-      prepare(c);
-      const auto& frame = regions::FrameContext::from(c.frame);
-      const auto& p = frame.producers.view->view3d;
-      auto glyphs = plane_trial::plane_boxes(p, frame.width(), frame.height());
-      // Slot 2 is the stock glyph stream; check the whole source before
-      // replacing it so a layout change cannot corrupt a different slot.
-      const auto bytes = p.glyphs.size() * sizeof(CardGlyph);
-      if (!glyphs || c.stream.size() <= 2 || c.stream[2].size() != bytes ||
-          std::memcmp(c.stream[2].data(), p.glyphs.data(), bytes) != 0)
-        throw std::logic_error("unexpected affine card trial input");
-      std::memcpy(c.stream[2].data(), glyphs->data(), bytes);
-    };
-    std::string error;
-    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
-    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
-  }
-}
-
 enum class Fold { Whole, Swept, Tier0 };
 enum class Arithmetic { Pinned, Default };
 
@@ -334,7 +306,7 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
   Registry source = r;
   register_view3d(source, storage);
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id.ends_with(".plane")) continue;
     auto copy = *item;
     copy.exec.sizes = [measure = item->exec.sizes, step](const SizeContext& c) {
       auto s = measure(c);
@@ -392,7 +364,7 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   register_view3d(source, storage, counts);
   const bool requested = counts == CountLinks::Requested;
   for (const auto& item : source.implementations()) {
-    if (item->kind != "engine.view3d") continue;
+    if (item->kind != "engine.view3d" || item->id.ends_with(".plane")) continue;
     auto copy = *item;
     ASSERT_EQ(copy.classes.size(), 1u);
     const bool apple = copy.classes.front() == gpu::DeviceClass::AppleTile;
@@ -773,8 +745,6 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
-  } else if (cycle.plane_proxy) {
-    ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
   } else {
     register_view3d(r, storage, counts);
   }
@@ -815,8 +785,16 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     entry->value = tight_ns;
     preset->tuning->entries.push_back(std::move(entry));
   }
+  std::string impl = view_implementation(d.deviceClass(), counts);
+  if (cycle.plane_proxy) {
+    impl += ".plane";
+    for (auto& line : preset->class_preferences)
+      if (line->node == "engine.view3d" && line->device_class == schema_class(d.deviceClass()))
+        line->implementations = {impl};
+  }
   auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
   ASSERT_TRUE(resolved) << why;
+  ASSERT_EQ(resolved->group("engine.view3d"), impl);
   TodayRoots roots{{OutputKind::Rgba8}, false, true};
   if (cycle.capacity_only) roots.outputs.clear();
   const auto built = build_today(desc, *registry, roots);
@@ -828,8 +806,6 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
-  std::string impl = view_implementation(d.deviceClass(), counts);
-  if (cycle.plane_proxy) impl += ".plane";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -1022,10 +998,36 @@ void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+// A display square with ample stock support: neither code, pick nor
+// pre-encode words should move when only empty launches change.
+void check_large_card(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  TestStore cache(d);
+  ShapeCache shapes;
+  const auto small = plane_trial::squares(width, height);
+  auto mark = small->scene3->cards.front().content->draws.front();
+  mark.transform = {12, 0, 0, 12, .25f, -.5f};
+  scene::DescriptionBuilder b;
+  b.view(*small->view);
+  b.card(small->scene3->cards.front().plane, schema::RadiometricDomain::DisplayReferred, {mark}, 42);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+  Result stock, plane;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, stock));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, plane, Fold::Whole,
+                                    Arithmetic::Pinned, false, false, {.plane_proxy = true}));
+  if (trace) return;
+  ASSERT_EQ(stock.entity[height / 2 * width + width / 2], 42u);
+  EXPECT_EQ(stock.linear, plane.linear);
+  EXPECT_EQ(stock.rgba8, plane.rgba8);
+  EXPECT_EQ(stock.entity, plane.entity);
+}
+
 // The producer still renders all eight 3D views. Change only how their
 // pixels are combined, and compare before the output transform as well.
 void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_NO_FATAL_FAILURE(check_card_support(d, trace));
+  ASSERT_NO_FATAL_FAILURE(check_large_card(d, trace));
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto bytes = snapshot(workload, Shot::Movers);
