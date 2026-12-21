@@ -23,7 +23,7 @@ Manim, named:
 
 - *The edge of a traced plot is a second approximation.* A sampled plot instead
   keeps its actual straight segments, cutting the boundary segments at the bounds.
-  A single polygon cannot fill across a sampled gap. For a trace the area's edge is the
+  A single polygon cannot fill across a declared gap. For a trace the area's edge is the
   graph's function at n + 1 fixed fractions of the moving interval, x_i = a + (i/n)(b - a),
   joined by straight lines, while the graph is drawn from the engine's own sampling: the
   two agree within the chord error, not exactly. (Manim's area takes the graph's own
@@ -265,6 +265,39 @@ def _plain(y) -> bool:
     return t is float or t is np.float64 or ((t is int or t is np.int64) and -2**53 <= y <= 2**53)
 
 
+def _cut_trace(graph):
+    """Only a cut trace, like a sampled plot, is restricted to its drawn pieces."""
+    return getattr(graph, "_has_cuts", False) and getattr(graph, "_formula", None) is not None
+
+
+def _restricted(graph):
+    return _cut_trace(graph) or reads_samples(graph)
+
+
+def _spans(graph):
+    """Retained data intervals in drawing order, each with the lower x first."""
+    return [(min(a, b), max(a, b)) for a, b in _plotted_pieces(graph)]
+
+
+def _on_trace(graph, read):
+    """Keep analytic reads on the captured support. Ordinary traces extrapolate."""
+    if not _cut_trace(graph):
+        return read
+    held = _spans(graph)
+
+    def checked(x):
+        x = _fixed(x)
+        inside = _on_pieces(held, x)
+        if isinstance(inside, X.Expr):
+            return X.where(inside, read(x), math.nan)
+        if not inside:
+            raise OutsideSamples(f"x={x} is outside the plot's pieces (in data x, {held}): "
+                                 "choose an input inside one piece")
+        return read(x)
+
+    return checked
+
+
 def _ordinate(graph):
     """One read of the captured graph data per operation, never a revised closure.
     Other paths (e.g. polar plots) have no distinguished Cartesian ordinate."""
@@ -278,7 +311,7 @@ def _ordinate(graph):
                     return float(_AtNumber(x).value(formula, None))
             value, = X.substitute((formula,), {0: x})
             return fold(value)
-        return height
+        return _on_trace(graph, height)
 
     if reads_samples(graph):  # a sampled plot, or a sampled FunctionGraph's own (x, f(x))
         return sampler(graph)
@@ -347,6 +380,20 @@ def _graph_point(graph, read, x):
     return _point(x, y)
 
 
+def _edge_piece(graph, a, b):
+    """A single closed fill needs one continuous piece for its entire edge."""
+    pieces = _spans(graph)
+    if len(pieces) == 1:
+        return 0, pieces[0]
+    if varies((a, b)):
+        raise ValueError("get_area: a moving edge cannot cross a discontinuity; "
+                         "plot each continuous piece separately")
+    for i, (lo, hi) in enumerate(pieces):
+        if lo <= min(a, b) and max(a, b) <= hi:
+            return i, (lo, hi)
+    raise ValueError("get_area: interval crosses a gap; fill each piece separately")
+
+
 def _area_reader(graph):
     read = _ordinate(graph)
     if read is None:
@@ -384,7 +431,7 @@ def _tangent(graph, dx):
     """`x -> (run, rise)`, `graph`'s direction at data x, read from what it captured.
     Without `dx` the tangent itself: a traced plot's formula differentiated, a sampled
     plot's drawn chord (`chord`), neither a step that rounds away at any scale of x. With
-    `dx`, Manim's secant to x + dx, which on a sampled plot stays inside the piece that
+    `dx`, Manim's secant to x + dx, which on a restricted plot stays inside the piece that
     holds x (`_secant`). A curve with neither (no Cartesian ordinate, or a formula that
     does not differentiate) takes Manim's secant of 1e-8."""
     sampled = reads_samples(graph)
@@ -396,33 +443,36 @@ def _tangent(graph, dx):
             except NotImplementedError:
                 pass
             else:
-                return lambda x: (1.0, _at(slope, x))
+                rise = _on_trace(graph, lambda x: _at(slope, x))
+                return lambda x: (1.0, rise(x))
         elif sampled:
             return chord(graph)
         dx = 1e-8
     read = _ordinate(graph) or graph.underlying_function
-    held = spans(graph) if sampled else None
+    held = _spans(graph) if sampled or _cut_trace(graph) else None
     return lambda x: _secant(read, x, dx, held)
 
 
-def _secant(read, x, dx, held=None):
-    """`(run, rise)` from x to x + dx, or where that leaves the sampled piece that holds x
-    (`held`: a sampled plot's pieces in data x) from x - dx: a secant joins two points of
-    one piece or is refused (NaN where x varies), never bridging a gap."""
-    def fits(a, b):
-        if held is None:
-            return True
-        lo, hi = _ordered(a, b, True), _ordered(a, b, False)
-        return reduce(lambda p, q: p | q, [(lo >= s) & (hi <= e) for s, e in held])
+def _fits(held, a, b):
+    if held is None:
+        return True
+    lo, hi = _ordered(a, b, True), _ordered(a, b, False)
+    return reduce(lambda p, q: p | q, [(lo >= s) & (hi <= e) for s, e in held])
 
-    forward, backward = fits(x, x + dx), fits(x - dx, x)
+
+def _secant(read, x, dx, held=None):
+    """A secant from x to x + dx, or from x - dx if necessary to stay in one
+    piece. Refused (NaN where x varies) if neither interval fits."""
+    if held is not None:
+        x, dx = _fixed(x), _fixed(dx)
+    forward, backward = _fits(held, x, x + dx), _fits(held, x - dx, x)
     if not (isinstance(forward, X.Expr) or isinstance(backward, X.Expr)):
         if forward:
             return x + dx - x, read(x + dx) - read(x)
         if backward:
             return x - (x - dx), read(x) - read(x - dx)
-        raise OutsideSamples(f"no secant of width {dx} at x={x} lies inside one piece of the sampled plot (its "
-                             f"pieces, in data x, are {held}): give a smaller dx, or omit it for the drawn chord")
+        raise OutsideSamples(f"no secant of width {dx} at x={x} lies inside one piece of the plot (its "
+                             f"pieces, in data x, are {held}): give a smaller dx, or omit it")
     y = read(x)
     return (X.where(forward, x + dx - x, x - (x - dx)),
             X.where(forward, read(x + dx) - y, X.where(backward, y - read(x - dx), math.nan)))
@@ -437,37 +487,54 @@ def _rise_over_run(vector):
 
 
 def _derived_pieces(held, scaling, x_range, what):
-    """The parameter pieces, on an x axis of `scaling`, of a sampled plot's derivative:
+    """The parameter pieces, on an x axis of `scaling`, of a restricted plot's derivative:
     the plot's pieces (`held`, data x), clipped to `x_range` (parameters) where given. Each
     end is a parameter whose x lies inside its piece: the round trip through a scaling need
     not land on it (log10(1000.) is 2.9999999999999996)."""
-    def inside(v, up):
-        u = float(scaling.inverse_function(v))
+    def inside(u, v, up, other):
+        # Seek the exact end in either direction (the inverse can round
+        # inward too). Otherwise keep the closest parameter on the piece.
+        inward = math.inf if u < other else -math.inf
+        best = None
         for _ in range(8):
             w = float(scaling.function(u))
-            if (w >= v) if up else (w <= v):
+            if w == v:
                 return u
-            u = math.nextafter(u, math.inf if up else -math.inf)
-        raise ValueError(f"{what}: x={v} has no parameter on these axes inside the sampled piece")
+            if (w > v) == up:
+                best = u
+                u = math.nextafter(u, -inward)
+            elif best is not None:
+                return best
+            else:
+                u = math.nextafter(u, inward)
+        if best is not None:
+            return best
+        raise ValueError(f"{what}: x={v} has no parameter inside this piece; change the x scaling")
 
     if x_range is not None:
-        ua, ub = sorted(float(constant(v)) for v in x_range[:2])
-        a, b = float(scaling.function(ua)), float(scaling.function(ub))
+        ends = (float(constant(v)) for v in x_range[:2])
+        (a, ua), (b, ub) = sorted((float(scaling.function(u)), u) for u in ends)
     pieces = []
     for lo, hi in held:
-        if x_range is None:
-            u1, u2 = inside(lo, True), inside(hi, False)
-        elif b < lo or a > hi:
+        # Clip in data x, then order the parameters (the scale can fall).
+        # An isolated endpoint has no drawable width.
+        if x_range is not None and (b <= lo or a >= hi):
             continue
-        else:
-            u1 = ua if a >= lo else inside(lo, True)
-            u2 = ub if b <= hi else inside(hi, False)
-        if u1 <= u2:
-            pieces.append((u1, u2))
+        clip_lo = x_range is not None and a >= lo
+        clip_hi = x_range is not None and b <= hi
+        u1 = ua if clip_lo else float(scaling.inverse_function(lo))
+        u2 = ub if clip_hi else float(scaling.inverse_function(hi))
+        if u1 == u2:
+            continue
+        left = u1 if clip_lo else inside(u1, lo, True, u2)
+        right = u2 if clip_hi else inside(u2, hi, False, u1)
+        start, end = (left, right) if u1 < u2 else (right, left)
+        if start < end:
+            pieces.append((start, end))
     if not pieces:
-        raise ValueError(f"{what}: x_range={x_range} holds none of the sampled plot's pieces "
-                         f"(in data x, {held})")
-    return pieces
+        raise ValueError(f"{what}: x_range={x_range} holds no interval of the plot's pieces "
+                         f"(in data x, {held}); choose a range overlapping one piece")
+    return sorted(pieces)
 
 
 def _strip_samples(edges, sample, factor):
@@ -698,7 +765,7 @@ class GraphMethods:
     def input_to_graph_point(self, x, graph):
         """Evaluate the captured formula or sampled chord on the plot's axes.
         A transform of the graph alone does not change its input function.
-        A sampled plot has no value in a gap or beyond its endpoints."""
+        Sampled plots and cut traces have no value outside their pieces."""
         read = _ordinate(graph)
         if read is not None:
             return _graph_point(graph, read, x)
@@ -725,7 +792,7 @@ class GraphMethods:
                         color=None, dot: bool = False, dot_config: dict | None = None):
         """Manim's label. Without `x_val` it stands at the first of 100 inputs, right to
         left over the plot, whose point is below the top of the frame (`_label_point`).
-        An `x_val` a sampled plot does not draw is refused."""
+        An `x_val` outside a sampled plot's or cut trace's pieces is refused."""
         from palladion.geometry import Dot
 
         from .axes import _shift_onto_screen
@@ -867,7 +934,7 @@ class GraphMethods:
             a, b = _plotted_ends(graph)
         else:
             a, b = x_range
-        if reads_samples(graph):
+        if _restricted(graph):
             # Clamp before ordering. An end fixed at the support boundary
             # then stays a number, even if the other one moves past it.
             lo, hi = sorted(_plotted_ends(graph))
@@ -876,7 +943,7 @@ class GraphMethods:
                 a, b = b, a
             elif constant(a) != lo and constant(b) != hi:
                 a, b = _ordered(a, b, True), _ordered(a, b, False)
-        elif reads_samples(bounded_graph):
+        elif _restricted(bounded_graph):
             a, b = _ordered(a, b, True), _ordered(a, b, False)
         if varies((a, b)) or _moving(graph, bounded_graph):
             return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
@@ -887,6 +954,9 @@ class GraphMethods:
                 return self._sampled_edge(g, a, b)
             point = _area_reader(g)
             drawn = g.points  # read once: each read places the curve afresh
+            if _cut_trace(g):
+                index, _ = _edge_piece(g, a, b)
+                drawn = drawn[g._piece_slices[index]]
             inside = [p for x, p in zip(self._drawn_xs(drawn), drawn, strict=True) if a <= x <= b]
             if self._descending(g):  # unmoved, the data's order, as `_sampled_edge`'s knots
                 try:
@@ -967,18 +1037,7 @@ class GraphMethods:
         times = graph._boundary_times()
         pieces = list(zip(times[::2], times[1::2], strict=True))
         moving = varies((a, b))
-        if len(pieces) > 1:
-            if moving:
-                raise ValueError("get_area: a moving edge cannot cross a sampled discontinuity; "
-                                 "plot each continuous piece separately")
-            for index, pair in enumerate(pieces):
-                lo, hi = sorted(map(graph.scaling.function, pair))
-                if lo <= min(a, b) and max(a, b) <= hi:
-                    break
-            else:
-                raise ValueError("get_area: interval crosses a sampled gap; fill each piece separately")
-        else:
-            index = 0
+        index, _ = _edge_piece(graph, a, b)
         rows = graph.node.values
         n = (len(rows) + 1) // len(pieces) - 1
         start = index * (n + 1)
@@ -1054,6 +1113,7 @@ class GraphMethods:
         beyond, so it adds nothing)."""
         if reads_samples(graph):
             return self._sampled_edge(graph, a, b)
+        piece = _edge_piece(graph, a, b)[1] if _cut_trace(graph) else None
         point = _area_reader(graph)
         drawn = self._drawn_map(graph, what)
         if drawn is None:
@@ -1063,7 +1123,7 @@ class GraphMethods:
         ts = [(x - x0) / slope for x in xs]
         if slope < 0:  # the drawn x falls as the parameter rises: the parameter's order, as Manim's points
             ts = ts[::-1]
-        lo, hi = _ordered(graph.t_min, graph.t_max, True), _ordered(graph.t_min, graph.t_max, False)
+        lo, hi = piece or (_ordered(graph.t_min, graph.t_max, True), _ordered(graph.t_min, graph.t_max, False))
         rows = np.empty((len(ts), 3), dtype=object)
         for i, t in enumerate(ts):
             rows[i] = _xyz(_traced(point, _ordered(_ordered(t, lo, False), hi, True), what))
@@ -1154,7 +1214,7 @@ class GraphMethods:
         """The angle of `graph`'s tangent at x (each of an array's), in its data
         coordinates (`_tangent`): the derivative of a traced plot's formula, the chord a
         sampled plot draws there. A given `dx` is Manim's secant to x + dx, kept inside
-        a sampled plot's piece; a sampled plot has no tangent outside its pieces."""
+        one piece for sampled plots and cut traces, which have no tangent outside their pieces."""
         from palladion.geometry._space import angle_of_vector
 
         tangent = _tangent(graph, dx)
@@ -1169,7 +1229,8 @@ class GraphMethods:
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
         """Plot dy/dx from the original graph's trace, independently of the axes.
 
-        The derivative has a gap wherever the traced value is nonfinite.
+        The derivative inherits declared cuts and has a gap wherever the
+        traced value is nonfinite. A cut trace needs a fixed parameter range.
         A numbers-only function has no trace. Its derivative is sampled from the
         chords the plot draws, over the pieces it sampled (within `x_range` where
         given, split again at `discontinuities` where given); it cannot supply a live
@@ -1183,20 +1244,24 @@ class GraphMethods:
                 return _values_at(lambda v: _at(slope, v), x)
         else:
             tangent = _tangent(graph, None)
-            x_range = kwargs.get("x_range")
-            if reads_samples(graph) and not varies(x_range):
-                pieces = _derived_pieces(spans(graph), self.x_axis.scaling, x_range, "plot_derivative_graph")
-                ends = (pieces[0][0], pieces[-1][1])
-                if x_range is not None and constant(x_range[0]) > constant(x_range[1]):
-                    ends = ends[::-1]
-                kwargs["x_range"] = (*ends, *([] if x_range is None else list(x_range)[2:]))
-                kwargs["_pieces"] = pieces
 
             def deriv(x):
                 if contains_expr(x):
                     raise TypeError("a sampled graph needs a numeric domain; plot its derivative explicitly")
                 return _values_at(lambda v: _rise_over_run(tangent(v)), x)
 
+        x_range = kwargs.get("x_range")
+        if _restricted(graph):
+            if varies(x_range):
+                raise ValueError("plot_derivative_graph: to keep the source pieces, give a fixed x_range "
+                                 "or omit it and reveal the derivative instead")
+            held = _spans(graph) if formula is not None else spans(graph)
+            pieces = _derived_pieces(held, self.x_axis.scaling, x_range, "plot_derivative_graph")
+            ends = (pieces[0][0], pieces[-1][1])
+            if x_range is not None and constant(x_range[0]) > constant(x_range[1]):
+                ends = ends[::-1]
+            kwargs["x_range"] = (*ends, *([] if x_range is None else list(x_range)[2:]))
+            kwargs["_pieces"] = pieces
         return self.plot(deriv, color=color, **kwargs)
 
     def plot_antiderivative_graph(self, graph, y_intercept: float = 0, samples: int = 50,
@@ -1211,10 +1276,10 @@ class GraphMethods:
 
         The function summed is the graph as captured (`_ordinate`): its traced formula, or
         the chords of its samples, never its Python function called again (a name it reads
-        rebound since would give another curve than the one drawn). A sampled graph's is
-        plotted over the graph's data unless `x_range` says otherwise, and has no value where
-        [0, x] leaves the samples (beyond them, or across a discontinuity's gap): refused at
-        build, not a number where traced. A graph with neither (a bare curve) is Manim's.
+        rebound since would give another curve than the one drawn). A sampled plot or
+        cut trace defaults to the piece containing zero, and has no value where [0, x]
+        leaves that piece: refused at build, not a number where traced. A graph with
+        neither (a bare curve) is Manim's.
 
         A traced formula whose own loop reads x (a summation of x, an antiderivative's
         antiderivative) takes no loop index there (`substitute`): where it varies its trapezoid
@@ -1247,17 +1312,12 @@ class GraphMethods:
         limits = None
         if f is None:
             f = graph.underlying_function
-        elif reads_samples(graph):
+        elif _restricted(graph):
             # Both ends of every trapezoid can lie on the graph and still
             # bridge a gap. The entire integral must stay in the piece at 0.
-            times = graph._boundary_times()
-            for a, b in zip(times[::2], times[1::2], strict=True):
-                lo, hi = sorted((graph.scaling.function(a), graph.scaling.function(b)))
-                if lo <= 0 <= hi:
-                    limits = (float(lo), float(hi))
-                    break
+            limits = next(((lo, hi) for lo, hi in _spans(graph) if lo <= 0 <= hi), None)
             if limits is None:
-                raise OutsideSamples("plot_antiderivative_graph: the samples do not cover the integration origin 0")
+                raise OutsideSamples("plot_antiderivative_graph: plot a piece covering the integration origin 0")
             if kwargs.get("x_range") is None:
                 # Parameters whose x lies inside the piece: the round trip through a
                 # scaling need not land on its ends. An explicit range is held as given.
@@ -1276,7 +1336,7 @@ class GraphMethods:
                 with np.errstate(all="ignore"):
                     ys = _AtNumber(x_vals).value(formula, None)
                 y_vals = np.broadcast_to(ys, x_vals.shape)
-            elif limits is not None:
+            elif limits is not None and formula is None:
                 y_vals = f(x_vals)
             else:
                 y_vals = _values_at(f, x_vals)
@@ -1308,7 +1368,7 @@ class GraphMethods:
                 raise TypeError("a constant graph's antiderivative is sampled at build")
             if limits is not None and (np.any(x < limits[0]) or np.any(x > limits[1])):
                 raise OutsideSamples(f"plot_antiderivative_graph: the sum from 0 must stay inside the "
-                                     f"sampled piece {limits}; give an x_range inside that interval")
+                                     f"piece {limits}; give an x_range inside that interval")
             if not (isinstance(x, np.ndarray) and x.ndim) or x.size == 0:
                 return integral(x)
             rows, flat = max(1, grid // samples), x.reshape(-1)
@@ -1322,7 +1382,18 @@ class GraphMethods:
         from palladion.geometry import Line
 
         group = VGroup()
-        dx = dx or float(self.x_range[1] - self.x_range[0]) / 10
+        if dx is None or constant(dx) == 0:
+            dx = float(self.x_range[1] - self.x_range[0]) / 10
+        if _restricted(graph):
+            # Unlike the slope query, these labelled endpoints are explicit:
+            # reversing the interval to avoid a gap would change the diagram.
+            x, dx = _fixed(x), _fixed(dx)
+            fits = _fits(_spans(graph), x, x + dx)
+            if isinstance(fits, X.Expr):
+                x = X.where(fits, x, math.nan)
+            elif not fits:
+                raise OutsideSamples("get_secant_slope_group: choose x and dx so x and x + dx "
+                                     "lie in one piece of the plot")
         dy_line_color = dy_line_color or graph.get_color()
         p1 = self.input_to_graph_point(x, graph)
         p2 = self.input_to_graph_point(x + dx, graph)
@@ -1363,7 +1434,7 @@ class GraphMethods:
         lines spread evenly over the length of its drawn pieces, `num_lines` of them
         whatever its gaps (one piece: Manim's linspace over it); ends that move give
         lines at fixed fractions between them. An explicit `x_range` is Manim's
-        linspace, and an input a sampled plot does not draw is refused."""
+        linspace, and an input outside a sampled plot's or cut trace's pieces is refused."""
         read = _ordinate(graph)
         if x_range is None and read is not None:
             xs = _spread(_plotted_pieces(graph), num_lines)
@@ -1412,10 +1483,9 @@ def _plotted_pieces(graph) -> list:
 
 def _on_pieces(pieces, x):
     """Whether input `x` is drawn: a bool, or a condition where `x` is an expression."""
-    spans = [(_ordered(a, b, True), _ordered(a, b, False)) for a, b in pieces]
     if not isinstance(x, X.Expr):
-        return any(lo <= x <= hi for lo, hi in spans)
-    return reduce(X.logical_or, [(x >= lo) & (x <= hi) for lo, hi in spans])
+        return any(lo <= x <= hi for lo, hi in pieces)
+    return reduce(X.logical_or, [(x >= lo) & (x <= hi) for lo, hi in pieces])
 
 
 def _fractions(a, b, n) -> list:
@@ -1459,8 +1529,8 @@ def _label_point(axes, graph):
         def at(x):
             return _traced(lambda v: axes.input_to_graph_point(v, graph), x, "get_graph_label")
     else:
-        pieces, (a, b) = _plotted_pieces(graph), _plotted_ends(graph)
-        pieces = pieces if len(pieces) > 1 else None
+        a, b = _plotted_ends(graph)
+        pieces = _spans(graph) if len(graph._boundary_times()) > 2 else None
 
         def at(x):
             return _graph_point(graph, read, x)
@@ -1488,8 +1558,10 @@ def _label_point(axes, graph):
             below = X.logical_and(below, _on_pieces(pieces, x))
         return X.where(found, chosen, x), X.logical_or(found, below)
 
-    chosen, _ = X.loop(_LABEL_CANDIDATES, (X.lift(hi), False), candidate)
-    return at(chosen)
+    # The last candidate wins if none earlier did. Use the exact end:
+    # hi + (lo - hi) can round beyond the retained piece.
+    chosen, found = X.loop(last, (X.lift(hi), False), candidate)
+    return at(X.where(found, chosen, lo))
 
 
 def plot_line_graph(axes, x_values, y_values, z_values=None, line_color=PURE_YELLOW, add_vertex_dots: bool = True,
