@@ -23,8 +23,10 @@
 // source beside it in outputs.cpp.
 #pragma once
 #include <cstdint>
+#include <string>
 
 #include "palladion/gpu/device_class.h"
+#include "palladion/gpu/gpu.h"
 #include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/graph/today.h"
@@ -104,5 +106,13 @@ void register_output_forms(graph::Registry& r);
 graph::Implementation output_implementation_of(graph::OutputKind k);
 /// The three forms and the three implementations, each the line of its kind on both classes.
 void register_output_kinds(graph::Registry& r);
+
+/// Why a sink's surface cannot be bound as a product of the surface form `form` for a picture of width x height, or
+/// empty when it can. Any surface form: one plane a component, each of the component's kind, a texture plane of its
+/// format with at least its usage. engine.out.surface's form (kSurfaceForm) also needs the planes' extents to be the
+/// picture's even extent and half of it. The engine asks before it binds, so a sink that does not fit fails the job by
+/// name and is never indexed past its planes or written past them.
+std::string surface_refusal(const graph::Form& form, const gpu::Surface& surface, std::uint32_t width,
+                            std::uint32_t height);
 
 }  // namespace palladion::render::loop

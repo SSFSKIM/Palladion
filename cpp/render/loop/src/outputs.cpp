@@ -135,8 +135,9 @@ void record(OutputKind k, RecordContext& c) {
       e->dispatch(pipeline, &p, sizeof p, groups(nv12_threads(x.width), abi::kNv12Group[0]),
                   groups(units, abi::kNv12Group[1]));
     } else {
-      // The surface's planes are the sink's: refuse one whose extent is not the even extent rather than write past or
-      // short of it.
+      // The surface's planes are the sink's. The engine refuses a surface that does not fit before it binds one
+      // (surface_refusal), so a binding of another extent here is a caller's broken contract: thrown rather than
+      // written past or short of (a record callback has no refusal to return).
       const gpu::TextureDesc &luma = texture_of(c, 1), &chroma = texture_of(c, 2);
       if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 || chroma.height != x.height / 2)
         throw std::runtime_error("engine.out.surface: the surface's planes are " + std::to_string(luma.width) + "x" +
@@ -294,6 +295,34 @@ Implementation output_implementation_of(OutputKind k) {
   i.exec.outputs = [k](const SizeContext& c) { return outputs(k, c); };
   i.exec.record = [k](RecordContext& c) { record(k, c); };
   return i;
+}
+
+std::string surface_refusal(const Form& form, const gpu::Surface& surface, U width, U height) {
+  const std::string what = "the sink's surface for form '" + form.id + "'";
+  if (surface.planes() != form.components.size())
+    return what + " has " + std::to_string(surface.planes()) + " planes, not the form's " +
+           std::to_string(form.components.size());
+  for (std::size_t i = 0; i < form.components.size(); ++i) {
+    const Component& c = form.components[i];
+    const gpu::PlaneDesc& p = surface.plane(i);
+    const std::string plane = what + "'s plane " + std::to_string(i) + " ('" + c.name + "')";
+    if (p.kind != c.kind) return plane + " is not of the component's kind";
+    if (c.kind != gpu::SlotKind::Texture) continue;
+    if (p.texture.format != c.format)
+      return plane + " is of format " + std::to_string(int(p.texture.format)) + ", not the component's " +
+             std::to_string(int(c.format));
+    if ((p.texture.usage & c.usage) != c.usage) return plane + " lacks the component's usage";
+  }
+  if (form.id == kSurfaceForm) {
+    const Extent x = even_extent(width, height);
+    const gpu::TextureDesc &luma = surface.plane(0).texture, &chroma = surface.plane(1).texture;
+    if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 ||
+        chroma.height != x.height / 2)
+      return what + " has planes " + std::to_string(luma.width) + "x" + std::to_string(luma.height) + " and " +
+             std::to_string(chroma.width) + "x" + std::to_string(chroma.height) + ", not the picture's even extent " +
+             std::to_string(x.width) + "x" + std::to_string(x.height) + " and its half";
+  }
+  return {};
 }
 
 void register_output_kinds(Registry& r) {

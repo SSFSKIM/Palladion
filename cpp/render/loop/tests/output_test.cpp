@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -124,6 +125,22 @@ TEST(OutputKinds, ModuleIsPinned) {
   for (const char* entry : {"csRgba8", "csNv12", "csPlanes"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
+  }
+}
+
+// The record callbacks size their groups from abi's constants: each kernel's own (the module's reflection) must be them,
+// or a kernel of another group size would launch other lanes than the drift test counts.
+TEST(OutputKinds, GroupSizesAreTheKernels) {
+  const auto m = shaders::outputs();
+  ASSERT_TRUE(m);
+  const std::pair<const char*, const U*> kernels[] = {
+      {"csRgba8", abi::kRgba8Group}, {"csNv12", abi::kNv12Group}, {"csPlanes", abi::kPlanesGroup}};
+  for (const auto& [name, group] : kernels) {
+    const auto e = std::ranges::find_if(m->entries, [&](const gpu::ShaderEntry& x) { return x.name == name; });
+    ASSERT_NE(e, m->entries.end()) << name;
+    EXPECT_EQ(e->threads[0], group[0]) << name;
+    EXPECT_EQ(e->threads[1], group[1]) << name;
+    EXPECT_EQ(e->threads[2], 1u) << name;
   }
 }
 
@@ -525,10 +542,13 @@ TEST(OutputKinds, SurfaceOfAnotherExtentIsRefused) {
 // A sink of two-plane surfaces whose consumer releases each committed one at once. Giving a Finished surface to the
 // consumer (Surface::give) is the sink side's, at the commit, before the frame's release returns it (M1's sinks, M4's
 // encoders): the engine does not give one yet, so this sink tries and counts, and wakes the ring either way.
+using MakeSurface = std::function<std::shared_ptr<gpu::Surface>(gpu::trace::TraceDevice&, U width, U height)>;
+
 class SurfaceSink final : public Sink {
  public:
-  SurfaceSink(gpu::trace::TraceDevice& td, U ring, U width, U height, bool tokens = false) {
-    for (U i = 0; i < ring; ++i) surfaces_.push_back(tokens ? nullptr : nv12_surface(td, width, height));
+  SurfaceSink(gpu::trace::TraceDevice& td, U ring, U width, U height, bool tokens = false, const MakeSurface& make = {}) {
+    for (U i = 0; i < ring; ++i)
+      surfaces_.push_back(tokens ? nullptr : make ? make(td, width, height) : nv12_surface(td, width, height));
   }
   std::uint32_t ring() const override { return U(surfaces_.size()); }
   std::shared_ptr<gpu::Surface> surface(std::uint32_t i) override { return surfaces_.at(i); }
@@ -632,7 +652,8 @@ struct EngineRun {
   U given = 0, released = 0;
 };
 
-EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions) {
+EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
+                     const MakeSurface& make = {}) {
   World w(cls);
   auto p = w.preset(65, 33);
   EngineRun out;
@@ -640,7 +661,7 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
   Planned pl = plan_of(w, *p, kinds, 65, 33);
   EXPECT_TRUE(pl.plan) << pl.error;
   if (!pl.plan) return out;
-  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens);
+  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens, make);
   Gpu gpu(*w.td);
   {
     EngineOptions o;
@@ -689,6 +710,67 @@ TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
   EXPECT_NE(r.failure, Failure::None);
   EXPECT_NE(r.text.find("has no surface to bind"), std::string::npos) << r.text;
   EXPECT_TRUE(r.committed.empty());
+}
+
+// A ring whose surfaces do not fit the surface form: the engine refuses each by name before N3 reads a plane of it, and
+// the job fails without a throw reaching a pool thread (this test catches nothing).
+TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
+  const auto plane = [](gpu::Format f, U width, U height, std::uint32_t usage = gpu::kTexStorage) {
+    gpu::PlaneDesc p;
+    p.texture = {f, width, height, 1, 1, 1, usage};
+    return p;
+  };
+  const auto make = [](std::vector<gpu::PlaneDesc> planes) -> MakeSurface {
+    return [planes](gpu::trace::TraceDevice& td, U, U) {
+      auto a = td.surface(planes, "misfit surface");
+      EXPECT_TRUE(a.surface) << a.what;
+      return a.surface;
+    };
+  };
+  const Extent e = even_extent(65, 33);
+  const struct {
+    const char* name;
+    MakeSurface make;
+    const char* why;
+  } cases[] = {
+      {"one plane", make({plane(gpu::Format::R8Unorm, e.width, e.height)}), "has 1 planes, not the form's 2"},
+      {"a chroma plane of R8", make({plane(gpu::Format::R8Unorm, e.width, e.height),
+                                     plane(gpu::Format::R8Unorm, e.width / 2, e.height / 2)}), "is of format"},
+      {"no storage usage", make({plane(gpu::Format::R8Unorm, e.width, e.height, gpu::kTexSampled),
+                                 plane(gpu::Format::RG8Unorm, e.width / 2, e.height / 2)}), "lacks the component's usage"},
+      {"another extent", make({plane(gpu::Format::R8Unorm, 2 * e.width, e.height),
+                               plane(gpu::Format::RG8Unorm, e.width, e.height / 2)}), "not the picture's even extent"},
+  };
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    const EngineRun r = run_engine(gpu::DeviceClass::VulkanCore, {OutputKind::Surface}, 2, false, 2, c.make);
+    EXPECT_NE(r.failure, Failure::None);
+    EXPECT_NE(r.text.find(c.why), std::string::npos) << r.text;
+    EXPECT_TRUE(r.committed.empty());
+  }
+}
+
+// ---- The NV12 rounding witnesses, on the reference ----------------------------------------------------------------
+
+// The reference keeps the normalization and the addition orders S16 states (output_world.h): the GPU kinds equal it
+// byte for byte (output_gpu_test.cpp), which checks the same witnesses on the kernels.
+TEST(OutputReference, RoundingWitnesses) {
+  const reference::Picture p = test::witness_picture();
+  for (U y = 0; y < 2; ++y)
+    for (U x = 0; x < 4; ++x)
+      for (U c = 0; c < 3; ++c) {
+        static constexpr U kRgb[2][4][3] = {{{9, 198, 149}, {9, 198, 149}, {45, 116, 103}, {166, 147, 28}},
+                                            {{9, 198, 149}, {9, 198, 149}, {165, 180, 171}, {19, 220, 122}}};
+        EXPECT_EQ(reference::srgb_code(p.at(x, y)[c]), kRgb[y][x][c]) << x << "," << y << " channel " << c;
+      }
+  const auto nv12 = reference::nv12(p);
+  ASSERT_GT(nv12.size(), test::kWitnessNv12Cb);
+  EXPECT_EQ(nv12[test::kWitnessLuma], test::kWitnessY);
+  EXPECT_EQ(nv12[test::kWitnessNv12Cb], test::kWitnessCbColumns);
+  const reference::Planes planes = reference::planes(p);
+  ASSERT_GT(planes.chroma.size(), test::kWitnessPlanesCb);
+  EXPECT_EQ(planes.luma[test::kWitnessLuma], test::kWitnessY);
+  EXPECT_EQ(planes.chroma[test::kWitnessPlanesCb], test::kWitnessCbRows);
 }
 
 // ---- engine.out.rgba8's threshold table, proved against the reference ---------------------------------------------

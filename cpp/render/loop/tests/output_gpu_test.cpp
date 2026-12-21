@@ -371,6 +371,32 @@ TEST(OutputKindsGpu, EveryKindEqualsTheReference) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The NV12 rounding witnesses (output_world.h) on the kernels, whole and as one-pair chunks: the readback keeps division
+// and the column order (Y 148, Cb 109), the planes division and the row order (Cb 108), as the reference does.
+TEST(OutputKindsGpu, RoundingWitnesses) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const auto reg = registry(World::Production);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  const reference::Picture pic = test::witness_picture();
+  for (std::uint64_t ns : {0, 9'000}) {
+    SCOPED_TRACE("dispatch_ns " + std::to_string(ns));
+    Captured got;
+    ASSERT_NO_FATAL_FAILURE(run(*dev, reg, pl, pic, ns, got));
+    const auto& nv12 = got.bytes["engine.out.nv12"];
+    ASSERT_GT(nv12.size(), test::kWitnessNv12Cb);
+    EXPECT_EQ(nv12[test::kWitnessLuma], test::kWitnessY);
+    EXPECT_EQ(nv12[test::kWitnessNv12Cb], test::kWitnessCbColumns);
+    const reference::Planes g = planes_of(got.bytes["engine.out.surface"], pic.width, pic.height);
+    ASSERT_GT(g.chroma.size(), test::kWitnessPlanesCb);
+    EXPECT_EQ(g.luma[test::kWitnessLuma], test::kWitnessY);
+    EXPECT_EQ(g.chroma[test::kWitnessPlanesCb], test::kWitnessCbRows);
+    EXPECT_EQ(first_difference(nv12, reference::nv12(pic)), "");
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Reported: engine.out.rgba8's threshold rule against the present writeFinal's pow, over the binary32 neighbourhood of
 // every threshold (4,096 values each side), where alone the two can differ (pow's error is a few ulps of its result).
 TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {

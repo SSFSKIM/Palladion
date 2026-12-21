@@ -117,7 +117,8 @@ set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)
-pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads)
+pld_library(pld_loop_engine SOURCES src/engine.cpp src/estimates.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads
+  DEPS pld_loop_outputs)
 target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
 
 # The same core end to end on the trace device with N3's stand-in kinds (M1's trace-device runs): the concurrency tests
