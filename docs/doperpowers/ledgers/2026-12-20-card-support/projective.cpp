@@ -168,6 +168,7 @@ struct Bill {
 };
 #include "viewport.h"
 #include "slab.h"
+#include "stack-study.h"
 int main() {
   const Matrix identity{{1,0},{0,1}};
   const std::array<Matrix,6> paths{{identity,{{2,0},{0,1}},{{1,0},{0,2}},{{1,-1},{1,1}},
@@ -221,5 +222,6 @@ int main() {
   if (total.holes || !refused || overdraw) return 1;
   if (const int status=screen::test()) return status;
   slab::test();
+  stack::trial::run();
   return 0;
 }
