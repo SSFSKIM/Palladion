@@ -1,4 +1,4 @@
-// Private frame-200 trajectory revision. A and B never share an
+// Private illustrated trajectory window. A and B never share an
 // evaluator, package mapping, expanded path, strip or replay history.
 #include <filesystem>
 #include <fstream>
@@ -46,7 +46,7 @@ using Tick=std::int64_t;
 using Clock=std::span<const Tick>;
 using Raw=std::array<uint16_t,8>;
 using RGB=pqhold::RGB;
-constexpr int frameID=200;
+constexpr int defaultFrame=200;
 constexpr size_t W=1920,H=1080,P=W*H,X=W/64,T=P/256;
 using Tiles=std::vector<unsigned>;
 using Live=pqlift::transit::Live;
@@ -155,7 +155,7 @@ auto withSDK(const char* path,const char* hash,auto run){
     auto e=eval::SceneEvaluator::create(*pkg,diag);
     need(e&&!diag.has_errors()&&e->duration()==360&&e->grid().num()==60*e->grid().den(),
          "wrong illustration timeline");
-    for(int f:{frameID,frameID+1})
+    for(int f=198;f<=202;++f)
         need(e->grid().frame_start(f)==Tick(f)*(eval::kFlicksPerSecond/60),"frame interval");
     std::cout<<"lift24SDK package="<<hash<<" file_B="<<length<<" capacity_B="<<bytes(*file)<<'\n';
     return run(std::as_const(*e));
@@ -167,7 +167,7 @@ struct Batch {
     const schema::FrameSnapshot& get()const{
         return *flatbuffers::GetRoot<schema::FrameSnapshot>(data.data());
     }
-    void load(const eval::SceneEvaluator& e,Clock times,View& scene,const char* arm){
+    void load(const eval::SceneEvaluator& e,Clock times,View& scene,const char* arm,int frameID){
         data=eval::holdout_slice(e,frameID,times,times.size()==1);
         hash=ir::blake3(data);
         scene.bind(get());
@@ -183,12 +183,12 @@ struct Batch {
 struct Input {
     Batch opening,pilot,sides;
     View scene;
-    Input(const eval::SceneEvaluator& e,const char* arm){
+    Input(const eval::SceneEvaluator& e,const char* arm,int frameID){
         const auto full=ticks(e,frameID,24),small=ticks(e,frameID,8);
         eval::holdout_routes(e,frameID,full);
-        opening.load(e,ticks(e,frameID,1),scene,arm);
-        pilot.load(e,small,scene,arm);
-        sides.load(e,complement(small,full),scene,arm);
+        opening.load(e,ticks(e,frameID,1),scene,arm,frameID);
+        pilot.load(e,small,scene,arm,frameID);
+        sides.load(e,complement(small,full),scene,arm,frameID);
     }
     l::Inputs groups()const{return {opening.get(),pilot.get(),sides.get()};}
 };
@@ -364,9 +364,9 @@ void publish(Output& out,const Output* donor,const char* arm,Live* live,ir::Hash
              <<" output_B="<<out.images()<<" final="<<digest<RGB>(out.final)<<std::endl;
 }
 
-Output cold(const eval::SceneEvaluator& e,Live* live=nullptr){
+Output cold(const eval::SceneEvaluator& e,Live* live=nullptr,int id=defaultFrame){
     admit("A",P*siteBytes+bankBudget+(336+160)*MiB);
-    Input input(e,"A");
+    Input input(e,"A",id);
     const auto groups=input.groups();
     Output out(input);
     out.support.emplace(groups);
@@ -407,9 +407,9 @@ Output cold(const eval::SceneEvaluator& e,Live* live=nullptr){
 }
 
 Output repair(const eval::SceneEvaluator& e,const Output& a,const char* arm="B",
-              const ir::Hash* predecessor=nullptr,Live* live=nullptr,ir::Hash prior={}){
+              const ir::Hash* predecessor=nullptr,Live* live=nullptr,ir::Hash prior={},int id=defaultFrame){
     admit(arm,maxLocal*siteBytes+bankBudget+(128+128)*MiB);
-    Input input(e,arm);
+    Input input(e,arm,id);
     need(input.scene==a.scene&&a.support.has_value(),"unbound donor");
     const auto groups=input.groups();
     Resources resources(e);
@@ -437,7 +437,7 @@ Output repair(const eval::SceneEvaluator& e,const Output& a,const char* arm="B",
 
 // Complete fresh SDK and stock solve; no support, anchor, emitted
 // command, or candidate half enters the reference fold.
-void audit(const eval::SceneEvaluator& e,const Output& sealed,const char* arm){
+void audit(const eval::SceneEvaluator& e,const Output& sealed,const char* arm,int frameID=defaultFrame){
     const auto full=ticks(e,frameID,24);
     eval::holdout_routes(e,frameID,full);
     Resources resources(e);
@@ -457,7 +457,7 @@ void audit(const eval::SceneEvaluator& e,const Output& sealed,const char* arm){
         const pqhold::Backdrop bg(view.bg,n);
         for(int start=0;start<n;start+=group){
             Batch batch;
-            batch.load(e,Clock(schedule).subspan(start,group),view,arm);
+            batch.load(e,Clock(schedule).subspan(start,group),view,arm,frameID);
             need(view==sealed.scene,"audit view drift");
             if(n==1)need(batch.hash==sealed.openingHash,"audit opening drift");
             if(n==8)need(batch.hash==sealed.pilotHash,"audit pilot drift");
@@ -572,7 +572,7 @@ void controls(){
 // Only the viewer retains decoded planes. Never pass that state to the
 // producer. The independent full-frame verifier expires after each edit.
 void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,const Live& live,
-                  const char* path,const char* arm){
+                  const char* path,const char* hash,const char* arm,int id){
     admit("store audit",P*(siteBytes+1)+400*MiB);
     Output decoded;
     decoded.scene=state.scene;
@@ -588,50 +588,60 @@ void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
     });
     need(visits==P&&!live.waiting,"incomplete resident raster");
     live.viewer.audit(decoded);
-    const auto fetched=withSDK(path,key.hex().c_str(),[&](const auto& e){
+    const auto fetched=withSDK(path,hash,[&](const auto& e){
         Resources resources(e);
         {
-            Input input(e,"checkSupport");
+            Input input(e,"checkSupport",id);
             state.support->verifyFresh(input.groups(),resources.fetch);
         }
-        audit(e,decoded,arm);
+        audit(e,decoded,arm,id);
         return resources.fetched;
     });
     std::cout<<"liftStoreAudit arm="<<arm<<" visited="<<visits<<" decoded_B="<<decoded.images()
              <<" seen_B="<<bytes(seen)<<" fetch_support_B="<<fetched<<'\n';
 }
 
-void chain(char** argv){
-    controls();
-    l::storeControls();
+// A frame cannot be moved after construction: Live borrows its store.
+// The package hash alone collides at all four output positions.
+struct Resident {
+    const int id;
     l::Store store;
-    Live live(store);
+    Live live;
     Output state;
-    ir::Hash package{},support{};
-    const char* names[]={"A","B","C"};
-    for(int step=0;step<3;++step){
-        const auto path=argv[1+2*step],hash=argv[2+2*step];
-        const auto key=ir::Hash::from_hex(hash).value();
-        const char* arm=names[step];
-        std::cout<<"liftStoreBegin arm="<<arm<<" package="<<hash<<std::endl;
+    ir::Hash generation{},support{};
+    explicit Resident(int frame):id(frame),live(store,uint32_t(frame)){}
+    Resident(const Resident&)=delete;
+    ir::Hash key(ir::Hash package)const{
+        std::array<uint8_t,36> input{};
+        std::copy(package.bytes.begin(),package.bytes.end(),input.begin());
+        for(int j=0;j<4;++j)input[32+j]=uint8_t(uint32_t(id)>>(8*j));
+        return ir::blake3(input);
+    }
+    size_t binding()const{
+        return sizeof(*this)-sizeof(store)-sizeof(l::Support)-sizeof(live.viewer);
+    }
+    size_t retained()const{return binding()+store.bytes()+state.support->bytes();}
+    size_t update(const eval::SceneEvaluator& e,ir::Hash package,ir::Hash previous,const char* arm){
+        const auto target=key(package);
+        const bool first=previous.is_zero();
+        need(first?generation.is_zero()&&!state.support:
+             generation==key(previous)&&state.support&&state.support->key()==support&&!state.images(),
+             "wrong current frame or support generation");
+        const auto before=live.wireBytes();
+        std::cout<<"liftStoreBegin arm="<<arm<<" frame="<<id<<" key="<<target.hex()<<std::endl;
         {
-            auto candidate=withSDK(path,hash,[&](const auto& e){
-                if(!step)return cold(e,&live);
-                need(!state.images()&&state.support&&state.support->key()==support,
-                     "stale support or a dense donor survived");
-                return repair(e,state,arm,&support,&live,package);
-            });
+            auto candidate=first?cold(e,&live,id):repair(e,state,arm,&support,&live,generation,id);
             need(candidate.support.has_value(),"missing next support");
             auto next=candidate.support->key();
             admit("store commit",96*MiB);
-            if(step){
-                need(package!=key&&next!=support&&!candidate.tiles.empty()&&!candidate.oldOnly.empty(),
+            if(!first){
+                need(target!=generation&&next!=support&&!candidate.tiles.empty()&&!candidate.oldOnly.empty(),
                      "expected a real trajectory change");
-                store.replace(package,key,candidate.tiles,candidate.pilot,candidate.final,candidate.owners);
-            }else store.seed(key,candidate.pilot,candidate.final,candidate.owners);
+                store.replace(generation,target,candidate.tiles,candidate.pilot,candidate.final,candidate.owners);
+            }else store.seed(target,candidate.pilot,candidate.final,candidate.owners);
             live.finish(arm,candidate);
             store.report(arm);
-            std::cout<<"liftStoreInput arm="<<arm<<" planes_B="<<candidate.images()
+            std::cout<<"liftStoreInput arm="<<arm<<" frame="<<id<<" planes_B="<<candidate.images()
                      <<" selection_B="<<bytes(candidate.tiles)+bytes(candidate.oldOnly)
                      <<" previous_support_B="<<(state.support?state.support->bytes():0)
                      <<" next_support_B="<<candidate.support->bytes()<<'\n';
@@ -639,27 +649,69 @@ void chain(char** argv){
             state.scene=candidate.scene;
             state.openingHash=candidate.openingHash;
             state.pilotHash=candidate.pilotHash;
-            package=key;support=next;
+            generation=target;support=next;
         }
-        const size_t binding=sizeof(state)-sizeof(l::Support)+2*sizeof(ir::Hash)+
-                             sizeof(Live)-sizeof(live.viewer);
-        need(!state.images()&&store.peakBytes()<=96*MiB,"resident state cap");
-        std::cout<<"liftStoreSealed arm="<<arm<<" binding_B="<<binding
+        need(!state.images()&&store.peakBytes()<=96*MiB&&live.wireBytes()>before,"resident state cap");
+        std::cout<<"liftStoreSealed arm="<<arm<<" frame="<<id<<" binding_B="<<binding()
                  <<" support_B="<<state.support->bytes()<<" store_B="<<store.bytes()
-                 <<" total_B="<<binding+store.bytes()+state.support->bytes()
+                 <<" total_B="<<retained()<<" wire_B="<<live.wireBytes()-before
                  <<" support="<<support.hex()<<" peak_KiB="<<peak()<<std::endl;
-        auditCurrent(store,package,state,live,path,arm);
+        return live.wireBytes()-before;
     }
-    std::cout<<"PASS liftChain frame=200 states=3 schedules=8,24 sites="<<P
+};
+
+void chain(char** argv,bool window){
+    controls();
+    l::storeControls();
+    constexpr int order[3][4]={{198,199,200,201},{201,198,200,199},{200,201,199,198}};
+    const int first=window?198:200,n=window?4:1;
+    std::array<std::optional<Resident>,4> slots;
+    for(int i=0;i<n;++i)slots[i].emplace(first+i);
+    ir::Hash previous{};
+    for(int step=0;step<3;++step){
+        const auto path=argv[1+2*step],hash=argv[2+2*step];
+        const auto package=ir::Hash::from_hex(hash).value();
+        const char* arm=std::array{"A","B","C"}[step];
+        size_t wire=0,producer=0,consumer=0;
+        // One evaluator per version. Revise in non-playback order;
+        // never expose an incomplete group as a finished window.
+        withSDK(path,hash,[&](const auto& e){
+            unsigned done=0;
+            for(int j=0;j<n;++j){
+                const auto i=window?order[step][j]-first:0;
+                need(i>=0&&i<n&&!(done&(1u<<i)),"duplicate or missing position");
+                wire+=slots[i]->update(e,package,previous,arm);
+                done|=1u<<i;
+            }
+            need(done==(1u<<n)-1,"missing window publication");
+        });
+        for(int i=0;i<n;++i){
+            const auto& frame=*slots[i];
+            need(frame.id==first+i&&frame.generation==frame.key(package)&&!frame.live.waiting,
+                 "incomplete window");
+            producer+=frame.retained();
+            consumer+=frame.live.viewer.bytes();
+        }
+        std::cout<<"liftWindow arm="<<arm<<" first="<<first<<" frames="<<n<<" producer_B="<<producer
+                 <<" viewer_B="<<consumer<<" wire_B="<<wire<<" peak_KiB="<<peak()<<std::endl;
+        // Reopen every position independently in presentation order.
+        for(int i=0;i<n;++i){
+            const auto& f=*slots[i];
+            auditCurrent(f.store,f.generation,f.state,f.live,path,hash,arm,f.id);
+        }
+        previous=package;
+    }
+    std::cout<<"PASS liftChain first="<<first<<" frames="<<n<<" states=3 schedules=8,24 sites="<<P
              <<" peak_KiB="<<peak()<<'\n';
 }
 } // namespace
 
 int main(int argc,char** argv)try{
     if(argc==8){
-        need(palladion::ir::self_check()&&std::string(argv[7])=="200","wrong chain job");
+        const bool window=std::string(argv[7])=="window";
+        need(palladion::ir::self_check()&&(window||std::string(argv[7])=="200"),"wrong chain job");
         std::cout<<std::setprecision(15);
-        chain(argv);
+        chain(argv,window);
         return 0;
     }
     need(argc==6&&palladion::ir::self_check()&&std::string(argv[5])=="200"&&

@@ -111,11 +111,12 @@ inline void stale(const d::Image& live,const d::Hash& previous){
 // final. Reuse the latter outside damage and refine the former inside.
 // Send the actual selector; never use the verifier's tile list at decode.
 constexpr size_t tileCount=1920*1080/256,mapBytes=(tileCount+7)/8;
-inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,d::Bill& bill){
-    require(!prior.done&&!preview.done&&prior.pixels.size()==g.count()*3&&
+inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,d::Bill& bill,
+                   d::Layout layout=g){
+    require(layout.w==g.w&&layout.h==g.h&&!prior.done&&!preview.done&&prior.pixels.size()==g.count()*3&&
             preview.pixels.size()==prior.pixels.size(),"two-source donor shape");
     // Type 3 is reserved for a two-source selector in this private trial.
-    const auto data=d::unpack(g,3,d::Delta,prior.id,wire,bill);
+    const auto data=d::unpack(layout,3,d::Delta,prior.id,wire,bill);
     require(data.size()==d::digestBytes+mapBytes&&
             std::equal(preview.id.bytes.begin(),preview.id.bytes.end(),data.begin())&&
             !(data.back()&0xf0),"two-source preview or selector");
@@ -123,7 +124,7 @@ inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,
     for(size_t t=0;t<tileCount;++t)if(data[d::digestBytes+t/8]&(1u<<(t%8))){
         ++tiles;
         for(int row=0;row<4;++row){
-            const auto pos=3*g.address(16*t,4*row);
+            const auto pos=3*layout.address(16*t,4*row);
             std::memcpy(prior.pixels.data()+pos,preview.pixels.data()+pos,64*3);
         }
     }
@@ -131,11 +132,13 @@ inline size_t seed(d::Image& prior,const d::Image& preview,const d::Bytes& wire,
     return tiles;
 }
 
-inline d::Bytes selectorPacket(d::Hash prior,d::Hash preview,Tiles tiles,d::Bill& bill){
+inline d::Bytes selectorPacket(d::Hash prior,d::Hash preview,Tiles tiles,d::Bill& bill,
+                               d::Layout layout=g){
+    require(layout.w==g.w&&layout.h==g.h,"two-source selector shape");
     d::Bytes body(preview.bytes.begin(),preview.bytes.end());
     body.resize(d::digestBytes+mapBytes);
     for(U t:tiles)body.at(d::digestBytes+t/8)|=Byte(1u<<(t%8));
-    return d::pack(g,3,d::Delta,prior,body,bill);
+    return d::pack(layout,3,d::Delta,prior,body,bill);
 }
 
 inline size_t combine(d::Image& prior,const d::Image& preview,const auto& low,const auto& high,

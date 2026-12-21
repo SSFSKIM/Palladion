@@ -45,7 +45,7 @@ def run(root):
     script = root / "scene.py"
     versions = []
     sources = [("base", src), ("lift", src.replace(lift, b"APPROACH_LIFT = 105"))]
-    if sys.argv[1:] == ["--chain"]:
+    if sys.argv[1:] in (["--chain"], ["--window"]):
         sources.append(("second", src.replace(lift, b"APPROACH_LIFT = 70")))
     for name, data in sources:
         script.write_bytes(data)
@@ -60,15 +60,16 @@ def run(root):
     for pkg, (identity, sha, _) in versions:
         need(digest(pkg) == sha, "mutated input")
         args.extend([pkg, identity])
-    print("liftSDK source", SOURCE, "driver", digest(DRIVER), "frame", 200, flush=True)
+    scope = "window" if sys.argv[1:] == ["--window"] else "200"
+    print("liftSDK source", SOURCE, "driver", digest(DRIVER), "scope", scope, flush=True)
     remaining = end - time.monotonic()
     need(remaining > 0, "SDK deadline exceeded")
-    sp.run([*args, "200"], cwd=root, check=True, timeout=remaining)
+    sp.run([*args, scope], cwd=root, check=True, timeout=remaining)
     print("PASS liftSDK children_peak_KiB", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
 
 
 if __name__ == "__main__":
-    need(sys.argv[1:] in ([], ["--chain"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
+    need(sys.argv[1:] in ([], ["--chain"], ["--window"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
          os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned CPU, nice 18")
     limit = resource.getrlimit(resource.RLIMIT_AS)[0]
     need(0 < limit <= 1 << 30, "expected 1 GiB AS ceiling")
