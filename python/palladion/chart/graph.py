@@ -9,15 +9,13 @@ from itertools import combinations
 import numpy as np
 
 from palladion import expr as X
-from palladion.geometry import Circle, Polygon, RoundedRectangle
 from palladion.graph import graph_layout, layered_layout
-from palladion.mobject import VMobject
+from palladion.glyphs.parts import Ref
 from palladion.text import Text
 
+from .links import TIP as _TIP
+from .links import Box, Disc, Link, Tip, aimed, bent, chord, tip_corners
 from .phase import PhasedChart, track
-
-
-_TIP = .17
 
 
 def _observations(stages, directed):
@@ -72,9 +70,9 @@ def _layered(labels, edges, direction):
             path = np.vstack((np.linspace(path[0] - offset, path[0], 4), path,
                               np.linspace(path[-1], path[-1] + offset, 4)))
         routes.append(path)
-    shapes = {k: RoundedRectangle(width=w, height=h, corner_radius=.09, **_style())
+    shapes = {k: Box(width=w, height=h, corner_radius=.09, **_style())
               for k, (w, h) in sizes.items()}
-    return plan.positions, shapes, routes
+    return plan.positions, shapes, routes, {}, {}
 
 
 def _style():
@@ -91,27 +89,24 @@ def _round(labels, edges, layout, scale, config, directed):
         if np.linalg.norm(positions[b] - positions[a]) < radii[a] + radii[b] + .3:
             raise ValueError(f"vertices {a!r} and {b!r} overlap or leave too little room; increase layout_scale")
     links = set(edges)
-    routes = []
+    routes, lanes = [], {}
     for a, b in edges:
         if a == b:
             raise ValueError("use layout='layered' to route a self-loop")
         u, v = positions[a], positions[b]
         d = (v - u) / np.linalg.norm(v - u)
-        # Give reciprocal edges distinct lanes, clipping each chord
-        # back to the actual circle rather than its bounding square.
-        shift = .12 if directed and (b, a) in links else 0.
-        normal = np.array([-d[1], d[0], 0.])
-        start = u + d * math.sqrt(radii[a]**2 - shift**2) + normal * shift
-        end = v - d * math.sqrt(radii[b]**2 - shift**2) + normal * shift
+        lanes[a, b] = .12 if directed and (b, a) in links else 0.
+        route = chord((u, radii[a]), (v, radii[b]), lanes[a, b])
+        start, end = route[[0, -1]]
         for k, center in positions.items():
             if k in (a, b):
                 continue
             closest = start + np.clip((center - start) @ d, 0., (end - start) @ d) * d
             if np.linalg.norm(center - closest) < radii[k] + .09:
                 raise ValueError(f"edge {(a, b)} meets {k!r}; try layout='layered' for routed edges")
-        routes.append(np.linspace(start, end, 4))
-    shapes = {k: Circle(radius=radii[k], **_style()) for k in labels}
-    return positions, shapes, routes
+        routes.append(route)
+    shapes = {k: Disc(radius=radii[k], **_style()) for k in labels}
+    return positions, shapes, routes, {k: (positions[k], radii[k]) for k in labels}, lanes
 
 
 class Graph(PhasedChart):
@@ -125,6 +120,14 @@ class Graph(PhasedChart):
     Named layouts take layout_config (e.g. {"root_vertex": "a"} for a
     tree). These and explicit layouts use circles with straight links; select
     'layered' for routed links and measured boxes, including self-loops.
+
+    A link ends on its two vertices. Move or scale a vertex before the timeline
+    (with its label: VGroup(g.vertices["a"], g.labels["a"]).shift(...)) and its
+    links are drawn to it again; one that would then cross a vertex is refused.
+    An animation moves the whole chart, or morphs it into a copy whose vertices
+    stand elsewhere (ReplacementTransform(g, moved_copy); a cross-fade, where
+    parts come and go with the stages). One that moves a single vertex away
+    from its links is refused.
     """
 
     directed = False
@@ -143,9 +146,10 @@ class Graph(PhasedChart):
         if layout == "layered":
             if layout_config:
                 raise ValueError("use direction= for layered charts; spacing follows the labels")
-            positions, shapes, routes = _layered(self.labels, pairs, direction)
+            positions, shapes, routes, self._circles, self._lane = _layered(self.labels, pairs, direction)
         else:
-            positions, shapes, routes = _round(self.labels, pairs, layout, layout_scale, layout_config, self.directed)
+            positions, shapes, routes, self._circles, self._lane = _round(
+                self.labels, pairs, layout, layout_scale, layout_config, self.directed)
 
         def show(k, observations, *marks):
             if not all(k in state for state in observations):
@@ -155,21 +159,18 @@ class Graph(PhasedChart):
                     mark.node.visible = X.where(alpha > 0., 1., 0.)
             self.add(*marks)
 
+        self._layered, self._routes = layout == "layered", dict(zip(pairs, routes, strict=True))
         self.edges, self.tips = {}, {}
         for edge, path in zip(pairs, routes, strict=True):
             a, b = edge
             # Length-prefix the first key: punctuation is legal in a vertex name.
             name = f"{len(a)}:{a}{b}"
             color = "#bdbdbd"
-            link = self.edges[edge] = VMobject(color=color, stroke_width=3, key=self.child_key(f"link.{name}"))
+            link = self.edges[edge] = Link(color=color, stroke_width=3, key=self.child_key(f"link.{name}"))
             link.add_cubic_bezier_curves(path)
             if self.directed:
-                tangent = path[-1] - path[-2]
-                d = tangent / np.linalg.norm(tangent)
-                y = .07 * np.array([-d[1], d[0], 0.])
-                base = path[-1] - _TIP * d
-                tip = self.tips[edge] = Polygon(path[-1], base + y, base - y, stroke_width=0,
-                                                color=color, fill_opacity=1., key=self.child_key(f"tip.{name}"))
+                tip = self.tips[edge] = Tip(*tip_corners(path), stroke_width=0, color=color, fill_opacity=1.,
+                                            key=self.child_key(f"tip.{name}"))
                 show(edge, changes, link, tip)
             else:
                 show(edge, changes, link)
@@ -177,6 +178,28 @@ class Graph(PhasedChart):
         for k in names:
             shapes[k].node.key = self.child_key(f"body.{k}")
             show(k, stages, shapes[k].move_to(positions[k]), self.labels[k].move_to(positions[k]))
+        for edge in pairs:
+            for part in self._drawn(edge):
+                part._join(self, edge)
+        for k, shape in shapes.items():
+            shape._join(self, *(e for e in pairs if k in e))
+
+    def _drawn(self, edge) -> list:
+        return [self.edges[edge], *([self.tips[edge]] if edge in self.tips else ())]
+
+    def _holds(self, part) -> bool:
+        return any(part is p for p in self._parts())
+
+    def _parts(self) -> list:
+        return [*self.vertices.values(), *self.edges.values(), *self.tips.values()]
+
+    def _route(self, edge, ends):
+        return bent(self._routes[edge], ends) if self._layered else aimed(self, edge, ends)
+
+    def _copied(self) -> None:
+        super()._copied()
+        for part in self._parts():
+            part._diagram = Ref(self)
 
 
 class DiGraph(Graph):

@@ -698,6 +698,9 @@ class Compiler(PresenceMixin):
             self.lens.restore_operands()
         plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
         self._check_following()
+        for h in self._declaring_handles():
+            if (check := getattr(h, "_check_timeline", None)) is not None:
+                check(self)  # what a handle refuses of the timeline (a chart's vertex moved from its links)
         from palladion.mobject import constant_points
 
         constant_points.check(self)  # the live reads of points served as constant geometry (V3)

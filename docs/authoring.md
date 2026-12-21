@@ -139,6 +139,28 @@ exponents. Overlapping holes combine; one at a range end shortens it.
 Use a positive, representable `dt` and fixed range ends. For a moving
 fill on a disconnected domain, plot and fill each piece separately.
 
+## Move one vertex of a diagram
+
+A link of a `Graph`, `DiGraph` or `Flowchart` ends on its two vertices. Move a vertex, with its label, before the timeline and its links are drawn to it again:
+
+```python
+import palladion as P
+from palladion.chart import Flowchart
+
+scene = P.Scene(fps=30)
+flow = Flowchart({"Draft": ["Check"], "Check": ["Draft", "Done"], "Done": []}, key="flow")
+scene.add(flow)
+
+moved = flow.copy()
+P.VGroup(moved.vertices["Done"], moved.labels["Done"]).shift(P.RIGHT)
+scene.timeline = P.Sequential(P.Wait(.5), P.ReplacementTransform(flow, moved), P.Wait(.5))
+P.run(scene)
+```
+
+To show the move, morph the chart into the moved copy as above. An animation of the single vertex, `flow.vertices["Done"].animate.shift(P.RIGHT)`, is refused: links are routed once, so they would be left behind. Moving the whole chart, and accents such as `Indicate` on a vertex, need nothing special. Where parts come and go between the chart's stages, fade to the copy instead: `P.Parallel(P.FadeOut(flow), P.FadeIn(moved))`.
+
+A routed link bends to reach the moved vertex; no new route is searched for. If it would then run through a vertex, the scene is refused and names the link: choose another `direction` or `layout`.
+
 ## Choose the timeline notation
 
 In `scene.play`, unanchored actions start together. An anchor such as `.at(fade.end)` can place an action later in the same play. The next play starts when the last action finishes. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
