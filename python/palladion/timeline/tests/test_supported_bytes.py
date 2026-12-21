@@ -72,7 +72,10 @@ TRUNK = {
         "orbit": "51af3e7fc60fb63f1c35756c9b89213f22f755d01ff84a581198176024ea428b",
         "tangent_zoom": "cb96c5ba19d8b8c7afebb2bbbff0c22436b8ea1b97623e36ec3a6e39f950281a",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
-        "midpoint": "6177386b7cfe21b9de82b8a1fc7ab383c754879e39d259c57173f7cb0463a19b",
+        # A strip takes its width from the partition, not the sampled point.
+        # This changes its corner expressions; all 160 frame keys on both
+        # arms match the previous wires (20a1e6614).
+        "midpoint": "7040a5c84b83ce8d87c2f8260f005d56c9fa4e33d5028fa86c2c6cc7cf95cd9c",
         "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
     },
 }
@@ -102,7 +105,7 @@ MODEL = {
         "orbit": "9181ffdcf2cbb7b535566f071cd480a484e70cfa641c2a2a2d0ab7d346d42a30",
         "tangent_zoom": "cb96c5ba19d8b8c7afebb2bbbff0c22436b8ea1b97623e36ec3a6e39f950281a",
         "shear": "9f95ff8716eaea22c1679e39763acab00e9729c9e350fe11d010581c511cafbd",
-        "midpoint": "ebdbb218e4c07ba4dbb26537f3e8858458cec7cdc04c8ee1264e3abfca645d42",
+        "midpoint": "56fe32765e1c88574c6c659054791b61fd09b1fe2e88d285be1768c8f8d5b743",
         "odd_sum": "c2324a4c5b1bcd70472c856db4f43f72bcb760f6d535fb30c95aebec8ab97f2b",
     },
 }
