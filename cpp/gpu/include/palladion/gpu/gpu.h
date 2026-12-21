@@ -378,6 +378,11 @@ struct Location {
 
 namespace detail {
 struct TicketAccess;  // the core builds and judges tickets and refusals; callers only pass them back
+struct LineageShape {
+    uint64_t digest = 0, operation = 0;
+    uint64_t fields[7] = {};  // the largest fixed shape is a TextureDesc; a list uses its count and second digest
+    bool operator==(const LineageShape&) const = default;
+};
 }
 
 // The obstacle a waiting refusal met (RoomTicket::obstacle, Refusal::obstacle): what kind of room its ticket waits for.
@@ -449,12 +454,17 @@ private:
 // allocateTexture, stage, product and Product::resize), so that the layer can tell a retry of the same request from an
 // independent equal one, and keeps no record of either. It carries the marks the gate's decision read at the request's
 // last gated entry (the device's non-speculative return generation, and its root's credits: a credit anywhere on the
-// chain it is charged along), the device and the root, and a digest of the request's shape (the operation, its parts'
-// kinds and exact requested bytes or descriptions, the loan policy). The bytes are as asked, not as charged: two
-// requests whose aligned charges are equal are different shapes, and a staged copy's are its range's. Empty unless a
-// gated entry was made. A call presenting none, or one whose device, root or shape does not match the call, is an
-// arrival, not an error. A frame keeps its own lineage (its placements: record, Frame::stream) in the layer, with no
-// argument.
+// chain it is charged along), the device and the root, and the request's shape. A different operation or count is
+// always an arrival. The operation and its fixed fields compare exactly: an admission's four part sizes, surface
+// count and loan policy; a range's bytes or texture description; a staged copy's range bytes; a resize's product,
+// component and new bytes. Sizes are as asked, not as charged. For product components and surface planes the count
+// compares exactly and the list contents (kinds and requested bytes or texture descriptions, in order) compare by
+// two separately computed 64-bit hashes: the lineage stays a fixed-size, trivially copyable value whatever the list length.
+// A double collision could wrongly answer Wait or even Never when nothing can come back. Its estimated chance
+// per pair is 2^-128 if the hashes behave as independent uniform functions.
+// Empty unless a gated entry was made. A call presenting none, or one whose device, root or shape does not match
+// the call, is an arrival, not an error. A frame keeps its own lineage in the layer, with no argument: record's
+// placed-slot list or Frame::stream's key and bytes, and the fresh part's kind and size, all compared exactly.
 class Lineage {
 public:
     Lineage() = default;
@@ -465,7 +475,7 @@ private:
     bool entered_ = false;
     uint64_t device_ = 0;
     const void* root_ = nullptr;
-    uint64_t shape_ = 0;
+    detail::LineageShape shape_;
     uint64_t returnGen_ = 0, credits_ = 0;
 };
 

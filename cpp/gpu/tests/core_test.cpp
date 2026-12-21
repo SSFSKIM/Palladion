@@ -10,6 +10,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/lineage.h"
 #include "../src/watchdog.h"
 #include "builder.h"
 
@@ -17,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -7262,6 +7264,143 @@ TEST(Room, ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives) {
     auto other = f.d().allocate(f.d().residentBudget(), 255, "other", l);
     EXPECT_TRUE(other->refused().waits())
         << "255 bytes presenting 256 bytes' lineage got that lineage's standing refusal: " << other->refusal();
+}
+
+// These distinct (stream key, bytes) pairs had the same request digest and both need a 72 GiB chunk. Only
+// credit grows here: the trace cap refuses every make before allocating. A fresh request must not inherit Never.
+TEST(Room, AStreamRequestDoesNotInheritAnotherKeysStandingRefusal) {
+    constexpr uint64_t gib = uint64_t(1) << 30;
+    DeviceOptions o;
+    o.budgets.frame = 80 * gib;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit();
+    ASSERT_TRUE(frame);
+    f.t->capMemory(f.t->liveBytes());
+    ASSERT_EQ(frame->grow(kWholeFrame, 72 * gib, nullptr), Grow::Granted);
+    constexpr uint64_t bytes = 64 * gib + 1;
+    ASSERT_TRUE(frame->stream(0x02000000, bytes).refused.waits());
+    ASSERT_TRUE(frame->stream(0x02000000, bytes).refused.waits());  // gated refusal
+    const auto other = frame->stream(0x03000000, bytes ^ 0x1d700000eull);
+    EXPECT_FALSE(other.refused.never());
+    EXPECT_TRUE(other.refused.waits());
+    frame->release();
+}
+
+// A 256-byte allocation and staging a 258-byte range once had the same lineage digest. Lifting the trace cap
+// moves no return or credit: a held retry still waits, but staging is a different operation and must make memory.
+TEST(Room, StagingDoesNotInheritAnAllocationsStandingRefusal) {
+    Fixture f;
+    Budget& rb = f.d().residentBudget();
+    auto target = f.d().allocate(rb, 258, "target");
+    ASSERT_EQ(target->state(), RangeState::Allocated);
+    f.t->capMemory(f.t->liveBytes());
+    ASSERT_TRUE(f.d().allocate(rb, 256, "first")->refused().waits());
+    auto gated = f.d().allocate(rb, 256, "gated");
+    ASSERT_TRUE(gated->refused().lineage()) << gated->refusal();
+    f.t->capMemory(~uint64_t(0));
+    auto copy = f.d().stage(target, gated->refused().lineage());
+    EXPECT_EQ(copy->bytes().size(), 258u) << copy->refusal();
+}
+
+// Separate one field at a time, with no help from the digest. For the record compare independently built
+// descriptors as well: neither the digest alone nor the list's identity is the request.
+TEST(Room, EqualDigestsDoNotHideDifferentFixedFieldsOrPlacementWords) {
+    using namespace detail;
+    const auto distinct = [](LineageShape a, LineageShape b) {
+        b.digest = a.digest;
+        EXPECT_NE(a, b);
+    };
+    const auto bytes = [](LineageOp op, uint64_t n) { return fixedShape(op, std::array{n}); };
+    distinct(bytes(LineageOp::Allocate, 256), bytes(LineageOp::Stage, 256));
+    for (LineageOp op : {LineageOp::Allocate, LineageOp::Stage}) distinct(bytes(op, 255), bytes(op, 256));
+    const TextureDesc base{Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexStorage};
+    const auto texture = [](const TextureDesc& t) { return fixedShape(LineageOp::Texture, textureWords(t)); };
+    TextureDesc other = base;
+    other.format = Format::R32Uint;
+    distinct(texture(base), texture(other));
+    for (auto field : {&TextureDesc::width, &TextureDesc::height, &TextureDesc::layers, &TextureDesc::levels,
+                       &TextureDesc::samples, &TextureDesc::usage}) {
+        other = base;
+        ++(other.*field);
+        distinct(texture(base), texture(other));
+    }
+    const auto record = [](uint64_t size) {
+        auto list = std::make_shared<FrameRequest::Placements>();
+        list->words = {uint64_t(MemKind::Scratch), size, 256};
+        return FrameRequest{0, 0, std::move(list)};
+    };
+    EXPECT_EQ(record(256), record(256));
+    EXPECT_NE(record(256), record(255));
+}
+
+TEST(Room, StreamKeyAndExactBytesEachDistinguishRequestsInOneChunkClass) {
+    for (bool changeKey : {false, true}) {
+        Fixture f;
+        auto frame = f.admit();
+        ASSERT_TRUE(frame);
+        f.t->capMemory(f.t->liveBytes());
+        ASSERT_TRUE(frame->stream(1, 256).refused.waits());
+        ASSERT_TRUE(frame->stream(1, 256).refused.waits());
+        EXPECT_TRUE(frame->stream(changeKey ? 2 : 1, changeKey ? 256 : 255).refused.waits());
+        frame->release();
+    }
+}
+
+// A permutation leaves both the total and count alone; a one-byte change can leave even each charge alone.
+TEST(Room, AProductsLineageDistinguishesPermutationsAndSmallSizeChanges) {
+    Fixture f;
+    f.t->capMemory(f.t->liveBytes());
+    const auto make = [&](uint64_t a, uint64_t b, Lineage retryOf) {
+        return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, a, {}, "a"}, {SlotKind::Bytes, b, {}, "b"}},
+                             "p", retryOf);
+    };
+    ASSERT_TRUE(make(256, 255, {})->refused().waits());
+    auto gated = make(256, 255, {});
+    ASSERT_TRUE(gated->refused().lineage()) << gated->refusal();
+    const Lineage l = gated->refused().lineage();
+    EXPECT_TRUE(make(256, 255, l)->refused().never());
+    EXPECT_TRUE(make(255, 256, l)->refused().waits());
+    EXPECT_TRUE(make(256, 254, l)->refused().waits());
+}
+
+// The two unbounded list shapes share a mixer. Force a collision of the first digest, then of the second too:
+// only a third list with a different count must still be distinguished under the double collision.
+TEST(Room, AListsSecondDigestAndCountStandBehindItsFirst) {
+    using namespace detail;
+    std::vector<ComponentDesc> parts{{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 255, {}, "b"}};
+    const auto a = listShape(LineageOp::Product, parts);
+    std::swap(parts[0], parts[1]);
+    auto b = listShape(LineageOp::Product, parts);
+    b.digest = a.digest;
+    EXPECT_NE(a, b);
+    parts.pop_back();
+    auto c = listShape(LineageOp::Product, parts);
+    c.digest = a.digest;
+    c.fields[1] = a.fields[1];
+    EXPECT_NE(a, c);
+}
+
+// Structured lists often change only the last size or exchange two adjacent components. Both digests should
+// diffuse even these changes across the word, not leave most bits predictable (a single FNV round did).
+TEST(Room, BothListDigestsMixSmallChangesAndAdjacentSwaps) {
+    using namespace detail;
+    constexpr uint32_t pairs = 4096;
+    for (bool swap : {false, true}) {
+        uint32_t first = 0, second = 0;
+        std::vector<PlaneDesc> list{{SlotKind::Bytes, 0, {}}, {SlotKind::Bytes, 0, {}}};
+        for (uint32_t i = 1; i <= pairs; ++i) {
+            list[0].bytes = i, list[1].bytes = i + 1;
+            const auto a = listShape(LineageOp::Surface, list);
+            if (swap) std::swap(list[0], list[1]);
+            else ++list[1].bytes;
+            const auto b = listShape(LineageOp::Surface, list);
+            ASSERT_NE(a, b) << "swap=" << swap << ", i=" << i;
+            first += std::popcount(a.digest ^ b.digest);
+            second += std::popcount(a.fields[1] ^ b.fields[1]);
+        }
+        EXPECT_GE(first, 24 * pairs) << "swap=" << swap;
+        EXPECT_GE(second, 24 * pairs) << "swap=" << swap;
+    }
 }
 
 // The lineage value (gpu.h, Lineage): under pressure, a retry presenting its refusal's value with nothing the gate

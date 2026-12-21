@@ -8,6 +8,7 @@
 // Objects (frames, ranges, products, surfaces, recordings) refer to their device by pointer: they must be released
 // before it.
 #include "core.h"
+#include "lineage.h"
 
 #include <algorithm>
 #include <cassert>
@@ -415,13 +416,14 @@ struct TicketAccess {
         if (r.state_ == Refusal::State::Wait) r.ticket_.serial_ = serial;
     }
     // Lineage (gpu.h): an admission's or a creation's gated entry, and what its retry presents.
-    static Lineage lineage(uint64_t device, const void* root, uint64_t shape, uint64_t returnGen, uint64_t credits) {
+    static Lineage lineage(uint64_t device, const void* root, const LineageShape& shape, uint64_t returnGen,
+                           uint64_t credits) {
         Lineage l;
         l.entered_ = true, l.device_ = device, l.root_ = root, l.shape_ = shape;
         l.returnGen_ = returnGen, l.credits_ = credits;
         return l;
     }
-    static bool matches(const Lineage& l, uint64_t device, const void* root, uint64_t shape) {
+    static bool matches(const Lineage& l, uint64_t device, const void* root, const LineageShape& shape) {
         return l.entered_ && l.device_ == device && l.root_ == root && l.shape_ == shape;
     }
     static uint64_t returnGen(const Lineage& l) { return l.returnGen_; }
@@ -494,7 +496,7 @@ struct LineageCall {
     bool active = false;
     Lineage presented;
     const BudgetImpl* root = nullptr;
-    uint64_t shape = 0;
+    LineageShape shape;
 };
 thread_local LineageCall tlLineage;
 struct LineageOutside {
@@ -1287,12 +1289,14 @@ public:
     std::function<void(bool, const std::string&)> waitDone;
     // What a placement request needs of the device (D8: the stall's Device and Pool obstacles are judged from it, not
     // from the refusal's ticket alone): the fresh chunk it would make (`bytes`, 0 for none: a frame-local deficit, a
-    // readback's top-up, record-time memory) of `kind`, and the lineage key a device refusal of it records (`key`, 0
-    // for none). `reqChunk_`: the current request's, set by every placement refusal path before its answer;
+    // readback's top-up, record-time memory) of `kind`, and the request a device refusal of it records. The three
+    // together are its lineage key. `reqChunk_`: the current request's, set by every placement refusal path;
     // `deficitNeed_`: the growth a frame-local deficit of it needs. A refusal the frame waits on records both.
     struct WaitChunk {
         MemKind kind = MemKind::Scratch;
-        uint64_t bytes = 0, key = 0;
+        uint64_t bytes = 0;
+        FrameRequest request;
+        bool operator==(const WaitChunk&) const = default;
     } reqChunk_;
     uint64_t deficitNeed_ = 0;
     // Form S (gpu.h, "Stalls"): the frame's wait record. Written only by the six frame wait transitions (WaitBook's:
@@ -1338,7 +1342,8 @@ public:
     // the gate's decision read then: E2 (the device's non-speculative return generation), E3 (its root's credits: a
     // credit anywhere on its chain). Set at the entry; a call whose makes the device served ends it as it leaves
     // (exitCall). The frame is the lineage's record (one request in flight at a time); a different request replaces it.
-    uint64_t reqKey_ = 0, linKey_ = 0;
+    FrameRequest reqKey_;
+    WaitChunk linKey_;
     bool linEntered_ = false;
     uint64_t linE2_ = 0, linE3_ = 0;
 };
@@ -1558,7 +1563,7 @@ public:
     } openBase_;
     // Its placements' request (DeviceImpl::requestKey, set where record sets its frame's): the lineage a device refusal
     // of this recording's memory records, at record time or at a pass's open, whatever its frame recorded since.
-    uint64_t reqKey_ = 0;
+    FrameRequest reqKey_;
     // A memory refusal's answer (Wait with the obstacle the placement met, or Never), under the lock; a refused
     // recording with none answers Never (refused()).
     Refusal refused_;
@@ -1816,7 +1821,7 @@ public:
     Place placeOf(const SlotDecl& sd);
     // A record's request for the lineage key: its graph's placements in order (kind, bytes, alignment, a texture's
     // description). Pointers, labels and recording ids are not in it.
-    uint64_t requestKey(const PassGraph& g);
+    FrameRequest requestKey(const PassGraph& g);
     std::vector<Place> placesOf(const PassGraph& g);
 
     // ---- Waiting (gpu.h, Budget::whenRoom, "Room": the fourth form) ---------------------------------------------
@@ -1985,22 +1990,14 @@ public:
     // non-speculative return generation; E3, the root's credits).
     struct LineageScope {
         LineageCall prev;
-        LineageScope(const Lineage& l, uint64_t shape) : prev(tlLineage) { tlLineage = {true, l, nullptr, shape}; }
+        LineageScope(const Lineage& l, const LineageShape& shape) : prev(tlLineage) {
+            tlLineage = {true, l, nullptr, shape};
+        }
         void at(const BudgetImpl* b) { tlLineage.root = b ? b->root() : nullptr; }
         ~LineageScope() { tlLineage = prev; }
         LineageScope(const LineageScope&) = delete;
         LineageScope& operator=(const LineageScope&) = delete;
     };
-    static uint64_t shapeMix(uint64_t h, uint64_t v) {
-        h = (h ^ v) * 0x100000001b3ull;
-        return h ^ (h >> 31);
-    }
-    static uint64_t textureShape(uint64_t h, const TextureDesc& t) {
-        for (uint64_t v : {uint64_t(t.format), uint64_t(t.width), uint64_t(t.height), uint64_t(t.layers),
-                           uint64_t(t.levels), uint64_t(t.samples), uint64_t(t.usage)})
-            h = shapeMix(h, v);
-        return h;
-    }
     bool presentedMatches() const {
         return tlLineage.active && tlLineage.root &&
                TA::matches(tlLineage.presented, id_, tlLineage.root, tlLineage.shape);
@@ -2053,8 +2050,8 @@ public:
     // from the same parts): every device refusal in Normal gates the device, here with a recovery of no maker of its
     // own; its Device ticket has no cohort unless the refusal was exposed. `request`: the refused recording's own
     // placement key (RecordingImpl::reqKey_), not its frame's latest.
-    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, uint64_t request) {
-        const uint64_t key = withoutMakerKey(f, request);
+    Refusal deviceRefusalWithoutMaker(BudgetImpl* b, uint64_t bytes, FrameImpl* f, const FrameRequest& request) {
+        const auto key = withoutMakerKey(f, request);
         if (const Refusal s = standingWithoutMaker(f, key)) return s;
         const bool exposed = recordWithoutMaker(f, key);
         Refusal r = deviceWait(needplan::Entry{false, exposed ? pressureState_.cohort : needplan::kNoCohort},
@@ -2063,15 +2060,15 @@ public:
         return r;
     }
     // Its parts. Its lineage's key, recorded as the frame's request (record-time memory: no fresh chunk).
-    uint64_t withoutMakerKey(FrameImpl* f, uint64_t request) {
-        const uint64_t key = f ? lineageKey(request, ~uint64_t(0), 0) : 0;
-        if (f) f->reqChunk_ = {MemKind::Textures, 0, key};
+    FrameImpl::WaitChunk withoutMakerKey(FrameImpl* f, const FrameRequest& request) {
+        const FrameImpl::WaitChunk key{MemKind::Textures, 0, request};
+        if (f) f->reqChunk_ = key;
         return key;
     }
     // The standing refusal's finality: with nothing the gate reads moved since its lineage's refusal and nothing but
     // what it holds for itself able to come back, Never, or LoansEnd while its frame holds a loan (as standingRefusal);
     // else none (its loan given back, if one held no block).
-    Refusal standingWithoutMaker(FrameImpl* f, uint64_t key) {
+    Refusal standingWithoutMaker(FrameImpl* f, const FrameImpl::WaitChunk& key) {
         if (f && frameHeld(*f, key) &&
             needplan::deviceNever(needplan::Entry{true, needplan::kNoCohort}, false, !nothingBack(0, f))) {
             const int l = loanBeforeNever(f);
@@ -2084,7 +2081,7 @@ public:
     // speculative bytes pending hold room it may need): one cleanup opportunity, its ticket in the recovery that
     // completes when they drain (true: its ticket takes the cohort). Isolated: no recovery; its retry with nothing
     // moved gets the standing refusal (Never when nothing else can come back).
-    bool recordWithoutMaker(FrameImpl* f, uint64_t key) {
+    bool recordWithoutMaker(FrameImpl* f, const FrameImpl::WaitChunk& key) {
         const bool exposed = needplan::exposedRefusal(pressureState_);
         needplan::refusedWithoutMaker(pressureState_, exposed);
         m_.changed();
@@ -2359,7 +2356,8 @@ public:
         // same request its Normal attempt meets (the model's). `lin*`: that record as the attempt found it; a newer one
         // (another refusal since) is not this call's to end.
         FrameImpl* lineageFrame = nullptr;
-        uint64_t linKey = 0, linE2 = 0, linE3 = 0;
+        FrameImpl::WaitChunk linKey;
+        uint64_t linE2 = 0, linE3 = 0;
         CallFacts facts;
     };
     static inline thread_local Call* tlCall = nullptr;
@@ -2507,16 +2505,11 @@ public:
         return needplan::lineageHeld(pressureState_.gated, entered,
                                      pressureState_.returnGen != e2 || root->creditsLocked() != e3);
     }
-    static uint64_t lineageKey(uint64_t request, uint64_t kind, uint64_t bytes) {
-        uint64_t h = request ^ 0x9e3779b97f4a7c15ull;
-        for (uint64_t v : {kind, bytes}) h = (h ^ v) * 0x100000001b3ull, h ^= h >> 29;
-        return h;
-    }
-    bool frameHeld(const FrameImpl& f, uint64_t key) const;
+    bool frameHeld(const FrameImpl& f, const FrameImpl::WaitChunk& key) const;
     // Where the standing refusal's answer would be Never and frame `f` holds a loan (any size): 1, an unblocked loan
     // given back; 2, a blocked one (LoansEnd); 0, none (or no frame).
     int loanBeforeNever(FrameImpl* f);
-    void frameEntered(FrameImpl& f, uint64_t key);
+    void frameEntered(FrameImpl& f, const FrameImpl::WaitChunk& key);
     // The standing refusal (no entry): Never when nothing but what the frame holds for itself can come back (E6, every
     // pending free counted as able to), else Wait on a fresh Device ticket. Never's one judgement (gpu.h, "Room").
     // A frame that still holds a loan never gets Never (Never is judged only over a redo without loans): an unblocked
@@ -2904,7 +2897,7 @@ CallAnswer Composer::passOpen(DeviceImpl& d, const RecordingImpl& r, std::string
     const bool credited = b->creditsLocked() != base.credits;
     const bool recovered = d.pressureState_.cohort != base.cohort;
     const bool freed = d.freesSettled_ != base.frees;
-    const uint64_t key = d.withoutMakerKey(f, r.reqKey_);
+    const auto key = d.withoutMakerKey(f, r.reqKey_);
     // Final only with nothing moved since the commit as well: what came back since may answer its retry.
     Refusal a = returned || credited || recovered || freed ? Refusal() : d.standingWithoutMaker(f, key);
     if (!a) {
@@ -3039,7 +3032,7 @@ void DeviceImpl::nameFrame(FrameImpl& f) {
 
 uint64_t DeviceImpl::frameGenOf(const FrameImpl& f) { return f.gen_; }
 
-bool DeviceImpl::frameHeld(const FrameImpl& f, uint64_t key) const {
+bool DeviceImpl::frameHeld(const FrameImpl& f, const FrameImpl::WaitChunk& key) const {
     return f.linKey_ == key && lineageHeld(f.linEntered_, f.linE2_, f.linE3_, f.budget_->root());
 }
 
@@ -3052,7 +3045,7 @@ int DeviceImpl::loanBeforeNever(FrameImpl* f) {
     }
 }
 
-void DeviceImpl::frameEntered(FrameImpl& f, uint64_t key) {
+void DeviceImpl::frameEntered(FrameImpl& f, const FrameImpl::WaitChunk& key) {
     f.linKey_ = key, f.linEntered_ = true;
     f.linE2_ = pressureState_.returnGen, f.linE3_ = f.budget_->root()->creditsLocked();
 }
@@ -3155,7 +3148,7 @@ DeviceImpl::StallFact DeviceImpl::stallFact(const FrameImpl& f) const {
     const RoomSample& r = w.rec;
     s.woken = wakesOf(r.token, r.budget, r.bytes, f.seq_, r.frameGen, r.noMake);
     s.obstacle = r.token.obstacle, s.cohort = r.token.cohort, s.need = w.need, s.chunk = w.chunk;
-    s.lineageHeld = w.chunk.key && frameHeld(f, w.chunk.key);
+    s.lineageHeld = w.chunk.request && frameHeld(f, w.chunk);
     return s;
 }
 
@@ -3527,7 +3520,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             const uint64_t chunk = newChunk(size, physical_, reserved_);
             const uint64_t extra = physical_ + chunk > reserved_ ? physical_ + chunk - reserved_ : 0;
             // The chunk this request makes, and the key takeChunk's gated entry records for it (DeviceImpl::frameHeld).
-            reqChunk_ = {kind, chunk, DeviceImpl::lineageKey(reqKey_, uint64_t(kind), chunk)};
+            reqChunk_ = {kind, chunk, reqKey_};
             // The frame's reservation once the chunk is placed: what its request needs its chain to hold.
             const uint64_t needs = satAdd(reserved_, extra);
             if (!budget_->everFits(needs)) {
@@ -3766,7 +3759,7 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
     // A limit lowered below the pool undid this call's make (makeChunk): nothing is placed again; the call's exit
     // answers the cut (Composer::exit).
     if (DeviceImpl::Call* call = DeviceImpl::tlCall; call && call->met == DeviceImpl::Call::Met::Cut) return out;
-    reqKey_ = DeviceImpl::lineageKey(2, key, bytes);  // a stream region: its key and exact bytes
+    reqKey_ = {key, bytes, nullptr};  // a stream region: its key and exact bytes
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
     // The current region when it is large enough; else a new one. A region no recording holds moves (it is
@@ -4202,8 +4195,8 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     bool wasHeld = false;
     MakerEntry entry;
     DeviceImpl::AtCommit at;
-    DeviceImpl::LineageScope lineage(retryOf, DeviceImpl::shapeMix(DeviceImpl::shapeMix(
-                                                  DeviceImpl::shapeMix(9, reinterpret_cast<uintptr_t>(this)), i), bytes));
+    DeviceImpl::LineageScope lineage(retryOf, fixedShape(LineageOp::Resize,
+        std::array<uint64_t, 3>{reinterpret_cast<uintptr_t>(this), i, bytes}));
     lineage.at(budget_);
     {
         DeviceLock l(dev_->m_);
@@ -5468,7 +5461,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
                 return false;
             }
             // The gate form: the frame's lineage for this fresh part, held back while nothing it reads moved.
-            const uint64_t key = took.frame ? lineageKey(took.frame->reqKey_, uint64_t(kind), size) : 0;
+            const FrameImpl::WaitChunk key{kind, size, took.frame ? took.frame->reqKey_ : FrameRequest{}};
             if (!inSpan && took.frame && frameHeld(*took.frame, key)) {
                 took.fail = AllocFail::Standing;
                 return false;
@@ -6016,9 +6009,8 @@ Reservation DeviceImpl::need(const PassGraph& g) {
 Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     RoleScope role_(Role::Admitting);
     BudgetImpl* b = ours(budget);
-    uint64_t shape = shapeMix(shapeMix(3, r.noLoan), r.surfaces.size());
-    for (uint64_t v : {r.scratch, r.stream, r.readback, r.textures}) shape = shapeMix(shape, v);
-    LineageScope lineage(r.retryOf, shape);
+    LineageScope lineage(r.retryOf, fixedShape(LineageOp::Admit, std::array<uint64_t, 6>{
+        r.noLoan, r.surfaces.size(), r.scratch, r.stream, r.readback, r.textures}));
     lineage.at(b);
     if (!b) {
         Admission out;
@@ -6305,19 +6297,22 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     return out;
 }
 
-uint64_t DeviceImpl::requestKey(const PassGraph& g) {
-    uint64_t h = 0xcbf29ce484222325ull;
-    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull, h ^= h >> 31; };
-    mix(1);  // a record
+FrameRequest DeviceImpl::requestKey(const PassGraph& g) {
+    auto list = std::make_shared<FrameRequest::Placements>();
+    list->words.reserve(3 * g.slots.size());
+    list->digest = shapeMix(0xcbf29ce484222325ull, 1);  // record
+    auto append = [&](uint64_t v) {
+        list->digest = shapeMix(list->digest, v);
+        list->words.push_back(v);
+    };
     for (const SlotDecl& sd : g.slots) {
         if (!placed(sd)) continue;
         const Place p = placeOf(sd);
-        mix(uint64_t(p.kind)), mix(p.bytes), mix(p.align);
-        if (sd.kind != SlotKind::Texture) continue;
-        const TextureDesc& t = sd.texture;
-        mix(uint64_t(t.format)), mix(t.width), mix(t.height), mix(t.layers), mix(t.levels), mix(t.samples), mix(t.usage);
+        append(uint64_t(p.kind)), append(p.bytes), append(p.align);
+        if (sd.kind == SlotKind::Texture)
+            for (uint64_t v : textureWords(sd.texture)) append(v);
     }
-    return h;
+    return {0, 0, std::move(list)};
 }
 
 Place DeviceImpl::placeOf(const SlotDecl& sd) {
@@ -7530,7 +7525,7 @@ struct DeviceImpl::CreationGuard {
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label,
                                                     Lineage retryOf) {
     const uint64_t size = alignUp(bytes);
-    LineageScope lineage(retryOf, shapeMix(4, bytes));  // the request's exact bytes (gpu.h, Lineage), not its charge
+    LineageScope lineage(retryOf, fixedShape(LineageOp::Allocate, std::array{bytes}));
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     CreationGuard guard{this, nullptr, size, {}};
@@ -7597,7 +7592,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label,
                                                            Lineage retryOf) {
     const uint64_t bytes = textureBytes(t), size = alignUp(bytes);
-    LineageScope lineage(retryOf, textureShape(5, t));
+    LineageScope lineage(retryOf, fixedShape(LineageOp::Texture, textureWords(t)));
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     std::vector<Allocation> made;
@@ -7675,7 +7670,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
 std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range, Lineage retryOf) {
     RoleScope role_(Role::Committing);
     auto r = std::static_pointer_cast<RangeImpl>(range);
-    LineageScope lineage(retryOf, shapeMix(6, r ? r->bytes_ : 0));  // the range's exact bytes, not the staging charge
+    LineageScope lineage(retryOf, fixedShape(LineageOp::Stage, std::array{r ? r->bytes_ : 0}));
     lineage.at(resident_.get());
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0, charge = 0;
@@ -7802,10 +7797,7 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
 // before it is returned.
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label,
                                              Lineage retryOf) {
-    uint64_t shape = 7;
-    for (const ComponentDesc& c : comps)
-        shape = c.kind == SlotKind::Bytes ? shapeMix(shapeMix(shape, 1), c.bytes) : textureShape(shapeMix(shape, 2), c.texture);
-    LineageScope lineage(retryOf, shape);
+    LineageScope lineage(retryOf, listShape(LineageOp::Product, comps));
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
@@ -7909,10 +7901,7 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
             return out;
         }
-    uint64_t shape = 8;
-    for (const PlaneDesc& p : planes)
-        shape = p.kind == SlotKind::Bytes ? shapeMix(shapeMix(shape, 1), p.bytes) : textureShape(shapeMix(shape, 2), p.texture);
-    LineageScope lineage(retryOf, shape);
+    LineageScope lineage(retryOf, listShape(LineageOp::Surface, planes));
     lineage.at(surface_.get());
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
