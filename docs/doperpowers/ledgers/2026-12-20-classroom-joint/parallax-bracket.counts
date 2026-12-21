@@ -1,0 +1,99 @@
+# dd4d2614fc2d43e78cc5e3653045dfb1486146cc Private CPU; beam_revise.py --bracket then parallax-refine --bracket DIR. Same guard and asset as parallax-nearby.counts.
+lift70 package 230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_SHA256 83cd98d69321fe988f4b4b16feaa0fa4f7fdce012cc37ae5381ecac8057af77b keys 108408bd1d25dc604451f4f358f12f8e16b488638516a91b4a1f0619717c5834 27aeacf9e9d61203aab198fd0bbb85e66487081501c04fabbf0da918493b26ba
+clockSteps frame=200 digest=5f88f4a26654bd9e155757486ed4de57ea46cfbcdfadc090db1afe652a7dfa2e
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=7ee03b4f47a0ec2d2ed55b73e91ca78be964f660af7cf81afd382ebc0129589c
+clockSteps frame=201 digest=c29912234a0c3d021ac57a3d9daac15792dd4d4fe78b8dc189f73a0bb153c2fb
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=ced3f626a447565c71282e94f50c2a3fdb64d0622ffc9b9e0dddb8a091241b62
+clockOutput bytes=368954 records=138240
+PASS clock send
+witnessClock CLOCK48 368954 6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 70
+lift69.995 package 1068dec79a6964d220e703825f769f720d05b9d38afe21950ff011f49584f0b4 file_SHA256 539a9481fa2911e5fe422f9ea285216c9c0b01362dc24e3b459d9e03f5dbc1a9 keys 92ff7d31db141a96b120f2d174fb45ec5325e0afa960e102d299d129207a84db 17c190f538f6b8f46e3a05582d979b6fe9764fe693a51e936423c886e81283cb
+clockSteps frame=200 digest=0ff44cd578c468f3a6306ed65d45ac1785834faa961fe44ada70c1ef2749ce38
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=e0231432af614276de5a76fc9601ce12cd3633ec02b338a7335e2d9315ec73a5
+clockSteps frame=201 digest=325069c51e929da399de3106bfa749a533de053ac66386923e7e8a6914a505c8
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=2c895bc8fc32029c2f9acd7d3c460e9593531807c103117769e3a6c952717e72
+clockOutput bytes=369005 records=138240
+PASS clock send
+witnessClock CLOCK48 369005 62e34de476f5724d03e6dc9479c80fe032b28c32bd0e956a47b7acf3231ea057 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.995
+lift69.990 package 381e7258cd4b26a4f48483fa87a2029ab03153930589eae0362d2b6d1dc2e9ee file_SHA256 7ca054a0be440827053e15a6921b6269800dd1bc066ba482e4bbb5bc319b3934 keys a95c9be61e7c1fa0d4b47323203d87309a1d91e50c75098b6d4cf59d23eed393 973e9a9e593446738983455330236b34f2ddfaa828b6871f55d515b1347a7e0a
+clockSteps frame=200 digest=38165191f487019885c32181935a1e2d960c7733268425c93f97be40983f88b3
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=87247b7dfd4f9d9fab11bbef00243846ca6b7cf931b225fc43c8da7a103c9e25
+clockSteps frame=201 digest=be251cf92cfccf7b3515325f3d15ccd29565bc92248045b9c6541af59693c094
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=ee72cdc3897164c73406bc84bd29276ce1150f0167c48f7350130fecdd87883a
+clockOutput bytes=369017 records=138240
+PASS clock send
+witnessClock CLOCK48 369017 c40f9b096cd21ba57e9b49291e39331104e84fc2cc39645b6e4494e129125a2f sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.990
+lift69.985 package 6aa9fabca2c958b20e6cc6ce4b750448035e01b44b7bd66d28d975106c9ca1c3 file_SHA256 2f28696277791febbf5c823dc1d9ae3b2843e0790c354c4e1c833948eae4dae8 keys f6851e086f9557de726824a99b1cfef77b3a8b7adef50571df2c414fb8a0949c 98316222834ebee7f18700f2f11c413409ee4748939f252b3bab0f15ce1e62ea
+clockSteps frame=200 digest=721f61662ba3ca8a01792d39d7855af337595f0b49f93068abf39494d51d4af7
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=33202187e2abc1822ac1c23d346e5bd93a0021128103fd43eb3907b60eef349a
+clockSteps frame=201 digest=df4df5503e46fc36a199b0da4b1e2a8fa2df2a6d6b82fe2bd4638c5d140d50d9
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=268cb00957fad595b29786356cfe39c20cbd1e354dad2ba77fdb7c86f178b569
+clockOutput bytes=368875 records=138240
+PASS clock send
+witnessClock CLOCK48 368875 d3efe76bb5412815b004826b49fd62406fe92f27f84f495dd16951bc07eb24a6 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.985
+lift69.980 package 2d8478bd5fcfa4041414d5cf4fb7deebca77087a922efad1d5209461c020939d file_SHA256 40b89f27cedd826a6b13c89adf8bd834a1313959a30b834f17368c2f2dc4c6aa keys 27bb9c6f50e0102ce09f532351e5b55445dfebd0788042e2af11f10f217806a1 fed8f12250f69d1f09bfe737025a40d0e552ff39e877d7411fea75ee165a7bc1
+clockSteps frame=200 digest=87d02d464cbcfd40c3354b531b70a30d83ec15d91c8d7c2afb1fa1a37e86cb3f
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=9c3588255d2abe6337329b8ef314ed5260ac14f0b947d15f75bd8afb141fa352
+clockSteps frame=201 digest=b4eaf0fa67107e0e7aced0f4a1a6d33393a3e9e270a4f977b7487cd627e29232
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=08b7d47a507e05842c7faebe9cda90704f23842e2a9db8e008ef3f88be8972d3
+clockOutput bytes=368937 records=138240
+PASS clock send
+witnessClock CLOCK48 368937 96db233b8695ea12ea1e6bd9e15cbedc6b0cc7b4c135cc9cdc0f6cf2e5f80816 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.980
+lift69.975 package f2760194ca9267ff8380ca9cf84eb51ae45d998c7230032b1c0bce30492d58f6 file_SHA256 db3964a337dce03eae1fcc53e2b064c1583bfbf5674e7e37701d6ceae32e08b2 keys 82ff146667a6343c803c5c0274437b85bbaa32bdb3fc22f409e976fb9e8151a5 adb6cc502b67fdb0d6fcd7eb72cbc15fb3b29dd3b8a767d9c06af2937934e5b8
+clockSteps frame=200 digest=32db42082abf99be5e3dacaa08621a47f9923d373d8f66ffc1091bc595de70e5
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=a2d4767347df4555b7938d734094afeb27af3feb5b3f6c7d2cd5764c1948cc23
+clockSteps frame=201 digest=c9e85724215a08eab2ee522b1683a16f53b49ffd3a3d9efb2b17ccea7888c85b
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=3959078e4ebe09e085518a58b5b69108dcdcf51cbb74260a287babd87d856a60
+clockOutput bytes=368916 records=138240
+PASS clock send
+witnessClock CLOCK48 368916 3f231a43e70c96cfbc8a16ede5f5fc9027f9507cb043942ff77c943ac5d499d5 sender a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700 lift 69.975
+nestedAudit frame=200 n=24 visible=17352 calls=22140 ggx=2929
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5748 singleton=3963 longest=24 opaque=2707 clear=763 skyOnly=0 viewsPerColour=3041 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23783 calls=27713 ggx=2348
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3395 longest=24 opaque=2059 clear=1050 skyOnly=0 viewsPerColour=3068 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=200 n=24 visible=17351 calls=22139 ggx=2929
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5748 singleton=3971 longest=24 opaque=2703 clear=763 skyOnly=0 viewsPerColour=3045 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23783 calls=27713 ggx=2349
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3396 longest=24 opaque=2059 clear=1050 skyOnly=0 viewsPerColour=3068 checked8=0 audit8ViewsPerColour=0
+nearbySite lift=69.995 frame=201 x=930 y=425 changed=3 cuts=0 firstCut=-1 maxAlpha=0.00390625 maxPaint=0.00390625 maxTap=0 maxLight=0.0628482909464587 oldR=244.29074724655 newR=244.307143063978 deltaR=0.0163958174283039 singletonDeltaR=0.0206315972274922 comparable=1 oldStateNewLightR=244.28754841921 newStateOldLightR=244.310341551643
+commonCuts lift=69.995 x=930 y=425 old=10 new=10 common=10 forcedOldR=244.29074724655 forcedNewR=244.307143063978 commonDeltaR=0.0163958174283039 maxCommonDelta=0.0271635527114142
+nestedAudit frame=200 n=24 visible=17350 calls=22138 ggx=2928
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5744 singleton=3967 longest=24 opaque=2708 clear=763 skyOnly=0 viewsPerColour=3036 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23785 calls=27715 ggx=2349
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3396 longest=24 opaque=2058 clear=1050 skyOnly=0 viewsPerColour=3069 checked8=0 audit8ViewsPerColour=0
+nearbySite lift=69.990 frame=201 x=930 y=425 changed=2 cuts=1 firstCut=19 maxAlpha=0.0039215087890625 maxPaint=0.0039215087890625 maxTap=0 maxLight=0.0627124913029213 oldR=244.307143063978 newR=233.485676455905 deltaR=-10.8214666080733 singletonDeltaR=0.00188991635906177 comparable=1 oldStateNewLightR=244.303795450194 newStateOldLightR=233.485857802177
+commonCuts lift=69.990 x=930 y=425 old=10 new=11 common=11 forcedOldR=233.483786539546 forcedNewR=233.485676455905 commonDeltaR=0.00188991635903335 maxCommonDelta=0.0256883690309166
+nearbyStep lift=69.990 j=18 tick=2372825000 alpha=0,0.0039215087890625 paintR=0,0.0039215087890625 taps=0000,0000 lightR=9.68427825884062,9.67831696766186
+nearbyStep lift=69.990 j=19 tick=2373315000 alpha=0,0 paintR=0,0 taps=0000,0000 lightR=0.202615449638973,0.202615449638973
+nearbyStep lift=69.990 j=20 tick=2373805000 alpha=0,0 paintR=0,0 taps=0000,0000 lightR=0.202615449638973,0.202615449638973
+nestedAudit frame=200 n=24 visible=17353 calls=22141 ggx=2928
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5742 singleton=3963 longest=24 opaque=2703 clear=763 skyOnly=0 viewsPerColour=3039 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23784 calls=27714 ggx=2348
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5126 singleton=3395 longest=24 opaque=2059 clear=1050 skyOnly=0 viewsPerColour=3067 checked8=0 audit8ViewsPerColour=0
+nearbySite lift=69.985 frame=201 x=930 y=425 changed=3 cuts=0 firstCut=-1 maxAlpha=0.015625 maxPaint=0.015625 maxTap=1 maxLight=0.0625759025300425 oldR=233.485676455905 newR=233.528764000106 deltaR=0.0430875442005743 singletonDeltaR=0.0430875442005458 comparable=1 oldStateNewLightR=233.485486644888 newStateOldLightR=233.528953764669
+commonCuts lift=69.985 x=930 y=425 old=11 new=11 common=11 forcedOldR=233.485676455905 forcedNewR=233.528764000106 commonDeltaR=0.0430875442005743 maxCommonDelta=0.0430875442005743
+nestedAudit frame=200 n=24 visible=17354 calls=22142 ggx=2928
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5747 singleton=3973 longest=24 opaque=2702 clear=763 skyOnly=0 viewsPerColour=3045 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23782 calls=27713 ggx=2348
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5122 singleton=3390 longest=24 opaque=2057 clear=1050 skyOnly=0 viewsPerColour=3065 checked8=0 audit8ViewsPerColour=0
+nearbySite lift=69.980 frame=201 x=930 y=425 changed=4 cuts=0 firstCut=-1 maxAlpha=0.00390625 maxPaint=0.00390625 maxTap=0 maxLight=0.0624385120901287 oldR=233.528764000106 newR=233.531753259473 deltaR=0.00298925936795058 singletonDeltaR=0.00298925936795058 comparable=1 oldStateNewLightR=233.528571343684 newStateOldLightR=233.531945999663
+commonCuts lift=69.980 x=930 y=425 old=11 new=11 common=11 forcedOldR=233.528764000106 forcedNewR=233.531753259473 commonDeltaR=0.00298925936795058 maxCommonDelta=0.0544958752370803
+nestedAudit frame=200 n=24 visible=17353 calls=22141 ggx=2928
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5737 singleton=3955 longest=24 opaque=2703 clear=763 skyOnly=0 viewsPerColour=3034 checked8=0 audit8ViewsPerColour=0
+nestedAudit frame=201 n=24 visible=23782 calls=27713 ggx=2348
+timeResolve nearby pixels=1440 steps=34560 comparisons=33120 runs=5122 singleton=3390 longest=24 opaque=2057 clear=1050 skyOnly=0 viewsPerColour=3065 checked8=0 audit8ViewsPerColour=0
+nearbySite lift=69.975 frame=201 x=930 y=425 changed=0 cuts=0 firstCut=-1 maxAlpha=0 maxPaint=0 maxTap=0 maxLight=0.0634970301524085 oldR=233.531753259473 newR=233.531550650998 deltaR=-0.00020260847580289 singletonDeltaR=-0.00020260847580289 comparable=1 oldStateNewLightR=233.531550650998 newStateOldLightR=233.531753259473
+commonCuts lift=69.975 x=930 y=425 old=11 new=11 common=11 forcedOldR=233.531753259473 forcedNewR=233.531550650998 commonDeltaR=-0.00020260847580289 maxCommonDelta=0.000717860643959511
+PASS bracket pairs=5 rate=24

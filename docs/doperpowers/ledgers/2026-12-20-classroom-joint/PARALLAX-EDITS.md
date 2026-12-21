@@ -152,3 +152,62 @@ then [strict standalone build](PARALLAX-QUALITY.md#reproduce-the-nested-cut)
 `parallax-refine CLOCK128 CLOCK48 --witness < room.txt`. At this pin
 the launcher also checked for the unused stream binary; the subsequent
 preflight checks the 128-clock sender instead.
+
+## A fixed-rate discontinuity on a real trajectory
+
+**Escalate the grouping rule for a quality comparison, not a renderer
+fix.** The [root I4 discussion](../../specs/2026-12-05-palladion-design.md#i4-2d-in-3d-colour-resolve-and-transparency)
+anticipated a sensitivity to the smallest overlay changes. This example
+uses actual SDK animation and Classroom geometry in the private
+analytical moving-eye, high-glint setup. It is not a synthetic array of
+colours, nor proof of an artifact in a stock native frame.
+
+Keep **24 midpoints** and scene motion fixed. In the [first sweep](parallax-nearby.counts)
+at `fbfd4cb5f`, change only the butterfly's lift by ±.025 and ±.1 from
+70. In frame 201 at −.025 just one of the 1,440 pixels changed by
+more than one rounded code: (930,425), by 11. This is **not** the
+same address as the 59-code rate comparison. At (926,421) the four
+fixed-rate edits changed red by less than .19.
+
+[Subdivide that interval](parallax-bracket.counts#L76) at `dd4d2614f`.
+Use five equal decreases of .005, each relative to the immediately
+preceding render. The [authored translation](../../../../perf/c11/library/illustration/scene.py#L147)
+changes by at most .006 display pixels before numerical rounding:
+`16 p² (1−p)² ≤ 1` during the approach and the board scales by 1080/900.
+The red code changes at (930,425) were +.0164, **−10.8215**, +.0431,
++.0030 and −.0002. Only the second edit changed where the runs split.
+
+* From 69.995 to 69.990, all four point fields stayed unchanged.
+  Two packed tuples changed, by at most .003922 in alpha or any paint
+  component. At zero-based step 18, alpha changed from zero to about
+  1/255. Pre-film red was 9.6843 → 9.6783 there; the next step was
+  clear, at .2026. The extra cut before step 19 separated them.
+* Red went from 244.3071 to 233.4857 (244 → 233). Keeping old Screen
+  states and swapping only light gave 244.3038; the opposite crossover
+  gave 233.4859. Neither solve had a missing light at that site.
+* [Isolate only grouping](parallax-nearby.h). After computing both
+  light streams, replay each with its own paint, area alpha and light.
+  For the equality test only, alternate a marker at the union of the
+  two sets of boundaries. The 11-run result stays bit-identical.
+  Splitting the former 10-run exposure at that one extra boundary
+  gives 233.4838. Now the edit changes red by **+.0019**, with no
+  RGB channel changing by more than .026. The four other pairs have
+  exactly their original results under this control.
+
+The union needs both versions and is **not** a candidate: depending
+on edit history would violate frame purity. The result motivates
+testing a separate, history-independent rule that changes the degree
+of pooling gradually with overlay differences, while preserving
+scene-linear accumulation for a static overlay or none. Check costs
+of holding or rereading the poses, motion without overlays, moving
+occluders and highlight stability. Do not silently substitute per-step
+tone mapping. The [streaming contract](../../specs/2026-12-13-c12-streamed-composition-design.md)
+and current presets are untouched.
+
+Reproduce with the same private limits, credited fixture and strict
+standalone build as above. Use separate empty PLD_CUT_EXPORT
+directories. Run `beam_revise.py --nearby` and
+`parallax-refine --nearby DIR < room.txt`, then the same commands
+with `--bracket`. Each uses the dense 48-left sender; SDK packages
+and clocks are recorded. Both ends of the shorter sweep reproduced
+the original longer sweep's clock hashes and step records.

@@ -1,5 +1,9 @@
 # Mixed 2D and 3D: what to carry through the shutter
 
+**For the fixed-rate reflection jump**, see [the subpixel trajectory test](PARALLAX-EDITS.md#a-fixed-rate-discontinuity-on-a-real-trajectory).
+The comparison changes one overlay run boundary without changing
+the shutter rate. No production resolve rule has changed.
+
 **For a cold request, start with the [interactive moving-eye panel](PARALLAX-QUALITY.md#an-interactive-panel-from-a-cold-request).**
 It delivers the two eight-sample previews and tagged frame-start
 picks before evaluating the remaining colour poses. The 24-sample
