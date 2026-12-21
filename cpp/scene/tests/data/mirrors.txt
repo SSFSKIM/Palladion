@@ -9,6 +9,7 @@ read_graph	c40bf6a1bec50eb125014f5b8eaf4507
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
-run_geometry	31dfd19e2edb6d8c49e21f05b6931056
+# N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
+run_geometry	645dc59a92089709503b1d0eebea1d02
 run_step's geometry case	8105eb7c642fff417379df8211d33115
 warp	98399126321eb54cc1d9117c37f7906d

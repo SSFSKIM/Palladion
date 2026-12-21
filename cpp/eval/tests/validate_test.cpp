@@ -243,6 +243,41 @@ TEST(BakedSinks, RuntimeInputsAreFineWhereValuesAreEvaluatedAtRunTime) {
   EXPECT_TRUE(p.validate().items().empty());
 }
 
+TEST(ParametricCurveCuts, OnlyDisjointInteriorOpenGapsInParameterOrder) {
+  auto validate = [](std::vector<double> cuts, bool descending) {
+    Pkg p;
+    p.node(group(), 1);
+    S::ParametricCurveT curve;
+    curve.x = curve.y = p.b.param(0).id;
+    curve.t_min = descending ? 1.0 : 0.0;
+    curve.t_max = descending ? 0.0 : 1.0;
+    curve.cuts = std::move(cuts);
+    S::Path2DT path;
+    path.source.Set(std::move(curve));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    p.node(std::move(k), 17);
+    return p.validate();
+  };
+  for (bool descending : {false, true}) {
+    EXPECT_TRUE(validate({}, descending).items().empty());
+    EXPECT_TRUE(validate({.1, .3, .6, .9}, descending).items().empty());
+    const std::vector<std::vector<double>> invalid{
+        {.1}, {.3, .1}, {.1, .1}, {.1, .3, .3, .5}, {.1, .4, .2, .8},
+        {-.1, .1}, {0, .1}, {.8, 1}, {.9, 1.1},
+        {std::numeric_limits<double>::quiet_NaN(), .3}, {.7, std::numeric_limits<double>::infinity()}};
+    for (const auto& cuts : invalid) {
+      const auto d = validate(cuts, descending);
+      ASSERT_EQ(d.items().size(), 1u);
+      const auto& x = d.items()[0];
+      EXPECT_EQ(x.code->code, "PACKAGE_INVALID");
+      EXPECT_EQ(x.line, 17u);
+      EXPECT_NE(x.message.find("ParametricCurve.cuts"), std::string::npos) << x.message;
+      EXPECT_NE(x.message.find("pairs"), std::string::npos) << x.message;
+    }
+  }
+}
+
 /// The walk applies the sink rule to every field that names expressions, a field
 /// naming ExprGraph nodes directly included: marking a curve's y (only the
 /// annotation changes) refuses the slider there.

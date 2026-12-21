@@ -147,6 +147,14 @@ table ParametricCurve {
   z:uint = 4294967295 (id: 2);
   t_min:double (id: 3);
   t_max:double (id: 4);
+  /// Optional open gaps (left, right) in Param 0, before the plot's scaling.
+  /// Absent or empty: no declared gaps. Otherwise an even number of finite
+  /// endpoints, strictly increasing and strictly inside the domain, even for
+  /// t_min > t_max. Both endpoints of each gap belong to the drawing: one
+  /// run ends there and the next starts at the other end, in traversal order.
+  /// The SDK applies any margin (t - dt, t + dt) before writing the pair.
+  /// Automatic breaks and chord certification apply within each retained run.
+  cuts:[double] (id: 5);
 }
 
 /// A function the builder could not trace, sampled in Python at build time
