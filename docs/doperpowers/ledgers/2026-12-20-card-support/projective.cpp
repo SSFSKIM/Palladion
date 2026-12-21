@@ -171,6 +171,7 @@ struct Bill {
 #include "stack-study.h"
 #include "stack-rings.h"
 #include "stack-sheet.h"
+#include "stack-rows.h"
 int main() {
   const Matrix identity{{1,0},{0,1}};
   const std::array<Matrix,6> paths{{identity,{{2,0},{0,1}},{{1,0},{0,2}},{{1,-1},{1,1}},
@@ -227,5 +228,6 @@ int main() {
   stack::trial::run();
   stack::trial::ringStudy();
   stack::trial::sheet();
+  stack::trial::modelStudy();
   return 0;
 }
