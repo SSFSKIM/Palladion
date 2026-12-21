@@ -233,3 +233,59 @@ def test_radius_secants_cannot_call_a_later_binding(ax, samples, slope):
     g = ax.plot_polar_graph(lambda t: k*t*t, theta_range=(0., 2.), samples=samples)
     k = 3.
     assert ax.slope_of_tangent(.25, g, dx=.5) == pytest.approx(slope)
+
+
+@pytest.mark.parametrize("samples", [None, 3])
+@pytest.mark.parametrize("kind", ["area", "cell"])
+def test_live_region_follows_shared_motion(ax, samples, kind, executable, tmp_path):
+    g = ax.plot(lambda x: x*x, x_range=(0., 2.), samples=samples)
+    pair = P.VGroup(ax, g)
+    if kind == "cell":
+        region, = ax.live.get_riemann_rectangles(g.live, count=1, input_sample_type="right")
+    else:
+        region = ax.live.get_area(g.live)
+    region.node.key = "region"
+    scene = P.Scene(fps=10)
+    scene.add(pair, region)
+    scene.play(pair.animate(run_time=1., rate_func=P.linear).shift(P.UP))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        points = ev.points("region", f)
+        assert min(points[:, 1]) == pytest.approx(f/10, abs=1e-6)
+        assert max(points[:, 1]) == pytest.approx(4+f/10, abs=1e-6)
+        want = 8. if kind == "cell" else (3. if samples else 8/3)
+        assert abs(_signed_area(points)) == pytest.approx(want, abs=.004)
+
+
+def test_live_annotations_use_the_same_placed_plot(ax, executable, tmp_path):
+    g = ax.plot(lambda x: x*x, x_range=(0., 1.))
+    pair = P.VGroup(ax, g)
+    with _measured():
+        label = ax.live.get_graph_label(g.live, "g", dot=True)
+    secant = ax.live.get_secant_slope_group(.5, g.live, dx=.5)
+    tag = ax.live.get_T_label(.5, g.live)
+    scene = P.Scene(fps=10)
+    scene.add(pair, P.Dot(label.dot.get_center(), key="label"),
+              P.Dot(secant.dx_line.get_end(), key="corner"), P.Dot(tag[-1].get_start(), key="base"))
+    scene.play(pair.animate(run_time=1., rate_func=P.linear).shift(P.UP))
+    ev = Evaluated(executable, scene, tmp_path)
+    for f in (0, 5, 10):
+        for key, x, y in (("label", 1., 1.), ("corner", 1., .25), ("base", .5, 0.)):
+            np.testing.assert_allclose(ev.points(key, f).mean(axis=0), [x, y+f/10, 0.], atol=1e-6)
+
+
+@pytest.mark.parametrize("samples, height", [(None, .25), (3, .5)])
+def test_a_graphs_own_point_query_reads_its_capture(ax, samples, height):
+    k = 1.
+    g = ax.plot(lambda x: k*x*x, x_range=(0., 2.), samples=samples)
+    k = 3.
+    np.testing.assert_allclose(g.get_point_from_function(.5), [.5, height, 0.], atol=1e-12)
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_a_sampled_parametric_fill_keeps_each_kink(ax, moving):
+    g = ax.plot_parametric_curve(lambda t: (t, t*t), t_range=(2., 0.), samples=3)
+    end = P.ValueTracker(1.5).value if moving else 1.5
+    area = ax.get_area(g, x_range=(0., end))
+    pts = area._base_vertices() if moving else area.get_vertices()
+    assert abs(_signed_area(pts)) == pytest.approx(1.375)

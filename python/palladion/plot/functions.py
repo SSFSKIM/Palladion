@@ -541,6 +541,10 @@ class ParametricFunction(Mobject):
         return self.function
 
     def get_point_from_function(self, t):
+        if hasattr(self, "_plotted_on") or isinstance(self, FunctionGraph):
+            from .graphing import _PlotReader
+
+            return _PlotReader(self).point(t)
         return self.function(t)
 
     # -- reads: Manim's control points -----------------------------------------------------
@@ -729,7 +733,7 @@ class FunctionGraph(ParametricFunction):
         return self.function
 
     def get_point_from_function(self, x):
-        return self.parametric_function(x)
+        return super().get_point_from_function(x)
 
 
 def _point(x, y):
