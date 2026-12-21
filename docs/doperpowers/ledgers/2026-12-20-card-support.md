@@ -399,6 +399,73 @@ and 50,176 prefix additions including sentinels. Each row used
 cuts and 48 B of intervals. Dense checks are separate. No device
 or elapsed-time comparison.
 
+### Moving depth order, clipping and a pick-only edit
+
+**Keep opening IDs independent of shutter colour.** Shifting the green
+mark in the [crossing study](2026-12-20-card-support/cross-world.h)
+changed 351 exposures and 13 picks, but only ten changes coincided.
+Skipping writes when colour was unchanged left a stale hit. Frame 12
+has identical source poses at all eight midpoints and a different
+opening ID at one pixel.
+
+Private CPU variant of projective.cpp, same stock.inc, add
+`-DCROSSING_STUDY`. Two moving 48×32 marks over 16 frames with a
+sloped black blocker. Case 0: opaque crossing. Case 1: translucent
+red and mirrored green, both clipped by depth. Case 2: same depth
+fields, green shifted 3/8 pixel during frames 4–11 and half a pixel
+at the opening of 12 only. No native launch or elapsed result.
+
+[Work and checks](2026-12-20-card-support/cross.counts), `e9c7833e0`:
+
+| Per case | Opaque | Translucent | Edited |
+|---|---:|---:|---:|
+| Detailed sample sites / 221,184 incl. openings | 38,924 | 51,192 | 51,143 |
+| Sample footprint integrations | 13,518 | 8,445 | 8,608 |
+| First midpoint instead of opening: wrong picks | 101 | 58 | 62 |
+| Joint ring solves / 196,608 shutter sites | 1,234 | 1,600 | 1,609 |
+| Exposures differing between policies / 24,576 | 934 | 1,315 | 1,323 |
+| Largest code difference between policies | 89 | 45 | 45 |
+
+[Row cuts](2026-12-20-card-support/cross-cuts.h) certify constant
+support, slab membership and relative depth across closed pixel
+squares. The [sample route](2026-12-20-card-support/cross-fold.h)
+retests mixed spans for irrelevant boundaries before solving lanes.
+It matches the scalar sample colour and ID at every site, not just
+on average. The [area alternative](2026-12-20-card-support/cross-area.h)
+reduces simple visible regions before resorting to two rings.
+Against the independent sweep, max error below 2.56e-15 linear at
+every pose; every rounded exposure agreed. The area result does
+not replace sample picking. Count the other work: in case 2 the
+sample route alone did 114,952 row divisions and 45,726 fixed
+attempts; area used 561,893 extrema tests on mixed pixels.
+
+[Repair](2026-12-20-card-support/cross-edit.h) keeps two 28-bit sums
+in half-subnormal units and an opening tag in 8 B per endpoint,
+196,608 B total. A second moment during the cold fold certifies
+temporal constancy exactly; the 4,096 B bitset describes the donor
+only. For translations of one ink, exclude shared full interiors
+and shared exteriors. Replace just affected steps, subtracting the
+known constant for a uniform donor; for varying donors rebuild all
+eight if cheaper. Opening tags follow their own mask.
+
+The revision used **7,857 scalar solves** (239 old, 6,702 new,
+916 openings), visiting 1,219 endpoints and writing 354. A full
+scalar redo would take 221,184 solves; the optimized full fold
+above is a separate, cheaper work baseline. Both versions checked
+against 442,368 independent scalar evaluations after repair, plus
+a whole revised fold. Omitting pick-only writes at `5dae47578`
+failed the opening control.
+
+**Precision boundary.** Using the earlier fixed-depth translation
+at `e0dcb5768` failed the global lane check. Rebase all three depth
+intercepts as well as the shapes. The fixtures use small dyadic
+coefficients. With a common slope 1/64 and intercepts 1/4 and
+1/4 + 2⁻⁵⁴, translation to x=16.5 rounds both to the same double.
+The true front is red; even a separate oracle given that local
+input picks the green ordering. The negative control compares
+before and after losing that separation. Do not generalize local
+agreement to arbitrary global depth precision.
+
 ## Separate native control: generated ink over a view
 
 The local Tier 0 composition candidate also passed on L4, independently
