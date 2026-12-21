@@ -32,7 +32,7 @@
 #include "progress_check.h"
 #include "progress_repeat.h"
 #include "perf/pq_shot/progress_gate.h"
-#include "refine_delivery.h"
+#include "correction_delivery.h"
 
 namespace palladion::eval {
 void holdout_routes(const SceneEvaluator&,int,std::span<const std::int64_t>);
@@ -474,6 +474,7 @@ void controls(){
     r::anchorLightControls();
     r::anchorReplayControls();
     pqrefine::delivery::controls();
+    pqcorrect::controls();
 }
 
 void delivery(const Pair& sealed,int first){
@@ -484,6 +485,7 @@ void delivery(const Pair& sealed,int first){
     for(int f=0;f<2;++f){
         const auto& frame=sealed.frames[f];
         pqrefine::delivery::check(first+f,frame.pilot,frame.final,all);
+        pqcorrect::check(first+f,frame.pilot,frame.final);
     }
 }
 } // namespace
