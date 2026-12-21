@@ -322,6 +322,7 @@ class Engine::Resolver final : public graph::Resolver {
     if (s.explain) refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
     if (s.acquire) {
       const auto lin = e_.productLineage_.find(k);
+      if (e_.productProbe_) e_.productProbe_->before(k);
       auto p = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label,
                                lin != e_.productLineage_.end() ? lin->second : gpu::Lineage{});
       if (p->state() == gpu::ProductState::Refused) {
@@ -337,7 +338,11 @@ class Engine::Resolver final : public graph::Resolver {
       if (!s.saveLineage) e_.productLineage_.erase(k);
       if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split};
     }
-    if (!s.pin) return {};
+    const auto reply = [&](graph::Resolution answer) {
+      if (e_.productProbe_) e_.productProbe_->after(k, s.gen, answer, walk, waitOn);
+      return answer;
+    };
+    if (!s.pin) return reply({});
     const auto& [p, split] = e_.products_.at({k, s.gen});
     std::vector<std::uint64_t> bytes;
     for (std::size_t i = 0; i < p->components(); ++i) {
@@ -345,8 +350,8 @@ class Engine::Resolver final : public graph::Resolver {
       bytes.push_back(c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture));
     }
     e_.core_.productAccepted(walk, k, s, bytes);
-    if (s.answer == Resolved::Publish) return {graph::Answer::Publish, p, {}};
-    return {graph::Answer::Read, p, split};
+    if (s.answer == Resolved::Publish) return reply({graph::Answer::Publish, p, {}});
+    return reply({graph::Answer::Read, p, split});
   }
 
  private:
@@ -405,8 +410,18 @@ std::string immediateTransferRefusal(const gpu::Device& d) {
 }
 }  // namespace
 
-Engine::Engine(gpu::Device& device, EngineOptions options)
-    : dev_(device),
+void Engine::seedJob(EngineJob job, std::uint32_t pos, std::shared_ptr<const Described> d) {
+  auto rt = std::make_unique<JobRt>();
+  rt->job = std::move(job);
+  rt->described[pos] = std::move(d);
+  jobs_[rt->job.spec.id] = std::move(rt);
+}
+
+Engine::Engine(gpu::Device& device, EngineOptions options) : Engine(device, std::move(options), nullptr) {}
+
+Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
+    : productProbe_(probe),
+      dev_(device),
       options_(std::move(options)),
       start_(std::chrono::steady_clock::now()),
       core_(configFor(device, options_.core)),
@@ -415,6 +430,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options)
       capacities_(std::make_unique<Capacities>()),
       estimates_(core_.config().tq) {
   inbox_->start = start_;
+  if (probe) return;
   scheduler_ = std::thread([this] { schedulerLoop(); });
   // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
   if (core_.config().reserveForm != ReserveForm::None)
@@ -467,7 +483,7 @@ Engine::~Engine() {
     inbox_->closed = true;  // a callback that comes later is dropped
   }
   inbox_->cv.notify_all();
-  scheduler_.join();
+  if (scheduler_.joinable()) scheduler_.join();
   {
     std::lock_guard l(pM_);
     poolStop_ = true;
@@ -1404,6 +1420,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // when the store still owns the generation.
   const gpu::RoomTicket ticket = buildInstance(e, retry, d);
   post(d);
+  if (productProbe_) productProbe_->posted(d);
   if (ticket) {
     productTickets_->registered.fetch_add(1);
     const bool kept = dev_.derivedBudget().whenRoom(ticket, [in = inbox_, req = e.req, n = productTickets_] {

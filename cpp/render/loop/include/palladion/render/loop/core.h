@@ -145,6 +145,7 @@ enum class Mutation : std::uint8_t {
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
   SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
   RevokeResolversOnly,     // leave product holders parked behind the edit submit gate         -> return
+  ProductDeviceAsRoot,     // conflate a Device product ticket with derived capacity          -> return
   AcquireAfterWait,        // a Keep retains more products after a refused acquisition          -> return
   HandlesAfterPost,        // worker retains product handles past its lease answer             -> return
   BlockedResolver,          // wait on the winner from an outstanding resolver                 -> return
@@ -847,6 +848,7 @@ class Core {
   const Config& config() const { return config_; }
 
  private:
+  friend struct EngineTestPeer;  // seed the synchronous product fixture's prior generations
   struct Unit {
     UnitSpec spec;
     FrameId frame = 0;

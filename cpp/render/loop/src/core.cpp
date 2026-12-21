@@ -64,6 +64,7 @@ const char* name(Mutation m) {
     case Mutation::PinUntilCommit: return "pin-until-commit";
     case Mutation::SupersededVerdict: return "superseded-verdict";
     case Mutation::RevokeResolversOnly: return "revoke-resolvers-only";
+    case Mutation::ProductDeviceAsRoot: return "product-device-as-root";
     case Mutation::AcquireAfterWait: return "acquire-after-wait";
     case Mutation::HandlesAfterPost: return "handles-after-post";
     case Mutation::BlockedResolver: return "blocked-resolver";
@@ -619,7 +620,8 @@ ProductStep Core::productRefused(AttemptId att, ProductWalk& walk, Key key, Prod
     return s;
   if (waits && !walk.waiting) {
     walk.waiting = s.takeTicket = true;
-    walk.obstacle = obstacle;
+    walk.obstacle = config_.mutation == Mutation::ProductDeviceAsRoot && obstacle == Obstacle::Device
+                        ? Obstacle::Root : obstacle;
     walk.request = request;
   }
   s.explain = !walk.error || (!waits && !walk.never);

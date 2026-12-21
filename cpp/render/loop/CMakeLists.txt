@@ -134,3 +134,27 @@ add_library(pld_loop_residency INTERFACE)
 target_include_directories(pld_loop_residency INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(pld_loop_residency INTERFACE pld_gpu pld_graph pld_ir)
 pld_test(pld_loop_residency_test SOURCES tests/residency_test.cpp DEPS pld_loop_residency)
+
+# Single-threaded real N3 walks against the independent bounded model.
+add_executable(pld_loop_product_test tests/product_test.cpp)
+target_link_libraries(pld_loop_product_test PRIVATE
+  pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace GTest::gtest_main)
+target_include_directories(pld_loop_product_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_product_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+add_test(NAME pld_loop_product_test COMMAND pld_loop_product_test --gtest_filter=ProductWalk.Divergences)
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  set(_walk_family Pilot)
+else()
+  set(_walk_family Exhaustive)
+endif()
+foreach(i RANGE 0 3)
+  add_test(NAME pld_loop_product_test_shard_${i}
+    COMMAND pld_loop_product_test --gtest_filter=ProductWalk.${_walk_family}${i})
+  if(_walk_family STREQUAL "Exhaustive")
+    add_test(NAME pld_loop_product_test_sample_${i} COMMAND pld_loop_product_test --gtest_filter=ProductWalk.Sample${i})
+  endif()
+endforeach()
+# Vary the standing sample manually, with PLD_LOOP_PRODUCT_SEED to replay.
+add_custom_target(pld_loop_product_sample
+  COMMAND pld_loop_product_test --gtest_also_run_disabled_tests --gtest_filter=ProductWalk.DISABLED_ManualSample
+  DEPENDS pld_loop_product_test VERBATIM)

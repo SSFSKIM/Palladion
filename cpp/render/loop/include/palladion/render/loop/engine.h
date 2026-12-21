@@ -192,6 +192,16 @@ class Engine {
   class Resolver;
   class Capacities;
   struct UnitTrack;
+  // The product conformance driver runs the same worker synchronously;
+  // no thread or scheduler can race a forced resolver interleaving.
+  struct ProductProbe {
+    std::function<void(Key)> before;
+    std::function<void(Key, std::uint64_t, const graph::Resolution&, const ProductWalk&, const gpu::RoomTicket&)> after;
+    std::function<void(const Event&)> posted;
+  };
+  Engine(gpu::Device&, EngineOptions, ProductProbe*);
+  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
+  ProductProbe* productProbe_ = nullptr;
   struct AttRt;
   struct JobRt;
   struct StreamRt;
