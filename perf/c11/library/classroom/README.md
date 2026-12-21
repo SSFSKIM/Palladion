@@ -94,7 +94,8 @@ for each version on all four repeats.
 Mean times through file close, summing within each take before
 rounding. Rate = 2,400 delivered positions per route divided by
 the total time of those eight files. Each file rendered 241 frames
-and held 59. The changed eraser invalidated every key; there was
+and held the source at 59 more positions. The decoded pictures still
+changed on every hold. The eraser invalidated every key; there was
 no cross-version hit. Cache writes read back 1,998,950,400 bytes
 per file. The two mirrored comparisons cost an extra 1.326 and
 1.403 s per original plus edit. Both forecasts picked redraw:
