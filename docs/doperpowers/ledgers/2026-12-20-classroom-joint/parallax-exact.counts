@@ -1,0 +1,43 @@
+# 69d94d71bc0d1c1999b53dd06de016753e6398ee private Linux CPU. Same asset, guard, CLOCK SHA256 and comparator as parallax.counts. Only new diagnostics and run identifiers.
+clockSteps frame=200 digest=fdb5e671652b5a556abe655752385dcd1abe3f5d4928012c129a42e86da4b8b8
+clockProof frame=200 digest=6b668e14444fc3aef6c220d00e41b2bdab860bff3574c18e24493a57c40653bb
+clockSteps frame=201 digest=22619e0bc72c731525b9adf1176a1c2aab50c8d3fcd1bd208d84192d1f0d792e
+clockProof frame=201 digest=ff1b4adfbe8dfa6caac1ea702e9e989fe894cad263fffd4bb17a61ea9dc8ac5d
+PASS clock send
+PASS FRESH1
+clockSteps frame=200 digest=fdb5e671652b5a556abe655752385dcd1abe3f5d4928012c129a42e86da4b8b8
+clockProof frame=200 digest=6b668e14444fc3aef6c220d00e41b2bdab860bff3574c18e24493a57c40653bb
+clockSteps frame=201 digest=22619e0bc72c731525b9adf1176a1c2aab50c8d3fcd1bd208d84192d1f0d792e
+clockProof frame=201 digest=ff1b4adfbe8dfa6caac1ea702e9e989fe894cad263fffd4bb17a61ea9dc8ac5d
+PASS clock audit
+REFUSED reversed CLOCK FRESH1
+CLOCK BOUND CLOCK FRESH1 manifest_sha256 f7a432c348287e8d7c1cafce48fb4a359109fe7d3beca56e264a28ef2276a923 manifest_B 1951 recheck_B 1415860
+PASS clock sender wire_B 777932 control_B 637928 stream_hash_reads_B 3609652 children_maxrss_KiB 223068
+CLOCK BOUND CLOCK FRESH1 manifest_sha256 f7a432c348287e8d7c1cafce48fb4a359109fe7d3beca56e264a28ef2276a923 manifest_B 1951 recheck_B 1415860
+parallaxExactControls sides=1 clamp=1 eraser=1 collision=1 rayUlp=1 signedZero=1
+parallaxExactLight arm=8left frame=200 visible=5942 boundary=683 owners=7429 sky=0 orderedAdds=7429 raysAndSideTests=7429 dark=6461 lit=968 targets=0 litTargets=0 faceReads=7429 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=7429 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=968 ggx=968 directRGB=968 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=8left frame=200 reads=968 exactHits=0 writes=968 evictions=751 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=8left frame=201 visible=7823 boundary=644 owners=9144 sky=0 orderedAdds=9144 raysAndSideTests=9144 dark=8307 lit=837 targets=0 litTargets=0 faceReads=9144 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=9144 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=837 ggx=837 directRGB=837 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=8left frame=201 reads=837 exactHits=0 writes=837 evictions=660 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=8mixed frame=200 visible=5942 boundary=683 owners=7385 sky=0 orderedAdds=7385 raysAndSideTests=7385 dark=6425 lit=960 targets=0 litTargets=0 faceReads=7385 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=7385 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=960 ggx=960 directRGB=960 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=8mixed frame=200 reads=960 exactHits=0 writes=960 evictions=745 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=8mixed frame=201 visible=7823 boundary=644 owners=9145 sky=0 orderedAdds=9145 raysAndSideTests=9145 dark=8408 lit=737 targets=0 litTargets=0 faceReads=9145 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=9145 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=737 ggx=737 directRGB=737 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=8mixed frame=201 reads=737 exactHits=0 writes=737 evictions=560 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=8mid frame=200 visible=6047 boundary=689 owners=7519 sky=0 orderedAdds=7519 raysAndSideTests=7519 dark=6538 lit=981 targets=0 litTargets=0 faceReads=7519 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=7519 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=981 ggx=981 directRGB=981 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=8mid frame=200 reads=981 exactHits=0 writes=981 evictions=764 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=8mid frame=201 visible=7969 boundary=640 owners=9329 sky=0 orderedAdds=9329 raysAndSideTests=9329 dark=8568 lit=761 targets=0 litTargets=0 faceReads=9329 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=9329 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=761 ggx=761 directRGB=761 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=8mid frame=201 reads=761 exactHits=0 writes=761 evictions=582 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=16mid frame=200 visible=12091 boundary=1383 owners=15353 sky=0 orderedAdds=15353 raysAndSideTests=15353 dark=13396 lit=1957 targets=0 litTargets=0 faceReads=15353 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=15353 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=1957 ggx=1957 directRGB=1957 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=16mid frame=200 reads=1957 exactHits=0 writes=1957 evictions=1739 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=16mid frame=201 visible=15922 boundary=1283 owners=18609 sky=0 orderedAdds=18609 raysAndSideTests=18609 dark=16996 lit=1613 targets=0 litTargets=0 faceReads=18609 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=18609 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=1613 ggx=1613 directRGB=1613 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=16mid frame=201 reads=1613 exactHits=0 writes=1613 evictions=1433 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=32mid frame=200 visible=24170 boundary=2755 owners=30550 sky=0 orderedAdds=30550 raysAndSideTests=30550 dark=26657 lit=3893 targets=0 litTargets=0 faceReads=30550 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=30550 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=3893 ggx=3893 directRGB=3893 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=32mid frame=200 reads=3893 exactHits=0 writes=3893 evictions=3675 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=32mid frame=201 visible=31856 boundary=2564 owners=37188 sky=0 orderedAdds=37188 raysAndSideTests=37188 dark=33978 lit=3210 targets=0 litTargets=0 faceReads=37188 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=37188 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=3210 ggx=3210 directRGB=3210 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=32mid frame=201 reads=3210 exactHits=0 writes=3210 evictions=3030 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=64mid frame=200 visible=48346 boundary=5502 owners=61161 sky=0 orderedAdds=61161 raysAndSideTests=61161 dark=53396 lit=7765 targets=0 litTargets=0 faceReads=61161 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=61161 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=7765 ggx=7765 directRGB=7765 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=64mid frame=200 reads=7765 exactHits=0 writes=7765 evictions=7547 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxExactLight arm=64mid frame=201 visible=63690 boundary=5129 owners=74279 sky=0 orderedAdds=74279 raysAndSideTests=74279 dark=67866 lit=6413 targets=0 litTargets=0 faceReads=74279 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=74279 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=6413 ggx=6413 directRGB=6413 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+parallaxLitRepeatAudit arm=64mid frame=201 reads=6413 exactHits=0 writes=6413 evictions=6233 slots=256 extraBytesInclCounters=26648 skippedGGX=0
+parallaxProcess softASBytes=1006632960 peakRSSBytes=43016192
+PASS parallax-quality arms=6 sites=1440

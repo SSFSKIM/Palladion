@@ -91,3 +91,30 @@ Verify the exact CLOCK digest recorded in the receipt. Use the
 and the same strict clang++-20 flags for this driver. The producer
 and independent packet check precede playback. No execution-time
 comparison or native preset change.
+
+## What can stay fixed while the eye moves?
+
+Cache face normals and sun terms and the material response independent
+of view, **not** the shaded pixel. Keep the raw side test, actual
+centroid ray and ordered weight of every owner. Under this fixed World
+and analytic rig, dark owners need only their material fill after the
+side test. Lit owners still use the current view. The [candidate](parallax-exact-light.h)
+feeds the ordinary grouped resolve only after all nine double fields,
+including target and gain, match the independent All result bit for bit.
+
+[New diagnostics](parallax-exact.counts), `69d94d71b`, same CLOCK and
+recipe. All 306 score lines reproduced unchanged. Across six schedules
+and two frames, 237,621 visible samples (22,599 boundary) yielded
+287,091 ordered owners. All paid for rays, side tests and two table
+lookups. With cold tables per frame and schedule, only 84 face builds,
+12 material builds and 24 sun-side Smith square roots were needed.
+256,996 dark owners used fill. All 30,095 lit owners paid for GGX.
+At 64mid alone that split was 121,262 dark and 14,178 lit. This panel
+contains neither sky nor the edited eraser; the eraser and table
+collisions are exercised synthetically.
+
+Keep the 12,152 B candidate separate from the 26,648 B opportunity
+audit. The latter probed a 256-slot table keyed by exact face and
+ray bits, indexed by pixel. **Zero hits** in 30,095 reads, with
+27,719 evictions. Discard that table here. This is not an upper bound
+on reuse for other access orders or scenes, or a wall-time result.

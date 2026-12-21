@@ -234,3 +234,44 @@ Build `pq-stroke24 palladiond pld-ir`, run `stroke24.py SHOT FIRST`
 under the same Linux guard. Only this target generates a derivative
 of the hash-pinned stroker. The extra stock expansion for every
 audit is validation work, not counted as a candidate saving.
+
+## Exact integer strip order under continuous motion
+
+Use one sorted list of (tile, piece) links for both tile enumeration
+and contact order. This **fusion needs no history**. Separately, try
+to keep the same integer bucket assignment, link set and stable delta
+order across the 24 poses of one exposure. Recheck clipped membership
+and count, and check delta order including ties. Do not shift old
+float intersections: even an integer shift can change a rounded
+contact guard. Every current piece, winding, paint and mask is still
+computed. See [proof](../../../../perf/pq_shot/strip_order.h) and
+[controls](../../../../perf/pq_shot/strip_order_test.h).
+
+[Three moving pairs](order24.counts), `02931a9ac`. Each of the 144
+strip buffers matched stock content, statistics and bounds. All six
+full-resolution dense comparisons and opening labels passed; the
+six `progressExact` lines also match [direct](direct24.counts).
+Build the explicit Linux target `pq-order24` plus `palladiond pld-ir`;
+run `order24.py SHOT FIRST` as above. Generated sources are private
+to this target; the stock builder is a separate audit.
+
+| Pair | Stock sort inputs | Fused only | Fused + temporal | Bucket segments reused / considered |
+|---|---:|---:|---:|---:|
+| Parallax | 30,874,446 | 20,200,068 | 6,431,194 | 3,891,150 / 4,178,112 |
+| Zoom | 1,058,966 | 672,718 | 338,751 | 4,136 / 64,928 |
+| Pulse | 1,498,566 | 906,866 | 747,497 | 1,840 / 243,005 |
+
+These are elements supplied to nontrivial sorts, not comparisons or
+elapsed time. Stock counts links twice plus deltas; fusion counts
+links once; temporal counts only the links and deltas actually sorted.
+On parallax the last step reads 63,097,208 B of proof indices plus
+15,615,740 B of bucket keys and grows buffers 82,666 times. Plan
+capacity peaked at 3,867,056 B within a 14,649,464 B builder peak.
+The result still required 4,188,096 actual segments.
+
+Keep fusion as the baseline. Rechecking spans then falling back to
+two stock passes cut span tests from 8,356,224 to 4,752,036 on
+parallax but **raised** them from 129,856 to 186,512 on zoom and
+486,010 to 725,335 on pulse. The next comparison should compress
+the proof and consume the current spans on a miss rather than
+computing them twice more. No native speed conclusion.
