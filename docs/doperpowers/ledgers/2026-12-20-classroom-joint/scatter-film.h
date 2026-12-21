@@ -262,6 +262,30 @@ inline void filmControls(){
     }
     check(film.paint.spill.used>64&&film.edits.used==1&&film.bill.runs==bill.runs&&
           film.bill.views==bill.views&&film.bill.opaque==bill.opaque,"scatter film controls");
+    // Entirely hidden at pose 2, then one visible slot, then both.
+    // Identical paint does not license reuse of the preceding light.
+    Film pair(2);
+    std::array<ink::Runs,2> ref{};
+    ink::RunBill rb;
+    for(int j=0;j<8;++j){
+        std::array<Light,2> values;
+        std::array<ink::State,2> states;
+        for(int k=0;k<2;++k){
+            auto& s=states[k];
+            if(j==2||(j==3&&k==0))s=ink::state({.5,.5,.25},1,1,15);
+            else if(j>=5)s.b[1]=1; // point-only transition
+            auto& x=values[k];
+            x.alpha=1;x.base=x.edit={.25*j,.5*k,.125};
+            if(j==1&&k==1)x.edit.z=1;
+            ref[k].add(s,x,rb);
+            pair.add(k,s,x);
+        }
+    }
+    for(int k=0;k<2;++k){
+        auto expected=ref[k].finish(rb);
+        check(revision::same(pair.finish(k).codes,expected),"mixed pose drift");
+    }
+    check(pair.bill.runs==rb.runs&&pair.bill.comparisons==6,"mixed raw transition work");
     // Exercise the unprobed material fork, even on a workload where
     // the pilot is unique but every subsequent base is a repeat.
     Film misses(n);
