@@ -2494,16 +2494,17 @@ void World::apply(Core& core, const Action& a) {
       for (AttemptId att : atFinal) witness_.revokedAtFinal += core.attemptRecords().at(att).cause == Cause::Revoked;
       // The core counts a kept hold's chunks at what the layer keeps charged for them, each once, from its frame's
       // Released on (the mutant that leaves them out is caught by what it costs).
-      if (e.kind == Event::Kind::Released && e.value && cfg.core.mutation != Mutation::HoldUncounted && violation.empty()) {
+      if (((e.kind == Event::Kind::Released && e.value) || e.kind == Event::Kind::HoldReleased) &&
+          cfg.core.mutation != Mutation::HoldUncounted && violation.empty()) {
         // Of the frames whose Released it has handled, and whose holds' drop it has not.
+        const auto handled = [&](FrameId f) {
+          return std::ranges::none_of(events, [&](const Event& q) { return q.kind == Event::Kind::Released && q.frame == f; });
+        };
         std::uint64_t kept = 0;
-        for (const auto& [key, h] : outHolds) {
-          bool told = key.first == e.att && h.announced;
-          for (const Event& q : events) told &= q.kind != Event::Kind::Released || q.frame != key.second;
-          if (told) kept += h.charge();
-        }
+        for (const auto& [key, h] : outHolds)
+          if (key.first == e.att && h.announced && handled(key.second)) kept += h.charge();
         for (const Event& q : events)
-          if (q.kind == Event::Kind::HoldReleased && q.att == e.att) kept += q.value;
+          if (q.kind == Event::Kind::HoldReleased && q.att == e.att && handled(q.frame)) kept += q.value;
         if (core.holdCharged(e.att) != kept)
           violation = "charge: the core counts the holds attempt " + std::to_string(e.att) + " keeps at " +
                       std::to_string(core.holdCharged(e.att)) + ", and the layer charges " + std::to_string(kept);
