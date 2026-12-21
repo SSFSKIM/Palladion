@@ -185,3 +185,46 @@ candidate seals before the fresh ordinary solve. The audit also pins
 the latter's four prior RGB and opening hashes. `PASS shape` confirms
 the experiment completed; it does not assert that the candidate
 would be interchangeable with the original.
+
+## Exact preparation reuse inside a moving stroke
+
+Instead of moving a finished outline, reuse only the parameter
+sequence and unit tangents of a cubic. Re-evaluate every sample
+position with the original arithmetic at the new device placement.
+Do the joins, caps, repeated-point merges and final narrowing there
+too. Run this after the [off-screen and repeat gates](REFINE.md#what-exact-refinement-costs).
+Never use approximate translation or object identity as the key.
+
+The [restricted domain](../../../../perf/pq_shot/stroke_replay.h)
+requires identical post-snap legs, width and tolerance. A bounded
+lattice keeps absolute second differences exact even through six
+levels of midpoint subdivision. Cusps, deeper trees, irregular
+tangents and out-of-domain controls cannot populate a reusable entry.
+Each eight-pose group starts fresh. On every call, compare emitted
+verbs and point bits against an independent linked stock expansion;
+abort on mismatch rather than substitute the stock path.
+
+[Three moving pairs](stroke24.counts), direct 24mid, `5f2827e9a`.
+All **26,335** admitted stroke expansions matched, all six output
+images and opening planes matched the fresh controls, and selected
+pixel and command visit counts were unchanged from [direct](direct24.counts).
+
+| Pair | Cubics hit / seen | Subdivision nodes skipped / total | Derivative samples skipped / total |
+|---|---:|---:|---:|
+| Parallax | 27,550 / 33,566 | 206,680 / 255,056 | 516,884 / 633,355 |
+| Zoom | 432 / 624 | 432 / 624 | 432 / 624 |
+| Pulse | 69,935 / 86,784 | 69,935 / 86,784 | 69,935 / 86,784 |
+
+**Hit count alone is misleading.** A hit avoided about 19 derivative
+samples on parallax, only one on zoom and pulse. On parallax it cost
+1,057,216 key bytes, ≤1,878,400 comparison bytes and 12,405,216 B of
+knot reads. The extra allocation was 3,506,176 B per active group.
+All positions, 1,863,734 outline points and the downstream strip
+work remain. This preserves the observed stock results unlike the
+broader shape cache, but avoids less work. Investigate on complex
+strokes first; no elapsed-time conclusion.
+
+Build `pq-stroke24 palladiond pld-ir`, run `stroke24.py SHOT FIRST`
+under the same Linux guard. Only this target generates a derivative
+of the hash-pinned stroker. The extra stock expansion for every
+audit is validation work, not counted as a candidate saving.
