@@ -13442,12 +13442,17 @@ TEST(Delivery, EachHeldReadbackChunkIsChargedForItselfUntilItsDrop) {
     auto frame = f.admit(0, 0, 8 * KiB);
     auto h1 = holdOne(f, frame), h2 = holdOne(f, frame);
     ASSERT_TRUE(h1 && h2);
+    // Two chunks of one frame: two ids (ReadbackHold::chunk names the chunk, not the frame), each its own charge.
+    EXPECT_NE(h1->chunk(), h2->chunk()) << "two held chunks of one frame shared an id";
+    EXPECT_EQ(h1->chunkCharge() + h2->chunkCharge(), heldBytes(f));
     frame->release();
     frame.reset();
     EXPECT_EQ(budget.used(), heldBytes(f)) << "after the frame's finish";
+    EXPECT_EQ(budget.used(), h1->chunkCharge() + h2->chunkCharge()) << "the sum over the distinct chunks";
     h1.reset();
     EXPECT_GT(heldBytes(f), 0u);
     EXPECT_EQ(budget.used(), heldBytes(f)) << "after the first drop";
+    EXPECT_EQ(budget.used(), h2->chunkCharge()) << "the surviving chunk's own charge";
     h2.reset();
     EXPECT_EQ(heldBytes(f), 0u);
     EXPECT_EQ(budget.used(), 0u) << "after the last drop";
