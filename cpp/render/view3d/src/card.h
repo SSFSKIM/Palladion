@@ -29,6 +29,7 @@ struct PlaneSupport {
   void expand(CardGlyph&, std::span<const float> curves) const;
 
  private:
+  bool safe_vertices(const CardGlyph&) const;
   double inverse[3][2]{}, projection[4][3]{}, half_size[2], radius = 0;
 };
 

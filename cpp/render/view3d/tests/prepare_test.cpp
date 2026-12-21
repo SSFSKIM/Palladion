@@ -340,15 +340,28 @@ TEST(View3dPrepare, RetainsTightRotatedSupportAndRejectsUnsafeRasterCancellation
   auto mark = plane_trial::squares(64, 64)->scene3->cards.front().content->draws.front();
   mark.transform = {7, 0, 0, 1, big, -.5f};
   b.card({plane}, RadiometricDomain::DisplayReferred, {mark}, 2);
+
+  // The converse: a large origin in path coordinates rather than the
+  // plane. The stock transform can lose its short side before the
+  // translation cancels. Don't select it on ideal margins alone.
+  constexpr float offset = 0x1p24f + 4096;
+  auto shifted = square();
+  shifted.geometry = scene::GeometryRef::generated(scene::make_path32(
+      {0, 1, 1, 1, 4}, {{offset-1022, .25f}, {offset+1022, .25f}, {offset+1022, 1}, {offset-1022, 1}}));
+  shifted.transform = {1, 1, -1, 1, -offset, -offset};
+  b.card({identity}, RadiometricDomain::DisplayReferred, {shifted}, 3);
   b.overlay_step({});
   const auto desc = b.finish();
   ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
   const auto p = prepare_view(*desc, s, {});
-  ASSERT_EQ(p.glyphs.size(), 2u);
-  std::vector<CardGlyph> upload(2);
+  ASSERT_EQ(p.glyphs.size(), 3u);
+  std::vector<CardGlyph> upload(3);
   detail::write_plane_glyphs(p, *desc, 0, std::as_writable_bytes(std::span(upload)));
   for (size_t i : {0u, 1u})
     EXPECT_EQ(std::memcmp(&upload[i], &p.glyphs[i], sizeof(CardGlyph)), 0) << i;
+  EXPECT_EQ(upload[2].xfe[0], 0.f);
+  EXPECT_EQ(upload[2].box[0], -1024.f);
+  EXPECT_EQ(upload[2].box[3], 1024.f);
 }
 
 TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {

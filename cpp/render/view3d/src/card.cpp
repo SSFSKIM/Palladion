@@ -200,21 +200,21 @@ PlaneSupport::PlaneSupport(const double clip[16], uint32_t width, uint32_t heigh
     projection[j][2] = clip[12 + j];
   }
   const auto& w = projection[3];
-  const double det = a * (e*w[2] - f*w[1]) + b * (f*w[0] - d*w[2]) + c * (d*w[1] - e*w[0]);
+  const double det = a * (e * w[2] - f * w[1]) + b * (f * w[0] - d * w[2]) + c * (d * w[1] - e * w[0]);
   if (!det || !std::isfinite(det)) return;
-  inverse[0][0] = (e*w[2] - f*w[1]) / det;
-  inverse[0][1] = (c*w[1] - b*w[2]) / det;
-  inverse[1][0] = (f*w[0] - d*w[2]) / det;
-  inverse[1][1] = (a*w[2] - c*w[0]) / det;
-  inverse[2][0] = (d*w[1] - e*w[0]) / det;
-  inverse[2][1] = (b*w[0] - a*w[1]) / det;
+  inverse[0][0] = (e * w[2] - f * w[1]) / det;
+  inverse[0][1] = (c * w[1] - b * w[2]) / det;
+  inverse[1][0] = (f * w[0] - d * w[2]) / det;
+  inverse[1][1] = (a * w[2] - c * w[0]) / det;
+  inverse[2][0] = (d * w[1] - e * w[0]) / det;
+  inverse[2][1] = (b * w[0] - a * w[1]) / det;
 
   // F is the inverse projection with denominator h and gradient g.
   // The shader tests F(p) + DF(p)t, |t|_inf <= .5. This is exactly
   // F(p + t*h(p)/(h(p)-g.t)). Bound its screen reach over the viewport,
   // then add 3/8 for the furthest lane and 1/8 for rasterization slack.
   const double gx = std::abs(inverse[2][0]), gy = std::abs(inverse[2][1]);
-  const double least = (a*e - b*d) / det - x*gx - y*gy;
+  const double least = (a * e - b * d) / det - x * gx - y * gy;
   const double change = .5 * (gx + gy);
   if (least > change) radius = .5 * least / (least - change) + .5;
 }
@@ -227,11 +227,11 @@ void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves) const
   double path_lo[2]{INFINITY, INFINITY}, path_hi[2]{-INFINITY, -INFINITY};
   for (size_t i = 0; i < curves.size(); i += 8) {
     for (size_t j = i; j < i + 6; j += 2) {
-      const double x = curves[j], y = curves[j+1];
+      const double x = curves[j], y = curves[j + 1];
       for (int k = 0; k < 2; ++k) {
         path_lo[k] = std::min(path_lo[k], double(curves[j + k]));
         path_hi[k] = std::max(path_hi[k], double(curves[j + k]));
-        const double u = glyph.xf[k]*x + glyph.xf[k+2]*y + glyph.xfe[k];
+        const double u = glyph.xf[k] * x + glyph.xf[k + 2] * y + glyph.xfe[k];
         lo[k] = std::min(lo[k], u);
         hi[k] = std::max(hi[k], u);
       }
@@ -241,8 +241,8 @@ void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves) const
   const auto& w = projection[3];
   double max_w = w[2], min_w = w[2];
   for (int k = 0; k < 2; ++k) {
-    max_w += std::max(w[k]*lo[k], w[k]*hi[k]);
-    min_w += std::min(w[k]*lo[k], w[k]*hi[k]);
+    max_w += std::max(w[k] * lo[k], w[k] * hi[k]);
+    min_w += std::min(w[k] * lo[k], w[k] * hi[k]);
   }
   // For u = F(q), F(q+v) = (u + W*A*v)/(1 + W*g.v), with A
   // the first two inverse rows' slopes. Subtract each box edge R
@@ -256,7 +256,7 @@ void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves) const
   for (int i = 0; i < 4; ++i) {
     const int k = i % 2;
     const double edge = i < 2 ? lo[k] : hi[k];
-    const double pad = scale * (std::abs(inverse[k][0] - edge*g[0]) + std::abs(inverse[k][1] - edge*g[1]));
+    const double pad = scale * (std::abs(inverse[k][0] - edge * g[0]) + std::abs(inverse[k][1] - edge * g[1]));
     const double bound = i < 2 ? edge - pad : edge + pad;
     if (!(std::abs(bound) <= std::numeric_limits<float>::max())) return;
     float value = float(bound);
@@ -270,48 +270,67 @@ void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves) const
   // the required margin. Apply the same displacement bound in path
   // axes: the inverse numerator slopes become G^-1 (A - translation*g).
   const double a = glyph.xf[0], b = glyph.xf[1], c = glyph.xf[2], d = glyph.xf[3];
-  const double det = a*d - b*c;
-  const double stock_area = std::abs(det) * (double(glyph.box[2]) - glyph.box[0]) * (double(glyph.box[3]) - glyph.box[1]);
+  const double det = a * d - b * c;
+  const double stock_area = std::abs(det) * (double(glyph.box[2]) - glyph.box[0]) *
+                            (double(glyph.box[3]) - glyph.box[1]);
   const double plane_area = (double(box[2]) - box[0]) * (double(box[3]) - box[1]);
   if (stock_area > 0 && stock_area < plane_area) {
     auto enough = [&](int k, double r, double s) {
       auto slope = [&](int axis) {
-        return (r * (inverse[0][axis] - glyph.xfe[0]*g[axis]) +
-                s * (inverse[1][axis] - glyph.xfe[1]*g[axis])) / det;
+        return (r * (inverse[0][axis] - glyph.xfe[0] * g[axis]) +
+                s * (inverse[1][axis] - glyph.xfe[1] * g[axis])) / det;
       };
       const double dx = slope(0), dy = slope(1);
-      auto pad = [&](double edge) { return scale * (std::abs(dx - edge*g[0]) + std::abs(dy - edge*g[1])); };
-      return glyph.box[k] <= path_lo[k] - pad(path_lo[k]) && glyph.box[k+2] >= path_hi[k] + pad(path_hi[k]);
+      auto pad = [&](double edge) { return scale * (std::abs(dx - edge * g[0]) + std::abs(dy - edge * g[1])); };
+      return glyph.box[k] <= path_lo[k] - pad(path_lo[k]) && glyph.box[k + 2] >= path_hi[k] + pad(path_hi[k]);
     };
-    if (enough(0, d, -c) && enough(1, -b, a)) return;
+    if (enough(0, d, -c) && enough(1, -b, a) && safe_vertices(glyph)) return;
   }
 
-  // The pixel map uses the double matrix but cardVertex uses its float
-  // copy. Bound rounding that copy plus the two products and additions
-  // of each clip coordinate by the magnitudes BEFORE cancellation.
-  // Keep half the 1/8-pixel slack for rasterization and require strict
-  // depth containment. Lateral viewport clipping alone is fine.
-  for (double x : {box[0], box[2]}) for (double y : {box[1], box[3]}) {
+  auto plane = glyph;
+  std::copy_n(box, 4, plane.box);
+  plane.xf[0] = plane.xf[3] = 1;
+  plane.xf[1] = plane.xf[2] = plane.xfe[0] = plane.xfe[1] = 0;
+  if (safe_vertices(plane)) glyph = plane;
+}
+
+// Both candidate quads must survive cardVertex's float path-to-plane
+// transform and its float copy of the double projection. Use magnitudes
+// before cancellation at each stage. Eight epsilons cover narrowing, two
+// products and two adds; reserve a floor for subnormals flushed to zero.
+// Keep half the 1/8-pixel slack for rasterization and require strict
+// depth containment. Lateral viewport clipping alone is fine.
+bool PlaneSupport::safe_vertices(const CardGlyph& glyph) const {
+  constexpr double eps = std::numeric_limits<float>::epsilon();
+  constexpr double tiny = std::numeric_limits<float>::min();
+  constexpr double limit = .5 * std::numeric_limits<float>::max();
+  for (double x : {glyph.box[0], glyph.box[2]}) for (double y : {glyph.box[1], glyph.box[3]}) {
+    double p[2], delta[2];
+    for (int k = 0; k < 2; ++k) {
+      const double a = glyph.xf[k], b = glyph.xf[k + 2], c = glyph.xfe[k];
+      const double size = std::abs(a * x) + std::abs(b * y) + std::abs(c);
+      if (!(size < limit)) return false;
+      p[k] = a * x + b * y + c;
+      delta[k] = 8 * (eps * size + tiny * (1 + std::abs(x) + std::abs(y) + std::abs(a) + std::abs(b)));
+    }
     double q[4], error[4];
     for (int j = 0; j < 4; ++j) {
       const auto& row = projection[j];
-      const double u = row[0] * x, v = row[1] * y;
-      const double size = std::abs(u) + std::abs(v) + std::abs(row[2]);
-      if (!(size < .5 * std::numeric_limits<float>::max())) return;
+      const double u = row[0] * p[0], v = row[1] * p[1];
+      const double carried = std::abs(row[0]) * delta[0] + std::abs(row[1]) * delta[1];
+      const double size = std::abs(u) + std::abs(v) + std::abs(row[2]) + carried;
+      if (!(size < limit && std::abs(row[0]) < limit && std::abs(row[1]) < limit)) return false;
       q[j] = u + v + row[2];
-      error[j] = 8 * (std::numeric_limits<float>::epsilon() * size +
-                      std::numeric_limits<float>::min() * (1 + std::abs(x) + std::abs(y)));
+      error[j] = carried + 8 * (eps * size + tiny * (1 + std::abs(p[0]) + std::abs(p[1]) + delta[0] + delta[1]));
     }
     const double least_w = q[3] - error[3];
-    if (!(q[2] > error[2] && q[2] + error[2] < least_w)) return;
+    if (!(q[2] > error[2] && q[2] + error[2] < least_w)) return false;
     for (int j = 0; j < 2; ++j) {
       const double shift = error[j] + std::abs(q[j] / q[3]) * error[3];
-      if (!(half_size[j] * shift < least_w / 16)) return;
+      if (!(half_size[j] * shift < least_w / 16)) return false;
     }
   }
-  std::copy_n(box, 4, glyph.box);
-  glyph.xf[0] = glyph.xf[3] = 1;
-  glyph.xf[1] = glyph.xf[2] = glyph.xfe[0] = glyph.xfe[1] = 0;
+  return true;
 }
 
 }  // namespace palladion::render::view3d::detail
