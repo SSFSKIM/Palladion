@@ -20,6 +20,8 @@ template<int N> struct Cursor {
     pqbeam::tape::Reader wire;
     Row rows=Row(sweep::count);
     int used=0;
+    // Maximum completed slab capacity. Replacing an edge vector can
+    // temporarily keep both allocations live inside restore().
     size_t peak=0;
     explicit Cursor(const Packet& p):wire{p,{}}{
         pqbeam::time::detail::header<N>(wire);

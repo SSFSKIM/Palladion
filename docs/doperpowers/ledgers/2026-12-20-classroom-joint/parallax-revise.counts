@@ -1,0 +1,337 @@
+# be87f7a0652ab8c3806750816d4dc48f1ab88684 private Linux CPU; beam_revise.py, same guard, asset and SDK as parallax-admit.counts
+revisionBegin
+lift35 package 9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd file_SHA256 80a452395c2e5657d75b841ec53e1e55f60deddd0d851917c14cb6d786457f62 keys 8270272e5dcafbd29a43e682eb735f4180bf39c4a67fdc760ba5459985afdd6b 32f54b3480c7307b91746b8ea523cbf120021e3d48e68411b0271ca270a7ef37
+lift105 package cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3 file_SHA256 7796af7ee195d84fe027dd56fbb57f5005e433de72fb8b739963302b6bc7fc5e keys 1ddaa8979a00a03697d340c0a9eba5933fe3fb1b3c02dcf10adc44f443ee4071 7621e52a310733febad4f6340edc548ce8a42bd13f4ab841baf870b2c1b1bdb2
+lift70 package 230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035 file_SHA256 83cd98d69321fe988f4b4b16feaa0fa4f7fdce012cc37ae5381ecac8057af77b keys 108408bd1d25dc604451f4f358f12f8e16b488638516a91b4a1f0619717c5834 27aeacf9e9d61203aab198fd0bbb85e66487081501c04fabbf0da918493b26ba
+revisionSDK source 629979eacb15f94907436908cf945f162c5805d4727d661991133f04396b7dff sender 29f4310f06a1ccc1fdb681cc7ef5ec2bec372b59beef114d6e3770e276452ac7 dense a9bbfd7e339e4c05f938ae72c9ddb73af58226408b6db6a8f47a6cb326043700
+clockRevisionBegin r=0 package=9ae07be58cc0fe0d56a1facb8bf3d2e0bacda3b50f440431644984c40d0560bd
+clockOpeningBegin frames=2
+clockPanel frame=200 role=opening poses=1 selected=7 paths_B=14864 descriptors_B=480 lists_B=15448
+coldGate role=opening input_draws=2217 local_paths=48 local_points=679 corner_tests=8868 tight_points=164 broad_miss=2208 tight_miss=2 fallback=0 skipped_strokes=1182 skipped_fills=1028 expanded_strokes=2 device_points=30 outline_points=414 selected=7 peak_decoded_draw_B=672 peak_box_payload_B=1152 descriptor_grows=4 peak_tag_B=0
+clockOpeningFrame frame=200 tick=2352000000 step=f066362bf42fb10157a19df443c90827577af233deb971a09bb324f692039f0d snapshot_B=263480 resource_B=13072 labels=1440
+clockPanel frame=201 role=opening poses=1 selected=7 paths_B=14864 descriptors_B=480 lists_B=15448
+coldGate role=opening input_draws=2217 local_paths=48 local_points=679 corner_tests=8868 tight_points=175 broad_miss=2208 tight_miss=2 fallback=0 skipped_strokes=1182 skipped_fills=1028 expanded_strokes=2 device_points=30 outline_points=408 selected=7 peak_decoded_draw_B=672 peak_box_payload_B=1152 descriptor_grows=4 peak_tag_B=0
+clockOpeningFrame frame=201 tick=2363760000 step=bb1015b60f5fa0a2240dfc80f94a977b44bef8ea5a1b89783e872a0cb5aa4917 snapshot_B=263480 resource_B=13072 labels=1440
+clockOpeningSealed bytes=256 labels=2880 ticks_B=16 labels_B=11520 picker_B=5928
+clockStreamBegin packet=centres frames=2 poses_per_frame=8
+clockPanel frame=200 role=centres poses=8 selected=56 paths_B=47904 descriptors_B=3840 lists_B=51848
+coldGate role=centres input_draws=17736 local_paths=48 local_points=679 corner_tests=70944 tight_points=1386 broad_miss=17664 tight_miss=16 fallback=0 skipped_strokes=9456 skipped_fills=8224 expanded_strokes=16 device_points=240 outline_points=3297 selected=56 peak_decoded_draw_B=3808 peak_box_payload_B=1152 descriptor_grows=32 peak_tag_B=0
+clockSteps frame=200 digest=4c13e64ab9796032d6d9616fa716f00d4588fb6c5f2666097ec69141972eed06
+clockSlices frame=200 groups=1 poses_per_group=8 self_checked=1 draws=17736 total_B=2105404 largest_B=2105404
+clockProof frame=200 digest=b7d76b6c11cf78c5c6e914f91f734bbd4a0194d245bd68630208f0833ad96165
+clockPanel frame=201 role=centres poses=8 selected=56 paths_B=47904 descriptors_B=3840 lists_B=51848
+coldGate role=centres input_draws=17736 local_paths=48 local_points=679 corner_tests=70944 tight_points=1400 broad_miss=17664 tight_miss=16 fallback=0 skipped_strokes=9456 skipped_fills=8224 expanded_strokes=16 device_points=240 outline_points=3300 selected=56 peak_decoded_draw_B=3808 peak_box_payload_B=1152 descriptor_grows=32 peak_tag_B=0
+clockSteps frame=201 digest=365f960858a32cb8ef3f0b42979bbe9ab9243d2cc2e4964f394523211769037a
+clockSlices frame=201 groups=1 poses_per_group=8 self_checked=1 draws=17736 total_B=2105404 largest_B=2105404
+clockProof frame=201 digest=3f3efdd217b620a10c35b066a82cf200f269218a4472ec6553ff5f058cf11009
+panelSource poses=16 records=23040 submitted=112 active=112 stock_segments=17313 extra_flatten=0 bucketed_rows=4354 swept_rows=1234 emitted_commands=5176 emitted_cmd_data_B=464416 packed_tiles=368 empty_tiles=49 packed_commands=1848 packed_B=167136 available=94208 lane_commands=114400 complex=3736 fill=4472 mask=7592 alpha=3808 overflows=0 reused_segments=17313 entries=15880 box_tests=74640 visits=110842 legs=2640 pairs=6326 atoms=8103 ray_tests=141444 zero=7664 boundary=1103 fans=2553 peak_local_B=60396 peak_strip_B=19360 peak_bins_B=64308 peak_pixel_B=4480 index_B=17372 peak_slab_B=76760
+clockOutput bytes=74200 records=23040
+clockStreamSealed packet=centres bytes=74200 records=23040
+retagTap role=cold frame=200 tick=2352000000 labels=1440 screen=766 underlyingOrSky=674 sky=0 priorTagReads=0 reused=0 reveals=0 rays=674 poses=1 spanNodes=511 boxes=499 axes=1314 faces=290 ranges=4856 signDots=26752 rejected=1857 emitted=716 tests=4865 hits=3217 leafChecks=1203 blocked=0 writes=1223 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1348 scratch_B=121768
+retagTap role=cold frame=201 tick=2363760000 labels=1440 screen=497 underlyingOrSky=943 sky=0 priorTagReads=0 reused=0 reveals=0 rays=943 poses=1 spanNodes=511 boxes=499 axes=1314 faces=290 ranges=7302 signDots=40348 rejected=2718 emitted=1078 tests=7167 hits=4122 leafChecks=1334 blocked=0 writes=1384 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1886 scratch_B=169112
+retagPublished role=cold tags=2880 held_B=23048 prior_B=0 retainedHiddenHits_B=0
+revisionSource r=0 group=8 now_B=74200 prior_B=0 nowSlab_B=76976 priorSlab_B=0
+timeResolve updated8 pixels=1440 steps=11520 comparisons=10080 runs=2752 singleton=1131 longest=8 opaque=1308 clear=884 skyOnly=0 viewsPerColour=1444 checked8=1440 audit8ViewsPerColour=1444
+updatePilot frame=200 r=0 wire_B=2117 cold_B=2117 raw_B=11520 changedPixels=0 changedTags=0 tagsOnly=0 verified=1440 viewer_B=11648 sender_B=11648 comparison_B=48 retained_B=23344
+revisionFilm r=0 frame=200 n=8 dirty=1440 filmSteps=11520 views=1444 visible=6685 reused=0 fresh=6685 owners=8264 lit=1032 bank_B=23608 resolve_B=538112 link_B=23344
+timeResolve updated8 pixels=1440 steps=11520 comparisons=10080 runs=2500 singleton=901 longest=8 opaque=916 clear=1120 skyOnly=0 viewsPerColour=1584 checked8=1440 audit8ViewsPerColour=1584
+updatePilot frame=201 r=0 wire_B=1695 cold_B=1695 raw_B=11520 changedPixels=0 changedTags=0 tagsOnly=0 verified=1440 viewer_B=11648 sender_B=11648 comparison_B=48 retained_B=23344
+revisionFilm r=0 frame=201 n=8 dirty=1440 filmSteps=11520 views=1584 visible=8644 reused=0 fresh=8644 owners=10405 lit=1029 bank_B=24760 resolve_B=538112 link_B=23344
+revisionReplay r=0 n=8 read_B=74200 pilotSlab_B=76976 sideSlab_B=0
+revisionReady r=0 frames=2 picks=2880 newSides=0
+clockStreamBegin packet=sides frames=2 poses_per_frame=16
+clockPanel frame=200 role=sides poses=16 selected=112 paths_B=85664 descriptors_B=7680 lists_B=93448
+coldGate role=sides input_draws=35472 local_paths=48 local_points=679 corner_tests=141888 tight_points=2762 broad_miss=35328 tight_miss=32 fallback=0 skipped_strokes=18912 skipped_fills=16448 expanded_strokes=32 device_points=480 outline_points=6609 selected=112 peak_decoded_draw_B=7392 peak_box_payload_B=1152 descriptor_grows=64 peak_tag_B=0
+clockSteps frame=200 digest=db6f692c689db79ac8d14d60c591b709dd203a7fe7635edb46e3fbabaf9d3d3e
+clockSlices frame=200 groups=1 poses_per_group=16 self_checked=1 draws=35472 total_B=4210460 largest_B=4210460
+clockProof frame=200 digest=2a4b51590c7079e168a641319ac37e68599e6d6a1e9095b1fed8abe2e6da6b35
+clockPanel frame=201 role=sides poses=16 selected=112 paths_B=85664 descriptors_B=7680 lists_B=93448
+coldGate role=sides input_draws=35472 local_paths=48 local_points=679 corner_tests=141888 tight_points=2800 broad_miss=35328 tight_miss=32 fallback=0 skipped_strokes=18912 skipped_fills=16448 expanded_strokes=32 device_points=480 outline_points=6612 selected=112 peak_decoded_draw_B=7392 peak_box_payload_B=1152 descriptor_grows=64 peak_tag_B=0
+clockSteps frame=201 digest=7f9d468830cd73e9a5741bb98ad191b92f24123866d48b668bb0993457fb4f93
+clockSlices frame=201 groups=1 poses_per_group=16 self_checked=1 draws=35472 total_B=4210460 largest_B=4210460
+clockProof frame=201 digest=ada56bb036ff2b00ef713cc1c27f5e00629290a610968e598e067e6c0246cfc3
+panelSource poses=32 records=46080 submitted=224 active=224 stock_segments=34638 extra_flatten=0 bucketed_rows=8708 swept_rows=2469 emitted_commands=10356 emitted_cmd_data_B=929280 packed_tiles=736 empty_tiles=97 packed_commands=3691 packed_B=332936 available=188416 lane_commands=228544 complex=7528 fill=9088 mask=15152 alpha=7536 overflows=0 reused_segments=34638 entries=31769 box_tests=149360 visits=222765 legs=5302 pairs=12710 atoms=16220 ray_tests=283910 zero=15363 boundary=2207 fans=5104 peak_local_B=60428 peak_strip_B=19824 peak_bins_B=64548 peak_pixel_B=4480 index_B=17372 peak_slab_B=76760
+clockOutput bytes=114861 records=46080
+clockStreamSealed packet=sides bytes=114861 records=46080
+revisionSource r=0 group=16 now_B=114861 prior_B=0 nowSlab_B=76976 priorSlab_B=0
+timeResolve updated24 pixels=1440 steps=34560 comparisons=33120 runs=4830 singleton=3077 longest=24 opaque=2263 clear=894 skyOnly=0 viewsPerColour=2567 checked8=0 audit8ViewsPerColour=0
+updateFinal frame=200 r=0 wire_B=731 cold_B=731 both_B=2848 coldBoth_B=2848 raw_B=4320 changedCorrectionChannels=719 refinedChannels=719 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=0 frame=200 n=24 dirty=1440 filmSteps=34560 views=2567 visible=20044 reused=0 fresh=20044 owners=25083 lit=3069 bank_B=70192 resolve_B=538112 link_B=31984
+timeResolve updated24 pixels=1440 steps=34560 comparisons=33120 runs=4161 singleton=2472 longest=24 opaque=1646 clear=1133 skyOnly=0 viewsPerColour=2515 checked8=0 audit8ViewsPerColour=0
+updateFinal frame=201 r=0 wire_B=634 cold_B=634 both_B=2329 coldBoth_B=2329 raw_B=4320 changedCorrectionChannels=587 refinedChannels=587 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=0 frame=201 n=24 dirty=1440 filmSteps=34560 views=2515 visible=25910 reused=0 fresh=25910 owners=30969 lit=3076 bank_B=73464 resolve_B=538112 link_B=31984
+revisionReplay r=0 n=24 read_B=189061 pilotSlab_B=76976 sideSlab_B=76976
+revisionSealed r=0 banks_B=143656 packets_B=189061 tags_B=23048 heldExWorld_B=972853
+retagControls sky=1 collision=1 max=1 reveals=3 cold=1440
+retagTap role=auditCold frame=200 tick=2352000000 labels=1440 screen=766 underlyingOrSky=674 sky=0 priorTagReads=0 reused=0 reveals=0 rays=674 poses=1 spanNodes=511 boxes=499 axes=1314 faces=290 ranges=4856 signDots=26752 rejected=1857 emitted=716 tests=4865 hits=3217 leafChecks=1203 blocked=0 writes=1223 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1348 scratch_B=121768
+retagTap role=auditCold frame=201 tick=2363760000 labels=1440 screen=497 underlyingOrSky=943 sky=0 priorTagReads=0 reused=0 reveals=0 rays=943 poses=1 spanNodes=511 boxes=499 axes=1314 faces=290 ranges=7302 signDots=40348 rejected=2718 emitted=1078 tests=7167 hits=4122 leafChecks=1334 blocked=0 writes=1384 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1886 scratch_B=169112
+retagScalar rays=1617 boxes=613969 tests=240668
+retagExact tags=2880 screen=1263 sky=0 underlyingOrSky=1617 mismatches=0
+parallaxDeps revision=0 frame=200 calls=0 reused=0 whole=0 boundary=0 inactive=0 revealed=0 invalid=0 branch=0 length=0 changedFan=0 fanTests=0 alpha_B=0 types_B=0 counts_B=0 fans_B=0 counters_B=88
+pathDiscovery used=24 fallback=0 poses=24 gridChecks=20044 reads=1752 planRead_B=56064 triangleRead_B=140160 faceDots=15768 divisions=7008 tileLookups=1731 planeDenDots=1731 setups=1731 edgeCrosses=5193 gateDots=25965 flatCorrections=528 extraSlopeDots=2112 gateBounds=12857 redundant=3637 rejected=120 rows=78123 gates=214214 ranks=60750 spans=15675 expiry=89228
+pathLocal visible=20044 cached=1226 depthDots=102109 opened=32247 edgeDots=96741 affine=69862 early=18034 sky=0 escalated=2010 clipPairs=77000 clipSplits=41552 hard=1737 owners=25245 peakMap_B=12288 peakQueue_B=47108 peakPool_B=16224 peakLocal_B=3072 peakFace_B=3904 peakPolygons_B=12160 peakOutput_B=213232
+pathAudit cells=20044 spans=15675 planes=1226 polygons=2294 vertices=9151 extraBoxes=13726 extraGates=406909 mismatches=0
+parallaxExactLight arm=revision frame=200 visible=20044 boundary=1737 owners=25083 sky=0 orderedAdds=25083 raysAndSideTests=25083 dark=22014 lit=3069 targets=0 litTargets=0 faceReads=25083 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=25083 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=3069 ggx=3069 directRGB=3069 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+nestedAudit frame=200 n=8 visible=6685 calls=8264 ggx=1032
+timeResolve audit8 pixels=1440 steps=11520 comparisons=10080 runs=2752 singleton=1131 longest=8 opaque=1308 clear=884 skyOnly=0 viewsPerColour=1444 checked8=1440 audit8ViewsPerColour=1444
+nestedAudit frame=200 n=24 visible=20044 calls=25083 ggx=3069
+timeResolve audit24 pixels=1440 steps=34560 comparisons=33120 runs=4830 singleton=3077 longest=24 opaque=2263 clear=894 skyOnly=0 viewsPerColour=2567 checked8=0 audit8ViewsPerColour=0
+parallaxDeps revision=0 frame=201 calls=0 reused=0 whole=0 boundary=0 inactive=0 revealed=0 invalid=0 branch=0 length=0 changedFan=0 fanTests=0 alpha_B=0 types_B=0 counts_B=0 fans_B=0 counters_B=88
+pathDiscovery used=24 fallback=0 poses=24 gridChecks=25910 reads=1752 planRead_B=56064 triangleRead_B=140160 faceDots=15768 divisions=7008 tileLookups=1719 planeDenDots=1719 setups=1719 edgeCrosses=5157 gateDots=25785 flatCorrections=528 extraSlopeDots=2112 gateBounds=12762 redundant=3612 rejected=120 rows=76922 gates=211163 ranks=66670 spans=15844 expiry=111303
+pathLocal visible=25910 cached=1230 depthDots=123987 opened=38437 edgeDots=115311 affine=85550 early=23750 sky=0 escalated=2160 clipPairs=75096 clipSplits=38571 hard=1434 owners=31066 peakMap_B=24576 peakQueue_B=48916 peakPool_B=15456 peakLocal_B=3072 peakFace_B=3712 peakPolygons_B=8544 peakOutput_B=248056
+pathAudit cells=25910 spans=15844 planes=1230 polygons=1801 vertices=7176 extraBoxes=13666 extraGates=400929 mismatches=0
+parallaxExactLight arm=revision frame=201 visible=25910 boundary=1434 owners=30969 sky=0 orderedAdds=30969 raysAndSideTests=30969 dark=27893 lit=3076 targets=0 litTargets=0 faceReads=30969 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=30969 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=3076 ggx=3076 directRGB=3076 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+nestedAudit frame=201 n=8 visible=8644 calls=10405 ggx=1029
+timeResolve audit8 pixels=1440 steps=11520 comparisons=10080 runs=2500 singleton=901 longest=8 opaque=916 clear=1120 skyOnly=0 viewsPerColour=1584 checked8=1440 audit8ViewsPerColour=1584
+nestedAudit frame=201 n=24 visible=25910 calls=30969 ggx=3076
+timeResolve audit24 pixels=1440 steps=34560 comparisons=33120 runs=4161 singleton=2472 longest=24 opaque=1646 clear=1133 skyOnly=0 viewsPerColour=2515 checked8=0 audit8ViewsPerColour=0
+revisionExact r=0 lights=69120 sitesPerRate=2880 rates=8,24 channels=12 mismatches=0
+clockStreamControls partition=1 order=1 reentry=1 duplicate=1 missing=1
+clockStreamTotal groups=4 poses=48 records=69120 centres_B=74200 sides_B=114861 opening_groups=2 opening_labels=2880 opening_B=256 grid_capacity_B=1024 section_hashes_B=128
+clockRevisionSealed r=0 checked_prior_frames=0
+clockRevisionBegin r=1 package=cd8c7c69c4126e1d7ed02a8dff3f1a4c6006c6745cece55105aea6bcf99190b3
+clockOpeningBegin frames=2
+clockPanel frame=200 role=opening poses=1 selected=5 paths_B=12504 descriptors_B=480 lists_B=13088
+coldGate role=opening input_draws=2217 local_paths=48 local_points=679 corner_tests=8868 tight_points=147 broad_miss=2210 tight_miss=2 fallback=0 skipped_strokes=1183 skipped_fills=1029 expanded_strokes=1 device_points=15 outline_points=207 selected=5 peak_decoded_draw_B=672 peak_box_payload_B=1152 descriptor_grows=4 peak_tag_B=0
+clockOpeningFrame frame=200 tick=2352000000 step=b4e69193b5c4a88c1555c5c5c383deff0eccd7f8315b19785ea74b6d48b0f3f8 snapshot_B=263480 resource_B=13072 labels=1440
+clockPanel frame=201 role=opening poses=1 selected=5 paths_B=12504 descriptors_B=480 lists_B=13088
+coldGate role=opening input_draws=2217 local_paths=48 local_points=679 corner_tests=8868 tight_points=151 broad_miss=2210 tight_miss=2 fallback=0 skipped_strokes=1183 skipped_fills=1029 expanded_strokes=1 device_points=15 outline_points=204 selected=5 peak_decoded_draw_B=672 peak_box_payload_B=1152 descriptor_grows=4 peak_tag_B=0
+clockOpeningFrame frame=201 tick=2363760000 step=f940a3944d0bca69ea5fc668ba7ba10eee3d012268aef613249deda0f119b6b9 snapshot_B=263480 resource_B=13072 labels=1440
+clockOpeningSealed bytes=281 labels=2880 ticks_B=16 labels_B=11520 picker_B=5928
+clockStreamBegin packet=centres frames=2 poses_per_frame=8
+clockPanel frame=200 role=centres poses=8 selected=40 paths_B=29024 descriptors_B=3840 lists_B=32968
+coldGate role=centres input_draws=17736 local_paths=48 local_points=679 corner_tests=70944 tight_points=1204 broad_miss=17680 tight_miss=16 fallback=0 skipped_strokes=9464 skipped_fills=8232 expanded_strokes=8 device_points=120 outline_points=1647 selected=40 peak_decoded_draw_B=3808 peak_box_payload_B=1152 descriptor_grows=32 peak_tag_B=0
+clockSteps frame=200 digest=b261f1e0628168fedb611ab3af6a25635498f4510ba3ce0594e2ed3d749b1260
+clockSlices frame=200 groups=1 poses_per_group=8 self_checked=1 draws=17736 total_B=2105404 largest_B=2105404
+clockProof frame=200 digest=cdf11604ee39344b861ae7f9be4e95255a7f949098b6f838e65cb1d587bd11ea
+clockPanel frame=201 role=centres poses=8 selected=40 paths_B=29024 descriptors_B=3840 lists_B=32968
+coldGate role=centres input_draws=17736 local_paths=48 local_points=679 corner_tests=70944 tight_points=1208 broad_miss=17680 tight_miss=16 fallback=0 skipped_strokes=9464 skipped_fills=8232 expanded_strokes=8 device_points=120 outline_points=1650 selected=40 peak_decoded_draw_B=3808 peak_box_payload_B=1152 descriptor_grows=32 peak_tag_B=0
+clockSteps frame=201 digest=87521b9d511ffbe34f7e066c13b0930e4a9dddce63c458501e55b1d880880c87
+clockSlices frame=201 groups=1 poses_per_group=8 self_checked=1 draws=17736 total_B=2105404 largest_B=2105404
+clockProof frame=201 digest=371c06467d50b4feb4f9de0db2f1edf5d65ad4b875f706709401a5d285ea1cca
+panelSource poses=16 records=23040 submitted=80 active=80 stock_segments=13026 extra_flatten=0 bucketed_rows=2962 swept_rows=1256 emitted_commands=5437 emitted_cmd_data_B=443144 packed_tiles=368 empty_tiles=3 packed_commands=2153 packed_B=189704 available=94208 lane_commands=137376 complex=4768 fill=5000 mask=9600 alpha=4552 overflows=0 reused_segments=13026 entries=17128 box_tests=76992 visits=116510 legs=3324 pairs=7818 atoms=10147 ray_tests=157629 zero=8968 boundary=1385 fans=3332 peak_local_B=53176 peak_strip_B=24020 peak_bins_B=64948 peak_pixel_B=4480 index_B=17372 peak_slab_B=78000
+clockOutput bytes=86447 records=23040
+clockStreamSealed packet=centres bytes=86447 records=23040
+retagTap role=update frame=200 tick=2352000000 labels=1440 screen=815 underlyingOrSky=625 sky=0 priorTagReads=625 reused=143 reveals=482 rays=482 poses=1 spanNodes=255 boxes=485 axes=1276 faces=269 ranges=4835 signDots=27166 rejected=1590 emitted=962 tests=5872 hits=3356 leafChecks=1191 blocked=0 writes=1224 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=5000 queued_B=964 scratch_B=87976
+retagTap role=update frame=201 tick=2363760000 labels=1440 screen=608 underlyingOrSky=832 sky=0 priorTagReads=832 reused=488 reveals=344 rays=344 poses=1 spanNodes=255 boxes=483 axes=1270 faces=257 ranges=4041 signDots=22562 rejected=1417 emitted=732 tests=3463 hits=2224 leafChecks=784 blocked=0 writes=819 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=6656 queued_B=688 scratch_B=63688
+retagPublished role=update tags=2880 held_B=23048 prior_B=23048 retainedHiddenHits_B=0
+revisionSource r=1 group=8 now_B=86447 prior_B=74200 nowSlab_B=78216 priorSlab_B=76976
+timeResolve updated8 pixels=1317 steps=10536 comparisons=9219 runs=2744 singleton=1302 longest=8 opaque=1425 clear=664 skyOnly=0 viewsPerColour=1319 checked8=1317 audit8ViewsPerColour=1319
+updatePilot frame=200 r=1 wire_B=3514 cold_B=2645 raw_B=11520 changedPixels=1312 changedTags=1165 tagsOnly=0 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=1 frame=200 n=8 dirty=1317 filmSteps=10536 views=1319 visible=6047 reused=1984 fresh=4063 owners=5284 lit=843 bank_B=69504 resolve_B=492848 link_B=31984
+timeResolve updated8 pixels=993 steps=7944 comparisons=6951 runs=2340 singleton=1171 longest=8 opaque=1129 clear=593 skyOnly=0 viewsPerColour=1211 checked8=993 audit8ViewsPerColour=1211
+updatePilot frame=201 r=1 wire_B=3094 cold_B=2407 raw_B=11520 changedPixels=991 changedTags=892 tagsOnly=0 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=1 frame=201 n=8 dirty=993 filmSteps=7944 views=1211 visible=7969 reused=4895 fresh=3074 owners=4253 lit=709 bank_B=68904 resolve_B=369520 link_B=31984
+revisionReplay r=1 n=8 read_B=86447 pilotSlab_B=78216 sideSlab_B=0
+revisionReady r=1 frames=2 picks=2880 newSides=0
+clockStreamBegin packet=sides frames=2 poses_per_frame=16
+clockPanel frame=200 role=sides poses=16 selected=80 paths_B=47904 descriptors_B=7680 lists_B=55688
+coldGate role=sides input_draws=35472 local_paths=48 local_points=679 corner_tests=141888 tight_points=2404 broad_miss=35360 tight_miss=32 fallback=0 skipped_strokes=18928 skipped_fills=16464 expanded_strokes=16 device_points=240 outline_points=3306 selected=80 peak_decoded_draw_B=7392 peak_box_payload_B=1152 descriptor_grows=64 peak_tag_B=0
+clockSteps frame=200 digest=5b1d6a8158b411b3c7afb3d4a1febb997a3fa26f6e1603118ce94ada9d1265c6
+clockSlices frame=200 groups=1 poses_per_group=16 self_checked=1 draws=35472 total_B=4210460 largest_B=4210460
+clockProof frame=200 digest=264a1741092f4d98aa016b0243c3e36c09349ddc720cf5d4b1283ae0150df138
+clockPanel frame=201 role=sides poses=16 selected=80 paths_B=47904 descriptors_B=7680 lists_B=55688
+coldGate role=sides input_draws=35472 local_paths=48 local_points=679 corner_tests=141888 tight_points=2416 broad_miss=35360 tight_miss=32 fallback=0 skipped_strokes=18928 skipped_fills=16464 expanded_strokes=16 device_points=240 outline_points=3300 selected=80 peak_decoded_draw_B=7392 peak_box_payload_B=1152 descriptor_grows=64 peak_tag_B=0
+clockSteps frame=201 digest=a2c828485ea6cf8b092e5ec45d92e752a841da6d43b566336e77c6d09067da86
+clockSlices frame=201 groups=1 poses_per_group=16 self_checked=1 draws=35472 total_B=4210460 largest_B=4210460
+clockProof frame=201 digest=18c99895a4d94ccb66d6e375904d506ee79729fdcd8acdc670667c701545ef4a
+panelSource poses=32 records=46080 submitted=160 active=160 stock_segments=26058 extra_flatten=0 bucketed_rows=5925 swept_rows=2511 emitted_commands=10899 emitted_cmd_data_B=883704 packed_tiles=736 empty_tiles=7 packed_commands=4302 packed_B=377632 available=188416 lane_commands=274528 complex=9544 fill=9968 mask=19152 alpha=9120 overflows=0 reused_segments=26058 entries=34238 box_tests=153952 visits=234286 legs=6644 pairs=15614 atoms=20315 ray_tests=316169 zero=17971 boundary=2774 fans=6673 peak_local_B=53288 peak_strip_B=23444 peak_bins_B=65028 peak_pixel_B=4480 index_B=17372 peak_slab_B=78000
+clockOutput bytes=136378 records=46080
+clockStreamSealed packet=sides bytes=136378 records=46080
+revisionSource r=1 group=16 now_B=136378 prior_B=114861 nowSlab_B=78216 priorSlab_B=76976
+timeResolve updated24 pixels=1326 steps=31824 comparisons=30498 runs=5147 singleton=3542 longest=24 opaque=2551 clear=685 skyOnly=0 viewsPerColour=2596 checked8=0 audit8ViewsPerColour=0
+updateFinal frame=200 r=1 wire_B=1243 cold_B=984 both_B=4757 coldBoth_B=3629 raw_B=4320 changedCorrectionChannels=1534 refinedChannels=1144 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=1 frame=200 n=24 dirty=1326 filmSteps=31824 views=2596 visible=18139 reused=5923 fresh=12216 owners=16161 lit=2536 bank_B=68616 resolve_B=496160 link_B=31984
+timeResolve updated24 pixels=1015 steps=24360 comparisons=23345 runs=4548 singleton=3254 longest=24 opaque=2051 clear=628 skyOnly=0 viewsPerColour=2497 checked8=0 audit8ViewsPerColour=0
+updateFinal frame=201 r=1 wire_B=1083 cold_B=877 both_B=4177 coldBoth_B=3284 raw_B=4320 changedCorrectionChannels=1221 refinedChannels=890 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=1 frame=201 n=24 dirty=1015 filmSteps=24360 views=2497 visible=23892 reused=14635 fresh=9257 owners=12652 lit=2148 bank_B=60800 resolve_B=377616 link_B=31984
+revisionReplay r=1 n=24 read_B=222825 pilotSlab_B=78216 sideSlab_B=78216
+revisionSealed r=1 banks_B=129416 packets_B=222825 tags_B=23048 heldExWorld_B=992377
+retagControls sky=1 collision=1 max=1 reveals=3 cold=1440
+retagTap role=auditCold frame=200 tick=2352000000 labels=1440 screen=815 underlyingOrSky=625 sky=0 priorTagReads=0 reused=0 reveals=0 rays=625 poses=1 spanNodes=481 boxes=499 axes=1314 faces=290 ranges=8392 signDots=46868 rejected=2935 emitted=1406 tests=6509 hits=4019 leafChecks=1406 blocked=0 writes=1452 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1250 scratch_B=113144
+retagTap role=auditCold frame=201 tick=2363760000 labels=1440 screen=608 underlyingOrSky=832 sky=0 priorTagReads=0 reused=0 reveals=0 rays=832 poses=1 spanNodes=511 boxes=499 axes=1314 faces=290 ranges=9928 signDots=55284 rejected=3606 emitted=1503 tests=7787 hits=4244 leafChecks=1377 blocked=0 writes=1419 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1664 scratch_B=149576
+retagScalar rays=1457 boxes=556551 tests=223237
+retagExact tags=2880 screen=1423 sky=0 underlyingOrSky=1457 mismatches=0
+parallaxDeps revision=1 frame=200 calls=18139 reused=5923 whole=5923 boundary=0 inactive=0 revealed=9734 invalid=0 branch=2426 length=40 changedFan=16 fanTests=16 alpha_B=72556 types_B=16810 counts_B=134480 fans_B=1280 counters_B=88
+pathDiscovery used=24 fallback=0 poses=24 gridChecks=12216 reads=1752 planRead_B=56064 triangleRead_B=140160 faceDots=15768 divisions=7008 tileLookups=1731 planeDenDots=1731 setups=1731 edgeCrosses=5193 gateDots=25965 flatCorrections=576 extraSlopeDots=2304 gateBounds=12857 redundant=3637 rejected=120 rows=77659 gates=213078 ranks=52770 spans=15514 expiry=76726
+pathLocal visible=12216 cached=1306 depthDots=89650 opened=25352 edgeDots=76056 affine=64298 early=10605 sky=0 escalated=1611 clipPairs=87233 clipSplits=44539 hard=2077 owners=16412 peakMap_B=12288 peakQueue_B=44020 peakPool_B=16008 peakLocal_B=3072 peakFace_B=4032 peakPolygons_B=13872 peakOutput_B=143056
+pathAudit cells=12216 spans=15514 planes=1306 polygons=2885 vertices=11492 extraBoxes=13726 extraGates=404599 mismatches=0
+parallaxExactLight arm=revision frame=200 visible=12216 boundary=2077 owners=16161 sky=0 orderedAdds=16161 raysAndSideTests=16161 dark=13625 lit=2536 targets=0 litTargets=0 faceReads=16161 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=16161 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=2536 ggx=2536 directRGB=2536 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+nestedAudit frame=200 n=8 visible=6047 calls=7519 ggx=981
+timeResolve audit8 pixels=1440 steps=11520 comparisons=10080 runs=2867 singleton=1302 longest=8 opaque=1444 clear=768 skyOnly=0 viewsPerColour=1423 checked8=1440 audit8ViewsPerColour=1423
+nestedAudit frame=200 n=24 visible=18139 calls=22914 ggx=2934
+timeResolve audit24 pixels=1440 steps=34560 comparisons=33120 runs=5261 singleton=3542 longest=24 opaque=2569 clear=781 skyOnly=0 viewsPerColour=2692 checked8=0 audit8ViewsPerColour=0
+editScore r=1 frame=200 domain=continuous mode=pilotDelta n=1440 actualChanged=1325 predictedChanged=1315 falseStable=10 falseChanged=0 reversed=11 wrong=1018 sse=4447.48 rms=1.01465 peak=6.71168@920,427,R:28.5141/21.8024 missPeak=0.891707@933,390,G:0/-0.891707 extraPeak=0 reversePeak=3.601@923,416,G:1.68057/-1.92044
+editScore r=1 frame=200 domain=continuous mode=hold n=1440 actualChanged=1325 predictedChanged=0 falseStable=1325 falseChanged=0 reversed=0 wrong=1325 sse=3.15089e+07 rms=85.4034 peak=219.047@929,401,G:0/219.047 missPeak=219.047@929,401,G:0/219.047 extraPeak=0 reversePeak=0
+editScore r=1 frame=200 domain=continuous mode=switch n=1440 actualChanged=1325 predictedChanged=1346 falseStable=3 falseChanged=24 reversed=13 wrong=809 sse=3239.34 rms=0.865937 peak=5.84488@920,426,R:24.7782/18.9333 missPeak=0.348407@918,360,R:0/0.348407 extraPeak=3.64519@920,430,R:3.64519/0 reversePeak=3.54437@920,414,B:0.533253/-3.01112
+editChoice r=1 frame=200 domain=continuous truth=stable n=115 pilotCloser=0 tie=91 holdCloser=24 pilotSSE=73.5163 holdSSE=0
+editChoice r=1 frame=200 domain=continuous truth=changed n=1325 pilotCloser=1319 tie=3 holdCloser=3 pilotSSE=3165.82 holdSSE=3.15089e+07
+editScore r=1 frame=200 domain=RGB8 mode=pilotDelta n=1440 actualChanged=1320 predictedChanged=1312 falseStable=8 falseChanged=0 reversed=3 wrong=747 sse=5081 rms=1.08451 peak=7@920,425,R:26/19 missPeak=1@918,360,G:0/1 extraPeak=0 reversePeak=4@923,416,G:2/-2
+editScore r=1 frame=200 domain=RGB8 mode=hold n=1440 actualChanged=1320 predictedChanged=0 falseStable=1320 falseChanged=0 reversed=0 wrong=1320 sse=3.14777e+07 rms=85.361 peak=219@929,401,R:0/219 missPeak=219@929,401,R:0/219 extraPeak=0 reversePeak=0
+editScore r=1 frame=200 domain=RGB8 mode=switch n=1440 actualChanged=1320 predictedChanged=1323 falseStable=3 falseChanged=6 reversed=5 wrong=554 sse=3586 rms=0.911094 peak=6@920,416,R:-23/-29 missPeak=1@918,360,G:0/1 extraPeak=4@920,430,R:4/0 reversePeak=4@920,414,B:1/-3
+editChoice r=1 frame=200 domain=RGB8 truth=stable n=120 pilotCloser=0 tie=114 holdCloser=6 pilotSSE=68 holdSSE=0
+editChoice r=1 frame=200 domain=RGB8 truth=changed n=1320 pilotCloser=1316 tie=4 holdCloser=0 pilotSSE=3518 holdSSE=3.14777e+07
+parallaxDeps revision=1 frame=201 calls=23892 reused=14635 whole=14635 boundary=0 inactive=0 revealed=6789 invalid=0 branch=2411 length=28 changedFan=29 fanTests=29 alpha_B=95568 types_B=34206 counts_B=273648 fans_B=2320 counters_B=88
+pathDiscovery used=24 fallback=0 poses=24 gridChecks=9257 reads=1752 planRead_B=56064 triangleRead_B=140160 faceDots=15768 divisions=7008 tileLookups=1719 planeDenDots=1719 setups=1719 edgeCrosses=5157 gateDots=25785 flatCorrections=565 extraSlopeDots=2260 gateBounds=12762 redundant=3612 rejected=120 rows=75720 gates=208429 ranks=48983 spans=14406 expiry=49510
+pathLocal visible=9257 cached=1301 depthDots=61826 opened=20389 edgeDots=61167 affine=41437 early=7880 sky=0 escalated=1377 clipPairs=73439 clipSplits=36363 hard=1932 owners=12842 peakMap_B=6144 peakQueue_B=42988 peakPool_B=15144 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=11840 peakOutput_B=114384
+pathAudit cells=9257 spans=14406 planes=1301 polygons=2610 vertices=10399 extraBoxes=13666 extraGates=394919 mismatches=0
+parallaxExactLight arm=revision frame=201 visible=9257 boundary=1932 owners=12652 sky=0 orderedAdds=12652 raysAndSideTests=12652 dark=10504 lit=2148 targets=0 litTargets=0 faceReads=12652 faceBuilds=7 faceEvictions=0 normalNormalizations=14 sunDots=10 surfaceReads=12652 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=2148 ggx=2148 directRGB=2148 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+nestedAudit frame=201 n=8 visible=7969 calls=9329 ggx=761
+timeResolve audit8 pixels=1440 steps=11520 comparisons=10080 runs=2787 singleton=1171 longest=8 opaque=1129 clear=1040 skyOnly=0 viewsPerColour=1658 checked8=1440 audit8ViewsPerColour=1658
+nestedAudit frame=201 n=24 visible=23892 calls=27818 ggx=2296
+timeResolve audit24 pixels=1440 steps=34560 comparisons=33120 runs=4973 singleton=3254 longest=24 opaque=2051 clear=1053 skyOnly=0 viewsPerColour=2922 checked8=0 audit8ViewsPerColour=0
+editScore r=1 frame=201 domain=continuous mode=pilotDelta n=1440 actualChanged=1013 predictedChanged=991 falseStable=22 falseChanged=0 reversed=2 wrong=971 sse=1900.96 rms=0.663353 peak=4.5867@931,385,G:-104.143/-99.5563 missPeak=0.859634@921,372,R:0/0.859634 extraPeak=0 reversePeak=1.55693@927,416,R:-0.292737/1.26419
+editScore r=1 frame=201 domain=continuous mode=hold n=1440 actualChanged=1013 predictedChanged=0 falseStable=1013 falseChanged=0 reversed=0 wrong=1013 sse=1.91288e+07 rms=66.543 peak=228.267@931,421,G:0/228.267 missPeak=228.267@931,421,G:0/228.267 extraPeak=0 reversePeak=0
+editScore r=1 frame=201 domain=continuous mode=switch n=1440 actualChanged=1013 predictedChanged=1009 falseStable=12 falseChanged=8 reversed=3 wrong=790 sse=1221.79 rms=0.53181 peak=4.77152@931,385,G:-104.328/-99.5563 missPeak=0.859634@921,372,R:0/0.859634 extraPeak=0.0376522@927,345,R:-0.0376522/0 reversePeak=0.767171@930,407,R:-0.219997/0.547174
+editChoice r=1 frame=201 domain=continuous truth=stable n=427 pilotCloser=0 tie=419 holdCloser=8 pilotSSE=0.0109887 holdSSE=0
+editChoice r=1 frame=201 domain=continuous truth=changed n=1013 pilotCloser=1000 tie=12 holdCloser=1 pilotSSE=1221.78 holdSSE=1.91288e+07
+editScore r=1 frame=201 domain=RGB8 mode=pilotDelta n=1440 actualChanged=1008 predictedChanged=991 falseStable=17 falseChanged=0 reversed=0 wrong=650 sse=2444 rms=0.752157 peak=5@931,382,G:-114/-109 missPeak=1@921,370,G:0/1 extraPeak=0 reversePeak=0
+editScore r=1 frame=201 domain=RGB8 mode=hold n=1440 actualChanged=1008 predictedChanged=0 falseStable=1008 falseChanged=0 reversed=0 wrong=1008 sse=1.91375e+07 rms=66.5581 peak=228@931,420,G:0/228 missPeak=228@931,420,G:0/228 extraPeak=0 reversePeak=0
+editScore r=1 frame=201 domain=RGB8 mode=switch n=1440 actualChanged=1008 predictedChanged=999 falseStable=9 falseChanged=0 reversed=0 wrong=484 sse=1537 rms=0.596479 peak=5@931,382,G:-114/-109 missPeak=1@921,370,G:0/1 extraPeak=0 reversePeak=0
+editChoice r=1 frame=201 domain=RGB8 truth=stable n=432 pilotCloser=0 tie=432 holdCloser=0 pilotSSE=0 holdSSE=0
+editChoice r=1 frame=201 domain=RGB8 truth=changed n=1008 pilotCloser=992 tie=16 holdCloser=0 pilotSSE=1537 holdSSE=1.91375e+07
+revisionExact r=1 lights=69120 sitesPerRate=2880 rates=8,24 channels=12 mismatches=0
+clockStreamControls partition=1 order=1 reentry=1 duplicate=1 missing=1
+clockStreamTotal groups=4 poses=48 records=69120 centres_B=86447 sides_B=136378 opening_groups=2 opening_labels=2880 opening_B=281 grid_capacity_B=1024 section_hashes_B=128
+clockRevisionSealed r=1 checked_prior_frames=2
+clockRevisionBegin r=2 package=230a26bd6e6e02952c8654b2ab65d34f57a20f367a08b5f73303fef3f8068035
+clockOpeningBegin frames=2
+clockPanel frame=200 role=opening poses=1 selected=5 paths_B=12504 descriptors_B=480 lists_B=13088
+coldGate role=opening input_draws=2217 local_paths=48 local_points=679 corner_tests=8868 tight_points=147 broad_miss=2210 tight_miss=2 fallback=0 skipped_strokes=1183 skipped_fills=1029 expanded_strokes=1 device_points=15 outline_points=207 selected=5 peak_decoded_draw_B=672 peak_box_payload_B=1152 descriptor_grows=4 peak_tag_B=0
+clockOpeningFrame frame=200 tick=2352000000 step=3db5356abc9e09d2388cdadda578daf47e5c1f6515bcddd463a9029819b46457 snapshot_B=263480 resource_B=13072 labels=1440
+clockPanel frame=201 role=opening poses=1 selected=5 paths_B=12504 descriptors_B=480 lists_B=13088
+coldGate role=opening input_draws=2217 local_paths=48 local_points=679 corner_tests=8868 tight_points=151 broad_miss=2210 tight_miss=2 fallback=0 skipped_strokes=1183 skipped_fills=1029 expanded_strokes=1 device_points=15 outline_points=204 selected=5 peak_decoded_draw_B=672 peak_box_payload_B=1152 descriptor_grows=4 peak_tag_B=0
+clockOpeningFrame frame=201 tick=2363760000 step=90b46222b17d1129c1af44f39e6f65cbdd5ecbdd311b55d89752c5b12e19a70f snapshot_B=263480 resource_B=13072 labels=1440
+clockOpeningSealed bytes=291 labels=2880 ticks_B=16 labels_B=11520 picker_B=5928
+clockStreamBegin packet=centres frames=2 poses_per_frame=8
+clockPanel frame=200 role=centres poses=8 selected=40 paths_B=29024 descriptors_B=3840 lists_B=32968
+coldGate role=centres input_draws=17736 local_paths=48 local_points=679 corner_tests=70944 tight_points=1204 broad_miss=17680 tight_miss=16 fallback=0 skipped_strokes=9464 skipped_fills=8232 expanded_strokes=8 device_points=120 outline_points=1647 selected=40 peak_decoded_draw_B=3808 peak_box_payload_B=1152 descriptor_grows=32 peak_tag_B=0
+clockSteps frame=200 digest=c39624aa63a875a23ac2b10f7f4810a726a56f53bd6853e54cbe74c155040c82
+clockSlices frame=200 groups=1 poses_per_group=8 self_checked=1 draws=17736 total_B=2105404 largest_B=2105404
+clockProof frame=200 digest=c81e6459f088a47ec108a3664e1ef7a5f079db3522173c871a7c1ed6762ddd53
+clockPanel frame=201 role=centres poses=8 selected=40 paths_B=29024 descriptors_B=3840 lists_B=32968
+coldGate role=centres input_draws=17736 local_paths=48 local_points=679 corner_tests=70944 tight_points=1208 broad_miss=17680 tight_miss=16 fallback=0 skipped_strokes=9464 skipped_fills=8232 expanded_strokes=8 device_points=120 outline_points=1650 selected=40 peak_decoded_draw_B=3808 peak_box_payload_B=1152 descriptor_grows=32 peak_tag_B=0
+clockSteps frame=201 digest=2e390a915b22837e1e681f03465ab848179784e03e00f6dc5f5615cd54c4e2d5
+clockSlices frame=201 groups=1 poses_per_group=8 self_checked=1 draws=17736 total_B=2105404 largest_B=2105404
+clockProof frame=201 digest=d93523ddf535ba282d9527e0476e66641bc4d3a15ea92ae8b003932f762c362e
+panelSource poses=16 records=23040 submitted=80 active=80 stock_segments=13027 extra_flatten=0 bucketed_rows=2978 swept_rows=1286 emitted_commands=5498 emitted_cmd_data_B=386160 packed_tiles=368 empty_tiles=0 packed_commands=2285 packed_B=198792 available=94208 lane_commands=143552 complex=5160 fill=5000 mask=10408 alpha=5000 overflows=0 reused_segments=13027 entries=16647 box_tests=78400 visits=106949 legs=3662 pairs=8838 atoms=11556 ray_tests=154422 zero=9246 boundary=1579 fans=3781 peak_local_B=44420 peak_strip_B=23764 peak_bins_B=65508 peak_pixel_B=4544 index_B=17372 peak_slab_B=79840
+clockOutput bytes=95760 records=23040
+clockStreamSealed packet=centres bytes=95760 records=23040
+retagTap role=update frame=200 tick=2352000000 labels=1440 screen=879 underlyingOrSky=561 sky=0 priorTagReads=561 reused=309 reveals=252 rays=252 poses=1 spanNodes=127 boxes=497 axes=1308 faces=260 ranges=616 signDots=3282 rejected=339 emitted=99 tests=1565 hits=1150 leafChecks=449 blocked=0 writes=449 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=4488 queued_B=504 scratch_B=47496
+retagTap role=update frame=201 tick=2363760000 labels=1440 screen=627 underlyingOrSky=813 sky=0 priorTagReads=813 reused=573 reveals=240 rays=240 poses=1 spanNodes=127 boxes=499 axes=1313 faces=272 ranges=816 signDots=4360 rejected=406 emitted=138 tests=1499 hits=1036 leafChecks=376 blocked=0 writes=397 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=6504 queued_B=480 scratch_B=45384
+retagPublished role=update tags=2880 held_B=23048 prior_B=23048 retainedHiddenHits_B=0
+revisionSource r=2 group=8 now_B=95760 prior_B=86447 nowSlab_B=80056 priorSlab_B=78216
+timeResolve updated8 pixels=1067 steps=8536 comparisons=7469 runs=2686 singleton=1468 longest=8 opaque=1412 clear=498 skyOnly=0 viewsPerColour=1274 checked8=1067 audit8ViewsPerColour=1274
+updatePilot frame=200 r=2 wire_B=3415 cold_B=2665 raw_B=11520 changedPixels=1062 changedTags=793 tagsOnly=0 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=2 frame=200 n=8 dirty=1067 filmSteps=8536 views=1274 visible=5790 reused=2972 fresh=2818 owners=3581 lit=520 bank_B=68736 resolve_B=400848 link_B=31984
+timeResolve updated8 pixels=893 steps=7144 comparisons=6251 runs=2298 singleton=1226 longest=8 opaque=1123 clear=502 skyOnly=0 viewsPerColour=1175 checked8=893 audit8ViewsPerColour=1175
+updatePilot frame=201 r=2 wire_B=3171 cold_B=2138 raw_B=11520 changedPixels=889 changedTags=666 tagsOnly=0 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=2 frame=201 n=8 dirty=893 filmSteps=7144 views=1175 visible=7935 reused=5491 fresh=2444 owners=3326 lit=554 bank_B=61352 resolve_B=332720 link_B=31984
+revisionReplay r=2 n=8 read_B=95760 pilotSlab_B=80056 sideSlab_B=0
+revisionReady r=2 frames=2 picks=2880 newSides=0
+clockStreamBegin packet=sides frames=2 poses_per_frame=16
+clockPanel frame=200 role=sides poses=16 selected=80 paths_B=47904 descriptors_B=7680 lists_B=55688
+coldGate role=sides input_draws=35472 local_paths=48 local_points=679 corner_tests=141888 tight_points=2404 broad_miss=35360 tight_miss=32 fallback=0 skipped_strokes=18928 skipped_fills=16464 expanded_strokes=16 device_points=240 outline_points=3306 selected=80 peak_decoded_draw_B=7392 peak_box_payload_B=1152 descriptor_grows=64 peak_tag_B=0
+clockSteps frame=200 digest=5c00998a4e7eb6498e58597bd85d4bde0dfce612ee4500a9847683c5890dc683
+clockSlices frame=200 groups=1 poses_per_group=16 self_checked=1 draws=35472 total_B=4210460 largest_B=4210460
+clockProof frame=200 digest=f4e1567f6be50aa73a4bd92c4322ce14eebe9c8cd05688ec0fe3f0b01d59813d
+clockPanel frame=201 role=sides poses=16 selected=80 paths_B=47904 descriptors_B=7680 lists_B=55688
+coldGate role=sides input_draws=35472 local_paths=48 local_points=679 corner_tests=141888 tight_points=2416 broad_miss=35360 tight_miss=32 fallback=0 skipped_strokes=18928 skipped_fills=16464 expanded_strokes=16 device_points=240 outline_points=3300 selected=80 peak_decoded_draw_B=7392 peak_box_payload_B=1152 descriptor_grows=64 peak_tag_B=0
+clockSteps frame=201 digest=a4f628311a17cf317997450e1f7093b8ade6444eb6ee02d8d8e5b353811b1e88
+clockSlices frame=201 groups=1 poses_per_group=16 self_checked=1 draws=35472 total_B=4210460 largest_B=4210460
+clockProof frame=201 digest=2e3320040953f960fe5818dba9741c3715874e4ba466ba7e8a1c72e2b1331576
+panelSource poses=32 records=46080 submitted=160 active=160 stock_segments=26058 extra_flatten=0 bucketed_rows=5957 swept_rows=2573 emitted_commands=11025 emitted_cmd_data_B=772584 packed_tiles=736 empty_tiles=0 packed_commands=4568 packed_B=397680 available=188416 lane_commands=286976 complex=10376 fill=9952 mask=20928 alpha=9864 overflows=0 reused_segments=26058 entries=33312 box_tests=156848 visits=215218 legs=7336 pairs=17627 atoms=23143 ray_tests=310297 zero=18526 boundary=3165 fans=7573 peak_local_B=44500 peak_strip_B=21204 peak_bins_B=65508 peak_pixel_B=4480 index_B=17372 peak_slab_B=79960
+clockOutput bytes=152396 records=46080
+clockStreamSealed packet=sides bytes=152396 records=46080
+revisionSource r=2 group=16 now_B=152396 prior_B=136378 nowSlab_B=80176 priorSlab_B=78216
+timeResolve updated24 pixels=1078 steps=25872 comparisons=24794 runs=5386 singleton=3963 longest=24 opaque=2594 clear=514 skyOnly=0 viewsPerColour=2792 checked8=0 audit8ViewsPerColour=0
+updateFinal frame=200 r=2 wire_B=1126 cold_B=959 both_B=4541 coldBoth_B=3624 raw_B=4320 changedCorrectionChannels=1274 refinedChannels=1041 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=2 frame=200 n=24 dirty=1078 filmSteps=25872 views=2792 visible=17352 reused=8884 fresh=8468 owners=10864 lit=1537 bank_B=68384 resolve_B=404896 link_B=31984
+timeResolve updated24 pixels=918 steps=22032 comparisons=21114 runs=4605 singleton=3395 longest=24 opaque=2050 clear=537 skyOnly=0 viewsPerColour=2555 checked8=0 audit8ViewsPerColour=0
+updateFinal frame=201 r=2 wire_B=1130 cold_B=795 both_B=4301 coldBoth_B=2933 raw_B=4320 changedCorrectionChannels=1196 refinedChannels=745 verified=1440 viewer_B=15968 sender_B=15968 comparison_B=48 retained_B=31984
+revisionFilm r=2 frame=201 n=24 dirty=918 filmSteps=22032 views=2555 visible=23783 reused=16416 fresh=7367 owners=9919 lit=1683 bank_B=61944 resolve_B=341920 link_B=31984
+revisionReplay r=2 n=24 read_B=248156 pilotSlab_B=80056 sideSlab_B=80176
+revisionSealed r=2 banks_B=130328 packets_B=248156 tags_B=23048 heldExWorld_B=1018620
+retagControls sky=1 collision=1 max=1 reveals=3 cold=1440
+retagTap role=auditCold frame=200 tick=2352000000 labels=1440 screen=879 underlyingOrSky=561 sky=0 priorTagReads=0 reused=0 reveals=0 rays=561 poses=1 spanNodes=353 boxes=501 axes=1320 faces=290 ranges=10018 signDots=55934 rejected=3607 emitted=1547 tests=7187 hits=3065 leafChecks=1195 blocked=0 writes=1221 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1122 scratch_B=101880
+retagTap role=auditCold frame=201 tick=2363760000 labels=1440 screen=627 underlyingOrSky=813 sky=0 priorTagReads=0 reused=0 reveals=0 rays=813 poses=1 spanNodes=511 boxes=499 axes=1314 faces=290 ranges=10672 signDots=59244 rejected=3955 emitted=1526 tests=7377 hits=3642 leafChecks=1245 blocked=0 writes=1286 ties=0 edgeHits=0 label_B=5760 output_B=11520 priorSlot_B=0 queued_B=1626 scratch_B=146232
+retagScalar rays=1374 boxes=523884 tests=207581
+retagExact tags=2880 screen=1506 sky=0 underlyingOrSky=1374 mismatches=0
+parallaxDeps revision=2 frame=200 calls=17352 reused=8884 whole=8884 boundary=0 inactive=0 revealed=5889 invalid=0 branch=2491 length=63 changedFan=25 fanTests=25 alpha_B=69408 types_B=22926 counts_B=183408 fans_B=2000 counters_B=88
+pathDiscovery used=24 fallback=0 poses=24 gridChecks=8468 reads=1752 planRead_B=56064 triangleRead_B=140160 faceDots=15768 divisions=7008 tileLookups=1731 planeDenDots=1731 setups=1731 edgeCrosses=5193 gateDots=25965 flatCorrections=560 extraSlopeDots=2240 gateBounds=12857 redundant=3637 rejected=120 rows=77119 gates=211672 ranks=48636 spans=14042 expiry=30713
+pathLocal visible=8468 cached=1269 depthDots=43574 opened=14139 edgeDots=42417 affine=29435 early=7475 sky=0 escalated=993 clipPairs=36068 clipSplits=20089 hard=2437 owners=11114 peakMap_B=6144 peakQueue_B=42316 peakPool_B=14976 peakLocal_B=3072 peakFace_B=3840 peakPolygons_B=15264 peakOutput_B=96296
+pathAudit cells=8468 spans=14042 planes=1269 polygons=3243 vertices=12933 extraBoxes=13726 extraGates=401795 mismatches=0
+parallaxExactLight arm=revision frame=200 visible=8468 boundary=2437 owners=10864 sky=0 orderedAdds=10864 raysAndSideTests=10864 dark=9327 lit=1537 targets=0 litTargets=0 faceReads=10864 faceBuilds=5 faceEvictions=0 normalNormalizations=10 sunDots=7 surfaceReads=10864 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=1537 ggx=1537 directRGB=1537 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+nestedAudit frame=200 n=8 visible=5790 calls=7284 ggx=989
+timeResolve audit8 pixels=1440 steps=11520 comparisons=10080 runs=3059 singleton=1468 longest=8 opaque=1531 clear=752 skyOnly=0 viewsPerColour=1528 checked8=1440 audit8ViewsPerColour=1528
+nestedAudit frame=200 n=24 visible=17352 calls=22140 ggx=2929
+timeResolve audit24 pixels=1440 steps=34560 comparisons=33120 runs=5748 singleton=3963 longest=24 opaque=2707 clear=763 skyOnly=0 viewsPerColour=3041 checked8=0 audit8ViewsPerColour=0
+editScore r=2 frame=200 domain=continuous mode=pilotDelta n=1440 actualChanged=1076 predictedChanged=1064 falseStable=12 falseChanged=0 reversed=6 wrong=950 sse=3468.44 rms=0.896035 peak=20.0019@924,418,R:-59.1419/-39.1401 missPeak=0.615095@928,387,G:0/-0.615095 extraPeak=0 reversePeak=2.08687@921,412,R:0.057793/-2.02908
+editScore r=2 frame=200 domain=continuous mode=hold n=1440 actualChanged=1076 predictedChanged=0 falseStable=1076 falseChanged=0 reversed=0 wrong=1076 sse=2.75578e+07 rms=79.8694 peak=219.047@927,394,G:0/-219.047 missPeak=219.047@927,394,G:0/-219.047 extraPeak=0 reversePeak=0
+editScore r=2 frame=200 domain=continuous mode=switch n=1440 actualChanged=1076 predictedChanged=1207 falseStable=6 falseChanged=137 reversed=3 wrong=880 sse=4249.76 rms=0.991838 peak=20.7973@924,418,R:-59.9374/-39.1401 missPeak=0.511449@931,373,G:0/0.511449 extraPeak=5.84488@920,426,R:5.84488/0 reversePeak=1.2404@925,383,R:0.255472/-0.984928
+editChoice r=2 frame=200 domain=continuous truth=stable n=364 pilotCloser=0 tie=227 holdCloser=137 pilotSSE=1920.66 holdSSE=0
+editChoice r=2 frame=200 domain=continuous truth=changed n=1076 pilotCloser=1068 tie=6 holdCloser=2 pilotSSE=2329.1 holdSSE=2.75578e+07
+editScore r=2 frame=200 domain=RGB8 mode=pilotDelta n=1440 actualChanged=1068 predictedChanged=1062 falseStable=7 falseChanged=1 reversed=2 wrong=665 sse=4148 rms=0.97989 peak=21@924,418,R:-60/-39 missPeak=2@928,382,R:0/2 extraPeak=2@926,384,G:2/0 reversePeak=2@925,383,R:1/-1
+editScore r=2 frame=200 domain=RGB8 mode=hold n=1440 actualChanged=1068 predictedChanged=0 falseStable=1068 falseChanged=0 reversed=0 wrong=1068 sse=2.75554e+07 rms=79.866 peak=219@927,394,R:0/-219 missPeak=219@927,394,R:0/-219 extraPeak=0 reversePeak=0
+editScore r=2 frame=200 domain=RGB8 mode=switch n=1440 actualChanged=1068 predictedChanged=1185 falseStable=4 falseChanged=121 reversed=0 wrong=515 sse=4654 rms=1.03794 peak=21@924,418,R:-60/-39 missPeak=2@928,382,R:0/2 extraPeak=6@920,416,R:6/0 reversePeak=0
+editChoice r=2 frame=200 domain=RGB8 truth=stable n=372 pilotCloser=0 tie=251 holdCloser=121 pilotSSE=1987 holdSSE=0
+editChoice r=2 frame=200 domain=RGB8 truth=changed n=1068 pilotCloser=1064 tie=4 holdCloser=0 pilotSSE=2667 holdSSE=2.75554e+07
+parallaxDeps revision=2 frame=201 calls=23783 reused=16416 whole=16416 boundary=0 inactive=0 revealed=4872 invalid=0 branch=2407 length=56 changedFan=32 fanTests=32 alpha_B=95132 types_B=37822 counts_B=302576 fans_B=2560 counters_B=88
+pathDiscovery used=24 fallback=0 poses=24 gridChecks=7367 reads=1752 planRead_B=56064 triangleRead_B=140160 faceDots=15768 divisions=7008 tileLookups=1719 planeDenDots=1719 setups=1719 edgeCrosses=5157 gateDots=25785 flatCorrections=545 extraSlopeDots=2180 gateBounds=12747 redundant=3627 rejected=120 rows=74618 gates=205472 ranks=46261 spans=13277 expiry=23041
+pathLocal visible=7367 cached=1231 depthDots=35056 opened=13698 edgeDots=41094 affine=21358 early=6265 sky=0 escalated=1102 clipPairs=39257 clipSplits=20475 hard=2094 owners=10117 peakMap_B=6144 peakQueue_B=42196 peakPool_B=16152 peakLocal_B=3072 peakFace_B=3968 peakPolygons_B=13792 peakOutput_B=90344
+pathAudit cells=7367 spans=13277 planes=1231 polygons=2779 vertices=11068 extraBoxes=13660 extraGates=389153 mismatches=0
+parallaxExactLight arm=revision frame=201 visible=7367 boundary=2094 owners=9919 sky=0 orderedAdds=9919 raysAndSideTests=9919 dark=8236 lit=1683 targets=0 litTargets=0 faceReads=9919 faceBuilds=5 faceEvictions=0 normalNormalizations=10 sunDots=7 surfaceReads=9919 surfaceBuilds=1 surfaceEvictions=0 editFillBuilds=0 lambdaLBuilds=2 viewNormalizations=1683 ggx=1683 directRGB=1683 faceBytes=10240 surfaceBytes=1792 candidateBytesInclCounters=12152
+nestedAudit frame=201 n=8 visible=7935 calls=9303 ggx=781
+timeResolve audit8 pixels=1440 steps=11520 comparisons=10080 runs=2845 singleton=1226 longest=8 opaque=1135 clear=1037 skyOnly=0 viewsPerColour=1710 checked8=1440 audit8ViewsPerColour=1710
+nestedAudit frame=201 n=24 visible=23783 calls=27713 ggx=2348
+timeResolve audit24 pixels=1440 steps=34560 comparisons=33120 runs=5127 singleton=3395 longest=24 opaque=2059 clear=1050 skyOnly=0 viewsPerColour=3068 checked8=0 audit8ViewsPerColour=0
+editScore r=2 frame=201 domain=continuous mode=pilotDelta n=1440 actualChanged=914 predictedChanged=890 falseStable=24 falseChanged=0 reversed=5 wrong=909 sse=11633.5 rms=1.64102 peak=59.8576@926,421,R:-91.1885/-31.3309 missPeak=0.859634@921,372,R:0/-0.859634 extraPeak=0 reversePeak=13.1238@930,425,R:-10.1994/2.92443
+editScore r=2 frame=201 domain=continuous mode=hold n=1440 actualChanged=914 predictedChanged=0 falseStable=914 falseChanged=0 reversed=0 wrong=914 sse=1.57716e+07 rms=60.4221 peak=219.047@931,399,G:0/-219.047 missPeak=219.047@931,399,G:0/-219.047 extraPeak=0 reversePeak=0
+editScore r=2 frame=201 domain=continuous mode=switch n=1440 actualChanged=914 predictedChanged=957 falseStable=9 falseChanged=52 reversed=6 wrong=791 sse=10460.4 rms=1.55608 peak=59.2113@926,421,R:-90.5422/-31.3309 missPeak=0.790624@921,398,R:0/0.790624 extraPeak=2.12169@926,427,R:2.12169/0 reversePeak=13.2351@930,425,R:-10.3107/2.92443
+editChoice r=2 frame=201 domain=continuous truth=stable n=526 pilotCloser=0 tie=474 holdCloser=52 pilotSSE=123.439 holdSSE=0
+editChoice r=2 frame=201 domain=continuous truth=changed n=914 pilotCloser=901 tie=9 holdCloser=4 pilotSSE=10337 holdSSE=1.57716e+07
+editScore r=2 frame=201 domain=RGB8 mode=pilotDelta n=1440 actualChanged=907 predictedChanged=889 falseStable=18 falseChanged=0 reversed=3 wrong=639 sse=12019 rms=1.66799 peak=59@926,421,R:-91/-32 missPeak=1@921,370,G:0/-1 extraPeak=0 reversePeak=13@930,425,R:-10/3
+editScore r=2 frame=201 domain=RGB8 mode=hold n=1440 actualChanged=907 predictedChanged=0 falseStable=907 falseChanged=0 reversed=0 wrong=907 sse=1.57746e+07 rms=60.4278 peak=219@931,371,G:0/219 missPeak=219@931,371,G:0/219 extraPeak=0 reversePeak=0
+editScore r=2 frame=201 domain=RGB8 mode=switch n=1440 actualChanged=907 predictedChanged=939 falseStable=8 falseChanged=40 reversed=3 wrong=392 sse=10676 rms=1.57204 peak=59@926,421,R:-91/-32 missPeak=1@921,391,G:0/1 extraPeak=2@926,424,G:2/0 reversePeak=13@930,425,R:-10/3
+editChoice r=2 frame=201 domain=RGB8 truth=stable n=533 pilotCloser=0 tie=493 holdCloser=40 pilotSSE=144 holdSSE=0
+editChoice r=2 frame=201 domain=RGB8 truth=changed n=907 pilotCloser=894 tie=12 holdCloser=1 pilotSSE=10532 holdSSE=1.57746e+07
+revisionExact r=2 lights=69120 sitesPerRate=2880 rates=8,24 channels=12 mismatches=0
+clockStreamControls partition=1 order=1 reentry=1 duplicate=1 missing=1
+clockStreamTotal groups=4 poses=48 records=69120 centres_B=95760 sides_B=152396 opening_groups=2 opening_labels=2880 opening_B=291 grid_capacity_B=1024 section_hashes_B=128
+clockRevisionSealed r=2 checked_prior_frames=2
+dependencyControls visible=1 hidden=1 branch=1 paint=1 taps=1 owner=1 ordered=1 extent=1 weightSign=1 signedZero=1 ulp=1
+bankControls sites=1440 empty_B=8 mixed_B=36832 dense_B=103712 opaque_B=936 signedZero=1 move=1 order=1
+updateControls refused=10 sameFrameABA=1 foreign=1 lateTag=1 namespace=1 wrap=1 clear=1
+clockRevisionControls order=1 missing=1 duplicate=1 reentry=1 extra=1 sections=2
+PASS clock revise
+clockSteps frame=200 digest=5cdca23e489ea76836418a80695b48164945f4b489ad51766361f79e162b70e9
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=8f466da745bce6a427b991ad76143147e5839e332ce57be9e093a818d4f42422
+clockSteps frame=201 digest=9f3135bfbb4cdb4dec1f385e7c2da7292522becf5a0fecad1bc8fa0f4f0f5aea
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=fb857065b32b6447391a3f9ef8f82bc431fa83525fb3d9c83be513d841ad8da6
+clockOutput bytes=270659 records=138240
+PASS clock send
+splitAgreement records=69120 edges=7657 labels=2880 mismatches=0
+revisionBound 0 74200:07e4837c11385ea9cd508eaa33f5d6f45dc9b7c01cec8134110fec6a740c8d10 114861:3704ec1fabc44662c6d860dc296fead8b253f6414608437511cc2d76a6d10df9 256:dc3c8ad2d9f37fb602eae3c4f7da282bab3ca880d834639581cbe2654309fe51 270659:5b81b5ea5e94ed3a406e5b5eace0897a3fc3ede53d9bfbff55c9e6948ca8ca26
+clockSteps frame=200 digest=8524a873fa6d453f3e8af4634e7cd1d222449628f9cc462b2a46a1884102c177
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=b01298c15350afd666e98d8855cb856a9eaedcfa9e08d9a79d1a326821e94dad
+clockSteps frame=201 digest=9d85720da3c87cf5c70275304425ec76fa91381eac69d822a412c7e4177fd138
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=a4da575b46d8c8f672ec3023bf94c29d1f6ebcf5737c7bafb3e93893585cf321
+clockOutput bytes=327692 records=138240
+PASS clock send
+splitAgreement records=69120 edges=10005 labels=2880 mismatches=0
+revisionBound 1 86447:b3b07f6978f2dcb6b35ddeb2a2834b2b27c7562f9d1da9ef7054a7340e740a2a 136378:b4ca8c80601bc847110408bf2a36987b3d1007e01c51eedd38ae66aea39587ab 281:781e221b289bb27eb57208a5056c66ed875688e88277d75bb175944af8d75ac3 327692:86cce6e3fbb6746725d49bee70ad651fa5234bbe362f447c0117f9d808115d3c
+clockSteps frame=200 digest=5f88f4a26654bd9e155757486ed4de57ea46cfbcdfadc090db1afe652a7dfa2e
+clockSlices frame=200 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=200 digest=7ee03b4f47a0ec2d2ed55b73e91ca78be964f660af7cf81afd382ebc0129589c
+clockSteps frame=201 digest=c29912234a0c3d021ac57a3d9daac15792dd4d4fe78b8dc189f73a0bb153c2fb
+clockSlices frame=201 groups=3 poses_per_group=16 self_checked=3 draws=106416 total_B=12631380 largest_B=4210460
+clockProof frame=201 digest=ced3f626a447565c71282e94f50c2a3fdb64d0622ffc9b9e0dddb8a091241b62
+clockOutput bytes=368954 records=138240
+PASS clock send
+splitAgreement records=69120 edges=11354 labels=2880 mismatches=0
+revisionBound 2 95760:3dc873aded87c831274a187a0aa6a5725d3b298333a565acce272968eb271249 152396:3caf07683807f930ee5e2f95bfc12d668e59baf7a8099cde4839c8716e710385 291:c3ecf9bbec86d6ca2ec6406f967dd685efe4c7bccf02c16b1e0987c533a2e3cb 368954:6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a
+PASS mixed revisions 3 children_maxrss_KiB 222572
