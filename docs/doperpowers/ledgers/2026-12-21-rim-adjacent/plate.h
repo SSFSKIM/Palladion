@@ -70,6 +70,10 @@ struct Plate {
             curved::insist(end[j].size()==siteCount+1,"plate coverage");
         }
         reportCold(tile.traceCount());other.reportCold(tile.traceCount());
+#ifdef PLATE_ARCHIVE
+        for(int j=0;j<8;++j)
+            curved::insist(!still[j].capacity()&&!end[j].capacity(),"eager plate still resident");
+#endif
     }
     // Allocate a site number on first actual raw contact, not for
     // everything within the conservative old/new box. All poses use

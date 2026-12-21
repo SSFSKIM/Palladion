@@ -21,7 +21,14 @@ sed -n '17,18s|#include "|#include "../2026-12-20-rim-transfer/|;1,146p' "$t/stu
     }' "$t/light.h"
     echo '}'
 } > "$tmp/list.inc"
+extra=()
+if [[ ${2:-} == pack ]]; then
+    z=$(sed -n 's|^zstd_DIR:PATH=\(.*\)/lib/cmake/zstd$|\1|p' build/release/CMakeCache.txt)
+    test -n "$z" && test -f "$z/include/zstd.h" && test -f "$z/lib/libzstd.a" || exit 79
+    extra=(-DPLATE_ARCHIVE -I"$z/include" "$z/lib/libzstd.a")
+    set -- "$1" move
+fi
 one clang++-20 -std=c++20 -O2 -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off \
-    -I"$r" -I"$s" -I"$t" -I"$tmp" -I"$b" docs/doperpowers/ledgers/2026-12-21-rim-adjacent/study.cpp -o "$tmp/adjacent"
+    -I"$r" -I"$s" -I"$t" -I"$tmp" -I"$b" docs/doperpowers/ledgers/2026-12-21-rim-adjacent/study.cpp "${extra[@]}" -o "$tmp/adjacent"
 one "$tmp/adjacent" "$@"
 guard
