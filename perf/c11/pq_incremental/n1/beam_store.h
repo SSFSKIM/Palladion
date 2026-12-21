@@ -254,13 +254,13 @@ private:
                 result.changed.reserve(bound);
                 result.bits.reserve(bound);
             }
-            void put(const Site& site,size_t pos,uint16_t bits){
+            void put(Site&& site,size_t pos,uint16_t bits){
                 result.index.push_back(pos);
                 result.bits.push_back(bits);
-                result.changed.push_back(site);
+                result.changed.push_back(std::move(site));
             }
         };
-        return stage<Expanded>(packet,log).result;
+        return stage<Expanded>(packet,log,nullptr,&Expanded::result).result;
 #else
         work={};external={};
         work.packet=packet.size();
@@ -305,7 +305,8 @@ private:
     // Stream the same full-site decoder into two private destinations.
     // The new playback batch is never an alias of caller state. Keep only
     // the compressed replacements until every site and suffix validates.
-    template<class Batch> Batch stage(View packet,bool log=true,EdgeLog* edge=nullptr){
+    template<class Batch> Batch stage(View packet,bool log=true,EdgeLog* edge=nullptr,
+                                      Delta Batch::*expanded=nullptr){
         static_assert(std::is_nothrow_move_constructible_v<Batch>);
         static_assert(std::is_nothrow_move_assignable_v<Pending>);
         demand(!edge||!edge->owner);
@@ -321,13 +322,12 @@ private:
             [&](size_t pos){return read(pos,next.prior);},log,[&](size_t bound){
                 pending.reserve(bound);
                 batch.reserve(bound);
-            },[&](size_t pos,uint16_t bits,const Site& site){
+            },[&](size_t pos,uint16_t bits,Site&& site){
                 const auto& original=directory.at(pos);
                 demand(original.key()==repair::key(site));
                 size_t scratch=sizeof(site);
                 for(const auto& rec:site.steps)scratch+=rec.edges.capacity()*sizeof(Edge);
                 updatePeak=std::max(updatePeak,scratch);
-                batch.put(site,pos,bits);
                 writer.out.clear();
                 tape::writeBody(writer,site);
                 const auto body=View(writer.out).subspan(1);
@@ -336,7 +336,10 @@ private:
                 next.written+=writer.out.size();
                 next.allocated+=!body.empty();
                 next.released+=!edge&&original.length!=0;
-            });
+                // The expanded adapter takes ownership of these exact
+                // edge allocations; compact consumers read by const&.
+                batch.put(std::move(site),pos,bits);
+            },expanded?&(batch.*expanded):nullptr);
         demand(issued!=UINT64_MAX);
 #ifdef PQ_ARCHIVE
         static_assert(std::is_nothrow_move_assignable_v<archive::Tape>);
