@@ -11,6 +11,7 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     add_custom_command(
       OUTPUT "${out}/order24.cpp" "${out}/order24-sweep.inc"
              "${out}/stroke-body.inc" "${out}/stroke-types.inc" "${out}/stroke-decode.inc"
+      BYPRODUCTS "${out}/progress-decode.inc"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${out}"
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_BINARY_DIR}/progress-decode.inc" "${out}/progress-decode.inc"
       COMMAND "${CMAKE_COMMAND}" -E chdir "${out}" "${CMAKE_COMMAND}" "-Droot=${CMAKE_SOURCE_DIR}" -P "${generator}"
@@ -81,8 +82,11 @@ change(sweep "${contact}" "      items[size_t(i)].plan.row(R).bind(s.pieces, b, 
 ")
 slice(sort "    s.deltas.clear();" "    Winding<P> Wm")
 change(sweep "${sort}" "    (void)pe;
+    s.spans.clear();
     it.plan.row(y0 / 4).emit(s, pb);
 ")
+change(sweep "      emit_spans(s, it.paint);" "      s.pt = {};
+      emit_spans(s, it.paint);")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/order24-sweep.inc" CONTENT "@sweep@" @ONLY)
 
 # Do not divert opening, controls or fresh dense audit to this path.
