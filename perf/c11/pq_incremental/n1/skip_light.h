@@ -123,7 +123,7 @@ public:
         const size_t scan=heads*width-
             (blocks.back().head&&pixels%width?width-pixels%width:0);
         std::cout<<"skipLight pixels="<<pixels<<" poses="<<total<<" submitted="<<submitted
-            <<" skipped="<<total-submitted<<" initialImplicit="<<pixels-atZero
+            <<" implicitLogicalSteps="<<total-submitted<<" initialImplicit="<<pixels-atZero
             <<" blankPrefixSteps="<<prefix+steps*implicit<<" neverSubmitted="<<implicit
             <<" packedTests="<<tests<<" equal="<<equal<<" pointOnlySplits="<<pointOnly
             <<" runs="<<pixels+splits<<" opaque="<<opaque<<" clear="<<clear
