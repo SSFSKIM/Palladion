@@ -286,7 +286,8 @@ struct Engine::AttRt {
 struct Engine::JobRt {
   EngineJob job;
   std::uint32_t firstStream = 0;
-  std::map<std::uint32_t, std::shared_ptr<const Described>> described;  // by position (stream 0 in M1)
+  // By the core's stream index and the position: two streams of a job describe the same positions.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Described>> described;
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
@@ -453,7 +454,7 @@ bool Engine::takePosted(Event& e) {
 void Engine::seedJob(EngineJob job, std::uint32_t pos, std::shared_ptr<const Described> d) {
   auto rt = std::make_unique<JobRt>();
   rt->job = std::move(job);
-  rt->described[pos] = std::move(d);
+  rt->described[{0, pos}] = std::move(d);
   jobs_[rt->job.spec.id] = std::move(rt);
 }
 
@@ -1045,11 +1046,16 @@ Key Engine::keyOf(const ir::Hash& h) {
 // and the description of a committed position (its attempts hold their own).
 void Engine::reclaim() {
   std::vector<AttemptId> ids;
-  std::vector<std::pair<JobId, std::uint32_t>> heads;
+  struct Head {
+    JobId job = 0;
+    std::uint32_t stream = 0, local = 0, committed = 0;  // the core's index, the job's own, its committed prefix
+  };
+  std::vector<Head> heads;
   {
     std::lock_guard l(eM_);
     for (const auto& [id, a] : atts_) ids.push_back(id);
-    for (const auto& [id, j] : jobs_) heads.emplace_back(id, 0);
+    for (const auto& [id, j] : jobs_)
+      for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) heads.push_back({id, j->firstStream + s, s});
   }
   std::vector<AttemptId> gone;
   std::map<Key, std::pair<std::uint64_t, ClaimState>> claims;
@@ -1059,9 +1065,9 @@ void Engine::reclaim() {
     for (AttemptId id : ids)
       if (!core_.needsInstance(id)) gone.push_back(id);
     for (const auto& [k, c] : core_.claims()) claims[k] = {c.gen, c.state};
-    for (auto& [j, head] : heads) {
-      head = core_.committed(j, 0);
-      if (core_.jobDone(j)) finished.insert(j);
+    for (Head& h : heads) {
+      h.committed = core_.committed(h.job, h.local);
+      if (core_.jobDone(h.job)) finished.insert(h.job);
     }
   }
   std::vector<std::unique_ptr<AttRt>> drop;
@@ -1092,10 +1098,10 @@ void Engine::reclaim() {
         it = products_.erase(it);
       }
     }
-    for (const auto& [j, head] : heads) {
-      auto& d = jobs_.at(j)->described;
-      for (auto it = d.begin(); it != d.end();) {
-        if (finished.count(j) || it->first < head) {
+    for (const Head& h : heads) {
+      auto& d = jobs_.at(h.job)->described;
+      for (auto it = d.lower_bound({h.stream, 0}); it != d.end() && it->first.first == h.stream;) {
+        if (finished.count(h.job) || it->first.second < h.committed) {
           dropDescribed.push_back(std::move(it->second));
           it = d.erase(it);
         } else {
@@ -1579,10 +1585,15 @@ void Engine::execPool(const Effect& e) {
       d.stream = e.stream;
       d.pos = e.pos;
       if (src) {
-        const std::shared_ptr<const Described> desc = describe(*src, local, e.pos);
-        if (desc->refusal.empty()) d.ranges = desc->ranges;  // a refused position waits for no range before it fails
+        std::shared_ptr<const Described> desc = describe(*src, local, e.pos);
+        if (!desc->refusal.empty()) {
+          // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
+          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + desc->refusal);
+          return;
+        }
+        d.ranges = desc->ranges;
         std::lock_guard l(eM_);
-        jobs_.at(e.job)->described[e.pos] = std::move(desc);
+        jobs_.at(e.job)->described[{e.stream, e.pos}] = std::move(desc);
       }
       post(d);
       return;
@@ -1684,7 +1695,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   graph::InstanceContext ctx;
   std::uint64_t estimate = 0;
   bool missing = false;  // its description is gone
-  std::string refusal;   // its source could not describe it (Described::refusal)
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
   std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
@@ -1700,11 +1710,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       JobRt& j = *jobs_.at(e.job);
       // The description may be gone (the reclaim drops a committed position's); only a dead attempt can be asking then,
       // which is answered below, outside this lock (the core's lock comes before the engine's).
-      auto dit = j.described.find(e.pos);
+      auto dit = j.described.find({e.stream, e.pos});
       if (dit == j.described.end() || !dit->second) {
         missing = true;
-      } else if (!dit->second->refusal.empty()) {
-        refusal = dit->second->refusal;
       } else {
         auto rt = std::make_unique<AttRt>();
         rt->job = e.job;
@@ -1744,7 +1752,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }
-    if (!missing && refusal.empty() && it != atts_.end()) {
+    if (!missing && it != atts_.end()) {
       AttRt& a = *it->second;
       resolver = a.resolver.get();
       desc = a.described;
@@ -1774,10 +1782,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     }
   }
   retired.clear();  // release handles outside the runtime lock
-  if (!refusal.empty()) {
-    if (!dead(e.att)) d.text = "position " + std::to_string(e.pos) + ": " + refusal;
-    return {};
-  }
   if (const std::string& why = surfaceWhy.empty() ? bytesWhy : surfaceWhy; !why.empty()) {
     if (!dead(e.att)) d.text = why;
     return {};
@@ -2376,7 +2380,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     std::lock_guard l(eM_);
     if (auto it = jobs_.find(e.job); it != jobs_.end()) {
       j = it->second.get();
-      if (auto d = j->described.find(e.pos); d != j->described.end() && d->second) frameKey = d->second->frameKey;
+      if (auto d = j->described.find({s.index, e.pos}); d != j->described.end() && d->second) frameKey = d->second->frameKey;
     }
   }
   Event c;

@@ -317,6 +317,8 @@ class Gpu {
     std::lock_guard l(m_);
     subs_[s] = segs;
   }
+  // Which picture a segment's output holds (null: its position's).
+  std::function<std::uint32_t(const SubmittedSegment&)> picture;
   // Runs each completion (null: called as it is).
   std::function<void(const std::vector<SubmittedSegment>&, const std::function<void()>&)> around;
   // The output slots of (attempt, round): its frame unit's, which the engine asked for at record.
@@ -379,7 +381,7 @@ class Gpu {
         if (auto it = outs.find({s.att, s.round}); it != outs.end() && !s.producer)
           for (std::uint32_t slot : it->second) {
             std::span<std::byte> b = td_.bytes(*s.recording, slot);
-            const std::vector<std::uint8_t> want = outputOf(s.pos, b.size());
+            const std::vector<std::uint8_t> want = outputOf(picture ? picture(s) : s.pos, b.size());
             if (b.size() == want.size()) std::memcpy(b.data(), want.data(), want.size());
           }
       }
@@ -540,12 +542,12 @@ struct Collected {
   }
 };
 
-void expectFrames(Collected& c, std::uint32_t n, std::size_t size = kFrame) {
+void expectFrames(Collected& c, std::uint32_t n, std::size_t size = kFrame, std::uint32_t picture = 0) {
   std::lock_guard l(c.m);
   ASSERT_EQ(c.positions.size(), n);
   for (std::uint32_t i = 0; i < n; ++i) {
     EXPECT_EQ(c.positions[i], i) << "delivered out of order";
-    EXPECT_TRUE(c.frames[i] == outputOf(i, size)) << "position " << i << "'s bytes are not what its output held";
+    EXPECT_TRUE(c.frames[i] == outputOf(picture + i, size)) << "position " << i << "'s bytes are not what its output held";
   }
 }
 
@@ -626,6 +628,37 @@ TEST(SinkLoop, ARefusedDescriptionFailsItsJobAlone) {
     EXPECT_LE(before, kBad);
     expectFrames(refused, std::uint32_t(before));
     expectFrames(good, 10);
+  }
+}
+
+// One job with two streams of different pictures: each sink is given its own stream's bytes, in order.
+TEST(SinkLoop, EachStreamsSinkGetsItsOwnBytes) {
+  constexpr std::uint32_t kOther = 100;
+  for (const std::uint64_t shuffle : {0, 17, 18}) {
+    SCOPED_TRACE(shuffle);
+    Rig r(true, /*jitterUs=*/200, shuffle);
+    r.gpu->picture = [&r](const SubmittedSegment& s) {
+      std::uint32_t stream = 0;
+      r.engine->read([&](const Core& c) { stream = c.attemptRecords().at(s.att).stream; });
+      return stream * kOther + s.pos;
+    };
+    Collected first, second;
+    EngineJob j;
+    j.spec.id = kJob;
+    j.spec.window = 3;
+    j.spec.streams = {StreamSpec{5, 0}, StreamSpec{9, 0}};
+    j.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+    j.registry = r.w.snapshot();
+    j.preset = r.preset;
+    j.pipelines = r.w.pipelines();
+    j.sinks = {first.sink(), second.sink()};
+    r.gpu->start();
+    r.engine->add(std::move(j));
+    ASSERT_EQ(r.end(), Failure::None) << r.text();
+    ASSERT_TRUE(r.engine->settle(10s));
+    expectFrames(first, 5);
+    expectFrames(second, 9, kFrame, kOther);
+    EXPECT_EQ(r.engine->holding().holds, 0u);
   }
 }
 

@@ -106,6 +106,7 @@ class TestSink final : public Sink {
     {
       std::lock_guard l(m_);
       committed_.push_back(o.position);
+      keys_.push_back(o.frameKey);
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
         else held_.push_back(std::uint32_t(o.surface));
@@ -139,6 +140,10 @@ class TestSink final : public Sink {
     std::lock_guard l(m_);
     return committed_;
   }
+  std::vector<std::uint64_t> keys() const {
+    std::lock_guard l(m_);
+    return keys_;
+  }
   bool finished() const {
     std::lock_guard l(m_);
     return finished_;
@@ -155,6 +160,7 @@ class TestSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::function<void(const Output&)> during_;
   std::vector<std::uint32_t> committed_, held_;
+  std::vector<std::uint64_t> keys_;
   std::uint32_t drains_ = 0;
   bool finished_ = false;
 };
@@ -1187,6 +1193,81 @@ TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
   checkLeases(log);
   EXPECT_EQ(log.threads.size(), 1u);
   EXPECT_EQ(log.count("source", LeaseLog::Call::Describe, 0), 2u);
+}
+
+// A refusal ends its job when it arrives, not when its position could be attempted: here the position before it holds
+// the ring's only surface, on a GPU that completes nothing until the job has failed.
+TEST(TraceLoop, ARefusalWaitsForNoSurface) {
+  LeaseLog log;
+  std::atomic<bool> failed{false};
+  Rig r;
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    while (!failed) std::this_thread::sleep_for(100us);
+    return Decision{};
+  };
+  r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan), /*bad=*/1);
+  r.start(2, 2, /*ring=*/1);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (r.engine->failure(kJob) == Failure::None && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  EXPECT_EQ(r.engine->failure(kJob), Failure::Instantiation) << "the refusal waited for position 0";
+  failed = true;
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_EQ(r.failureText(), "position 1: the source gave up");
+  EXPECT_TRUE(r.sink->committed().empty());
+  ASSERT_TRUE(r.engine->settle(10s));
+  const Engine::Holding h = r.engine->holding();
+  EXPECT_EQ(h.attempts + h.frames + h.described + h.holds, 0u) << "the failed job kept something";
+  r.engine->read([](const Core& c) {
+    const auto it = c.positionRecords().find(Core::positionKey(kJob, 0, 1));
+    if (it == c.positionRecords().end()) return;
+    for (const StageNote& n : it->second.stages) EXPECT_FALSE(n.done) << "the refused position is recorded as described";
+  });
+}
+
+// Two streams of one job describe the same positions, each its own frames: every attempt is handed its own stream's
+// context, each sink its own stream's frame keys, and one stream's progress drops nothing of the other's.
+TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
+  constexpr std::uint32_t kOther = 100, kShort = 4, kLong = 9;
+  struct Two final : JobSource {
+    std::shared_ptr<JobSource> rest;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*rest->describe(s, pos));
+      d->context = test::frame_context(s * kOther + pos);
+      d->frameKey = s * kOther + pos;
+      return d;
+    }
+  };
+  for (const std::uint64_t shuffle : {0, 21, 22, 23}) {
+    SCOPED_TRACE(shuffle);
+    LeaseLog log;
+    Rig r(/*jitterUs=*/100, shuffle, /*threads=*/4, 0, {}, false, {}, log.options());
+    const auto source = std::make_shared<Two>();
+    source->rest = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+    const auto first = std::make_shared<TestSink>(0, Consumer::Eager), second = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, kJob, Class::Master, 64, kShort, 3, first);
+    j.source = source;
+    j.spec.streams.push_back(StreamSpec{kLong, 0});
+    j.sinks.push_back(second);
+    r.gpu->start();
+    r.engine->add(std::move(j));
+    ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+    ASSERT_TRUE(r.engine->settle(10s));
+    const auto from = [](std::uint32_t base, std::uint32_t n) {
+      std::vector<std::uint64_t> k(n);
+      for (std::uint32_t i = 0; i < n; ++i) k[i] = base + i;
+      return k;
+    };
+    EXPECT_EQ(first->keys(), from(0, kShort));
+    EXPECT_EQ(second->keys(), from(kOther, kLong));
+    for (std::uint32_t k = 0; k < kLong; ++k) {
+      if (k < kShort) {
+        EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "stream 0, position " << k;
+      }
+      EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, kOther + k), 1u) << "stream 1, position " << k;
+    }
+    EXPECT_EQ(r.engine->holding().described, 0u);
+  }
 }
 
 // A device that sends staged copies to its transfer queue at once: the layer does not yet name the serial that carries

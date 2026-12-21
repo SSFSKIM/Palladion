@@ -284,7 +284,8 @@ class Engine {
   KeptSet takeHolds(AttemptId att);
   // Drops what was taken, outside every lock, then tells the core the charge that came back.
   void dropHolds(AttemptId att, KeptSet kept);
-  // A job's failure by name from the stream's thread (a sink's failed I/O): no later commit check of it passes.
+  // A job's failure by name from outside the core (a sink's failed I/O, a refused description): no later commit check of
+  // it passes.
   void failJob(JobId job, Failure f, const std::string& text);
   bool dead(AttemptId att) const;
   Key keyOf(const ir::Hash& h);
