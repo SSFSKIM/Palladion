@@ -8,7 +8,7 @@ namespace stack::trial {
 // opening tags even on an exposure with no matching midpoint.
 inline void audit(int variant){
     constexpr int width=Cards::width;
-    CrossFold fold;
+    CrossFold fold,isolated;
     CrossArea area;
     Samples sample;
     Reference reference;
@@ -48,7 +48,13 @@ inline void audit(int variant){
                              <<" span="<<b.red<<","<<b.green<<","<<ids[x]<<'\n';
                     throw std::runtime_error("sample or pick changed");
                 }
-                if(k<0){++opens;tag[x]=ids[x];continue;}
+                if(k<0){
+                    slab::require(isolated.opening(v)==ids[x],"isolated opening changed");
+                    ++opens;tag[x]=ids[x];continue;
+                }
+                const auto isolatedColour=isolated.one(v);
+                slab::require(isolatedColour.red==a.red&&isolatedColour.green==a.green,
+                              "isolated repair colour changed");
                 if(k==0)wrongOpen+=tag[x]!=ids[x];
                 ++poses;
                 const auto c=reference.solve(v),d=joint[x];

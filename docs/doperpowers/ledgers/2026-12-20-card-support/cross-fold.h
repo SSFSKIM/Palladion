@@ -173,6 +173,17 @@ private:
     }
 
 public:
+    Colour one(const Scene& local){
+        ++requested;
+        return pixel(local).c;
+    }
+    int opening(const Scene& local){
+        ++requested;
+        const auto prev=inkZ;
+        const auto id=pixel(local).id;
+        slab::require(inkZ-prev<=2,"pick computed off-lane depths");
+        return id;
+    }
     template<class F> void row(const Scene& world,int y,F visit){
         row(world,y,0,Cards::width,visit);
     }
