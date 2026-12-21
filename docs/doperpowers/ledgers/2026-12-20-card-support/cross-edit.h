@@ -148,7 +148,8 @@ private:
         }
         return c;
     }
-    static Word support(const Scene& a,const Scene& b,Kind kind,int y,Meter& m){
+    static Word support(const Scene& a,const Scene& b,Kind kind,int y,Meter& m,bool opening=false){
+        (void)opening;
         if(kind==Same)return 0;
         if(kind==All)return full;
         ++m.rows;
@@ -218,7 +219,38 @@ private:
         }
     }
 
+    static void visibilityControls(){
+        Scene a=halves(false);
+        a.ink[1].centre={2.5,3.5};
+        auto& z=a.ink[1].depth;
+        Meter m;
+        auto selected=[&](bool opening){
+            Scene b=a;b.ink[1].centre.x+=.375;
+            return bool(support(a,b,route(a,b,m),3,m,opening)&(Word{1}<<2));
+        };
+        for(double t:{0.,1.}){
+            z={{0,0},t};
+            slab::require(selected(true)&&selected(false),"closed slab lost");
+        }
+        z={{0,0},1.25};
+        slab::require(!selected(false),"invisible depth charged");
+        z={{.25,0},-.625}; // centre on z=0; only lanes 1 and 3 in slab
+        slab::require(!selected(true)&&selected(false),"lane-zero slab selection");
+        a.normal={0,1};a.limit=8;
+        z={{.125,0},.125};a.block=z;
+        slab::require(!selected(false),"later coplanar blocker lost");
+        a.block.z=1.25;
+        slab::require(selected(true),"out-of-slab blocker counted");
+        a.block={{0,0},.75};a.limit=3.25;
+        slab::require(!selected(true)&&selected(false),"partial blocker lost");
+        a.limit=8;a.block={{0,0},.4375};
+        slab::require(!selected(true)&&selected(false),"lane order crossing lost");
+        std::cout<<"crossVisibilityControls closed=1 outside=1 lanes=1 tie=1 blockSlab=1"
+                 <<" partial=1 order=1\n";
+    }
+
     static void controls(){
+        visibilityControls();
         // An opening-only change: the entire shutter aggregate is
         // unchanged but the green half-pixel leaves site (2,3).
         Scene a=halves(false);
