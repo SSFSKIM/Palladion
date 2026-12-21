@@ -59,3 +59,41 @@ hash order to this extended roster. Compare the composition and
 completed chapter motion of the included and missing groups. This
 extends the sampling frame; it does not retroactively expand the
 [original math sample](motion.md).
+
+## Observed coverage
+
+The [recovered roster](scene-roster.jsonl.gz) has 1,932 distinct
+MP4 hashes and 2,940,621 nominal 1080p30 positions. FFprobe checked the
+headers, not a full decode. Each entry binds the script and clips,
+not the assertion that every clip came from that exact script.
+
+| Series | Chapters | Absent from old path | Clips at old path | Clips in complete sets |
+|---|---:|---:|---:|---:|
+| Physics 1 | 18 | 0 | 220 | 233 |
+| Physics 2 | 26 | 8 | 244 | 344 |
+| Chemistry | 45 | 12 | 401 | 551 |
+| Calculus AB | 45 | 1 | 522 | 534 |
+| Linear algebra | 21 | 14 | 86 | 270 |
+| Total | 155 | 35 | 1,473 | 1,932 |
+
+Within these 155 projects, the old path has **no clips for two
+thirds of linear algebra chapters**. It also has incomplete sets
+for energy conservation (2/15) and transformations (6/12); all eight
+differ in bytes from their namesakes in the complete directories.
+They need not differ visually. No mixing the two versions.
+
+The extended roster at `80e5012a3`'s directory rule gives the same
+Physics 1 and Chemistry picks and **S05_WhichReflectionFlips** among
+13 base clips of the original Physics 2 chapter. The same seed and
+chapter; the new movie directory is `final_scenes`. These are not
+three new chapter draws in addition to the first two.
+
+Six chapters have a different summed base length than their judged
+master. Even matching counts wouldn't prove cut or picture identity.
+Reproduce the selection offline or rebuild from the local set;
+compare the **uncompressed** hash to `scene_roster.ARCHIVE`:
+
+```sh
+tools/env python3 -B -m perf.c11.panel.scene_roster
+tools/env python3 -B -m perf.c11.panel.scene_roster --collect "$REF" > "$NEW_JSONL"
+```
