@@ -1,5 +1,6 @@
 #include "palladion/render/source/package.h"
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -10,13 +11,37 @@
 
 namespace palladion::render::source {
 
-PackageSource::PackageSource(std::shared_ptr<const scene::OpenedScene> scene, std::vector<std::int64_t> frames,
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened) : scene(std::move(opened)) {
+  if (!scene) throw std::invalid_argument("scene workers require an opened scene");
+}
+
+std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, std::uint32_t steps,
+                                                                     ir::Diagnostics& diagnostics) {
+  std::optional<scene::Worker> worker;
+  {
+    std::lock_guard lock(mutex_);
+    if (!idle_.empty()) {
+      worker.emplace(std::move(idle_.back()));
+      idle_.pop_back();
+    }
+  }
+  if (!worker) worker.emplace(scene);
+  // Don't return a worker that threw partway through advancing the scene.
+  auto description = worker->describe(frame, steps, diagnostics);
+  {
+    std::lock_guard lock(mutex_);
+    idle_.push_back(std::move(*worker));
+  }
+  return description;
+}
+
+PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots)
-    : scene_(std::move(scene)), frames_(std::move(frames)), registry_(std::move(registry)), preset_(std::move(preset)),
+    : workers_(std::move(workers)), frames_(std::move(frames)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)) {
-  if (!scene_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
+  if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
 }
 
@@ -31,13 +56,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
     return result;
   };
-  if (frame < 0 || frame >= scene_->duration()) return refuse("outside package duration");
+  if (frame < 0 || frame >= workers_->scene->duration()) return refuse("outside package duration");
 
-  // N1's opened scene is shared. A worker's evaluation scratch and memos
-  // are not: neither an earlier position nor thread affinity is required.
   const auto& settings = *preset_->table.settings;
+  if (settings.output_transform != "sRGB")
+    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
+                  "'; the output kinds encode sRGB only");
   ir::Diagnostics diagnostics;
-  auto description = scene::Worker(scene_).describe(frame, settings.shutter_steps, diagnostics);
+  auto description = workers_->describe(frame, settings.shutter_steps, diagnostics);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
@@ -52,7 +78,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   auto shaped = plans_.get(*built.graph, *preset_, *registry_);
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  regions::ResourceFn resources = [scene = scene_](const ir::Hash& id) {
+  regions::ResourceFn resources = [scene = workers_->scene](const ir::Hash& id) {
     return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{});
   };
   regions::Producers data;

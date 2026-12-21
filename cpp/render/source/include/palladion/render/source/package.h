@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "palladion/graph/today.h"
@@ -12,12 +13,27 @@
 
 namespace palladion::render::source {
 
+// Share one of these between jobs using the same opened scene. Workers
+// are exclusive during N1 evaluation, not tied to an OS thread. At most
+// the high-water mark of concurrent evaluations survives for reuse.
+class SceneWorkers final {
+ public:
+  explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened);
+  const std::shared_ptr<const scene::OpenedScene> scene;
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, std::uint32_t steps,
+                                                          ir::Diagnostics& diagnostics);
+
+ private:
+  std::mutex mutex_;
+  std::vector<scene::Worker> idle_;
+};
+
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store must serve all mesh requests synchronously. It owns their
 // budget charges; no RangeNeed is emitted for an already resident range.
 class PackageSource final : public loop::JobSource {
  public:
-  PackageSource(std::shared_ptr<const scene::OpenedScene> scene, std::vector<std::int64_t> frames,
+  PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                 std::shared_ptr<const graph::RegistrySnapshot> registry,
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false});
@@ -25,7 +41,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
 
  private:
-  const std::shared_ptr<const scene::OpenedScene> scene_;
+  const std::shared_ptr<SceneWorkers> workers_;
   const std::vector<std::int64_t> frames_;
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
   const std::shared_ptr<const graph::ResolvedPreset> preset_;

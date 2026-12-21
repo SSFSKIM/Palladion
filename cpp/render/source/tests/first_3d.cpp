@@ -157,8 +157,9 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   job.spec.streams.push_back({count, 0});
   std::vector<std::int64_t> frames(count);
   std::iota(frames.begin(), frames.end(), std::int64_t(first));
+  auto workers = std::make_shared<source::SceneWorkers>(scene);
   auto make_source = [&](const std::shared_ptr<source::test::FixedStore>& store) {
-    return std::make_shared<source::PackageSource>(scene, frames, job.registry, job.preset, store);
+    return std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, store);
   };
 
   // A cold miss must name the mesh, not upload on demand or omit the object.
