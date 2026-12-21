@@ -39,6 +39,8 @@ At 30 fps, the original crosses the vertex at frame 30 and reaches the right end
 - **At every frame:** use expressions such as `x.value`, the `.live` view or an attachment such as `label.always.next_to(...)`. A path parameter, distance along a path and the end of a partial reveal are different things. Use `curve.reveal_tip` for a marker that follows the ink as it appears.
 - **At a particular cut:** give a separate tracker an instant assignment at that cut. [The tangent shot](../examples/live_tangent/scene.py) captures a coefficient for a comparison curve. Its moving point and tangent keep reading the live curve; the comparison no longer changes.
 
+A live number can itself move: `clock = P.DecimalNumber(P.expr.time(), value_range=(0, 4))`, then `scene.add(clock)` and `scene.play(clock.animate.shift(P.RIGHT))`. To place a marker **once** at the end of that move, use `scene.play(marker.animate(run_time=0).next_to(clock, P.UP))` with a marker already in the scene. To keep it **following**, use `scene.play(P.Add(P.Dot(clock.live.get_center() + P.DOWN)))`. A plain `clock.get_center()` after the move cannot give you a frozen copy of a changing number.
+
 ## Choose the timeline notation
 
 Each `scene.play` starts its arguments together. Successive calls run in order. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
