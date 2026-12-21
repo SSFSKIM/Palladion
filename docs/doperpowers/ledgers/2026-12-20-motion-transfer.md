@@ -358,3 +358,50 @@ git archive c63568470b4c1a1cd252736669ff14924d7cd675 \
   "$b"/2026-12-20-axis-predepth/sweep.h \
   "$b"/2026-12-20-{sphere-transfer,mixed-rim,rim-transfer,rim-census,rim-residual}
 ```
+
+## Keep one transformed face per active tile
+
+[Masked CPU traversal](2026-12-21-rim-adjacent/tile.h), same
+3,016 active poses, 224 occupied 8×8 tiles over both shutters.
+Group pixel cones by column and row. Evaluate each node's near plane
+once, then its x planes for the active columns and its y planes for
+the surviving rows. At a leaf, reject outside triangles **before**
+transforming their vertices and normals. Preserve the scalar test:
+each cone plane can pass on a different vertex. The narrower rule
+that one vertex has to lie in the pixel would drop spanning faces.
+
+[Two runs](2026-12-21-rim-adjacent/tile.counts) with the same recipe.
+Every one of 149,917 face entries matched a fresh Camera::collect
+in order, identity, facing, transformed vertices and normals, cross
+products and determinant. All selectors, active lighting results
+and ordered background sequences remained exact. The scalar counts
+below sum arriving mask populations at the respective nodes and
+leaves. The original collector constructs a Face at leaf entry,
+before its back-face and plane tests.
+
+| Across active poses | Individual cones | Tiled |
+|---|---:|---:|
+| BVH node visits | 960,228 | 156,422 |
+| Triangle visits at leaves | 558,770 | 172,352 |
+| Face constructions including rejected | 558,770 | 116,341 |
+| Face entries returned | 149,917 | 149,917 |
+
+Of the tiled constructions 36,487 were back-facing opaque
+triangles. The other 79,854 matched the independently counted
+distinct (draw, face) pairs per tile. The untiled control
+`fd4cc5c05` emitted all duplicates separately. Tiling required
+96,096 plane setups, 1,681,731 box-plane tests, 1,234,679
+triangle-plane tests and 1,860,292 vertex tests. Node visits are
+not unit-cost equivalents.
+
+At `a9ffbeee6` the final gather copied 35,980,080 B of face
+payload from the per-tile pool into query vectors. At `ded92da95`
+both selection and lighting borrowed the ordered links instead.
+Both wrote 599,668 logical bytes of indices. The latter avoids
+the gather but adds 399,916 indexed reads for lighting and 165,836
+for local grouping (244,321 instead with mates). Peak capacities:
+491,520 B for the pool and 44,288 B for links plus a 1,536 B
+directory. These exclude growth copies, the active tile map, the
+stack and the independent audit. The 24 B view is synchronous:
+neither it nor a reference into the pool survives another tile.
+These are CPU work and logical data counts, not a hardware speedup.
