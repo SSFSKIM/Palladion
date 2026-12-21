@@ -1,25 +1,57 @@
 #pragma once
 #include <bit>
 namespace residual {
+struct TraceBill {
+    long tests=0,hits=0,normals=0;
+    void print()const{
+        cout<<"tileTrace tests="<<tests<<" hits="<<hits<<" normals="<<normals<<'\n';
+        curved::insist(tests==387006&&normals==3*hits,"normal transforms outside hits");
+    }
+};
+struct Record:Face {
+    Record(const Pose& p,array<int,3> ids,int j,TraceBill& bill):Face(p,ids,j){
+        bill.normals+=3;
+    }
+    double intersect(V ray,V& n,TraceBill& bill)const{
+        ++bill.tests;
+        const double z=direct(ray,n);
+        bill.hits+=z>=.1&&z<=100;
+        return z;
+    }
+};
 // Borrowed only while the tile pool is sealed. Hits index this
 // list, not the pool; keep the scalar intersection tie order.
 struct FaceList {
-    const vector<Face>& pool;
+    const vector<Record>& pool;
+    TraceBill& bill;
+    vector<V>& audit;
     const vector<unsigned>& ids;
     mutable long loads=0;
     size_t size()const{return ids.size();}
-    const Face& operator[](size_t i)const{++loads;return pool[ids[i]];}
-    const Face& at(size_t i)const{++loads;return pool.at(ids.at(i));}
+    const Record& operator[](size_t i)const{++loads;return pool[ids[i]];}
+    const Record& at(size_t i)const{++loads;return pool.at(ids.at(i));}
     struct Cursor {
         const FaceList* view;
         size_t i;
         bool operator!=(Cursor c)const{return c.i!=i;}
         void operator++(){++i;}
-        const Face& operator*()const{return (*view)[i];}
+        const Record& operator*()const{return (*view)[i];}
     };
     Cursor begin()const{return {this,0};}
     Cursor end()const{return {this,size()};}
 };
+inline void stackAt(const FaceList& faces,V ray,bool direct,Stack& stack){
+    curved::insist(direct,"tile supports only direct rays");
+    faces.audit.push_back(ray);
+    stack.clear();
+    for(int i=0;i<int(faces.size());++i){
+        const auto& f=faces[i];
+        V n;
+        const double z=f.intersect(ray,n,faces.bill);
+        if(z>=.1&&z<=100)stack.push_back({i,f.draw->id,z,n});
+    }
+    orderHits(stack);
+}
 class Tile {
     using Mask=uint64_t;
     static constexpr Mask bit(int x,int y){return Mask{1}<<(8*(y%8)+x%8);}
@@ -31,7 +63,10 @@ class Tile {
                same(a.u,b.u)&&same(a.v,b.v)&&same(a.w,b.w);
     }
     long built=0,unique=0,tiles=0,sites=0,entries=0;
-    vector<Face> pool;
+    vector<Record> pool;
+    vector<V> audit;
+    TraceBill bill;
+    long verified=0;
     array<vector<unsigned>,64> links;
     long nodes=0,scalarNodes=0,leaf=0,scalarLeaf=0,started=0,culled=0;
     long nodePlanes=0,facePlanes=0,points=0,prepared=0;
@@ -104,7 +139,7 @@ class Tile {
                     });
                     if(!use)continue;
                     ++started;
-                    Face face(p,ids,j);
+                    Record face(p,ids,j,bill);
                     if(!face.front&&p.d->m.opacity==1){++culled;continue;}
                     ++built;
                     const auto slot=unsigned(pool.size());
@@ -137,7 +172,8 @@ public:
                 const int j=std::countr_zero(bits);
                 Pixel p{x+j%8,y+j/8};
                 ++sites;
-                FaceList scratch{pool,links[j]};
+                audit.clear();
+                FaceList scratch{pool,bill,audit,links[j]};
                 use(p,scratch);
                 // Oracle only. Check ordered face identity and every
                 // transformed field before discarding this query.
@@ -146,7 +182,20 @@ public:
                 curved::insist(control.size()==scratch.size(),"tile changed face count");
                 for(size_t i=0;i<control.size();++i){
                     const auto& f=control[i];
-                    curved::insist(exact(f,scratch[i]),"tile changed face or order");
+                    const auto& candidate=scratch[i];
+                    curved::insist(exact(f,candidate),"tile changed face or order");
+                    // Replay even rejected tests, before hit sorting or
+                    // removal of coincident hits can hide disagreement.
+                    for(auto ray:audit){
+                        TraceBill check;
+                        V n{},m{};
+                        const double a=f.direct(ray,n),b=candidate.intersect(ray,m,check);
+                        const bool hit=a>=.1&&a<=100;
+                        curved::insist(hit==(b>=.1&&b<=100)&&
+                                       (!hit||(a==b&&n.x==m.x&&n.y==m.y&&n.z==m.z)),
+                                       "tile direct result changed");
+                        ++verified;
+                    }
                     distinct.emplace(f.draw->id,f.index);
                 }
                 entries+=long(control.size());
@@ -155,11 +204,13 @@ public:
         }
     }
     void print()const{
+        curved::insist(verified==bill.tests,"incomplete ray audit");
+        bill.print();
         cout<<"tileWork scalarNodes="<<scalarNodes<<" nodes="<<nodes
             <<" scalarFaceBuilds="<<scalarLeaf<<" leafVisits="<<leaf
             <<" starts="<<started<<" backCulled="<<culled<<" prepared="<<prepared
             <<" boxPlanes="<<nodePlanes<<" facePlanes="<<facePlanes<<" pointTests="<<points
-            <<" walls_B="<<sizeof(Walls)<<" pool_B="<<peakPool*sizeof(Face)
+            <<" walls_B="<<sizeof(Walls)<<" pool_B="<<peakPool*sizeof(Record)
             <<" links_B="<<peakLinks*sizeof(unsigned)<<" directory_B="<<sizeof(links)
             <<" peakTiles="<<peakTiles<<" refWrites_B="<<entries*sizeof(unsigned)<<'\n';
         cout<<"tile count="<<tiles<<" sites="<<sites<<" entries="<<entries
