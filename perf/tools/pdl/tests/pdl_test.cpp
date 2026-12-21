@@ -115,8 +115,9 @@ std::string refusal(const Writer& w) {
 TEST(Pdl, FloatSolidUsesStraightChannelsAndGroupOpacity) {
   Writer w;
   auto sq = w.square(10, 10, 20);
-  w.draw(sq, w.paint(3, {}), .5f);
-  w.groups = {{1, 0, 0, 1, 0, 0, .75f}};
+  w.n_groups = 2;
+  w.draw(sq, w.paint(3, {}), .5f, 1);
+  w.groups = {{1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, .75f}};
   auto with_red = [&](float red) {
     const float values[] = {red, .7f, .1f, .5f};
     std::memcpy(w.paints[0].data() + 8, values, sizeof(values));

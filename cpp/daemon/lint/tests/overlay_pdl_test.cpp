@@ -364,6 +364,10 @@ TEST(OverlayPdl, OnlyOffGridPaintUsesTheFloatEncoding) {
   s.draw(square(), {code, 1, 0, .33f});
   EXPECT_EQ(s.pdl_bytes().at(4), 1);
   const float near = std::nextafter(code, 1.f);
+  Snapshot boundary;
+  boundary.draw(square(), {near, 0, 0, 1});
+  EXPECT_EQ(boundary.pdl_bytes().at(4), 2);
+  EXPECT_EQ(boundary.pdl().paints.at(0).geom[0], near);
   s.draw(Outline().move(0, 1).line(1, 1).line(1, 2).line(0, 2).close(), {near, .3f, 1, .5f}, .5f);
   EXPECT_EQ(s.pdl_bytes().at(4), 2);
   auto dl = s.pdl();
