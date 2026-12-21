@@ -1,5 +1,6 @@
-// Private cold then same-exposure integer pans. One SDK realization
-// per arm/exposure (plus the true opening on MID), no camera motion.
+// Private cold then same-exposure integer pans. One display snapshot
+// request per arm/exposure, plus the true opening on MID. Self-check
+// also realizes the reference. No camera motion.
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -223,7 +224,7 @@ void frame(const eval::SceneEvaluator& e,const ir::Hash& package,int f,bool mid,
              <<" wire_B="<<wire.bytes.size()+4<<" opening_B="<<wire.labels<<" display_B="<<wire.blocks
              <<" recipes_B="<<recipes<<" display_cache_B="<<geometry<<" direct_cache_B="<<direct
              <<" base_B="<<base<<" retained_B="<<base+recipes+geometry+direct
-             <<" delta_scratch_bound_B="<<scratch<<std::endl;
+             <<" delta_staging_capacity_B="<<scratch<<std::endl;
   }
   need(total==9492 && plan.paid.size()==63,"exposure extent");
   display->report("display");

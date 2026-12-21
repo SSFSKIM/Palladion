@@ -41,12 +41,16 @@ inline void controls() {
     }
     ++checks;
   };
-  auto rejects=[](auto fn) {
-    try { fn(); } catch (const std::runtime_error&) { return; }
-    throw std::logic_error("invalid pan accepted");
-  };
   for (bool retain:{false,true}) {
     Pose p(retain);
+    auto rejects=[&](std::vector<Tile> q,std::vector<Post> source) {
+      try {
+        p.gather(q,source,[](int,int,const Record&) {
+          throw std::logic_error("invalid pan emitted a record");
+        });
+      } catch (const std::runtime_error&) { return; }
+      throw std::logic_error("invalid pan accepted");
+    };
     auto visit=[&](std::vector<Tile> q,std::vector<Post> source) {
       auto expected=q;
       p.gather(q,source,[&](int x,int y,const Record& r) {
@@ -68,11 +72,11 @@ inline void controls() {
     visit({{right,{~0ull,~0ull,~0ull,0}}},{});
     demand(p.known(right));
     visit({},{});
-    rejects([&]{visit({{right,{1,0,0,0}}},{});});
-    rejects([&]{visit({{left,{0,0,bits,0}}},{});});
+    rejects({{right,{1,0,0,0}}},{});
+    rejects({{left,{0,0,bits,0}}},{});
     Post stale=b; stale.draw.entity=72;
-    rejects([&]{visit({{left+30,{1,0,0,0}}},{stale});});
-    rejects([&]{visit({{left+30,{1,0,0,0}},{left+30,{0,1,0,0}}},{b});});
+    rejects({{left+30,{1,0,0,0}}},{stale});
+    rejects({{left+30,{1,0,0,0}},{left+30,{0,1,0,0}}},{b});
   }
   demand(checks==532);
   std::cout<<"panControls exact="<<checks<<" stale=1 replay=1 retained=1 complete=1 empty=1\n";
