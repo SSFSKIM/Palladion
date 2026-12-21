@@ -316,6 +316,7 @@ struct Geometry {
     polygon_detail::Cost cost;
     polygon_detail::Audit audit;
     long scans=0,visible=0,peakMap=0,peakCells=0;
+    long packedCalls=0,packedEmpty=0,packedSites=0;
     std::vector<Cell> solve(const World& w,const Camera& c,const std::vector<Pixel>& sites,
                             const std::vector<link::Decoded>& rows,const std::vector<bool>& hard){
         return solveWith(w,c,sites,rows,hard,[](const auto&,auto&){},
@@ -323,26 +324,40 @@ struct Geometry {
     }
     // Vary only the discovery of ordered ranked events. Keep the
     // established reduction, clip order and proof checks in one place.
+    // A packed caller already supplied the visible subsequence in
+    // original order. Grid still reorders by (y,x) internally: its
+    // slot.site, NOT the sorted rank, is the caller's output index.
     std::vector<Cell> solveWith(const World& w,const Camera& c,const std::vector<Pixel>& sites,
-                                const std::vector<link::Decoded>& rows,const std::vector<bool>& hard,
-                                auto begin,auto emitFace,auto sealed){
+                                const auto& rows,const std::vector<bool>& hard,
+                                auto begin,auto emitFace,auto sealed,bool packed=false){
         namespace sd=room::joint::sparse_detail;
         namespace rd=room::joint::rank_detail;
         namespace co=room::moments::cone;
         check(sites.size()==rows.size()&&rows.size()==hard.size(),"polygon inputs");
-        std::vector<Cell> out(sites.size());
         std::vector<int> back;
-        std::vector<Pixel> keys;
-        for(size_t i=0;i<sites.size();++i){
-            ++scans;
-            if(rows[i].screen.a==1)continue;
-            keys.push_back(sites[i]);back.push_back(int(i));
+        std::vector<Pixel> filtered;
+        if(packed){
+            for(size_t i=0;i<sites.size();++i){
+                const double a=rows[i].screen.a;
+                check(a>=0&&a<1,"packed geometry requires visible sites");
+            }
+            ++packedCalls;
+            packedEmpty+=sites.empty();
+            packedSites+=long(sites.size());
+        }else{
+            for(size_t i=0;i<sites.size();++i){
+                if(rows[i].screen.a==1)continue;
+                filtered.push_back(sites[i]);back.push_back(int(i));
+            }
+            peakMap=std::max(peakMap,long(filtered.capacity()*sizeof(Pixel)+back.capacity()*sizeof(int)));
         }
+        scans+=long(sites.size());
+        const auto& keys=packed?sites:filtered;
+        std::vector<Cell> out(sites.size());
         long storage=long(out.capacity()*sizeof(Cell));
         peakCells=std::max(peakCells,storage);
         if(keys.empty())return out;
         visible+=long(keys.size());
-        peakMap=std::max(peakMap,long(keys.capacity()*sizeof(Pixel)+back.capacity()*sizeof(int)));
         rd::Grid q(keys,dispatch.traffic);
         begin(keys,q);
         polygon_detail::Select::Pool pool;
@@ -381,7 +396,8 @@ struct Geometry {
                 for(int i=slot.head;i>=0;i=q.spans[i].next)q.active.push_back(i);
                 d.peakActive=std::max(d.peakActive,long(q.active.size()));
                 ++g.pixels;
-                int i=back[slot.site];
+                int i=packed?slot.site:back[slot.site];
+                const auto& row=rows[i]; // a projection may return a temporary
                 co::Cone local(c,sites[i]);
                 bool shortcut=deferred.solve(pool,q,local.origin,hard[i]);
                 raw.clear();
@@ -392,14 +408,14 @@ struct Geometry {
                 }
                 auto& dst=out[i];
                 if(hard[i]){
-                    check(!rows[i].cut&&rows[i].line.x==0&&rows[i].line.y==0&&rows[i].line.b<0,
+                    check(!row.cut&&row.line.x==0&&row.line.y==0&&row.line.b<0,
                           "expected unreduced hard step");
                     polygon_detail::retain(raw,dst,s,cost);
                     polyBytes+=long(dst.pieces.capacity()*sizeof(Piece));
                     for(auto& piece:dst.pieces)polyBytes+=long(piece.polygon.capacity()*sizeof(P));
                     audit.compare(dst);
-                }else dst.cut=sd::collect(raw,rows[i].line,s,dst.uniform);
-                deferred.audit(pool,shortcut,raw,rows[i].line,dst);
+                }else dst.cut=sd::collect(raw,row.line,s,dst.uniform);
+                deferred.audit(pool,shortcut,raw,row.line,dst);
                 auto& r=dst.cut;
                 storage+=long((r.whole.capacity()+r.in.capacity()+r.out.capacity())*sizeof(moments::Part));
             }
@@ -418,6 +434,15 @@ struct Geometry {
         deferred.print(visible,r.work.setups,r.query.spans,r.work.proof,b.proved);
         check(visible==dispatch.bill.query.geometry.pixels&&b.emitted==audit.pieces&&
               b.proved<=b.single&&b.single<=b.requests&&b.requests<=visible,"polygon accounting");
+        if(packedCalls){
+            check(packedEmpty<=packedCalls&&packedSites<=visible&&visible<=scans,"packed accounting");
+            // Logical map traffic avoided; exclude caller allocations
+            // and the unchanged Grid directory and event payloads.
+            std::cout<<"polygonPacked calls="<<packedCalls<<" empty="<<packedEmpty
+                     <<" sites="<<packedSites<<" alphaChecks="<<packedSites
+                     <<" avoidedMapWrite_B="<<packedSites*(sizeof(Pixel)+sizeof(int))
+                     <<" avoidedBackRead_B="<<packedSites*sizeof(int)<<'\n';
+        }
         std::cout<<"polygonDiscovery scans="<<scans<<" visible="<<visible<<" hard="<<b.requests
                  <<" proved="<<b.proved<<" single="<<b.single<<" multiple="<<b.requests-b.single
                  <<" sourcePieces="<<b.source<<" turns="<<b.turns<<" retriangulated="<<b.split
@@ -431,6 +456,63 @@ struct Geometry {
                  <<" areaL1="<<audit.areaL1<<" firstL1="<<audit.firstL1<<'\n';
     }
 };
+
+// Independent post-seal fixture. Rank order differs from both the input
+// order and the output indices of the ordinary, hole-preserving solve.
+inline void packedControls(const World& w){
+    const Camera c(59);
+    const std::vector<Pixel> sites{{961,541},{960,540},{959,541}};
+    struct Projection {
+        std::vector<double> alpha;
+        mutable size_t reads=0;
+        size_t size()const{return alpha.size();}
+        link::Decoded operator[](size_t i)const{
+            ++reads;
+            return {{{},alpha.at(i),{}},{0,0,-1},0,false};
+        }
+    } rows{{0,.5,std::nextafter(1.,0.)}};
+    const std::vector<bool> hard{true,false,true};
+    link::Decoded hidden{{{},1,{}},{0,0,-1},0,false};
+    Geometry ordinary,packed;
+    const auto ref=ordinary.solve(w,c,{sites[0],{960,541},sites[1],sites[2]},
+                                  {rows[0],hidden,rows[1],rows[2]},{true,false,false,true});
+    rows.reads=0;
+    int began=0,sealed=0;
+    auto run=[&](const auto& p,const auto& view,const auto& flags){
+        return packed.solveWith(w,c,p,view,flags,[&](const auto& keys,const auto& q){
+            ++began;
+            check(&keys==&p&&q.slots.size()==3&&q.slots[0].site==1&&
+                  q.slots[1].site==2&&q.slots[2].site==0,"packed key copy or rank drift");
+        },joint::rank_detail::emit,[&](const auto&){++sealed;},true);
+    };
+    const auto out=run(sites,rows,hard);
+    check(out.size()==3&&ref.size()==4&&ordinary.peakMap>0&&!packed.peakMap&&
+          rows.reads==6&&packed.deferred.checked==3,"packed geometry work");
+    for(size_t i=0;i<out.size();++i){
+        const auto& a=out[i];const auto& b=ref[i+(i!=0)];
+        check(a.uniform==b.uniform&&joint::sameCut(a.cut,b.cut)&&
+              a.pieces.size()==b.pieces.size(),"packed cut or hard flag");
+        for(size_t j=0;j<a.pieces.size();++j){
+            const auto& x=a.pieces[j];const auto& y=b.pieces[j];
+            check(x.face==y.face&&x.polygon.size()==y.polygon.size(),"packed polygon order");
+            for(size_t k=0;k<x.polygon.size();++k){
+                auto bits=[](double v){return std::bit_cast<std::uint64_t>(v);};
+                check(bits(x.polygon[k].x)==bits(y.polygon[k].x)&&
+                      bits(x.polygon[k].y)==bits(y.polygon[k].y),"packed vertex bits");
+            }
+        }
+    }
+    check(run(std::vector<Pixel>{},Projection{},std::vector<bool>{}).empty()&&
+          packed.packedCalls==2&&packed.packedEmpty==1&&packed.packedSites==3,"packed empty");
+    for(double a:{1.,-1.,std::numeric_limits<double>::quiet_NaN()}){
+        rows.alpha[1]=a;
+        bool rejected=false;
+        try{(void)run(sites,rows,hard);}catch(const std::runtime_error&){rejected=true;}
+        check(rejected,"invalid packed alpha accepted");
+    }
+    check(began==1&&sealed==1,"unexpected packed callbacks");
+    std::cout<<"polygonPackedControls sites=3 projected=1 borrowed=1 order=1 empty=1 rejected=3 exact=1\n";
+}
 
 inline void polygonControls(){
     namespace sd=room::joint::sparse_detail;
