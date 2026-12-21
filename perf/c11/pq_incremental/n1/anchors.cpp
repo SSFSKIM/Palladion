@@ -178,7 +178,9 @@ struct Bank {
     // side adjacency nor a shared centre proves the other operand equal.
     void apply(int k,auto&& replay){
         need(covered==8&&k==consumed&&k<16,"side order");
-        const auto index=slot[k%8];
+        // k=2*j and 2*j+1 flank pilot j; both use that same
+        // reference even after an erasure on the first side.
+        const auto index=slot[k/2];
         auto& centre=pages[index];
         need(!centre.tiles.empty(),"premature anchor release");
         replay(std::as_const(centre));
