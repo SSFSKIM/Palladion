@@ -167,6 +167,7 @@ struct Bill {
   int exposed=0, lanes=0, holes=0, oldHoles=0, oldLaunch=0, launch=0, lostPicks=0;
 };
 #include "viewport.h"
+#include "slab.h"
 int main() {
   const Matrix identity{{1,0},{0,1}};
   const std::array<Matrix,6> paths{{identity,{{2,0},{0,1}},{{1,0},{0,2}},{{1,-1},{1,1}},
@@ -218,5 +219,7 @@ int main() {
   std::cout<<"missing="<<total.holes<<" horizonRefused="<<refused<<'\n';
   if (overdraw) std::cerr<<"projection widened launch beyond the ordinary arm\n";
   if (total.holes || !refused || overdraw) return 1;
-  return screen::test();
+  if (const int status=screen::test()) return status;
+  slab::test();
+  return 0;
 }
