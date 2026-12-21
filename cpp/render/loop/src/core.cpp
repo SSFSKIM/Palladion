@@ -137,6 +137,9 @@ const char* name(Mutation m) {
     case Mutation::HoldDropStale: return "hold-drop-stale";
     case Mutation::HoldMayBorrow: return "hold-may-borrow";
     case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
+    case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";
+    case Mutation::LastCauseWins: return "last-cause-wins";
+    case Mutation::CreationUnreported: return "creation-unreported";
   }
   return "?";
 }
@@ -399,7 +402,7 @@ void Core::note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool d
 
 void Core::cause(const Attempt& a, Cause c) {
   AttemptRecord& r = attRecords_[a.id];
-  if (r.cause == Cause::None) r.cause = c;
+  if (r.cause == Cause::None || config_.mutation == Mutation::LastCauseWins) r.cause = c;
 }
 
 void Core::guard(Attempt& a, bool cancelled) {
@@ -1856,8 +1859,8 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
     return;
   }
   const std::uint64_t siblings = heldBy(w) - (creation ? 0 : frameCharged(u->frame));
-  const std::string reported = config_.reportedBudget
-      ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
+  const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
+      : config_.reportedBudget ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
   std::string why = (creation ? "a product creation of " : "a placement of ") +
       std::to_string(creation ? w.productRequest : u->requestBytes) +
@@ -3019,7 +3022,8 @@ void Core::onSerialFinal(const Event& e) {
     if (!a) continue;
     a->outstanding.erase(e.serial);
     liveDown(a->job);
-    if (a->death == Death::None) prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
+    if (a->death == Death::None || config_.mutation == Mutation::GpuDoneOfDead)
+      prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
     if (a->death != Death::None) returnSurfaceIfIdle(*a);  // finished in a serial, never given
     if (a->death != Death::None) {
       maybeGone(*a);
