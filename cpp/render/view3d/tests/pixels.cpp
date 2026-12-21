@@ -508,6 +508,34 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
+    if (cycle.plane_proxy) {
+      // These two affine fixtures also have an independent CPU enclosure.
+      // Check the upload reached by preset resolution, not just its id.
+      const auto& view = regions::FrameContext::from(ctx.frame).producers.view->view3d;
+      const auto expected = plane_trial::plane_boxes(view, width, height);
+      ASSERT_TRUE(expected);
+      U checked = 0;
+      for (U i = 0; i < u.slots.size(); ++i) {
+        const auto& slot = u.slots[i];
+        if (slot.role != SlotSite::Role::Own) continue;
+        const auto& w = inst.works[slot.index];
+        if (w.fragment->slots.at(slot.component).role != "glyphs") continue;
+        const auto bytes = trace->bytes(*rec, i);
+        ASSERT_EQ(bytes.size(), expected->size() * sizeof(CardGlyph));
+        for (size_t k = 0; k < expected->size(); ++k) {
+          CardGlyph actual;
+          std::memcpy(&actual, bytes.data() + k * sizeof actual, sizeof actual);
+          auto ref = expected->at(k);
+          for (int j = 0; j < 4; ++j) {
+            EXPECT_FLOAT_EQ(actual.box[j], ref.box[j]);
+            ref.box[j] = actual.box[j];  // trial rounds to nearest, production outward
+          }
+          EXPECT_EQ(std::memcmp(&actual, &ref, sizeof actual), 0);
+        }
+        ++checked;
+      }
+      EXPECT_EQ(checked, 1u);
+    }
     if (cycle.capture_large) {
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];

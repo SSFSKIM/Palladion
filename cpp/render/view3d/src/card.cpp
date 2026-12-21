@@ -187,15 +187,19 @@ CardGlyphMap card_glyph_map(const double mvp[16], const float xf[6], std::uint32
   return m;
 }
 
-PlaneSupport::PlaneSupport(const double clip[16], uint32_t width, uint32_t height) {
+PlaneSupport::PlaneSupport(const double clip[16], uint32_t width, uint32_t height)
+    : half_size{.5 * width, .5 * height} {
   // N maps a plane point to (centred pixel x, centred pixel y, 1) times
   // clip W. Only the slopes of N^-1 and its last constant are needed.
-  const double x = .5 * width, y = .5 * height;
+  const double x = half_size[0], y = half_size[1];
   const double a = x * clip[0], b = x * clip[4], c = x * clip[12];
   const double d = -y * clip[1], e = -y * clip[5], f = -y * clip[13];
-  w[0] = clip[3];
-  w[1] = clip[7];
-  w[2] = clip[15];
+  for (int j = 0; j < 4; ++j) {
+    projection[j][0] = clip[j];
+    projection[j][1] = clip[4 + j];
+    projection[j][2] = clip[12 + j];
+  }
+  const auto& w = projection[3];
   const double det = a * (e*w[2] - f*w[1]) + b * (f*w[0] - d*w[2]) + c * (d*w[1] - e*w[0]);
   if (!det || !std::isfinite(det)) return;
   inverse[0][0] = (e*w[2] - f*w[1]) / det;
@@ -215,15 +219,18 @@ PlaneSupport::PlaneSupport(const double clip[16], uint32_t width, uint32_t heigh
   if (least > change) radius = .5 * least / (least - change) + .5;
 }
 
-void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves, const float raster[16]) const {
+void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves) const {
   if (!(radius > 0)) return;
   // A path-space bounding box can inflate without bound under shear.
   // Transform the quadratic controls first (two float4s per curve).
   double lo[2]{INFINITY, INFINITY}, hi[2]{-INFINITY, -INFINITY};
+  double path_lo[2]{INFINITY, INFINITY}, path_hi[2]{-INFINITY, -INFINITY};
   for (size_t i = 0; i < curves.size(); i += 8) {
     for (size_t j = i; j < i + 6; j += 2) {
       const double x = curves[j], y = curves[j+1];
       for (int k = 0; k < 2; ++k) {
+        path_lo[k] = std::min(path_lo[k], double(curves[j + k]));
+        path_hi[k] = std::max(path_hi[k], double(curves[j + k]));
         const double u = glyph.xf[k]*x + glyph.xf[k+2]*y + glyph.xfe[k];
         lo[k] = std::min(lo[k], u);
         hi[k] = std::max(hi[k], u);
@@ -231,6 +238,7 @@ void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves, const
     }
   }
   if (!(lo[0] < hi[0] && lo[1] < hi[1])) return;
+  const auto& w = projection[3];
   double max_w = w[2], min_w = w[2];
   for (int k = 0; k < 2; ++k) {
     max_w += std::max(w[k]*lo[k], w[k]*hi[k]);
@@ -257,16 +265,49 @@ void PlaneSupport::expand(CardGlyph& glyph, std::span<const float> curves, const
     box[i] = value;
   }
 
-  // Check the actual narrowed launch rectangle. Don't change the
-  // clipping policy: if any corner could cross W, near or far, leave
-  // the ordinary glyph in place. Lateral viewport clipping is fine.
-  for (double x : {box[0], box[2]}) for (double y : {box[1], box[3]}) {
-    auto row = [&](int j) { return raster[j]*x + raster[j+4]*y + raster[j+12]; };
-    auto magnitude = [&](int j) {
-      return std::abs(raster[j]*x) + std::abs(raster[j+4]*y) + std::abs(raster[j+12]);
+  // A long diagonal line can fill the viewport with empty launches
+  // in a plane-axis box. Keep a smaller stock quad if it already has
+  // the required margin. Apply the same displacement bound in path
+  // axes: the inverse numerator slopes become G^-1 (A - translation*g).
+  const double a = glyph.xf[0], b = glyph.xf[1], c = glyph.xf[2], d = glyph.xf[3];
+  const double det = a*d - b*c;
+  const double stock_area = std::abs(det) * (double(glyph.box[2]) - glyph.box[0]) * (double(glyph.box[3]) - glyph.box[1]);
+  const double plane_area = (double(box[2]) - box[0]) * (double(box[3]) - box[1]);
+  if (stock_area > 0 && stock_area < plane_area) {
+    auto enough = [&](int k, double r, double s) {
+      auto slope = [&](int axis) {
+        return (r * (inverse[0][axis] - glyph.xfe[0]*g[axis]) +
+                s * (inverse[1][axis] - glyph.xfe[1]*g[axis])) / det;
+      };
+      const double dx = slope(0), dy = slope(1);
+      auto pad = [&](double edge) { return scale * (std::abs(dx - edge*g[0]) + std::abs(dy - edge*g[1])); };
+      return glyph.box[k] <= path_lo[k] - pad(path_lo[k]) && glyph.box[k+2] >= path_hi[k] + pad(path_hi[k]);
     };
-    const double guard = 8 * std::numeric_limits<float>::epsilon() * (magnitude(2) + magnitude(3));
-    if (!(row(2) > guard && row(3) - row(2) > guard)) return;
+    if (enough(0, d, -c) && enough(1, -b, a)) return;
+  }
+
+  // The pixel map uses the double matrix but cardVertex uses its float
+  // copy. Bound rounding that copy plus the two products and additions
+  // of each clip coordinate by the magnitudes BEFORE cancellation.
+  // Keep half the 1/8-pixel slack for rasterization and require strict
+  // depth containment. Lateral viewport clipping alone is fine.
+  for (double x : {box[0], box[2]}) for (double y : {box[1], box[3]}) {
+    double q[4], error[4];
+    for (int j = 0; j < 4; ++j) {
+      const auto& row = projection[j];
+      const double u = row[0] * x, v = row[1] * y;
+      const double size = std::abs(u) + std::abs(v) + std::abs(row[2]);
+      if (!(size < .5 * std::numeric_limits<float>::max())) return;
+      q[j] = u + v + row[2];
+      error[j] = 8 * (std::numeric_limits<float>::epsilon() * size +
+                      std::numeric_limits<float>::min() * (1 + std::abs(x) + std::abs(y)));
+    }
+    const double least_w = q[3] - error[3];
+    if (!(q[2] > error[2] && q[2] + error[2] < least_w)) return;
+    for (int j = 0; j < 2; ++j) {
+      const double shift = error[j] + std::abs(q[j] / q[3]) * error[3];
+      if (!(half_size[j] * shift < least_w / 16)) return;
+    }
   }
   std::copy_n(box, 4, glyph.box);
   glyph.xf[0] = glyph.xf[3] = 1;

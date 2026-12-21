@@ -439,7 +439,7 @@ void detail::write_plane_glyphs(const PreparedView& p, const scene::FrameDescrip
       auto g = p.glyphs[card.first_glyph + j];
       const size_t first = size_t(g.loc[0]) * 8;
       const size_t end = *std::upper_bound(boundaries.begin(), boundaries.end(), first);
-      support.expand(g, std::span(p.curves).subspan(first, end - first), draw.mvp);
+      support.expand(g, std::span(p.curves).subspan(first, end - first));
       std::memcpy(out + size_t(j) * sizeof g, &g, sizeof g);
     }
   }

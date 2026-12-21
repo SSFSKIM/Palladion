@@ -26,10 +26,10 @@ std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t widt
 // one draw's glyphs. A zero radius means no safe expansion was found.
 struct PlaneSupport {
   PlaneSupport(const double clip[16], std::uint32_t width, std::uint32_t height);
-  void expand(CardGlyph&, std::span<const float> curves, const float raster[16]) const;
+  void expand(CardGlyph&, std::span<const float> curves) const;
 
  private:
-  double inverse[3][2]{}, w[3]{}, radius = 0;
+  double inverse[3][2]{}, projection[4][3]{}, half_size[2], radius = 0;
 };
 
 // Each view has its own glyph upload. Replace only the raster enclosures

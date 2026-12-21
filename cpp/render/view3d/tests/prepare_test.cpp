@@ -314,6 +314,43 @@ TEST(View3dPrepare, CardSupportFollowsTheCurrentProjectionAndKeepsClippedOrLitGl
   }
 }
 
+TEST(View3dPrepare, RetainsTightRotatedSupportAndRejectsUnsafeRasterCancellation) {
+  auto s = preset();
+  s.output_width = s.output_height = 64;
+  auto view = ortho();
+  view.frame_size = {64, 64};
+  view.steps.front().ortho_height = 64;
+  view.steps.front().view_from_world[12] = 1.5f;
+  scene::DescriptionBuilder b;
+  b.view(view);
+  auto line = square();
+  line.geometry = scene::GeometryRef::generated(
+      scene::make_path32({0, 1, 1, 1, 4}, {{-1024, 0}, {1024, 0}, {1024, 1}, {-1024, 1}}));
+  // A 45-degree rotation. Stock launches ~2051 x 4; the plane AABB
+  // covers the entire viewport even though those extra pixels are empty.
+  const float u = std::sqrt(.5f);
+  line.transform = {u, u, -u, u, 0, 0};
+  b.card({identity}, RadiometricDomain::DisplayReferred, {line}, 1);
+
+  // The inverse map puts the right edge at +.5. The float MVP loses
+  // the view's +1.5, making a one-pixel pad insufficient at this origin.
+  constexpr float big = 0x1p25f;
+  auto plane = identity;
+  plane[12] = -big - 8;
+  auto mark = plane_trial::squares(64, 64)->scene3->cards.front().content->draws.front();
+  mark.transform = {7, 0, 0, 1, big, -.5f};
+  b.card({plane}, RadiometricDomain::DisplayReferred, {mark}, 2);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
+  const auto p = prepare_view(*desc, s, {});
+  ASSERT_EQ(p.glyphs.size(), 2u);
+  std::vector<CardGlyph> upload(2);
+  detail::write_plane_glyphs(p, *desc, 0, std::as_writable_bytes(std::span(upload)));
+  for (size_t i : {0u, 1u})
+    EXPECT_EQ(std::memcmp(&upload[i], &p.glyphs[i], sizeof(CardGlyph)), 0) << i;
+}
+
 TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {
   scene::DescriptionBuilder b;
   b.view(ortho());
