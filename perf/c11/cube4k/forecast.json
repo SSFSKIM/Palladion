@@ -1,0 +1,42 @@
+{
+  "sources": {
+    "screen30/cube_shell.json": "1b1189fbe7f44e7853683f7f7a11de8ad1ac10cae6b1724a60dda6a647902fab",
+    "illustration-delivery.json": "7974e84c001f5c937dbecca1b221247b17724901af80f5520228295b2e4c994c",
+    "cube4k/inputs.json": "8800588f39719a38a0ea343e49206ed116226125c1df81fb2de89eb8db5830b3"
+  },
+  "host": "palladion-l4-spot2",
+  "order": [
+    "redraw.first",
+    "redraw.edit",
+    "write-cache.first",
+    "write-cache.edit"
+  ],
+  "primary": "original plus one edit through file close at 3840x2160; equal policy weight",
+  "matched": "apply the same factors to the new 1080p reference separately",
+  "illustration_ratios": [
+    1.34130838030925,
+    1.3586760322585656,
+    1.5322363203657656,
+    1.9635233895230793
+  ],
+  "predictions": {
+    "flat_ns": [
+      1343242990.5,
+      923069019,
+      1751482874,
+      1342207409.25
+    ],
+    "area_ns": [
+      5372971962.0,
+      3692276076,
+      7005931496,
+      5368829637.0
+    ],
+    "illustration_ns": [
+      1801703079.9493084,
+      1254151752.2357266,
+      2683685674.0414157,
+      2635455641.6535506
+    ]
+  }
+}

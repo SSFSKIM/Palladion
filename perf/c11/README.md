@@ -319,6 +319,33 @@ or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec
 before comparing rates, rather than accepting unequal images on trust.
 
+### Archiving a measured revision
+
+For a pilot with `--decode-quality` in validation and a verified original,
+use the accepted collection and its corresponding validation directory.
+This supports redraw vs write-cache, or redraw alongside both seeded
+controls (populate then ignore, populate then read). A seeded-only
+comparison has no direct original and cannot use this join.
+
+```sh
+tools/env python3 -B -m perf.c11.revision_archive "$RESULT" \
+  "$CHECK/$ROLE/c11-revision-check/artifacts/decode-quality" "$NEW_DIRECTORY"
+```
+
+This offline step binds both validation clips to the measured files,
+checks each K4 window's digest and the overlap, and preserves the
+incoming temporal difference at each join. It retains failures rather
+than turning a series of window verdicts into a whole-clip pass.
+`receipt.json` records the per-take route counts, file hashes, stage
+clocks, verification probe and the digest of `frames.json.gz` (the
+original and edit position series). Distinguish matching decoded samples
+from identical containers. Inspect the extract before publishing; keep
+the gate logs and observations separately. A compact receipt cannot
+attest isolation, re-decode a movie or reproduce an independent render.
+
+The [native cube comparison](cube4k/README.md) uses these receipts
+at two resolutions with a single frozen forecast.
+
 ## Lossless closed-part comparison (offline reader only)
 
 The [FFV1 reader](lossless.py) uses the same fixed-binary plan, mirrored
