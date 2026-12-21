@@ -29,7 +29,7 @@ call).
 from __future__ import annotations
 
 import bisect
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import scenelist as SL
 
@@ -146,15 +146,17 @@ class Owners:
         graph = slots if slots is not None else scene_list
         self._initial = graph._authored
         for w, ev in zip(graph.writes, scene_list.write_events, strict=True):
-            item = getattr(w.animation, "item", None)
-            for x in w.removed_from:
-                if _is_owner(x):
-                    self._edit(Edge(x, None, w.source, w.target, item, ev))
-            if _is_owner(w.owner):
-                self._edit(Edge(w.owner, w.index, w.source, w.target, item, ev))
-            self._upto.append(len(self.edges))
+            self.record(w, getattr(w.animation, "item", None), ev)
         order = scene_list.applied
         self._concurrent = order is not None and order.concurrent
+
+    def record(self, w, item, event):
+        for x in w.removed_from:
+            if _is_owner(x):
+                self._edit(Edge(x, None, w.source, w.target, item, event))
+        if _is_owner(w.owner):
+            self._edit(Edge(w.owner, w.index, w.source, w.target, item, event))
+        self._upto.append(len(self.edges))
 
     def _edit(self, e: Edge) -> None:
         self.edges.append(e)
@@ -300,6 +302,69 @@ class Owners:
         return out
 
 
+def write_slot(slots, entries, source, target, animation):
+    """Structural edits are independent of visibility and transient selections."""
+    for h in entries:
+        if id(h) not in slots.get_mobject_family_members():
+            slots.add(h)
+    if id(source) not in slots.get_mobject_family_members():
+        slots.mobjects.append(source)
+    slots.replace(source, target, animation)
+
+
+def held_selection(h, lookup):
+    """A named matrix row/column selects slots of the matrix's entry list.
+    An ordinary VGroup selects identities, never its members' other parents."""
+    held = lookup(h)
+    if held is not None or (owner := vars(h).get("_slot_owner")) is None:
+        return held
+    whole = lookup(owner)
+    if whole is None:
+        return None
+    authored = _members_now(h)
+    index = {id(m): i for i, m in enumerate(whole.authored)}
+    current = dict(whole.slots)
+    members = tuple(current[index[id(m)]] if id(m) in index else m for m in authored
+                    if id(m) not in index or index[id(m)] in current)
+    return replace(whole, authored=authored, members=members)
+
+
+class SequentialSlots:
+    """The compile's structural writes at cuts ordered by the script itself.
+    No step through frames, no search through lists of Python parents."""
+
+    def __init__(self, manim):
+        graph = SL.SceneList(manim.mobjects, manim.foreground, members=_members_now)
+        self.owners = Owners(graph)
+        self.held = {}
+        self.views = {}
+
+    def change(self, item, entries):
+        graph = self.owners.scene_list
+        n = len(graph.writes)
+        write_slot(graph, entries, item.mobject, item.target_mobject, None)
+        for write in graph.writes[n:]:
+            self.owners.record(write, item, n)
+        self.held = self.owners.final()
+        self.views.clear()
+
+    def view(self, h):
+        from palladion.mobject.collection import projection
+
+        if not self.held or h.node is not None:
+            return h
+        if id(h) in self.views:
+            return self.views[id(h)][1]
+        held = held_selection(h, lambda x: self.held.get(id(x)))
+        old = _members_now(h)
+        now = tuple(self.view(m) for m in (old if held is None else held.members))
+        if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
+            return h
+        result = projection(h, now)
+        self.views[id(h)] = h, result
+        return result
+
+
 def table(compiler) -> Owners:
     """Index structural writes at the compile's ordered action boundaries."""
     scene = compiler.s
@@ -346,14 +411,8 @@ def table(compiler) -> Owners:
         if mark is not None and getattr(item, "introducer", False):
             entries.setdefault(mark[0], []).extend(getattr(item, "_subjects_given", item.mobjects))
     for i, write in enumerate(sl.writes):
-        for h in entries.get(i, ()):
-            if id(h) not in slots.get_mobject_family_members():
-                slots.add(h)
-        if id(write.source) not in slots.get_mobject_family_members():
-            # A standalone morph can introduce a target without an owner.
-            slots.mobjects.append(write.source)
         try:
-            slots.replace(write.source, write.target, write.animation)
+            write_slot(slots, entries.get(i, ()), write.source, write.target, write.animation)
         except SL.ManimRaises:
             # The source was reachable immediately before the edit. The
             # search lost it by taking the target (its ancestor) out first.

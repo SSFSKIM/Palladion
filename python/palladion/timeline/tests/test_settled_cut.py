@@ -286,3 +286,88 @@ def test_a_copied_live_endpoint_is_still_protected_against_a_base_edit():
     s.wait(.1)
     with pytest.raises(DiagnosticError, match="get_end.*constant geometry"):
         s.to_wire()
+
+
+def test_an_offstage_selection_holding_the_target_is_not_a_replacement_owner(pld_ir):
+    old, new = P.Dot(), P.Dot(key="new")
+    mate = P.Dot(P.RIGHT, key="mate")
+    selection = P.VGroup(new, mate)
+    s = P.Scene(fps=10)
+    s.add(old, mate)
+    s.play(P.ReplacementTransform(old, new))
+    np.testing.assert_allclose(selection.get_center(), .5 * P.RIGHT, atol=1e-9)
+    s.play(selection.animate.shift(P.UP))
+    positions = new.get_center(), mate.get_center()
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for key, pose in zip(("new", "mate"), positions):
+        np.testing.assert_allclose(pose, center(ev, key), atol=1e-9)
+
+
+@pytest.mark.parametrize("kind", ["group", "matrix", "matrix-late"])
+def test_replace_an_entry_move_the_row_then_read_row_mate_and_occupant(pld_ir, kind):
+    from palladion.ir.schema_fb import PropertyId
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    from .test_animate import Played
+
+    with using_measure_provider(FakeStructures()):
+        old, mate = P.Dot(P.LEFT), P.Dot(P.RIGHT, key="mate")
+        new = P.Dot(P.DOWN, key="new")
+        owner = P.VGroup(old, mate) if kind == "group" else P.MobjectMatrix([[old, mate]])
+        initial = mate.get_center()
+        row = owner if kind == "group" else owner.get_rows()[0]
+        s = P.Scene(fps=10)
+        s.add(owner)
+        s.play(P.ReplacementTransform(old, new, key="swap"))
+        if kind == "matrix-late":
+            row = owner.get_rows()[0]
+        s.play(row.animate(key="move").shift(P.UP))
+        positions = row.get_center(), mate.get_center(), new.get_center(), row.copy().get_center()
+        s.wait(.1)
+        if kind == "group":
+            ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+            left, right = center(ev, "new"), center(ev, "mate")
+        else:
+            ev = Played(s, "swap", "move")
+
+            def move(key):
+                return np.array(ev.model.value(ev.model.node(key), PropertyId.Translation, 20, ev.spans,
+                                                unset=(0, 0, 0)))
+
+            left, right = P.DOWN + move("new"), initial + move("mate")
+        np.testing.assert_allclose(left, P.ORIGIN, atol=1e-9)
+        np.testing.assert_allclose(right, initial + P.UP, atol=1e-9)
+        np.testing.assert_allclose(positions, [(left + right) / 2, right, left, (left + right) / 2], atol=1e-9)
+
+
+def test_replace_a_typeset_matrix_entry_then_move_its_row_and_column():
+    from palladion.ir.schema_fb import PropertyId
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    from .test_animate import Played
+
+    with using_measure_provider(FakeStructures()):
+        owner = P.Matrix([[1, 2], [3, 4]], key="m")
+        old, mate, below, other = owner.get_entries()
+        row, column = owner.get_rows()[0], owner.get_columns()[0]
+        new = P.MathTex("5", key="new").move_to(old)
+        members = new, mate, below, other
+        centers = np.array([m.get_center() for m in members])
+        starts = np.array([m.node.translation for m in members])
+        s = P.Scene(fps=10)
+        s.add(owner)
+        s.play(P.ReplacementTransform(old, new, key="swap"))
+        s.play(row.animate(key="row").shift(P.UP))
+        s.play(column.animate(key="column").shift(P.RIGHT))
+        positions = np.array([m.get_center() for m in members])
+        row_center = row.get_center()
+        s.wait(.1)
+        ev = Played(s, "swap", "row", "column")
+        ends = [ev.model.value(ev.model.node(m.key), PropertyId.Translation, 30, ev.spans) for m in members]
+        motion = np.array(ends) - starts
+        np.testing.assert_allclose(motion, [P.UP + P.RIGHT, P.UP, P.RIGHT, P.ORIGIN], atol=1e-9)
+        np.testing.assert_allclose(positions, centers + motion, atol=1e-9)
+        np.testing.assert_allclose(row_center, positions[:2].mean(0), atol=1e-9)

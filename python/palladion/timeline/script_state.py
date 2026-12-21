@@ -339,7 +339,9 @@ class ScriptState:
         self.pinned: list = []  # every real a shadow or a mark names, alive as long as the state
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
-        self._replacements: dict[int, list] = {}  # authored member -> possible later occupants
+        self._occupants = None  # ownership graph, lazy until the first ordered replacement
+        self._introductions = []
+        self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
         self.plays = 0  # the plays applied
         self._frozen: list[dict] = []  # parallel scopes: id(real) -> its shadow as the scope began
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
@@ -386,7 +388,7 @@ class ScriptState:
         from palladion.mobject.handle import Mobject
 
         if isinstance(v, Mobject):
-            return self.state(v)
+            return self.state(self._occupants.view(v) if self._occupants is not None else v)
         if isinstance(v, list):
             return [self.mapped(x) for x in v]
         if isinstance(v, tuple) and any(isinstance(x, Mobject) for x in v):
@@ -434,8 +436,9 @@ class ScriptState:
         self.pinned.append(real)
 
     # -- a play ------------------------------------------------------------------------
-    def _slots(self, leaves) -> None:
-        """Conservative counterpart of Lens.at before timing and presence are solved.
+    def _slots(self, play, leaves) -> None:
+        """Apply ordered structural changes; fall back to possible occupants
+        where determining the order would require solving the timeline.
 
         A replacement may edit one of several lists holding the same member,
         or remove the target from a different list. Never pick a list here.
@@ -446,6 +449,25 @@ class ScriptState:
         from palladion.morph.transform import ReplacementTransform
 
         from .lens import can_project_slots, slot_sources
+        from .owners import SequentialSlots
+        from .scenelist import ManimRaises, Unmodelled
+
+        for leaf in leaves:
+            item = leaf.item
+            if getattr(item, "introducer", False):
+                self._introductions.extend(getattr(item, "_subjects_given", item.mobjects))
+        scene = self._scene()
+        if (type(play) is ReplacementTransform and not self._replacements and scene.frame_clock != "manim"
+                and not scene._manim.members):
+            if self._occupants is None:
+                self._occupants = SequentialSlots(scene._manim)
+            try:
+                self._occupants.change(play, self._introductions)
+            except (ManimRaises, Unmodelled):
+                pass  # the compile gives the list-order diagnostic
+            else:
+                self._introductions.clear()
+                return
 
         for leaf in leaves:
             item = leaf.item
@@ -491,7 +513,7 @@ class ScriptState:
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
-        self._slots(acting)
+        self._slots(item, leaves)
         if len(acting) > 1:
             why = self._apart(acting)
             if why is not None:
@@ -664,6 +686,10 @@ class ScriptState:
                     self.updated.setdefault(id(real), self.plays)
                     self.pinned.append(real)
             return
+        if self._occupants is not None:
+            from .lens import at_script_cut
+
+            item = at_script_cut(item, self._occupants)
         out.append(_Leaf(item, self._decide(item, end)))
 
     def _decide(self, item, end) -> "_Decision":
@@ -885,6 +911,8 @@ class ScriptState:
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
             remedy = _EARLIER if earlier else ""
         for op in d.operands if why is None else ():
+            if self._occupants is not None:
+                op = self._occupants.view(op)
             if self._operand_unknown(op, fields=leaf.cut is None):
                 earlier = self._left(op)
                 why = f"reads {op!r}, which {earlier or 'an updater moves, so its state at this line is not known here'}"
@@ -1071,6 +1099,13 @@ class ScriptState:
         took is refused before it starts, so such a handle's state is its base."""
         if not self.plays or self._scene() is None:
             return None
+        if self._occupants is not None and h.node is None:
+            view = self._occupants.view(h)
+            if view is not h:
+                there = self.answer(view, name, inside_edit=inside_edit, copy_memo=copy_memo)
+                if copy_memo is not None:
+                    copy_memo[id(h)] = there
+                return view if there is None else there
         for scope in reversed(self._frozen):  # a port inside a parallel scope: as the scope began
             got = scope.get(id(h))
             if got is not None:

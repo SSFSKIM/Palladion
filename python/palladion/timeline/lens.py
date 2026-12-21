@@ -230,7 +230,9 @@ class Lens:
                 answers[key] = None
                 seen.remove(key)
                 return None
-            held = self.compiler.owners.held(item, origin, kind)
+            from .owners import held_selection
+
+            held = held_selection(origin, lambda h: self.compiler.owners.held(item, h, kind))
             old = tuple(members_now(base))
             children = old
             if held is not None and (version is None or len(held.edges) > version.edits):
@@ -661,6 +663,29 @@ def slot_sources(root, replaced):
     """Only an enclosing collection can address a changed slot. Naming
     the original member directly still names that member."""
     return (m for m in _family(root) if m is not root and id(m) in replaced)
+
+
+def at_script_cut(item, slots):
+    """Re-record a leaf against the projected operands without changing
+    the actual animation or registering the projection as a parent."""
+    import copy
+
+    from palladion.mobject.handle import settling
+    from palladion.mobject.plain_reads import Off
+
+    if not can_project_slots(item):
+        return item
+    views = {id(h): slots.view(h) for h in _operands(item)}
+    if not any(id(v) != k for k, v in views.items()):
+        return item
+    with settling(), Off():
+        local = copy.copy(item)
+        replay = getattr(local, "_replay_views", None)
+        if replay is not None:
+            replay(views)
+        vars(local)["mobjects"] = tuple(views.get(id(h), h) for h in item.mobjects)
+        vars(local).update((k, views[id(v)]) for k, v in vars(item).items() if id(v) in views)
+        return local
 
 
 def prepare_items(items):
