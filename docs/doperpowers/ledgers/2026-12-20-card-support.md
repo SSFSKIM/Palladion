@@ -677,3 +677,33 @@ Vulkan result: the latter needs explicit on-demand pixel and motion
 jobs on the landing tree. The card arm is still a test witness;
 the ink path is opt-in with dense fallback. No timing or default
 change follows from this receipt.
+
+### Vulkan on the thirty-ninth composition (#623)
+
+Verified run `20261221-185704-t39-7931330-6286` at clean commit
+`793133054fa7c813c02e68600ff50b3fae2ba026`, Git tree
+`3bb8f0044f1b876485c187c946427a047d05333f`. This is the landing
+candidate, **not** the earlier Metal tree. It contains #612 via
+`9317fb291`; all eleven paths match `9136ec64b` exactly. The
+composition also retains the updated admission retry helper from
+main in view3d/tests/scratch.h.
+
+Checked the tested pin, final summary and each L4 status against
+the commit. Build, graph-check, n4-view3d-pixels and n4-motion
+passed on palladion-l4-spot2. No dirty state, mid-run change,
+lost jobs or gate errors. All 26 distinct Vulkan XML cases ran
+to completion without errors, failures or skips: 20 GraphCheck
+cases plus the same six cases as the earlier combined Metal run:
+
+* ViewControl: LegacyOverlayAfterOverlayFree,
+  FourMoversWithFixedCameraAndCards, DeepColourAndOpeningPick.
+* RegionsGpu: ClusteredSubmissionPreservesColourAndOriginalIds,
+  LocalInkOverStaticAndMovingViews,
+  OrderedLocalCompositeMatchesEveryDisplayWordAndId.
+
+The coordinator reports that the L4 alias moved to a replacement
+machine during wake. This receipt establishes these jobs on that
+run, not continuity with the prior landing's machine or validation
+by the next premerge. It establishes neither a merge nor a Metal
+run on this composed tree. The card witness and opt-in ink scope
+are unchanged.
