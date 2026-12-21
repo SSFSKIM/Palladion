@@ -378,6 +378,7 @@ void streamPlayback(const char* centres,const char* sides,const std::function<vo
 #else
 #include "parallax-witness.h"
 #include "parallax-nearby.h"
+#include "parallax-soft.h"
 int main(int argc,char** argv)try{
     using namespace room;
     const bool inspect=argc==4&&std::string(argv[3])=="--witness";
@@ -388,6 +389,11 @@ int main(int argc,char** argv)try{
     ink::timeControls();
     parallax::exactLightControls();
     const World w(std::cin);
+    if(argc==3&&std::string(argv[1])=="--estimate"){
+        refine::soft::estimate(w,argv[2]);
+        std::cout<<"PASS estimate frames=2 versions=2 rate=24\n";
+        return 0;
+    }
     if(argc==3&&std::string(argv[1])=="--bracket"){
         refine::nearby::bracket(w,argv[2]);
         std::cout<<"PASS bracket pairs=5 rate=24\n";
