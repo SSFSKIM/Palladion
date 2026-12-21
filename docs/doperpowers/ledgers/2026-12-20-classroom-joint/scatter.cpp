@@ -333,6 +333,10 @@ inline void run(const World& w,char** files){
 }
 } // namespace room::scatter
 
+#ifdef PQ_HISTORY
+#include "return.h"
+#endif
+
 int main(int argc,char** argv)try{
     using namespace room::scatter;
     room::check(argc==6,"expected COLD PATCH1 PATCH2 FRESH1 FRESH2");
@@ -342,7 +346,11 @@ int main(int argc,char** argv)try{
     rowControls();sourceControls();shadeControls();pickControls();filmControls();pictureControls();
     opaqueControls();openingControls();
     const room::World w(std::cin);
+#ifdef PQ_HISTORY
+    room::scatter::history::run(w,argv+1);
+#else
     run(w,argv+1);
+#endif
     room::boundary::packedControls(w);
     rusage usage{};
     room::check(!getrusage(RUSAGE_SELF,&usage),"scatter RSS");
