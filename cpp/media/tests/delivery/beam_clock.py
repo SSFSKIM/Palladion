@@ -1,6 +1,8 @@
 """Private B shutter source. Fresh PLD_CUT_EXPORT; one pinned CPU under the guest guard.
 Generate CLOCK before the earlier dense eight-tick control FRESH1. Recheck
 --verify [CLOCK FRESH1] on the same ordered paths before launching playback.
+For the independent 48-left stream, use a separate fresh PLD_CUT_EXPORT
+and prefix both generation and verification with --nested.
 """
 import json
 import os
@@ -57,7 +59,14 @@ def verify(paths):
           "manifest_B", binding.stat().st_size, "recheck_B", sum(v[0] for v in pins.values()), flush=True)
 
 
-def proof(out):
+def proof(out, batch):
+    # A miswired target could pass the eight shared poses at either rate.
+    # Check the actual grouping on both sides before binding the export.
+    slices = re.findall(r"^clockSlices frame=(\d+) groups=(\d+) poses_per_group=(\d+) ", out, re.M)
+    need([(int(f), int(n), int(k)) for f, n, k in slices] ==
+         [(f, SETTINGS["poses"] // batch, batch) for f in SETTINGS["frames"]],
+         "wrong clock rate or regrouping")
+
     def pair(label):
         matches = re.findall(r"^"+label+r" frame=(\d+) digest=([0-9a-f]{64})$", out, re.M)
         need([int(f) for f, _ in matches] == SETTINGS["frames"], "missing proof or wrong timeline")
@@ -101,7 +110,7 @@ def main(root):
         print(result.stdout, end="", flush=True)
         result.check_returncode()
         need("PASS clock "+mode in result.stdout.splitlines(), "incomplete "+mode)
-        return proof(result.stdout)
+        return proof(result.stdout, 16 if mode == "send" else 8)
 
     sent = run("send")
     pins = {"CLOCK": fingerprint(clock)}
@@ -138,10 +147,15 @@ if __name__ == "__main__":
          EXPORT.resolve() != Path("/tmp"), "private absolute export directory")
     need(sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1 and
          os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned CPU and nice 18 required")
-    if sys.argv[1:2] == ["--verify"]:
-        verify(sys.argv[2:] or [EXPORT/name for name in FILES])
+    args = sys.argv[1:]
+    if args[:1] == ["--nested"]:
+        args = args[1:]
+        SENDER = BUILD / "bin/pq-beam-clock48"
+        SETTINGS = dict(SETTINGS, poses=48)
+    if args[:1] == ["--verify"]:
+        verify(args[1:] or [EXPORT/name for name in FILES])
     else:
-        need(not sys.argv[1:], "usage: beam_clock.py [--verify [CLOCK FRESH1]]")
+        need(not args, "usage: beam_clock.py [--nested] [--verify [CLOCK FRESH1]]")
         tmp = Path(os.environ["TMPDIR"])
         need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
         need(all(p.is_file() for p in (CPU, SENDER, DAEMON, IR)), "missing binaries")

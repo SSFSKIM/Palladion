@@ -39,7 +39,16 @@ namespace t=render::tier0;
 namespace wire=pqbeam::time;
 using pqbeam::Record;
 using Tick=std::int64_t;
-constexpr int A=200,N=2,S=128,K=8,W=1920,H=1080;
+constexpr int A=200,N=2,K=8,W=1920,H=1080;
+#ifdef PQ_CLOCK_48
+constexpr int S=48;
+using ClockReader=wire::Reader48;
+using ClockWriter=wire::Writer48;
+#else
+constexpr int S=128;
+using ClockReader=wire::Reader;
+using ClockWriter=wire::Writer;
+#endif
 constexpr int Batch=16;
 static_assert(S%Batch==0);
 constexpr int X=918,Y=344,Width=16,Height=90,M=Width*Height;
@@ -150,7 +159,7 @@ struct Steps {
 
 void send(const eval::SceneEvaluator& e,const char* path) {
   need(!std::filesystem::exists(path),"existing CLOCK");
-  wire::Writer out(path);
+  ClockWriter out(path);
   pqbeam::TimeHistory history;
   t::ThreadPool pool(1);
   t::StripBuilder builder(pool);
@@ -219,14 +228,14 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control,ch
   int first=-1;
   const auto old=pqbeam::load(control,first);
   need(first==A && old.size()==180*90,"wrong reference");
-  const wire::Reader src(path);
+  const ClockReader src(path);
   size_t checked=0;
   for (int f=0;f<N;++f) {
     const auto ticks=clock_for(e,A+f,S);
     const auto coarse=clock_for(e,A+f,K);
     // Repartition without rendering, in a fresh process. Phase 0
     // contains exactly the prior eight left edges and must reproduce
-    // their ordinary SDK frame key, not a putative 128-step key.
+    // their ordinary SDK frame key, not a putative dense key.
     Steps steps;
     constexpr int stride=S/K;
     for (int phase=stride-1;phase>=0;--phase) {
@@ -245,6 +254,19 @@ void audit(const eval::SceneEvaluator& e,const char* path,const char* control,ch
       proof.add(ticks[j],[&](int i)->const Record&{return src.at(i,f,j);});
     }
     proof.report(A+f);
+#ifdef PQ_CLOCK_48
+    // All odd positions are 24mid. Independently locate the eight
+    // pilot midpoints using the SDK's 16-left clock. Neither this check
+    // nor playback needs an interpolated sample or another realization.
+    const auto pilotGrid=clock_for(e,A+f,2*K);
+    need(src.tick(f,0)==e.grid().frame_start(A+f),"nested opening");
+    for (int k=0;k<K;++k) {
+      const int j=src.index(f,pilotGrid[2*k+1]);
+      need(j==2*(3*k+1)+1 && src.tick(f,j)==pilotGrid[2*k+1],"nested 8mid in 24mid");
+    }
+    std::cout<<"clockNested frame="<<A+f<<" opening="<<src.tick(f,0)
+             <<" pilot="<<K<<" final="<<S/2<<" complement="<<S/2-K<<'\n';
+#endif
     for (int k=0;k<K;++k) {
       const int j=src.index(f,coarse[k]);
       need(j==k*(S/K) && src.tick(f,j)==coarse[k],"8-left tick missing");
@@ -281,7 +303,11 @@ int main(int argc,char** argv) try {
   if (produce) send(*e,argv[4]);
   else {
     audit(*e,argv[4],argv[5],argv+6);
+#ifdef PQ_CLOCK_48
+    pqbeam::time::controls48();
+#else
     pqbeam::time::controls();
+#endif
     pqbeam::clockControls();
   }
   struct rusage ru{};
