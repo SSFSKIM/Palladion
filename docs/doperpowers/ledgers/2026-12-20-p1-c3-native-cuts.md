@@ -18,19 +18,6 @@ The first invocation per original took 631–754 ms. Each version produced one p
 
 On this shared host, starting each edit from source without a warm SDK bytecode cache took 1051–1152 ms (row medians). A separate CPython 3.12 import trace put `import palladion` alone at 733 ms from source versus 199–201 ms with warm bytecode. Measure edit latency with the actual authoring process; a change to the native build alone cannot recover most of this time. These are development measurements, not timed C11 results.
 
-### Startup and parallel builds (2026-12-21)
-
-On the 16-vCPU Linux host palladion-eng2 under a host hold, compare `OPENBLAS_NUM_THREADS=1` with the variable unset at b6bff0ed1. Each run starts a fresh Python 3.12.13 process (NumPy 2.5.5, scipy-openblas), with warm bytecode and the same private release daemon and cache. Run `python3 examples/live_tangent/scene.py --build --out <scratch>` with the matching `PALLADION_PLD_IR` available. Warm both arms twice, then alternate which goes first across ten pairs.
-
-| OpenBLAS setting | Median wall | Median child CPU (user + system) |
-|---|---:|---:|
-| Unset | 436.72 ms | 2,073.28 ms |
-| One thread | 422.60 ms | 413.82 ms |
-
-One thread finished sooner in all ten pairs. CPU is the fresh process and its waited-for children, not total system or GPU work. All twenty builds produced one package digest. Separately, both presence modes gave unchanged versionless wire digests for all six scenes supported on that base. For a batch of similarly small scenes sharing Linux cores, try `OPENBLAS_NUM_THREADS=1 tools/env python3 examples/live_tangent/scene.py --build --out preview`. Do not infer a default for large matrix products, other BLAS implementations or a speedup in the renderer.
-
-A separate experiment deferred NumPy random initialization. Median paired wall saving was only 7.41 ms in 16 pairs on the same shot. Discarded: first use inside process-wide bake and updater guards widened a [concurrency hazard](https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7910592694). Keep simultaneous builds in separate processes.
-
 ## Timing edits and clock migration
 
 On the same Linux build, wrap each original timeline above in a sequence with a preceding wait of 7 frames, then separately 31 frames, at 30 fps. Rebuild and compare the single-step frame keys starting at that offset. All **2,306 of 2,306** positions retained their keys. Each cut grew by exactly the wait and no more.
@@ -43,4 +30,17 @@ A clock change is different from a whole-frame shift. In private copies of the e
 - On Metal, compare a 640×360 preview rendered in order against a fresh daemon per scene, with no Python on its path, no frame cache or reuse, validation enabled. Request a middle frame first, then every other frame in a shuffled order (Python Random seed 734). Compare frame and render keys, raw-frame BLAKE3 and the full RGBA bytes against the decompressed sequential frames.
 - like_terms (first 95), matrix_slot (46) and ranked_dice (168) used the #585 scene packages. live_tangent (81) and odd_sum (75) were rebuilt from #587 sources. All used the same local #584 release engine, not a claim about the integrated device build. All 1,153 frames were identical to their respective sequential renders; zero typesetting calls or backend errors during seeking.
 
-The Linux build, unit and C3 SDK jobs passed on e04b26e6d. The all-scene paired sweep, motion review of the integrated revisions and final recomposition remain separate checks.
+The Linux build, unit and C3 SDK jobs passed on e04b26e6d. The later 17-scene sweep at b7ffdc068 (run `20261221-123827-thirty-eighth-landing-b7ffdc0-83653`, `examples-xbackend`) passed 6,087/6,087 positions, 480 identical, 66 excepted (all in `expr_surface`). This is a paired Metal/Vulkan result, not an overall premerge pass: the separate examples job exceeded the artifact cap. It predates #622’s new scene and unit labels. Motion review of integrated revisions and final recomposition remain separate checks.
+
+## Startup and parallel builds (2026-12-21)
+
+On the 16-vCPU Linux host palladion-eng2 under a host hold, compare `OPENBLAS_NUM_THREADS=1` with the variable unset at b6bff0ed1. Each run starts a fresh Python 3.12.13 process (NumPy 2.5.5, scipy-openblas), with warm bytecode and the same private release daemon and cache. Run `python3 examples/live_tangent/scene.py --build --out <scratch>` with the matching `PALLADION_PLD_IR` available. Warm both arms twice, then alternate which goes first across ten pairs.
+
+| OpenBLAS setting | Median wall | Median child CPU (user + system) |
+|---|---:|---:|
+| Unset | 436.72 ms | 2,073.28 ms |
+| One thread | 422.60 ms | 413.82 ms |
+
+One thread finished sooner in all ten pairs. CPU is the fresh process and its waited-for children, not total system or GPU work. All twenty builds produced one package digest. Separately, both presence modes gave unchanged versionless wire digests for all six scenes supported on that base. For a batch of similarly small scenes sharing Linux cores, try `OPENBLAS_NUM_THREADS=1 tools/env python3 examples/live_tangent/scene.py --build --out preview`. Do not infer a default for large matrix products, other BLAS implementations or a speedup in the renderer.
+
+A separate experiment deferred NumPy random initialization. Median paired wall saving was only 7.41 ms in 16 pairs on the same shot. Discarded: first use inside process-wide bake and updater guards widened a [concurrency hazard](https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7910592694). Keep simultaneous builds in separate processes.
