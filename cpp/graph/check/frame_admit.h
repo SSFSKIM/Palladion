@@ -90,11 +90,12 @@ struct HeldOthers {
   std::uint64_t frames = 0, bytes = 0;  // bytes: their reservations (Frame::reserved)
 };
 
+// A diagnostic: its time is wait time (the harness waiting for room), never work time.
 inline std::string roomWaitsLine(const RoomWaits& w) {
-  char b[200];
+  char b[240];
   std::snprintf(b, sizeof b,
                 "[graph-check] room waits %llu (%llu calls), LoansEnd redos %llu, reclaim rounds that freed %llu, "
-                "%.1f ms in all",
+                "%.1f ms of wait time in all (a diagnostic, not work time)",
                 (unsigned long long)w.waits, (unsigned long long)w.calls, (unsigned long long)w.loan_redos,
                 (unsigned long long)w.freed_rounds, w.ms);
   return b;
@@ -254,7 +255,7 @@ class RoomWait {
     char f[400];
     std::snprintf(f, sizeof f,
                   " (limit %llu, used %llu, held >= used + idle = %llu, idle %llu, pending frees %llu; obstacle %s, "
-                  "ticket %llu bytes; %.1f ms waited over %llu rounds)",
+                  "ticket %llu bytes; %.1f ms of wait time over %llu rounds, a diagnostic, not work time)",
                   (unsigned long long)p.limit, (unsigned long long)p.used, (unsigned long long)(p.used + p.idle),
                   (unsigned long long)p.idle, (unsigned long long)p.pending_frees, obstacleName(r.obstacle()),
                   (unsigned long long)r.bytes(), ms(), (unsigned long long)rounds_);
