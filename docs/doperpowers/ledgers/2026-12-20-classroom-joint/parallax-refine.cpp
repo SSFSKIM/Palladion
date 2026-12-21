@@ -152,7 +152,8 @@ void verifyPackets(const char* full,const char* centre,const char* side){
 
 // Chronological control: independent stock geometry, current All and
 // unbroken resolve, with no path table, lighting cache or stored centres.
-Image fresh(const World& w,const auto& src,const vector<Pixel>& sites,int f,int n,const char* name){
+Image fresh(const World& w,const auto& src,const vector<Pixel>& sites,int f,int n,const char* name,
+            const std::function<void(int,int,const Light&)>& audit={}){
     Film film(n);
     boundary::Geometry geometry;
     beam_trial::Cost cost;
@@ -176,6 +177,7 @@ Image fresh(const World& w,const auto& src,const vector<Pixel>& sites,int f,int 
                 if(hard[i])x=cost.apply(w,c,sites[i],sweep::edges(src.at(i,f,k)),cells[i].pieces,m);
                 else x=cost.whole(w,c,sites[i],cells[i].cut.whole);
             }
+            if(audit)audit(j,i,x);
             film.add(i,rows[i].screen,x);
         }
     }
@@ -333,6 +335,7 @@ void run(const World& w,const Reader& reference,const Reader48& src){
 
 #ifdef PQ_STREAM_CLOCK
 #include "parallax-display.h"
+#include "parallax-revise.h"
 void streamPlayback(const char* centres,const char* sides,const std::function<void(bool)>& emit){
     using namespace room::refine;
     const room::World w(std::cin);

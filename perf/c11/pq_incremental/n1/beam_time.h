@@ -20,6 +20,11 @@ template<int steps> inline size_t slot(int f,int j){
     return size_t(f*steps+j);
 }
 
+template<int steps> inline void header(tape::Reader& r){
+    demand(r.get(4)==magic&&r.get(4)==200&&r.get(2)==frames&&r.get(2)==steps&&
+           r.get(2)==918&&r.get(2)==344&&r.get(2)==16&&r.get(2)==90);
+}
+
 // Apply one pose to its preceding decoded slab. A new frame starts
 // from blank records. A gap means exact repeat, never missing data.
 inline int64_t restore(tape::Reader& r,int f,int j,std::span<Record> dst){
@@ -168,8 +173,7 @@ template<int steps> class ClockReader {
     ClockReader(detail::View data,bool log){
         using namespace detail;
         tape::Reader r{data,{}};
-        demand(r.get(4)==magic&&r.get(4)==200&&r.get(2)==frames&&r.get(2)==steps&&
-               r.get(2)==918&&r.get(2)==344&&r.get(2)==16&&r.get(2)==90);
+        header<steps>(r);
         rows.resize(poses*sites);
         size_t fans=0;
         storage=sizeof(*this)+rows.capacity()*sizeof(Record);
