@@ -82,6 +82,7 @@ struct Brush {
         return id==target&&eligible(initial,m)&&m.rough>=0&&m.rough<=1&&
                (adjustable||m.rough==initial.rough);
     }
+    bool changesLighting(Material,Material)const{return true;}
     static void controls(){
         Material m{{1,.5,.25},{.1,0,0},.5,.35};
         Brush test(12,m,1,3,2,true);
@@ -99,6 +100,14 @@ struct Brush {
         curved::insist(test.accepts(12,smooth),"adjustable brush refused polish");
         curved::insist(test.unlit==1&&test.ops.size()==4,"lost unlit operation");
         curved::insist(reserved==test.terms.data(),"sealing duplicated live terms");
+        Brush dark(12,m,1,1,0,true);
+        dark.begin({0,0});
+        dark.capture(0,12,m,view*(-1),view);
+        dark.end();
+        dark.seal();
+        auto paint=smooth;paint.base.x=.25;
+        curved::insist(!dark.changesLighting(m,smooth)&&dark.changesLighting(m,paint)&&
+                       test.changesLighting(m,smooth),"roughness replay revisited a dark target");
     }
     void report(long changed)const{
         cout<<"brush id="<<target<<" selected="<<count<<" changed="<<changed
