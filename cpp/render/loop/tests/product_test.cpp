@@ -230,6 +230,7 @@ struct EngineTestPeer {
     Path path;
     Key first = 0, making = 0;
     std::shared_ptr<gpu::Product> tail;
+    std::array<std::weak_ptr<gpu::Product>, 4> created;
     const auto arm = [](Obstacle o) {
       if (o == Obstacle::Root) return Wait::Budget;
       if (o == Obstacle::Device) return Wait::Device;
@@ -266,26 +267,57 @@ struct EngineTestPeer {
         if (!p.pins.contains({index(k), g})) throw std::runtime_error("unbacked pin");
       if (p.pins.size() != walk.pins.size()) throw std::runtime_error("unaccounted pin");
       path.asks.push_back(p);
+      if (p.acquired && r.product) created.at(p.key) = r.product;
       if (mutation == Mutation::HandlesAfterPost && r.product) tail = r.product;
       // Core lock is held across acquisition: the legal takeover is
       // between two atomic answers, never halfway through allocation.
       if (s.takeover == path.asks.size() && first && c.resolve(winner, first) != Resolved::Publish)
         throw std::runtime_error("takeover failed");
     };
-    hooks.posted = [&](const Event& d) {
+    hooks.posted = [&](const Event&) {
+      Event d;
+      if (!e.takePosted(d) || d.kind != Event::Kind::Instantiated || d.req != work.req)
+        throw std::runtime_error("missing instantiation answer");
       if (!d.text.empty() && (path.asks.empty() || !path.asks.back().never)) throw std::runtime_error(d.text);
       path.result = arm(d.obstacle);
       path.request = d.value;
+      path.postedHeld = d.productHeld;
+      path.postedLimit = d.productLimit;
       if ((d.answer == Answer::Wait) != (path.result != Wait::None)) throw std::runtime_error("missing ticket");
       effects.clear();
       c.step(d, effects);
       if (winnerWalk && std::ranges::none_of(effects, [&](const Effect& x) {
             return x.kind == Effect::Kind::Reclaim && x.flag && x.probe == work.req;
           })) throw std::runtime_error("D2: the Device product refusal has no matching reclaim probe");
+      // Read the disposition after the real scheduler step, not the
+      // worker's intent. Both a recoverable Wait and Impossible add notes.
       const auto& stages = c.positionRecords().at({1, 0, pos}).stages;
-      path.verdict = std::ranges::any_of(stages, [&](const StageNote& n) {
+      path.noted = std::ranges::any_of(stages, [&](const StageNote& n) {
         return n.att == work.att && n.stage == StageNote::Stage::Instantiate;
       });
+      const auto* a = c.attempt(work.att);
+      if (c.failure(1) == Failure::Impossible) path.decision = Decision::Impossible;
+      else if (c.failure(1) == Failure::Instantiation) path.decision = Decision::Never;
+      else if (c.failure(1) != Failure::None || !a) throw std::runtime_error("unexpected attempt failure");
+      else if (a->productWait == work.req) path.decision = Decision::Waiting;
+      else if (!a->rounds.empty()) path.decision = Decision::Accepted;
+      else if (a->phase == Phase::Candidate || (a->req && a->req != work.req)) path.decision = Decision::Superseded;
+      else throw std::runtime_error("no disposition for the posted walk");
+      if (s.takeoverParked) {
+        if (path.decision != Decision::Waiting || !first || c.resolve(winner, first) != Resolved::Publish)
+          throw std::runtime_error("no parked claim to take");
+        // The first gated refusal can already have queued Room.
+        // Honour that FIFO order, else let a scheduler tick observe it.
+        Event next;
+        if (!e.takePosted(next)) next.kind = Event::Kind::Tick;
+        c.step(next, effects);
+        const auto* former = c.attempt(work.att);
+        const auto old = c.pending_.find(work.req);
+        path.retiredPark = former && !former->productWait && former->productObstacle == Obstacle::None &&
+            !former->productRequest && !former->reresolve &&
+            (former->phase == Phase::Candidate || (former->req && former->req != work.req)) &&
+            (old == c.pending_.end() || !old->second.att);
+      }
       // The scheduler can retire the runtime immediately at publication.
       // A worker-local reference beyond this frontier prevents eviction.
       Event cancel;
@@ -311,6 +343,10 @@ struct EngineTestPeer {
       e.evictProducts();
       for (unsigned i = 0; i < s.n; ++i)
         if (s.state[i] == Availability::Hit && !e.products_.contains({id(i), 1})) path.evictable |= bit(i);
+      // Reclaim erases an abandoned store entry even if another handle
+      // exists. Check the allocation itself before a late worker releases.
+      for (unsigned i = 0; i < s.n; ++i)
+        if (!created[i].expired()) path.retiredStillHeld |= bit(i);
       tail.reset();
     };
     e.doInstantiate(work, false);
@@ -355,7 +391,7 @@ TEST(ProductWalk, Divergences) {
     EXPECT_EQ(compare(expected, actual), "");
     const auto error = m == Mutation::None ? compare(derive(s, true), actual)
                                            : compare(expected, EngineTestPeer::drive(p, s, m));
-    std::printf("[mutant] %s -> %s\n", name, error.c_str());
+    std::printf("[mutant] %s (%s) -> %s\n", m == Mutation::None ? "stop-at-refusal" : loop::name(m), name, error.c_str());
     EXPECT_TRUE(error.starts_with(name)) << error;
   };
   auto s = flat(3);
@@ -363,12 +399,38 @@ TEST(ProductWalk, Divergences) {
   check(s, Mutation::AcquireAfterWait, "D1");
   check(s, Mutation::None, "order");
   check(s, Mutation::ProductDeviceAsRoot, "D2");
+  s.takeoverParked = true;
+  check(s, Mutation::KeepParkedProduct, "D3 parked request");
+  s.takeoverParked = false;
   s.takeover = 3;
   check(s, Mutation::SupersededVerdict, "D3");
   s = flat(2);
   s.state[0] = Availability::Hit;
   s.refuse = 1;
   check(s, Mutation::HandlesAfterPost, "D4");
+
+  s.state[0] = Availability::Absent;
+  check(s, Mutation::HandlesAfterPost, "D4 retired");
+  // Both roots share the leaf. The first is a hit so the leaf is
+  // charged but pruned; the required pair alone fits exactly.
+  s = flat(3);
+  s.roots = bit(1) | bit(2);
+  s.inputs[1] = s.inputs[2] = bit(0);
+  s.state[0] = s.state[1] = Availability::Hit;
+  s.limit = 512;
+  check(s, Mutation::EqualProductFinal, "finality");
+  check(s, Mutation::InflateProductHeld, "posted charge");
+
+  s = flat(3);
+  s.roots = bit(1) | bit(2);
+  s.inputs[1] = bit(0);
+  p.plan(s);
+  const auto actual = EngineTestPeer::drive(p, s, Mutation::None);
+  EXPECT_EQ(compare(derive(s), actual), "");
+  const auto early = derive(s, false, true);
+  const auto error = compare(derive(s), early);
+  std::printf("[mutant] early-publisher-inputs -> %s\n", error.c_str());
+  EXPECT_TRUE(error.starts_with("order")) << error;
 }
 // Every distinct legal barrier for this real walk. Only the scenario
 // and insertion point go into derive(), never an observed key or order.
@@ -384,15 +446,20 @@ void runCases(unsigned shard, bool random, bool pilot, unsigned seed = 0x588455u
     }
     const auto check = [&]() {
       const auto expected = derive(s);
-      auto actual = EngineTestPeer::drive(plan, s, Mutation::None);
+      const auto actual = EngineTestPeer::drive(plan, s, Mutation::None);
       if (auto error = compare(expected, actual); !error.empty())
         throw std::runtime_error(error + " in case " + std::to_string(ordinal) +
                                  " takeover " + std::to_string(s.takeover));
       ++count;
-      return actual;
+      return expected;
     };
     ++base;
     const auto normal = check();
+    if (normal.decision == Decision::Waiting && normal.result == Wait::Device) {
+      s.takeoverParked = true;
+      check();
+      s.takeoverParked = false;
+    }
     bool owns = false;
     for (unsigned i = 0; i < normal.asks.size(); ++i) {
       owns |= normal.asks[i].acquired;
@@ -402,12 +469,12 @@ void runCases(unsigned shard, bool random, bool pilot, unsigned seed = 0x588455u
     }
   };
   if (random) {
-    // Manual guard against unsound size-class assumptions. Draw the
+    // Guard against unsound size-class assumptions. Draw the
     // original per-key sizes independently; do not use representatives.
     std::printf("[product] seed 0x%x\n", seed);
     std::mt19937 rng(seed);
     for (auto s : shapes())
-      for (unsigned j = 0; j < 704; ++j) {
+      for (unsigned j = 0; j < 416; ++j) {
         for (unsigned i = 0; i < s.n; ++i) {
           s.bytes[i] = 256 * (1 + rng() % 3);
           s.state[i] = Availability(rng() % 3);

@@ -143,6 +143,7 @@ enum class Mutation : std::uint8_t {
   EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
   RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
   PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  KeepParkedProduct,       // an already consumed Wait survives the takeover                -> return
   SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
   RevokeResolversOnly,     // leave product holders parked behind the edit submit gate         -> return
   NoProductDetach,         // wait for a Device return that cannot occur                       -> no leak
@@ -159,6 +160,7 @@ enum class Mutation : std::uint8_t {
   OvertakeAdmission,        // a non-winner admitted before the synchronous retry answers       -> return
   ReplaceSharedGeneration,  // another generation taken instead of serving the waiting claim    -> return
   WarmRolesOnly,            // newly required cold producer still permitted to borrow            -> device finality
+  InflateProductHeld,     // the posted prefix charges an extra component                  -> finality
   EqualProductFinal,        // call an exact fit impossible                                     -> return
   ReplayWarmAgain,          // reset the mode instead of escalating                             -> return
   ClaimExactReplay,         // report exact replay but allow the layer to lend                  -> return
@@ -899,7 +901,7 @@ class Core {
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
     // pending request kept), never resolving again for nothing.
-    Req productWait;  // independently drained by Room, even after revocation
+    Req productWait;  // drains by Room or an obsolete Device subscription’s detach acknowledgment
     Obstacle productObstacle = Obstacle::None;
     std::uint64_t productRequest = 0;
     // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
@@ -1031,6 +1033,7 @@ class Core {
   void onCancel(const Event&);
   void onDescribed(const Event&);
   void onInstantiated(const Event&);
+  void restartSuperseded(Attempt&, Effect::Kind, Req obsolete);
   void onAdmitted(const Event&);
   void onRoom(const Event&);
   void onGrowAnswer(const Event&);

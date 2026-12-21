@@ -1,4 +1,4 @@
-// DAGs up to renaming, with two levels of Shared products: a frame
+// Ordered DAGs with two levels of Shared products: a frame
 // reads 1..3 roots, each with 0..2 inputs. Leaves can be shared.
 #pragma once
 #include "product_model.h"
@@ -20,8 +20,10 @@ inline std::vector<Scenario> shapes() {
           s.inputs[leaves + j] = mask;
           used |= mask;
         }
-        if (used != bit(leaves) - 1 || !std::is_sorted(s.inputs.begin(), s.inputs.begin() + n)) continue;
-        if (leaves == 2 && s.inputs[leaves] == 2) continue;  // reflected {2,3}
+        // Root order is observable: in particular, a producer with
+        // inputs before a bare sibling differs from the reverse. Keep
+        // every wiring of the ordered roots, even for reflected leaves.
+        if (used != bit(leaves) - 1) continue;
         result.push_back(s);
       }
     }

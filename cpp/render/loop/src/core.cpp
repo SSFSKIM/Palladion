@@ -62,6 +62,7 @@ const char* name(Mutation m) {
     case Mutation::EvictPinned: return "evict-pinned";
     case Mutation::RetryAfterEligible: return "retry-after-eligible";
     case Mutation::PinUntilCommit: return "pin-until-commit";
+    case Mutation::KeepParkedProduct: return "keep-taken-parked-product";
     case Mutation::SupersededVerdict: return "superseded-verdict";
     case Mutation::RevokeResolversOnly: return "revoke-resolvers-only";
     case Mutation::NoProductDetach: return "no-product-detach";
@@ -78,6 +79,7 @@ const char* name(Mutation m) {
     case Mutation::OvertakeAdmission: return "overtake-admission";
     case Mutation::ReplaceSharedGeneration: return "replace-shared-generation";
     case Mutation::WarmRolesOnly: return "warm-roles-only";
+    case Mutation::InflateProductHeld: return "inflate-product-held";
     case Mutation::EqualProductFinal: return "equal-product-final";
     case Mutation::ReplayWarmAgain: return "replay-warm-again";
     case Mutation::ClaimExactReplay: return "claim-exact-replay";
@@ -640,7 +642,7 @@ Answer Core::productResult(const ProductWalk& walk, std::uint64_t limit, Event& 
   if (walk.waiting && (!walk.never || config_.mutation == Mutation::ProductNeverIgnored)) {
     d.obstacle = walk.obstacle;
     d.value = walk.request;
-    d.productHeld = walk.held;
+    d.productHeld = walk.held + (config_.mutation == Mutation::InflateProductHeld ? 256 : 0);
     d.productLimit = limit;
     return d.answer = Answer::Wait;
   }
@@ -1296,6 +1298,33 @@ void Core::onDescribed(const Event& e) {
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
 }
 
+// A takeover can precede the worker answer, race its Room, or come
+// after the answer while it is parked. The invalidated walk must not
+// wait for a return: the unmade claim itself may have nothing to drop.
+void Core::restartSuperseded(Attempt& a, Effect::Kind kind, Req obsolete) {
+  if (productWaiters_) reclaimDue_ = true;
+  if (obsolete) pending_.at(obsolete).att = 0;  // drain separately from this attempt
+  a.productWait = {};
+  a.productObstacle = Obstacle::None;
+  a.productRequest = 0;
+  // The winner may have queued its own refusal already. Do not
+  // re-take the returned products ahead of that pending walk.
+  if (const Attempt* head = attempt(winnerAttempt());
+      head && head != &a && head->phase == Phase::Instantiating)
+    productTurn_ = head->id;
+  if (kind == Effect::Kind::Retry) {
+    cause(a, Cause::LostSource);
+    tally_.add(&CoreCounters::cold);
+    kill(a, Death::Cold);  // a fresh round cannot inherit the carry
+  } else {
+    a.reresolve = false;
+    a.reads.clear();
+    a.ownReads.clear();
+    dropClaimsKeepingAdopted(a);
+    a.phase = Phase::Candidate;
+  }
+}
+
 void Core::onInstantiated(const Event& e) {
   auto pit = pending_.find(e.req);
   if (pit == pending_.end()) return;
@@ -1323,24 +1352,7 @@ void Core::onInstantiated(const Event& e) {
   // previous walk may have followed a producer edge that is now a hit.
   // Its registered ticket still drains but cannot answer another walk.
   if (a->death == Death::None && superseded && config_.mutation != Mutation::SupersededVerdict) {
-    if (productWaiters_) reclaimDue_ = true;  // the stale worker released its last pins
-    if (e.answer == Answer::Wait) pending_.at(e.req).att = 0;
-    // The takeover can have queued the winner's own refusal already.
-    // Do not re-take the returned products ahead of its pending walk.
-    if (const Attempt* head = attempt(winnerAttempt());
-        head && head != a && head->phase == Phase::Instantiating)
-      productTurn_ = head->id;
-    if (kind == Effect::Kind::Retry) {
-      cause(*a, Cause::LostSource);
-      tally_.add(&CoreCounters::cold);
-      kill(*a, Death::Cold);  // a fresh round cannot inherit the carry
-    } else {
-      a->reresolve = false;
-      a->reads.clear();
-      a->ownReads.clear();
-      dropClaimsKeepingAdopted(*a);
-      a->phase = Phase::Candidate;
-    }
+    restartSuperseded(*a, kind, e.answer == Answer::Wait ? e.req : Req{});
     return;
   }
   if (e.answer == Answer::Wait && a->death == Death::None) {
@@ -2317,6 +2329,10 @@ void Core::onRoom(const Event& e) {
     pending_.erase(pit);
     if (Attempt* a = attempt(pd.att);
         a && a->death == Death::None && a->productWait == e.req && a->phase == Phase::Instantiating && !a->req) {
+      if (a->reresolve && config_.mutation != Mutation::KeepParkedProduct) {
+        restartSuperseded(*a, pd.kind, {});
+        return;
+      }
       if (a->productObstacle == Obstacle::Device && isWinner(*a)) productTurn_ = a->id;
       a->productWait = {};
       a->productObstacle = Obstacle::None;
@@ -4166,6 +4182,10 @@ bool Core::submitUnits(Attempt& a) {
 
 bool Core::advance(Attempt& a, bool winner) {
   if (a.death != Death::None) return false;
+  if (a.reresolve && a.productWait && config_.mutation != Mutation::KeepParkedProduct) {
+    restartSuperseded(a, pending_.at(a.productWait).kind, a.productWait);
+    return true;
+  }
   if (a.reresolve && (a.phase == Phase::WaitingClaims || a.phase == Phase::Candidate || a.phase == Phase::Admitting)) {
     // A claim it read failed, was abandoned or was taken over: instantiate again (its answers are not replayed).
     bool holdsFrames = heldBy(a) > 0;

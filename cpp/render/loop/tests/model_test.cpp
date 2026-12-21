@@ -190,7 +190,7 @@ void coverageBudget(WorldConfig& w) {
       {"producer-parks-under-waiting-winner", {300'000, 0}},
       {"queued-x-stage-y/early-room-retired", {1'000'000, 0}},
       {"shared-claim-two-classes/takeover", {0, 3'000}},
-      {"winner-on-producer-waiting-on-claim", {300'000, 0}},
+      {"winner-on-producer-waiting-on-claim", {400'000, 0}},  // kind 263 first reached at transition 333,516
       {"winner-on-two-neighbours", {1'000'000, 0}},
       {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {100'000, 0}},
   };
@@ -3451,6 +3451,34 @@ void checkProductFix(WorldConfig w, const std::vector<Action>& prefix, Mutation 
   const std::string first = fault.violation.substr(0, fault.violation.find('\n'));
   std::printf("[mutant] %s -> %s\n", name(mutation), first.c_str());
   EXPECT_TRUE(first.starts_with(check)) << first;
+}
+
+// The master's FIRST claim is refused behind a published resident.
+// The edit takes the unmade generation after the master's Wait has been
+// consumed. No first product can be dropped to wake the stale ticket.
+TEST(DeviceRoom, TakenParkedProduct) {
+  auto w = productDevice(false);
+  w.name = "product/parked-product";
+  w.jobs.front().positions.front().reads.resize(1);
+  w.jobs.front().positions.front().ranges = {RangeNeed{11, 1}};
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  w.jobs.back().positions.front().reads = {kK};
+  const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
+    // Queue the edit before the master posts its refusal. Its worker
+    // runs second, so the master is parked before the takeover.
+    if (!x.pool.empty() && x.pool.front().kind == Effect::Kind::Instantiate)
+      for (std::size_t i = 0; i < acts.size(); ++i)
+        if (acts[i].kind == Action::Kind::AddJob) return i;
+    return std::size_t(0);
+  }, [](const World& x, const Core& c) {
+    return counters(c).takeovers && !x.deviceProducts.empty();
+  });
+  ASSERT_TRUE(prefix);
+  const auto r = run(w, *prefix);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;impossible;"});
+  checkProductFix(w, *prefix, Mutation::KeepParkedProduct, "return: stranded product ticket");
 }
 
 // Y and Z need not coexist: after the head takes X over, the later
