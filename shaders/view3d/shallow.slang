@@ -38,6 +38,22 @@ void resolveGroup(uint2 gid, uint lane, uint width) {
     // One ticket owner per pixel even if subgroups are partial. Every
     // thread reaches the barrier, including padding and deferred pixels.
     bool shallow = uint(p.x) < width;
+#ifdef VIEW_POISON_EXTERIOR
+    // Test-only half-open bounds (tests/poison.h). Exclude all four lanes
+    // before any list or MSAA read; no tail ticket can undo this write.
+    uint4 band = gScene.step[0].band;
+    if (shallow && (uint(p.x) < band.x || uint(p.y) < band.z ||
+                    uint(p.x) >= band.w || uint(p.y) >= gScene.step[0].size.w)) {
+        shallow = false;
+        if (s == 0) {
+            gRes.outOW.Store(p, float4(32.0, 32.0, 32.0, 1.0));
+            gRes.outS.Store(p, float4(32.0, 32.0, 32.0, 0.0));
+            gRes.outEdge.Store(p, 0u);
+            if (gRes.entities != nullptr) gRes.outEntity.Store(p, 0u);
+            gRes.outDepth.Store(p, 0.0);
+        }
+    }
+#endif
     if (shallow) shallow = !deferred(p, s, width);
     uint front = kNoDraw;
     if (shallow) {

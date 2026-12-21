@@ -318,6 +318,9 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (count > UINT32_MAX / (kGroup * kGroup)) return;
   tiles_.resize(count);
   for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) {
+    if (middle_.empty()) middle_ = r;
+    else middle_ = {std::min(middle_.x0, r.x0), std::min(middle_.y0, r.y0),
+                    std::max(middle_.x1, r.x1), std::max(middle_.y1, r.y1)};
     for (U y = r.y0 / kGroup; y < groups(r.y1); ++y)
       for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) tiles_[y * cols + x] = 1;
   }
@@ -344,7 +347,7 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return run_stride(single_run_) * pixels;
 }
 
-void register_composite(graph::Registry& r) {
+void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;
   auto require = [&](bool ok) { if (!ok) throw std::logic_error(error); };
@@ -375,6 +378,17 @@ void register_composite(graph::Registry& r) {
                       gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
   i.exec.plan = plan;
   i.exec.sizes = sizes;
+  if (views == ViewReads::ActiveTiles) {
+    i.exec.input_region = [](const SizeContext& c, U port, U element) -> std::optional<graph::Region> {
+      const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+      // Input zero alone is Y10. Broadcast views participate in every
+      // pass. Opening IDs and the final held contribution span the frame.
+      if (port || !f.local() || c.nodes.front()->inputs[0].size() != f.steps() ||
+          !element || element >= f.steps() - 1) return std::nullopt;
+      const Rect r = f.middle_bounds();
+      return graph::Region{r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+    };
+  }
   i.exec.cpu = upload;
   i.exec.record = record;
   i.exec.regional = true;

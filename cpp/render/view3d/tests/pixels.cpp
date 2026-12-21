@@ -18,6 +18,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "plane_proxy.h"
+#include "poison.h"
 #include "pressure_graph.h"
 #include "forecast.h"
 #include "cold.h"
@@ -62,6 +63,7 @@ struct Result : frame::CpuFrame {
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
+  regions::Rect middle{};
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
   std::array<std::array<A, 4>, steps> early_tickets{};
@@ -359,8 +361,34 @@ void register_plane_trial(Registry& r) {
   }
 }
 
-enum class Fold { Whole, Swept, Tier0 };
+enum class Fold { Whole, Swept, Tier0, Adaptive };
 enum class Arithmetic { Pinned, Default };
+
+// This deliberately invalid producer is registered only on the isolated
+// poison control. Contract the raster and its poison boundary together;
+// the real reader must detect the lost column.
+void register_poison(Registry& r, bool shrink) {
+  Registry source = r;
+  register_view3d(source, ViewStorage::Recyclable);
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.id += ".poison";
+    testing::poison_exterior(copy, shrink);
+    if (shrink) {
+      copy.exec.record = [record = item->exec.record](RecordContext& c) {
+        if (c.needed.width && c.needed.width != c.width) {
+          ++c.needed.x;
+          --c.needed.width;
+        }
+        record(c);
+      };
+    }
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
 
 // Under-size one real node pool for one view, not its output or its
 // report. The retry must use the GPU's actual demand. Other steps keep
@@ -458,6 +486,8 @@ struct Cycle {
   bool capture_large = false;
   U group_limit = 0;
   bool plane_proxy = false;
+  bool restrict_views = false;
+  bool poison = false, shrink = false;
 };
 
 A node_capacity(const Work& w) {
@@ -714,6 +744,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   }
   ASSERT_EQ(id_segment == UINT32_MAX, carried);
   std::cout << "attempt=" << result.attempts << " recycle=" << cycle.enabled << " views=" << u.judged.size()
+            << " restricted=" << work.restricted_views << " raster_pixels=" << work.view_raster_pixels
             << " draws=" << work.view_draws << " triangles=" << work.view_triangles
             << " stream=" << work.view_stream_bytes << " charge=" << frame->reserved()
             << " overflow=" << bool(cutoff(out)) << "\n";
@@ -829,13 +860,15 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else if (cycle.plane_proxy) {
     ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
+  } else if (cycle.poison) {
+    ASSERT_NO_FATAL_FAILURE(register_poison(r, cycle.shrink));
   } else {
     register_view3d(r, storage, counts);
   }
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
-    regions::register_composite(r);
+    regions::register_composite(r, cycle.restrict_views ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   }
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, false));
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
@@ -884,6 +917,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
   if (cycle.plane_proxy) impl += ".plane";
+  if (cycle.poison) impl += ".poison";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -901,6 +935,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   const bool ink = fold == Fold::Tier0;
   const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold != Fold::Whole,
                                    ink ? regions::OverlaySource::Tier0 : regions::OverlaySource::Unknown);
+  const auto bounds = view.middle_bounds();
+  if (cycle.poison) ASSERT_LT(bounds.x1 - bounds.x0, s.output_width);
   if (ink) {
     ASSERT_EQ(desc.overlay.size(), steps);
     ASSERT_EQ(view.local(), desc.view->steps.size() == 1);
@@ -945,6 +981,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   result = {};
   result.initial_bytes = inst.instance->units.front().reservation.total();
   result.before_pick = views_before_pick(*inst.instance, *plan.plan);
+  result.middle = bounds;
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
@@ -1209,6 +1246,68 @@ TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
   c.gpuEndNs = 27;
   intervals.add(c);
   EXPECT_FALSE(intervals.complete(3));
+}
+
+void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  ir::Diagnostics diagnostics;
+  auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers), diagnostics);
+  ASSERT_TRUE(desc);
+  TestStore cache(d);
+  ShapeCache shapes;
+  Cycle c{.enabled = true, .position = trace ? UINT32_MAX : 0u};
+  Result whole, restricted;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole,
+                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+  c.restrict_views = true;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, restricted,
+                                    Fold::Swept, Arithmetic::Pinned, false, false, c));
+  ASSERT_EQ(whole.initial_bytes, restricted.initial_bytes);
+  ASSERT_EQ(whole.work.restricted_views, 0u);
+  ASSERT_EQ(restricted.work.restricted_views, steps - 2);
+  ASSERT_LT(restricted.work.view_raster_pixels, whole.work.view_raster_pixels);
+  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, restricted));
+  for (U k = 0; !trace && k < steps; ++k) {
+    SCOPED_TRACE(k);
+    if (!k || k + 1 == steps) {
+      ASSERT_EQ(whole.accepted[k], restricted.accepted[k]);
+      continue;
+    }
+    EXPECT_LT(restricted.accepted[k][0], whole.accepted[k][0]);
+    for (U pool = 1; pool < whole.demand.size(); ++pool)
+      EXPECT_LE(restricted.accepted[k][pool], whole.accepted[k][pool]);
+  }
+  for (bool shrink : {false, true}) {
+    Result poisoned;
+    c.poison = true;
+    c.shrink = shrink;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, poisoned,
+                                      Fold::Swept, Arithmetic::Pinned, false, false, c));
+    if (trace) continue;
+    if (!shrink) {
+      ASSERT_NO_FATAL_FAILURE(exact(whole, poisoned));
+      ASSERT_EQ(restricted.accepted, poisoned.accepted);
+    } else {
+      ASSERT_EQ(whole.entity, poisoned.entity);
+      U changed = 0;
+      for (U i = 0; i < count; ++i) {
+        if (!std::memcmp(whole.linear.data() + 4*i, poisoned.linear.data() + 4*i, 16)) continue;
+        ASSERT_EQ(i % width, restricted.middle.x0);
+        ++changed;
+      }
+      ASSERT_GT(changed, 0u) << "missing one-pixel undercoverage witness";
+      std::cout << "poison changed " << changed << " pixels on column " << restricted.middle.x0 << "\n";
+    }
+  }
+}
+
+TEST(ViewControlSoftware, ViewRegions) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_regions(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
@@ -1602,6 +1701,8 @@ void validated(Control check, bool intervals = false) {
 }
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
+TEST(ViewControlTrace, ViewRegions) { traced(check_regions); }
+TEST(ViewControl, ViewRegions) { validated(check_regions); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
 TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
 TEST(ViewControl, LearnedViews) { validated(check_learning); }
