@@ -1,0 +1,44 @@
+# Synchronized shutters with an actual translating eye
+
+Private CPU comparison on the [same SDK clock and panel](TIME-QUALITY.md).
+Run `parallax-quality CLOCK < room.txt`. Keep the credited NovaZeeke
+Japanese Classroom via Benedikt Bitterli, CC BY 3.0, the conversion's
+licence and the AgX notice. No renderer or preset change.
+
+**Intervention.** Keep the chair, basis, focal length and principal
+point fixed. Move the eye laterally so the calibrated facet point
+follows exactly the earlier projected path. Only at its depth does
+that screen displacement hold. Check all 256 anchor projections,
+independent area and lane witnesses, a real background reveal and
+refusal of the previous integer-shift reuse before comparing colour.
+
+**What is held equal.** The [driver](parallax-quality.cpp) recomputes
+visibility, transmitted centroids, All lighting and ordered runs at
+each requested backdrop tick. 8mixed advances only the backdrop by
+half a step versus 8left; 8mid advances Screen as well. The other
+schedules are 16, 32 and 64 synchronized midpoints. No 128-left
+backdrop render. The same 64mid support defines the rail, crossing
+and boundary groups for every comparison. Clear requires a blank
+Constant Screen across all 128 input instants. Jump masks use the
+union, so a clear-rail jump requires both exposures clear. Only
+full-panel scores have the same fixed population as the sensor trial.
+
+**Coverage and contrast.** A rail observation requires normalized
+transmitted share above 1e−9, not a centre or lane hit. The mean
+and maximum exposure diagnostics multiply that share by the remaining
+packed Screen transmission before reducing over ticks; they are not
+post-film colour contributions. An absent peak slot is −1; slots
+index the 128-tick backdrop grid. The extrema diagnostic counts
+strict horizontal peaks and troughs per interior rounded channel.
+Lost means absent or opposite polarity at the same site; an opposite
+also counts as new. Same-sign halving is reported separately.
+
+**Eye versus sampling.** `eyeTerm frozen-live` changes only the
+view vector at the same moving centroids, using the eye at the
+boundary between frames. The diagnostic recomputes the live response
+and checks ordered light bits before substitution. `interaction` is
+that bias minus its value at 64mid. Subtract this signed interaction
+from `frozen-frozen64` to obtain the live schedule difference.
+`viewTerm` separately isolates instantaneous versus grouped film
+conversion. Neither subtraction applies to RMS. The 64mid
+comparator is finite; two frames show one jump, not sustained shimmer.
