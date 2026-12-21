@@ -586,16 +586,17 @@ void auditCurrent(const l::Store& store,const ir::Hash& key,const Output& state,
         decoded.pilot[i]=low;decoded.final[i]=high;decoded.owners[i]=owner;
     });
     need(visits==P,"incomplete resident raster");
-    withSDK(path,key.hex().c_str(),[&](const auto& e){
+    const auto fetched=withSDK(path,key.hex().c_str(),[&](const auto& e){
         Resources resources(e);
         {
             Input input(e,"checkSupport");
             state.support->verifyFresh(input.groups(),resources.fetch);
         }
         audit(e,decoded,arm);
+        return resources.fetched;
     });
     std::cout<<"liftStoreAudit arm="<<arm<<" visited="<<visits<<" decoded_B="<<decoded.images()
-             <<" seen_B="<<bytes(seen)<<" fetch_support_B="<<resources.fetched<<'\n';
+             <<" seen_B="<<bytes(seen)<<" fetch_support_B="<<fetched<<'\n';
 }
 
 void chain(char** argv){
