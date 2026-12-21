@@ -323,7 +323,8 @@ void prepare_step(const CpuContext& c, bool plane) {
     put(Step, std::span(&step, 1));
   }
   put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  if (plane && !c.stream[Glyphs].empty()) {
+  // A zero-sized slot can still have a nonempty sentinel binding.
+  if (plane && !v.glyphs.empty() && !c.stream[Glyphs].empty()) {
     detail::write_plane_glyphs(v, *data.source, k, c.stream[Glyphs]);
     written += c.stream[Glyphs].size();
   } else {

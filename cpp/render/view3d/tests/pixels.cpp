@@ -508,7 +508,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
-    if (cycle.plane_proxy) {
+    if (cycle.plane_proxy && !regions::FrameContext::from(ctx.frame).description->scene3->cards.empty()) {
       // These two affine fixtures also have an independent CPU enclosure.
       // Check the upload reached by preset resolution, not just its id.
       const auto& view = regions::FrameContext::from(ctx.frame).producers.view->view3d;
@@ -1108,6 +1108,17 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result result;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
   if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
+  // A preset can span frames with and without cards. The no-card
+  // sentinel stream must not be treated as a glyph upload.
+  ASSERT_TRUE(shot.frame->scene3->cards.empty());
+  Result plane;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, plane,
+                                    Fold::Whole, Arithmetic::Pinned, false, false, {.plane_proxy = true}));
+  if (!trace) {
+    ASSERT_EQ(plane.linear, result.linear);
+    ASSERT_EQ(plane.rgba8, result.rgba8);
+    ASSERT_EQ(plane.entity, result.entity);
+  }
   // A 16-group grid forces both axes of the shallow dispatch to
   // iterate. The active deep ticket is beyond the argument writer's
   // first 512 outputs (the first class reserves 16,384 / 16 pages).
