@@ -71,6 +71,10 @@ cache hits, render costs or evidence that the SDK supports the shot.
 
 ## How representative is the draw?
 
+[Whole chapters and actual revisions](masters.md) extend the reference
+evidence beyond individual scenes to published math, physics and chemistry.
+This checks video payloads and edit scope, not Palladion throughput.
+
 **Keep the seven development shots as feature tests, not as an average.**
 In a census of the same 53 development chapters, 248 of 632 scenes
 (39.2%) matched **none** of the slots. No seed could have selected them.
