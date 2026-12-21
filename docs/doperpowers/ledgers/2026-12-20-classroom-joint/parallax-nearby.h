@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 // Fixed 24mid. Only the authored lift coefficient changes. Observe the
 // actual pictures before intervening on the Screen and light inputs.
 namespace room::refine::nearby {
@@ -30,7 +31,8 @@ struct Test {
 
 inline void compare(const Sample& a,const Sample& b,int f,int i,const string& lift){
     const auto [x,y]=pixel(i);
-    Test aa,ab,ba,bb;
+    Test aa,ab,ba,bb,unionA,unionB;
+    bool parity=false;
     int masks=0,changes=0,first=-1;
     double area=0,paint=0,taps=0,light=0;
     bool sameExposure=true;
@@ -50,11 +52,18 @@ inline void compare(const Sample& a,const Sample& b,int f,int i,const string& li
         if(j){
             const bool cutA=!(s==sweep::read(a.src.at(i,f,k-2)).screen);
             const bool cutB=!(t==sweep::read(b.src.at(i,f,k-2)).screen);
+            if(cutA||cutB)parity=!parity;
             if(cutA!=cutB){
                 if(first<0)first=j;
                 ++masks;
             }
         }
+        // Only for this post-shading intervention. TimeRuns reads b
+        // solely to compare adjacent tuples. Encode the union of both
+        // sets of cuts, without changing colour, alpha or either light.
+        auto l=s,r=t;
+        l.b=r.b={double(parity),0,0,0};
+        unionA.add(l,u);unionB.add(r,v);
     }
     const V old=aa.finish(),now=bb.finish();
     check(illumination_detail::same(old,a.images[f].signal(i).rgb)&&
@@ -68,15 +77,40 @@ inline void compare(const Sample& a,const Sample& b,int f,int i,const string& li
     // Diagnostic only. Never quote a crossover with an absent sample.
     if(sameExposure)cout<<" oldStateNewLightR="<<ab.finish().x<<" newStateOldLightR="<<ba.finish().x;
     cout<<'\n';
-    if(i==witness::focus&&f&&first>=0){
+    const auto forcedA=unionA.finish(),forcedB=unionB.finish();
+    check(unionA.grouped.runs==unionB.grouped.runs&&
+          2*unionA.grouped.runs==aa.grouped.runs+bb.grouped.runs+masks,"bad common partition");
+    if(unionA.grouped.runs==aa.grouped.runs)
+        check(illumination_detail::same(forcedA,old),"unchanged old partition");
+    if(unionB.grouped.runs==bb.grouped.runs)
+        check(illumination_detail::same(forcedB,now),"unchanged new partition");
+    cout<<"commonCuts lift="<<lift<<" x="<<x<<" y="<<y
+        <<" old="<<aa.grouped.runs<<" new="<<bb.grouped.runs<<" common="<<unionA.grouped.runs
+        <<" forcedOldR="<<forcedA.x<<" forcedNewR="<<forcedB.x
+        <<" commonDeltaR="<<forcedB.x-forcedA.x<<" maxCommonDelta="<<peak(forcedB-forcedA)<<'\n';
+    if(first>=0){
         for(int j=max(first-1,0);j<=min(first+1,steps-1);++j){
             const int k=2*j+1;
             const auto s=sweep::read(a.src.at(i,f,k)).screen;
             const auto t=sweep::read(b.src.at(i,f,k)).screen;
             cout<<"nearbyStep lift="<<lift<<" j="<<j<<" tick="<<b.src.tick(f,k)
                 <<" alpha="<<s.a<<","<<t.a<<" paintR="<<s.o.x<<","<<t.o.x
+                <<" taps="<<s.b[0]<<s.b[1]<<s.b[2]<<s.b[3]<<","<<t.b[0]<<t.b[1]<<t.b[2]<<t.b[3]
                 <<" lightR="<<a.light[f][i][j].base.x<<","<<b.light[f][i][j].base.x<<'\n';
         }
+    }
+}
+
+inline void bracket(const World& w,const filesystem::path& dir){
+    vector<Pixel> sites;
+    for(int i=0;i<sweep::count;++i)sites.push_back(pixel(i));
+    constexpr int focus=12*sweep::height+81;
+    check(pixel(focus)==Pixel{930,425},"wrong fixed-rate witness");
+    auto previous=make_unique<Sample>(w,sites,(dir/"70").string());
+    for(string lift:{"69.995","69.990","69.985","69.980","69.975"}){
+        auto current=make_unique<Sample>(w,sites,(dir/lift).string());
+        compare(*previous,*current,1,focus,lift);
+        previous=std::move(current);
     }
 }
 

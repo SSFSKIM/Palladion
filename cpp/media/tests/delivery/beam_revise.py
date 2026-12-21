@@ -4,6 +4,7 @@ the independent full-panel draws, including the opening labels.
 --witness instead exports only the last edit at two dense clock rates
 to a new private PLD_CUT_EXPORT directory for the temporal diagnostic.
 --nearby exports C plus four small real SDK trajectory edits at 48 left.
+--bracket subdivides one of those edit intervals around a changed glint.
 """
 import os
 from pathlib import Path
@@ -59,6 +60,8 @@ def exercise(root, mode):
         variants = (VERSIONS[2],)
         if mode == "--nearby":
             variants += tuple((x, None) for x in ("69.9", "69.975", "70.025", "70.1"))
+        if mode == "--bracket":
+            variants += tuple((x, None) for x in ("69.995", "69.990", "69.985", "69.980", "69.975"))
     seen = set()
     for r, (lift, identity) in enumerate(variants):
         script.write_bytes(source.replace(token, f"APPROACH_LIFT = {lift}".encode()))
@@ -74,7 +77,7 @@ def exercise(root, mode):
             if mode == "--witness":
                 clocks.append((FULL, "CLOCK128"))
             for sender, name in clocks:
-                dest = out / (str(lift) if mode == "--nearby" else name)
+                dest = out / (name if mode == "--witness" else str(lift))
                 sp.run([sender, "send", pkg, pin[0], dest], cwd=root, check=True, timeout=180)
                 size, sha = fingerprint(dest)
                 if name == "CLOCK48" and lift == 70:
@@ -108,13 +111,13 @@ def exercise(root, mode):
 
 
 if __name__ == "__main__":
-    need(sys.argv[1:] in ([], ["--witness"], ["--nearby"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
+    need(sys.argv[1:] in ([], ["--witness"], ["--nearby"], ["--bracket"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
          and os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned Linux CPU, nice 18")
     need(0 < resource.getrlimit(resource.RLIMIT_AS)[0] <= 1 << 30, "expected 1 GiB AS ceiling")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
     mode = sys.argv[1] if len(sys.argv) > 1 else None
-    required = {None: (STREAM,), "--witness": (FULL,), "--nearby": ()}
+    required = {None: (STREAM,), "--witness": (FULL,), "--nearby": (), "--bracket": ()}
     need(all(p.is_file() for p in (DAEMON, IR, DENSE, *required[mode])), "missing binaries")
     with TemporaryDirectory(prefix="rev-", dir=tmp.resolve()) as scratch:
         exercise(Path(scratch), mode)

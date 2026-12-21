@@ -388,6 +388,11 @@ int main(int argc,char** argv)try{
     ink::timeControls();
     parallax::exactLightControls();
     const World w(std::cin);
+    if(argc==3&&std::string(argv[1])=="--bracket"){
+        refine::nearby::bracket(w,argv[2]);
+        std::cout<<"PASS bracket pairs=5 rate=24\n";
+        return 0;
+    }
     if(argc==3&&std::string(argv[1])=="--nearby"){
         refine::nearby::inspect(w,argv[2]);
         std::cout<<"PASS nearby pairs=4 frames=2 rate=24\n";
