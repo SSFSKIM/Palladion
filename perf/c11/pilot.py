@@ -69,6 +69,7 @@ def main(argv=()):
     parser.add_argument("--height", type=int, choices=revision.suite.HEIGHTS)
     parser.add_argument("--isolate-cache", action="store_true")
     parser.add_argument("--decode-quality", action="store_true")
+    parser.add_argument("--store-pair", action="store_true")
     args = parser.parse_args(argv)
     job = os.environ["PALLADION_GATE_JOB"]
     validate = job == "c11-revision-check"
@@ -79,8 +80,13 @@ def main(argv=()):
     run_id = os.environ["PALLADION_GATE_RUN_ID"]
     host = os.environ["PALLADION_GATE_MACHINE"]
     out = Path(os.environ["PALLADION_ARTIFACTS"])
-    plan = evidence.make_plan(revision.spec(host, args.workload, args.preset, height=args.height,
-                                           verified=not args.isolate_cache, isolate_cache=args.isolate_cache))
+    if args.store_pair:
+        evidence.require((args.workload, args.preset, args.height) == ("cube_shell", "master-1080p", 2160)
+                         and not args.isolate_cache and (not validate or args.decode_quality), "wrong store trial")
+        plan = evidence.make_plan(revision.store_spec(host))
+    else:
+        plan = evidence.make_plan(revision.spec(host, args.workload, args.preset, height=args.height,
+                                               verified=not args.isolate_cache, isolate_cache=args.isolate_cache))
     (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     with tempfile.TemporaryDirectory(prefix="c11-revision-", dir="/tmp") as tmp:
         folder = Path(tmp) / "captures"
@@ -95,6 +101,13 @@ def main(argv=()):
                 destination = out/"decode-quality"
                 destination.mkdir()
                 paired_clip.capture(folder, rows, destination)
+                if args.store_pair:
+                    path = destination/"pair.json"
+                    pair = json.loads(path.read_bytes())
+                    pair["cache_replays"] = {r["arm"]: r["cache_replay"] for r in rows if r["arm"] != "redraw"}
+                    revision.store_pair.match_replays(pair, pair["cache_replays"])
+                    pair["store_stats"] = {r["arm"]: r["store_stats"] for r in rows}
+                    path.write_text(json.dumps(pair, indent=2)+"\n")
         except (Exception, SystemExit) as exc:
             record = failure(folder, plan["jobs"], exc)
             (out / "failure.json").write_text(json.dumps(record) + "\n")

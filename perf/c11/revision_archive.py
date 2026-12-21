@@ -42,6 +42,13 @@ def match(plan, rows, pair):
     """Bind both validation decodes to every measured version, not just the original."""
     case, = plan["spec"]["cases"]
     point = screen._size_point((plan, rows), case["extent"][1], seeded=len(plan["spec"]["arms"]) == 3)
+    if case.get("store_pair"):
+        revision._check_plan(plan)
+        revision.store_pair.match_replays(pair, pair["cache_replays"])
+        for arm in plan["spec"]["arms"]:
+            revision.store_pair.check_stats(pair["store_stats"][arm], arm)
+        for row in rows:
+            revision.store_pair.check_stats(row["store_stats"], row["arm"])
     first = rows[0]
     level = "api+shader" if first["host"] == "mini" else "on"
     require(first["arm"] == "redraw" and pair["index"] == first["index"] and pair["validation_level"] == level
@@ -72,6 +79,8 @@ def extract(collection, directory):
     for row in rows:
         take = {k: row[k] for k in ("index", "arm", "first_ns", "wall_ns", "busy_cpus", "file_stages",
                                     "revision_work")}
+        if record["case"].get("store_pair"):
+            take["store_stats"] = row["store_stats"]
         take["files"] = [{k: clip[k] for k in ("review_clip_sha256", "file_bytes", "sources", "readbacks",
                                               "cache_readback_bytes", "distinct_keys", "key_runs")}
                          for clip in row["files"]]
@@ -80,6 +89,8 @@ def extract(collection, directory):
     verification = {k: probe[k] for k in ("file_ns", "verified_ns", "stages")}
     verification["file_sha256"] = probe["video"]["review_clip_sha256"]
     data, versions = {}, {}
+    if record["case"].get("store_pair"):
+        record.update(cache_replays=pair["cache_replays"], validation_store_stats=pair["store_stats"])
     for phase in PHASES:
         version = pair[phase]
         data[phase] = frames(directory/phase, version)

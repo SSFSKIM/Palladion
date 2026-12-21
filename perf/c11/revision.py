@@ -16,13 +16,14 @@ import tempfile
 import time
 
 if __package__:
-    from . import cue, delivery, evidence, executor, stages, suite
+    from . import cue, delivery, evidence, executor, stages, store_pair, suite
 else:
     import cue
     import delivery
     import evidence
     import executor
     import stages
+    import store_pair
     import suite
 
 ROOT = suite.ROOT
@@ -89,11 +90,22 @@ def _shot_spec(host, shot, preset, *, verified=False, height=None, isolate_cache
     return dict(host=host, mode="same-executable", arms=["redraw", "write-cache"], cases=[case])
 
 
+def store_spec(host):
+    evidence.require(host == "palladion-l4-spot2", "store trial needs its named standby")
+    result = spec(host, "cube_shell", "master-1080p", verified=True, height=2160)
+    result["cases"][0]["store_pair"] = True
+    result.update(arms=["redraw", *store_pair.WRITERS], extra_pairs=[list(store_pair.WRITERS)])
+    return result
+
+
 def _check_plan(plan):
     case, = plan["spec"]["cases"]
-    original = spec(plan["spec"]["host"], case["workload"], case["preset"],
-                    verified=case.get("verified_original", False), height=case["extent"][1],
-                    isolate_cache=case.get("isolate_cache", False))
+    if case.get("store_pair"):
+        original = store_spec(plan["spec"]["host"])
+    else:
+        original = spec(plan["spec"]["host"], case["workload"], case["preset"],
+                        verified=case.get("verified_original", False), height=case["extent"][1],
+                        isolate_cache=case.get("isolate_cache", False))
     evidence.require(evidence.digest(plan) == evidence.digest(evidence.make_plan(original)),
                      "pilot plan or source changed")
     return case
@@ -145,6 +157,7 @@ def _policy(video):
 
 
 POLICIES = {"redraw": ("off", "off"), "write-cache": ("write", "write"),
+            "sync-store": ("write", "write"), "async-store": ("write", "write"),
             "seed-redraw": ("write", "off"), "seed-read": ("write", "read")}
 FLAGS = {"off": ["--no-cache"], "write": ["--cache-write"], "read": []}
 
@@ -188,6 +201,8 @@ def collect(plan, directory, *, validate=False):
                 _check_retime(edit, work)
         for video, keys in zip(files, streams, strict=True):
             video["keys_sha256"] = evidence.digest(keys)
+        if case.get("store_pair"):
+            take["store_stats"] = store_pair.check_take(folder, route, files, work, validate)
         if case.get("isolate_cache") and edit["cache"]:
             evidence.require(work["prior_keys"] > 0 and work["prior_cache_hits"] == work["prior_keys"],
                              "seeded comparison needs every shared key to hit")
@@ -224,6 +239,8 @@ def _take(folder, job, base_env, validate, *, ready=False):
         env = dict(base_env, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
                    PALLADION_DAEMON=str(BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0")
         case = job["case"]
+        if case.get("store_pair"):
+            env["PALLADION_C11_STORE"] = job["arm"]
         shot = _shot(case["workload"])
         evidence.require(shot["edit_sha256"] == case["input_sha256"], "shot changed during sitting")
         dest = suite.stage(shot, Path(tmp))
@@ -250,6 +267,8 @@ def _take(folder, job, base_env, validate, *, ready=False):
                     verified_ns = time.monotonic_ns() - start
                     video["keys_sha256"] = evidence.digest([k for k, _ in video.pop("timeline")])
                     break
+            if validate and job["arm"] in store_pair.WRITERS:
+                times["cache_replay"] = store_pair.replay(folder, env)
         finally:
             executor.stop_private(BIN / "palladion", env)
             logs = list(rt.glob("palladiond-*.sock.log"))
@@ -265,7 +284,7 @@ def _take(folder, job, base_env, validate, *, ready=False):
                           encode_job_s=enc["job_seconds"], frame_bytes_read_on_cpu=enc["frame_bytes_read_on_cpu"],
                           host_barriers=enc["host_barriers"])
             return dict(identity, file_ns=times["first"], verified_ns=verified_ns, video=video, stages=stages)
-        return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
+        return times if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
 class CpuSampleError(ValueError):

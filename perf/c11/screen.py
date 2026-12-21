@@ -16,6 +16,8 @@ def _series(plan, rows, *, seeded=False):
     require(not report["gaps"], "incomplete or invalid sitting")
     expected = ([("redraw", "seed-redraw"), ("redraw", "seed-read"), ("seed-redraw", "seed-read")]
                 if seeded else [("redraw", "write-cache")])
+    if seeded and plan["spec"]["cases"][0].get("store_pair"):
+        expected = [("redraw", "sync-store"), ("redraw", "async-store"), ("sync-store", "async-store")]
     require([(p["control"], p["candidate"]) for p in report["comparisons"]] == expected,
             "unexpected revision comparisons")
     pair = report["comparisons"][0]
