@@ -73,7 +73,7 @@ namespace palladion::eval {
 /// node's fill or stroke (the five of morph_style) that starts before its interval's solved
 /// end (plan_morphs decides it at build). BAKE_INPUT_UNAVAILABLE: a Spring on a Morph's fill or
 /// stroke, which would start from the morph's style. EXPR_READ_CYCLE: morphs that name one another as
-/// source or target round a cycle, or one that names itself. 
+/// source or target round a cycle, or one that names itself.
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// Springs bake before morphs, each from its own track: BAKE_INPUT_UNAVAILABLE for each track
