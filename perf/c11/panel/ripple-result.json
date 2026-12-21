@@ -1,0 +1,70 @@
+[
+  {
+    "project": "calcab-u6c01-accumulation",
+    "cut": 12,
+    "work": {
+      "encoded": 2021,
+      "parts": 1672,
+      "fresh_parts": 174,
+      "copied_parts": 1498,
+      "read_spans": 164,
+      "original_parts": 1666,
+      "original_positions": 19987,
+      "original_bytes": 960103808,
+      "fresh_bytes": 112885212,
+      "copy_bytes": 846285512
+    },
+    "output": {
+      "positions": 19997,
+      "audio_packets": 28720,
+      "audio_ties": 8,
+      "first_ms": 23,
+      "end_ms": 666591,
+      "range_tags": [
+        null,
+        "tv"
+      ],
+      "decoded_sha256": "9bcff6cbb8b00407426fd73f7e262e93617a2b21d3945a02bba5aeb8fd63c226",
+      "audio": {
+        "sha256": "72f7e003f297b0b6f839017187f22f2d591ff2f5999d4921c935044d1c43af35",
+        "bytes": 117635956
+      },
+      "file_bytes": 974384429
+    },
+    "contiguous": false
+  },
+  {
+    "project": "calcab-u6c01-accumulation",
+    "cut": 12,
+    "work": {
+      "encoded": 2021,
+      "parts": 1672,
+      "fresh_parts": 174,
+      "copied_parts": 1498,
+      "read_spans": 19,
+      "original_parts": 1666,
+      "original_positions": 19987,
+      "original_bytes": 960103808,
+      "fresh_bytes": 112885212,
+      "copy_bytes": 846285512
+    },
+    "output": {
+      "positions": 19997,
+      "audio_packets": 28720,
+      "audio_ties": 8,
+      "first_ms": 23,
+      "end_ms": 666591,
+      "range_tags": [
+        null,
+        "tv"
+      ],
+      "decoded_sha256": "9bcff6cbb8b00407426fd73f7e262e93617a2b21d3945a02bba5aeb8fd63c226",
+      "audio": {
+        "sha256": "72f7e003f297b0b6f839017187f22f2d591ff2f5999d4921c935044d1c43af35",
+        "bytes": 117635956
+      },
+      "file_bytes": 974384429
+    },
+    "contiguous": true
+  }
+]

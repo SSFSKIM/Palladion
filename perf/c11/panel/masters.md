@@ -5,6 +5,10 @@ timings. Its two questions concern compressed payload volume and real
 revision scope. It cannot infer draw cost, lossless reuse, picture
 quality or speed from an H.264 file.
 
+[Closed-part replay](ripple.md) goes one step further: it decodes
+twelve revision pairs and reconstructs one full chapter as lossless
+video with the revised narration and presentation clock.
+
 **Two consequences for benchmark selection.** The calibrated video
 byte budget missed the other 104 chapters by 33.49%, even knowing their
 lengths. Keep chemistry and physics separate. And include revisions that
