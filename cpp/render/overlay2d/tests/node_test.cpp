@@ -142,8 +142,9 @@ TEST(Overlay2dNode, RecordsWithItsDeclaredUsesAndTodaysPackedStreams) {
         std::vector<std::uint32_t> words(sec->words);
         std::vector<tier0::Paint> paints(sec->paints);
         pack(*sec, words, paints);
-        const auto w = r.frame->stream(slots[0].key, slots[0].bytes);
-        const auto pt = r.frame->stream(slots[1].key, slots[1].bytes);
+        // N2's Frame::StreamAnswer (#455): the region's bytes, empty exactly when refused.
+        const auto w = r.frame->stream(slots[0].key, slots[0].bytes).bytes;
+        const auto pt = r.frame->stream(slots[1].key, slots[1].bytes).bytes;
         ASSERT_EQ(w.size(), slots[0].bytes);
         EXPECT_EQ(std::memcmp(w.data(), words.data(), words.size() * 4), 0);
         EXPECT_EQ(std::memcmp(pt.data(), paints.data(), paints.size() * sizeof(tier0::Paint)), 0);
