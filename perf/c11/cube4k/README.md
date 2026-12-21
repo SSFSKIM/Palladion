@@ -1,6 +1,63 @@
 # Does 4K delivery cost transfer from illustration to native 3D?
 
-**Prospective development comparison, not yet a result.** The previous
+**No single multiplier worked.** On one transparent 3D shot, four
+times the pixels cost **1.61×** through both file closes with redraw
+and **2.52×** with cache writes. A multiplier learned from illustration
+underpredicted both. Use a native 4K trial before budgeting, including
+the intended cache policy and endpoint.
+
+## Result on the replacement L4, 2026-12-21
+
+Same boot, driver and daemon binary for both sizes, 1080p first.
+Separate gates at the two pins below, one exclusive hold on
+`palladion-l4-spot2`. The driver reconnected during the initial build,
+before validation; no timed job was repeated. Both validation gates and
+strict collections passed. All 16 takes retained. File hashes matched
+across arms and repeats within each size and version. No cross-machine
+pairing with the old measurements: those are forecasting inputs only.
+
+| Receipt | Route | Original s | Edit s | Both s | Positions/s |
+|---|---|---:|---:|---:|---:|
+| [1080p](1080/receipt.json) | Redraw | 1.383 | 0.951 | 2.334 | 154.24 |
+| 1080p | Write cache | 1.747 | 1.294 | 3.041 | 118.39 |
+| [2160p](2160/receipt.json) | Redraw | 2.120 | 1.642 | 3.762 | 95.69 |
+| 2160p | Write cache | 4.183 | 3.465 | 7.648 | 47.07 |
+
+Four takes per row. Rate = 1,440 positions / sum of both file times,
+including holds and startup. Not GPU throughput. The cache cost an
+extra 0.694–0.720 s at 1080p and 3.733–4.039 s at 4K across the
+two mirrored comparisons per size. This includes the 8.060 s take.
+Both sizes had 59 adjacent repeats per file and only **one** prior
+key hit on the edit. Cache readbacks across the pair grew from
+1,998,950,400 to 7,995,801,600 bytes. The counter describes traffic,
+not how much of the difference it caused.
+
+[Prospective scores](score.json), both files, equal policy weight:
+
+| Prediction | Redraw error | Write-cache error | Mean absolute error | Same factors from new 1080p |
+|---|---:|---:|---:|---:|
+| Flat | −39.76% | −59.55% | 49.66% | 49.10% |
+| Area | +140.95% | +61.80% | 101.38% | 103.60% |
+| Illustration | −18.78% | −30.45% | 24.61% | 24.06% |
+
+All chose redraw (zero regret); even the best elapsed-time forecast
+missed by about a quarter. Replacing the old baseline did little to
+fix the miss. The factors themselves did not transfer well.
+
+**Verification changes the budget.** Separate original-only probes
+took 1.373 → 5.361 s at 1080p and 2.120 → 18.082 s at 4K from
+file close clock to full verification clock (both start before Python).
+One probe per size, not a paired timing. Do not add it to the table.
+
+Validation compared each decoded version with its own staged NV12.
+[1080p](1080/frames.json.gz): 10/10 windows passed, minimum plane PSNR
+51.58 dB, largest code error 33. [4K](2160/frames.json.gz): 40/40,
+53.69 dB, 28. These are extrema over all planes and both versions,
+not a whole-file verdict or evidence of geometric accuracy.
+
+## Question and frozen predictions
+
+The previous
 [4K revision screen](../resolution.md) measured one illustrated shot.
 The [transparent cube shell](../library/cube_shell/scene.py) adds a
 different origin, family and edit at that resolution, not another
