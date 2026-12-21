@@ -4,6 +4,7 @@
 // K9's plots (and Tier 0's strip building) sample within the pieces, as sample_curve
 // does for a ParametricCurve.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -16,6 +17,24 @@ namespace palladion::eval {
 struct PlotPiece {
   double t0 = 0, t1 = 0;
 };
+
+/// The package owns the strictly increasing pairs of open-gap endpoints.
+inline std::span<const double> curve_cuts(const schema::ParametricCurve& curve) {
+  if (const auto* cuts = curve.cuts()) return {cuts->data(), cuts->size()};
+  return {};
+}
+
+/// Visit the retained closed spans in ascending order. The query may be a trim:
+/// an intersection of just one endpoint is still a point of the drawing.
+inline void retained_spans(double t0, double t1, std::span<const double> cuts, auto&& visit) {
+  double lo = std::min(t0, t1);
+  const double hi = std::max(t0, t1);
+  for (std::size_t k = 0; k + 1 < cuts.size() && cuts[k] <= hi; k += 2) {
+    if (lo <= cuts[k]) visit(lo, cuts[k]);
+    lo = std::max(lo, cuts[k + 1]);
+  }
+  if (lo <= hi) visit(lo, hi);
+}
 
 struct PlotBreaks {
   /// Ascending and disjoint: on each, every output is continuous and defined.
@@ -46,7 +65,8 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// sampled for display (FD11) at time `seconds`, with the runtime `inputs` and the
 /// `reads` at that instant (C3 AD6), into a polyline: MoveTo and LineTo verbs, chords
 /// only, never a curve verb and never closed. A descending range runs in its own
-/// direction.
+/// direction. With `cuts` (ParametricCurve.cuts), the break search runs separately
+/// on each retained span; no probe or chord crosses an open gap.
 ///
 /// `tolerance` is in the curve's local units (its outputs' own space): every chord
 /// is certified to stay within it of the curve between the chord's two parameters,
@@ -71,6 +91,6 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// vertices in the range's own direction, across its pieces too.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> inputs, std::span<const double> reads, double tolerance,
-                           std::vector<double>* params = nullptr);
+                           std::vector<double>* params = nullptr, std::span<const double> cuts = {});
 
 }  // namespace palladion::eval
