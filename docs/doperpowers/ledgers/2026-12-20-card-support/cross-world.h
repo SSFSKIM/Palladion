@@ -32,6 +32,8 @@ struct Crossing {
         return s;
     }
     static Scene local(Scene s,P p){
+        for(auto& ink:s.ink)ink.depth.z=ink.depth.at(p);
+        s.block.z=s.block.at(p);
         return Cards::local(s,p);
     }
 };

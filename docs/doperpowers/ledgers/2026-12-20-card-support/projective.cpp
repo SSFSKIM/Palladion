@@ -174,10 +174,13 @@ struct Bill {
 #include "stack-rows.h"
 #ifdef CROSSING_STUDY
 #include "cross-world.h"
+#include "cross-audit.h"
 int main(){
   try {
     stack::trial::checkWorld();
     stack::trial::crossCutControls();
+    stack::trial::crossAreaControls();
+    for(int i:{0,1,2})stack::trial::audit(i);
     std::cout<<"crossPASS\n";
   } catch(const std::exception& e){
     std::cerr<<"crossFAIL "<<e.what()<<'\n';
