@@ -379,6 +379,9 @@ void streamPlayback(const char* centres,const char* sides,const std::function<vo
 #include "parallax-witness.h"
 #include "parallax-nearby.h"
 #include "parallax-soft.h"
+#ifdef PQ_PANEL_STUDY
+#include "parallax-study.h"
+#else
 int main(int argc,char** argv)try{
     using namespace room;
     const bool inspect=argc==4&&std::string(argv[3])=="--witness";
@@ -415,4 +418,5 @@ int main(int argc,char** argv)try{
     std::cerr<<"FAIL parallax-refine: "<<e.what()<<'\n';
     return 1;
 }
+#endif
 #endif

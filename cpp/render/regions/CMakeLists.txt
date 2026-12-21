@@ -112,6 +112,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_clock.cpp"
     "${CMAKE_SOURCE_DIR}/docs/doperpowers/ledgers/2026-12-20-classroom-joint/parallax-refine.cpp")
   target_compile_definitions(pq-beam-stream PRIVATE PQ_STREAM_CLOCK=1)
+  add_executable(pq-panel-study EXCLUDE_FROM_ALL
+    "${CMAKE_SOURCE_DIR}/docs/doperpowers/ledgers/2026-12-20-classroom-joint/parallax-refine.cpp")
+  target_compile_definitions(pq-panel-study PRIVATE PQ_PANEL_STUDY=1)
+  target_compile_options(pq-panel-study PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+  target_link_libraries(pq-panel-study PRIVATE pld_ir zstd::libzstd_static)
+  set_target_properties(pq-panel-study PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   add_executable(pq-beam-eight EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_eight.cpp")
   add_executable(pq-beam-pan EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/cpp/media/tests/delivery/beam_pan.cpp")
   # Same compilation options as pld_eval, not the stock-lane FP overrides.

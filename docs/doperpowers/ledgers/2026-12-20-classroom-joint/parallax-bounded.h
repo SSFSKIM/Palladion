@@ -50,7 +50,7 @@ class Bounded {
         work.result+=soft::shade(g.paint,g.alpha,total)*(g.raw.n/steps);
     }
 
-    void flush(const soft::States& states,const nearby::Lights& lights,int end){
+    void flush(const auto& states,const nearby::Lights& lights,int end){
         auto& w=work;
         if(w.size==1){
             // No multiplication by (1-alpha) in a disconnected run.
@@ -97,7 +97,7 @@ class Bounded {
     }
 
 public:
-    V scan(const soft::States& states,const nearby::Lights& lights){
+    V scan(const auto& states,const nearby::Lights& lights){
         work.size=0;work.begin=0;work.result={};
         const long prior=bill.runs,old=revisits;
         for(int j=0;j<steps;++j){
