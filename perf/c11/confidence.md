@@ -1,14 +1,16 @@
 # What does the delivery benchmark represent?
 
 **Use the benchmark to make decisions on the measured shot and
-device. Don't quote it as a studio rate.** Six original timelines
-from five origin groups have historical paired file measurements.
-The [current library](library/README.md) has 25 development timelines
-from 18 groups, covering 1,116.1 seconds: 12 math, nine illustration, two
+device. Don't quote it as a studio rate.** Seven default timelines
+from six origin groups have paired file measurements.
+The [current library](library/README.md) has 26 development timelines
+from 19 groups, covering 1,126.1 seconds: 12 math, nine illustration, three
 3D and two mixed. Four additional anchor excerpts do not count here.
-The six timed timelines cover 162.2 seconds by identity, **not** at a
-single common build. A repeated take resolves local noise; it does
-not supply another production.
+The seven timed timelines cover 172.2 seconds by identity (15.3%),
+**not** at a single common build. The separately timed word-cue
+alternate is not the default title edit or a new project. Only two
+timelines have paired 4K results. A repeated take resolves local noise;
+it does not supply another production.
 
 | Question | Evidence to use | Still unmeasured by that evidence |
 |---|---|---|
@@ -24,6 +26,60 @@ starts from existing Manim movies. A verified narrated file proves a
 different property from a fast renderer, or from a silent hardware
 encode. None substitutes for timing a continuously built and delivered
 Palladion production at native settings.
+
+## How much faster does an inner clock look?
+
+**Even the full daemon encode job overstates the file rate by
+14.7–94.2% on these nine routes.** This job includes rendering, not
+just compression. It is broader than GPU execution time, not a GPU
+timer or a way to estimate one. [Replay](endpoints.py) the same positions
+twice: divide by the sum of encode job intervals, then by the sum of
+elapsed times from before Python through successful process exit after
+file close, drain and manifest. Include every original, edit and hold.
+Never average rates. Verification is a separate measurement.
+
+| Silent 30 Hz shot | Route on original → edit | Pairs | Encode job positions/s | File positions/s | Overstatement |
+|---|---|---:|---:|---:|---:|
+| [Cube 1080p](cube4k/1080/receipt.json) | Redraw twice | 4 | 267.22 | 154.24 | 73.3% |
+| Cube 1080p | Read/write twice | 4 | 174.99 | 118.39 | 47.8% |
+| [Cube 4K](cube4k/2160/receipt.json) | Redraw twice | 4 | 129.42 | 95.69 | 35.3% |
+| Cube 4K | Read/write twice | 4 | 54.00 | 47.07 | 14.7% |
+| [Cue 1080p](cue-run/receipt.json) | Redraw twice | 6 | 418.84 | 215.68 | 94.2% |
+| Cue 1080p | Write → redraw | 6 | 340.33 | 193.31 | 76.1% |
+| Cue 1080p | Write → read | 6 | 300.12 | 179.29 | 67.4% |
+| [Classroom 1080p](library/classroom/delivery/receipt.json) | Redraw twice | 4 | 376.17 | 199.62 | 88.4% |
+| Classroom 1080p | Read/write twice | 4 | 201.98 | 137.28 | 47.1% |
+
+Both clocks rank the policies the same way **within each trial**.
+That does not make them interchangeable for planning. For the same
+cube, the encode clock suggests that moving from 1080p to 4K costs
+2.06× on redraw and 3.24× with cache writes. Through file close
+the factors are 1.61× and 2.52×. The uncounted fraction of the work
+doesn't stay constant as the picture gets larger.
+
+Run `tools/env python3 -B -m perf.c11.endpoints`. These four trials
+shared one boot and an exclusive hold on the replacement
+`palladion-l4-spot2` on 2026-12-21. All validation and timing gates
+passed with matching packages and decoded output per version; every
+take was retained. Three different binaries, one per shot, so compare
+policies within a shot, not machines or builds. HEVC, one shutter
+step. The records reproduce the clocks, not the operator's isolation
+attestation. The one original-only verification probe per trial adds
+decode and verification work after close; for the 4K cube that changes
+2.120 s to 18.082 s. Don't budget the verified endpoint from the table.
+
+* [Size](cube4k/README.md): the historical illustration multiplier
+  underpredicted both 4K relight times (24.61% mean absolute relative
+  error). Scaling in proportion to pixels was worse (101.38%).
+* [Edit](cue.md): all 104 distinct revision keys hit; even with seeding
+  already paid for, reads took longer than redrawing on this input.
+* [Scene](library/classroom/README.md): predicting the opaque interior
+  from the older transparent cube cost per key run missed by 45.58%,
+  versus 21.82% by length. Both also cross a machine replacement.
+* [Quality](quality.md): all 808 source holds in the eight validation
+  clips had a nonzero change in at least one decoded sample. The largest
+  held-transition plane RMS was 0.303 code units. Neither a count of
+  changed samples nor a small average establishes visible flicker.
 
 ## Are our historically timed lessons typical?
 
@@ -159,8 +215,9 @@ probability sample.
 This added 147.5 seconds across four asset labels and three new origin
 groups. The last case includes locked speech in the solve, not evidence
 of an audio track in the encoded file. Keep refusals in the record.
-The [native cube transfer test](cube4k/README.md) asks whether the
-illustration's 4K multiplier transfers to transparent 3D. Keep
+The [native cube transfer test](cube4k/README.md) now adds a second
+4K timeline. Next, the [two shots drawn from the same calculus
+chapter](panel/chain/delivery.md) test opposing forecasts. Keep
 hardware classes separate, and reserve actual long-form and concurrent
 revision measurements for claims about complete production or editing
 while a master runs.

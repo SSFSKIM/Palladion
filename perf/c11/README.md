@@ -6,6 +6,11 @@ evidence separate from the [executable library](library/README.md),
 The [full narrated revision](panel/ripple.md) measures work through
 actual file assembly and verification, not time from a Palladion scene.
 
+[Replay the four native file trials](confidence.md#how-much-faster-does-an-inner-clock-look)
+with `tools/env python3 -B -m perf.c11.endpoints`. On the same files,
+counting only the daemon encode job overstates the delivered position
+rate by 15–94%. This comparison uses no GPU timestamps.
+
 The [native revision panel](native-panel.md) measures six silent
 examples and their edits, including duration changes. Its ordered CPU
 keys, solved timings and 1080p overlay digests are separate from the
