@@ -1,5 +1,10 @@
 # Mixed 2D and 3D: what to carry through the shutter
 
+For the [mixed viewer's full-versus-delta decision](PANEL-STUDY.md),
+measure it separately from reuse of the view transform. The
+[paired crops](PANEL-STUDY.md#alternative-only-inspect-the-narrow-bands-cost-and-picture)
+also show the cost of a separate experimental resolve.
+
 **For the fixed-rate reflection jump**, see [the subpixel trajectory test](PARALLAX-EDITS.md#a-fixed-rate-discontinuity-on-a-real-trajectory).
 The comparison changes one overlay run boundary without changing
 the shutter rate. No production resolve rule has changed.
