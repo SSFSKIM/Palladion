@@ -1659,6 +1659,12 @@ class Build {
     std::string error;
     std::optional<Refusal> refusal;  // the type of `error`, set with it (none: untyped)
   };
+  /// A slot holding a piece of a root in Readback memory (not a shadow's): its owner reads it in its last write's
+  /// segment hook, and holds it there (L4: that segment is the unit's last, and the slot is not kept).
+  bool readback_root(const gpu::SlotDecl& d, const SlotSite& site) const {
+    return d.own == gpu::Ownership::FrameLocal && site.role == SlotSite::Role::Product && !site.shadow &&
+           d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Readback && ctx_.plan->products[site.index].root;
+  }
   /// An assembly's error, its type taken as the run's.
   std::string assembly_error(const Asm& a) {
     if (a.refusal && !refusal_) refusal_ = a.refusal;
@@ -2785,7 +2791,7 @@ class Build {
     }
 
     // Segments: after the last write of each judged point's readbacks; in a Producer unit, none after its product's
-    // last write.
+    // last write; in any unit, none after a Readback root's last write.
     const std::size_t m = seq.size();
     std::vector<std::int64_t> last_write(a.slots.size(), -1);
     for (std::size_t k = 0; k < m; ++k)
@@ -2796,6 +2802,18 @@ class Build {
     if (u.product)
       for (std::uint32_t s = 0; s < a.slots.size(); ++s)
         if (a.slots[s].own == gpu::Ownership::SharedDerived && a.slots[s].produced) product_last = std::max(product_last, last_write[s]);
+    // The pass no segment may start after: the earliest of the product's last write (a Producer unit) and each
+    // Readback root's last write here, so each lies in the unit's last segment. A Readback root is then never kept
+    // (below): its owner holds its bytes in that segment's hook (gpu::Recording::holdReadback, which refuses a kept
+    // slot), and a retry, whose cutoff is never after the last segment, writes it again in fresh storage.
+    std::optional<std::int64_t> seg_bound;
+    if (u.product) seg_bound = product_last;
+    std::string seg_bound_what = "the last write of the unit's product";
+    for (std::uint32_t s = 0; s < a.slots.size(); ++s)
+      if (readback_root(a.slots[s], a.sites[s]) && last_write[s] >= 0 && (!seg_bound || last_write[s] < *seg_bound)) {
+        seg_bound = last_write[s];
+        seg_bound_what = "the last write of Readback root " + a.labels[s];
+      }
     // Every readback a judged point names is written in the unit (L5.readback): a judge handed fewer words than it
     // declared, or a point with no segment, would let an overflow pass unjudged.
     for (std::uint32_t w : u.works) {
@@ -2846,7 +2864,7 @@ class Build {
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
-        if (u.product && at >= product_last) continue;
+        if (seg_bound && at >= *seg_bound) continue;
         std::size_t start = std::size_t(at + 1);
         // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
         // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
@@ -2856,15 +2874,15 @@ class Build {
           if ((!each && !per_pass) || (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill)) ++start;
         }
         const std::size_t end = run_end[start];
-        // Moved to the run's end when the segment rules permit: in a producer, no segment after its product's last
-        // write.
-        if (end != start && u.product && std::int64_t(end) > product_last)
+        // Moved to the run's end when the segment rules permit: no segment after the bound (a producer's product's
+        // last write, a Readback root's).
+        if (end != start && seg_bound && std::int64_t(end) > *seg_bound)
           return refuse(Refusal::Kind::Defect, work.node,
                         who(work.node) + ", implementation '" + work.implementation + "': judged point '" + j.name +
                             "' ends its segment inside a run of render passes on the same attachments (" +
                             run_names(start) +
                             "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, "
-                            "past the last write of the unit's product");
+                            "past " + seg_bound_what);
         if (end != start) ++u.moved_judged;
         seg_starts.insert(end);
       }
@@ -2934,7 +2952,15 @@ class Build {
       const SlotSite& site = u.slots[s];
       if (d.own != gpu::Ownership::FrameLocal || site.role != SlotSite::Role::Product || site.shadow) continue;
       if (d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream) continue;
-      const bool root = P.products[site.index].root;
+      // A root is kept, but a Readback root, which lies in the last segment (above) and so is kept by nothing: a
+      // retry writes it again, and its owner holds the bytes in that segment's hook.
+      const bool held = readback_root(d, site);
+      if (held && site.last_segment >= 0 && site.last_segment < last_seg)
+        return refuse(Refusal::Kind::Defect, site.node,
+                      "Readback root " + u.labels.slots[s] + " is last written in segment " +
+                          std::to_string(site.last_segment) + ", before the unit's last (" + std::to_string(last_seg) +
+                          "), where its hold would be refused as a kept slot's");
+      const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
