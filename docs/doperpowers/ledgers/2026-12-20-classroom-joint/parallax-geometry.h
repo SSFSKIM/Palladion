@@ -321,6 +321,8 @@ struct Geometry {
         }
         ++used;
         Cells out(sites.size());
+        auto& output=paid.rank.bill.work.outBytes;
+        output=std::max(output,long(out.capacity()*sizeof(boundary::Cell)));
         if(!keys.empty()) {
             auto& d=paid.rank.bill.query;
             ++d.poses; d.slots+=long(keys.size());
@@ -434,10 +436,16 @@ inline void geometryControls(const World& w) {
     sites[0]=sweep::pixel(0);
     for(auto& row:rows)row.screen.a=1;
     trial.solve(w,mid,sites,rows,hard);
+    Geometry opaque;
+    const auto blank=opaque.solve(w,mid,sites,rows,hard);
+    check(opaque.used==1&&opaque.visible==0&&
+          opaque.paid.rank.bill.work.outBytes==long(blank.capacity()*sizeof(boundary::Cell)),
+          "opaque path omitted cell storage");
     check(trial.used==4&&trial.bypass==3&&trial.plan.ready&&trial.plan.builds==1&&
           trial.audit.cells==4*sweep::count&&trial.audit.vertices>0&&trial.audit.events>0,
           "swept path controls");
     std::cout<<"pathControls endpoints=2 holes=1 opaque=1 outsideEye=1 optics=1 crop=1"
+             <<" opaque_B="<<opaque.paid.rank.bill.work.outBytes
              <<" events="<<trial.audit.events<<" vertices="<<trial.audit.vertices<<std::endl;
 }
 } // namespace room::parallax
