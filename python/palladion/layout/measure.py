@@ -33,7 +33,9 @@ root's box is centred on its own origin.
 
 What has no one answer is refused, naming the item: a kind of item the request cannot
 describe, a container or item whose sized inputs are expressions (its layout differs from
-frame to frame, so the read is the engine's: `item.live`), and an item out of the flow.
+frame to frame, so the read is the engine's: `item.live`), an item out of the flow, and a
+typeset that refuses to be laid out (`Typeset._check_layout_item`: a number that follows a
+value, whose glyphs change with it).
 
 The request is the base state's: a key pose declared on the timeline (`.animate` on a
 container) changes what the engine draws from its time on, never what Python reads.
@@ -407,6 +409,8 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
         c, above = stack.pop()
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))
+            if h is not None:
+                h._check_layout_item(item_of)
             if h is not None and h.__dict__.get("_external_tex"):
                 h._check_page()
             if h is not None and h._centring_pending():
@@ -454,6 +458,8 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         me = len(out)
         nodes.append(n)
         out.append(None)  # its place, before its subtree
+        if isinstance(n, (Equation, Text)) and (h := typeset_handles().get(id(n))) is not None:
+            h._check_layout_item(container)
         item = None if parent is None else _item(n, isinstance(container, Grid))
         if isinstance(n, Equation):
             h = typeset_handles().get(id(n))
@@ -497,6 +503,18 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
 
     visit(root.node, None, None)
     return LayoutRequest(tuple(out)), nodes
+
+
+def laid_out_by(node: Node) -> Node | None:
+    """The container whose layout measures `node` on the base: its parent, where it is an
+    item in the flow, or the container of the item in the flow that is a group above it (the
+    stage measures a group item as one box over its subtree); else None."""
+    n = node
+    while n.parent is not None and n.parent.KIND not in _CONTAINERS:
+        if n.parent.KIND != fb.NodeKind.Group:
+            return None
+        n = n.parent
+    return n.parent if n.parent is not None and flowing(n) else None
 
 
 def out_of_flow(node: Node, subject: str) -> TypeError:
