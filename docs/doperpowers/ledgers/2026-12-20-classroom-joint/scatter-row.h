@@ -238,6 +238,14 @@ inline void rowControls(){
         for(int i=0;i<3;++i)
             check(q.slots[i].head==ref.slots[i].head&&q.spans[i].end==ref.spans[i].end,
                   "density slot order");
+        if(rows.walking()){
+            // x=54 shares a tile with x=63 but the requested positions
+            // on the rows touched by the face all lie outside its x range.
+            rows.emit(c,global,gap,0,q,paid);
+            rd::emit(c,global,gap,0,ref,stock);
+            check(b.rowsOutside>0&&a.rowsOutside==b.rowsOutside&&a.rowVisits==b.rowVisits,
+                  "dense walk disjoint row accounting");
+        }
     }
     std::cout<<"scatterRowControls rebuild=1 hole=1 band=1 limits=1 order=1 slope=1 density=1\n";
 }
