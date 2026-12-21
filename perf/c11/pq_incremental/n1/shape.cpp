@@ -72,7 +72,7 @@ std::vector<uint8_t> snapshot(const eval::SceneEvaluator& e,int frame,bool openi
     const auto grid=e.step_times(frame,opening?1:2*N);
     std::vector<Tick> ticks(opening?1:N);
     for(size_t j=0;j<ticks.size();++j){
-        ticks[j]=grid.at(opening?0:2*j);
+        ticks[j]=grid.at(opening?0:2*j+1);
         need(ticks[j]==start+(opening?0:(2*Tick(j)+1)*(length/(2*N))),"wrong shutter phase");
     }
     return eval::holdout_slice(e,frame,ticks,opening);
