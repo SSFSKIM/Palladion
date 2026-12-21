@@ -376,9 +376,11 @@ void streamPlayback(const char* centres,const char* sides,const std::function<vo
     std::cout<<"splitExact frames=2 sites=1440 channelsPerPixel=12 rates=8,24 mismatches=0\n";
 }
 #else
+#include "parallax-witness.h"
 int main(int argc,char** argv)try{
     using namespace room;
-    check(argc==3,"expected CLOCK CLOCK48 < room.txt");
+    const bool inspect=argc==4&&std::string(argv[3])=="--witness";
+    check(argc==3||inspect,"expected CLOCK CLOCK48 [--witness] < room.txt");
     std::cout<<std::setprecision(15);
     pqbeam::time::controls();
     pqbeam::time::controls48();
@@ -387,7 +389,8 @@ int main(int argc,char** argv)try{
     const World w(std::cin);
     const pqbeam::time::Reader full(argv[1]);
     const pqbeam::time::Reader48 nested(argv[2]);
-    refine::run(w,full,nested);
+    if(inspect)refine::witness::inspect(w,full,nested);
+    else refine::run(w,full,nested);
     rusage usage{};
     check(!getrusage(RUSAGE_SELF,&usage),"nested RSS");
     std::cout<<"PASS parallax-refine frames=2 sites=1440 peak_KiB="<<usage.ru_maxrss<<'\n';

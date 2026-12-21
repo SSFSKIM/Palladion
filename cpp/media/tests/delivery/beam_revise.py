@@ -1,6 +1,8 @@
 """Private mixed editing check. Same guarded Linux environment and room.txt
 on stdin as beam_clock.py --nested --stream. All three publications precede
 the independent full-panel draws, including the opening labels.
+--witness instead exports only the last edit at two dense clock rates
+to a new private PLD_CUT_EXPORT directory for the temporal diagnostic.
 """
 import os
 from pathlib import Path
@@ -29,7 +31,7 @@ B_HASHES = (
 )
 
 
-def exercise(root):
+def exercise(root, witness):
     token = b"APPROACH_LIFT = 35"
     source = SCRIPT.read_bytes()
     need(digest(SCRIPT) == SOURCE and source.count(token) == 1, "unexpected illustration")
@@ -48,12 +50,28 @@ def exercise(root):
     packages, paths = [], []
     args = [STREAM, "revise"]
     for r, (lift, identity) in enumerate(VERSIONS):
+        if witness and r != 2:
+            continue
         script.write_bytes(source.replace(token, f"APPROACH_LIFT = {lift}".encode()))
         try:
             pkg, pin = build(root, script, f"lift{lift}")
         finally:
             client.stop(wait=30)
         need(identity == pin[0] and digest(pkg) == pin[1], "wrong trajectory")
+        if witness:
+            out = Path(os.environ["PLD_CUT_EXPORT"])
+            need(out.is_absolute() and out.is_dir() and not out.is_symlink() and not any(out.iterdir()),
+                 "expected empty private export")
+            for sender, name in ((DENSE, "CLOCK48"), (BUILD/"bin/pq-beam-clock", "CLOCK128")):
+                dest = out / name
+                sp.run([sender, "send", pkg, identity, dest], cwd=root, check=True, timeout=180)
+                size, sha = fingerprint(dest)
+                if name == "CLOCK48":
+                    need(sha == "6ca55d3cc70a930566559ac0c384522ea1b6dcc5c1bb21ba4f2e2fc6530cf74a",
+                         "not the audited C clock")
+                need(digest(pkg) == pin[1], "package changed")
+                print("witnessClock", name, size, sha, "sender", digest(sender), flush=True)
+            return
         packages.append((pkg, pin))
         files = [root / f"{r}.{suffix}" for suffix in ("pilot", "sides", "pilot.open", "dense")]
         paths.append(files)
@@ -77,11 +95,11 @@ def exercise(root):
 
 
 if __name__ == "__main__":
-    need(len(sys.argv) == 1 and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
+    need(sys.argv[1:] in ([], ["--witness"]) and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
          and os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned Linux CPU, nice 18")
     need(0 < resource.getrlimit(resource.RLIMIT_AS)[0] <= 1 << 30, "expected 1 GiB AS ceiling")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
     need(all(p.is_file() for p in (DAEMON, IR, STREAM, DENSE)), "missing binaries")
     with TemporaryDirectory(prefix="rev-", dir=tmp.resolve()) as scratch:
-        exercise(Path(scratch))
+        exercise(Path(scratch), bool(sys.argv[1:]))
