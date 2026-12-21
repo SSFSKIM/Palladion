@@ -1,0 +1,5 @@
+find_package(blake3 CONFIG REQUIRED)
+pld_library(pld_coverage2d SOURCES src/oracle.cpp PUBLIC_DEPS pld_render_tier0)
+add_executable(pld-n5-freeze tests/freeze.cpp)
+target_link_libraries(pld-n5-freeze PRIVATE pld_coverage2d pld_perf_pdl BLAKE3::blake3)
+set_target_properties(pld-n5-freeze PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
