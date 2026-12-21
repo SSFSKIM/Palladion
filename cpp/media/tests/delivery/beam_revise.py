@@ -6,6 +6,7 @@ to a new private PLD_CUT_EXPORT directory for the temporal diagnostic.
 --nearby exports C plus four small real SDK trajectory edits at 48 left.
 --bracket subdivides one of those edit intervals around a changed glint.
 --estimate exports only the two versions on either side of the change.
+--study appends the three earlier trajectories to that same pair.
 """
 import os
 from pathlib import Path
@@ -63,9 +64,11 @@ def exercise(root, mode):
             variants += tuple((x, None) for x in ("69.9", "69.975", "70.025", "70.1"))
         if mode == "--bracket":
             variants += tuple((x, None) for x in ("69.995", "69.990", "69.985", "69.980", "69.975"))
-        if mode == "--estimate":
+        if mode in ("--estimate", "--study"):
             variants = (("69.995", "1068dec79a6964d220e703825f769f720d05b9d38afe21950ff011f49584f0b4"),
                         ("69.990", "381e7258cd4b26a4f48483fa87a2029ab03153930589eae0362d2b6d1dc2e9ee"))
+            if mode == "--study":
+                variants += VERSIONS
     seen = set()
     for r, (lift, identity) in enumerate(variants):
         script.write_bytes(source.replace(token, f"APPROACH_LIFT = {lift}".encode()))
@@ -115,14 +118,15 @@ def exercise(root, mode):
 
 
 if __name__ == "__main__":
-    need(sys.argv[1:] in ([], ["--witness"], ["--nearby"], ["--bracket"], ["--estimate"])
+    required = {None: (STREAM,), "--witness": (FULL,), "--nearby": (), "--bracket": (),
+                "--estimate": (), "--study": ()}
+    mode = sys.argv[1] if len(sys.argv) > 1 else None
+    need(len(sys.argv) <= 2 and mode in required
          and sys.platform == "linux" and len(os.sched_getaffinity(0)) == 1
          and os.getpriority(os.PRIO_PROCESS, 0) >= 18, "one pinned Linux CPU, nice 18")
     need(0 < resource.getrlimit(resource.RLIMIT_AS)[0] <= 1 << 30, "expected 1 GiB AS ceiling")
     tmp = Path(os.environ["TMPDIR"])
     need(tmp.is_absolute() and tmp.is_dir() and tmp.resolve() != Path("/tmp"), "private TMPDIR")
-    mode = sys.argv[1] if len(sys.argv) > 1 else None
-    required = {None: (STREAM,), "--witness": (FULL,), "--nearby": (), "--bracket": (), "--estimate": ()}
     need(all(p.is_file() for p in (DAEMON, IR, DENSE, *required[mode])), "missing binaries")
     with TemporaryDirectory(prefix="rev-", dir=tmp.resolve()) as scratch:
         exercise(Path(scratch), mode)
