@@ -7264,6 +7264,62 @@ TEST(Room, ALineagesShapeIsTheExactBytesSoAnotherSizeOfTheSameChargeArrives) {
         << "255 bytes presenting 256 bytes' lineage got that lineage's standing refusal: " << other->refusal();
 }
 
+// These distinct (stream key, bytes) pairs had the same request digest and both need a 72 GiB chunk. Only
+// credit grows here: the trace cap refuses every make before allocating. A fresh request must not inherit Never.
+TEST(Room, AStreamRequestDoesNotInheritAnotherKeysStandingRefusal) {
+    constexpr uint64_t gib = uint64_t(1) << 30;
+    DeviceOptions o;
+    o.budgets.frame = 80 * gib;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit();
+    ASSERT_TRUE(frame);
+    f.t->capMemory(f.t->liveBytes());
+    ASSERT_EQ(frame->grow(kWholeFrame, 72 * gib, nullptr), Grow::Granted);
+    constexpr uint64_t bytes = 64 * gib + 1;
+    ASSERT_TRUE(frame->stream(0x02000000, bytes).refused.waits());
+    ASSERT_TRUE(frame->stream(0x02000000, bytes).refused.waits());  // gated refusal
+    const auto other = frame->stream(0x03000000, bytes ^ 0x1d700000eull);
+    EXPECT_FALSE(other.refused.never());
+    EXPECT_TRUE(other.refused.waits());
+    frame->release();
+}
+
+// A 256-byte allocation and staging a 258-byte range once had the same lineage digest. Lifting the trace cap
+// moves no return or credit: a held retry still waits, but staging is a different operation and must make memory.
+TEST(Room, StagingDoesNotInheritAnAllocationsStandingRefusal) {
+    Fixture f;
+    Budget& rb = f.d().residentBudget();
+    auto target = f.d().allocate(rb, 258, "target");
+    ASSERT_EQ(target->state(), RangeState::Allocated);
+    f.t->capMemory(f.t->liveBytes());
+    ASSERT_TRUE(f.d().allocate(rb, 256, "first")->refused().waits());
+    auto gated = f.d().allocate(rb, 256, "gated");
+    ASSERT_TRUE(gated->refused().lineage()) << gated->refusal();
+    f.t->capMemory(~uint64_t(0));
+    auto copy = f.d().stage(target, gated->refused().lineage());
+    EXPECT_EQ(copy->bytes().size(), 258u) << copy->refusal();
+}
+
+// Both two-component lists have first digest 0x7e6ed3e1e1cc0f32: the last size cancels the different
+// prefix before the final multiply. The second digest must keep the second request an arrival. No large make:
+// the trace cap refuses the first component of every attempt.
+TEST(Room, AProductsSecondDigestSeparatesListsThatShareTheFirst) {
+    DeviceOptions o;
+    o.budgets.derived = uint64_t(1) << 39;
+    Fixture f(DeviceClass::VulkanCore, o);
+    f.t->capMemory(f.t->liveBytes());
+    const auto make = [&](uint64_t a, uint64_t b, Lineage retryOf) {
+        return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, a, {}, "a"}, {SlotKind::Bytes, b, {}, "b"}},
+                             "p", retryOf);
+    };
+    ASSERT_TRUE(make(256, 256, {})->refused().waits());
+    auto gated = make(256, 256, {});
+    ASSERT_TRUE(gated->refused().lineage()) << gated->refusal();
+    EXPECT_TRUE(make(256, 256, gated->refused().lineage())->refused().never());
+    auto other = make(0x1000100, 0x4033000acc, gated->refused().lineage());
+    EXPECT_TRUE(other->refused().waits()) << other->refusal();
+}
+
 // The lineage value (gpu.h, Lineage): under pressure, a retry presenting its refusal's value with nothing the gate
 // reads moved makes no entry (the standing refusal: no make, though the device would now take it: an external lift is
 // no event); the same call without it, or with another shape's or root's value, is an arrival and makes.
