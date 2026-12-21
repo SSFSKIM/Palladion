@@ -13,6 +13,9 @@ tools/env python3 -B -m perf.c11.parts --build "$NEW_GZIP_PATH"
 ```
 
 The default replay uses the [Noto Serif archive](part-keys.json.gz).
+Both replay and `--build` select the same 16 development shots from
+that [input census](screen30/noto/inputs.json). New shots remain
+available to the live footprint probe without changing this comparison.
 The [new input record](screen30/noto/README.md) distinguishes changes
 to keys from changes to the work counts. The figures below and all
 producer-conditioned runs use the [original archive](part-keys-ff98fed29.json.gz)

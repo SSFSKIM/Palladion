@@ -1,6 +1,6 @@
 // A Glyph's alternates and its Choice (C3 AD9, V1): what the build refuses of the selecting value.
 // Choice on any other node kind; a Choice that varies with time on a glyph whose geometry a warp
-// writes; a constant Choice that selects no item. The pick itself is the evaluator's (stage 2).
+// writes; a constant Choice outside the item range other than -1. The pick itself is the evaluator's (stage 2).
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -211,7 +211,7 @@ TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
 
 // ------------------------------------------------------------------ a constant
 
-TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
+TEST(GlyphChoice, AConstantMustSelectAnItemOrExplicitlySelectEmpty) {
   const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
   struct Case {
     double v;
@@ -220,7 +220,8 @@ TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
   };
   const Case cases[] = {
       {0, 0, false}, {0, 2, false}, {1, 2, false}, {2, 2, false}, {-0.0, 2, false},
-      {1, 0, true},  {3, 2, true},  {-1, 2, true}, {1.5, 2, true}, {nan, 2, true}, {inf, 2, true}, {-inf, 2, true},
+      {-1, 0, false}, {-1, 2, false}, {-2, 2, true}, {-0.5, 2, true},
+      {1, 0, true},  {3, 2, true},  {1.5, 2, true}, {nan, 2, true}, {inf, 2, true}, {-inf, 2, true},
   };
   for (const Case& k : cases)
     for (bool expression : {false, true}) {

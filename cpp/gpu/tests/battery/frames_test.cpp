@@ -199,7 +199,7 @@ Read readResident(Device& d, Pipeline& scaleAdd, Pipeline& pointers, const Resid
     Read out;
     auto f = testkit::admit(d, g);
     if (!f) return out;
-    auto nodes = f->stream(g.slots[NODES].key, kTexN * sizeof(Node));
+    auto nodes = f->stream(g.slots[NODES].key, kTexN * sizeof(Node)).bytes;
     auto rec = d.record(f, g);
     auto cap = Captured::on(rec, {O1, O2});
     const Pin pb = rec->pin(r.bytes), pt = rec->pin(r.texture);

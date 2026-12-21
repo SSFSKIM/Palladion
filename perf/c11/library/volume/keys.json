@@ -1,0 +1,204 @@
+{
+  "input_sha256": "3fe3b85dc0737a3806a042f993dfc18825de03c55902ba22a25787a98e291f8c",
+  "packages": [
+    "206e095e93946c9788b6ed4055675947f47bd1d4a855f9984a8aa97d472f2bed",
+    "4662316d161b1cfc8194e83b4683dc4241c035e383e24dfecb43e9d3f5636353"
+  ],
+  "window": [
+    162,
+    1073
+  ],
+  "series": [
+    {
+      "steps": 1,
+      "first": {
+        "layers": {
+          "frame_key": {
+            "distinct": 941,
+            "runs": 942
+          },
+          "tier1": {
+            "distinct": 936,
+            "runs": 937
+          },
+          "view": {
+            "distinct": 854,
+            "runs": 855
+          },
+          "overlay": {
+            "distinct": 472,
+            "runs": 474
+          }
+        },
+        "changes": {
+          "view+tier1+overlay": 388,
+          "tier1+overlay": 80,
+          "view+tier1": 466,
+          "hold": 161,
+          "tier1": 2,
+          "overlay": 5
+        }
+      },
+      "edit": {
+        "layers": {
+          "frame_key": {
+            "distinct": 941,
+            "runs": 942
+          },
+          "tier1": {
+            "distinct": 936,
+            "runs": 937
+          },
+          "view": {
+            "distinct": 854,
+            "runs": 855
+          },
+          "overlay": {
+            "distinct": 472,
+            "runs": 474
+          }
+        },
+        "changes": {
+          "view+tier1+overlay": 388,
+          "tier1+overlay": 80,
+          "view+tier1": 466,
+          "hold": 161,
+          "tier1": 2,
+          "overlay": 5
+        }
+      },
+      "window": {
+        "layers": {
+          "frame_key": {
+            "distinct": 754,
+            "runs": 754
+          },
+          "tier1": {
+            "distinct": 749,
+            "runs": 749
+          },
+          "view": {
+            "distinct": 742,
+            "runs": 742
+          },
+          "overlay": {
+            "distinct": 362,
+            "runs": 363
+          }
+        },
+        "changes": {
+          "view+tier1+overlay": 351,
+          "overlay": 5,
+          "view+tier1": 390,
+          "tier1+overlay": 6,
+          "tier1": 1,
+          "hold": 157
+        }
+      },
+      "changed": [
+        511,
+        798
+      ],
+      "shared": 656,
+      "new": 285,
+      "digests": [
+        "97c89ca6ab601293ff36fa6eb0d44dc5008f65caafde2b980ca380a42e8fc306",
+        "8fa242b83d809553fdc61c31264d9c15db89be139fb43a701f9d78f1c3ee8de6"
+      ]
+    },
+    {
+      "steps": 8,
+      "first": {
+        "layers": {
+          "frame_key": {
+            "distinct": 946,
+            "runs": 946
+          },
+          "tier1": {
+            "distinct": 943,
+            "runs": 944
+          },
+          "view": {
+            "distinct": 872,
+            "runs": 873
+          },
+          "overlay": {
+            "distinct": 478,
+            "runs": 479
+          }
+        },
+        "changes": {
+          "view+tier1+overlay": 405,
+          "tier1+overlay": 72,
+          "view+tier1": 466,
+          "view": 1,
+          "hold": 157,
+          "overlay": 1
+        }
+      },
+      "edit": {
+        "layers": {
+          "frame_key": {
+            "distinct": 946,
+            "runs": 946
+          },
+          "tier1": {
+            "distinct": 943,
+            "runs": 944
+          },
+          "view": {
+            "distinct": 872,
+            "runs": 873
+          },
+          "overlay": {
+            "distinct": 478,
+            "runs": 479
+          }
+        },
+        "changes": {
+          "view+tier1+overlay": 405,
+          "tier1+overlay": 72,
+          "view+tier1": 466,
+          "view": 1,
+          "hold": 157,
+          "overlay": 1
+        }
+      },
+      "window": {
+        "layers": {
+          "frame_key": {
+            "distinct": 756,
+            "runs": 756
+          },
+          "tier1": {
+            "distinct": 756,
+            "runs": 756
+          },
+          "view": {
+            "distinct": 756,
+            "runs": 756
+          },
+          "overlay": {
+            "distinct": 365,
+            "runs": 366
+          }
+        },
+        "changes": {
+          "view+tier1+overlay": 365,
+          "view+tier1": 390,
+          "hold": 155
+        }
+      },
+      "changed": [
+        511,
+        798
+      ],
+      "shared": 659,
+      "new": 287,
+      "digests": [
+        "4b59e01202bb70c5e5b0bc82a02a6ddc3e260198e2c34d9c770c77693fa30140",
+        "53011275c1f2dc2a0d18c50031dff71f7397cb8e5398271f8dc38de2e7a99d59"
+      ]
+    }
+  ]
+}

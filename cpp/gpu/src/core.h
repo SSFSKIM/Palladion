@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace palladion::gpu::detail {
@@ -176,6 +177,10 @@ struct Instruments {
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
     uint64_t admissions = 0, admissionsWaited = 0;
+    // The frame pool's room (gpu.h, "Release", "Room"): admission tickets called; of the admissions that retried on
+    // such a call, those that waited again with no batch scheduled (the calls a targeted filter could spare); and the
+    // batches scheduled.
+    uint64_t ticketCalls = 0, waitsNothingScheduled = 0, batches = 0;
     // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
     // what a hold's work grows with, beyond what its call touches.
     uint64_t walkVisits = 0;
@@ -207,6 +212,535 @@ struct ResidencyStats {
 
 enum class MemKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface };
 const char* memKindName(MemKind);
+
+// The frame pool's one decision (gpu.h, "Release", "Room"): a pure function of one root's pool and one whole request,
+// which the device runs for every admission and every placement (DeviceImpl::admitOnce, takeChunk) and the exhaustive
+// model (tests/core_test.cpp) runs on its own states; nothing else decides. It has no kind-specific branch: a kind is
+// only where the per-kind idle lookups (an exact chunk, the chunk a loan takes) look. Held: the root's physical bytes,
+// every chunk it holds (lent, idle, claimed by a call, reserved for a make, on its way to its free); retiring: of
+// those, the frees started; L: its limit.
+namespace needplan {
+// One unclaimed idle chunk: its shape and its age (larger: used more recently).
+struct Idle {
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0, age = 0;
+};
+enum class Step : uint8_t { None, Exact, Fresh, Loan };
+enum class Outcome : uint8_t {
+    Commit,  // every part has its step: exact idle chunks and loans are taken, fresh bytes reserved, all at once
+    Batch,   // no combination fits now; retiring `shortfall` idle bytes the request keeps none of would make one fit
+    Wait,    // neither: frees already started make the room, or what holds the room is not idle (a release's to free)
+};
+struct Plan {
+    Outcome outcome = Outcome::Wait;
+    Step step[4] = {};     // Commit and Batch: each part's step in the chosen combination
+    uint64_t keep[4] = {};  // its idle chunk's bytes, for an exact part or a loan (never a victim); 0: none
+    uint64_t fresh = 0;     // the combination's fresh bytes
+    uint64_t shortfall = 0;  // Batch: the idle bytes to send to their free (frees started counted as room)
+};
+// The whole request. Per part, in any combination: an exact idle chunk of its shape when there is one, else fresh
+// memory or (`loan`) the smallest idle chunk of its kind that holds it. A loan adds no physical bytes (the chunk is
+// held already) and keeps its whole chunk. Commit: some combination fits, held + fresh <= L, or makes nothing (a
+// limit lowered below the pool stops new chunks, not the reuse of held ones); of those, the fewest loans. Else, the
+// combinations whose fit retiring idle could make (eligible: the bytes not idle or kept, plus fresh, at most L:
+// reservable room counts lent, claimed and reserved chunks by their bytes and leaves idle and started frees out), each
+// with shortfall (held - retiring) + fresh - L: Wait when frees started cover one (shortfall <= 0); else Batch with
+// the least shortfall (then the fewest loans); Wait when none is eligible. `View`: hasExact(kind, bytes);
+// loanBytes(kind, bytes), the bytes of the chunk a loan would take (0: none); idleBytes().
+template <class View>
+Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t retiring, uint64_t L, bool loan) {
+    bool exact[4] = {};
+    uint64_t loanB[4] = {}, kept = 0;
+    int opt[4], nopt = 0;  // the parts with a choice (fresh or loan)
+    for (int k = 0; k < 4; ++k) {
+        if (!parts[k]) continue;
+        if (v.hasExact(MemKind(k), parts[k])) {
+            exact[k] = true, kept += parts[k];
+            continue;
+        }
+        if (loan) loanB[k] = v.loanBytes(MemKind(k), parts[k]);
+        if (loanB[k]) opt[nopt++] = k;
+    }
+    auto build = [&](unsigned mask, Outcome o) {
+        Plan p;
+        p.outcome = o;
+        for (int k = 0; k < 4; ++k) {
+            if (!parts[k]) continue;
+            if (exact[k]) p.step[k] = Step::Exact, p.keep[k] = parts[k];
+            else p.step[k] = Step::Fresh;
+        }
+        for (int i = 0; i < nopt; ++i)
+            if (mask & (1u << i)) p.step[opt[i]] = Step::Loan, p.keep[opt[i]] = loanB[opt[i]];
+        for (int k = 0; k < 4; ++k) p.fresh += p.step[k] == Step::Fresh ? parts[k] : 0;
+        return p;
+    };
+    const uint64_t projected = held - std::min(held, retiring);
+    const uint64_t idle = v.idleBytes();
+    long commit = -1, batch = -1;
+    uint64_t best = 0;
+    bool covered = false;
+    for (unsigned mask = 0; mask < (1u << nopt); ++mask) {
+        uint64_t fresh = 0, keep = kept;
+        for (int k = 0; k < 4; ++k)
+            if (parts[k] && !exact[k]) fresh += parts[k];
+        for (int i = 0; i < nopt; ++i)
+            if (mask & (1u << i)) fresh -= parts[opt[i]], keep += loanB[opt[i]];
+        const int loans = __builtin_popcount(mask);
+        if (!fresh || held + fresh <= L) {  // nothing new: what it takes is held already, whatever the bound
+            if (commit < 0 || loans < __builtin_popcount(unsigned(commit))) commit = long(mask);
+            continue;
+        }
+        if (projected + fresh <= L) {
+            covered = true;
+            continue;
+        }
+        const uint64_t evictable = idle > keep ? idle - keep : 0;
+        if (projected - std::min(projected, evictable) + fresh > L) continue;  // not eligible
+        const uint64_t s = projected + fresh - L;
+        if (batch < 0 || s < best || (s == best && loans < __builtin_popcount(unsigned(batch))))
+            batch = long(mask), best = s;
+    }
+    if (commit >= 0) return build(unsigned(commit), Outcome::Commit);
+    if (covered || batch < 0) return build(0, Outcome::Wait);
+    Plan p = build(unsigned(batch), Outcome::Batch);
+    p.shortfall = best;
+    return p;
+}
+// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; never a
+// chunk the plan keeps (per kept part, the most recent idle chunk of the kept shape). Indices into `idle`.
+std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle);
+// A View over a list of idle chunks (the model's).
+struct IdleView {
+    const std::vector<Idle>& idle;
+    bool hasExact(MemKind k, uint64_t b) const {
+        for (const Idle& c : idle)
+            if (c.kind == k && c.bytes == b) return true;
+        return false;
+    }
+    uint64_t loanBytes(MemKind k, uint64_t b) const {
+        uint64_t best = 0;
+        for (const Idle& c : idle)
+            if (c.kind == k && c.bytes > b && (!best || c.bytes < best)) best = c.bytes;
+        return best;
+    }
+    uint64_t idleBytes() const {
+        uint64_t t = 0;
+        for (const Idle& c : idle) t += c.bytes;
+        return t;
+    }
+};
+
+// ---- The fourth form: device pressure, the room token and its wake predicate (gpu.h, "Room"). The device keeps a
+// Pressure under its lock and runs these on it; the exhaustive model (tests/core_test.cpp) runs the same functions on
+// its own states, with each counter given as "moved since the sample" (0 or 1). Nothing else decides who may make, what
+// a refusal's token samples, or when a token is called.
+//  - Normal: fresh-making calls run concurrently; each joins the current cohort as it reserves.
+//  - A device refusal in Normal makes the device Gated and starts the cohort's recovery. The recovery completes when no
+//    maker is in flight and no speculative free is pending; its cohort's Device tokens are then called, once.
+//  - Gated: a fresh-making call reserves only when the gate is available (gate free, no maker, nothing speculative
+//    pending), takes the gate in that hold and leaves it on its exit; otherwise it gets a Gate token.
+//  - Back to Normal: a non-speculative return (E2), a credit (E3), or a gated call publishing with no Gate token waiting.
+enum class Obstacle : uint8_t { None, Bound, Budget, Device, Gate, Surface, Growth, Frame };
+constexpr uint64_t kNoCohort = ~uint64_t(0);
+struct Pressure {
+    bool gated = false;
+    bool recovering = false;   // the current cohort's recovery started and has not completed
+    uint64_t cohort = 0;       // the recovery generation: what a Normal reservation joins
+    uint64_t makers = 0;       // fresh-making calls between their reservation and their exit
+    uint64_t pendingSpec = 0;  // speculative bytes retired and not yet acknowledged
+    bool gate = false;         // a gated call holds the gate
+    uint64_t returnGen = 0;    // E2: acknowledgements that returned non-speculative bytes
+    // Back to Normal is owed (an E2 or E3 came while a gated call held the gate) and applied as that call leaves: a
+    // gated call meets no other maker in its life, which its never-judgement rests on.
+    bool normalOwed = false;
+};
+// Whether a fresh-making call may reserve now (judged in its asking hold).
+inline bool gateAvailable(const Pressure& p) { return !p.gated || (!p.gate && p.pendingSpec == 0 && p.makers == 0); }
+// A reservation that makes: its cohort (Normal) or the gate (Gated). Only when gateAvailable.
+struct Entry {
+    bool gated = false;
+    uint64_t cohort = kNoCohort;
+};
+inline Entry enter(Pressure& p) {
+    ++p.makers;
+    if (!p.gated) return {false, p.cohort};
+    p.gate = true;
+    return {true, kNoCohort};
+}
+enum class Exit : uint8_t {
+    Published,  // every make succeeded and the call published what it made
+    Refused,    // the device refused a make
+    Undone,     // anything else: a limit cut before a make, a later obstacle, an exception
+};
+// The maker's exit, in the one hold that also rolls back, retires its speculative bytes (`spec`), builds its token and
+// detaches the callbacks. `gateWaiters`: whether a Gate token is registered.
+inline void leave(Pressure& p, const Entry& e, Exit x, uint64_t spec, bool gateWaiters) {
+    --p.makers;
+    p.pendingSpec += spec;
+    if (x == Exit::Refused && !p.gated) p.gated = true, p.recovering = true;
+    if (x == Exit::Published && e.gated && !gateWaiters) p.gated = false;
+    if (e.gated) {
+        p.gate = false;
+        if (p.normalOwed) p.gated = false, p.normalOwed = false;
+    }
+}
+// Back to Normal (E2, E3): at once, or owed while a gated call holds the gate.
+inline void toNormal(Pressure& p) {
+    if (p.gate) p.normalOwed = true;
+    else p.gated = false;
+}
+// Speculative bytes retired outside a maker's exit (an idle chunk that still carries the bit, trimmed).
+inline void retiredSpeculative(Pressure& p, uint64_t bytes) { p.pendingSpec += bytes; }
+// An acknowledgement (noteReleases): `bytes` released, `spec` of them speculative. True when it is E2.
+inline bool acknowledged(Pressure& p, uint64_t bytes, uint64_t spec) {
+    p.pendingSpec -= std::min(p.pendingSpec, spec);
+    if (bytes <= spec) return false;
+    ++p.returnGen;
+    toNormal(p);
+    return true;
+}
+// A credit under any root (E3).
+inline void credited(Pressure& p) { toNormal(p); }
+// The recovery's completion (each decision pass): true when it completes now, its cohort's Device tokens then called.
+inline bool recover(Pressure& p) {
+    if (!p.recovering || p.makers || p.pendingSpec) return false;
+    p.recovering = false;
+    ++p.cohort;
+    return true;
+}
+// A matching lineage is held back at the gate until a mark the gate reads (E2, E3 under its root) moves.
+// The layer compares the two generations; the model carries their movement as a bit.
+inline bool lineageHeld(bool gated, bool entered, bool marksMoved) { return gated && entered && !marksMoved; }
+// Finality at the standing refusal (not at a maker's refusal): no E2 or E3 since the refused gated entry,
+// and nothing but what the request holds for itself can come back (E6; pending frees included).
+inline bool deviceNever(const Entry& e, bool returnedSince, bool othersCanComeBack) {
+    return e.gated && !returnedSince && !othersCanComeBack;
+}
+// The token: a value. Bound, Budget, Surface, Growth sample the root's marks; Device the return generation, the root's
+// credits (both at the call's commit) and its cohort; Gate the return generation; Frame the frame's generation.
+struct Token {
+    Obstacle obstacle = Obstacle::None;
+    uint64_t marks = 0, returnGen = 0, credits = 0, cohort = kNoCohort, frameGen = 0;
+};
+inline Token roomToken(Obstacle o, uint64_t marks) { return {o, marks, 0, 0, kNoCohort, 0}; }
+inline Token deviceToken(const Entry& e, uint64_t returnGenAtCommit, uint64_t creditsAtCommit) {
+    return {Obstacle::Device, 0, returnGenAtCommit, creditsAtCommit, e.cohort, 0};
+}
+inline Token gateToken(const Pressure& p) { return {Obstacle::Gate, 0, p.returnGen, 0, kNoCohort, 0}; }
+inline Token frameToken(uint64_t frameGen) { return {Obstacle::Frame, 0, 0, 0, kNoCohort, frameGen}; }
+// What a token is judged against, now.
+struct Now {
+    uint64_t marks = 0, credits = 0;  // the token's root's
+    uint64_t returnGen = 0, cohort = 0;
+    uint64_t frameGen = 0;
+    bool available = false;    // gateAvailable
+    bool nothingBack = false;  // E6: nothing held, idle, being made or pending (speculative included) on the device
+    bool fits = true;          // the request can still be held by its chain (a cut can make it impossible)
+    bool frameGone = false;    // a Frame token's frame closed
+};
+// The one wake predicate: at registration (a late one sees what it missed) and at each decision pass.
+inline bool wakes(const Token& t, const Now& n) {
+    switch (t.obstacle) {
+        case Obstacle::None: return true;
+        case Obstacle::Bound:
+        case Obstacle::Budget:
+        case Obstacle::Surface:
+        case Obstacle::Growth: return n.marks != t.marks || !n.fits;
+        case Obstacle::Device:
+            return n.returnGen != t.returnGen || n.credits != t.credits ||
+                   (t.cohort != kNoCohort && n.cohort != t.cohort) || n.nothingBack || !n.fits;
+        case Obstacle::Gate: return n.available || n.returnGen != t.returnGen || !n.fits;
+        case Obstacle::Frame: return n.frameGen != t.frameGen || n.frameGone;
+    }
+    return true;
+}
+
+// A device refusal no maker's exit carries (record time: a texture placed in an existing arena, the driver's
+// out-of-memory at a pass's open): the device goes Gated as any device refusal does. Exposed (another maker in flight or
+// speculative bytes pending hold room it may need): one cleanup opportunity, its token in the recovery that completes
+// when they drain. Isolated: no recovery; the refused call's answer is judged against E6. A return to Normal owed to a
+// held gate stays owed (G1).
+inline bool exposedRefusal(const Pressure& p) { return p.makers || p.pendingSpec; }
+inline void refusedWithoutMaker(Pressure& p, bool exposed) {
+    p.gated = true;
+    if (exposed) p.recovering = true;
+}
+
+// ---- Form S: a stalled scope (gpu.h, "Room"). The layer detects a stall and reports it; the caller chooses which
+// frame ends. A scope is a node's credit, a root's pool or the device's physical memory. Its holders, as the device's
+// lock sees them: `frames` hold memory there, and `waiting` of them wait by gpu.h's one definition (from a refusal of a
+// request of their own on a room obstacle: Device, Budget, Bound, a pending grow, a frame-local deficit; until a
+// runnable wake for room, their next call or their end; a frame asking now counts as waiting), `growths` of those on
+// a growth or a frame-local deficit (their caller's grow answers them);
+// `makers` are in flight; `pending` frees are not yet acknowledged, speculative ones included (in the device scope,
+// idle chunks the pressure step owes too); `others` hold memory there without
+// waiting and are not frames (a readback hold, on a live frame or outliving its frame). Stalled: at least two frames,
+// every one waiting, nothing in flight, pending or held by another.
+struct Scope {
+    uint64_t frames = 0, waiting = 0, growths = 0, makers = 0, pending = 0, others = 0;
+};
+inline bool stalled(const Scope& c) {
+    return c.frames >= 2 && c.waiting == c.frames && !c.makers && !c.pending && !c.others;
+}
+// A stalled scope where every waiting holder waits on a growth: today's circle rule refuses the youngest growth (its
+// done(false)). Any other stall answers its placements' and tickets' waiters AHolderEnds, and its growths stay
+// registered.
+inline bool growthCircle(const Scope& c) { return stalled(c) && c.growths == c.waiting; }
+
+// ---- Growth order (gpu.h, "Room": growths first, and none overtakes an older one on a chain meeting its own). The one
+// rule for every request a registered growth can hold back: an admission, a placement's extra credit, a readback's
+// rest, a new grow, and a registered growth itself (served, or judged in the stall's closure). Production (admit,
+// allocBlock, Recording's readback, growLocked, serveGrowths, stallGroups) and the model (tests/room_model.cpp) call
+// it; what they pass are facts, not decisions.
+// `n` registered growths, 0..n-1, and the request: `self`, the growth it is, or kNotAGrowth (any other request, which a
+// growth of any age on a chain meeting its own holds back). older(i, j): growth i's frame was admitted before growth
+// j's. meets(i, j): growth i's chain meets growth j's (j == kNotAGrowth: the request's). inherit(i): the caller takes
+// the nodes of growth i's chain whose limit refuses it now as obstacles (NoInherit: not asked).
+// Held: a growth older than the request, on a chain meeting its own, is registered (the request waits on Growth, or
+// registers behind it). Inherited: every growth it is held behind, directly or through growths held behind older ones
+// (two chains meet exactly when they have the same root), each reported once. A request served only after them
+// is stuck while any of them is: their refusing nodes are its stall obstacles beside its own.
+constexpr size_t kNotAGrowth = ~size_t(0);
+// The circle rule picks only among registered growths of this linked group. A local deficit waits to grow,
+// but has no callback to refuse. Admission order, not registration order, determines the youngest.
+template <class Registered, class Older>
+size_t youngestGrowth(size_t n, Registered&& registered, Older&& older) {
+    size_t y = kNotAGrowth;
+    for (size_t i = 0; i < n; ++i)
+        if (registered(i) && (y == kNotAGrowth || older(y, i))) y = i;
+    return y;
+}
+struct NoInherit {
+    void operator()(size_t) const {}
+};
+template <class Older, class Meets, class Inherit>
+bool behindGrowths(size_t n, size_t self, Older&& older, Meets&& meets, Inherit&& inherit) {
+    std::vector<size_t> todo;
+    for (size_t i = 0; i < n; ++i)
+        if (i != self && (self == kNotAGrowth || older(i, self)) && meets(i, self)) {
+            if constexpr (std::is_same_v<std::decay_t<Inherit>, NoInherit>) return true;
+            todo.push_back(i);
+        }
+    const bool held = !todo.empty();
+    std::vector<bool> seen(n, false);
+    for (size_t i : todo) seen[i] = true;
+    while (!todo.empty()) {
+        const size_t j = todo.back();
+        todo.pop_back();
+        inherit(j);
+        for (size_t i = 0; i < n; ++i)
+            if (!seen[i] && i != self && older(i, j) && meets(i, j)) seen[i] = true, todo.push_back(i);
+    }
+    return held;
+}
+
+// A Device refusal in a recovery cohort is owed its cleanup opportunity. Even when the last maker has
+// left and nothing remains pending, the exit judges its answer before that very hold completes recovery.
+// A refused record-time make can both carry that cohort and have recorded a lineage: neither is evidence yet.
+inline bool deviceObstacle(Obstacle ticketKind, bool hasCohort, bool woken, bool held) {
+    if (ticketKind == Obstacle::Device && hasCohort) return false;
+    return (ticketKind == Obstacle::Device && !woken) || held;
+}
+
+// ---- The stall (gpu.h, "Stalls"). One locked snapshot: frames holding memory that wait (runnable wakes
+// already settled), all registered growths, the counters under each budget and on the device. Frame ids
+// join the two lists; older(a,b) compares ids by admission. An unregistered deficit waits for its caller's grow.
+// A placement needs credit and/or a chunk (zero for a top-up or record-time make); exact means an idle match
+// now. deviceRefused is evidence for this request, not an estimate of the driver's capacity: a live Device
+// refusal or a matching gated refusal whose marks have not moved.
+template <class Node>
+struct StallWait {
+    uint64_t id;
+    Node node;
+    uint64_t need;
+    bool deficit;
+    uint64_t chunk;
+    bool exact, deviceRefused;
+};
+template <class Node>
+struct StallGrowth {
+    uint64_t id;
+    Node node;
+    uint64_t need;
+};
+template <class Node>
+struct StallBudget {
+    Node parent;  // itself for a root
+    uint64_t used, limit, frames;
+    bool makers, readback;
+    uint64_t held;  // the pool (roots only)
+    bool poolMakers, retiring;
+};
+struct StallDevice {
+    uint64_t frames;
+    bool makers, pending, readback, idle, deviceWaits;
+};
+struct StallGroup {
+    std::vector<size_t> frames;  // indices into waits
+    Scope scope;
+};
+
+enum class StallKind : uint8_t { Node, Pool, Device };
+template <class Node>
+struct StallObstacle {
+    StallKind kind;
+    Node node = {};  // ignored for Device
+    bool operator==(const StallObstacle&) const = default;
+};
+// The model can perturb the obstacle table and the partner rule, without a second implementation of either.
+struct StallRules {
+    bool inheritGrowth = true, inheritCredit = true, requirePartner = true;
+    template <class Node>
+    void adjust(Node, std::vector<StallObstacle<Node>>&) const {}
+};
+template <class Node, class Budget, class Older, class Rules = StallRules>
+std::vector<StallGroup> stallGroups(std::span<const StallWait<Node>> waits, std::span<const StallGrowth<Node>> growths,
+                                    Budget&& budget, StallDevice device, Older&& older, Rules rules = {}) {
+    using Ob = StallObstacle<Node>;
+    using K = StallKind;
+    const size_t n = waits.size();
+    if (!n || (n < 2 && rules.requirePartner)) return {};
+    auto root = [&](Node b) {
+        for (;;) {
+            const Node p = budget(b).parent;
+            if (p == b) return b;
+            b = p;
+        }
+    };
+    auto holds = [&](Node b, Ob o) {
+        if (o.kind == K::Device) return true;
+        // A pool's node is the root. A node's scope is exactly its subtree.
+        for (;;) {
+            if (b == o.node) return true;
+            const Node p = budget(b).parent;
+            if (p == b) return false;
+            b = p;
+        }
+    };
+
+    // Build each distinct scope once. A maker or readback hold can give credit through its chain; a free
+    // cannot. Idle chunks never open a pool obstacle (a useful batch would already be retiring). Idle device
+    // memory opens Device only while a Device waiter, including a told frame, makes the pressure step due.
+    struct Members {
+        Ob ob;
+        bool open;
+        std::vector<size_t> holders;
+    };
+    std::vector<Members> scopes;
+    auto scopeOf = [&](Ob o) {
+        for (size_t k = 0; k < scopes.size(); ++k)
+            if (scopes[k].ob == o) return k;
+        Members& m = scopes.emplace_back(Members{o, false, {}});
+        uint64_t total;
+        if (o.kind == K::Device) {
+            total = device.frames;
+            m.open = device.makers || device.pending || device.readback || (device.idle && device.deviceWaits);
+        } else {
+            const auto b = budget(o.node);
+            total = b.frames;
+            m.open = b.readback || (o.kind == K::Pool ? b.poolMakers || b.retiring : b.makers);
+        }
+        if (!m.open) {
+            for (size_t j = 0; j < n; ++j)
+                if (holds(waits[j].node, o)) m.holders.push_back(j);
+            m.open = m.holders.size() != total;  // at least one holder is not waiting
+        }
+        return scopes.size() - 1;
+    };
+
+    std::vector<Node> roots;
+    for (const auto& g : growths) roots.push_back(root(g.node));
+    std::vector<char> growing(n);
+    std::vector<std::vector<size_t>> obstacles(n);
+    std::vector<Ob> obs;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& w = waits[i];
+        size_t me = kNotAGrowth;
+        for (size_t j = 0; j < growths.size(); ++j)
+            if (growths[j].id == w.id) me = j;
+        growing[i] = me != kNotAGrowth || w.deficit;
+        const Node r = root(w.node);
+        obs.clear();
+        auto nodes = [&](Node node, uint64_t need) {
+            if (!need) return;
+            for (;;) {
+                const auto b = budget(node);
+                if (need > b.limit || b.used > b.limit - need) obs.push_back({K::Node, node});
+                if (b.parent == node) break;
+                node = b.parent;
+            }
+        };
+        nodes(w.node, me != kNotAGrowth ? growths[me].need : w.need);
+        // A registered growth waits behind older growths, a placement's credit behind every growth on
+        // a chain meeting its own. An answered local deficit is not a registered growth.
+        if (!growths.empty() && (me != kNotAGrowth ? rules.inheritGrowth : !w.deficit && w.need && rules.inheritCredit))
+            behindGrowths(
+                growths.size(), me,
+                [&](size_t a, size_t b) { return older(growths[a].id, growths[b].id); },
+                [&](size_t a, size_t b) { return roots[a] == (b == kNotAGrowth ? r : roots[b]); },
+                [&](size_t j) { nodes(growths[j].node, growths[j].need); });
+        if (!growing[i] && !w.exact) {
+            const auto b = budget(r);
+            if (w.chunk && (w.chunk > b.limit || b.held > b.limit - w.chunk)) obs.push_back({K::Pool, r});
+            if (w.deviceRefused) obs.push_back({K::Device});
+        }
+        rules.adjust(r, obs);
+        for (Ob o : obs) {
+            const size_t k = scopeOf(o);
+            const Members& m = scopes[k];
+            // A requester can inherit a node off its own chain. It needs another holder there, not two
+            // holders there: the requester and its partner are two frames in the resulting linked group.
+            if (m.open || (rules.requirePartner && (m.holders.empty() || (m.holders.size() == 1 && m.holders[0] == i))))
+                continue;
+            obstacles[i].push_back(k);
+        }
+    }
+
+    // Greatest fixed point: a frame needs every obstacle lifted. Drop it only if none is closed. Each drop
+    // can open other frames' obstacles. Link only through scopes still closed at the fixed point.
+    std::vector<char> in(n, 1);
+    auto closed = [&](size_t k) {
+        for (size_t j : scopes[k].holders)
+            if (!in[j]) return false;
+        return true;
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t i = 0; i < n; ++i) {
+            if (!in[i]) continue;
+            bool stays = false;
+            for (size_t k : obstacles[i])
+                if (closed(k)) {
+                    stays = true;
+                    break;
+                }
+            if (!stays) in[i] = 0, changed = true;
+        }
+    }
+    std::vector<size_t> up(n);
+    for (size_t i = 0; i < n; ++i) up[i] = i;
+    auto find = [&](size_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    for (size_t i = 0; i < n; ++i)
+        if (in[i])
+            for (size_t k : obstacles[i])
+                if (closed(k))
+                    for (size_t j : scopes[k].holders) up[find(j)] = find(i);
+    std::vector<StallGroup> groups;
+    std::vector<size_t> at(n, SIZE_MAX);
+    for (size_t i = 0; i < n; ++i) {
+        if (!in[i]) continue;
+        const size_t r = find(i);
+        if (at[r] == SIZE_MAX) at[r] = groups.size(), groups.emplace_back();
+        StallGroup& g = groups[at[r]];
+        g.frames.push_back(i);
+        ++g.scope.frames, ++g.scope.waiting, g.scope.growths += growing[i];
+    }
+    return groups;
+}
+}  // namespace needplan
 
 // One backend allocation. address == gpuAddress(buffer) (location().offset is relative to it).
 struct Allocation {
@@ -400,6 +934,8 @@ public:
         tlReleased = TlReleased{nullptr, 0, 0};
         return r;
     }
+    // This thread's releases on this backend not yet published, read without taking them.
+    uint64_t releasedHereSoFar() const { return tlReleased.backend == this ? tlReleased.bytes : 0; }
     struct TlReleased {
         const BackendImpl* backend;
         uint64_t bytes;
@@ -580,11 +1116,10 @@ public:
     // thread is doing, as a validation message on a driver thread or a late callback is.
     virtual void raiseUnscoped(Incident error) = 0;
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
-    // `ticket`: set on a refusal by the budget or the device, what its caller passes to the surface budget's whenRoom;
-    // 0 for a refusal nothing answers. `refusal`: set to why when a plane is one DeviceFacts::msaa does not state
-    // (msaaRefusal), which raises no error: nothing a submission did caused it.
-    virtual std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket = nullptr,
-                                                 std::string* refusal = nullptr) = 0;
+    // Refused (null): Wait (the surface budget or the device refused it: the ticket its caller passes to whenRoom) or
+    // Never (more than the surface budget can ever hold, the device's final refusal, or a plane DeviceFacts::msaa does
+    // not state: msaaRefusal, named in SurfaceAnswer::what, which raises no error).
+    virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
@@ -601,7 +1136,14 @@ public:
     // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
     // Freed: the reclaim step's frees made, before it takes the lock again. Driven: a creation's driver call returned,
     // before the core counts what it made.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven };
+    // Claimed: a chunk made for a call's retry (makeChunk) published under the lock, the lock released, the retry not
+    // yet begun. Reserved: a placement's fresh chunk reserved in its pool (takeChunk), its make (makeChunk) not begun.
+    // Exiting: a placement call's retries done (the exit armed, if anything was met), its exit's hold not yet taken.
+    // PassRefused: a pass's open refused for memory by the driver, its refusal not yet recorded under the lock.
+    enum class ParkPoint : uint8_t {
+        Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
+        Reserved, Exiting, PassRefused,
+    };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
@@ -627,6 +1169,42 @@ void noteRefusal(std::string why, bool memory = false);
 std::string takeRefusal(bool* memory = nullptr);
 // Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
 size_t retainedReaders(Frame&);
+// Testing (the frame pool's room cases, tests/core_test.cpp): a root's frame pool as the layer sees it under its
+// lock. `retiring`: its chunks whose free has started (the reclaim step frees them; counted as returned room by the
+// decision). `growing`: chunks reserved and not yet made.
+struct PoolChunkView {
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0, id = 0;
+};
+struct PoolView {
+    uint64_t limit = 0, held = 0, retiring = 0, growing = 0;
+    std::vector<PoolChunkView> idle, claimed, retiringChunks;
+};
+PoolView poolView(Device&, Budget& root);
+// Testing: the marked changes under a budget's root so far (gpu.h, "Release", "Room"), which call its admission
+// tickets.
+uint64_t roomMarks(Device&, Budget&);
+// Testing: the device's pressure as the fourth form keeps it (gpu.h, "Room"): whether it is gated, whether the gate is
+// available, whether nothing can come back (E6), the recoveries completed (the cohort, E5) and the non-speculative
+// return generation (E2). What a harness watches to tell the bounded events that call a ticket with no memory returned.
+struct PressureView {
+    bool gated = false, available = true, nothingBack = false;
+    uint64_t cohort = 0, returnGen = 0;
+};
+PressureView pressureView(Device&);
+// Testing: a frame's waiting as the stall reads it: whether it waits on a refusal of its own, whether it was told (a
+// stall's AHolderEnds, or called at its edge), whether the lineage of its recorded chunk is held (the gate form), and
+// the recovery cohort its Device record carries (needplan::kNoCohort: none, or no Device record).
+struct FrameWaitView {
+    bool waiting = false, told = false, lineageHeld = false;
+    uint64_t cohort = ~uint64_t(0);
+};
+FrameWaitView frameWaitView(Frame&);
+// Testing: how many of the device's frames wait by the one definition (the stall judgement's fast path reads it).
+uint64_t waitingFrames(Device&);
+// Testing: a Budget ticket on `b`'s root as its marks stand now, as a refusal under `b` would give one: what a harness
+// that only watches room come back waits on (Budget::whenRoom).
+RoomTicket rootTicket(Device&, Budget& b);
 // Testing: how many credits that made room this thread has made, on any device.
 uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another

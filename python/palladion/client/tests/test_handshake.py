@@ -79,6 +79,7 @@ def test_a_daemon_of_the_predecessor_protocol_is_named_the_older_side(upgraded, 
     assert "before layout_boxes" in said, said
     assert "rebuild palladiond" in said or "built from this client's checkout" in said, said
     assert "restart" in said, said
+    assert "a new Client without a socket override" in said, said  # this Client keeps the old socket
     assert "cannot tell" not in said and "client is the older side" not in said, said
     if answer == "refused-same-build":  # the binary this client runs is itself that older build
         assert f"{upgraded.daemon} is that older build" in said, said

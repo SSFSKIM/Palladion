@@ -29,6 +29,13 @@ Compare within one mode only. Both refuse Tier 1 draws and cards.
 A refused position makes both neighboring comparisons unavailable.
 A same-key pair that renders differently aborts the probe.
 
+The separate [movie comparison](panel/chain/README.md) uses
+`pld-picture-pairs PACKAGE luma` to stream one 1920×1080 byte plane
+per position over stdout. This takes the same CPU path as **overlay**,
+including fractional paints, but requires black behind the overlay
+and fails the whole comparison on Tier 1. It measures neither float
+equality nor the encoded product.
+
 ## Full library: where can a changed key hide the same overlay?
 
 The adjacent-picture rows below, the partial arm64 subset and the

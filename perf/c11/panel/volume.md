@@ -1,5 +1,9 @@
 # Camera motion can hide geometry changes in a frame-key count
 
+The [whole release shot](../library/volume/README.md) now runs separately.
+Over the same 911 positions its one-step frame count by runs differs by
+only three, while its overlay changes 362 times instead of zero.
+
 A CPU mechanism control from the development shot
 [`linalg-u4c01-determinants / S15_Volume`](manifest.json), not a timed
 renderer, a holdout or a complete port. [volume.py](volume.py) builds

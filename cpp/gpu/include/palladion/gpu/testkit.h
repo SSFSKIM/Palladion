@@ -252,6 +252,9 @@ struct Instruments {
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
     uint64_t admissions = 0, admissionsWaited = 0;
+    // The frame pool's room (gpu.h, "Release", "Room"): admission tickets called; retries on such a call that waited
+    // again with no batch scheduled; batches scheduled.
+    uint64_t ticketCalls = 0, waitsNothingScheduled = 0, batches = 0;
     // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
     // what a hold's work grows with, beyond what its call touches.
     uint64_t walkVisits = 0;
