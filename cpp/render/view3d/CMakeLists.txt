@@ -29,3 +29,9 @@ add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
 
 pld_test(pld_view3d_tail_test SOURCES tests/tail_test.cpp)
 target_include_directories(pld_view3d_tail_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/view3d")
+
+add_executable(pld-view3d-edit EXCLUDE_FROM_ALL tests/edit.cpp)
+target_link_libraries(pld-view3d-edit PRIVATE pld_edit_shaders pld_view3d pld_view3d_control_shaders
+  pld_motion_reference pld_gpu_testkit pld_gpu_trace pld_perf_w3d pld_render_frame_testing
+  GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(pld-view3d-edit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

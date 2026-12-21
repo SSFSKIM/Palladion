@@ -29,3 +29,9 @@ pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::re
 # the composite. Same generated source, default contraction as in the RHI path.
 pld_gpu_shader_library(pld_motion_reference_shaders NAMESPACE palladion::render::regions::reference
   SOURCES "${_gen}/motion.slang")
+
+# On-demand private code-donor trial, never linked by the renderer.
+pld_gpu_shader_library(pld_edit_shaders NAMESPACE palladion::render::view3d::edit_shaders NO_CONTRACT
+  SOURCES edit_fold.slang edit_codes.slang INCLUDES "${_gen}")
+add_dependencies(pld_edit_shaders pld_motion_shaders)
+set_target_properties(pld_edit_shaders PROPERTIES EXCLUDE_FROM_ALL TRUE)

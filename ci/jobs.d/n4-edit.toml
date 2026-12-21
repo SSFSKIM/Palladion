@@ -1,0 +1,23 @@
+# Private #636 follow-up. L4 only, no group. Measure only after validated
+# full-frame equality, including retry and exterior poison. Keep both logs.
+[[job]]
+name = "n4-view3d-edit"
+hosts = ["l4"]
+needs = ["build"]
+timed = true
+run = '''
+set -euo pipefail
+test "$PALLADION_GATE_HOST" = l4
+cmake --build --preset release --target pld-view3d-edit
+unset PALLADION_GPU_NO_VALIDATION PALLADION_GPU_COST PALLADION_GPU_API_VALIDATION_ONLY PALLADION_VIEW_TIMING PALLADION_GPU_PIPELINED_RATE
+unset GTEST_TOTAL_SHARDS GTEST_SHARD_INDEX GTEST_SHARD_STATUS_FILE
+export PALLADION_BATTERY_EXECUTORS=vulkan GTEST_COLOR=no GTEST_PRINT_TIME=1
+bin=build/release/bin/pld-view3d-edit
+GTEST_FILTER=EditDelivery.Validate bash cpp/gpu/testkit/run_battery.sh "$bin" "$PALLADION_ARTIFACTS/check" --gtest_repeat=1 --gtest_fail_if_no_test_selected | tee "$PALLADION_ARTIFACTS/validate.log"
+grep -Eq '\[ +OK +\] EditDelivery.Validate ' "$PALLADION_ARTIFACTS/validate.log"
+export PALLADION_VIEW_TIMING=1 PALLADION_GPU_NO_VALIDATION=1 GTEST_FILTER=EditDelivery.Pairs
+tools/measure --quiet-gpu bash cpp/gpu/testkit/run_battery.sh "$bin" "$PALLADION_ARTIFACTS/pairs" --gtest_repeat=1 --gtest_fail_if_no_test_selected | tee "$PALLADION_ARTIFACTS/pairs.log"
+grep -Eq '\[ +OK +\] EditDelivery.Pairs ' "$PALLADION_ARTIFACTS/pairs.log"
+test "$(grep -c '^edit decision ' "$PALLADION_ARTIFACTS/pairs.log")" = 4
+'''
+timeout = 40
