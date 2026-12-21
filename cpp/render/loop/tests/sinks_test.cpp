@@ -306,8 +306,8 @@ class Gpu {
   // Whether that segment's judged readbacks report an overflow (`peek`: asked again later, nothing to record).
   std::function<bool(const SubmittedSegment&, bool peek)> overflow;
   std::uint32_t scale = 1;  // an overflow's words scaled by this (how much more its retry asks for)
-  // A submission that overflows waits (up to 10 s) for this many submissions pending before it completes: the ones behind
-  // it then complete right after it, before its retry is made.
+  // A submission that overflows waits (up to 10 s) for this many submissions, itself among them, pending or completed
+  // before it: the ones behind it then complete right after it, before its retry is made.
   std::size_t overflowBehind = 0;
   // True: that submission is not completed yet (asked again).
   std::function<bool(const std::vector<SubmittedSegment>&)> pause;
@@ -334,6 +334,7 @@ class Gpu {
  private:
   std::chrono::steady_clock::time_point waitUntil_;
   void run() {
+    std::size_t done = 0;
     while (!stop_) {
       const std::vector<gpu::Serial> p = td_.pending();
       if (p.empty()) {
@@ -355,7 +356,7 @@ class Gpu {
         std::this_thread::sleep_for(50us);
         continue;
       }
-      if (overflowBehind && overflow && p.size() < overflowBehind &&
+      if (overflowBehind && overflow && p.size() + done < overflowBehind &&
           std::chrono::steady_clock::now() < waitUntil_) {
         bool over = false;
         for (const SubmittedSegment& s : segs) over |= overflow(s, true);
@@ -386,6 +387,7 @@ class Gpu {
         around(segs, complete);
       else
         complete();
+      ++done;
       if (jitter_) std::this_thread::sleep_for(std::chrono::microseconds(rng_() % jitter_));
     }
   }
