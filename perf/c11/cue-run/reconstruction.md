@@ -25,10 +25,11 @@ All 55 poses at [70,125) are byte-identical to the revised [92,147).
 Software HEVC, x265 medium, CRF 23 or QP 23. These are different
 encoder modes, not matched quality. Force a closed group every 60
 positions. The [probe](../cue_reconstruction.py) checks exact PTS,
-locates each frame's own packet and reads its coded slice type. All
+locates each frame's own packet and reads its VCL NAL unit type. All
 four files have IDR_N_LP (type 20) at 0, 60, 120, 180, 240 and 300.
-Use presentation order, not packet order. Two complete runs produced
-identical file hashes and picture digests.
+Use presentation order, not packet order. A separate repeat check
+against the first run at `af525de29` reproduced all four file hashes
+and the picture digests. Only the run with sample differences is archived.
 
 | Mode | Decoded changes | Unchanged source but changed decode | New distinct decoded pictures |
 |---|---|---|---:|
@@ -41,6 +42,11 @@ against the entire first decode, regardless of position. The unchanged
 suffix from 180 onward in this pair is an observation, not a general
 rule about resets or a test of packet splicing.
 
+Within each version there were 227 adjacent source holds. On CRF,
+42 of those changed on decode in the original and 48 in the edit;
+on QP, 170 and 154. Even on identical inputs the number of held
+decodes depends on encoding settings.
+
 ## Magnitude outside the edit
 
 Compare the two decodes, *not* their errors against the source. Count
@@ -51,8 +57,8 @@ in the interval, including exact matches.
 | Mode and interval | Changed positions | Changed codes | Peak difference | RMS in codes |
 |---|---:|---:|---:|---:|
 | CRF [0,71) | 11 | 486,475 | 10 | 0.06954 |
-| QP [0,71) | 2 | 5,129 | 2 | 0.00484 |
-| CRF [146,331) | 34 | 3,021,688 | 26 | 0.13593 |
+| QP [0,71) | 2 | 5,129 | 2 | 0.00483 |
+| CRF [146,331) | 34 | 3,021,688 | 26 | 0.13592 |
 | QP [146,331) | 34 | 2,852,595 | 29 | 0.13570 |
 
 For each trial the archive has paired [source, decoded] SHA-256s and
@@ -87,7 +93,9 @@ with suite.private_build(shot) as (root, script, env), gzip.open(sys.argv[1], "x
 PY
 ```
 
-The separate CPU codec step needs NumPy and an FFmpeg with libx265
+Use the checkout containing this document (`40e5042b3` or later)
+for the CPU codec step, not the earlier RGB producer pin.
+It needs NumPy and an FFmpeg with libx265
 (recorded: FFmpeg 9.0.1, x265 4.2+1-e444744, arm64). The repository
 FFmpeg lacks that encoder. A different toolchain is a new trial, not
 a promise of bit identity.
