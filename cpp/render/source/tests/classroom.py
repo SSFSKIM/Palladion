@@ -1,15 +1,17 @@
 """Build Classroom once, then check the real N4 submission and delivery route.
 
-Run from the repository root under tools/env. Trace tests scheduling only;
-lavapipe checks validated pixels, hardware also checks the legacy renderer.
+Run under tools/env after building pld-ir, pld-first-3d and pld-source-legacy.
+Trace checks preparation and refusal; lavapipe checks validated pixels;
+hardware additionally runs the old renderer and compares every RGBA byte.
 """
 import argparse
-from collections import Counter
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -32,19 +34,33 @@ def check(label, actual, expected, first, count, width, height):
     if actual == expected:
         print(f"{label}: {count} frames, {len(actual)} bytes, no differences", flush=True)
         return
-    for frame in range(count):
-        start = frame * size
-        pixels = set()
-        delta = Counter()
-        for i in range(start, start + size):
-            if actual[i] != expected[i]:
-                pixels.add((i - start) // 4)
-                delta["RGBA"[i % 4], actual[i] - expected[i]] += 1
-        if pixels:
-            y, x = divmod(min(pixels), width)
-            print(f"{label}: frame={first+frame} changed_pixels={len(pixels)} "
-                  f"first_xy={x},{y} changed_bytes={sum(delta.values())} "
-                  f"channel_signed_delta_counts={sorted(delta.items())}", flush=True)
+    totals = np.zeros(4, dtype=np.int64)
+    maxima = np.zeros_like(totals)
+    changed = np.zeros_like(totals)
+    pixels = 0
+    def frames(data):
+        return np.frombuffer(data, np.uint8).reshape(count, height, width, 4)
+
+    for frame, (a, b) in enumerate(zip(frames(actual), frames(expected)), first):
+        if np.array_equal(a, b):
+            continue
+        delta = a.astype(np.int16) - b
+        error = np.abs(delta)
+        y, x = np.nonzero(np.any(error, axis=2))
+        pixels += len(y)
+        totals += error.sum(axis=(0, 1), dtype=np.int64)
+        maxima = np.maximum(maxima, error.max(axis=(0, 1)))
+        changed += np.count_nonzero(error, axis=(0, 1))
+        values = delta[y, x]
+        histogram = {}
+        for c, channel in enumerate("RGBA"):
+            offsets, frequencies = np.unique(values[:, c], return_counts=True)
+            histogram[channel] = {int(k): int(n) for k, n in zip(offsets, frequencies) if k}
+        print(f"{label}: frame={frame} changed_pixels={len(y)} "
+              f"bbox_xy={x.min()},{y.min()}..{x.max()},{y.max()} "
+              f"first_xy={x[0]},{y[0]} signed_delta_counts={histogram}", flush=True)
+    print(f"{label}: changed_pixels={pixels} changed_bytes_RGBA={changed.tolist()} "
+          f"max_abs_RGBA={maxima.tolist()} mean_abs_RGBA={(totals / (width*height*count)).tolist()}", flush=True)
     raise ValueError(f"{label}: differences need attribution; raw inputs retained")
 
 
@@ -63,6 +79,7 @@ def main():
     parser.add_argument("executor", choices=("trace", "lavapipe", "hardware"))
     parser.add_argument("output", type=Path, help="new directory for the package, movies and raw frames")
     parser.add_argument("--build", type=Path, default=ROOT / "build/release")
+    parser.add_argument("--full-hd", action="store_true", help="12 frames, 1920x1080, eight shutter steps")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir()
@@ -77,8 +94,8 @@ def main():
     classroom(revised=False).write_wire(wire)
     run(args.build / "cpp/ir/pld-ir", "build", wire, "-o", package)
 
-    # Inside the camera move, not a hold. Two distinct shutter samples.
-    first, count, width, height, steps = 146, 4, 320, 180, 2
+    # Inside the camera move, not a hold.
+    first, count, width, height, steps = (146, 12, 1920, 1080, 8) if args.full_hd else (146, 4, 320, 180, 2)
     params = (first, count, width, height)
     settings = [str(n) for n in (*params, steps)]
     run(args.build / "bin/pld-first-3d", package, out, *settings, args.executor)
@@ -96,7 +113,7 @@ def main():
             check("graph window 3 vs 1", raw, reference, *params)
         reference = raw
     stride = width * height * 4
-    if len({reference[i:i+stride] for i in range(0, len(reference), stride)}) != count:
+    if len({memoryview(reference)[i:i+stride] for i in range(0, len(reference), stride)}) != count:
         raise ValueError("moving Classroom camera produced repeated pictures")
     if args.executor == "hardware":
         legacy = out / "legacy.rgba"
