@@ -7,20 +7,24 @@ def test_physical_chapter_receipts_match_the_exact_plan_and_target_tape():
     from pathlib import Path
     from perf.c11.panel import ripple as r, ripple_delivery as d
     receipts = json.loads(Path(__file__).with_name("ripple-result.json").read_bytes())
-    assert [s["contiguous"] for s in receipts] == [False, True]
+    assert [s["mode"] for s in receipts] == ["rephase", "contiguous", "fixed"]
     target, = (row for row in r.load() if row["project"] == d.PROJECT)
     a, b = target["before"], target["final"]
     units = r.plan(a, b, d.CUT, "rephase")
     for receipt in receipts:
         assert (receipt["project"], receipt["cut"]) == (d.PROJECT, d.CUT)
-        if receipt["contiguous"]:
+        if receipt["mode"] == "contiguous":
             units = r.contiguous(a, b, d.CUT, units)
+        elif receipt["mode"] == "fixed":
+            units = r.plan(a, b, d.CUT, "fixed")
         work, output = receipt["work"], receipt["output"]
         assert r.account(a, b, d.CUT, units).items() <= work.items()
         assert work["original_parts"] == (len(a)+d.CUT-1)//d.CUT
         assert (work["original_positions"], output["positions"]) == (len(a), len(b))
         assert output["decoded_sha256"] == target["digests"][1]
     assert receipts[0]["output"] == receipts[1]["output"]
+    for key in ("positions", "first_ms", "end_ms", "audio_ties", "audio_packets", "decoded_sha256", "audio"):
+        assert receipts[0]["output"][key] == receipts[2]["output"][key]
     assert receipts[1]["work"]["read_spans"] < receipts[0]["work"]["read_spans"]
 
 

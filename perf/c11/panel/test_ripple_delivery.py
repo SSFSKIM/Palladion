@@ -88,6 +88,26 @@ def test_reference_video_in_display_order_and_audio_have_separate_clocks():
                      "1/44100", video=False) == ([0, 23], 40)
 
 
+def test_three_recipes_share_one_original_bank_and_two_fresh_encodes(tmp_path, monkeypatch):
+    from perf.c11.panel import ripple as r, ripple_delivery as d
+    a, b = b"ababc", b"abcXabc"
+    row = r.label("test", stamps(*a), stamps(*b))
+    calls = []
+    def writer(path, frames):
+        calls.append(b"".join(frames))
+        path.write_bytes(calls[-1])
+    def inputs(path, _):
+        return (bytes([v]) for v in path)
+    monkeypatch.setattr(d, "pictures", inputs)
+    recipes = list(d.recipes(a, b, row, tmp_path, cut=2, writer=writer))
+    assert [name for name, *_ in recipes] == ["rephase", "contiguous", "fixed"]
+    for _, units, files, stats in recipes:
+        assert b"".join(files[i].read_bytes() for i, _, _ in units) == b
+        assert stats["original_parts"] == 3
+    assert len(calls) == 3 + recipes[0][-1]["fresh_parts"] + recipes[2][-1]["fresh_parts"]
+    assert recipes[1][-1]["read_spans"] < recipes[0][-1]["read_spans"]
+
+
 def test_payload_timestamps_configuration_and_last_duration_are_separate_checks():
     from copy import deepcopy
     from perf.c11.panel.ripple_delivery import check_mux
@@ -95,12 +115,14 @@ def test_payload_timestamps_configuration_and_last_duration_are_separate_checks(
     audio = dict(codec_name="aac", channels=2, sample_rate="44100", time_base="1/44100", extradata_hash="config")
     before = dict(video=video, audio=audio, vp=[dict(pts=i, duration=1) for i in (0, 2, 1)],
                   ap=[dict(pts=i*1024, duration=1024, data_hash=str(i)) for i in range(4)])
-    after = dict(video=dict(video, codec_name="ffv1", time_base="1/1000"),
-                 audio=dict(audio, time_base="1/1000"), duration="0.100",
+    after = dict(video=dict(video, codec_name="ffv1", time_base="1/1000", tags={"DURATION":"00:00:00.100"}),
+                 audio=dict(audio, time_base="1/1000", tags={"DURATION":"00:00:00.093"}), duration="0.100",
                  vp=[dict(pts=t, dts=t, flags=flag) for t, flag in [(0,"K__"), (33,"K__"), (67,"___")]],
                  ap=[dict(pts=t, dts=t, data_hash=str(i)) for i, t in enumerate((0, 23, 46, 70))])
     units = [(0, 1, None), (1, 2, 0)]
     assert check_mux(before, after, units)["positions"] == 3
+    with pytest.raises(ValueError, match="track end"):
+        check_mux(before, dict(after, audio=dict(after["audio"], tags={"DURATION":"00:00:00.071"})), units)
     tv = dict(after, video=dict(after["video"], color_range="tv"))
     assert check_mux(before, tv, units)["range_tags"] == [None, "tv"]
     with pytest.raises(ValueError):

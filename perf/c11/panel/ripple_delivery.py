@@ -89,7 +89,7 @@ def prepare(frames, units, digest, directory, bank, writer=encode):
 def _inspect(path, fmt):
     fields = ("packet=stream_index,pts,dts,duration,flags,data_hash:format=duration:"
               "stream=index,codec_name,codec_type,time_base,width,height,pix_fmt,channels,sample_rate,"
-              "color_range,color_space,color_transfer,color_primaries,extradata_hash")
+              "color_range,color_space,color_transfer,color_primaries,extradata_hash:stream_tags=duration")
     result = subprocess.run(["ffprobe", "-v", "error", "-f", fmt, "-show_packets", "-show_streams", "-show_format",
                              "-show_entries", fields, "-show_data_hash", "sha256", "-of", "json", path],
                             check=True, capture_output=True)
@@ -125,6 +125,12 @@ def check_mux(before, after, units):
     _require([i for i, p in enumerate(after["vp"]) if "K" in p["flags"]] ==
              [i for i, _, _ in units], "wrong reset positions")
     _require(1000*Fraction(after["duration"]) == max(end, tail), "wrong output end")
+    # The pinned Matroska muxer writes the absolute track end here,
+    # not the duration of its last nominal-rate packet.
+    for stream, expected in ((v, end), (a, tail)):
+        hours, minutes, seconds = stream.get("tags", {}).get("DURATION", "").split(":")
+        actual = 3600*int(hours)+60*int(minutes)+Fraction(seconds)
+        _require(1000*actual == expected, "wrong track end")
     return dict(positions=len(pts), audio_packets=len(sound), audio_ties=len(sound)-len(set(sound)),
                 first_ms=pts[0], end_ms=max(end, tail), range_tags=ranges)
 
@@ -151,21 +157,24 @@ def playlist(units, files):
     return "".join(lines)
 
 
-def build_parts(original, revised, row, directory, *, cut=CUT, contiguous=False):
-    """Construct the original bank in full, including units no edit will copy."""
+def recipes(original, revised, row, directory, *, cut=CUT, writer=encode):
+    """One complete old bank, two fresh sets and three joins."""
     a, b = row["before"], row["final"]
-    units = ripple.plan(a, b, cut, "rephase")
-    if contiguous:
-        units = ripple.contiguous(a, b, cut, units)
-    stats = ripple.account(a, b, cut, units)
     donor = [(i, min(cut, len(a)-i), None) for i in range(0, len(a), cut)]
-    bank = prepare(pictures(original, "mov"), donor, row["digests"][0], directory/"original", {})
-    files = prepare(pictures(revised, "mov"), units, row["digests"][1], directory/"fresh", bank)
-    stats.update(original_parts=len(donor), original_positions=len(a),
-                 original_bytes=sum(p.stat().st_size for p in bank.values()),
-                 fresh_bytes=sum(files[i].stat().st_size for i, _, src in units if src is None),
-                 copy_bytes=sum(files[i].stat().st_size for i, _, src in units if src is not None))
-    return units, files, stats
+    bank = prepare(pictures(original, "mov"), donor, row["digests"][0], directory/"original", {}, writer)
+    old_bytes = sum(p.stat().st_size for p in bank.values())
+    for mode in ("rephase", "contiguous", "fixed"):
+        if mode == "contiguous":
+            units = ripple.contiguous(a, b, cut, units)
+            files = {i: files[i] if source is None else bank[source] for i, _, source in units}
+        else:
+            units = ripple.plan(a, b, cut, mode)
+            files = prepare(pictures(revised, "mov"), units, row["digests"][1], directory/mode, bank, writer)
+        stats = ripple.account(a, b, cut, units)
+        stats.update(original_parts=len(donor), original_positions=len(a), original_bytes=old_bytes,
+                     fresh_bytes=sum(files[i].stat().st_size for i, _, src in units if src is None),
+                     copy_bytes=sum(files[i].stat().st_size for i, _, src in units if src is not None))
+        yield mode, units, files, stats
 
 
 def assemble(joiner, revised, row, output, units, files):
@@ -180,17 +189,19 @@ def assemble(joiner, revised, row, output, units, files):
     return dict(result, decoded_sha256=digest, audio=audio, file_bytes=output.stat().st_size)
 
 
-def run(original, revised, joiner, scratch, *, contiguous=False):
+def run(original, revised, joiner, scratch):
     source, = (s for s in ripple.selection() if s["project"] == PROJECT)
     for path, key in ((original, "before"), (revised, "final")):
         with path.open("rb") as f:
             _require(hashlib.file_digest(f, "sha256").hexdigest() == source[key]["sha256"], "wrong reference")
     row, = (r for r in ripple.load() if r["project"] == PROJECT)
+    results = []
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         root = Path(tmp)
-        units, files, stats = build_parts(original, revised, row, root, contiguous=contiguous)
-        output = assemble(joiner, revised, row, root/"joined.mkv", units, files)
-    return dict(project=PROJECT, cut=CUT, contiguous=contiguous, work=stats, output=output)
+        for mode, units, files, work in recipes(original, revised, row, root):
+            output = assemble(joiner, revised, row, root/f"{mode}.mkv", units, files)
+            results.append(dict(project=PROJECT, cut=CUT, mode=mode, work=work, output=output))
+    return results
 
 
 if __name__ == "__main__":
@@ -198,8 +209,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("joiner", type=Path)
     parser.add_argument("scratch", type=Path)
-    parser.add_argument("--contiguous", action="store_true", help="prefer sequential source reads")
     args = parser.parse_args()
     directory = args.reference/PROJECT/"source"
     print(json.dumps(run(directory/masters.ORIGINAL, directory/masters.REPAIR,
-                         args.joiner.absolute(), args.scratch, contiguous=args.contiguous), indent=2))
+                         args.joiner.absolute(), args.scratch), indent=2))
