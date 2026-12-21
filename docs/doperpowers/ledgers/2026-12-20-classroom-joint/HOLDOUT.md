@@ -137,3 +137,36 @@ arm. Scores, opening checks and frame identities matched the original
 two rows. All five complete runs exited cleanly; highest child RSS
 574,024 KiB. These work counts include neither a native comparison nor
 a measurement of how long the extra opening costs.
+
+## Inspection at output resolution
+
+These are **diagnostic crops**, chosen after scoring near large
+8left jump residuals. They do not select the scoring population.
+Each row is one frame; earlier above later. Within each row, left
+to right: **8left · 8mid · 16mid · 64mid**. View at 100%.
+
+![Wing in flight, 116 and 117](parallax.png)
+
+The pale sweeping outline in the second frame shows separate stripes
+in both eight-sample pictures. Moving the samples helps alignment,
+but does not remove the repeated edge. Sixteen smooths it substantially;
+a faint ripple remains compared with 64. Art from the SDK's
+[illustration](../../../../perf/c11/library/illustration/scene.py)
+uses Microsoft Fluent artwork under the
+[MIT licence](../../../../perf/c11/library/illustration/FLUENT-LICENSE.txt).
+
+![Camera zoom, 522 and 523](zoom.png)
+
+![Pulse, 158 and 159](pulse.png)
+
+The zoom's cross and the crown of the pulse look much closer across
+columns than the wing does. A high peak at a single edge does not
+imply a comparably large change across a whole object.
+
+At `e47d56148`, set `PLD_HOLDOUT_CROPS` to a fresh absolute directory
+for each of the three moving pairs. The holdout driver writes P6
+RGB directly from the scored images at (696,440), (360,96) and
+(1504,432) respectively. Each panel is 256×144, joined without
+scaling or a second transfer. The 45 score rows per pair matched
+the earlier full measurement exactly. The exports are optional;
+the two control pairs have no diagnostic crop.
