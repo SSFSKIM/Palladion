@@ -79,7 +79,8 @@ public:
                 demand(pos>=next&&pos<16200);
                 put(plane+i,n,pos-next,2);
                 next=pos+1;
-                plane[2*n+i]=B(entry.flags());
+                // Even two empty tails can have distinct type modes.
+                plane[2*n+i]=B(old.flags()^entry.flags());
                 put(plane+3*n+i,n,old.length^entry.length,4);
                 const auto a=old.body(),b=entry.body();
                 const auto common=std::min(a.size(),b.size());
