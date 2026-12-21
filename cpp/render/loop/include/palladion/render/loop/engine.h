@@ -36,12 +36,12 @@
 // without a loan, once a position. A sink's failed I/O fails the job by name (Failure::Sink) and refuses every later
 // commit check of the job.
 //
-// Stand-ins (the plan's names; each replaced in one place when its owner lands):
-//   - standin::FrameContext is regions::FrameContext (S11, #393): the loop holds it per attempt from its start until its
-//     last recording completes, and hands InstanceContext::frame its context();
-//   - standin::WorkerScope is regions::WorkerScope (S12): opened around each instantiate, retry and prepare, never
-//     around record;
-//   - interim attribution stays the core's (core.h); the engine reads Device::errorCount() when asked.
+// The frame's data and the worker's scratch (S11, S12). The loop holds an attempt's regions::FrameContext from its start
+// until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
+// it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
+// loop opens a regions::WorkerScope over them around each instantiate, retry and prepare, never around record.
+//
+// Attribution is the interim one, the core's (core.h); the engine reads Device::errorCount() when asked.
 #pragma once
 
 #include <atomic>
@@ -67,6 +67,7 @@
 #include "palladion/render/loop/core.h"
 #include "palladion/render/loop/estimates.h"
 #include "palladion/render/loop/sink.h"
+#include "palladion/render/regions/context.h"
 
 namespace palladion::render::loop {
 
@@ -77,29 +78,9 @@ namespace palladion::render::loop {
 // rule until the layer names it (an R-item); a test holds it to what the trace device's admission reserves.
 std::uint64_t frameCharge(const gpu::Reservation& r);
 
-namespace standin {
-// regions::FrameContext's names (S11): const fields description, settings, resources, producers; context() is what
-// InstanceContext::frame receives, and from() gets the context back from it.
-struct FrameContext {
-  std::shared_ptr<const void> description;  // shared_ptr<const scene::FrameDescription>
-  std::shared_ptr<const void> settings;     // schema::PresetSettingsT
-  std::shared_ptr<const void> resources;    // regions::ResourceFn
-  std::shared_ptr<const void> producers;    // regions::Producers
-  const void* context() const { return this; }
-  static const FrameContext* from(const void* c) { return static_cast<const FrameContext*>(c); }
-};
-// regions::WorkerScope{strips, shapes} (S12): nothing to lease in M1, so it holds nothing.
-class WorkerScope {
- public:
-  WorkerScope() = default;
-  WorkerScope(const WorkerScope&) = delete;
-  WorkerScope& operator=(const WorkerScope&) = delete;
-};
-}  // namespace standin
-
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  std::shared_ptr<const standin::FrameContext> context;
+  std::shared_ptr<const regions::FrameContext> context;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;

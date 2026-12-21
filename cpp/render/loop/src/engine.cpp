@@ -8,6 +8,9 @@
 #include <optional>
 
 #include "palladion/render/loop/outputs.h"
+#include "palladion/render/regions/worker.h"
+#include "palladion/render/tier0/strips.h"
+#include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::loop {
 
@@ -23,6 +26,20 @@ void requireNonWorker(const char* site) {
   if (!inPoolTask) return;
   std::fprintf(stderr, "frame loop: a pool task must not block (%s)\n", site);
   std::abort();
+}
+
+// S12: the preparation scratch of the thread that asks, made at its first preparation and kept for the thread's life, so
+// no two threads share one and none is locked. The strip builder's pool is the calling thread alone: a tier0::ThreadPool
+// takes one call at a time, so one shared by the engine's threads would have a pool task wait on another's build, and a
+// wider one per thread would multiply the machine's threads. The engine's pool is where frames run in parallel.
+struct Builders {
+  tier0::ThreadPool self{1};
+  tier0::StripBuilder strips{self};
+  view3d::ShapeCache shapes;
+};
+Builders& builders() {
+  thread_local Builders b;
+  return b;
 }
 
 // #455 form B compatibility boundary. Replace the two forwarding calls with their OnRefusal overloads
@@ -1578,8 +1595,8 @@ void Engine::execPool(const Effect& e) {
       std::string err;
       bool ok = inst && frame;
       if (ok) {
-        standin::WorkerScope scope;  // S12: around prepare, which runs the unit's sizes and CPU work
-        (void)scope;
+        Builders& own = builders();
+        const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: around prepare, which runs the unit's CPU work
         ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
       } else {
         err = "no instance or frame";
@@ -1764,8 +1781,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   resolver->refused.clear();
   resolver->waitOn = {};
   {
-    standin::WorkerScope scope;  // S12: around instantiate and retry, which run sizes
-    (void)scope;
+    Builders& own = builders();
+    const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: around instantiate and retry, which run sizes
     if (retry) {
       if (!prev) {
         d.text = "a retry with no earlier instance";

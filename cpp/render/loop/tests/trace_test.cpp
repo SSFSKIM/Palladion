@@ -12,13 +12,19 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <thread>
 
+#include "frame_context.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/tally_view.h"
+#include "palladion/render/regions/worker.h"
+#include "palladion/render/tier0/strips.h"
+#include "palladion/render/view3d/prepare.h"
 #include "support.h"
 
 namespace palladion::render::loop {
@@ -164,7 +170,7 @@ class TodaySource final : public JobSource {
       : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)), ranges_(std::move(ranges)) {}
   std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
     auto d = std::make_shared<Described>();
-    d->context = std::make_shared<standin::FrameContext>();
+    d->context = test::frame_context(pos);
     d->graph = g_;
     d->canonical = c_;
     d->plan = p_;
@@ -264,7 +270,7 @@ bool carries(const std::vector<SubmittedSegment>& segs, std::uint32_t pos) {
 // ---- The rig --------------------------------------------------------------------------------------------------------
 
 struct Rig {
-  World w{true};
+  World w;
   std::shared_ptr<const graph::ResolvedPreset> preset;
   std::shared_ptr<const graph::Graph> g;
   std::shared_ptr<const graph::Canonical> canonical;
@@ -277,9 +283,11 @@ struct Rig {
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
   // step when unset).
   // `device`: the device's options (its budgets and reclaim thread) when they are not the default.
+  // `exec`: how the stand-in kinds are registered (a test wraps their calls).
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
                std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false,
-               std::optional<gpu::DeviceOptions> device = {}) {
+               std::optional<gpu::DeviceOptions> device = {}, const graph::test::ExecOptions& exec = {})
+      : w(true, gpu::DeviceClass::VulkanCore, exec) {
     if (derived || transferQueue || device) {
       gpu::DeviceOptions o = device.value_or(gpu::DeviceOptions{});
       o.budgets.derived = derived ? derived : o.budgets.derived;
@@ -977,7 +985,7 @@ TEST(TraceLoop, MissingPlanFailsByName) {
     std::shared_ptr<const graph::Canonical> c;
     std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
       auto d = std::make_shared<Described>();
-      d->context = std::make_shared<standin::FrameContext>();
+      d->context = test::frame_context(pos);
       d->graph = g;
       d->canonical = c;
       d->frameKey = 1000 + pos;
@@ -993,6 +1001,145 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
+}
+
+// ---- The frame context and the worker's scratch (S11, S12) ---------------------------------------------------------
+
+// A kind that takes a lease in each of its calls and reads its frame's context back: what each call saw, in order.
+struct LeaseLog {
+  enum class Call { Sizes, Cpu, Record };
+  struct Seen {
+    std::string implementation;
+    Call call;
+    std::uint32_t pos;  // the position its frame's context names
+    std::thread::id thread;
+    const tier0::StripBuilder* strips;
+    const view3d::ShapeCache* shapes;
+  };
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<Seen> seen;
+  std::set<std::thread::id> threads;  // that prepared
+  std::size_t want = 1;               // a preparing call waits, at most 10 s in all, until this many threads prepared
+
+  void take(const std::string& id, Call call, const void* frame) {
+    const regions::WorkerLease lease;
+    const std::uint32_t pos = test::position_of(regions::FrameContext::from(frame));
+    // The builder is used, so that ThreadSanitizer sees one that two threads share.
+    if (tier0::StripBuilder* strips = lease.strips()) {
+      curve::Path p;
+      p.move_to({8, 8}).line_to({40, 12}).line_to({20, 50}).close();
+      tier0::DisplayList list{64, 64, {}};
+      list.draws.push_back({&p, {}, {1, 1, 1, 1}});
+      tier0::StripBuffer out;
+      strips->build(list, {}, out);
+      EXPECT_FALSE(out.commands.empty());
+    }
+    std::unique_lock l(m);
+    seen.push_back({id, call, pos, std::this_thread::get_id(), lease.strips(), lease.shapes()});
+    if (call == Call::Record) return;
+    threads.insert(std::this_thread::get_id());
+    cv.notify_all();
+    if (!cv.wait_until(l, deadline, [&] { return threads.size() >= want; })) want = 0;  // the test reports the shortfall
+  }
+  graph::test::ExecOptions options() {
+    graph::test::ExecOptions o;
+    o.wrap = [this](const std::string& id, graph::Executable& x) {
+      x.plan = [inner = x.plan](std::span<const graph::NodeShape> s, const graph::PlanContext& c) {
+        graph::Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      if (x.sizes)
+        x.sizes = [this, id, inner = x.sizes](const graph::SizeContext& c) {
+          take(id, Call::Sizes, c.frame);
+          return inner(c);
+        };
+      x.cpu = [this, id, inner = x.cpu](const graph::CpuContext& c) {
+        take(id, Call::Cpu, c.frame);
+        if (inner) inner(c);
+      };
+      x.record = [this, id, inner = x.record](graph::RecordContext& c) {
+        take(id, Call::Record, c.frame);
+        inner(c);
+      };
+    };
+    return o;
+  }
+  std::size_t count(const std::string& id, Call call, std::uint32_t pos) const {
+    return std::size_t(std::ranges::count_if(
+        seen, [&](const Seen& s) { return s.implementation == id && s.call == call && s.pos == pos; }));
+  }
+  std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + 10s;
+};
+
+// Every preparing call had both builders, always the same two on one thread and never the same on two; no record call
+// had either.
+void checkLeases(const LeaseLog& log) {
+  std::map<std::thread::id, std::pair<const void*, const void*>> own;
+  std::size_t records = 0;
+  for (const LeaseLog::Seen& s : log.seen) {
+    if (s.call == LeaseLog::Call::Record) {
+      ++records;
+      EXPECT_EQ(s.strips, nullptr) << s.implementation;
+      EXPECT_EQ(s.shapes, nullptr) << s.implementation;
+      continue;
+    }
+    ASSERT_NE(s.strips, nullptr) << s.implementation;
+    ASSERT_NE(s.shapes, nullptr) << s.implementation;
+    const std::pair<const void*, const void*> pair{s.strips, s.shapes};
+    EXPECT_EQ(own.emplace(s.thread, pair).first->second, pair) << s.implementation << ": a thread's builders changed";
+  }
+  EXPECT_GE(records, 1u);
+  std::set<const void*> strips, shapes;
+  for (const auto& [thread, pair] : own) {
+    strips.insert(pair.first);
+    shapes.insert(pair.second);
+  }
+  EXPECT_EQ(strips.size(), own.size()) << "two threads shared a strip builder";
+  EXPECT_EQ(shapes.size(), own.size()) << "two threads shared a shape cache";
+}
+
+// One position whose view overflows once, on one pool thread: instantiate, retry and prepare each lease the builders.
+TEST(TraceLoop, PreparationLeasesTheWorkersBuilders) {
+  using Call = LeaseLog::Call;
+  LeaseLog log;
+  Rig r(0, 0, /*threads=*/1, 0, {}, false, {}, log.options());
+  std::atomic<bool> forced{false};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    for (const SubmittedSegment& s : segs)
+      if (s.producer && !s.readbacks.empty() && !forced.exchange(true)) d.overflow = true;
+    return d;
+  };
+  r.start(1, 1);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  ASSERT_TRUE(r.engine->settle(10s));
+  r.engine->read([&](const Core& c) { EXPECT_GE(counters(c).retries, 1u); });
+  checkCommitted(r, 1);
+  checkLeases(log);
+  EXPECT_EQ(log.threads.size(), 1u);
+  // The view was sized and prepared in the first round and again in the retry's.
+  EXPECT_GE(log.count("standin.abuf", Call::Sizes, 0), 2u);
+  EXPECT_GE(log.count("standin.abuf", Call::Cpu, 0), 2u);
+}
+
+// Two pool threads, each made to prepare: each has its own builders, and every position's calls read its own context.
+TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
+  LeaseLog log;
+  log.want = 2;
+  constexpr std::uint32_t kPositions = 6;
+  Rig r(/*jitterUs=*/100, /*shuffle=*/3, /*threads=*/2, 0, {}, false, {}, log.options());
+  r.start(kPositions, 3);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  ASSERT_TRUE(r.engine->settle(10s));
+  checkCommitted(r, kPositions);
+  checkLeases(log);
+  EXPECT_EQ(log.threads.size(), 2u) << "one thread prepared everything";
+  for (std::uint32_t k = 0; k < kPositions; ++k) {
+    EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Cpu, k), 1u) << "position " << k;
+    EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "position " << k;
+  }
 }
 
 // A device that sends staged copies to its transfer queue at once: the layer does not yet name the serial that carries
