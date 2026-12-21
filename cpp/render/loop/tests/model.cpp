@@ -2326,6 +2326,8 @@ void World::finalize(Core& core) {
 }
 
 void World::apply(Core& core, const Action& a) {
+  const RecordsBefore before = recordsBefore(core);
+  std::optional<std::uint64_t> eventNs;  // a core step's event time: the record's clock
   ++steps;
   lastCoreStep = a.kind == Action::Kind::CoreStep;
   doneWindow = 0;  // a submission's onDone is the moment right after its outcome
@@ -2334,6 +2336,7 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::CoreStep: {
       Event e = events.front();
       events.pop_front();
+      eventNs = e.ns;
       const bool deadBefore = core.attemptDead(e.att);
       const bool committedBefore = core.phase(e.att) == Phase::Committed;
       const JobId jobBefore = e.att ? core.jobOf(e.att) : 0;
@@ -2448,7 +2451,6 @@ void World::apply(Core& core, const Action& a) {
                         ", does not end Delivered when its delivery is taken";
       if (e.kind == Event::Kind::Committed && e.commit != CommitResult::Done && !deadBefore && jobBefore &&
           core.failure(jobBefore) != Failure::None) {
-        refusedAtStop.insert(e.att);
         if (std::string v = refusedEnd(core, e.att); !v.empty() && violation.empty()) violation = v;
       }
       if (e.kind == Event::Kind::Committed && e.commit == CommitResult::Gate && cancelTaken.count(e.att) && !deadBefore &&
@@ -2722,6 +2724,7 @@ void World::apply(Core& core, const Action& a) {
         for (const Effect::Entry& en : e.entries)
           if (core.attemptDead(en.att)) ++witness_.revokedAfterGrant;
   }
+  if (violation.empty()) violation = recordStep(core, before, eventNs);
   const Core::Counters& c = counters(core);
   witness_.takeovers = std::max(witness_.takeovers, c.takeovers);
   witness_.runnableWaits = std::max(witness_.runnableWaits, c.runnableWaits);
@@ -3271,7 +3274,7 @@ std::string World::checkFinal(const Core& core) const {
         if (core.committed(j, s) != jp.spec.streams[s].positions)
           return "progress: job " + std::to_string(j) + " finished without every position committed";
         // The record: each position delivered by the attempt that committed it, its GPU completion, its commit check
-        // and its sink's completion three timestamps in that order.
+        // and its sink's completion all recorded (their order is judged as each is written: recordStep).
         for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
           const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
           if (it == core.positionRecords().end()) return "record: a committed position has no record";
@@ -3282,34 +3285,19 @@ std::string World::checkFinal(const Core& core) const {
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
                    " is recorded as committed by an attempt of job " +
                    std::to_string(core.attemptRecords().at(r.by).job) + " (position keys collided)";
-          if (!r.gpuDoneNs || r.gpuDoneNs > r.commitNs || r.commitNs > r.sinkDoneNs)
+          if (!r.gpuDoneNs || !r.commitNs || !r.sinkDoneNs)
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
-                   ": its GPU completion, commit and sink completion are out of order (" + std::to_string(r.gpuDoneNs) +
-                   ", " + std::to_string(r.commitNs) + ", " + std::to_string(r.sinkDoneNs) + ")";
+                   ": its GPU completion, commit and sink completion are not all recorded (" +
+                   std::to_string(r.gpuDoneNs) + ", " + std::to_string(r.commitNs) + ", " +
+                   std::to_string(r.sinkDoneNs) + ")";
         }
         }
         break;
       case Failure::Incident:
         if (!injected) return "progress: a job failed by an incident no world injected";
         break;
-      case Failure::Impossible:
+      case Failure::Impossible:  // its judgement's text and its attempts are judged where it fails (deviceFinality)
         if (!cfg.impossibleAllowed) return "progress: a job failed as impossible: " + core.failureText(j);
-        if (cfg.deviceLimit && (cfg.passOpen == WorldConfig::PassOpen::None || !jp.positions.front().ranges.empty())) {
-          const std::string why = core.failureText(j);
-          if (why.find("device") == std::string::npos || why.find("resident") == std::string::npos ||
-              why.find("pinned product") == std::string::npos)
-            return "device finality: missing holdings in the owner's judgement: " + why;
-          const auto& report = cfg.core.reportedBudget;
-          const auto budget = report ? std::to_string(report) + " bytes (as the device reported it at open)"
-                                     : "not reported by the device";
-          if (why.find(budget) == std::string::npos) return "device finality: missing device report: " + why;
-          std::size_t cold = 0;
-          const auto failed = core.committed(j, 0);
-          for (const auto& [id, a] : core.attemptRecords()) cold += a.job == j && a.pos == failed && a.cold;
-          if (cold != 1) return "device finality: the position did not have exactly one cold attempt";
-          if (cfg.jobs.size() > 1 && why.find("job 1") == std::string::npos)
-            return "device finality: missing owner of published ranges: " + why;
-        }
         break;
       case Failure::DrainFailed:
         if (!cfg.drainFailAllowed) return "progress: a drain failed whose consumer releases";
@@ -3318,8 +3306,8 @@ std::string World::checkFinal(const Core& core) const {
       default: return std::string("progress: a job failed by ") + name(f) + ": " + core.failureText(j);
     }
     // A stopped job at quiescence: each attempt that won a commit delivered its position (Delivered: every event has
-    // run), with no cause and no death; each live attempt whose commit was refused at the stop carries its first cause
-    // and abandoned its position (refusedEnd); every position no commit won is abandoned.
+    // run), with no cause and no death; every position no commit won is abandoned. (A live attempt whose commit was
+    // refused at the stop is judged in that step, refusedEnd: what it reads is final from then on, recordStep.)
     if (f != Failure::None) {
       for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s)
         for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
@@ -3340,9 +3328,6 @@ std::string World::checkFinal(const Core& core) const {
             return which + " was never committed and does not end abandoned";
           }
         }
-      for (AttemptId att : refusedAtStop)
-        if (core.attemptRecords().count(att) && core.attemptRecords().at(att).job == j)
-          if (std::string v = refusedEnd(core, att); !v.empty()) return v;
     }
   }
   if (!frames.empty()) return "no leak: a frame was never released";
@@ -3361,6 +3346,106 @@ std::string World::checkFinal(const Core& core) const {
   for (const Rec& r : recs)
     if (!r.doneSent && r.state != Rec::State::Refused) return "no leak: a recording never ended";
   return {};
+}
+
+// ---- The record's checks ----------------------------------------------------------------------------------------
+//
+// The core's record (its position and attempt records, a failed job's text) is left out of Core::digest: its decisions
+// read it in two places only (digestRecord). The checks read it, and the exploration judges checkFinal once per digested final state and expands the
+// descendants of a merged state once, so a check that read a record value an earlier step wrote would judge whichever
+// of two merged paths came first. Each check reads only what the digest keeps of the record (digestRecord, a compact
+// projection) and what the action under judgement wrote (recordStep, against the record as the action found it).
+
+World::RecordsBefore World::recordsBefore(const Core& core) const {
+  RecordsBefore b;
+  for (const auto& [k, r] : core.positionRecords())
+    b.positions.emplace(k, Stamps{r.gpuDoneNs, r.commitNs, r.sinkDoneNs});
+  b.attempts.assign(core.attemptRecords().begin(), core.attemptRecords().end());
+  for (const JobPlan& jp : cfg.jobs) b.failures.push_back(core.failure(jp.spec.id));
+  return b;
+}
+
+std::string World::recordStep(const Core& core, const RecordsBefore& before, std::optional<std::uint64_t> eventNs) const {
+  // A position's three timestamps: each written from the event of the core step that writes it (the record's clock:
+  // events are taken in the order they were posted, so a later write is never earlier), the GPU completion before the
+  // commit and the commit before the sink's completion. Which of them are present is digested; their order is judged
+  // here, as each is written.
+  for (const auto& [k, r] : core.positionRecords()) {
+    const auto bi = before.positions.find(k);
+    const Stamps p = bi == before.positions.end() ? Stamps{} : bi->second;
+    const bool gpu = r.gpuDoneNs != p.gpuDoneNs, commit = r.commitNs != p.commitNs, sink = r.sinkDoneNs != p.sinkDoneNs;
+    if (!gpu && !commit && !sink) continue;
+    const std::string which = "record: position " + std::to_string(std::get<2>(k)) + " of job " +
+                              std::to_string(std::get<0>(k)) + ": its GPU completion, commit and sink completion ";
+    const std::string at = " (" + std::to_string(r.gpuDoneNs) + ", " + std::to_string(r.commitNs) + ", " +
+                           std::to_string(r.sinkDoneNs) + ")";
+    if ((gpu && r.gpuDoneNs != eventNs) || (commit && r.commitNs != eventNs) || (sink && r.sinkDoneNs != eventNs))
+      return which + "are not stamped with their step's event time" + at;
+    if ((gpu && (p.commitNs || p.sinkDoneNs)) || (commit && (!r.gpuDoneNs || p.sinkDoneNs)) ||
+        (sink && (!r.gpuDoneNs || !r.commitNs)))
+      return which + "are out of order" + at;
+  }
+  // An attempt's record: who it is never changes, and its first cause, once stamped, is final. The cancel check and a
+  // refusal at the stop (refusedEnd) judge a cause where it is stamped and rely on this from then on.
+  for (const auto& [id, b] : before.attempts) {
+    const auto it = core.attemptRecords().find(id);
+    if (it == core.attemptRecords().end()) return "record: attempt " + std::to_string(id) + " lost its record";
+    const AttemptRecord& r = it->second;
+    if (r.job != b.job || r.stream != b.stream || r.pos != b.pos || r.cold != b.cold)
+      return "record: attempt " + std::to_string(id) + "'s record changed its position or its mode";
+    if (b.cause != Cause::None && r.cause != b.cause)
+      return "cause: attempt " + std::to_string(id) + ", recorded " + name(b.cause) + ", is restamped " + name(r.cause) +
+             " (a first cause is final)";
+  }
+  // A job failed as impossible: its judgement's text is the step's (a failed job's text is not digested).
+  for (std::size_t i = 0; i < cfg.jobs.size(); ++i)
+    if (before.failures[i] == Failure::None && core.failure(cfg.jobs[i].spec.id) == Failure::Impossible)
+      if (std::string v = deviceFinality(core, cfg.jobs[i]); !v.empty()) return v;
+  return {};
+}
+
+// The owner's judgement of a job failed as impossible under device pressure, in the step that fails it: it names the
+// holdings and the device's report, and its position had exactly one cold attempt.
+std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
+  if (!cfg.impossibleAllowed || !cfg.deviceLimit ||
+      (cfg.passOpen != WorldConfig::PassOpen::None && jp.positions.front().ranges.empty()))
+    return {};
+  const JobId j = jp.spec.id;
+  const std::string why = core.failureText(j);
+  if (why.find("device") == std::string::npos || why.find("resident") == std::string::npos ||
+      why.find("pinned product") == std::string::npos)
+    return "device finality: missing holdings in the owner's judgement: " + why;
+  const auto& report = cfg.core.reportedBudget;
+  const auto budget =
+      report ? std::to_string(report) + " bytes (as the device reported it at open)" : "not reported by the device";
+  if (why.find(budget) == std::string::npos) return "device finality: missing device report: " + why;
+  std::size_t cold = 0;
+  const auto failed = core.committed(j, 0);
+  for (const auto& [id, a] : core.attemptRecords()) cold += a.job == j && a.pos == failed && a.cold;
+  if (cold != 1) return "device finality: the position did not have exactly one cold attempt";
+  if (cfg.jobs.size() > 1 && why.find("job 1") == std::string::npos)
+    return "device finality: missing owner of published ranges: " + why;
+  return {};
+}
+
+// What the checks read of the record after the step that wrote it. Per position record: its end, the attempt that
+// committed it and which of its timestamps are present (their values are judged as each is written, recordStep). Per
+// attempt record: who it is (its position and mode) and its cause. That is every attempt ever admitted, gone ones too:
+// the progress bound and device finality count a position's attempts, the core reads whether a position had one (a
+// re-admission is cold) and a published range's maker's job (the owner's judgement), and the world reads the job of a
+// recording's attempt; digesting only the attempts not gone would cut 0.25% of the model's states and leave each of
+// those reads to an argument. And the cancels taken of attempts not gone (a gone one's cause is final, recordStep).
+void World::digestRecord(std::vector<std::uint64_t>& w, const Core& core) const {
+  w.push_back(0x5e00);
+  for (const auto& [k, r] : core.positionRecords())
+    w.insert(w.end(), {hk(k) ^ 0x5e02000000000000ull,
+                       std::uint64_t(r.end) | std::uint64_t(r.gpuDoneNs != 0) << 4 | std::uint64_t(r.commitNs != 0) << 5 |
+                           std::uint64_t(r.sinkDoneNs != 0) << 6 | std::uint64_t(r.by) << 8});
+  for (const auto& [id, a] : core.attemptRecords())
+    w.insert(w.end(), {id ^ 0x5e03000000000000ull, hk(pk(a.job, a.stream, a.pos)),
+                       std::uint64_t(a.cold) | std::uint64_t(a.cause) << 1});
+  for (AttemptId a : cancelTaken)
+    if (core.phase(a) != Phase::Gone) w.push_back(a ^ 0x5e04000000000000ull);
 }
 
 static void digestEffect(const Effect& e, std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt) {
@@ -3615,6 +3700,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (Serial s : n.serials) w.push_back(s);
   }
   for (Serial s : doneFaulted) w.push_back(s ^ 0x5500000000ull);
+  digestRecord(w, core);
 }
 
 // S6's bound, from above: master work is granted only onto an empty backlog or within T_q of it (no backfill). The

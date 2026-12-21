@@ -223,6 +223,11 @@ enum class Mutation : std::uint8_t {
   StopLeavesRefusedOpen,     // a stopped job's commit refused after the stop leaves its position unended -> stopped
   StopRefusalUnstamped,      // ... its live attempt falls through to Superseded with no cause       -> stopped
   LostDeliveredOnStop,       // a stopped job's winning commit never ends Delivered (the sink's answer lost) -> delivered
+  // The record's checks, each judged where the record is written (the model's recordStep): a record fault that only
+  // some interleavings make, which a merge by the state digest would otherwise hide.
+  GpuDoneOfDead,             // a dead attempt's late GPU completion is stamped on its position's record -> record
+  LastCauseWins,             // an attempt's record keeps its last cause, not its first                  -> cause
+  CreationUnreported,        // a product creation's owner judgement leaves out the device's report       -> device finality
 };
 const char* name(Mutation);
 

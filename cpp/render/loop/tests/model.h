@@ -64,7 +64,7 @@ struct UnitPlan {
   // The pool's third form: its reservation's parts over several kinds, summing to `bytes` (empty: one Scratch part of
   // `bytes`). A growth's or a placement's chunk is of its first part's kind. Last, since the worlds build plans by
   // aggregate.
-  std::vector<Part> parts;
+  std::vector<Part> parts{};
 };
 
 struct PositionPlan {
@@ -271,8 +271,8 @@ class World {
   std::string check(const Core& core) const;
   // Progress and no leak, at a final state (nothing left but injections).
   std::string checkFinal(const Core& core) const;
-  // A live attempt whose commit was refused at its job's stop (refusedAtStop): its first cause stamped, dead, and its
-  // position abandoned; "" or what broke.
+  // A live attempt whose commit was refused at its job's stop, judged in the step that takes the refusal: its first cause
+  // stamped, dead, and its position abandoned; "" or what broke.
   std::string refusedEnd(const Core& core, AttemptId att) const;
   bool final(const Core& core) const;
   // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
@@ -472,13 +472,9 @@ class World {
   std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
-  // Cancels the core took while their attempt lived and had not committed. Not digested: while such an attempt lives
-  // the core's state shows the cancel (its death, or its pending cancel), and once its cause is stamped it never changes.
+  // Cancels the core took while their attempt lived and had not committed. Digested while the attempt is not gone (the
+  // cancel check's verdict on it can still change); once it is gone its cause and its death are final (recordStep).
   std::set<AttemptId> cancelTaken;
-  // Attempts alive when a refusal of their commit came, their job stopped by then (the answer's own count read
-  // included). Not digested, as cancelTaken: each is judged in the step that takes its refusal (refusedEnd), which
-  // stamps its end, and again at quiescence.
-  std::set<AttemptId> refusedAtStop;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
@@ -542,6 +538,20 @@ class World {
   bool liveAnything() const;
   std::uint64_t masterUsed() const;
   std::string coverCheck(const Core& core) const;  // S4's cover sufficiency, after a core step
+  // The record as an action found it (recordsBefore), and what the action wrote judged against it (recordStep): a
+  // check that reads the record reads only what the digest keeps of it (digestRecord) and what the action itself wrote.
+  struct Stamps {
+    std::uint64_t gpuDoneNs = 0, commitNs = 0, sinkDoneNs = 0;
+  };
+  struct RecordsBefore {
+    std::map<Core::PositionKey, Stamps> positions;  // each position record's timestamps
+    std::vector<std::pair<AttemptId, AttemptRecord>> attempts;
+    std::vector<Failure> failures;                          // per cfg.jobs
+  };
+  RecordsBefore recordsBefore(const Core& core) const;
+  std::string recordStep(const Core& core, const RecordsBefore& before, std::optional<std::uint64_t> eventNs) const;
+  std::string deviceFinality(const Core& core, const JobPlan& jp) const;
+  void digestRecord(std::vector<std::uint64_t>& w, const Core& core) const;
   bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)
   std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
   std::vector<Part> partsOf(AttemptId att, std::uint32_t unit, std::uint64_t bytes) const;
