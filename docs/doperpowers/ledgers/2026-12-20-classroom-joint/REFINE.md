@@ -213,3 +213,61 @@ publication is then a cost, not a benefit. Keep initial preparation,
 additional solves, proof operands, history storage, history reads,
 delivery and the opening query separate. In particular do not add
 the initial RGB transfer to just one progressive method.
+
+### What exact refinement costs
+
+**Prefer independent replay to the spatial mask on these moving
+pairs.** [Both publications](progress.counts) at `729de8bf6`
+matched fresh dense solves, including continuous channel bits,
+rounded RGB and opening labels. All twenty image and owner hashes
+also match the earlier [uniform controls](refine.counts). In the
+synthetic flash, three disconnected blocks invisible to the pilot
+were recovered, including events whose rounded values reached 58
+and 82. This is equality to the chosen 24mid schedule, not a
+guarantee against aliasing between its samples.
+
+The [final-only comparison](direct24.counts) at `32cdf687a` uses
+the same sparse solver and all 24 times in order, preserving its
+last program and open runs across three SDK groups of eight. It
+checks even the first pose of the next group against its predecessor
+and can omit the whole group without advancing the physical strip
+rotation. It matched all ten dense finals and openings.
+
+Display pixel resolves per pair, excluding opening queries and
+independent audits. First two columns add to the third. No repeat
+shortcut here.
+
+| Pair | First 8 | Missing 16 | Both publications | Direct 24 | RGB8 update / full final B |
+|---|---:|---:|---:|---:|---:|
+| Parallax | 5,209,907 | 7,688,287 | 12,898,194 | 9,862,956 | 294,074 / 1,095,362 |
+| Zoom | 327,451 | 445,351 | 772,802 | 551,031 | 37,986 / 84,952 |
+| Pulse | 126,161 | 165,873 | 292,034 | 200,883 | 11,627 / 27,664 |
+| Frame table | 274,655 | 274,655 | 549,310 | 274,655 | 168 / 58,697 |
+| Held | 2,106,048 | 2,106,048 | 4,212,096 | 2,106,048 | 168 / 789,642 |
+
+* **After preview**, the exact update on parallax resolved 7.69M
+  positions vs 14.54M for the masked method. The mask pays for
+  every lane of each selected cell at every new time. Exact replay
+  pays instead for proving equality between programs. The pilot
+  implementations also differ: the earlier experiment rendered
+  all 33,177,600 pilot positions. Do not credit the policy change
+  with the savings from a different pilot.
+* **Final only**, the direct solve avoids a second seed and compares
+  closer temporal neighbours. Parallax paid 113,357,482 command
+  visits vs 146,037,033 progressive, but 452,756,337 vs 424,024,553
+  logical comparison bytes including rank flags. Peak light-state
+  budgets were 43,439,656 vs 98,164,668 B per frame, excluding
+  strips, evaluator and outputs. Both built 48 display programs,
+  4,188,096 segments (dense: 6,722,124) and expanded 25,375 of
+  56,832 strokes. Neither avoids preparing continuous motion.
+* **Delivery**, the exact parallax correction cost 921 B more than
+  the mixed correction. With the 1,071,063 B pilot it totals
+  1,365,137 vs 2,166,425 B for pilot plus full replacement. Someone
+  who did not request a preview only needs the 1,095,362 B final.
+  The byte comparison uses actual framed packets, not storage or
+  runtime. Both progressive arms keep the opening labels in place.
+
+Build `pq-progress` or `pq-direct24` with `palladiond pld-ir`, then
+run `progress.py SHOT FIRST` or `direct24.py SHOT FIRST` under the
+[holdout guard](HOLDOUT.md#reproduction-and-limits) at the indicated
+pin. All work counts here are private CPU observations, not timings.

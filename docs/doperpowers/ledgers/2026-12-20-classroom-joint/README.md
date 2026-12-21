@@ -27,7 +27,7 @@ or a reason to change the identity of existing renders.
 | Does moving the backdrop to shutter midpoints suffice? | [Physical clock](TIME-QUALITY.md), [sampling versus nonlinear grouping](PHASE.md), [packet](../../../../perf/c11/pq_incremental/n1/beam_time.md) |
 | Can cold selection save work before a first edit? | [Panel](PREVIEW.md#cold-close-up-before-the-first-edit), [exact packets](panel.counts) |
 | Can a pan avoid paying again for the overlap? | [Pan and indexed storage](PREVIEW.md#moving-the-read-window-not-the-camera) |
-| Can a preview improve without repeating its eight instants? | [Eight to twenty-four](REFINE.md), [full-resolution comparison](refine.png) |
+| Can a preview improve without repeating its eight instants? | [Exact refinement vs final only](REFINE.md#what-exact-refinement-costs), [full-resolution comparison](refine.png) |
 | Can sixteen samples need fewer resolves than eight? | [Selected lanes and source events](SKIP.md), [clock policy](CLOCKS.md) |
 | What survives beyond the 3D glint? | [Full-frame shutter holdouts](HOLDOUT.md), [metric definitions](../../../../perf/c11/pq_incremental/n1/holdout_score.md) |
 | Which representation fits a close-up vs a dispersed preview? | [Selection and reproduction](PREVIEW.md), [dense visibility](RIBBON.md), [light curvature](CENTROID.md) |
