@@ -122,10 +122,13 @@ void planeGroup(Buffer plane,bool bits,size_t n,size_t start,size_t used,Octet<T
     }
 }
 
-template<class T> Bytes encode(Layout g,Frame a,Frame b,bool bits,Stats& s){
+// A proved repair footprint may restrict comparisons, never decoding.
+template<class T> Bytes encode(Layout g,Frame a,Frame b,bool bits,Stats& s,View selected={}){
+    require(selected.empty()||selected.size()==g.cells(),"correction selection extent");
     Map masks(g.cells());
     U next=0;
     for(U id=0;id<masks.size();++id){
+        if(!selected.empty()&&!selected[id])continue;
         for(U k=0;k<16;++k){
             const auto i=g.address(id,k);
             const auto old=d::pixel<T>(a[i]),now=d::pixel<T>(b[i]);
