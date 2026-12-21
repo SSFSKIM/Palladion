@@ -398,8 +398,7 @@ struct Rig {
     std::vector<std::shared_ptr<TodaySource>> each;
     for (std::uint32_t p = 0; p < positions; ++p) {
       auto gp = std::make_shared<const graph::Graph>(
-          graph::test::chain(*w.snapshot(), {{"t.pool_shared", graph::test::seed(p + 1)},
-                                             {"t.offset", graph::test::amount(0.5f)}}));
+          graph::test::chain(*w.snapshot(), {{"t.pool_shared", graph::test::seed(p + 1)}}));
       graph::test::Planned made = graph::test::plan_of(*gp, *preset, w.r);
       EXPECT_TRUE(made.plan) << made.error;
       each.push_back(std::make_shared<TodaySource>(
@@ -722,30 +721,33 @@ TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
   EXPECT_EQ(r.engine->holding().holds, 0u);
 }
 
-// A position whose work is final and whose products still wait for trust has released its frame: its output's hold is
-// kept, and the core counts its chunk (S4), until the commit. Its mark waits on the submission behind it, held here.
+// A position whose work is final and whose product still waits for trust has released its frame: its output's hold is
+// kept, and the core counts its chunk (S4), until the commit. Its mark waits on the submissions made before it, one of
+// which is held back here until the core has been seen to count such a hold.
 TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
-  Rig r(true, 0, 0, {}, {}, /*pool=*/true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.core.tq = 1'000'000'000; }, {}, /*pool=*/true);
   r.seedEach(4);
-  std::atomic<bool> seen{false};
   std::atomic<std::uint64_t> charged{0};
   const auto until = std::chrono::steady_clock::now() + 5s;
   Engine* engine = r.engine.get();
-  r.gpu->pause = [&](const std::vector<SubmittedSegment>& segs) {
-    if (seen || std::chrono::steady_clock::now() > until) return false;
-    const bool first = std::any_of(segs.begin(), segs.end(), [](const SubmittedSegment& s) { return s.pos == 0; });
-    if (first) return r.w.td->pending().size() < 2;  // the mark is made behind another position's submission
+  r.gpu->pause = [&, first = gpu::Serial(0)](const std::vector<SubmittedSegment>&) mutable {
+    if (charged || std::chrono::steady_clock::now() > until) return false;
+    const std::vector<gpu::Serial> p = r.w.td->pending();
+    if (!first) {
+      if (p.size() < 2) return true;  // the first to complete makes its mark behind another's submission
+      first = p.front();
+    }
+    if (p.front() == first) return false;
     engine->read([&](const Core& core) {
       for (const auto& [id, a] : core.attemptRecords())
-        if (a.pos == 0 && core.phase(id) == Phase::Final && core.holdCharged(id)) charged = core.holdCharged(id), seen = true;
+        if (core.phase(id) == Phase::Final && core.holdCharged(id)) charged = core.holdCharged(id);
     });
-    return !seen;
+    return !charged;
   };
   Collected c;
   r.start(4, 3, c.sink());
   ASSERT_EQ(r.end(), Failure::None) << r.text();
-  EXPECT_TRUE(seen.load()) << "position 0 was never final with its hold counted";
-  EXPECT_GE(charged.load(), kFrame) << "the hold's charge is less than the output it keeps";
+  EXPECT_GE(charged.load(), kFrame) << "no position was final with its output's hold counted";
   expectFrames(c, 4);
   expectDelivered(r, 4);
 }
