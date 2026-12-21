@@ -158,3 +158,36 @@ endforeach()
 add_custom_target(pld_loop_product_sample
   COMMAND pld_loop_product_test --gtest_also_run_disabled_tests --gtest_filter=ProductWalk.DISABLED_ManualSample
   DEPENDS pld_loop_product_test VERBATIM)
+
+# The output kinds (S16): engine.out.rgba8, engine.out.nv12 and engine.out.surface, their kernels in shaders/loop. They
+# read the composite's picture form by name (pld_render_context's header) and link no producer.
+pld_library(pld_loop_outputs SOURCES src/outputs.cpp PUBLIC_DEPS pld_graph pld_gpu DEPS pld_loop_shaders pld_render_context)
+target_compile_options(pld_loop_outputs PRIVATE ${_pld_loop_prefix_map})
+
+# The kinds' independent CPU reference (tests/output_reference.h), in no production library.
+add_library(pld_loop_output_reference STATIC tests/output_reference.cpp)
+target_compile_options(pld_loop_output_reference PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+
+# On the trace device and the CPU: the kinds' registration, their Costs against what they dispatch (the drift tests),
+# the surface binding and its HandOff, the engine's surface for a surface root, and the proof of the sRGB threshold
+# table against the reference over every binary32 in [0, 1] (in release; a stride and every threshold's neighbours under
+# the sanitizers).
+pld_test(pld_loop_output_test SOURCES tests/output_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_shaders pld_loop_engine pld_motion_composite pld_render_context
+       pld_gpu_trace pld_graph_exec_kinds pld_graph_test_kinds Threads::Threads)
+target_include_directories(pld_loop_output_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_output_test PRIVATE ${_pld_loop_prefix_map})
+target_compile_definitions(pld_loop_output_test PRIVATE
+  PLD_LOOP_SRGB_THRESHOLDS="${CMAKE_SOURCE_DIR}/shaders/loop/srgb_thresholds.slang")
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
+  target_compile_definitions(pld_loop_output_test PRIVATE PLD_LOOP_OUTPUT_WALK_STRIDE=97)
+endif()
+set_tests_properties(pld_loop_output_test PROPERTIES TIMEOUT 300)
+
+# On a GPU (lavapipe, the mini, the L4): each kind's bytes equal the reference's exactly, at the fixture extents (1366
+# wide, odd widths and heights, the last chunk's guard), whole and cut into chunks.
+pld_test(pld_loop_output_gpu_test SOURCES tests/output_gpu_test.cpp
+  DEPS pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders pld_loop_present_shaders pld_render_context
+       pld_gpu_testkit LABELS gpu)
+target_compile_options(pld_loop_output_gpu_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_output_gpu_test PROPERTIES TIMEOUT 600)

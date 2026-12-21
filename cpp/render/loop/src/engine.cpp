@@ -1447,6 +1447,22 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   if (productProbe_) productProbe_->posted(d);
 }
 
+namespace {
+// The plan's Output roots whose product is in a surface form (the order N3 binds InstanceContext::surfaces in).
+std::size_t surfaceRoots(const Described& d, const graph::RegistrySnapshot& registry) {
+  std::size_t n = 0;
+  if (!d.plan) return 0;
+  for (const graph::Root& r : d.plan->roots) {
+    if (r.kind != graph::RootKind::Output) continue;
+    const std::optional<std::uint32_t> q = d.plan->nodes[r.node].main;
+    if (!q) continue;
+    const graph::Form* f = registry.form(d.plan->products[*q].form);
+    n += f && f->surface;
+  }
+  return n;
+}
+}  // namespace
+
 gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   if (dead(e.att)) {
     return {};
@@ -1461,6 +1477,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   graph::InstanceContext ctx;
   std::uint64_t estimate = 0;
   bool missing = false;  // its description is gone
+  // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
+  std::int32_t surface = -1;
+  if (!retry) {
+    std::lock_guard cl(coreM_);
+    surface = core_.surfaceOf(e.att);
+  }
   {
     std::lock_guard l(eM_);
     auto it = atts_.find(e.att);
@@ -1493,6 +1515,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
         c.pipelines = j.job.pipelines;
         c.device = &dev_;
+        // An output root into a surface form (engine.out.surface, S16) writes the surface of the sink's ring the attempt
+        // took. One stream has one ring, so a plan with more than one such root, or an attempt with no surface, is left
+        // short, and N3 refuses the instance by name ("has no surface to bind").
+        Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
+        if (sink && surface >= 0 && surfaceRoots(ds, *j.job.registry) == 1)
+          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface))) c.surfaces.push_back(std::move(s));
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }
