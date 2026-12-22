@@ -245,9 +245,17 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     return fail(error, who + ": a reduction needs a producer, a consumer and at least two steps");
   if (f.classes.empty()) return fail(error, who + " runs on no class");
   if (!f.exec.plan) return fail(error, who + " has no plan fragment");
-  const auto unmarked = [](const Executable& e) -> std::string {
+  // A module that the form and a member it names both run compiles to the same code in both, whatever it contracts.
+  const auto shared = [&](const std::shared_ptr<const gpu::ShaderModule>& m) {
+    const auto runs = [&](const Executable& e) { return std::ranges::find(e.modules, m) != e.modules.end(); };
+    return runs(f.exec) && std::ranges::any_of(f.chain, [&](const ChainLink& link) {
+      const Implementation* named = link.member.empty() ? nullptr : implementation(link.kind, link.member);
+      return named && runs(named->exec);
+    });
+  };
+  const auto unmarked = [&](const Executable& e) -> std::string {
     for (const auto& m : e.modules)
-      if (!m || !m->noContract) return m ? m->id : std::string("(null)");
+      if (!m || (!m->noContract && !shared(m))) return m ? m->id : std::string("(null)");
     return {};
   };
   if (auto k = stray_pipeline(f.exec))
@@ -283,7 +291,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
                              " steps, and kind '" + link.kind + "' has one step always (no list port, no composite "
                              "exposure)");
     for (const Implementation* m : ms)
-      if (std::string u = unmarked(m->exec); !u.empty())
+      if (std::string u = unmarked(m->exec); !u.empty() && (link.member.empty() || link.member == m->id))
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
     for (const Implementation* m : ms)

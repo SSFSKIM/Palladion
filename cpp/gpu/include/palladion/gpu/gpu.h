@@ -1212,6 +1212,7 @@ struct RenderPipelineDesc {
     bool depthWrite = false;
     uint32_t samples = 1;
     std::string label;
+    enum class Cull : uint8_t { None, Back, Front } cull = Cull::None;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).

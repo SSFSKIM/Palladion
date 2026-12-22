@@ -61,6 +61,8 @@ inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, 
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame);
 
+void register_raster_outputs(graph::Registry&);
+
 // After register_view3d with the same count policy: adds the sort that is not
 // the device's own as a second list member of each identity group, for a
 // graph::Chooser to select by its tail_implementation name. Without this call

@@ -173,7 +173,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   else
     loop::register_output_kinds(registry);
   // The controls restore the arithmetic of the composite or the output, which a form holds in one kernel of its own.
-  if (mode != "default-contraction" && mode != "old-encode" && mode != "both") loop::register_fused_outputs(registry);
+  if (mode != "default-contraction" && mode != "old-encode" && mode != "both") loop::register_fused_outputs(registry), view3d::register_raster_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   auto& settings = *preset.settings;
