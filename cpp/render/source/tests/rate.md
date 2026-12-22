@@ -51,12 +51,14 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
   POOLxWINDOW: pool threads, and frames of the job worked on at once. The
   first run was 3x3, today's three slots. A pool wider than the window has
   little to do when frames are light, so the default is every CPU with a
-  window of 4 and 16, and at eight steps also 3x3 and a window of 8. A third
+  window of 4 and 16, and at eight steps also 3x3 and a window of 8. At 4K,
+  where a frame is charged 1.4 GB or more, the widest is 7. A third
   number is the ms of estimated GPU work the loop lets a video have on the
   queue, 4 unless given, so that an edit never waits long. When a frame takes
   longer than that, the next is not queued behind it; the last arm lifts the
   limit to show what that costs. `--settings` replaces all of this. With
-  `--regions`, plain is drawn once for its pixels and not timed.
+  `--regions`, plain is drawn once for its pixels and not timed;
+  at 4K and eight steps it is left out.
   Plain uses stored views. The
   regions arm requests recyclable views and the swept fold's active
   tiles; the graph can decline restriction, e.g. on dense motion. Each
@@ -122,7 +124,9 @@ median, and the most the card allows. Nothing holds them, since nothing does for
 arm's are below the most, its fps is not its work's alone: repeat it with the clocks held.
 
 After each case one line an arm says first whether the loop did what it should (`units` a
-frame, one frame's charge, allocations), then its speed, then what may have held it back.
+frame, one frame's charge, the budget they share, allocations), then its speed, then what may have held it back.
+`estimated/one frame` is the GPU time the loop expects of a unit, by which it fills the
+queue, beside the median frame's measured time.
 
 ## The long job
 

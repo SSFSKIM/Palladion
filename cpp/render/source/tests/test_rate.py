@@ -22,10 +22,12 @@ class RateTest(unittest.TestCase):
                 self.assertEqual(rate.orders(arms, blocks + 1), rows * 2)
 
     def test_one_step_leaves_out_the_first_runs_settings(self):
-        one, eight = rate.default_settings(1), rate.default_settings(8)
+        one, eight = rate.default_settings(1, 1080), rate.default_settings(8, 1080)
         self.assertEqual([s[1:] for s in one], [(4, 4), (16, 4), (16, 10_000)])
         self.assertEqual(eight[0], rate.FIRST_RUN)
         self.assertLess(set(one), set(eight))
+        for steps in (1, 8):
+            self.assertEqual(max(s[1] for s in rate.default_settings(steps, 2160)), 7)
 
     def test_a_loop_arm_names_its_settings(self):
         self.assertEqual(rate.loop_arms("regions", [rate.setting(x) for x in ("3x3", "16x8x4", "16x8x900")]),
@@ -119,7 +121,7 @@ class RateTest(unittest.TestCase):
         self.assertIsNone(absent.over(dict(began_ns=now, elapsed_ns=1)))
 
     def test_overview_reads_without_a_figure(self):
-        sample = dict(cpu_by_thread=None, clocks=None, driver_allocations_per_frame=0., fps=83.2)
+        sample = dict(cpu_by_thread=None, clocks=None, driver_allocations_per_frame=0., fps=83.2, retries=0)
         line = rate.overview("legacy", dict(hash="h"), [sample] * 3, dict(fps=82., gpu_ms_per_frame=12.2, bracket_fraction=.9))
         self.assertEqual((line["arm"], line["units"], line["fps"], line["GPU busy %"]), ("legacy", None, 83.2, 90.))
         text = rate.table([line, dict(line, arm="regions-16x4", units="1")])

@@ -45,12 +45,13 @@ QUEUE_MS = 4
 FIRST_RUN = (3, 3, QUEUE_MS)  # what the first comparison ran with
 
 
-def default_settings(steps):
+def default_settings(steps, height):
     """Every CPU, with more and more frames at once, and at last without a limit on the queue. At eight steps the first
-    run's settings too, and the window between."""
+    run's settings too. At 4K a 24 GB card holds seven frames at most: a wider window would only wait for memory."""
     cpus = os.cpu_count() or 3
-    windows = [(cpus, window, QUEUE_MS) for window in ((4, 16) if steps == 1 else (4, 8, 16))]
-    return [*([] if steps == 1 else [FIRST_RUN]), *windows, (cpus, 16, 10_000)]
+    windows = (4, 7) if height > 1080 else (4, 16) if steps == 1 else (4, 8, 16)
+    return [*([] if steps == 1 else [FIRST_RUN]), *((cpus, window, QUEUE_MS) for window in windows),
+            (cpus, windows[-1], 10_000)]
 
 
 def check_references(refs):
@@ -291,9 +292,12 @@ def overview(arm, reference, samples, profile):
     return {
         "arm": arm, "units": "-".join(map(str, sorted(set(reference["units"])))) if "units" in reference else None,
         "frame MB": mb(reference, "one_frame_bytes"), "MB in flight": mb(profile, "frame_bytes_at_submission"),
+        "budget MB": mb(profile, "frame_budget_bytes"), "retries": max(s["retries"] for s in samples),
         "allocs/frame": max(s["driver_allocations_per_frame"] for s in samples),
         "frames in flight": f"{live['mean']:.1f}/{live['peak']}" if live else None,
         "fps": median(s["fps"] for s in samples), "profile fps": profile["fps"], "GPU ms": profile["gpu_ms_per_frame"],
+        "estimated/one frame ms": f"{profile['estimated_unit_ns'] / 1e6:.3g}/{profile['frame_gpu_ns'] / 1e6:.3g}"
+                                  if "frame_gpu_ns" in profile else None,
         "GPU busy %": 100 * profile["bracket_fraction"], "gap ms": gap["median"] / 1e6 if gap else None,
         "busiest thread ms": median(t["busiest"]["ms_per_frame"] for t in threads) if threads else None,
         "scheduler ms": mid("scheduler"), "pool ms": mid("pool"),
@@ -354,7 +358,7 @@ def main():
     package = build_package(args.build, out, "classroom")
 
     kind = "regions" if args.regions else "plain"
-    cases = {(height, steps): loop_arms(kind, args.settings or default_settings(steps))
+    cases = {(height, steps): loop_arms(kind, args.settings or default_settings(steps, height))
              for steps in args.steps for height in args.sizes}
 
     def launch(arm, mode, width, height, steps, index=0):
@@ -389,8 +393,10 @@ def main():
         width = SIZES[height][0]
         arms = ["legacy", *loops]
         schedule = orders(arms, args.blocks)
-        # With --regions, plain is drawn once for its pixels and never timed.
-        refs = {arm: reference(arm, width, height, steps) for arm in [*arms, *(["plain"] if args.regions else [])]}
+        # With --regions, plain is drawn once for its pixels and never timed. Not at 4K and eight steps: its eight kept
+        # views want one allocation larger than a card may give.
+        plain = ["plain"] if args.regions and (height, steps) != (2160, 8) else []
+        refs = {arm: reference(arm, width, height, steps) for arm in [*arms, *plain]}
         check_references(refs)
         check_recycling(refs, steps)
         info = {arm: {k: v for k, v in r.items() if k != "delivered_ns"} for arm, r in refs.items()}
@@ -409,7 +415,8 @@ def main():
                           driver_allocations_per_frame=row["driver_allocations"] / COUNT,
                           driver_frees_per_frame=row["driver_frees"] / COUNT, driver_bytes=row["driver_bytes"])
             result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission",
-                                              "store_bytes_at_submission", "queue_ms", "gpu_gap_ns") if k in row})
+                                              "store_bytes_at_submission", "queue_ms", "gpu_gap_ns", "frame_gpu_ns",
+                                              "estimated_unit_ns", "frame_budget_bytes") if k in row})
             print(json.dumps(result), flush=True)
             return result
 
