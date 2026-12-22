@@ -7,10 +7,14 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from conftest import run_group, write
+from conftest import REPO, run_group, write
+
+sys.path.insert(0, str(REPO / "tools/lib"))
+import machine_queue  # noqa: E402
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
 # A machine that stops answering is given up on this many seconds after the last contact (the
@@ -177,6 +181,7 @@ def test_a_landings_jobs_say_so_in_the_machines_queue(remote, tmp_path):
                    'cat "$PALLADION_GATE_SLOTS_DIR/queue/running-0"'], cwd=checkout, env=env)
     assert r.returncode == 0 and '"job": "hold", "limit_min": 3.0, "landing": true' in r.stdout, r.stdout + r.stderr
     assert not (tmp_path / "slots/queue/landing").exists()  # neither left the machine kept for it
-    env["HOME"] = str(home)
-    r = run_group([str(checkout / "tools/gate"), "queue", "r"], cwd=checkout, env=env)
-    assert r.returncode == 0 and r.stdout.startswith("running  nothing"), r.stdout + r.stderr
+    q = machine_queue.Queue(tmp_path / "slots")
+    with q.ticket(machine_queue.Who("a-run", "j", 4)):
+        r = run_group([str(checkout / "tools/gate"), "queue", "r"], cwd=checkout, env=env)
+    assert r.returncode == 0 and "running  nothing" in r.stdout and "j of a-run (limit 4 min)" in r.stdout, r

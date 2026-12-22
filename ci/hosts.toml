@@ -100,7 +100,8 @@
 # there (the owner's ruling of 2026-12-08): its gate jobs run at normal priority
 # and wait for no line of the mini's quiet file (~/.local/state/ci-quiet, another
 # project's; never read or written by the gate). Instead the gate announces each
-# run in the drop-in its CI reads and yields to.
+# run in the drop-in its CI reads and yields to. Jobs wait there in a queue, landings
+# first (tools/lib/machine_queue.py), which also reads the other drop-ins.
 #
 # There are no self-hosted runners: the owner's machines are reached only over
 # ssh from a developer's gate run, never by a workflow.

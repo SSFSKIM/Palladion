@@ -233,7 +233,6 @@ requirements and never relaxes a plan.
     5 while a node runs, up to that node's timeout. The file is removed when the run has no
     more nodes on the mini, or when the gate's own process on a node dies of an exception or a
     signal; a job that fails or times out leaves it. A killed run's line expires on its own.
-    The gate never reads `ci-quiet.d`.
   - A timed node there starts only after the run's line has been up 90 s. It then waits
     while another project's CI job runs (`foreign_job` in `ci/hosts.toml`), up to
     `foreign_wait_min` (45). Past that it fails and nothing is measured. The wait is shown
@@ -241,8 +240,8 @@ requirements and never relaxes a plan.
   - Nobody reserves time on the mini (the owner's ruling of 2026-12-22): a job is started when it is
     ready and waits in the machine's queue (`tools/lib/machine_queue.py`). A landing's jobs go
     first (`premerge --post`, and `--landing` on a landing's own trial), then arrival order.
-    `tools/gate queue mac` shows what runs, what waits and the longest each could still wait, by
-    the limits declared, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
+    `tools/gate queue mac` shows what runs, what waits and how long the jobs ahead may take by
+    their declared limits, so give `hold` an honest `--timeout`. A landing keeps the machine for 60 s
     between two of its jobs. Only a landing starts while another project's quiet line is in force,
     and after 60 minutes of our jobs without a break the other CI gets a turn (`ci_turn` in
     `ci/hosts.toml`). Every gate machine has the same queue; only the mini has the other CI.

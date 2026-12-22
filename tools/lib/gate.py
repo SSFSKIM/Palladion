@@ -1527,6 +1527,15 @@ def foreign_hold() -> dict | None:
     return None if h is None or host_hold.mine(h) else h
 
 
+def held_by_another() -> bool:
+    """Whether another session holds this machine host-alone, or that cannot be read (which never
+    counts as free: wait_out_hold says why)."""
+    try:
+        return foreign_hold() is not None
+    except host_hold.Unreadable:
+        return True
+
+
 def wait_out_hold(say) -> str:
     """Wait while this machine is held host-alone by another, as for a busy slot: "" once it is
     not, else why the node cannot run (a hold that cannot be read, which never counts as free)."""
@@ -1564,13 +1573,9 @@ def take_slot_unheld(spec: dict, who: machine_queue.Who, say) -> tuple:
         why = wait_out_hold(say)
         if why:
             return None, why
-        slot = slot_queue(spec).take(who, say)
-        try:
-            if foreign_hold() is None:
-                return slot, ""
-        except host_hold.Unreadable:
-            pass  # said by the wait, next time round
-        slot.close()  # taken while the slot was awaited: wait for it again, holding nothing
+        slot = slot_queue(spec).take(who, say, held=held_by_another)
+        if slot is not None:
+            return slot, ""  # else a hold taken while the slot was awaited: wait for it, holding nothing
 
 
 @contextlib.contextmanager

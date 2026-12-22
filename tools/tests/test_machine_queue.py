@@ -108,11 +108,45 @@ def test_a_landing_keeps_the_machine_between_its_jobs_and_no_longer(tmp_path, cl
     t = clock.now()
     q.take(who(clock, "land", landing=True), quiet).close()  # its own next job starts at once
     assert clock.now() == t
+    other = who(clock, "land2", landing=True)  # another landing does not cut in either, even one that waited first
+    clock.sleep(1)
+    with q.ticket(other) as waits, q.ticket(who(clock, "land", landing=True)) as own:
+        assert q.waiting() == [own, waits] and "landing land is between" in q.blocked(other)
+    t = clock.now()
     q.run_over("someone-else")
     assert (q.q / "landing").exists()
     q.run_over("land")
     q.take(who(clock, "other"), quiet).close()
     assert clock.now() == t
+
+
+def test_what_a_wait_saw_is_checked_again_once_the_slot_is_held(tmp_path, clock):
+    """A landing that lets go just as a waiter looks still keeps the machine, and a slot refused for a
+    host hold goes back as if never taken."""
+    q = queue(tmp_path, clock, announce_file=str(tmp_path / "d/palladion"))
+    real, keep = q.try_slot, [True]
+
+    def slips(w=None):
+        s = real(w)
+        if keep and keep.pop():
+            mq.write_json(q.q / "landing", {"run": "land", "until": clock.now() + mq.KEEP_S})
+        return s
+    q.try_slot = slips
+    t = clock.now()
+    q.take(who(clock), quiet).close()
+    assert clock.now() - t >= mq.KEEP_S
+    assert q.take(who(clock, "land", landing=True), quiet, held=lambda: True) is None
+    assert q.running() == [] and not q.kept() and real() is not None
+
+
+def test_a_suspended_waiter_is_passed_over_and_keeps_its_place(tmp_path):
+    q = mq.Queue(tmp_path / "slots")
+    with q.ticket(mq.Who("asleep", "j", 1)) as stuck:
+        os.utime(q.q / stuck, (time.time() - mq.STALL_S - 5,) * 2)
+        assert q.waiting() == [] and q.waiting(all=True) == [stuck]
+        q.take(mq.Who("next", "j", 1), quiet).close()
+        os.utime(q.q / stuck)
+        assert q.waiting() == [stuck]
 
 
 def test_only_a_landing_starts_while_another_projects_line_is_in_force(tmp_path, clock):
@@ -179,6 +213,16 @@ def test_a_break_between_our_jobs_was_the_turn(tmp_path, clock):
     assert clock.now() == t and line.exists()
 
 
+def test_a_gap_under_our_own_line_is_no_break_and_a_line_that_comes_up_during_the_turn_counts(tmp_path, clock):
+    q, line = turned(tmp_path, clock, lambda _: [1])
+    clock.sleep(mq.BREAK_S)
+    t = clock.now()
+    line.write_text(f"{stamp(t - 600)} {stamp(t + 900)} palladion run x\n")  # up all the while
+    (line.parent / "maws").write_text(f"{stamp(t + 600)} {stamp(t + 3600)} measured run\n")
+    q.take(who(clock), quiet).close()
+    assert clock.now() >= t + 3600 - 60 and not line.exists()
+
+
 def test_a_landing_waits_for_no_turn_and_ends_one(tmp_path, clock):
     q, _ = turned(tmp_path, clock, lambda _: [1])
     t = clock.now()
@@ -209,7 +253,11 @@ def test_show_names_what_runs_what_waits_and_the_longest_wait(tmp_path, clock):
     with q.ticket(who(clock, "two", limit=15)), q.ticket(who(clock, "three", landing=True, limit=5)):
         x = q.show().split("\n")
     assert x[0].startswith("running  unit of one (limit 30 min)")
-    assert "landing three" in x[1] and "within 20 min" in x[1] and " two " in x[2] and "within 25 min" in x[2], x
+    assert "landing three" in x[1] and "up to 20 min" in x[1] and " two " in x[2] and "up to 25 min" in x[2], x
+    s.who = None  # as an older checkout's gate holds it, saying nothing of itself
+    (q.q / "running-0").unlink()
+    with q.ticket(who(clock, "two")):
+        assert "older checkout" in q.show() and "up to 0 min and the running job" in q.show()
     s.close()
     r = subprocess.run([sys.executable, "-I", "-", "--slots-dir", str(tmp_path / "slots"), "--announce", "", "show"],
                        stdin=open(PROG), capture_output=True, text=True)  # as `tools/gate queue` sends it
@@ -237,7 +285,7 @@ def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how
     (tmp_path / "d").mkdir()
     pid = tmp_path / "pid"
     p = subprocess.Popen(cli(tmp_path, "--limit", "0.03" if how == "limit" else "5", "--", "sh", "-c",
-                             f"echo $$ > {pid}; sleep 60; true"))
+                             f"trap '' TERM; echo $$ > {pid}; sleep 60; true"))
     end = time.time() + 30
     while not (pid.exists() and pid.read_text().strip()) and time.time() < end:
         time.sleep(0.05)
@@ -249,6 +297,21 @@ def test_a_command_over_its_limit_or_stopped_leaves_nothing_behind(tmp_path, how
     assert not (tmp_path / "d/palladion").exists() and mq.Queue(tmp_path / "slots").try_slot() is not None
 
 
+def test_a_process_the_command_leaves_behind_is_ended_before_the_slot_goes(tmp_path):
+    (tmp_path / "d").mkdir()
+    r = subprocess.run(cli(tmp_path, "--limit", "1", "--", "sh", "-c", f"sleep 60 & echo $! > {tmp_path}/pid"),
+                       stderr=subprocess.PIPE, text=True, timeout=50)
+    assert r.returncode == 0 and "left processes running" in r.stderr
+    end = time.time() + 5  # reaped by init, not by us
+    while time.time() < end:
+        try:
+            os.kill(int((tmp_path / "pid").read_text()), 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail("it still runs")
+
+
 def test_a_measured_command_waits_for_the_ci_jobs_already_running():
     class Ann:
         published = True
@@ -256,5 +319,11 @@ def test_a_measured_command_waits_for_the_ci_jobs_already_running():
     assert mq.await_alone(Ann, "x", 60, quiet, slept.append, lambda _: left.pop(0)) == ""
     assert slept == [mq.SETTLE_S, 5, 5]
     assert "still runs" in mq.await_alone(Ann, "x", -1, quiet, quiet, lambda _: [1])
+    lost = [[1], []]
+    ann = Ann()
+
+    def refresh_fails(_):
+        ann.published = len(lost) == 2
+    assert "could not be kept" in mq.await_alone(ann, "x", 60, quiet, refresh_fails, lambda _: lost.pop(0))
     Ann.published = False
     assert "could not be written" in mq.await_alone(Ann, "x", 60, quiet, quiet, lambda _: [])
