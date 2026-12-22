@@ -41,9 +41,12 @@ struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source)
-      : CompositeFrame(d, s, [&](size_t i, U k) {
-          const U x = U(d.scene3->draws[i].model[k][12]);
-          return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
+      : CompositeFrame(d, s, [&](size_t i, Region& out) {
+          for (const auto& model : d.scene3->draws[i].model) {
+            const U x = U(model[12]);
+            out.push_back(shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19});
+          }
+          return true;
         }, local, source), desc(d) {}
 };
 

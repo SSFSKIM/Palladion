@@ -1453,8 +1453,9 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result orbit, dense;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, camera, resources, cache, shapes, {}, orbit,
                                     Fold::Adaptive, Arithmetic::Pinned, false, false, c));
-  ASSERT_EQ(orbit.work.restricted_views, 0u);
-  ASSERT_EQ(orbit.work.view_raster_pixels, count * steps);
+  // Every draw moves on screen, but the background beyond them holds.
+  ASSERT_EQ(orbit.work.restricted_views, steps - 2);
+  ASSERT_LT(orbit.work.view_raster_pixels, count * steps);
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, camera, resources, cache, shapes, {}, dense));
   if (!trace) {
     ASSERT_NO_FATAL_FAILURE(check_w3d_capture(orbit));
@@ -2106,7 +2107,7 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
       } else {
         ASSERT_NO_FATAL_FAILURE(exact(seed, regional));
       }
-      if (camera || trace) {
+      if (trace) {
         ASSERT_EQ(seed.accepted, regional.accepted);
       } else {
         ASSERT_EQ(seed.accepted.front(), regional.accepted.front());
@@ -2118,11 +2119,12 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
           ASSERT_LE(regional.accepted[k][0], seed.accepted[k][0]);
           saved_nodes |= regional.accepted[k][0] < seed.accepted[k][0];
         }
-        ASSERT_TRUE(saved_nodes) << "no fragment reduction in the six middle views";
+        // Under a moving camera the grant encloses every draw: only background is left out.
+        ASSERT_EQ(saved_nodes, !camera) << "fragment reduction in the six middle views";
       }
       r = seed.middle;
       fraction = double(r.x1 - r.x0) * (r.y1 - r.y0) / (double(seed.width) * seed.height);
-      ASSERT_EQ(fraction == 1., camera);
+      ASSERT_LT(fraction, 1.);
       reports = {seed.accepted, regional.accepted};
       source_pool = seed.node_pool;
       ids = std::move(seed.entity);
@@ -2151,7 +2153,7 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
         }
         ASSERT_EQ(f.entity, ids);
         ASSERT_EQ(f.accepted, reports[restrict_views]);
-        ASSERT_EQ(f.work.restricted_views, restrict_views && !camera ? steps - 2 : 0u);
+        ASSERT_EQ(f.work.restricted_views, restrict_views ? steps - 2 : 0u);
       };
       for (U n = 0; n < (timed ? 4u : 1u); ++n) {
         ASSERT_NO_FATAL_FAILURE(breakdown_round(317 + i, camera, n, timed, run));
@@ -2178,7 +2180,7 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
         ASSERT_TRUE(frame.linear.empty() && frame.rgba8.empty());
         ASSERT_EQ(frame.entity, ids);
         ASSERT_EQ(frame.middle, r);
-        ASSERT_EQ(frame.work.restricted_views, c.restrict_views && !camera ? steps - 2 : 0u);
+        ASSERT_EQ(frame.work.restricted_views, c.restrict_views ? steps - 2 : 0u);
         ASSERT_EQ(frame.fitted, (1u << steps) - 1);
         ASSERT_EQ(frame.accepted, reports[c.restrict_views]);
         if (!turn) bytes = frame.initial_bytes;
@@ -2200,7 +2202,7 @@ void paired_frames(gpu::Device& d, gpu::trace::TraceDevice* trace, bool profile)
         return (values[samples / 2 - 1] + values[samples / 2]) / 2;
       };
       std::cout << "view_summary frame=" << 317 + i << " camera=" << camera << " pairs=" << samples
-                << " granted=" << (camera ? 0u : steps - 2) << " rect_share=" << fraction
+                << " granted=" << steps - 2 << " rect_share=" << fraction
                 << " whole_median_ms=" << median(whole) << " selected_median_ms=" << median(selected)
                 << " saved_median_ms=" << median(saved) << " saved_min_ms=" << saved.front()
                 << " saved_max_ms=" << saved.back() << "\n";

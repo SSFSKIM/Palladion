@@ -129,7 +129,16 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   p.shutter_steps = 8;
   p.samples_3d = 4;
   p.view_transform = "AgX";
-  auto bounds = [](std::size_t, U k) { return k ? Rect{64, 32, 65, 33} : Rect{1, 1, 8, 8}; };
+  auto always = [](Rect r) {
+    return [r](std::size_t, Region& out) {
+      if (!r.empty()) out.push_back(r);
+      return true;
+    };
+  };
+  auto bounds = [](std::size_t, Region& out) {
+    out.insert(out.end(), {{1, 1, 8, 8}, {64, 32, 65, 33}, {64, 32, 65, 33}});
+    return true;
+  };
   const CompositeFrame full(d, p, bounds);
   EXPECT_FALSE(full.local());
   EXPECT_EQ(full.run_bytes(), 65 * 33 * 64);
@@ -140,11 +149,11 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   const Rect raster{0, 0, 65, 33};
   EXPECT_EQ(full.middle_bounds(), raster);
   EXPECT_EQ(sparse.middle_bounds(), raster);
-  const CompositeFrame corner(d, p, [](std::size_t, U) { return Rect{64, 32, 65, 33}; }, true);
+  const CompositeFrame corner(d, p, always(Rect{64, 32, 65, 33}), true);
   EXPECT_EQ(corner.middle_bounds(), (Rect{64, 32, 65, 33}));
-  const CompositeFrame island(d, p, [](std::size_t, U) { return Rect{9, 19, 23, 24}; }, true);
+  const CompositeFrame island(d, p, always(Rect{9, 19, 23, 24}), true);
   EXPECT_EQ(island.middle_bounds(), (Rect{8, 16, 24, 24}));
-  const CompositeFrame outside(d, p, [](std::size_t, U) { return Rect{}; }, true);
+  const CompositeFrame outside(d, p, always(Rect{}), true);
   EXPECT_TRUE(outside.middle_bounds().empty());
   ASSERT_EQ(sparse.active(), 2u);
   EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 32);
@@ -165,7 +174,21 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   EXPECT_EQ(varying.run_bytes(), full.run_bytes());
   d.overlay.clear();
   v->steps.resize(8);
-  EXPECT_FALSE(CompositeFrame(d, p, bounds, true).local());
+  // Under a moving camera the background beyond every draw still holds.
+  const CompositeFrame orbit(d, p, bounds, true);
+  ASSERT_TRUE(orbit.local());
+  EXPECT_EQ(orbit.active(), 2u);
+  EXPECT_FALSE(CompositeFrame(d, p, {}, true).local());
+  // Skipping a sliver of the frame is not worth bounding every draw: stop at the first that shows it.
+  s->draws.resize(3, s->draws[0]);
+  U calls = 0;
+  const CompositeFrame room(d, p, [&](std::size_t, Region& out) {
+    ++calls;
+    out.push_back({0, 0, 64, 33});
+    return true;
+  }, true);
+  EXPECT_FALSE(room.local());
+  EXPECT_EQ(calls, 1u);
 }
 
 

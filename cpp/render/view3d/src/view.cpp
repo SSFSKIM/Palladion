@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -44,12 +46,64 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   if (!data) return {};
-  return [data = std::move(data)](std::size_t draw, std::uint32_t step) {
+  using F = std::numeric_limits<float>;
+  const auto& view = data->view3d;
+  const auto& scene = *data->source->scene3;
+  // Each card's glyph quads as uploaded, margins included, on its plane z = 0. Widened for the
+  // vertex shader's float map from path to plane. NaN, which project_spans refuses, where that map
+  // could overflow, or lose a term to a device that flushes a subnormal operand.
+  std::vector<regions::Box> cards(view.draw_count - view.meshes.size(), {{INFINITY, INFINITY, 0}, {-INFINITY, -INFINITY, 0}});
+  for (const auto& g : view.glyphs) {
+    auto& box = cards.at(g.meta[0] - view.meshes.size());
+    auto safe = [](float v) { return v == 0 || std::isnormal(v); };
+    const bool operands = std::ranges::all_of(g.xf, safe) && std::ranges::all_of(g.box, safe) && safe(g.xfe[0]) && safe(g.xfe[1]);
+    for (int axis = 0; axis < 2; ++axis) for (int corner = 0; corner < 4; ++corner) {
+      const double a = double(g.xf[axis]) * g.box[corner & 1 ? 2 : 0], b = double(g.xf[2 + axis]) * g.box[corner & 2 ? 3 : 1];
+      const double scale = std::abs(a) + std::abs(b) + std::abs(double(g.xfe[axis]));
+      if (!operands || !(scale < F::max() / 2)) {
+        box.lo.fill(F::quiet_NaN());
+        break;
+      }
+      const double error = 8 * (scale * F::epsilon() + F::min());
+      box.lo[axis] = std::min(box.lo[axis], float(a + b + g.xfe[axis] - error));
+      box.hi[axis] = std::max(box.hi[axis], float(a + b + g.xfe[axis] + error));
+    }
+  }
+  // Bounds must cost far less than the few milliseconds of GPU folding they save, which scale with
+  // the raster: about 3 us a tall draw against 5 ms at 4K. Allow 64 silhouettes, or one per 32768
+  // pixels (253 at 4K) if that is more. Past that, moving draws under a fixed
+  // camera fall back to rectangles, and a moving camera, where every draw moves, to the whole frame.
+  // A count, not a clock: the same frame always folds the same tiles.
+  const std::size_t limit = std::max<std::size_t>(64, std::size_t(data->width) * data->height / 32768);
+  const bool camera = data->source->view->steps.size() > 1;
+  if (camera && view.draw_count > limit) return [](std::size_t, regions::Region&) { return false; };
+  std::size_t tight = 0;  // draws below it follow their silhouettes
+  for (std::size_t moving = 0; tight < view.draw_count; ++tight) {
+    const auto& poses = tight < scene.draws.size() ? scene.draws[tight].model : scene.cards[tight - scene.draws.size()].plane;
+    if (poses.size() > 1 && ++moving > limit) break;
+  }
+  return [data = std::move(data), cards = std::move(cards), tight](std::size_t draw, regions::Region& out) {
     const auto& view = data->view3d;
-    const auto& record = view.records.at(std::size_t(step) * view.record_count + draw);
-    scene::Mat4 clip;
-    std::copy_n(record.mvp, clip.size(), clip.begin());
-    return regions::project({&data->mesh(draw).bounds, 1}, clip, data->width, data->height);
+    const std::size_t meshes = view.meshes.size();
+    if (draw >= view.draw_count) return false;
+    const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
+    if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
+    std::array<scene::Mat4, 16> clips;
+    for (std::uint32_t step = 0; step < view.steps3d;) {
+      std::size_t n = 0;
+      for (; n < clips.size() && step < view.steps3d; ++n, ++step)
+        std::copy_n(view.records[std::size_t(step) * view.record_count + draw].mvp, 16, clips[n].begin());
+      if (draw < tight) {
+        if (!regions::project_spans(box, {clips.data(), n}, data->width, data->height, 8, out)) return false;
+        continue;
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        const auto r = regions::project({&box, 1}, clips[k], data->width, data->height);
+        if (!r) return false;
+        if (!r->empty()) out.push_back(*r);
+      }
+    }
+    return true;
   };
 }
 

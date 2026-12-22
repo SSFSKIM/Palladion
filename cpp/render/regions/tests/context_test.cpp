@@ -108,10 +108,9 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   EXPECT_EQ(local.run_bytes(), 3840ull * 24 * 64);
   const auto movers = shot(true, false);
   // Opening and intermediate positions outside the ink, then overlap.
-  const auto bounds = [](size_t, U k) {
-    if (!k) return Rect{0, 0, 1, 1};
-    if (k == 3) return Rect{15, 7, 17, 8};
-    return Rect{0, 2082, 1, 2084};
+  const auto bounds = [](size_t, Region& out) {
+    out.insert(out.end(), {{0, 0, 1, 1}, {0, 2082, 1, 2084}, {15, 7, 17, 8}});
+    return true;
   };
   const FrameContext both(movers, s, {}, {}, bounds, true, src);
   ASSERT_TRUE(both.local());

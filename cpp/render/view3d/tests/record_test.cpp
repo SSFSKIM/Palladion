@@ -557,6 +557,125 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   }
 }
 
+// Under an orbiting camera every draw moves on screen, cards included. Each vertex the GPU will
+// place, at every pose, must land on an active tile; the background beyond them must not be one.
+TEST(View3dRecord, OrbitKeepsTheBackgroundHeldAndEveryDrawAndCardActive) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  schema::PresetSettingsT settings;
+  constexpr U width = 3840, height = 2160, cols = width / 8;
+  const auto preset = workload.preset(width, height);
+  flatbuffers::GetRoot<schema::Preset>(preset.data())->settings()->UnPackTo(&settings);
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(workload.snapshot(317).data())->UnPack());
+  snap->overlay->steps.resize(1);
+  snap->overlay->steps.front()->draws.clear();
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_EQ(desc->view->steps.size(), 8u);
+  regions::Producers data;
+  data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+  const auto bounds = footprint(data.view);
+  const regions::FrameContext frame(desc, settings, resources, data, bounds, true);
+  ASSERT_TRUE(frame.local());
+  const double share = double(frame.active()) / (cols * (height / 8));
+  EXPECT_GT(share, .55);  // 59.1% of the tiles hold some triangle
+  EXPECT_LT(share, .67);  // the draws' rectangles cover all of them
+  const auto& v = data.view->view3d;
+  for (U k = 0; k < 8; ++k) {
+    auto place = [&](U draw, float x, float y, float z) {
+      const float* m = v.records[std::size_t(k) * v.record_count + draw].mvp;
+      const float w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      const float px = (.5f + .5f * (m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * width;
+      const float py = (.5f - .5f * (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * height;
+      return !(px >= 0 && py >= 0 && px < width && py < height) || frame.tiles()[U(py) / 8 * cols + U(px) / 8] != 0;
+    };
+    for (U draw = 0; draw < v.meshes.size(); ++draw) {
+      const auto& p = *flatbuffers::GetRoot<schema::MeshData>(resources(v.meshes[draw]).data())->positions();
+      U missed = 0;
+      for (U i = 0; i < p.size(); i += 3) missed += !place(draw, float(p[i]), float(p[i + 1]), float(p[i + 2]));
+      ASSERT_EQ(missed, 0u) << "draw " << draw << " step " << k;
+    }
+    for (const auto& g : v.glyphs) for (U corner = 0; corner < 4; ++corner) {
+      const float a = g.box[corner & 1 ? 2 : 0], b = g.box[corner & 2 ? 3 : 1];
+      ASSERT_TRUE(place(g.meta[0], g.xf[0] * a + g.xf[2] * b + g.xfe[0], g.xf[1] * a + g.xf[3] * b + g.xfe[1], 0)) << "step " << k;
+    }
+  }
+  regions::Region out;
+  EXPECT_TRUE(bounds(v.meshes.size(), out));
+  EXPECT_FALSE(out.empty());                      // the first card has glyphs
+  EXPECT_FALSE(bounds(v.draw_count, out));     // no such draw: unbounded, not empty
+  // A device may flush the shear and lose what it adds to the quad. No bound then, not a narrow one.
+  auto copy = std::make_shared<scene::FrameDescription>(*desc);
+  auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+  auto content = std::make_shared<scene::CardContent>(*scene3->cards.front().content);
+  content->draws.front().transform[2] = 0x1p-127f;
+  scene3->cards.front().content = content;
+  copy->scene3 = scene3;
+  const auto sheared = std::make_shared<const FrameData>(copy, settings, resources, cache);
+  ASSERT_EQ(sheared->view3d.glyphs.front().xf[2], 0x1p-127f);
+  EXPECT_FALSE(footprint(sheared)(v.meshes.size(), out));
+}
+
+// Bounding draws must stay cheap next to the fold it shortens: this raster allows 64 silhouettes.
+TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame) {
+  constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  schema::PresetSettingsT settings;
+  settings.output_width = 256;
+  settings.output_height = 128;
+  settings.shutter_steps = 3;
+  settings.samples_3d = 4;
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> positions{-1.5,-.01,0, 1.5,-.01,0, 1.5,.01,0};
+  const std::vector<U> indices{0,1,2};
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));
+  const std::span<const std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetSize());
+  const ResourceFn resources = [&](const ir::Hash&) { return bytes; };
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  auto covered = [&](U movers, U still, bool orbit) {
+    scene::View view;
+    view.frame_size = {8, 4};
+    auto& cam = view.steps.emplace_back();
+    cam.view_from_world = identity;
+    cam.view_from_world[14] = -5;
+    cam.projection = schema::Projection::Orthographic;
+    cam.ortho_height = 4;
+    cam.near = 1;
+    cam.far = 9;
+    if (orbit) view.steps.assign(3, view.steps[0]), view.steps[2].view_from_world[12] = .01f;
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Draw3 draw;
+    draw.mesh = ir::blake3(bytes);
+    scene::Mat4 slant = identity;  // a thin diagonal: its rectangle is mostly empty
+    slant[0] = slant[1] = slant[5] = std::sqrt(.5f);
+    slant[4] = -slant[0];
+    draw.model = {slant};
+    for (U i = 0; i < still; ++i) b.draw3(draw);
+    draw.model.assign(3, slant);
+    draw.model[1][12] = .01f;
+    for (U i = 0; i < movers; ++i) b.draw3(draw);
+    b.overlay_step({});
+    regions::Producers data;
+    const auto desc = b.finish();
+    data.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+    return regions::FrameContext(desc, settings, resources, data, footprint(data.view), true).active();
+  };
+  const U silhouette = covered(1, 0, false), rectangle = covered(65, 0, false);
+  EXPECT_LT(2 * silhouette, rectangle);
+  EXPECT_LT(rectangle, 32u * 16);
+  EXPECT_EQ(covered(64, 0, false), silhouette);
+  EXPECT_EQ(covered(64, 5, false), silhouette);  // held draws are never projected
+  EXPECT_EQ(covered(0, 64, true), silhouette);
+  EXPECT_EQ(covered(0, 65, true), 0u);           // no tile list: dense
+}
+
 // No estimate of mesh density decides a frame. CPU only: even a packed
 // 512-layer stack with an offscreen outlier follows the same bounded
 // schedule, with actual work assigned by the GPU after the list build.
