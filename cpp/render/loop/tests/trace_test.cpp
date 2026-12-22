@@ -2513,8 +2513,9 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
   }
 }
 
-// At any window a job's first position goes alone until its round is submitted: every task of it before that runs before
-// any of a later one, and its submission is the first.
+// At any window a job's first position goes alone until its round is submitted: while it is described and made, no later
+// one begins. (That none begins before the submit is the model's to check: the engine's hook hears of a submission only
+// after the core has opened the window.)
 TEST(TraceLoop, AWideWindowDoesNotDelayTheFirstFrame) {
   struct Logged final : JobSource {
     std::shared_ptr<JobSource> of;
@@ -2527,16 +2528,18 @@ TEST(TraceLoop, AWideWindowDoesNotDelayTheFirstFrame) {
   for (const std::uint32_t window : {4u, 16u, 26u}) {
     SCOPED_TRACE(window);
     std::mutex m;
-    std::vector<std::uint32_t> began;  // positions, by task: described, made, and submitted (from 100)
-    const auto on = [&](std::uint32_t what) {
+    std::vector<std::uint32_t> began;  // the positions described, in order
+    std::optional<std::vector<std::uint32_t>> byThen;  // ... by the time the first position stands
+    const auto on = [&](std::uint32_t pos) {
       std::lock_guard l(m);
-      began.push_back(what);
+      began.push_back(pos);
     };
     ShotRig w(false, {}, [&](EngineOptions& o) {
-      o.onInstance = [&](JobId, std::uint32_t pos, bool, const graph::Instance&) { on(pos); };
-      o.onSubmitted = [&, submitted = std::move(o.onSubmitted)](gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
-        for (const SubmittedSegment& x : segs) on(100 + x.pos);
-        submitted(s, segs);
+      o.onInstance = [&](JobId, std::uint32_t pos, bool, const graph::Instance&) {
+        if (pos) return;
+        std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
+        std::lock_guard l(m);
+        if (!byThen) byThen = began;
       };
     });
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -2548,9 +2551,8 @@ TEST(TraceLoop, AWideWindowDoesNotDelayTheFirstFrame) {
     w.r.engine->add(std::move(j));
     w.delivered(1, *sink, 40);
     std::lock_guard l(m);
-    const auto submitted = std::ranges::find(began, 100u);
-    ASSERT_NE(submitted, began.end());
-    for (auto it = began.begin(); it != submitted; ++it) EXPECT_EQ(*it, 0u) << "before the first frame was submitted";
+    EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
+    EXPECT_EQ(began.size(), 40u);
   }
 }
 
@@ -2588,7 +2590,8 @@ TEST(TraceLoop, AWindowWiderThanTheBudgetHoldsDelivers) {
 }
 
 // The pool takes an edit's tasks before a master's that have waited longer: with both threads held inside a master's
-// descriptions and the rest of its window queued, the edit that comes then is described next.
+// descriptions and the rest of its window queued, the edit that comes then is described next. (The master's first
+// position passes: its window opens behind it.)
 TEST(TraceLoop, AnEditsTasksGoFirst) {
   struct Gated final : JobSource {
     std::shared_ptr<JobSource> of;
@@ -2597,6 +2600,7 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
     std::vector<JobId>* began = nullptr;
     std::atomic<bool>* free = nullptr;
     std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      if (job == 1 && pos == 0) return of->describe(s, pos);
       {
         std::lock_guard l(*m);
         began->push_back(job);
@@ -2606,12 +2610,16 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
     }
   };
   constexpr std::uint32_t kWindow = 16;
-  Rig r;
-  r.reopen([](EngineOptions& o) { o.poolThreads = 2; });
-  r.gpu->start();
   std::mutex m;
   std::vector<JobId> began;
   std::atomic<bool> free{false};
+  Rig r;
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2; });
+  r.gpu->start();
+  struct Opener {
+    std::atomic<bool>& free;
+    ~Opener() { free = true; }
+  } opener{free};  // the pool is let go of on every exit
   const auto add = [&](JobId id, Class cls, std::uint32_t positions) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     EngineJob j = jobAt(r, id, cls, 64, positions, kWindow, sink);
@@ -2622,7 +2630,7 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
     return sink;
   };
   const auto master = add(1, Class::Master, kWindow);
-  ASSERT_TRUE(within(5s, [&] { return EngineTestPeer::queued(*r.engine).second == kWindow - 2; }));
+  ASSERT_TRUE(within(5s, [&] { return EngineTestPeer::queued(*r.engine).second >= kWindow - 3; }));
   const auto edit = add(2, Class::Edit, 1);
   const bool ahead = within(5s, [&] { return EngineTestPeer::queued(*r.engine).first == 1; });
   EXPECT_TRUE(ahead) << "the edit's task waits behind the master's";

@@ -325,12 +325,12 @@ TEST(Model, TwoJobsShareOneDevice) {
 }
 
 // first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
-// others of its window begin once its round is submitted. Its overflow, whose retry comes when the window is already
+// next one begins once its round is submitted. Its overflow, whose retry comes when the window is already
 // open, and an edit that arrives at any point, before that submission too, find the same end.
 WorldConfig firstAlone() {
-  WorldConfig w = world("first-alone", 3);
+  WorldConfig w = world("first-alone", 2);
   w.core.firstAlone = true;
-  JobPlan m = job(1, 3, 1, 0, 3);
+  JobPlan m = job(1, 2, 1, 0, 2);
   m.positions[0].frame.overflow = true;
   m.positions[0].frame.demand = 2;
   w.jobs.push_back(std::move(m));
