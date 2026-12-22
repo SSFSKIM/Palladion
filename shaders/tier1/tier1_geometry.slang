@@ -62,7 +62,7 @@ static const int kLightsSpecialised = 2;
 // One directional light's term added to L.
 [ForceInline]
 void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 cDiff) {
-    float3 l = gScene.step.lightDir[k].xyz;
+    float3 l = gScene.step.lightDir[k & 7u].xyz;
     float nl = dot(n, l);
     if (!(nl <= 0.0)) {
         float3 h = normalize(v + l);
@@ -70,7 +70,7 @@ void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, flo
         float vh = saturate(dot(v, h));
         float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
         float3 brdf = (1.0 - F) * cDiff / kPi + F * (ggxD(nh, a) * smithV(nv, nl, a));
-        L += brdf * gScene.step.lightE[k].rgb * nl;
+        L += brdf * gScene.step.lightE[k & 7u].rgb * nl;
     }
 }
 

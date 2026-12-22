@@ -196,7 +196,7 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, double ex
   if (const char* e = std::getenv("PQ_LAMPS"); e && !s.lights.empty()) {
     const int n = std::atoi(e);
     u.band[1] = uint32_t(n);
-    for (int l = 1; l < n; ++l) {
+    for (int l = 1; l < std::min(n, 8); ++l) {
       normalized(u.lightDir[l], u.lightDir[0][0] + .3 * l * (l % 2 ? 1 : -1), u.lightDir[0][1] + .1 * l, u.lightDir[0][2] + .2);
       for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = u.lightE[0][c] / float(n);
     }
