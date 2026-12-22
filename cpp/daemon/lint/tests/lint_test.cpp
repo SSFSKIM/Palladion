@@ -583,6 +583,40 @@ TEST(Lint, NothingMovesAndNobodySpeaks) {
   EXPECT_EQ(d.items()[0].line, 40u);  // the move before it
 }
 
+TEST(Lint, AGradientThatMovesIsMotion) {
+  const auto sky = [](bool moves) {
+    return quiet(9, [&](et::Package& p) {
+      const auto g = p.gradient<S::LinearGradientT>(p.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0});
+      p.paint_with(shape(p, -3, 0, 1, 1), true, g);
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(g, P::GradientTo, all, constant({1, 0, 0}), constant({moves ? 5.0 : 1.0, 0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(sky(true)), "");
+  EXPECT_EQ(codes(sky(false)), "DEAD_AIR");
+}
+
+TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {
+  const auto under = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
+    et::Package p;  // two texts on each other, and a square over both
+    text(p, 0, 0), text(p, 0.6, 0.1);
+    const auto over = shape(p, 0, 0, 8, 8);
+    change(p, over);
+    return codes(held(p));
+  };
+  const auto graded = [](double alpha) {
+    return [=](et::Package& p, std::uint32_t n) {
+      p.paint_with(n, true, p.gradient<S::LinearGradientT>(p.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}, alpha}}), {-4, 0, 0}, {4, 0, 0}));
+    };
+  };
+  EXPECT_EQ(under([](et::Package&, std::uint32_t) {}).find("TEXT_OVERLAP"), std::string::npos);
+  EXPECT_EQ(under(graded(1)).find("TEXT_OVERLAP"), std::string::npos);
+  EXPECT_NE(under(graded(0)).find("TEXT_OVERLAP"), std::string::npos);
+  EXPECT_NE(under([](et::Package& p, std::uint32_t n) { p.pkg->composition->nodes[n]->blend = S::BlendMode::Plus; }).find("TEXT_OVERLAP"),
+            std::string::npos);
+}
+
 TEST(Lint, AShortPauseASceneWithoutSpeechAndAMovingOneAreNotDeadAir) {
   EXPECT_EQ(et::messages(quiet(7)), "");
   EXPECT_EQ(et::messages(quiet(9, {}, false)), "");

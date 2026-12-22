@@ -250,6 +250,18 @@ TEST(Paints, ABoxIsTheCurvesOwnAndNotItsHandles) {
   EXPECT_NEAR(m[3], 0.75, 1e-12);
 }
 
+TEST(Paints, ABoxGoesOnFromTheStartOfAClosedSubpath) {
+  Package s;  // the second curve starts at (0, 0), where the triangle did, and turns back at x = -0.5
+  const auto n = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close, V::QuadTo}, {0, 0, 1, 0, 1, 1, -1, 0.5, 0, 1}));
+  shown(s, n);
+  s.paint_with(n, true, s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}), S::PaintUnit::Box);
+  const auto f = snapshots(s);
+  ASSERT_EQ(draws(f[0]).size(), 1u);
+  const Six m = place_of(*gradient_in(draws(f[0])[0]));
+  EXPECT_NEAR(m[4], -0.5, 1e-12);
+  EXPECT_NEAR(m[0], 1.5, 1e-12);
+}
+
 TEST(Paints, DrawingAPathOnMovesNoGradient) {
   constexpr std::int64_t kFrames = 8;
   Package s;

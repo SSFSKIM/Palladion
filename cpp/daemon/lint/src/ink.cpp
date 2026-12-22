@@ -181,7 +181,7 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
   std::vector<std::uint32_t> hidden;
   const eval::EvaluatedNode& n = s.nodes[i];
   const Box b = box(s, i);
-  if (!(n.opacity * n[S::PropertyId::FillOpacity][0] >= 0.8 && b.width() > 0 && b.height() > 0)) return hidden;
+  if (!(hiding(*nodes_[i], n) >= 0.8 && b.width() > 0 && b.height() > 0)) return hidden;
   std::optional<Outline> shape;
   std::erase_if(under, [&](const auto& u) {
     if (!b.holds(u.second)) return false;
@@ -191,6 +191,18 @@ std::vector<std::uint32_t> Ink::cover(const eval::EvaluatedScene& s, std::uint32
     return true;
   });
   return hidden;
+}
+
+double hiding(const S::Node& node, const eval::EvaluatedNode& n) {
+  if (node.blend() != S::BlendMode::Normal) return 0;
+  double thinnest = 1;
+  if (n.paints && n.paints->fill) {
+    const eval::EvaluatedGradient& g = *n.paints->fill;
+    if (g.kind == eval::EvaluatedGradient::Kind::None) return 0;
+    if (g.kind == eval::EvaluatedGradient::Kind::Solid) thinnest = g.color[3];
+    for (const auto& stop : g.stops) thinnest = std::min(thinnest, stop.color[3]);
+  }
+  return n.opacity * n[S::PropertyId::FillOpacity][0] * thinnest;
 }
 
 bool inside(const Outline& shape, const Point& p) {
