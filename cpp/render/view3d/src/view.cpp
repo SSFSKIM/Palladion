@@ -558,7 +558,11 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4, ListedResolve };
 
-void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
+// How the opaque member starts its resolve: by class, since only an L4 has been timed.
+enum class Threads : U { Samples, Pixels };
+constexpr Threads opaque_threads(bool apple) { return apple ? Threads::Samples : Threads::Pixels; }
+
+void record(RecordContext& c, bool requested, bool lists, TileResolve choice, Threads threads) {
   const U pass = lists ? c.template_index : opaque_passes.at(c.template_index);
   switch (pass) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
@@ -650,11 +654,18 @@ void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
         if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
         e->dispatch(c.pipelines[lists ? U(ListedResolve) : 3u], &push, sizeof push,
-                    8 * std::min(count, abi::kTilesPerRow), (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
+                    (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
+                    (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         e->end();
         return;
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
+      if (threads == Threads::Pixels && !limited) {
+        x1 = std::min(8 * x1, c.width), x0 *= 8;
+        push.width = x1 | y1 << 16;
+        x1 = x0 + (x1 - x0 + abi::kPixelsWide - 1) / abi::kPixelsWide;
+        y1 = y0 + (y1 - y0 + abi::kPixelsHigh - 1) / abi::kPixelsHigh;
+      }
       const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min(y1 - y0, limit));
@@ -859,7 +870,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     };
     exec.sizes = [metal, lists, tiles](const SizeContext& c) { return sizes(c, metal, lists, tiles); };
     exec.cpu = [lists, tiles](const CpuContext& c) { prepare_step(c, lists, tiles); };
-    exec.record = [requested, lists, tiles](RecordContext& c) { record(c, requested, lists, tiles); };
+    const auto threads = lists ? Threads::Samples : opaque_threads(metal);
+    exec.record = [requested, lists, tiles, threads](RecordContext& c) { record(c, requested, lists, tiles, threads); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);
@@ -872,9 +884,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       const auto resolve = shaders::view_opaque_resolve();
       exec.modules = {x.modules[0], resolve};
       exec.pipelines = {x.pipelines[OpaqueMesh],
-          gpu::ComputePipelineDesc{resolve, "csResolve", "view3d.resolve.opaque"},
+          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, "csLimited", "view3d.resolve.opaque.limited"},
-          gpu::ComputePipelineDesc{resolve, "csTiles", "view3d.resolve.opaque.tiles"}};
+          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}};
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };

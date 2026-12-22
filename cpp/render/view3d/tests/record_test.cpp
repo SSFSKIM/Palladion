@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <set>
 
 #include "palladion/gpu/trace.h"
@@ -20,6 +21,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
@@ -461,6 +463,33 @@ TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
       EXPECT_EQ(verdict.overflows[0].capacity, 0u);
       EXPECT_EQ(verdict.overflows[0].demand, 3u);
     }
+  }
+}
+
+// A thread a pixel on Vulkan and one a sample on Apple, and the groups that record counts are the kernels' own.
+TEST(View3dRecord, TheOpaqueResolveStartsAThreadAPixelOnVulkanAlone) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_view3d(r);
+  const auto built = r.freeze();
+  using Group = std::array<U, 3>;
+  const std::tuple<gpu::DeviceClass, Group, Group> cases[] = {
+      {gpu::DeviceClass::VulkanCore, {abi::kPixelsWide, abi::kPixelsHigh, 1}, {8, 8, 1}},
+      {gpu::DeviceClass::AppleTile, {32, 1, 1}, {32, 1, 1}}};
+  for (const auto& [cls, whole, tiles] : cases) {
+    const std::string id = view_implementation(cls, CountLinks::Granted);
+    const auto* member = built->implementation("engine.view3d", id + ".opaque");
+    ASSERT_TRUE(member);
+    std::map<std::string, Group> got;
+    for (const auto& p : member->exec.pipelines)
+      if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) {
+        const auto e = std::ranges::find(c->module->entries, c->entry, &gpu::ShaderEntry::name);
+        ASSERT_NE(e, c->module->entries.end()) << c->entry;
+        got[c->label] = {e->threads[0], e->threads[1], e->threads[2]};
+      }
+    EXPECT_EQ(got["view3d.resolve.opaque"], whole) << gpu::className(cls);
+    EXPECT_EQ(got["view3d.resolve.opaque.tiles"], tiles) << gpu::className(cls);
   }
 }
 

@@ -94,6 +94,39 @@ void csTiles(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     resolveGroup(group, lane, ours ? width : 0);
 }
 
+#ifdef VIEW_OPAQUE_ONLY
+// Vulkan's: a thread a pixel, which nothing shares. On an L4 most of the time of a group of four threads a pixel is its
+// start (Classroom at 4K and 1,200 MHz: 2.07 ms a view against 1.28).
+void resolvePixel(int2 p) {
+    uint4 words[4];
+    uint front = kNoDraw;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        Acc acc = emptyAcc();
+        words[s] = endSample(acc, p, s);
+        if (s == 0) front = acc.front;
+    }
+    storePixel(words, p, front);
+}
+
+// csResolve's pixels: from firstRow's origin, its columns in eights, to width's end, its rows in the high half.
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csPixels(uint3 t : SV_DispatchThreadID) {
+    const uint2 p = t.xy + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
+    if (p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16) resolvePixel(int2(p));
+}
+
+// csTiles' tiles, a group each.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csTilePixels(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    const uint width = gScene.step[0].size.x, across = (width + 7) / 8;
+    const uint tile = ((uint*)(gRes.step + 1))[gRes.firstRow + kTilesPerRow * gid.y + gid.x];
+    const uint2 p = uint2(tile % across, tile / across) * 8 + lane.xy;
+    if (p.x < width && p.y >= (gRes.width & 0xffffu) && p.y < gRes.width >> 16) resolvePixel(int2(p));
+}
+#endif
+
 // Same chunk and cost, one dispatch. Only small group limits need
 // another iteration; keep the group-word reuse barrier off the hot path.
 [shader("compute")]
