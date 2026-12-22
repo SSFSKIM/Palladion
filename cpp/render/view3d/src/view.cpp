@@ -1294,7 +1294,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       auto p = raster_step::pipeline("view3d.ids");
       p.module = draw, p.vertex = "vsId", p.fragment = "fsId", p.colors = {{gpu::Format::R32Uint}};
       exec.pipelines = {p, gpu::ComputePipelineDesc{shade, "csPixels", "shade"}, gpu::ComputePipelineDesc{shade, "csPixelsLimited", "shade.limited"},
-                        gpu::ComputePipelineDesc{shade, "csTilePixels", "shade.tiles"}, gpu::ComputePipelineDesc{table, "csTable", "table"}};
+                        gpu::ComputePipelineDesc{shade, "csTilePixels", "shade.tiles"}, gpu::ComputePipelineDesc{table, "csTable", "table"}, x.pipelines[OpaqueMesh]};
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
