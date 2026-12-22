@@ -6,6 +6,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/render/overlay2d/node.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/view3d/view.h"
 #include "scene_build.h"
@@ -34,6 +35,7 @@ class PackageTest : public ::testing::Test {
     graph::register_graph_tuning(r);
     view3d::register_view3d(r);
     regions::register_composite(r);
+    overlay2d::register_overlay2d(r);
     loop::register_output_kinds(r);
     registry = r.freeze();
     auto input = graph::builtin_preset("preview", *registry).value();
@@ -126,6 +128,39 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains(device->residentBudget().name())) << refusal;
   EXPECT_TRUE(refusal.contains("view3d.mesh") && refusal.contains("entity")) << refusal;
   EXPECT_EQ(device->residentBudget().used(), 0u);
+}
+
+// A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is
+// already published; each frame still carries its own data, made but not built until the node asks.
+TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(10);
+  p.t().root = span;
+  p.path(0, eval::test::unit_square());
+  p.tween(p.path(0, eval::test::unit_square()), schema::PropertyId::Translation, p.frames(5), constant({0, 0, 0}),
+          constant({3, 0, 0}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  auto flat = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(flat) << eval::test::messages(diag);
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  store->seal();
+  PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store);
+  const auto moving = source.describe(0, 0), held = source.describe(0, 1), again = source.describe(0, 2);
+  for (const auto& frame : {moving, held, again}) {
+    ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
+    const auto& data = frame->context->producers;
+    EXPECT_FALSE(data.view);
+    ASSERT_TRUE(data.overlay);
+    EXPECT_GE(data.overlay->sections(), 1u);
+    EXPECT_EQ(data.overlay->counters().strip_builds, 0u);
+  }
+  EXPECT_NE(moving->frameKey, held->frameKey);
+  EXPECT_EQ(held->frameKey, again->frameKey);
+  EXPECT_NE(held->context->producers.overlay, again->context->producers.overlay);
 }
 
 TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
