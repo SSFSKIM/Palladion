@@ -2495,7 +2495,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.canonical = ds.canonical.get();
         c.plan = ds.plan.get();
         c.registry = j.job.registry;
-        c.preset = j.job.preset.get();
+        c.preset = j.job.preset.get(); c.time_each_pass = std::getenv("PQ_TIME_PASSES") != nullptr;
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
