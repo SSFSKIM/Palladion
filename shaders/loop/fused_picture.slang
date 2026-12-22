@@ -28,3 +28,18 @@ struct Composed : IPicture {
         return oneStep(view, xy, overlay);
     }
 };
+
+// Whether the texels of xy's tile of the overlay have one value, `linear`, as far as is known without reading them: the
+// background alone, or under a flat tile. Nothing is seen through the view transform then, so this is oneStep without it.
+bool flatAt(uint2 xy, out float3 linear) {
+    linear = float3(0);
+    if ((g.flags & HAS_VIEW) != 0u) return false;
+    uint4 all = uint4(0u);
+    if ((g.flags & HAS_OVERLAY) != 0u) {
+        if (g.overlayTiles == nullptr) return false;
+        all = overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent));
+        if (all.x == OVERLAY_STORED) return false;
+    }
+    linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
+    return true;
+}
