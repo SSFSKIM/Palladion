@@ -106,6 +106,8 @@ const char* name(Mutation m) {
     case Mutation::RangeBesideFrames: return "range-beside-frames";
     case Mutation::TurnWithoutRange: return "turn-without-range";
     case Mutation::LaterRangeTakesTurn: return "later-range-takes-turn";
+    case Mutation::LastAskUnsaid: return "last-ask-unsaid";
+    case Mutation::ViewsByNumber: return "views-by-number";
     case Mutation::HoldNamesAttempt: return "hold-names-attempt";
     case Mutation::HoldOutlivesWinner: return "hold-outlives-winner";
     case Mutation::HeldClaimKept: return "held-claim-kept";
@@ -1800,6 +1802,7 @@ void Core::onAdmitted(const Event& e) {
   }
   if (e.answer == Answer::Never) {
     u.wait = Unit::Wait::None;
+    if (askOnceMore(*a)) return;
     failJob(jobs_.at(a->job), Failure::Impossible, e.text.empty() ? "an admission the budget could never hold" : e.text);
     return;
   }
@@ -2028,7 +2031,7 @@ bool Core::revokeDeviceHolders(Attempt& w) {
 // requirement. This is a verdict about a still-waiting ticket, never a layer Never.
 void Core::instanceFinal(Attempt& w, const Unit& u, const std::string& detail) {
   const std::string why = "the loop judged the instance final: " + detail;
-  if (w.cold)
+  if (w.lastAsk)
     note(w, u.wait == Unit::Wait::Room ? StageNote::Stage::Admit : StageNote::Stage::Record,
          pending_.at(u.req).unit, false, why);
   placementFinal(w, why);
@@ -2086,8 +2089,8 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   // The cold round's asks are that. A position that was cold already gets one more round. What memory the loop does not
   // own is on the device is not known here and changes no verdict (its use is told in the text).
   Position& p = streams_[w.stream].positions[w.pos];
-  const bool again = w.cold && !p.judged && config_.mutation != Mutation::JudgeFirstAsk;
-  p.judged = true;
+  const bool again = w.cold && !w.lastAsk && config_.mutation != Mutation::JudgeFirstAsk;
+  if (!w.cold || again) p.lastAsk = true;
   // Between attempts an unpinned hit can be evicted. The cold replay must
   // admit even a newly required producer without loans: it gets one cold turn.
   if ((!w.cold || again) && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
@@ -2626,6 +2629,7 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
   // Keep the request for a reclaim instead of immediately unwinding on failed cover.
   if (!reclaimed) return true;
   if (!coldWithoutLoans(w)) {
+    streams_[w.stream].positions[w.pos].lastAsk = true;  // what its own frames need together is over the limit
     // Either request can lose on replay: a producer's record may race a later admission.
     if (admission) streams_[w.stream].positions[w.pos].noLoanUnits.insert(unitRole(u));
     return false;
@@ -2821,6 +2825,7 @@ void Core::reinstantiate(Attempt& a, Effect::Kind kind) {
   x.pos = a.pos;
   if (kind == Effect::Kind::Instantiate) {
     x.flag = a.cold;
+    x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
     x.value = streams_[a.stream].positions[a.pos].learned;
   }
   Pending pd;
@@ -3052,13 +3057,17 @@ void Core::onPrepared(const Event& e) {
 }
 
 // A final answer about the warm frame is not an answer about its cold replacement.
+bool Core::askOnceMore(Attempt& a) {
+  if (a.lastAsk || (a.cold && config_.mutation == Mutation::JudgeFirstAsk)) return false;
+  streams_[a.stream].positions[a.pos].lastAsk = true;
+  cause(a, Cause::BindRefused);
+  markNoLoan(a);
+  unwindCold(a);
+  return true;
+}
+
 void Core::placementFinal(Attempt& a, const std::string& text) {
-  if (!a.cold) {
-    cause(a, Cause::BindRefused);
-    markNoLoan(a);
-    unwindCold(a);
-    return;
-  }
+  if (askOnceMore(a)) return;
   cause(a, Cause::RecordTooLarge);
   tally_.job(a.job, &JobCounts::recordTooLarge);
   failJob(jobs_.at(a.job), Failure::Impossible, text.empty() ? "a placement was refused for good" : text);
@@ -4502,6 +4511,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
         }
         if (round > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
           if (config_.reserveForm == ReserveForm::Standing) {
+            if (askOnceMore(a)) return true;
             failJob(jobs_.at(a.job), Failure::Impossible,
                     "a master round larger than its class's limit under the standing edit reserve");
             return true;
@@ -4694,7 +4704,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     p.countedReplay = false;
     p.noLoanUnits.clear();
     p.exactReplay = false;
-    p.judged = false;
+    p.lastAsk = false;
     p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
     return true;
@@ -4859,6 +4869,7 @@ bool Core::advance(Attempt& a, bool winner) {
       x.stream = a.stream;
       x.pos = a.pos;
       x.flag = a.cold;
+      x.lastAsk = a.lastAsk && config_.mutation != Mutation::LastAskUnsaid;
       x.value = streams_[a.stream].positions[a.pos].learned;
       Pending pd;
       pd.att = a.id;
@@ -4962,6 +4973,7 @@ void Core::startAttempts() {
     if (config_.mutation == Mutation::AttemptSearchesRecords)
       for (const auto& [id, r] : attRecords_) again |= r.job == jid && r.stream == st.index && r.pos == p;
     a.cold = (again || pos.learned > 0) && config_.mutation != Mutation::ReplayWarmAgain;
+    a.lastAsk = pos.lastAsk;
     attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
     pos.current = a.id;
     tally_.add(&CoreCounters::attempts);
@@ -5541,7 +5553,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       h(p.returning);
       for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
       if (p.exactReplay) h(0x105a0000ull);
-      if (p.judged) h(0x105b0000ull);
+      if (p.lastAsk) h(0x105b1000ull);
       if (p.tried) h(0x105d0000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
       for (std::uint64_t r : p.holdNoLoan) h(r ^ 0x10560000ull);
@@ -5551,6 +5563,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   }
   for (const auto& [id, a] : attempts_) {
     h(id);
+    if (a.lastAsk) h(0x105b2000ull);
     h(std::uint64_t(a.phase) | std::uint64_t(a.death) << 8 | std::uint64_t(a.leases) << 16 | std::uint64_t(a.cold) << 32 |
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 |
       std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(bool(a.productWait)) << 38 |

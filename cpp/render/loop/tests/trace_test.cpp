@@ -2082,11 +2082,16 @@ graph::Value hashOf(const std::string& s) {
 // A shot: position `p` shows view(p, k) at step k under overlay(p). Two positions with one name share those nodes.
 using ViewOf = std::function<std::string(std::uint32_t, std::uint32_t)>;
 using NameOf = std::function<std::string(std::uint32_t)>;
+using StepsOf = std::function<std::uint32_t(std::uint32_t)>;
 class ShotSource final : public JobSource {
  public:
   ShotSource(const Rig& r, const graph::ResolvedPreset& preset, std::uint32_t steps, std::uint32_t positions,
+             const ViewOf& view, const NameOf& overlay)
+      : ShotSource(r, preset, [steps](std::uint32_t) { return steps; }, positions, view, overlay) {}
+  ShotSource(const Rig& r, const graph::ResolvedPreset& preset, const StepsOf& stepsAt, std::uint32_t positions,
              const ViewOf& view, const NameOf& overlay) {
     for (std::uint32_t p = 0; p < positions; ++p) {
+      const std::uint32_t steps = stepsAt(p);
       graph::GraphBuilder b(*r.w.snapshot());
       const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
       const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size)});
@@ -2526,6 +2531,230 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
   w.delivered(1, *sink, 1);
   EXPECT_EQ(w.of(2).size(), 1u);
   EXPECT_GT(w.of(1).back().units, 1u) << "the frame was not made again with everything published";
+}
+
+// ---- The composite's views per pass ----------------------------------------------------------------------------------
+
+// Members of the composite's group that hold several steps' views at once, each with a buffer of `bytes` for each view of
+// the frame, beside today's member, which has none.
+struct FoldRig {
+  struct Made {
+    std::uint32_t pos = 0;
+    std::string member;
+    std::uint64_t need = 0;  // as the engine counts it: the frame, and what its readback hold keeps
+    std::vector<ir::Hash> keys;
+  };
+  std::mutex m;
+  std::vector<Made> made;
+  Rig r;
+  std::uint32_t steps;
+
+  FoldRig(const std::map<std::uint32_t, std::uint64_t>& members, gpu::DeviceOptions device = {},
+          const std::function<void(EngineOptions&)>& f = {}, std::uint32_t steps = 4)
+      : r(0, 0, 3, 0, {}, false, device), steps(steps) {
+    for (const auto& [views, bytes] : members) {
+      graph::Implementation i = *r.w.r.implementation("engine.composite", "standin.composite");
+      i.group = i.group_id();
+      i.id += ".views" + std::to_string(views);
+      i.exec.plan = [plan = i.exec.plan](std::span<const graph::NodeShape> n, const graph::PlanContext& c) {
+        graph::Fragment f = plan(n, c);
+        graph::SlotTemplate held = f.slots.front();
+        held.role = "held";
+        held.memory = gpu::Memory::Scratch;
+        f.slots.push_back(held);
+        graph::UseTemplate u = f.passes.front().uses.front();
+        u.slot = graph::SlotRef::own(std::uint32_t(f.slots.size() - 1));
+        u.access = gpu::Access::Write;
+        f.passes.front().uses.push_back(u);
+        return f;
+      };
+      i.exec.sizes = [bytes = bytes](const graph::SizeContext& c) {
+        graph::Sizes s;
+        s.slots = {256, bytes * c.nodes.front()->inputs[0].size()};
+        return s;
+      };
+      std::string error;
+      EXPECT_TRUE(r.w.r.add_implementation(std::move(i), &error)) << error;
+    }
+    r.reopen([&](EngineOptions& o) {
+      o.publishAll = false;
+      o.onInstance = [this](JobId, std::uint32_t pos, bool, const graph::Instance& i) {
+        Made x{pos, {}, 0, {}};
+        std::uint64_t readback = 0;
+        for (const graph::Unit& u : i.units) {
+          x.need += r.w.td->device().frameCharge(u.reservation);
+          readback += u.reservation.readback;
+          for (const std::uint32_t w : u.works)
+            if (i.works[w].implementation.starts_with("standin.composite")) x.member = i.works[w].implementation.substr(17);
+        }
+        x.need += r.w.td->device().frameCharge({.readback = readback, .surfaces = {}});
+        for (const graph::ProductAnswer& a : i.answers) x.keys.push_back(a.key);
+        std::lock_guard l(m);
+        made.push_back(std::move(x));
+      };
+      if (f) f(o);
+    });
+    r.gpu->start();
+  }
+  // Frames with nothing in common, so each needs the same. `estimateNs`: the GPU time the job says one takes.
+  Failure run(std::uint32_t positions, std::uint32_t window, Class cls = Class::Master, std::uint64_t estimateNs = 0,
+              StepsOf stepsAt = {}) {
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, kJob, cls, 64, positions, window, sink);
+    j.preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset({}, steps));
+    j.estimateNs = estimateNs;
+    if (!stepsAt) stepsAt = [this](std::uint32_t) { return steps; };
+    j.source = std::make_shared<ShotSource>(r, *j.preset, stepsAt, positions, kMoving, kMoving);
+    r.engine->add(std::move(j));
+    EXPECT_TRUE(r.engine->wait(kJob, 30s));
+    EXPECT_TRUE(r.engine->settle(10s));
+    const Failure f = r.engine->failure(kJob);
+    if (f == Failure::None) EXPECT_EQ(sink->committed().size(), positions);
+    return f;
+  }
+  // The members of the instances made, each once, in the order they first came.
+  std::vector<std::string> members() {
+    std::lock_guard l(m);
+    std::vector<std::string> out;
+    for (const Made& x : made)
+      if (std::ranges::find(out, x.member) == out.end()) out.push_back(x.member);
+    return out;
+  }
+};
+gpu::DeviceOptions frameBudget(std::uint64_t bytes) {
+  gpu::DeviceOptions o;
+  o.budgets.frame = bytes;
+  return o;
+}
+using Members = std::vector<std::string>;
+constexpr std::uint64_t kMiB = 1 << 20;
+
+// What a frame needs with only this member beside today's, or with today's alone.
+std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes, Class cls = Class::Master) {
+  FoldRig w(views > 1 ? std::map<std::uint32_t, std::uint64_t>{{views, bytes}} : std::map<std::uint32_t, std::uint64_t>{});
+  EXPECT_EQ(w.run(1, 1, cls), Failure::None);
+  EXPECT_EQ(w.members(), Members{views > 1 ? ".views" + std::to_string(views) : ""});
+  return w.made.front().need;
+}
+
+// Two frames at once, a frame's time not known yet: each member runs with just the room for two of it, and the next one
+// down with a byte less. The keys are the same whichever runs.
+TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
+  const std::map<std::uint32_t, std::uint64_t> members{{2, kMiB}, {4, 2 * kMiB}, {8, 4 * kMiB}};
+  std::vector<std::vector<ir::Hash>> keys;
+  std::string next = "";  // the member below
+  std::uint64_t below = needWith(1, 0);
+  for (const auto& [views, bytes] : members) {
+    const std::string name = ".views" + std::to_string(views);
+    const std::uint64_t need = needWith(views, bytes);
+    EXPECT_GT(need, below);
+    for (const std::uint64_t less : {0, 1}) {
+      FoldRig w(members, frameBudget(2 * need - less));
+      EXPECT_EQ(w.run(4, 2), Failure::None);
+      EXPECT_EQ(w.members(), Members{less ? next : name}) << "room for two of " << name << " less " << less;
+      keys.push_back(std::ranges::find(w.made, 0u, &FoldRig::Made::pos)->keys);
+      EXPECT_EQ(keys.back(), keys.front());
+    }
+    next = name, below = need;
+  }
+  // One frame needs the room of one.
+  FoldRig one(members, frameBudget(below));
+  EXPECT_EQ(one.run(1, 4), Failure::None);
+  EXPECT_EQ(one.members(), Members{".views8"});
+  // Where no member fits as often as it should, the one that needs the least runs.
+  FoldRig tight(members, frameBudget(needWith(1, 0) + 1));
+  EXPECT_EQ(tight.run(4, 2), Failure::None);
+  EXPECT_EQ(tight.members(), Members{""});
+}
+
+// A frame the GPU makes fast needs more of them ready: once its time is known the choice is judged again, and goes down.
+TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
+  const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
+  const std::uint64_t need = needWith(8, 4 * kMiB);
+  for (const auto& [ns, member] : {std::pair{10'000'000u, ".views8"}, std::pair{4'000'000u, ""}, std::pair{5'000'000u, ".views8"}}) {
+    FoldRig w(members, frameBudget(3 * need));
+    EXPECT_EQ(w.run(6, 6, Class::Master, ns), Failure::None);
+    EXPECT_EQ(w.members(), Members{member}) << ns;
+  }
+  FoldRig w(members, frameBudget(3 * need));
+  EXPECT_EQ(w.run(40, 6), Failure::None);  // the trace device's frames end within microseconds
+  EXPECT_EQ(w.members(), (Members{".views8", ""}));
+  const auto down = std::ranges::find(w.made, "", &FoldRig::Made::member);
+  EXPECT_LE(std::count_if(down, w.made.end(), [](const auto& x) { return x.member == ".views8"; }), 2)
+      << "more than the other pool threads had under way";
+}
+
+// A master counts on the budget less the reserve that stands for edits, an edit on that reserve.
+TEST(TraceLoop, AClassCountsOnItsOwnRoom) {
+  const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
+  const std::uint64_t need = needWith(8, 4 * kMiB), edit = needWith(8, 4 * kMiB, Class::Edit);
+  struct Case {
+    Class cls;
+    ReserveForm form;
+    std::uint64_t budget, reserve;
+    const char* member;
+  };
+  for (const Case& c : {Case{Class::Master, ReserveForm::Standing, 3 * need, need, ".views8"},
+                        Case{Class::Master, ReserveForm::Standing, 3 * need - 1, need, ""},
+                        Case{Class::Master, ReserveForm::WhileLive, 2 * need, need, ".views8"},
+                        Case{Class::Edit, ReserveForm::Standing, 5 * edit, 2 * edit, ".views8"},
+                        Case{Class::Edit, ReserveForm::Standing, 5 * edit, 2 * edit - 1, ""},
+                        Case{Class::Edit, ReserveForm::WhileLive, 5 * edit, 2 * edit - 1, ""},
+                        Case{Class::Edit, ReserveForm::None, 2 * edit, 0, ".views8"}}) {
+    FoldRig w(members, frameBudget(c.budget), [&](EngineOptions& o) {
+      o.core.reserveForm = c.form;
+      o.core.reserveBytes = c.reserve;
+    });
+    EXPECT_EQ(w.run(4, 2, c.cls), Failure::None);
+    EXPECT_EQ(w.members(), Members{c.member}) << int(c.form) << " reserve " << c.reserve << " of " << c.budget;
+  }
+}
+
+// The frame budget holds the frame, and the device does not, with nothing to come back: the round a refusal of which
+// would end the job is made with one view, and the shape's next frames with the next member that needs less. Members of 4
+// and 2 views need as much as the one of 8, so that is today's.
+TEST(TraceLoop, ADeviceRefusalMovesTheJobToLess) {
+  const auto run = [](Mutation m, std::map<std::uint32_t, std::uint64_t> members) {
+    auto w = std::make_unique<FoldRig>(members, gpu::DeviceOptions{}, [m](EngineOptions& o) { o.core.mutation = m; });
+    w->r.w.td->capMemory(14 * kMiB);
+    const Failure f = w->run(6, 1);
+    return std::pair{f, std::move(w)};
+  };
+  {
+    const auto [f, w] = run(Mutation::None, {{2, 5 * kMiB}, {4, 4 * kMiB}, {8, 4 * kMiB}});
+    EXPECT_EQ(f, Failure::None) << w->r.failureText();
+    EXPECT_EQ(w->members(), (Members{".views8", ""}));
+    EXPECT_LE(std::ranges::count(w->made, ".views8", &FoldRig::Made::member), 3) << "one position met the refusal";
+  }
+  {
+    const auto [f, w] = run(Mutation::None, {{2, kMiB}, {4, 4 * kMiB}, {8, 4 * kMiB}});
+    EXPECT_EQ(f, Failure::None) << w->r.failureText();
+    EXPECT_EQ(w->members(), (Members{".views8", "", ".views2"}));
+  }
+  {
+    const auto [f, w] = run(Mutation::ViewsByNumber, {{2, 5 * kMiB}, {4, 4 * kMiB}, {8, 4 * kMiB}});
+    EXPECT_NE(w->members(), (Members{".views8", ""})) << "a member that needs as much was tried";
+  }
+  {
+    const auto [f, w] = run(Mutation::LastAskUnsaid, {{8, 4 * kMiB}});
+    EXPECT_EQ(f, Failure::Impossible);
+    EXPECT_NE(w->r.failureText().find("refused by the device"), std::string::npos) << w->r.failureText();
+  }
+}
+
+// Each shape of frame has its own choice: the frames of 4 views leave the member the frames of 1 keep.
+TEST(TraceLoop, EachShapeOfFrameHasItsOwnViews) {
+  const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
+  FoldRig w(members, frameBudget(2 * needWith(8, 4 * kMiB) - 1));
+  EXPECT_EQ(w.run(8, 2, Class::Master, 0, [](std::uint32_t p) { return p % 2 ? 1 : 4; }), Failure::None);
+  for (const FoldRig::Made& x : w.made) EXPECT_EQ(x.member, x.pos % 2 ? ".views8" : "") << x.pos;
+}
+
+// At one step a pass of several views gains nothing: today's fold, the first member registered.
+TEST(TraceLoop, OneStepKeepsTodaysFold) {
+  FoldRig w({{8, kMiB}}, {}, {}, 1);
+  EXPECT_EQ(w.run(2, 2), Failure::None);
+  EXPECT_EQ(w.members(), Members{""});
 }
 
 // Everything published into a store a few frames fill: each ask takes the room it needs from what nothing pins, so no

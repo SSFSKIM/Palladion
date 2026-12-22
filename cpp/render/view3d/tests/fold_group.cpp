@@ -153,7 +153,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workloa
 
 struct Arm {
   const char* name;
-  bool views8 = false;
+  U views = 1;  // the steps that each of the fold's passes adds
   bool bounded = false;  // told where the view moves
 };
 
@@ -274,7 +274,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   ctx.capacities = &capacities;
   ctx.frame = frame.context();
   Pick pick;
-  pick.id = arm.views8 ? "motion.composite.views8" : "motion.composite";
+  pick.id = arm.views > 1 ? "motion.composite.views" + std::to_string(arm.views) : "motion.composite";
   ctx.chooser = &pick;
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
@@ -284,8 +284,8 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const auto stamps = bracket(*inst.instance, d);
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), 8u);
-  ASSERT_EQ(u.recycling.views, arm.views8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
-  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views8 ? 7 : 6);
+  ASSERT_EQ(u.recycling.views, arm.views == 8 && !arm.bounded ? 0u : 8u) << u.recycling.declined;
+  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), !arm.bounded ? 0 : arm.views > 1 ? 7 : 6);
   out.reserved = u.reservation.total();
   const auto box = frame.middle_bounds();
   out.active = arm.bounded ? double(frame.active()) * 64 / (double(width) * height) : 1;
@@ -338,8 +338,8 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
 }
 
 // The pixels of a shot's first arm are the reference for the others.
-constexpr Arm moving[] = {{"first"}, {"views8", true}};
-constexpr Arm fixed[] = {{"first_whole"}, {"first", false, true}, {"views8", true, true}};
+constexpr Arm moving[] = {{"first"}, {"views8", 8}, {"views4", 4}};
+constexpr Arm fixed[] = {{"first_whole"}, {"first", 1, true}, {"views8", 8, true}, {"views4", 4, true}};
 constexpr Shot shots[] = {{"moving_opaque"}, {"moving_opaque_ink", false, false, true}, {"moving_transparent", false, true},
                           {"fixed_opaque", true}, {"fixed_transparent", true, true}};
 
@@ -356,7 +356,7 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
     ASSERT_EQ(desc->view->steps.size(), shot.fixed_camera ? 1u : 8u);
     ASSERT_EQ(desc->overlay.size(), shot.ink ? 8u : 1u);
     const std::span<const Arm> arms = shot.fixed_camera ? std::span<const Arm>(fixed) : moving;
-    for (auto [width, height] : std::span(sizes).first(full ? 2 : 1)) {
+    for (auto [width, height] : std::span(sizes).first(full || trace ? 2 : 1)) {
       SCOPED_TRACE(::testing::Message() << shot.name << " height " << height);
       std::vector<std::map<std::string, std::vector<double>>> seen(arms.size());
       std::vector<Sample> last(arms.size());

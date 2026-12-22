@@ -2761,6 +2761,7 @@ TEST(PoolThird, ReplayWithoutLoans) {
     EXPECT_GT(r.witness.selfUnwinds, 0u) << "no run unwound the producer";
     EXPECT_GT(r.witness.noLoanAdmits, 0u) << "no replay asked without a loan";
     EXPECT_GT(r.witness.retirements, 0u) << "no need retired an idle chunk";
+    EXPECT_EQ(r.witness.lastAsks, 0u) << "a loan's end is no judgement: the frame fits as it was made";
   }
 }
 // The replay borrows again, repeating the same refusal without an independent return.
@@ -3519,6 +3520,20 @@ WorldConfig admitColdAlready() {
   w.impossibleAllowed = true;
   return w;
 }
+// The device can never hold the frame as it was made first, and holds it made with the implementations that need the least:
+// the engine makes it so when the core says that a refusal of it would end the job. `room` is what the least needs.
+WorldConfig admitLeast(bool enough) {
+  WorldConfig w = deviceAdmit(enough ? "least-fits" : "least-refused", 3);
+  w.foreignBytes = 1;
+  w.jobs = {job(1, 2)};
+  for (PositionPlan& p : w.jobs[0].positions) {
+    p.frame.bytes = 3;
+    p.least = UnitPlan{};
+    p.least->bytes = enough ? 2 : 3;
+  }
+  w.impossibleAllowed = !enough;
+  return w;
+}
 // Two masters: the later one's admission is refused beside the winner's frame. It is never judged, and it runs later.
 WorldConfig admitNonWinner() {
   WorldConfig w = deviceAdmit("non-winner", 3);
@@ -3553,6 +3568,19 @@ TEST(DeviceAdmit, JudgeBesideReturns) {
 }
 TEST(DeviceAdmit, LayerSaysNever) {
   expectRed(admitBesideForeign(), Mutation::LayerSaysNever, "return: stranded Device ticket");
+}
+TEST(DeviceAdmit, LeastFits) {
+  for (const bool enough : {true, false}) {
+    const Result r = run(admitLeast(enough));
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{enough ? "none;" : "impossible;"});
+    EXPECT_GT(r.witness.lastAsks, 0u);
+  }
+}
+TEST(DeviceAdmit, LastAskUnsaid) {
+  expectRed(admitLeast(true), Mutation::LastAskUnsaid, "progress");
+  expectRed(admitLeast(false), Mutation::LastAskUnsaid, "device finality: the engine was not told");
 }
 TEST(DeviceAdmit, JudgeFirstAsk) {
   expectRed(admitColdAlready(), Mutation::JudgeFirstAsk, "device finality: the position did not have exactly one fresh ask");
@@ -3730,6 +3758,22 @@ TEST(DeviceRoom, JointRoot) {
   EXPECT_EQ(r.witness.colds, 1u);
   EXPECT_EQ(r.witness.recordTooLarge, 1u);
 }
+// The frame as it was made first is over the loop's own limit beside its sibling, and made with the least it is not.
+WorldConfig jointLeast() {
+  WorldConfig w = siblingPlacement(false);
+  w.name = "joint/least-fits";
+  w.jobs[0].positions[0].least = UnitPlan{};
+  w.impossibleAllowed = false;
+  return w;
+}
+TEST(DeviceRoom, JointLeastFits) {
+  const Result r = run(jointLeast());
+  ASSERT_TRUE(r.ok) << r.violation.substr(0, 1200);
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.lastAsks, 0u);
+}
+TEST(DeviceRoom, JointLastAskUnsaid) { expectRed(jointLeast(), Mutation::LastAskUnsaid, "progress"); }
 TEST(DeviceRoom, JointStandingReserve) {
   WorldConfig w = siblingPlacement(false);
   w.name = "joint/standing-reserve";

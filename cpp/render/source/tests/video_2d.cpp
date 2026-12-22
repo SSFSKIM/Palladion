@@ -14,6 +14,7 @@
 
 #include "encoded.h"
 #include "fixed_store.h"
+#include "folds.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
 #include "palladion/eval/scene.h"
@@ -89,7 +90,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   graph::register_engine_forms(registry);
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
-  regions::register_composite(registry);
+  source::test::register_folds(registry, d.deviceClass());
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();

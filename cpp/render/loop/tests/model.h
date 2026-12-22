@@ -76,6 +76,7 @@ struct UnitPlan {
 
 struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
+  std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // resident ranges it pins
@@ -272,6 +273,7 @@ struct Witness {
                 mostRevocations = 0,
                 deviceAdmitWaits = 0,  // admissions the device refused
                 deviceRangeWaits = 0, deviceStageWaits = 0,  // ... ranges, and their staging copies
+                lastAsks = 0,          // instances made as a position's last ask
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -519,6 +521,9 @@ class World {
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
   std::set<Req> productWaiters;
+  // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
+  // the mark of each live one.
+  std::set<AttemptId> notLastAsks;
   std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
   std::set<Req> deviceRanges;  // ... ranges and staging copies
   std::map<Req, RangeId> rangeAsks;  // of these, the ones whose call or detachment the core has not heard
@@ -608,6 +613,7 @@ class World {
     unsigned at = 0;
     AttemptId att = 0;
     bool again = false;  // a cold round asked once more at the same rung (the verdict's fresh ask)
+    bool told = false;   // that ask was already the one the engine was told is the last
   };
   std::map<NeedKey, Rung> frontier;
   std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
