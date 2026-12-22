@@ -1,5 +1,7 @@
 """Paired, whole-frame throughput check for a booked native device. See rate.md."""
 import argparse
+from collections import Counter
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ from statistics import median
 import subprocess
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[4]
 FIRST, COUNT = 102, 96
@@ -215,6 +218,93 @@ class DeviceMemory:
         return None if self.peak is None else self.peak - self.base
 
 
+class Clocks:
+    """The GPU's clocks while a timed program runs, ten times a second. A card slows down whenever it is idle, so an
+    arm that leaves gaps can be slower than its work; nothing here holds the clocks. Nothing without `nvidia-smi`, or
+    with more than one GPU, since nothing says which one renders."""
+    COMMAND = ["nvidia-smi", "--query-gpu=index,timestamp,pstate,clocks.sm,clocks.mem,clocks.max.sm,clocks.max.mem",
+               "--format=csv,noheader,nounits", "-lms", "100"]
+
+    def __init__(self, command=None):
+        self.command, self.lines, self.process = command or self.COMMAND, [], None
+        self.epoch = time.time_ns() - time.monotonic_ns()  # its timestamps are the wall clock's
+
+    def __enter__(self):
+        try:
+            self.process = subprocess.Popen(self.command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return self
+        self.reader = threading.Thread(target=lambda: self.lines.extend(self.process.stdout))
+        self.reader.start()
+        return self
+
+    def __exit__(self, *_):
+        if self.process:
+            self.process.terminate()
+            self.process.wait(timeout=10)
+            self.reader.join(timeout=10)
+            self.process.stdout.close()
+
+    def over(self, row):
+        """The lowest and the median over the measured stream of `row`, a program's result."""
+        inside, gpus = [], set()
+        for line in self.lines:
+            try:
+                index, stamp, state, *clocks = (field.strip() for field in line.split(","))
+                at = datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S.%f").timestamp() * 1e9 - self.epoch
+                core, memory, most_core, most_memory = map(int, clocks)
+            except ValueError:
+                continue  # a cut line, or a field this GPU does not report
+            gpus.add(index)
+            if row["began_ns"] <= at <= row["began_ns"] + row["elapsed_ns"]:
+                inside.append((state, core, memory, most_core, most_memory))
+        if len(gpus) != 1 or not inside:
+            return None
+        states, core, memory, most_core, most_memory = zip(*inside)
+        return dict(samples=len(inside), states=dict(Counter(states)),
+                    core_mhz=dict(low=min(core), median=median(core), most=max(most_core)),
+                    memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
+
+
+def table(rows):
+    """Aligned text; a missing figure is a dash."""
+    def show(v):
+        if isinstance(v, float):
+            return f"{v:.0f}" if abs(v) >= 100 else f"{v:.3g}"
+        return "-" if v is None else str(v)
+    names = list(dict.fromkeys(name for row in rows for name in row))
+    cells = [names, *([show(row.get(name)) for name in names] for row in rows)]
+    widths = [max(map(len, column)) for column in zip(*cells)]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in cells)
+
+
+def overview(arm, reference, samples, profile):
+    """One arm's line: first whether the loop did what it should, then its speed, then what may have held it back."""
+    threads = [s["cpu_by_thread"] for s in samples if s["cpu_by_thread"]]
+    clocks = [s["clocks"] for s in samples if s["clocks"]]
+    live, gap = profile.get("live_frames") or {}, profile.get("gpu_gap_ns") or {}
+    def mid(key):
+        values = [t[key] for t in threads if key in t]
+        return median(values) if values else None
+    def mb(row, key):
+        return row[key] / 1e6 if row.get(key) else None
+    return {
+        "arm": arm, "units": "-".join(map(str, sorted(set(reference["units"])))) if "units" in reference else None,
+        "frame MB": mb(reference, "one_frame_bytes"), "MB in flight": mb(profile, "frame_bytes_at_submission"),
+        "allocs/frame": max(s["driver_allocations_per_frame"] for s in samples),
+        "frames in flight": f"{live['mean']:.1f}/{live['peak']}" if live else None,
+        "fps": median(s["fps"] for s in samples), "profile fps": profile["fps"], "GPU ms": profile["gpu_ms_per_frame"],
+        "GPU busy %": 100 * profile["bracket_fraction"], "gap ms": gap["median"] / 1e6 if gap else None,
+        "busiest thread ms": median(t["busiest"]["ms_per_frame"] for t in threads) if threads else None,
+        "scheduler ms": mid("scheduler"), "pool ms": mid("pool"),
+        "core MHz low/median/most": "/".join(str(round(v)) for v in (
+            min(c["core_mhz"]["low"] for c in clocks), median(c["core_mhz"]["median"] for c in clocks),
+            max(c["core_mhz"]["most"] for c in clocks))) if clocks else None,
+        "memory MHz low/most": "/".join(str(v) for v in (
+            min(c["memory_mhz"]["low"] for c in clocks), max(c["memory_mhz"]["most"] for c in clocks))) if clocks else None,
+        "states": ",".join(sorted({s for c in clocks for s in c["states"]})) if clocks else None}
+
+
 def build_package(build, out, name, **variant):
     sys.path.insert(0, str(ROOT / "perf/c11/library/classroom"))
     from scene import classroom
@@ -311,10 +401,11 @@ def main():
             continue
 
         def sample(arm, mode, index):
-            row = launch(arm, mode, width, height, steps, index)
+            with Clocks() as clocks:
+                row = launch(arm, mode, width, height, steps, index)
             match(refs[arm], row)
             result = dict(metrics(row), workers=row["workers"], slots=row["slots"], retries=row["retries"],
-                          cpu_by_thread=cpu_by_thread(row),
+                          cpu_by_thread=cpu_by_thread(row), clocks=clocks.over(row),
                           driver_allocations_per_frame=row["driver_allocations"] / COUNT,
                           driver_frees_per_frame=row["driver_frees"] / COUNT, driver_bytes=row["driver_bytes"])
             result.update({k: row[k] for k in ("units", "live_frames", "frame_bytes_at_submission",
@@ -330,6 +421,9 @@ def main():
         data["profiles"] = {arm: sample(arm, "profile", 0) for arm in arms}
         data["pressure"] = {arm: pressure([b[arm] for b in data["blocks"]], data["profiles"][arm]) for arm in arms}
         print(json.dumps(data["pressure"]), flush=True)
+        data["overview"] = [overview(arm, refs[arm], [b[arm] for b in data["blocks"]], data["profiles"][arm])
+                            for arm in arms]
+        print(f"{height}p, {steps} step{'s' * (steps > 1)}\n{table(data['overview'])}", flush=True)
         save()
 
 

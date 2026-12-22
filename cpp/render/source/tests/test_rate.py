@@ -1,4 +1,7 @@
 """CPU-only checks for pairing and the measurement gates. No renderer launch."""
+from datetime import datetime
+import sys
+import time
 import unittest
 
 import rate
@@ -95,6 +98,33 @@ class RateTest(unittest.TestCase):
         with rate.DeviceMemory(broken) as memory:
             pass
         self.assertIsNone(memory.bytes())
+
+    def test_clocks_are_those_of_the_measured_stream(self):
+        now, wall = time.monotonic_ns(), time.time()
+        stamp = lambda s: datetime.fromtimestamp(wall + s).strftime("%Y/%m/%d %H:%M:%S.%f")[:-3]
+        # Idle before and after; one sample in the middle where the card had slowed down.
+        lines = [f"0, {stamp(at)}, {state}, {core}, {memory}, 2040, 6251"
+                 for at, state, core, memory in ((-5, "P8", 210, 405), (1, "P0", 2040, 6251), (2, "P2", 1200, 6251),
+                                                 (3, "P0", 2040, 6251), (9, "P8", 210, 405))]
+        def clocks(lines):
+            with rate.Clocks([sys.executable, "-c", f"print({chr(10).join(lines)!r})"]) as c:
+                c.process.wait(timeout=30)
+            return c.over(dict(began_ns=now, elapsed_ns=4_000_000_000))
+        self.assertEqual(clocks(lines + ["0, 2026/12"]),
+                         dict(samples=3, states=dict(P0=2, P2=1), core_mhz=dict(low=1200, median=2040, most=2040),
+                              memory_mhz=dict(low=6251, median=6251, most=6251)))
+        self.assertIsNone(clocks(lines + [lines[1].replace("0, ", "1, ", 1)]))  # two GPUs: which one renders?
+        with rate.Clocks(["/no/such/tool"]) as absent:
+            pass
+        self.assertIsNone(absent.over(dict(began_ns=now, elapsed_ns=1)))
+
+    def test_overview_reads_without_a_figure(self):
+        sample = dict(cpu_by_thread=None, clocks=None, driver_allocations_per_frame=0., fps=83.2)
+        line = rate.overview("legacy", dict(hash="h"), [sample] * 3, dict(fps=82., gpu_ms_per_frame=12.2, bracket_fraction=.9))
+        self.assertEqual((line["arm"], line["units"], line["fps"], line["GPU busy %"]), ("legacy", None, 83.2, 90.))
+        text = rate.table([line, dict(line, arm="regions-16x4", units="1")])
+        self.assertEqual(len(text.splitlines()), 3)
+        self.assertIn("regions-16x4  1 ", text)
 
     def test_a_long_job_must_not_slow_down(self):
         # Four samples of the engine's own CPU: the first 500 frames begin and end, then the last 500.
