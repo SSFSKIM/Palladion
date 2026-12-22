@@ -1,6 +1,6 @@
 # A film as a list of shots
 
-> **Status:** approved by the owner on 2026-12-22 ("Yes, build it"): a long video may be written as a list of shots that the engine joins, one long scene stays allowed, and a cross-fade between two shots needs one scene at first. Step 1 is being built on `edit-preview/film`.
+> **Status:** approved by the owner on 2026-12-22 ("Yes, build it"): a long video may be written as a list of shots that the engine joins, one long scene stays allowed, and a cross-fade between two shots needs one scene at first. Built, and not on `main` yet: `P.Film` and all that a film's script makes, the finished video and its music among it. The master still encodes the shots one after another; one job that draws them all is C12's.
 
 **The proposal.** A film is a list of scenes joined by the engine. Each shot is a scene script of its own, built in its own clean process into its own package. The film's file names them in order and says where each is cut. One long scene keeps working as it does today.
 
@@ -63,9 +63,26 @@ if __name__ == "__main__":
 
 **Building.** `P.run(film)` runs each scene as `python3 <script> [--scene NAME] --out <film's out>/<place> …`, as many at once as there are processors: the package, the diagnostics and the exit status are those of that command. To pay for loading the SDK once and not once a shot, the runs are copies (`fork`) of one process that has loaded the SDK and holds no scene, the same as the ready one of `palladion preview` (`runner/spare.py`). It builds nothing itself and ends with the film's run. Where it can't serve, each shot is a Python of its own. What a shot prints appears under its name.
 
-**What the film's run does with a flag:** `--lint`, `--strict`, `--dump`, `--storyboard`, `--render`, `--rehearse`, `--preset`, `--size`, `--no-cache` and `--blob-root` go to every shot. `--sheet` is the film's own sheet, and `--at` a time in the film. `--strip` asks for a shot by name. `--encode` and `--all` are refused until step 2. The status is the worst of the shots'. When one fails, the others are still built, and no film file is left.
+**What the film's run does with a flag:** `--lint`, `--strict`, `--dump`, `--storyboard`, `--render`, `--rehearse`, `--preset`, `--size`, `--shutter-angle`, `--shutter-steps`, `--no-cache` and `--blob-root` go to every shot. `--sheet` is the film's own sheet, and `--at` a time in the film. `--strip` asks for a shot by name. `--encode` is the film's video, and `--sink` and `--cache-write` go with it: the shots aren't encoded one by one. `--all` is every artifact of the shots but their videos, the film's sheet and its video. The status is the worst of the shots', the pictures' and the video's. When a shot fails, the others are still built, and no film file is left.
 
-**The film file,** `<out>/<stem>.film.json`, written last:
+**The video,** `<out>/<stem>.mp4`, is what `palladion master <stem>.film.json` makes, with its frame list and its captions beside it. A run that fails leaves an earlier video where it is and says that it is an earlier run's. With `--rehearse` its name is `<stem>.rehearsal.mp4`, as a scene's.
+
+**Music** is the film's:
+
+```python
+formula = P.Shot("shots/03_formula.py")
+film = P.Film("shots/01_question.py", formula, "shots/04_end.py", music=[
+    P.Music("sounds/theme.mp3", gain_db=-18, fade_in=1, fade_out=2),       # under the whole film
+    P.Music("sounds/rise.wav", start=formula.start - .5, end=formula.end, offset=12.5),
+])
+```
+
+- `start` and `end` are seconds of the film, or a place of a shot in it: `formula.start` and `formula.end`, with seconds added or taken, as with an item of a scene's timeline. Moving or cutting a shot then moves the music with it. Neither given is the whole film. A shot that stands twice is two `P.Shot`s, so that a place means one of them.
+- Times go to whole frames by the rule of a cut. `offset`, the seconds into the file, goes to a sample of the mix. A file that is over early is silent from there.
+- The file follows the rule for every file that a script names (C6): one inside the project is read as it is at each run and put in the blob store; one from outside it has to be in the film's lock directory, by `palladion-materializer import`. So a film with music needs the project's `palladion.json`, as a scene with speech does.
+- `gain_db` is its level beside the speech. The film's loudness is set after that, over everything.
+
+**The film file,** `<out>/<stem>.film.json`, written once every shot is built; the film's pictures and its video are made from it:
 
 ```json
 {"format": "palladion.film/1",
@@ -78,11 +95,11 @@ if __name__ == "__main__":
 
 - `first` and `end` are frames of the shot's scene: its picture shows `first` up to, not including, `end`. No position is written: a shot starts where those before it end. A shot's clock 0 lies `first` frames before its cut, and its speech is placed from there.
 - `package` is relative to the film file; the hash decides which package it is. `name` is the place's, unique in the film. Two places may name one package.
-- Music's `start` and `end` are frames of the film, `fade_in` and `fade_out` lengths in frames, `offset` the seconds into the music file at `start`, as a fraction. `music` is always there; it stays empty until the mix takes it.
+- Music's `start` and `end` are frames of the film, `fade_in` and `fade_out` lengths in frames, `offset` the seconds into the music file at `start`, as a fraction. `music` is always there, and empty for a film without any. A file's second row has `-2` after its name.
 - Size, preset and shutter aren't in it: they are a job's options, as for one package.
 - A reader refuses a `format` or a field that it doesn't know, by name. The file is made with every build, so nothing is migrated.
 
-**The builder refuses,** naming the shot: a scene at another rate than the first shot's, or of another frame shape; a cut outside the scene, or that leaves no frame; speech that would start before the film. The mix checks the same and what only it knows.
+**The builder refuses,** naming the shot: a scene at another rate than the first shot's, or of another frame shape; a cut outside the scene, or that leaves no frame; speech that would start before the film. Of music: a start before the film or an end after it, fades longer than what plays, a file that isn't there. The mix checks the same and what only it knows.
 
 **The film's sheet** shows every shot: for `n` shots, `24 // n` pictures of each, at least one and at most six, from the middles of equal parts of what it shows; 24 to a page. A caption has the shot's name and the time in the shot, which is what `--scene` and `--at` take. The daemon's `sheet` job takes several packages for this and knows nothing of films.
 

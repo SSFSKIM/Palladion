@@ -85,7 +85,8 @@ store is selected in the script (`scene.blob_store`) or with `PALLADION_BLOB_ROO
 lock directory does not bind a speech request, the run stops after the manifest, names the
 unbound requests and exits 4; materializing the manifest and running again builds with the
 bound words, of which only `trust: cue` ones place anything (the narration vocabulary's rule).
-The SDK has no file reference yet: when it gains one, it joins `_scoped`.
+A scene has no file reference yet: when it gains one, it joins `_scoped`. A film's music is one
+(palladion/film/run.py).
 
 `--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
 gets silence with estimated word times (`palladion.narration.rehearsal`), a bound one keeps its own
