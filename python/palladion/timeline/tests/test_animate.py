@@ -1120,11 +1120,11 @@ def test_a_stretch_before_every_turn_in_a_sequential_is_kept() -> None:
     lambda sq: TL.AnimationGroup(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), lag_ratio=0.5),
     lambda sq: TL.LaggedStart(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), lag_ratio=1),
     lambda sq: TL.Succession(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), rate_func=smooth),
-    lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(1)),
+    lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(0.5)),
     lambda sq: TL.Sequential(TL.Parallel(sq.animate.stretch(2, 0), TL.Wait(1)), sq.animate.rotate(0.5),
                              sq.animate.stretch(3, 1)),
 ], ids=["groups in a Sequential", "a group", "an overlapping lagged group", "a lag-one group turning first",
-        "a remapped Succession", "a Parallel", "a stretch after the turn"])
+        "a remapped Succession", "an overlap in a Parallel", "a stretch after the turn"])
 def test_a_stretch_whose_order_before_the_turns_is_not_proved_is_refused(timeline) -> None:
     sq = square()
     s = TL.Scene(fps=30)
@@ -1164,6 +1164,23 @@ def test_a_stretch_before_the_turn_in_a_lag_one_group_is_kept_in_turn(lag, pld_i
     join = int(lag * 30)
     for f, w, angle in [(15, 1.5, 0), (30, 2, 0), (join, 2, 0), (join + 15, 2, 0.25), (join + 30, 2, 0.5)]:
         np.testing.assert_allclose(drawn(f), turned(w, angle), atol=1e-9, err_msg=str(f))
+
+
+def test_a_stretch_that_ends_before_the_turn_starts_in_a_parallel_is_the_sequentials(pld_ir, tmp_path) -> None:
+    from palladion.animation.tests.golden import Evaluated
+
+    def drawn(name, timeline):
+        sq = square()
+        sq.node.key = "sq"
+        s = TL.Scene(fps=30)
+        s.add(sq)
+        s.timeline = timeline(sq.animate.stretch(2, 0), sq.animate.rotate(0.5))
+        return Evaluated(pld_ir.exe, s, tmp_path, name=name)
+
+    one = drawn("parallel", lambda a, b: TL.Parallel(a, b.at(1)))
+    two = drawn("sequential", TL.Sequential)
+    for f in (0, 15, 30, 45, 59):
+        np.testing.assert_allclose(one.points("sq", f), two.points("sq", f), atol=1e-9, err_msg=str(f))
 
 
 def test_a_stretch_before_the_turn_in_a_remapped_succession_is_kept() -> None:
@@ -1732,16 +1749,23 @@ def test_a_nested_release_is_scoped_to_its_membership_edge() -> None:
     assert not clips or clips[-1].end == (1.0,)  # back with the owner it never left
 
 
-def test_a_release_the_tree_does_not_order_against_an_introduction_is_refused() -> None:
+def test_a_release_ordered_against_an_introduction_by_its_time_is_the_sequentials() -> None:
     from palladion.animation import FadeIn
 
-    a, b = square(), square(at=(2.0, 0.0))
-    row = PosedContainer(a, b)
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(3.0))
+    def shown(at):
+        a, b = square(), square(at=(2.0, 0.0))
+        a.node.key, b.node.key = "a", "b"
+        row = PosedContainer(a, b)
+        s = TL.Scene(fps=30)
+        s.add(row)
+        release, back = row.animate.remove(b), FadeIn(row)
+        s.timeline = TL.Sequential(release, back) if at is None else TL.Parallel(release.at(0.0), back.at(at))
+        model = Model(s.to_wire())
+        return [[(c.start, c.end) for c in model.clips(model.node(k), P.Visible)] for k in "ab"]
+
+    assert shown(1.0) == shown(None) and shown(1.0)[1]  # b is out, and the row comes on without it
     with pytest.raises(NotImplementedError, match="Sequential"):
-        s.to_wire()
+        shown(0.5)  # they overlap
 
 
 # -- final verification (215a7f7e) ----------------------------------------------------------------

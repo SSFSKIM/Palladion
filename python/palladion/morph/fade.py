@@ -305,6 +305,11 @@ def check_copied(compiler, item, targets) -> None:
                 if held is not None and _same(held, n.base(prop)):
                     continue
                 whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
+                if not before(w, item):
+                    raise NotImplementedError(
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes {prop} of "
+                        f"{whose} while it plays, and the play fades in a copy of the target as authored: "
+                        f"{compiler.put_in_order(item, w)}")
                 raise NotImplementedError(
                     f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
                     f"{prop} of {whose} before it, and the play fades in a copy of the target as authored: "

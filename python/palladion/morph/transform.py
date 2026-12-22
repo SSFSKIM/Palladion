@@ -282,7 +282,8 @@ class Transform(Morphing):
                     raise NotImplementedError(
                         f"TRANSFORM_TARGET_MOVES: {type(writer).__name__}{at(writer)} changes {_name(n)} "
                         f"({prop}) while Transform{at(self)} plays. Manim copies its target "
-                        f"{self.target_mobject!r} when the play begins. Change it before the Transform in a Sequential.")
+                        f"{self.target_mobject!r} when the play begins. Change it before the Transform: "
+                        f"{compiler.put_in_order(writer, self)}")
 
     def _refuse_reshaped_padding(self, compiler):
         """A faded copy carries its member's authored outline under the member's evaluated

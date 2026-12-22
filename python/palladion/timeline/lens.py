@@ -119,11 +119,14 @@ class Lens:
         raise NotImplementedError(
             f"TRANSFORM_ORDER: {_site(item)} reaches the source of {_site(play)}, "
             "but the timeline does not order them. Put the two in a Sequential, "
-            f"{type(item).__name__} first to use the original.")
+            f"{type(item).__name__} first to use the original, or start the later one `.at(first.end)`.")
 
     def _version(self, item, h):
         for play in self._pending.get(id(h), ()):
-            if id(play) not in self._published and self._prior(item, play):
+            if id(play) in self._published or not self._prior(item, play):
+                continue
+            self.compiler.plan(play)
+            if id(play) not in self._published:
                 raise RuntimeError(f"{_site(play)} has not given results before {_site(item)}")
         for version in reversed(self._versions.get(id(h), ())):
             if self._prior(item, version.play):
