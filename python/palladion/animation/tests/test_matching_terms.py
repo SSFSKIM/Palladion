@@ -228,3 +228,21 @@ def test_a_run_of_glyphs_and_a_whole_equation_pair_glyph_by_glyph(make, back, re
     a, b = (whole, run) if back else (run, whole)
     pairs = align(tree(a), tree(b), "a test")
     assert len(pairs) == 2 and not any(e.faded or e.point for pair in pairs for e in pair)
+
+
+@pytest.mark.parametrize("plated", [(True, True), (True, False), (False, True)], ids=["both", "the source", "the target"])
+def test_a_background_rectangle_is_never_paired_with_a_letter(plated, release):
+    """It turns into the other's rectangle, or fades where it stands."""
+    from palladion.geometry import BackgroundRectangle
+    from palladion.morph.family import align, tree
+
+    a, b = P.Text("ab"), P.Text("cdefg")
+    for x, plate in zip((a, b), plated):
+        x._declare()
+        if plate:
+            x.add_background_rectangle()
+    pairs = align(tree(a), tree(b), "a test")
+    plates = [p for p in pairs if any(isinstance(e.handle, BackgroundRectangle) for e in p)]
+    assert plates == pairs[:1] and len(pairs) == 6
+    s, t = plates[0]
+    assert all(isinstance(e.handle, BackgroundRectangle) for e in (s, t)) and (s.faded, t.faded) == (not plated[0], not plated[1])
