@@ -11,6 +11,10 @@ the areas are the counts, as in a mosaic plot, since every mark has a square of 
 - **Apart**: each group of the first level is a rectangle of its own, all with as many rows. A column
   that its count does not fill stands on its outer side.
 
+Two groups that share a line of marks can only be set apart from each other, not moved within it: parts
+of one would come on the marks of the other. So opening a group opens every group round it that it
+shares a line in (`Arrangement.opened`).
+
 A group's parts take its marks in runs along the other direction, so a part is whole rows of the
 group's columns as far as its count allows."""
 
@@ -25,6 +29,7 @@ PIXEL = 8 / 1080       # of a 1080p frame
 FINE = 6               # pixels: a smaller spacing is whole pixels, or the rows beat with the frame's
 UNEVEN = .3, .1        # of the spacing: what whole columns are worth, and whole rows for their parts
 THIN = .5              # and what a block is worth that is no long strip
+_TRIES = 12            # numbers of rows
 
 
 @dataclass(eq=False)
@@ -83,10 +88,25 @@ class Arrangement:
 
     def moved(self, split) -> dict[int, np.ndarray]:
         """How far each leaf stands from its place in the undivided whole when the groups whose paths
-        are in `split` have their parts set apart."""
+        are in `split`, an `opened` set, have their parts set apart."""
         out: dict[int, np.ndarray] = {}
         _spread(self.root, split, (self.gap, self.spacing), np.zeros(2), out)
-        return {i: np.round(way / PIXEL) * PIXEL for i, way in out.items()} if self.fine else out
+        # Whole pixels, one half of one always the same way: who is further stays so.
+        return {i: np.floor(way / PIXEL + .5 + 1e-6) * PIXEL for i, way in out.items()} if self.fine else out
+
+    def opened(self, split) -> frozenset:
+        """`split` with the groups that have to open too: of one that is opened, the one it is a part of
+        if it shares a line of marks there with the part before or after it, and so on outwards."""
+        out = set(split)
+
+        def walk(block):
+            for i, p in enumerate(block.parts):
+                walk(p)
+                if p.parts and p.path in out and any(block.shared[max(i - 1, 0):i + 1]):
+                    out.add(block.path)
+
+        walk(self.root)
+        return frozenset(out)
 
     def marks(self, leaf: int, split) -> np.ndarray:
         """The centres of a leaf's marks, (n, 2)."""
@@ -161,24 +181,55 @@ def arrange(root: Part, chosen, room: tuple[float, float], middle, *, apart: boo
             spacing: float | None = None, least: float = 0., most: float = np.inf) -> Arrangement:
     """The marks of the leaves `chosen` (numbers) in `room`, (width, height), with place kept for a gap
     between all groups. `axis` 1 stands the first level's groups one above another. The spacing is the
-    largest that fits, up to `most`, unless given; a little of it is given up for whole columns, never what
-    would leave it under `least`."""
+    largest that fits, up to `most`; a little of it is given up for whole columns, never what would
+    leave it under `least`. One that is given is kept wherever it fits, and else the largest that does
+    is the answer's."""
     block = _block(root, chosen, axis)
     k = block.axis
     counts = np.array([p.count for p in block.parts] if apart and block.parts else [block.count])
     lines = np.arange(1, counts.max() + 1)                # rows, for groups that stand side by side
     across = sum(-(-n // lines) for n in counts)
-    fits = np.minimum(_fit(room[k], _gaps(block, k), across, apart), _fit(room[1 - k], _gaps(block, 1 - k), lines, apart))
-    if fits.max() <= 0:
+    room_for = np.minimum(_fit(room[k], _gaps(block, k), across, apart),
+                          _fit(room[1 - k], _gaps(block, 1 - k), lines, apart))
+    if room_for.max() <= 0:
         raise NoRoom
-    shape = 1 + .01 * fits / fits.max()  # of numbers of rows with one spacing, the one shaped as the room is
-    fits = np.minimum(fits, most if spacing is None else spacing)
+    shape = 1 + .01 * room_for / room_for.max()  # of numbers of rows with one spacing, the one shaped as the room is
+    fits = np.minimum(room_for, most if spacing is None else spacing)
     shape = shape * (1 - THIN * np.maximum(0, 1 - np.minimum(lines, across) / (np.sqrt(block.count) / 2)))
     worth = fits * shape * _evenness(block, counts, lines, apart)
-    n = lines[np.argmax(np.where(fits < min(least, fits.max()), 0, worth))]
-    cells = _cells(block, counts, int(n), apart)
-    size = int(across[n - 1]), int(n)
-    return Arrangement(block, cells, size if k == 0 else size[::-1], float(fits[n - 1]), tuple(middle), apart)
+    needed = min(least if spacing is None else spacing, fits.max())
+    order = np.argsort(np.where(fits < needed - 1e-9, np.inf, -worth), kind="stable")
+    best = None
+    for at in (*order[:_TRIES], np.argmax(room_for)):
+        n, size = int(lines[at]), (int(across[at]), int(lines[at]))
+        block = _block(root, chosen, axis)
+        cells = _cells(block, counts, n, apart)
+        size = size if k == 0 else size[::-1]
+        held = min(float(fits[at]), _held(block, size, room, float(fits[at])))
+        if best is None or held > best.spacing + 1e-9:
+            best = Arrangement(block, cells, size, held, tuple(middle), apart)
+        if held >= fits[at] - 1e-9 and fits[at] >= needed - 1e-9:
+            break
+    return best
+
+
+def _held(block: _Block, size, room, spacing: float) -> float:
+    """`spacing`, or as much of it as leaves the block in the room with every group in it set apart: how
+    many parts share a line is known once the marks have their cells."""
+    every = {b.path for b in _within(block)}
+
+    def extent(s):
+        return np.array(size) * s + _grown(block, every, (GAP[0] + GAP[1] * s, s))
+
+    full, none = extent(spacing), extent(0.)
+    over = full > np.array(room) + 1e-9
+    return spacing * float(((np.array(room) - none) / (full - none))[over].min()) if over.any() else spacing
+
+
+def _within(block: _Block):
+    yield block
+    for p in block.parts:
+        yield from _within(p)
 
 
 def _fit(length: float, gaps: int, marks, apart: bool) -> np.ndarray:

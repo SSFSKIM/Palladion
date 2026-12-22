@@ -4,34 +4,51 @@ the next pinned one (`group_ends.py`), and the compile's questions of a long tim
 
 from __future__ import annotations
 
+import itertools
 import random
 import time
+from fractions import Fraction
 
 import pytest
 
 import palladion as P
 from palladion.core import Scene as CoreScene
+from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.narration.narration import NarrationCue
 from palladion.timeline import compile as C
-from palladion.timeline.composition import AnimationGroup, Succession
+from palladion.timeline import group_ends
+from palladion.timeline.solve import SolveRefused
+
+from .test_narrated_plays import narrated  # noqa: F401
 
 FPS = 10
 S, L = P.Sequential, P.Parallel
+PAIRS = itertools.count()
 
 
 def fade(key, seconds=.5):
     return P.FadeIn(P.Square(key=key), run_time=seconds, key=key)
 
 
-def frames(monkeypatch, tree) -> tuple:
-    """(the compiler, `item -> its solved frames`) of a scene of `tree`."""
-    s = P.Scene(fps=FPS)
-    s.timeline = tree
+def pair():
+    """A group of two lengths."""
+    n = next(PAIRS)
+    return L(fade(f"long{n}"), fade(f"short{n}", .2))
+
+
+def frames(monkeypatch, tree, scene=None, voice=None, settled=True) -> tuple:
+    """(the compiler, `item -> its solved frames`) of a scene of `tree`, beside `voice`.
+    `settled` False: the solve of the table the tree writes, whatever it holds."""
+    s = P.Scene(fps=FPS) if scene is None else scene
+    s.timeline = tree if voice is None else L(voice, tree)
     real, got, ties = C.Compiler.check_solve, [], []
     constrain = CoreScene.constrain
+    spans: dict = {}
 
     def check(comp, wire):
-        comp.require_solve()  # where the compile had no order to ask it for
+        solved = comp.require_solve()  # where the compile had no order to ask it for
         got.append(comp)
+        spans.update((k, solved.intervals[i]) for k, i in comp._interval_indices().items())
         return real(comp, wire)
 
     def tie(core, *points, label="", **bounds):
@@ -42,10 +59,12 @@ def frames(monkeypatch, tree) -> tuple:
     with monkeypatch.context() as m:
         m.setattr(CoreScene, "constrain", tie)
         m.setattr(C.Compiler, "check_solve", check)
+        if not settled:
+            m.setattr(group_ends, "settle", lambda c, answer: answer)
         s.to_wire()
     [comp] = got
     comp.group_ties = ties
-    return comp, lambda item: (comp.solved_frame(item, "start"), comp.solved_frame(item, "end"))
+    return comp, lambda item: spans[id(item)]
 
 
 BEFORE = {  # what stands before the unpinned action, and the frame it ends on
@@ -58,7 +77,8 @@ BEFORE = {  # what stands before the unpinned action, and the frame it ends on
     "a Succession": (lambda: P.Succession(fade("a"), fade("d", .2)), 7),
     "a lagged Succession": (lambda: P.LaggedStart(P.Succession(fade("a"), fade("d")), fade("e", .2)), 10),
     "nothing": (lambda: S(), 0),
-    "an elastic action beside a longer one": (lambda: L(fade("a"), fade("d", (.2, 1))), 10),
+    "an elastic action beside a longer one": (lambda: L(fade("a"), fade("d", (.2, 1))), 5),
+    "an elastic action longer than the others": (lambda: L(fade("a"), fade("d", (.6, 1))), 10),
     "an elastic one no longer than it": (lambda: L(fade("a"), fade("d", (.2, .4))), 5),
 }
 
@@ -85,6 +105,73 @@ def test_a_group_that_something_holds_keeps_its_hold(monkeypatch, needs_solver) 
     assert (span(b), span(c), span(d)) == ((10, 15), (20, 25), (30, 35))
 
 
+def _until_after_two():
+    m = fade("m")
+    return S(pair(), m, pair(), fade("c").until(2.5), fade("z").at(6)), {m: 5}
+
+
+def _until_after_a_nested_one():
+    m = fade("m")
+    return S(S(pair(), m), fade("c").until(2.5), fade("z").at(6)), {m: 5}
+
+
+def _anchored_to_what_a_group_precedes():
+    m, b = fade("m"), fade("b")
+    return L(S(pair(), m, pair(), b, fade("z").at(8)), S(fade("w", 3), fade("v").at(b.start))), {m: 5, b: 30}
+
+
+def _hold_in_a_branch():
+    b = fade("b")
+    return S(L(fade("d", 2), S(P.Hold(), fade("x").until(1.))), b, fade("z").at(6)), {b: 20}
+
+
+def _wait_in_a_branch():
+    b = fade("b")
+    return S(L(fade("d", 2), S(P.Wait((.2, None)), fade("x").at(.7))), b, fade("z").at(6)), {b: 20}
+
+
+def _hold_stretched_with_what_was_late():
+    m = fade("m")
+    return L(S(pair(), m, fade("z").at(3)), S(P.Hold(), fade("v").at(m.start))), {m: 5}
+
+
+def _one_hold_for_two_pins():
+    m = fade("m")
+    return S(pair(), m, L(S(pair(), fade("p").until(3)), S(pair(), fade("q").until(3)))), {m: 5}
+
+
+def _anchored_to_the_group():
+    x = fade("x")
+    group = S(fade("a"))
+    return L(group, S(x.at(group.end + .1), L(fade("e"), fade("f").at(2)))), {x: 6}
+
+
+@pytest.mark.parametrize("shape", [
+    _until_after_two, _until_after_a_nested_one, _anchored_to_what_a_group_precedes, _hold_in_a_branch,
+    _wait_in_a_branch, _hold_stretched_with_what_was_late, _one_hold_for_two_pins, _anchored_to_the_group])
+def test_a_hold_a_pin_needs_comes_no_earlier_than_it_must(shape, monkeypatch, needs_solver) -> None:
+    root, starts = shape()
+    _, span = frames(monkeypatch, root)
+    assert {x.key: span(x)[0] for x in starts} == {x.key: n for x, n in starts.items()}
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("cap", [.7, .8])
+@pytest.mark.parametrize("most, until, later, ends", [(1.8, 3.3, 4.4, 50), (None, 8, 10, 106)])
+def test_an_early_elastic_action_makes_nothing_later(most, until, later, ends, cap, turned, monkeypatch,
+                                                     needs_solver) -> None:
+    """Neither its own length nor the order two branches are written in: the solve asked for
+    lengths that hold nothing late may not stretch it."""
+    def shape():
+        a, step = fade("open", (.6, most)), fade("step")
+        branches = [S(fade("beat", (.2, None)).until(until), fade("next")), S(fade("cap", cap)).until(a.end + later)]
+        return S(a, S(step), L(*(branches[::-1] if turned else branches))), a, step
+
+    root, a, step = shape()
+    _, span = frames(monkeypatch, root)
+    assert (span(a), span(step)) == ((0, 6), (6, 11)) and span(root)[1] <= ends
+
+
 def test_a_scene_no_group_holds_in_has_the_table_its_tree_writes(monkeypatch, needs_solver) -> None:
     comp, _ = frames(monkeypatch, S(fade("a"), L(fade("b"), fade("c", .2)), fade("d").at(3), L(fade("e"), fade("f"))))
     assert not comp.group_ties
@@ -93,95 +180,249 @@ def test_a_scene_no_group_holds_in_has_the_table_its_tree_writes(monkeypatch, ne
 
 
 # -- every nesting ------------------------------------------------------------------------------
-def tree(rng: random.Random):
-    """A random timeline and nothing it cannot meet: a pin's time is no earlier than what
-    precedes it can end. Every maker takes the frame its item starts on, and whether that is
-    the frame itself or only the latest it needs to be; it gives both for the item's end."""
+WORDS = "one two three four five six seven eight nine ten".split()
+
+
+def tree(rng: random.Random, voice=None, turned=False):
+    """A random timeline. `turned`: the same with every
+    `Parallel`'s branches written the other way round. Every maker takes the frame its item starts on and gives the one it
+    ends on, as if nothing stretched; pins stand near those, so that most timelines can be met
+    and many only by holding a group."""
     count = iter(range(10_000))
-    ended: list = []  # (item, the frame it ends on), for a pin to follow
+    made: list = []  # (item, its start, its end), for a pin to follow
+    early: list = []  # those of them that are elastic
 
-    def leaf(t, sure, _depth):
-        n = rng.randint(1, 9)
-        if rng.random() < .15:
-            hi = None if rng.random() < .3 else (n + rng.randint(1, 9)) / FPS
-            return fade(f"k{next(count)}", (n / FPS, hi)), t + n, False
-        x = fade(f"k{next(count)}", n / FPS)
-        if sure:
-            ended.append((x, t + n))
-        return x, t + n, sure
+    def seconds():
+        return rng.randint(1, 9)
 
-    def group(t, _sure, _depth):
-        kind = rng.choice([P.AnimationGroup, P.LaggedStart, P.Succession, "nested"])
-        members = [fade(f"k{next(count)}", rng.randint(1, 9) / FPS) for _ in range(rng.randint(1, 3))]
+    def leaf(t, _depth):
+        n, kind = seconds(), rng.random()
+        hi = None if rng.random() < .5 else (n + seconds()) / FPS
+        if kind < .1:
+            return P.Hold(), t
+        if kind < .2:
+            return P.Wait((n / FPS, hi)), t + n
+        if kind < .35:
+            return fade(f"k{next(count)}", (n / FPS, hi)), t + n
+        return fade(f"k{next(count)}", n / FPS), t + n
+
+    def group(t, _depth):
+        kind = rng.choice([P.AnimationGroup, P.LaggedStart, P.Succession, "nested", "deep"])
+        members = [fade(f"k{next(count)}", seconds() / FPS) for _ in range(rng.randint(1, 3))]
+        lag = rng.choice([0, .3, .5, 1])
         if kind == "nested":
-            g = P.LaggedStart(P.Succession(*members), fade(f"k{next(count)}", .3), lag_ratio=rng.choice([0, .5, 1]))
+            g = P.LaggedStart(P.Succession(*members), fade(f"k{next(count)}", .3), lag_ratio=lag)
+        elif kind == "deep":
+            g = P.LaggedStart(P.AnimationGroup(P.Succession(*members), lag_ratio=lag), fade(f"k{next(count)}", .3))
         else:
-            g = kind(*members, **({} if kind is P.Succession else {"lag_ratio": rng.choice([0, .3, .5, 1])}))
-        return g, t + int(g.run_time * FPS + 2), False  # its members' windows are rounded to frames
+            g = kind(*members, **({} if kind is P.Succession else {"lag_ratio": lag}))
+        return g, t + round(g.run_time * FPS)
 
-    def item(t, sure, depth):
-        pin, kind = None, rng.random()
-        if kind < .1 and ended:  # to where another ends, or later
-            other, at = rng.choice(ended)
-            later = max(t - at, 0) + rng.randint(0, 9)
-            pin, t, sure = other.end + later / FPS, at + later, True
-        elif kind < .35:
-            t, sure = t + rng.randint(0, 25), True
-            pin = t / FPS
-        make = rng.choice([leaf, leaf, group, sequential, parallel] if depth else [leaf, group])
-        x, t, sure = make(t, sure, depth - 1)
-        return (x if pin is None else x.at(pin)), t, sure
+    def point(t):
+        """(a point near frame `t`, no earlier; the frame it is)."""
+        kind = rng.random()
+        if kind < .4 and made:
+            x, *edges = rng.choice(early if early and rng.random() < .3 else made)
+            k = rng.randrange(2)
+            later = max(t - edges[k], 0) + rng.choice([0, 0, rng.randint(0, 9)])
+            return (x.end if k else x.start) + later / FPS, edges[k] + later
+        if kind < .7 and voice is not None:
+            word = voice.cue(rng.choice(WORDS))
+            at = round(Fraction(word.offset, FLICKS_PER_SECOND) * FPS)
+            later = max(t - at, 0) + rng.randint(0, 3)
+            return word + later / FPS, at + later
+        t += rng.randint(0, 25)
+        return t / FPS, t
 
-    def sequential(t, sure, depth):
+    def item(t, depth):
+        kind, at = rng.random(), None
+        if kind < .25:
+            at, t = point(t)
+        make = rng.choice([leaf, leaf, group, sequential, parallel] if depth else [leaf, leaf, group])
+        x, end = make(t, depth - 1)
+        if kind < .25:
+            x = x.at(at, late=0) if isinstance(at, NarrationCue) else x.at(at)
+        elif kind < .33:
+            until, end = point(end)
+            x = x.until(until, late=0) if isinstance(until, NarrationCue) else x.until(until)
+        made.append((x, t, end))
+        if getattr(x, "length", ("fixed",))[0] != "fixed":
+            early.append(made[-1])
+        return x, end
+
+    def sequential(t, depth):
         items = []
         for _ in range(rng.randint(1, 4)):
-            x, t, sure = item(t, sure, depth)
+            x, t = item(t, depth)
             items.append(x)
-        return S(*items), t, sure
+        return S(*items), t
 
-    def parallel(t, sure, depth):
-        got = [item(t, sure, depth) for _ in range(rng.randint(1, 3))]
-        return L(*(x for x, _, _ in got)), max(e for _, e, _ in got), all(s for _, _, s in got)
+    def parallel(t, depth):
+        got = [item(t, depth) for _ in range(rng.randint(1, 3))]
+        return L(*(x for x, _ in (got[::-1] if turned else got))), max(e for _, e in got)
 
-    return sequential(0, True, 3)[0]
+    def closing(t, _depth):
+        """A branch that ends on a pin its elastic action reaches, beside one whose end is
+        pinned to something earlier."""
+        beat, at = leaf(t, 0)
+        if getattr(beat, "length", ("fixed",))[0] == "fixed":
+            beat = fade(f"k{next(count)}", (.2, None))
+        until, at = point(at)
+        beat = beat.until(until, late=0) if isinstance(until, NarrationCue) else beat.until(until)
+        after, end = leaf(at, 0)
+        side = S(fade(f"k{next(count)}", seconds() / FPS))
+        x, *edges = rng.choice(early or made)
+        side = side.until(x.end + (max(end - edges[1], 0) + rng.choice([0, 0, rng.randint(0, 9)])) / FPS)
+        got = [S(beat, after), side]
+        return L(*(got[::-1] if turned else got)), end
+
+    x, end = sequential(0, 3) if rng.random() < .7 else (None, 0)
+    if x is None:  # an early elastic action, a group, and what ends beside it
+        first = fade(f"k{next(count)}", (seconds() / FPS, rng.choice([None, 2])))
+        made.append((first, 0, round(first.length[1] * FPS)))
+        early.append(made[-1])
+        middle, end = sequential(made[-1][2], rng.randint(0, 1))
+        last, end = closing(end, 0)
+        x = S(first, middle, last, *([fade(f"k{next(count)}").at((end + rng.randint(0, 20)) / FPS)]
+                                     if rng.random() < .5 else []))
+    return x
 
 
-def broken(item, start, span) -> list:
-    """The rule's exceptions under `item`, whose predecessor ends at `start`. A group ends
-    where the last of what it holds does, whatever the solve says of the group itself."""
-    out = []
+class Oracle:
+    """The author's timeline as requirements between frames, read off the items themselves:
+    what a build must meet, and the earliest anything can come. It asks the compiler nothing."""
 
-    def walk(x, at) -> int:  # the frame `x` really ends on
-        a, b = span(x)
-        pin = getattr(x, "_at", None)
-        if pin is not None:
-            at = round(pin * FPS) if isinstance(pin, float) else span(pin.item)[1] + round(pin.later * FPS)
-        if a != at:
-            out.append(f"{type(x).__name__} {getattr(x, 'key', '')} starts at {a}, not {at}")
-        if isinstance(x, S):
+    def __init__(self, root):
+        self.items, self.needs = [], []  # (a, b, n): point b is at least n frames after point a
+        self.groups, self.elastic, self.free = [], [], []
+        self.walk(root)
+        self.same((id(root), "start"), "zero", 0)
+
+    def same(self, a, b, n) -> None:
+        self.needs += [(b, a, n), (a, b, -n)]
+
+    def walk(self, x) -> None:
+        self.items.append(x)
+        start, end = (id(x), "start"), (id(x), "end")
+        if isinstance(x, (S, L)):
+            before = start
+            self.groups.append(x)
+            self.needs.append((start, end, 0))
             for y in x.items:
-                a = walk(y, a)
-            return a
-        if isinstance(x, L):
-            return max(walk(y, a) for y in x.items)
-        if isinstance(x, AnimationGroup) and abs(b - a - float(x.run_time) * FPS) > (len(x.animations) if isinstance(
-                x, Succession) else 2):  # each member's window is whole frames
-            out.append(f"{type(x).__name__} lasts {b - a} frames, not {float(x.run_time) * FPS}")
-        return b
+                self.walk(y)
+                follows = [(before, (id(y), "start"), 0)]
+                self.needs += follows if y._at is not None else follows + [((id(y), "start"), before, 0)]
+                if isinstance(x, S):
+                    before = (id(y), "end")
+                self.needs.append(((id(y), "end"), end, 0))
+        else:
+            self.free.append(x)
+            kind = getattr(x, "length", ("fixed", 0))
+            if kind[0] != "fixed":
+                self.needs.append((start, end, round(kind[1] * FPS)))
+                if kind[2] is not None:
+                    self.needs.append((end, start, -round(kind[2] * FPS)))
+                self.elastic.append(x)
+        for p, mine in ((x._at, start), (x._until, end)):
+            if isinstance(p, NarrationCue):
+                offset = Fraction(p.offset, FLICKS_PER_SECOND) + Fraction(p.later)
+                self.same(mine, (id(p.narration), "start"), round(offset * FPS))
+            elif p is not None and not isinstance(p, (int, float)):
+                self.same(mine, (id(p.item), p.which), round(p.later * FPS))
+            elif p is not None:
+                self.same(mine, "zero", round(p * FPS))
 
-    walk(item, start)
+    def lengths(self, span, xs) -> list:
+        return [((id(x), "start"), (id(x), "end"), span(x)[1] - span(x)[0]) for x in xs]
+
+    def unmet(self, span) -> list:
+        at = {(id(x), w): f for x in self.items for w, f in zip(("start", "end"), span(x))} | {"zero": 0}
+        return [(a, b, n) for a, b, n in self.needs if at.get(b, 0) < at.get(a, 0) + n]
+
+    def earliest(self, span, xs) -> dict:
+        """Every point as early as it can be, `xs` lasting as long as the build has them."""
+        needs = list(self.needs)
+        for a, b, n in self.lengths(span, xs):
+            needs += [(a, b, n), (b, a, -n)]
+        at: dict = {}
+        for _ in range(len(needs) + 1):
+            late = [(a, b, n) for a, b, n in needs if at.get(b, 0) < at.get(a, 0) + n]
+            if not late:
+                return at
+            for a, b, n in late:
+                at[b] = max(at.get(b, 0), at.get(a, 0) + n)
+        raise AssertionError("the build met requirements that cannot be met")
+
+    @staticmethod
+    def held(x, at) -> int:
+        return at.get((id(x), "end"), 0) - max(at.get((id(y), "end"), 0) for y in x.items)
+
+
+def broken(root, span, before) -> list:
+    """Where the build `span` breaks the rule, judged by the timeline alone; `before`, the
+    build with nothing asked of the groups' ends."""
+    o = Oracle(root)
+    out = [f"not met: {x}" for x in o.unmet(span)]
+    if out:
+        return out
+    at = {(id(x), w): f for x in o.items for w, f in zip(("start", "end"), span(x))}
+    fixed = [x for x in o.free if x not in o.elastic]
+    # With every length as built, nothing could start earlier.
+    least = o.earliest(span, o.free)
+    for x in o.items:
+        if x._at is None and at[id(x), "start"] > least.get((id(x), "start"), 0):
+            out.append(f"{x!r} at {at[id(x), 'start']} could start at {least.get((id(x), 'start'), 0)}")
+        if any(now > then for now, then in zip(span(x), before(x))):
+            out.append(f"{x!r} at {span(x)} was at {before(x)} in the first solve")
+    # Nor is a length the reason a group is held: with the elastic ones free, no hold is shorter.
+    freed = o.earliest(span, fixed)
+    out += [f"{x!r} is held {o.held(x, at)} frames, not {o.held(x, freed)}" for x in o.groups
+            if x._until is None and o.held(x, at) > o.held(x, freed)]
     return out
+
+
+def placed(root, span, turned=False) -> list:
+    """The frames of every item, a `Parallel`'s in the order `tree` made them."""
+    out = [span(root)]
+    items = getattr(root, "items", ())
+    for x in items[::-1] if turned and isinstance(root, L) else items:
+        out += placed(x, span, turned)
+    return out
+
+
+def judged(seed: int, frames_of, voice=None):
+    """What is wrong with the build of timeline `seed`, or None for one that cannot be met."""
+    root, other = (tree(random.Random(seed), voice, turned) for turned in (False, True))
+    try:
+        before, after = frames_of(root, settled=False), frames_of(root)
+    except SolveRefused:
+        with pytest.raises(SolveRefused):
+            frames_of(other)
+        return None
+    wrong = broken(root, after, before)
+    if placed(root, before) == placed(other, frames_of(other, settled=False), True):
+        here, there = placed(root, after), placed(other, frames_of(other), True)
+        wrong += [f"the branches' order moves item {k} from {a} to {b}" for k, (a, b) in enumerate(zip(here, there)) if a != b]
+    return wrong
 
 
 STEP = 25
 
 
-@pytest.mark.parametrize("block", range(8))
-def test_every_unpinned_action_of_a_random_timeline_follows_at_once(block, monkeypatch, needs_solver) -> None:
+@pytest.mark.parametrize("block", range(16))
+def test_every_unpinned_action_of_a_random_timeline_comes_as_soon_as_it_can(block, monkeypatch, narrated,
+                                                                           needs_solver) -> None:
+    met = 0
     for seed in range(block * STEP, block * STEP + STEP):
-        root = tree(random.Random(seed))
-        _, span = frames(monkeypatch, root)
-        assert broken(root, 0, span) == [], f"seed {seed}"
+        s, voice = narrated(FPS) if seed % 2 else (P.Scene(fps=FPS), None)
+
+        def frames_of(root, settled=True):
+            return frames(monkeypatch, root, s, voice, settled)[1]
+
+        wrong = judged(seed, frames_of, voice)
+        met += wrong is not None
+        assert not wrong, f"seed {seed}"
+    assert met > STEP / 3
 
 
 # -- the cost -----------------------------------------------------------------------------------
