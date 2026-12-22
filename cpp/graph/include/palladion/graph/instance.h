@@ -314,16 +314,17 @@ struct InstanceContext {
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
   std::function<bool(const Work&)> bracket_only;
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
-  /// hash or plan). Nonzero: with reuse_scratch, a pass of its own (PassSite::Kind::LifetimeFill) goes before the first
-  /// use of each lifetime of every Scratch slot that reuse made hold more than one, and of every slot of a granted
-  /// product (Unit::needed) however many it holds. A byte slot's is a Fill with lifetime_fill_pattern(lifetime_fill, the
-  /// lifetime's index in the slot). A texture's is a Render pass with no draw that clears it to lifetime_fill_texel,
+  /// hash or plan). Nonzero: with reuse_scratch, a pass of its own (PassSite::Kind::LifetimeFill) goes before the
+  /// first use of each lifetime of every Scratch slot that reuse made hold more than one, and of every slot of a
+  /// granted product (Unit::needed) however many it holds. A byte slot's is a Fill with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole words: a last word the slot
+  /// holds part of is not filled. A texture's is a Render pass with no draw that clears it to lifetime_fill_texel,
   /// for which the slot's usage gains a target bit while this is on. Where the first use's pass has a timestamp pair
-  /// opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp, so no interval holds
-  /// one; and a cut Write's goes before its first chunk. A read of what its own lifetime never wrote then depends on the
-  /// fill, where the layer's poison at bind reaches only a slot's first lifetime; so does a read outside a granted
-  /// rectangle (RecordContext::needed). Not at the gpu layer: a regional band's Write stays a Write, and poisoning every
-  /// Write would wipe earlier bands' rows.
+  /// opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp, so no interval
+  /// holds one; and a cut Write's goes before its first chunk. A read of what its own lifetime never wrote then
+  /// depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime; so does a read
+  /// outside a granted rectangle (RecordContext::needed). Not at the gpu layer: a regional band's Write stays a
+  /// Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
