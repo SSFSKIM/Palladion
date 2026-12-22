@@ -53,6 +53,7 @@ set(PALLADION_DIRECTORIES
   tests/fuzz                                        # C9
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
+  perf/tools/motionblur                             # the motion blur study (C12)
   perf                                              # K9
 )
 foreach(dir IN LISTS PALLADION_DIRECTORIES)

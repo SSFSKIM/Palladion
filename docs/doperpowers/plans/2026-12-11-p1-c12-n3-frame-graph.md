@@ -33,10 +33,12 @@ Built, not on `main`:
 
 Open, in this order:
 
-- [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). It freezes after `graph-cost` on the mini.
-- [ ] `M3` part 2: the reuse and other-frames arms on the GPUs (#717, in the forty-fifth landing, after its run on the mini; the comparison is a library, `pld_graph_reuse_check`, that `N4` and `N5` run on their own forms); `graph-check` on `linux` follows as a row of its own ("Smaller open rows"). After `C`, and on `main` before `N5`'s first fused form over a 3D view: with #656 the frame loop decides frame by frame whether a product is read, published or kept, and until these arms exist only whole-video hashes on two scenes check that the choice changes no picture.
-- [ ] "Publishing inside the frame's unit", whose tests use part 2's comparison.
-- [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`), and `D`, when the GPU half of its child `R` nears.
+- [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). For the forty-seventh landing, on the forty-sixth's tree. Measured on the L4 alone, where no sample waited for room; the first timed run on the mini shows whether one does there.
+- [ ] `M3` part 2: the reuse and other-frames arms on the GPUs (#717, in the forty-fifth landing: passed on the L4, its Metal run is in that landing's checks; the comparison is a library, `pld_graph_reuse_check`, that `N4` and `N5` run on their own forms); `graph-check` on `linux` follows as a row of its own ("Smaller open rows"). After `C`, and on `main` before `N5`'s first fused form over a 3D view: with #656 the frame loop decides frame by frame whether a product is read, published or kept, and until these arms exist only whole-video hashes on two scenes check that the choice changes no picture.
+- [ ] A unit may write several products: the first part of "Publishing inside the frame's unit", and what `D` builds on.
+- [ ] `D`, kept entries ("Kept entries"): its measurement, then the rest. The form is accepted; no code yet. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
+- [ ] The rest of "Publishing inside the frame's unit", whose tests use part 2's comparison.
+- [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 
 Open, each waiting for what it names:
 
@@ -215,7 +217,7 @@ The layer cannot see an overflow, and the hook that judges a segment is the fram
 | Child | Builds on | `N3` needs from it |
 |---|---|---|
 | `N4` | The registry; an instance's pass graphs, reservation, CPU work, record callbacks and verdicts. It **implements three interfaces `N3` defines** (`instance.h`): the *resolver*, with single flight, the store's budget and eviction; the *chooser*; and the lifetime of the *capacity table*. It supplies the description of each frame a graph holds nodes of (`frame_at`), and admits a producer's unit before any frame that reads its product. A request says whether a port with an offset reaches the product (`offset_read`), which another frame of the job then wants by construction. | What the loop finds an instance does not give. |
-| `N5` | The 2D function as a new identity group of `engine.overlay2d` beside today's, with the members and the order its design states; the fused forms for overlay, composite and output; the `ids` port; the private derived store rule for kept coverage. | The cost of the entity rule on its fused output, stated before `C2` builds on it. |
+| `N5` | The 2D function as a new identity group of `engine.overlay2d` beside today's, with the members and the order its design states; the fused forms for overlay, composite and output; the `ids` port. | The cost of the entity rule on its fused output, stated before `C2` builds on it. |
 | `N6` | The three signatures, the 80-byte cap, textures as outputs, identity and reach as `ExprIR`, texture fields bound to resources or ports, the specialised form as a fused form it registers when a package opens, and the `noContract` mark its builder gives a package module through the pinned tool. It owns `cpp/graph/kernel/` and the published Slang module. | Its plan author compiles the signatures' final spelling on both targets; a spelling that must change comes back here before `N6` lands code. |
 | `C2`, `C4`, `C5` | Kinds at stage 5, the look hook and stage 2, registered under this section; the type checks; reach and the entity rule. | Each fixes its own signature under properties 1 to 6. |
 
@@ -457,7 +459,7 @@ Item 1, the Readback-root rule (`L4`), and item 4, the row quantum (`L8`), are b
 - **`E`, exact stream sizes, needs nothing here.** An implementation may build its data in `sizes`, keep it in the frame's data behind a once-only lock, return exact lengths and copy it out in `cpu`. One frame context can serve attempts that run at once, and `sizes` can run more than once in an attempt, so such a result is built once per node under its own lock, holds nothing of an attempt or a position, calls nothing of the loop while it is built, and reports its bytes. It runs on the loop's pool, where an edit waits behind it, so its longest stretch is measured.
 - **`B`, a reduction that ends in an output, is accepted for when `O.steps` nears.** One ordinary link after an exact reduction, with the step count taken from the reduction and not from the output node. First `N5` measures composite to output fused over stored `Y5`s, which needs nothing new and lets the steps share storage.
   - **What `A`'s check means for it.** An output has one step, so a composite-to-output form over several steps whose pass is on the Step axis repeats once: it is refused by name, where it would have drawn step 0 alone. Until `B`, such a form names each step's element itself.
-- **`D`, a store for kept coverage, is designed when `R`'s GPU half nears.** The starting form: at instantiation the loop hands a work at most one completed store to read and one new store to fill. Nobody waits for either, either may be missing, and the new one is visible only after the frame's last accepted verdict. Open: the new store is sized from a learned capacity, and what an overflow there does. The CPU executor's records can be kept in host memory without it.
+- **`D`, a store for kept coverage, is not built for now.** The coordinator and `N5` left it out on 2026-12-22; "Kept entries", the store that began as this request, serves blurred pictures alone and says what would bring coverage back. The CPU member keeps its last finished step in host memory without it.
 
 ### Publishing inside the frame's unit
 
@@ -481,6 +483,58 @@ Agreed with the frame loop's plan author and `C12`'s writer; no code yet. The lo
 **What it touches here:** a unit's one product becomes a list (`Unit::product`), with the walk's stopping rule, the units' order, the produced slots, the segment rule and the retry's record of what each unit continues.
 
 **Tests:** the bytes and keys of hosted, separate and kept agree; the `p` and `q` case above and the separate unit that needs a hosted product each end with separate units; eight views with rising demands need one retry; a unit hosting 8 views charges the recycled unit's bytes less one view.
+
+### Kept entries (request `D`)
+
+*Accepted by `C12`'s writer on 2026-12-22, with the answers of the advisor, the frame loop's plan author and render-research folded in.*
+
+**What it is for.** The blurred pictures of `C2`'s paint and effects design (sections 2 and 4): many small results a frame, their sizes counted exactly on the CPU, each found by its content. A node's product does not fit them: it is keyed whole, so one moving shadow would redraw the fifty beside it, and a second frame that wants it waits for the first.
+
+**The form: small entries in write-once pages.** An *entry* is a run of bytes with a content key. A *page* is one `gpu::Product` with one byte component. A frame that lacks entries writes the ones it may keep into one new page a node, and the page never changes afterwards. An index in the store maps each key to a page and an offset. No memory is ever written by one frame while another reads it, so trust, pins, failure and synchronisation are those a product has today.
+
+**One frame's path:**
+1. An implementation states, per frame, the entries it can use: key and size, each key once. The statement is a function of the node and the frame's data alone, so the loop can read it from a description before there is an instance, as it does the keys of shared products. The key holds the content, the client's layout version and the render epoch, since one store serves every job of a daemon's life.
+2. The instance asks the store for a node's entries in one call, when the walk reaches the node, and so from the picture inward. A node that makes pictures for another is asked only for those its readers still have to draw.
+3. Each entry is answered in one of three ways. *Found:* its page is trusted, and the instance holds the page from that moment. *Make and keep:* nobody else is making it, so this attempt is noted as its maker and writes it into its new page. *Make for this frame:* it goes into a frame-local slot. The same passes write both, and a selector in the stream data says which.
+4. Every reader finds an entry by page number and offset in stream data. The pages a node reads are ordinary read-only slots, at most 16 a node, the ones that hold the most of its entries first.
+5. A node whose entries are all found is not lowered: no pass, no slot, no CPU work.
+
+**Gathering.** Entries that arrive one at a time leave a page each. When a node's entries lie in more than 16 pages, one attempt becomes the maker of every entry outside the 8 fullest pages and makes them again into one page. Remaking only the entries of the 17th page would move them to another page of their own, and every later frame would do it again. An attempt that finds another already gathering reads 16 pages and draws only the rest for itself. The numbers 16 and 8 are tuning.
+
+**Binding, each with its reason:**
+- **Where an entry lies never reaches a byte, a key or a capacity.** Page, offset and the found/made answers are in stream data and bindings only. An entry holds no address and no reference to another entry. A reader's product key comes from the entries' content keys.
+- **Only trusted pages are found, and nobody waits.** Trusted means that every submission that wrote the page is final and clean, after the frame's last accepted verdict. A key another attempt is making is answered *make for this frame*. No attempt ever waits for a page, so pages add no edge to the loop's wait graph. This holds inside an attempt too: where two of its units need the same missing entry, the second makes its own copy, so a page never orders units.
+- **No room is an answer, not a wait.** The loop checks the store's own limit and evicts what is idle. If there is still no room, the entries go to the frame-local slot in the same call, before the frame's reservation is worked out. There is no ticket and nobody is revoked. *While the winner waits for derived room or for the device, no page is asked of the layer at all:* a make the device refuses puts everybody's makes in one queue, and one that succeeds takes the memory the winner waits for.
+- **Admission is exact.** The store is a child of the derived budget with a fixed limit, set when the engine is made, so the loop always knows its bound. What a frame makes for itself is in its own reservation: the exact sum of what it was not given. The forecast before the ask takes the sum of all its entries.
+- **Pages never count towards ending a job.** An attempt that would be judged too large while it uses pages starts again with none, on the path the capacity margin already has (`Event::flag`, `Effect::lastAsk`). In that round it makes everything for itself, so what it needs is the exact sum. The core also knows which attempts hold pages, or it could end a job by name while a parked attempt still held the memory that would have saved it.
+- **An attempt's answers hold for the attempt, retries included.** A retry keeps the found pages, whose entries it was sized without, and makes a new page in place of the one its failed predecessor wrote.
+- **A page never fails a frame, and stands or falls with the unit that wrote it.** The verdict's `reject` does not count a page. If its unit is retried, for whatever reason, the page is dropped; a page written by a producer unit that stands is kept when only the frame's unit retries. A page's size is the exact sum of its entries, so none can turn out too small.
+
+**Left out: `N5`'s kept coverage,** which on the L4 would shorten GPU work the encoder already hides (a fresh picture of the dense illustration takes about 0.5 ms at 1080p and 1.2 at 4K, one encoder 1.1 and 2.2 ms). A measurement would bring it back, with a lookup of the nearest kept frame and a page of learned size: a GPU member on the Mac, where the frame waits for the GPU, or a scene in which `N5`'s last pass takes most of a frame that the encoder does not limit.
+
+**Which store.** The loop's product store, not its resident store; the frame loop's plan author agrees. A page is made by a recording, charged to the derived budget, and lost for good when evicted. The resident store is built on the opposite facts: a range has a loader, so it can be loaded again at any time, a frame's whole set must be there before its instance is made, and an attempt waits for it. So there is no third store.
+
+**Claims: none in the core, and no new state in the model.** The core's claims exist because somebody waits on them. Here the maker of an entry is a field of the engine's index, under the lock `resolve` already holds, and an attempt that dies takes its unfinished entries with it. The core learns four small things: a unit that writes a page asks for its trust as a producer unit does, and only then is the page offered; an attempt holds pages; no page is made while the winner waits; the last ask uses none.
+
+**Which entries are kept** changes speed only, and is the loop's rule for products taken entry by entry. A master job keeps an entry that another described position names, or that an earlier position made; an edit job keeps all. Eviction takes pages and products in one order: first what no described position wants, and among those the one unused the longest. A page goes whole, its live entries with it; nothing copies them out in the first version.
+
+**Waiting for a first copy is not in the first version.** The advisor expects a picture to stay the same either for a whole shot (scenery, rigid objects, the shading on a character's parts) or for one frame (the glow or shadow of a jointed character in motion, cloth, a focus pull). Neither gains from waiting, except at a cut, where every frame in flight makes the new shot's pictures. The record's count of entries made more than once decides whether a later version lets an attempt that is not the winner wait for a page while it holds nothing, as it does for a product. That would need the model.
+
+**Alternative not taken:** one permanent buffer of fixed blocks that frames fill in place. It packs better and allocates nothing while running. But one buffer would be written and read by frames in flight at once, which no declared access describes, so the layer could neither order nor check it, and a block reused too early would be a wrong picture with no error. It is worth another look if making a page costs too much, or if half-dead pages cost hits; both are counted.
+
+**Who builds what:**
+- *Here:* the statement of entries on an implementation, the batch call on `Resolver`, the two slots, a port form that hands a node's entries to its readers, the walk's rule for a node that lacks nothing, the retry rule, `LocalResolver`'s version, the checks. It needs from "Publishing inside the frame's unit" only that a unit may write several products; that part is built first and serves both. None of that section's other rules bind a page, since nobody waits for one.
+- *The frame loop:* the index, the limit, eviction, the model's worlds, and the figures in the record. One of them counts the entries made more than once while a first copy was in flight. Its half follows the engine that lives as long as the daemon (its plan, `M3`'s third PR).
+- *The clients:* keys, kernels, and what the entries hold. Pictures are bytes, not textures: the paint design reads cells by whole numbers and interpolates in the shader, loading a tile's cells once. A cell is 16 bits a channel, with one channel where the content has one colour and four elsewhere. A picture kept in blocks is several entries, each complete with its own border. The key of an outer picture contains the keys of the inner ones it draws.
+- *The layer:* nothing.
+
+**Tests.** The bytes agree, through `pld_graph_reuse_check`, with every entry found, none found, a fixed scatter of them found, every page refused, pages evicted by force, and entries placed in another order across other pages. The check-only fills cover a page's unwritten bytes. A frame that lacks nothing records no pass of the node. Sixty entries that arrive one a frame end in a bounded number of pages, and no entry is made again on every frame. An entry whose content changes every frame leaves no page in a master job, and the record shows it. In the model: two frames that lack the same entry both finish without waiting; a rejected frame's page is never found; a mutant that offers a page before its trust is red; the winner's product is refused beside a parked attempt's page; no page is made while the winner waits; a frame that fits only with no pages ends well.
+
+**To measure first,** since it could change the form, on the L4:
+- *The host time of the batch call* at 350 entries (the 90th percentile of single imported illustrations) and at 1,000 (a scene with several passes; the worst single illustration has 600). The case that matters most is a frame that finds them all, which is every frame of a pan or a push-in. The paint design allows 0.2 ms of host time a frame for everything it adds.
+- *The host time of making a page.*
+- *A cut to a new scene.* A master has up to 26 frames in flight and none waits, so all of them may make the same 350 pictures. Show the frame times across the cut. If that costs a frame 1 ms, it is about 26 ms a shot, against 200 to 700 ms of rendering for a shot of 3 to 6 seconds.
+- *The frame that gathers:* its GPU time beside its neighbours', in a scene that builds up over 60 frames.
 
 ### Smaller open rows
 
