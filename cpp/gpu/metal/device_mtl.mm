@@ -396,7 +396,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
@@ -733,12 +733,12 @@ private:
     };
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
+    std::map<StampKey, uint64_t> stampsDone;
+    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (whose,
     // value in ns, commit index) until it is settled; kept without timestamps only while an older one is unsettled.
     struct Tracked {
         brackets::Submission sub;
-        std::vector<uint32_t> passes;
+        std::vector<StampKey> stamps;
         std::vector<uint64_t> values;
         bool settled = false;
     };
@@ -2034,7 +2034,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             for (Piece& p : list.pieces) {
                 if (!p.empty) commits.back().push_back(p.cmd), p.committed = true;
                 if (p.timestamp) {
-                    t.passes.push_back(list.timestamps[stamp++].first);
+                    t.stamps.push_back({rec->serial, s.recording, list.timestamps[stamp++].first});
                     t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
                     afterTimestamp.back() = true;
                     commits.emplace_back();
@@ -2163,10 +2163,10 @@ void MtlBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t MtlBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t MtlBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    if (auto it = stampsDone.find({serial, pass}); it != stampsDone.end()) return it->second;
-    auto t = tracked.find(serial);
+    if (auto it = stampsDone.find(k); it != stampsDone.end()) return it->second;
+    auto t = tracked.find(k.serial);
     return t != tracked.end() && !t->second.settled ? kTimestampNotYet : 0;
 }
 
@@ -2176,7 +2176,7 @@ void MtlBackend::settleBrackets() {
     Serial oldestOpen = ~Serial(0);
     for (auto it = tracked.begin(); it != tracked.end(); ++it) {
         Tracked& t = it->second;
-        if (t.settled || t.passes.empty()) continue;
+        if (t.settled || t.stamps.empty()) continue;
         if (!t.sub.complete) {
             oldestOpen = std::min(oldestOpen, it->first);
             continue;
@@ -2189,12 +2189,12 @@ void MtlBackend::settleBrackets() {
             oldestOpen = std::min(oldestOpen, it->first);
             continue;
         }
-        for (size_t i = 0; i < t.passes.size(); ++i)
-            if (!(*refused)[i] && t.values[i]) stampsDone[{it->first, t.passes[i]}] = t.values[i];
+        for (size_t i = 0; i < t.stamps.size(); ++i)
+            if (!(*refused)[i] && t.values[i]) stampsDone[t.stamps[i]] = t.values[i];
         t.settled = true;
     }
     for (auto it = tracked.begin(); it != tracked.end() && it->first < oldestOpen;)
-        it = it->second.sub.complete && (it->second.settled || it->second.passes.empty()) ? tracked.erase(it)
+        it = it->second.sub.complete && (it->second.settled || it->second.stamps.empty()) ? tracked.erase(it)
                                                                                            : std::next(it);
     while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
 }
@@ -2277,24 +2277,25 @@ void MtlBackend::complete() {
         }
         const bool failed = !errs.empty();
         // Its timestamps, read before the core reads them at delivery.
-        std::vector<std::pair<uint32_t, uint32_t>> entries;
+        std::vector<std::pair<StampKey, uint32_t>> entries;
         for (const SegmentRec& s : f->rec->segments)
             for (const auto& n : s.native)
-                if (n) entries.insert(entries.end(), static_cast<MtlList&>(*n).timestamps.begin(),
-                                      static_cast<MtlList&>(*n).timestamps.end());
+                if (n)
+                    for (auto [pass, e] : static_cast<MtlList&>(*n).timestamps)
+                        entries.push_back({{serial, s.recording, pass}, e});
         {
             // Read, then given out only once their brackets are checked (settleBrackets): none for a failed one.
             std::lock_guard<std::mutex> l(m);
             Tracked& t = tracked[serial];
-            std::map<uint32_t, uint64_t> byPass;
+            std::map<StampKey, uint64_t> read;
             size_t unwritten = 0;
-            for (auto [pass, e] : entries) {
+            for (const auto& [key, e] : entries) {
                 NSData* d = [tsHeaps[e / kHeapEntries] resolveCounterRange:NSMakeRange(e % kHeapEntries, 1)];
                 uint64_t v = 0;
                 if (d.length >= sizeof(MTL4TimestampHeapEntry))
                     v = static_cast<const MTL4TimestampHeapEntry*>(d.bytes)->timestamp;
                 unwritten += v == 0;  // an invalidated entry reads 0: never written (cpp/rhi's rule, carried)
-                byPass[pass] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
+                read[key] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
             }
             // A submission whose timestamps were not all written publishes none of them, and the device reports it
             // (an error counted against the submission, which still completes): a bracket check that holds says
@@ -2307,15 +2308,15 @@ void MtlBackend::complete() {
                 x.text = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
                        " timestamps of submission " + std::to_string(serial) + " were not written";
                 errs.push_back(std::move(x));
-                for (auto& [pass, v] : byPass) v = 0;
+                for (auto& [key, v] : read) v = 0;
             }
             t.values.clear();
-            for (uint32_t pass : t.passes) t.values.push_back(byPass.count(pass) ? byPass[pass] : 0);
+            for (const StampKey& key : t.stamps) t.values.push_back(read.count(key) ? read[key] : 0);
             t.sub.times = c.times;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
-            if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
+            if (failed) t.stamps.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
         }
         // The feedback's host times are seconds of the host clock steady_clock reads (mach absolute time).

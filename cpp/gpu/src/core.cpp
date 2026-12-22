@@ -4802,7 +4802,7 @@ std::span<const std::byte> RecordingImpl::readbackLocked(uint32_t slot) const {
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
     DeviceLock l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
-    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
+    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp({timestampSerial[pass], id_, pass});
     if (!timestamps[pass]) return std::nullopt;
     return timestamps[pass];
 }
@@ -7476,7 +7476,7 @@ void DeviceImpl::pump() {
                     for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
                         for (uint32_t p = g.lists[li].firstPass; p < g.lists[li].firstPass + g.lists[li].passCount; ++p)
                             if (g.passes[p].kind == PassKind::Timestamp)
-                                rec->timestamps[p] = backend_->timestamp(serial, p), rec->timestampSerial[p] = serial;
+                                rec->timestamps[p] = backend_->timestamp({serial, rec->id_, p}), rec->timestampSerial[p] = serial;
                 }
             }
             if (!d.empty()) {
