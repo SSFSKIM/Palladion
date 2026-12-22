@@ -170,6 +170,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
   settings.shutter_steps = steps;
   require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
           "expected 4x AgX to sRGB");
+  if (mode == "passes") source::rate::time_nodes(preset);
   std::string why;
   auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
   require(resolved.has_value(), why);
@@ -258,7 +259,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
 int main(int argc, char** argv) try {
   require((argc >= 9 && argc <= 10) || argc == 13, "usage: pld-first-3d PACKAGE OUTPUT FIRST COUNT WIDTH HEIGHT STEPS "
                                   "trace|lavapipe|hardware|default-contraction|old-encode|both or "
-                                  "verify|lavapipe|rate|profile plain|regions [POOL_THREADS WINDOW QUEUE_MS] or long plain|kept");
+                                  "verify|lavapipe|rate|profile|passes plain|regions [POOL_THREADS WINDOW QUEUE_MS] or long plain|kept");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
   const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
@@ -268,7 +269,7 @@ int main(int argc, char** argv) try {
   const U pool = argc == 13 ? number(argv[10]) : 3, window = argc == 13 ? number(argv[11]) : 3,
           queueMs = argc == 13 ? number(argv[12]) : 4;
   require(pool && window && queueMs, "the loop needs a pool thread, a frame in flight and room on the queue");
-  const bool timed = mode == "rate" || mode == "profile";
+  const bool timed = mode == "rate" || mode == "profile" || mode == "passes";
   // The long job runs on the CPU executor: its question is the loop's own cost as a job grows. Its arms differ in the
   // product store only: plain, a store of a few frames, as at 1080p on a 24 GB device; kept, one that never fills.
   const bool lengthy = mode == "long";
@@ -287,7 +288,7 @@ int main(int argc, char** argv) try {
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
   options.validation = !trace && !timed && !lengthy;
-  options.submissionTiming = mode == "profile";
+  options.submissionTiming = mode == "profile" || mode == "passes";
   if (mode == "lavapipe" || lengthy) options.adapter = "llvmpipe";
   // About six frames of eight views, at 64 bytes a pixel for so small a view.
   if (lengthy)

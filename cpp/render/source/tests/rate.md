@@ -128,6 +128,15 @@ frame, one frame's charge, the budget they share, allocations), then its speed, 
 `estimated/one frame` is the GPU time the loop expects of a unit, by which it fills the
 queue, beside the median frame's measured time.
 
+## Which node
+
+At the end of a case plain runs once more with the graph's own timestamps around each
+node, and `nodes` gives the median frame's GPU ms: the views, the composite and the output
+encoding apart. It runs in program order, so the sum is not a production frame. A recycled
+view cannot be timed this way, so regions is not, nor 4K at eight steps, where plain does not fit.
+Today's renderer gives its own passes: `step3d` contains the ones listed after it but `composite`.
+Its copy out is not among them.
+
 ## The long job
 
 A cost that grows with the length of a job cannot show in 96 frames. `--long`

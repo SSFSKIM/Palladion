@@ -1,7 +1,6 @@
 // A whole 2D video on the new core, as raw RGBA8 in memory: the third row of video.py. See video.md.
 #include <algorithm>
 #include <charconv>
-#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -11,8 +10,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
-#include <utility>
 #include <vector>
 
 #include "fixed_store.h"
@@ -78,111 +75,6 @@ class Counted final : public loop::JobSource {
   std::uint64_t builds_ = 0;
 };
 
-// GPU time by node, from the graph's own timestamps (its tuning `timed`, which runs each unit in program order, so the
-// total is not a production frame's). The unit with the output is named by its passes' labels; one that publishes a
-// product has only that product's node in it.
-class PassTimes {
- public:
-  explicit PassTimes(gpu::Device& device) : device_(device) {}
-  // After Facts, whose hooks it calls.
-  void hook(loop::EngineOptions& options) {
-    options.heldSlotOf = [this, before = std::move(options.heldSlotOf)](const graph::Unit& unit, U chosen) {
-      std::vector<Bracket> found;
-      std::optional<U> open;
-      std::string name;
-      for (U p = 0; p < unit.passes.size(); ++p) {
-        if (unit.passes[p].kind == graph::PassSite::Kind::Work) {
-          if (open && name.empty()) name = unit.labels.passes.at(p);
-        } else if (unit.passes[p].kind == graph::PassSite::Kind::Timestamp) {
-          if (open) found.push_back({*std::exchange(open, std::nullopt), p, std::exchange(name, {})});
-          else open = p;
-        }
-      }
-      {
-        std::lock_guard l(m_);
-        shown_[std::this_thread::get_id()] = std::move(found);
-      }
-      return before(unit, chosen);
-    };
-    options.onOutputSlots = [this, before = std::move(options.onOutputSlots)](loop::AttemptId att, U round, const auto& s) {
-      {
-        std::lock_guard l(m_);
-        if (auto shown = shown_.extract(std::this_thread::get_id())) brackets_[att] = std::move(shown.mapped());
-      }
-      before(att, round, s);
-    };
-    options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
-      before(serial, segments);
-      std::lock_guard l(m_);
-      for (const auto& s : segments) {
-        if (s.segment) continue;
-        auto named = s.producer ? decltype(brackets_)::node_type{} : brackets_.extract(s.att);
-        waiting_.push_back({serial, s.pos, s.recording, named ? std::move(named.mapped()) : std::vector<Bracket>{}});
-      }
-      if (waiting_.size() >= 256) read(128);
-    };
-  }
-  void clear() {
-    std::lock_guard l(m_);
-    waiting_.clear(), spent_.clear();
-  }
-  // Once settled: per node, each frame's nanoseconds, 0 where it did not run.
-  std::string json(U count) {
-    std::lock_guard l(m_);
-    read(0);
-    require(!spent_.empty(), "no node was timed");
-    std::string out = ",\"node_ns\":{";
-    for (const auto& [name, frames] : spent_) {
-      if (out.back() != '{') out += ',';
-      out += "\"" + name + "\":[";
-      for (U i = 0; i < count; ++i) {
-        const auto it = frames.find(i);
-        out += (i ? "," : "") + std::to_string(it == frames.end() ? 0 : it->second);
-      }
-      out += ']';
-    }
-    return out + "}";
-  }
-
- private:
-  struct Bracket {
-    U open = 0, close = 0;
-    std::string name;
-  };
-  struct Waiting {
-    gpu::Serial serial;
-    U pos;
-    std::shared_ptr<gpu::Recording> recording;
-    std::vector<Bracket> brackets;  // empty: a unit that publishes a product
-  };
-  void read(std::size_t keep) {
-    for (; waiting_.size() > keep; waiting_.pop_front()) {
-      auto& w = waiting_.front();
-      device_.wait(w.serial);
-      if (w.brackets.empty()) {
-        std::optional<U> open;
-        for (U p = 0; p < 256; ++p)
-          if (w.recording->timestamp(p)) {
-            if (open) w.brackets.push_back({*std::exchange(open, std::nullopt), p, "published product"});
-            else open = p;
-          }
-      }
-      for (const auto& b : w.brackets) {
-        const auto from = w.recording->timestamp(b.open), to = w.recording->timestamp(b.close);
-        require(from && to && *to != gpu::kTimestampNotYet && *to >= *from, "a node's timestamps are missing");
-        spent_[b.name][w.pos] += *to - *from;
-      }
-    }
-  }
-
-  gpu::Device& device_;
-  std::mutex m_;
-  std::map<std::thread::id, std::vector<Bracket>> shown_;
-  std::map<loop::AttemptId, std::vector<Bracket>> brackets_;
-  std::deque<Waiting> waiting_;
-  std::map<std::string, std::map<U, std::uint64_t>> spent_;
-};
-
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, bool passes) {
   loop::EngineJob job;
   graph::Registry registry;
@@ -201,12 +93,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   settings.shutter_steps = 1;
   require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
           "expected 4x AgX to sRGB");
-  if (passes) {
-    auto timed = std::make_unique<schema::TuningEntryT>();
-    timed->name = "timed", timed->value = 1;
-    if (!preset.tuning) preset.tuning = std::make_unique<schema::TuningT>();
-    preset.tuning->entries.push_back(std::move(timed));
-  }
+  if (passes) rate::time_nodes(preset);
   std::string why;
   auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
   require(resolved.has_value(), why);
@@ -237,7 +124,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   std::optional<rate::GpuTimes> times;
   if (verify || profile) facts.emplace(device, options);
   if (profile) times.emplace(device), times->hook(options);
-  std::optional<PassTimes> nodes;
+  std::optional<rate::PassTimes> nodes;
   if (passes) nodes.emplace(device), nodes->hook(options);
   rate::LoopThreads threads;
   loop::Engine engine(device, options);
