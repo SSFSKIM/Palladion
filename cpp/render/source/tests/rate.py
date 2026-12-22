@@ -267,6 +267,11 @@ class Clocks:
                     memory_mhz=dict(low=min(memory), median=median(memory), most=max(most_memory)))
 
 
+def nodes(row):
+    """Median GPU ms of each node over the measured frames."""
+    return {name: median(spent) / 1e6 for name, spent in row["node_ns"].items()}
+
+
 def table(rows):
     """Aligned text; a missing figure is a dash."""
     def show(v):
@@ -379,7 +384,7 @@ def main():
         row = json.loads(path.read_text())
         if arm != "legacy" and [row["workers"], row["slots"], row["queue_ms"]] != settings:
             raise ValueError(f"{path.name}: ran with other settings")
-        if (row["arm"], row["mode"], row["width"], row["height"], row["count"]) != (kind, mode, width, height, COUNT):
+        if (row["arm"], "passes" if "node_ns" in row else row["mode"], row["width"], row["height"], row["count"]) != (kind, mode, width, height, COUNT):
             raise ValueError(f"{path.name}: wrong sample identity")
         return row
 
@@ -434,6 +439,13 @@ def main():
         print(json.dumps(data["pressure"]), flush=True)
         data["overview"] = [overview(arm, refs[arm], [b[arm] for b in data["blocks"]], data["profiles"][arm])
                             for arm in arms]
+        # Once more with the graph's timestamps around each node: in program order, which a recycled view refuses.
+        # Today's renderer names its own passes; `step3d` there contains the ones after it.
+        data["nodes"] = {arm: nodes(launch(arm, "passes", width, height, steps))
+                         for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]}
+        for arm, by_node in data["nodes"].items():
+            print(f"{arm}, GPU ms by node (median frame): " +
+                  ", ".join(f"{name} {ms:.3f}" for name, ms in by_node.items()), flush=True)
         print(f"{height}p, {steps} step{'s' * (steps > 1)}\n{table(data['overview'])}", flush=True)
         save()
 

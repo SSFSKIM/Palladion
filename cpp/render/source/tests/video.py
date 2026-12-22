@@ -87,8 +87,15 @@ def check_core(refs, package):
             raise ValueError("the new core left out frames")
 
 
+def default_settings():
+    """The first run's, a window of 16, the loop's planned default (twice a pool that leaves three CPUs) and beyond."""
+    cpus = os.cpu_count() or 4
+    planned = 2 * max(2, cpus - 3)
+    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS) for window in sorted({16, planned, 32}))]
+
+
 def nodes(row, kind):
-    """GPU ms of each node of the new core, for a new and for a held frame, and over all delivered frames."""
+    """GPU ms of each node, for a new and for a held frame, and over all delivered frames."""
     result = {}
     for name, spent in row["node_ns"].items():
         result[name] = {"every frame": sum(spent) / len(spent) / 1e6}
@@ -189,7 +196,7 @@ def main():
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
-                        default=[rate.FIRST_RUN, *rate.default_settings(1, 1080)],
+                        default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
@@ -306,13 +313,13 @@ def main():
 
         # Profiles first: one that cannot be read should fail before the timed blocks are spent.
         profiles = {shot: {row: sample(shot, row, "profile", 0) for row in rows} for shot in packages}
-        if core:  # which node a frame's GPU time goes to does not depend on the row
-            data["nodes"] = {}
-            for shot in packages:
-                got = launch(shot, next(iter(core)), "passes", width, height)
-                match(refs[shot][next(iter(core))], got)
-                data["nodes"][shot] = by_node = nodes(got, kinds(packages[shot]["keys"]))
-                print(f"{height} {shot}, GPU ms by node\n"
+        data["nodes"] = {shot: {} for shot in packages}
+        for shot in packages:
+            for row in dict.fromkeys((rows[0], *list(core)[:1])):  # where the time goes does not depend on the settings
+                got = launch(shot, row, "passes", width, height)
+                match(refs[shot][row], got)
+                data["nodes"][shot][row] = by_node = nodes(got, kinds(packages[shot]["keys"]))
+                print(f"{height} {shot} {row}, GPU ms by node\n"
                       + rate.table([{"node": name, **ms} for name, ms in by_node.items()]), flush=True)
         samples = {shot: {row: [] for row in rows} for shot in packages}
         for i, block in enumerate(schedule(list(packages), rows, args.blocks)):

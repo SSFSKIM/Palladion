@@ -85,8 +85,8 @@ must match each other's bytes, whatever their settings.
   split like `by_kind`. The frames in flight blur each change of kind by a window, so read it
   from a small window or a video of long holds. `loop_cpu_by_quarter` is the same over each
   quarter of the video, where a cost that grows with the job's length shows.
-- `nodes` is one more run of the new core's first row, with the graph's own timestamps around
-  each node: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
+- `nodes` is one more run of `draw` and of the new core's first row, with each renderer's own
+  timestamps around its passes or nodes: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
   frame (mean). It runs in program order, so its nodes add up to more than a production frame.
   A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed

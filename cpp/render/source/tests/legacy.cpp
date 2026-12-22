@@ -128,6 +128,8 @@ struct Stats {
   dl::RenderStats frames;
   rate::DriverMemory memory;  // during the measured stream
   std::string threads = "[]";
+  std::vector<std::array<std::uint64_t, frame::kPassCount>> passes;  // per frame, when they are timed
+  std::uint32_t passes_seen = 0;
 };
 
 // How a frame equal to the one before it is made. Every frame is delivered.
@@ -189,6 +191,12 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
       if (s.renders != 1) throw std::runtime_error("legacy profile excludes retries: frame rendered again");
       if (s.gpu_time != frame::GpuTime::Measured) throw std::runtime_error("missing legacy frame timestamps");
       stats.gpu_ns += s.gpu_ns;
+      if (stats.passes.size() <= next) stats.passes.resize(next + 1);
+      for (std::size_t p = 0; p < frame::kPassCount; ++p) {
+        if (s.passes[p].missing) throw std::runtime_error("missing legacy pass timestamps");
+        stats.passes[next][p] = s.passes[p].ns;
+        if (s.passes[p].measured) stats.passes_seen |= 1u << p;
+      }
     }
     stretch = repeated ? stretch + 1 : 1;
     const bool timed = profile && stretch <= kTimedPerStretch;
@@ -240,19 +248,31 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
 }  // namespace
 
 int main(int argc, char** argv) try {
-  const std::string mode = argc >= 9 ? argv[8] : "";
+  std::string mode = argc >= 9 ? argv[8] : "";
   // A row makes this a whole-video run: any frame rate, a start at frame
   // zero, and a small ring of host frames instead of all of them.
+<<<<<<< HEAD
   const std::string row = argc >= 10 ? argv[9] : "";
   if (argc < 8 || argc > 11 || (argc == 11 && mode != "verify") ||
       (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile") ||
       (argc >= 10 && row != "draw" && row != "reuse")) {
+=======
+  const std::string row = argc == 10 ? argv[9] : "";
+  if ((argc != 8 && argc != 9 && argc != 10) ||
+      (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile" && mode != "passes") ||
+      (argc == 10 && row != "draw" && row != "reuse")) {
+>>>>>>> c12/n4-classroom-rate
     std::cerr << "usage: " << argv[0]
               << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile [draw|reuse [write:FD]]]\n";
     return 2;
   }
+<<<<<<< HEAD
   std::optional<rate::Pixels> pixels;  // a whole video's, for the new core's program to compare
   if (argc == 11) pixels.emplace(argv[10]);
+=======
+  const bool passes = mode == "passes";  // a profile with every pass timed, which itself costs GPU time
+  if (passes) mode = "profile";
+>>>>>>> c12/n4-classroom-rate
   constexpr std::uint32_t warm = 6, ring = 16;
   const std::int64_t first = number(argv[3], "FIRST_FRAME", true);
   if (!mode.empty() && row.empty() && first < warm) throw std::runtime_error("need six preceding warm frames");
@@ -308,6 +328,7 @@ int main(int argc, char** argv) try {
   {
     frame::FrameOptions opts;
     opts.profile = mode == "profile";
+    if (passes) opts.passes = frame::kAllPasses;
     if (opts.profile && !caps.timestamps) throw std::runtime_error("legacy GPU timestamps unsupported");
     dl::RenderDelegate delegate(*device, preview(caps, width, height, steps), opts);
     std::cerr << "package=" << package->container().package_hash.hex() << " preset=" << delegate.preset().key.hex()
@@ -359,6 +380,18 @@ int main(int argc, char** argv) try {
     std::string extra = ",\"driver_allocations\":" + std::to_string(stats.memory.allocations) +
                         ",\"driver_frees\":" + std::to_string(stats.memory.frees) +
                         ",\"driver_bytes\":" + std::to_string(stats.memory.bytes) + ",\"threads\":" + stats.threads;
+    if (passes) {
+      stats.passes.resize(count);
+      extra += ",\"node_ns\":{";
+      for (std::size_t p = 0; p < frame::kPassCount; ++p) {
+        if (!(stats.passes_seen >> p & 1)) continue;
+        if (extra.back() != '{') extra += ',';
+        extra += "\"" + std::string(frame::pass_name(frame::Pass(p))) + "\":[";
+        for (std::size_t i = 0; i < count; ++i) extra += (i ? "," : "") + std::to_string(stats.passes[i][p]);
+        extra += ']';
+      }
+      extra += '}';
+    }
     if (!row.empty())
       extra += ",\"row\":\"" + row + "\",\"drawn\":" + std::to_string(stats.frames.rendered) +
                ",\"reused\":" + std::to_string(stats.frames.reused) +
