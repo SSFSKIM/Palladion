@@ -11,6 +11,7 @@ code of each package's own.
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
+- requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
 - a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
@@ -288,6 +289,33 @@ def main() -> int:
         p = run("frame", packages["both"], "--preset", "preview", "--size", "854x480", "--frame", 60, "--png", odd)
         hold(p.returncode == 0 and picture(odd).shape == (480, 854, 4),
              f"a picture of a size no video has {p.stderr.strip()[-200:]}")
+        # The daemon keeps its engine, with the meshes, the products and the buffer sizes of what came before.
+        other = scene("edited", SOLID + BOTH.replace("a box, moved", "a box, edited") + RUN)
+        asked = [(command, of, size) for command, of, size in
+                 (("frame", packages["both"], a.size), ("frame", other, a.size), ("sheet", packages["shapes"], a.size),
+                  ("frame", packages["bowl"], "854x480"), ("master", other, a.size), ("sheet", other, "320x180"))]
+
+        def answer(k: int, its: dict) -> bytes:
+            command, of, size = asked[k]
+            out = scratch / f"answer.{'mkv' if command == 'master' else 'png'}"
+            where = {"frame": ("--no-cache", "--frame", 60, "--png"), "sheet": ("--no-cache", "--out"),
+                     "master": ("--sink", "readback", "--no-cache", "--out")}[command]
+            p = run(command, of, "--preset", "preview", "--size", size, *where, out, env=its)
+            if p.returncode:
+                hold(False, f"{command} {of.name}: {p.stderr.strip()[-300:]}")
+                return b""
+            return (pixels(out) if command == "master" else picture(out)).tobytes()
+
+        new = []
+        for k in range(len(asked)):
+            its, _, _ = daemon(f"new{k}")
+            new.append(answer(k, its))
+            run("daemon", "stop", env=its)
+        before = pid(env)
+        turns = [answer(k, env) == new[k] != b"" for k in (*range(len(asked)), *reversed(range(len(asked))))]
+        hold(all(turns) and len(set(new)) == len(new) and pid(env) == before,
+             f"pictures, sheets and a video of four packages in turn, one of them edited, are a new daemon's ({turns.count(True)} of "
+             f"{len(turns)})")
         for command in (("render", packages["shapes"], "--entity", "--out", scratch / "ids"),
                         ("pick", packages["shapes"], "--frame", 0, "--at", "5,5")):
             p = run(*command)
