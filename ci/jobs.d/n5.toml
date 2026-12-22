@@ -48,11 +48,13 @@ timeout = 20
 name = "n5-supply"
 hosts = ["mac", "l4"]
 needs = ["build"]
-blobs = "ci/blobs/n5-pairs.json"
 timed = true
 run = '''set -eu
+P=$(mktemp -d)
+trap 'rm -rf "$P"' EXIT
+python3 cpp/render/coverage2d/tests/packages.py "$P"
 for height in 1080 2160; do
-  tools/measure build/release/bin/pld-n5-supply cost $height 16 3 "$PALLADION_GATE_BLOBS"/*.pldn
+  tools/measure build/release/bin/pld-n5-supply cost $height 16 3 "$P"/*.pldn
 done'''
 timeout = 40
 
@@ -64,10 +66,12 @@ timeout = 40
 name = "n5-reuse"
 hosts = ["mac", "l4"]
 needs = ["build"]
-blobs = "ci/blobs/n5-pairs.json"
 run = '''set -eu
+P=$(mktemp -d)
+trap 'rm -rf "$P"' EXIT
+python3 cpp/render/coverage2d/tests/packages.py "$P"
 for run in "copy 1080 8" "evict 1080 1" "check 1080 8"; do
-  build/release/bin/pld-n5-reuse $run "$PALLADION_GATE_BLOBS"/*.pldn
+  build/release/bin/pld-n5-reuse $run "$P"/*.pldn
 done'''
 timeout = 30
 
@@ -77,9 +81,11 @@ timeout = 30
 name = "n5-cpu-pairs"
 hosts = ["mac", "l4"]
 needs = ["build"]
-blobs = "ci/blobs/n5-pairs.json"
 timed = true
 run = '''set -eu
-build/release/bin/pld-n5-cpu-pairs check "$PALLADION_GATE_BLOBS"
-tools/measure build/release/bin/pld-n5-cpu-pairs cost "$PALLADION_GATE_BLOBS"'''
+P=$(mktemp -d)
+trap 'rm -rf "$P"' EXIT
+python3 cpp/render/coverage2d/tests/packages.py "$P"
+build/release/bin/pld-n5-cpu-pairs check "$P"
+tools/measure build/release/bin/pld-n5-cpu-pairs cost "$P"'''
 timeout = 10

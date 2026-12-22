@@ -20,12 +20,28 @@ struct CpuBytes {
   size_t index, words, paint;
 };
 
+// What a reader of a tile's record will loop over, noted while it is drawn
+// and copied with it, so that nobody walks the records to find out.
+struct TileCounts {
+  uint32_t entries : 31;
+  uint32_t edged : 1;  // any of them
+  uint16_t simple;     // pixels touched by one entry
+  uint16_t complex;    // complex pixels
+  uint32_t masks;      // over the complex pixels, the entries touching each
+  uint32_t deepest;    // the most of them at one pixel
+  bool operator==(const TileCounts&) const = default;
+};
+static_assert(sizeof(TileCounts) == 16);
+
 class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
   Coverage view() const && = delete;
   std::span<const Paint> paints() const & { return paints_; }
   std::span<const Paint> paints() const && = delete;
+  // By tile. Those of an empty tile are not set.
+  std::span<const TileCounts> counts() const & { return {counts_.get(), index_.size()}; }
+  std::span<const TileCounts> counts() const && = delete;
   // False: every key is zero, so they equal any other keyless frame's.
   // Never look up in, or from, such a step.
   bool keyed() const { return keyed_; }
@@ -49,6 +65,7 @@ class CpuStep {
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
+  std::unique_ptr<TileCounts[]> counts_;
 };
 
 // One stream's reuse, shared by its workers. Holds one finished step, the
@@ -92,8 +109,9 @@ class CpuReuse {
 
 class CpuExecutor {
  public:
-  // `outlines`: one store for all the workers of a render. Without one
-  // every stroke is expanded afresh, to the same bytes.
+  // `outlines`: one store for all the workers of a render, used for frames
+  // that bring none. Without one every stroke is expanded afresh, to the
+  // same bytes.
   explicit CpuExecutor(int threads = 1, std::shared_ptr<OutlineStore> outlines = nullptr);
   ~CpuExecutor();
 
@@ -116,10 +134,12 @@ struct CpuProfile {
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
+// Workers can outlive a render, so the render's stores come with its frames.
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
-           float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr);
+           float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
+           std::shared_ptr<OutlineStore> outlines = nullptr);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;
