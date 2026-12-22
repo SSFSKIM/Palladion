@@ -282,6 +282,7 @@ class Axes(Owner, CoordinateSystem):
     from the plot to a number line."""
 
     x_name = y_name = None  # the objects `names=` made
+    _room = None
 
     RIGID = False
     # Manim's Axes is a VGroup (`class Axes(VGroup, CoordinateSystem)`, coordinate_systems.py
@@ -327,6 +328,8 @@ class Axes(Owner, CoordinateSystem):
         self.shift(-self.coords_to_point(*lines_center_point))
         if fit is not None:
             self._finish_fit(fit, within is not None)
+        if within is not None:  # the area, and where the x axis began in it, for what else goes in it
+            self._room = within, np.array(self.x_axis.get_start(), dtype=float)[:2]
 
         if any(views):
             self._live_ranges = self._fitted = True

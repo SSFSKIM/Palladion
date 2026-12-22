@@ -81,6 +81,12 @@ class Area:
         type scale, by the same rule: its type stays readable. `P.Flex` sets several texts
         out in the room there is, and `P.Axes(within=area)` draws axes to its size.
 
+        **A number that follows a value**, on its own or in such a group, keeps the room of the
+        widest value its `value_range` allows, and grows away from the edge it keeps
+        (`edge_to_fix`, the left). A row or a stack with one in it is a group:
+
+            row = area.place(P.VGroup(P.Text("left"), P.DecimalNumber(v.value, value_range=(0, 100))).arrange(P.RIGHT))
+
         **A shape or an image** larger than the area is made smaller until it is inside,
         with a warning, however much that takes; one that fits keeps its size."""
         from .fitting import place

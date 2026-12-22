@@ -1,0 +1,586 @@
+"""Labels beside the curves they name. Where each stands is `beside.choose`'s; what is drawn, `ink`'s.
+
+A label's place is a number, and it stays there: a curve may be revealed, faded and restyled, and
+the whole plot moved with its labels, but a curve that leaves its label stops the build. Where no
+curve and nothing to keep clear of follows a value, the places are found as the labels are made.
+Else they are found at the compile, when it is known how far each value goes, and are kept in
+stores the labels read (as `columns` keeps its places).
+"""
+
+from __future__ import annotations
+
+import math
+import numbers
+import warnings
+from collections.abc import Mapping
+
+import numpy as np
+
+from palladion.core import Equation, Text, Tracker
+from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import plain_reads
+from palladion.mobject.frame import authored
+from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.typeset import Typeset
+from palladion.mobject.values import as_point, split_constant
+from palladion.tex.matrix import KeyedGroup
+from palladion.theme.constants import DL, DOWN, LEFT, RIGHT, UP, UR
+
+from .areas import Area
+from .beside import Curve, Mark, NoPlace, Wish, choose, to_curve, to_mark
+from .columns import _named, _numbers, _one_shift, _returns, _same, _stands
+from .fitting import SMALLEST, AreaFitWarning, _box, _check_numbers, _kept_room
+from .ink import Later, Reads, Unread, line_of, mark_of, pieces, reach_of
+
+_AT = "start", "end", "crest"
+_SIDES = {tuple(v): name for v, name in ((UP, "P.UP"), (DOWN, "P.DOWN"), (LEFT, "P.LEFT"), (RIGHT, "P.RIGHT"))}
+_STILL = ("Give a still plot of the shape as the curve, {ax.plot(shape): label} or P.ParametricFunction(shape, ...): "
+          "it need not be in the scene")
+_PLACING = "translation", "rotation", "angle", "scale", "geometry"
+
+
+class CurveLabels(KeyedGroup):
+    """Labels beside the curves they name, each where it reads as its own curve's.
+
+        names = P.CurveLabels({slow: P.MathTex("k=1", color=P.BLUE),
+                               fast: P.MathTex("k=4", color=P.RED)}, within=ax)
+        scene.play(P.Create(slow), P.FadeIn(names[slow]))
+
+    `labels` maps curves to labels, or is a list of `(curve, label)` pairs. A curve is a plot, a
+    `ParametricFunction`, a line, an arc, any object drawn as a line. A label is any object
+    made of text, equations, numbers and shapes; a number that follows a value says how far it
+    goes (`value_range=`), so that its room is kept.
+
+    `within` is the axes the curves are drawn on, or an area of the page. In axes the labels stay
+    in the room the axes have, and off their lines, ticks, numbers and names.
+
+    **Where a label stands.** `buff` from its curve, and at least that from every other curve and
+    label, and from everything in `clear_of`; nearer its own curve than any other. Beside the crest
+    of curves that rise and come down, else near the end, on one side for the whole family where
+    that is clear, in the open where there is a choice. Between curves that run close together a
+    label may stand nearer to them, at a third of `buff`, and the labels are drawn smaller, down to
+    85%, with a warning. Where that is not enough the build stops and says what is in the way of
+    which label.
+
+    `at` says where along the curve: "start", "end", "crest", or a share of its length from 0 to 1.
+    `side` says on which side: `P.UP`, `P.DOWN`, `P.LEFT`, `P.RIGHT`. Each is one for all the labels
+    or a dict by curve, `at={fast: "start"}`; a label may slide by its own length from `at`.
+
+    **A label stays where it is.** It keeps clear of the whole of each curve, so it can be shown
+    before its curve is drawn, by `Create` or by a value the curve reads (`t_range=(0, u.value)`,
+    or `f(s * u.value)`): its place is then known when the scene is built, not before. Fade and
+    restyle the curves and labels as you like, and move the plot with its labels as one,
+    `P.VGroup(ax, *curves, names).animate.shift(P.UP)`. A curve that bends or moves away from
+    its label stops the build: name its moving end with `P.LabelColumn`, or label the shape
+    it has while the label shows, `{ax.plot(final_shape): label}`, a curve that need not be in the scene.
+
+    `names[curve]` is that curve's label. Place the plot first and make the labels last.
+    """
+
+    def __init__(self, labels, within, *, at=None, side=None, clear_of=(), buff: float = .12, key: str | None = None):
+        super().__init__(key=key)
+        self._plan = _Plan(_pairs(labels), within, at, side, clear_of, buff)
+        self.add(*self._plan.labels)
+        for label in self._plan.labels:
+            label._curve_plan = self._plan
+            for m in label.get_family():  # it may be shown without the others, and in parts
+                if m.node is not None and getattr(m, "_settle_form", None) is None:
+                    m._settle_form = self._plan.settle
+
+    def __getitem__(self, which):
+        if isinstance(which, (int, np.integer, slice)):
+            return super().__getitem__(which)
+        for curve, label in zip(self._plan.curves, self._plan.labels):
+            if which is curve or which is label:
+                return self._submobjects[self._plan.labels.index(label)]
+        raise KeyError(f"{which!r} is neither a curve nor a label of these")
+
+
+def _pairs(labels) -> list:
+    if isinstance(labels, Mapping):
+        labels = labels.items()
+    pairs = []
+    for pair in labels:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise TypeError(f"CurveLabels takes {{curve: label}} or (curve, label) pairs, not {pair!r}")
+        curve, label = pair
+        if not isinstance(curve, Mobject) or is_view(curve) or isinstance(curve, Typeset):
+            raise TypeError(f"a curve is an object drawn as a line, such as ax.plot(f), not {curve!r}")
+        if not isinstance(label, Mobject) or is_view(label):
+            hint = f": write P.Text({label!r})" if isinstance(label, str) else ""
+            raise TypeError(f"a label is an object, not {label!r}{hint}")
+        for other, name in pairs:
+            if other is curve:
+                raise ValueError(f"CurveLabels has two labels for one curve, {_named(name)} and {_named(label)}: put "
+                                 "them in one label, P.VGroup(a, b).arrange()")
+            if name is label:
+                raise ValueError(f"CurveLabels has {_named(label)} for two curves: give each its own, a copy() of it")
+        for n in _numbers(label):
+            if n.value_tracker is not None and n.value_range is None:
+                raise ValueError(f"CurveLabels: {_named(label)} holds a number that changes, and room is kept for the "
+                                 "widest it can be: say how far it goes, P.DecimalNumber(value, value_range=(low, high))")
+        pairs.append((curve, label))
+    if not pairs:
+        raise ValueError("CurveLabels needs at least one label")
+    return pairs
+
+
+class _Plan:
+    """The curves, their labels and what they keep clear of, which the labels' copies share."""
+
+    def __init__(self, pairs, within, at, side, clear_of, buff):
+        self.site, clear_of = call_site(), [clear_of] if isinstance(clear_of, Mobject) else list(clear_of)
+        self.curves, self.labels = [c for c, _ in pairs], [n for _, n in pairs]
+        if not isinstance(within, Area) and not _is_axes(within):
+            raise TypeError(f"CurveLabels: within= is the axes the curves are drawn on or an area, page.area(\"name\"), "
+                            f"not {within!r}")
+        if not isinstance(buff, numbers.Real) or not 0 < buff < math.inf:
+            raise ValueError(f"buff is a distance in scene units, above 0, not {buff!r}")
+        for m in clear_of:
+            if not isinstance(m, Mobject) or is_view(m):
+                raise TypeError(f"clear_of= is the objects the labels keep off, not {m!r}")
+        self.within, self.buff, self.clear_of = within, float(buff), clear_of
+        self.wishes = [Wish(a, s) for a, s in zip(self._each("at", at, _at), self._each("side", side, _side))]
+        rooms = [self._kept(label) for label in self.labels]
+        self.sizes = [tuple(room[2:] - room[:2]) for room in rooms]
+        # From the middle of the room a label keeps to the label's own: not one, where a number in it grows.
+        self.off = [(b[:2] + b[2:] - room[:2] - room[2:]) / 2 for b, room in zip(map(_box, self.labels), rooms)]
+        self.live = [any(n.value_tracker is not None for n in _numbers(label)) for label in self.labels]
+        self.stores, self._asked, self.state = None, None, None
+        script = plain_reads.HOOK[0]
+        scene = None if script is None else script._scene()
+        self.played = [] if scene is None else list(scene._plays)  # what a read made here has seen
+        try:
+            found = self._look(Reads())
+        except Later:
+            self.stores = [Tracker(label="place") for _ in self.labels]
+            for t in self.stores:
+                t.found_at_build = True
+            for label, t in zip(self.labels, self.stores):
+                self._put(label, (t.read("value", 0), t.read("value", 1)), 1.)
+        except Unread as e:
+            raise ValueError(f"CurveLabels: {e}") from None
+        else:
+            places, scale = self._choose(*found, "CurveLabels")
+            for label, place, off in zip(self.labels, places, self.off):
+                self._put(label, place + scale * off, scale)
+            self.state = self._state(*found[:2])
+        self.stood = [_stands(m) for label in self.labels for m in label.get_family() if m.node is not None]
+
+    def _each(self, name, given, check) -> list:
+        if not isinstance(given, Mapping):
+            return [check(given)] * len(self.curves)
+        for c in given:
+            if all(c is not own for own in self.curves):
+                raise KeyError(f"{name}= has {c!r}, which is none of the curves labelled")
+        return [check(next((v for c, v in given.items() if c is own), None)) for own in self.curves]
+
+    def _put(self, label, place, scale) -> None:
+        """Its middle at `place`, as the values it follows start."""
+        if scale != 1.:
+            label.scale(scale)
+        box = _box(label)
+        label.shift(as_point([place[k] - float(box[k] + box[k + 2]) / 2 for k in (0, 1)]))
+
+    def _kept(self, label) -> np.ndarray:
+        """The box a label needs, with every number in it as wide as it can be."""
+        _check_numbers(label, self.site, "CurveLabels")
+        try:
+            room = _kept_room(label)
+        except (NotImplementedError, TypeError, ValueError) as e:
+            raise ValueError(f"CurveLabels cannot measure {_named(label)}: {e}") from None
+        if not np.isfinite(room).all() or np.any(room[2:] <= room[:2]):
+            raise ValueError(f"CurveLabels cannot measure {_named(label)}: give a label that draws something")
+        return room
+
+    # -- what is drawn -----------------------------------------------------------------------
+    def _called(self, k: int) -> str:
+        key = getattr(self.curves[k], "key", None)
+        return f"the curve {key!r}" if key else f"the curve of {_named(self.labels[k])}"
+
+    def _look(self, reads: Reads) -> tuple:
+        """The curves, what else is drawn and the room there is."""
+        room, marks = self._room(reads)
+        curves = []
+        for k, curve in enumerate(self.curves):
+            try:
+                runs, whole = line_of(curve, reads, room)
+            except Unread as e:
+                raise Unread(f"{self._called(k)} cannot be read before the scene plays: {e}. {_STILL}") from None
+            if (by := self._carried(curve, self._called(k), reads)).any():
+                runs, whole = line_of(curve, reads, _shifted(room, -by))
+            if not whole:
+                raise Unread(f"{self._called(k)} does not only grow along itself as the values it follows change: it "
+                             f"bends or moves, and {_named(self.labels[k])} would stay where it is. Name a point of it "
+                             f"that moves with P.LabelColumn([(point, label)]), or keep the label for one of its "
+                             f"shapes: {_STILL}")
+            if not runs:
+                raise Unread(f"{self._called(k)} draws nothing in {self._where()}: nothing there can carry "
+                             f"{_named(self.labels[k])}")
+            curves.append(Curve(self._called(k), [run + by for run in runs], reach_of(curve, reads)))
+        return curves, marks, room
+
+    def _carried(self, mob, name, reads: Reads) -> np.ndarray:
+        """How far the plays so far have shifted `mob`, for labels made after them."""
+        if reads.known or not self.played:
+            return np.zeros(2)
+        now = np.array([mob.get_corner(c) for c in (DL, UR)], dtype=float)
+        with plain_reads.Off():
+            base = np.array([mob.get_corner(c) for c in (DL, UR)], dtype=float)
+        by = now - base
+        if np.abs(by[0] - by[1]).max() > 1e-6:
+            raise Unread(_played_on(name))
+        return by[0, :2]
+
+    def _where(self) -> str:
+        return self.within._label() if isinstance(self.within, Area) else "the axes"
+
+    def _room(self, reads) -> tuple:
+        named = []
+        if isinstance(self.within, Area):
+            room = tuple(float(v) for v in (self.within.x0, self.within.y0, self.within.x1, self.within.y1))
+        else:
+            named = [(*part, self.within) for part in _parts_of_axes(self.within)]
+            boxes = [mark_of("", parts, reads, (-1e3, -1e3, 1e3, 1e3)) for _, parts, _ in named]
+            by = self._carried(self.within, "the plot", reads)
+            at = np.concatenate([b.boxes.reshape(-1, 2) for b in boxes] + [b.points for b in boxes]) + by
+            room = (*at.min(axis=0), *at.max(axis=0))
+            fitted = getattr(self.within, "_room", None)
+            if fitted is not None:  # the area the axes were made for, where they stand now
+                area, corner = fitted
+                with plain_reads.Off():
+                    off = np.asarray(self.within.x_axis.get_start(), dtype=float)[:2] - corner + by
+                room = (min(room[0], area.x0 + off[0]), min(room[1], area.y0 + off[1]),
+                        max(room[2], area.x1 + off[0]), max(room[3], area.y1 + off[1]))
+        for m in self.clear_of:
+            named += [(*part, m) for part in (_parts_of_axes(m) if _is_axes(m) else [(_called(m), pieces(m))])]
+        marks = []
+        for name, parts, whole in named:
+            by = self._carried(whole, name, reads)
+            try:
+                mark = mark_of(name, parts, reads, _shifted(room, -by))
+                marks.append(Mark(name, mark.points + by, mark.reach, [f + by for f in mark.fills],
+                                  mark.boxes + np.tile(by, 2)))
+            except Unread as e:
+                raise Unread(f"{name} cannot be kept clear of: {e}. Name in its place a still object that covers "
+                             "where it goes; it need not be in the scene") from None
+        return room, marks
+
+    # -- the places --------------------------------------------------------------------------
+    def _choose(self, curves, marks, room, who) -> tuple:
+        """The labels' middles and the scale they are drawn at, 1 where there is room."""
+        smallest = 1. if any(self.live) else SMALLEST
+        tries = [(1., 2), *([(.92, 2), (smallest, 2)] if smallest < 1 else []), (smallest, 3)]
+        for scale, closest in tries:
+            try:
+                places = choose(curves, [(w * scale, h * scale) for w, h in self.sizes], room, marks, self.buff,
+                                self.wishes, closest)
+            except NoPlace as e:
+                last = e
+                continue
+            if scale != 1.:
+                warnings.warn_explicit(AreaFitWarning(
+                    f"{who}: {self._refused(last, brief=True)}, so the labels are drawn at {scale:g} of their size"),
+                    AreaFitWarning, *self.site)
+            return places, scale
+        for scale in (.75, .65, .55):  # what to write instead
+            try:
+                choose(curves, [(w * scale, h * scale) for w, h in self.sizes], room, marks, self.buff, self.wishes, 3)
+            except NoPlace:
+                continue
+            raise ValueError(f"{who}: {self._refused(last)}. All of them fit at {scale:g} of their size")
+        raise ValueError(f"{who}: {self._refused(last)}")
+
+    def _refused(self, e: NoPlace, brief: bool = False) -> str:
+        label, curve, wish = _named(self.labels[e.which]), self._called(e.which), self.wishes[e.which]
+        if e.blocks and e.blocks[0][0] == "crest":
+            return (f'{curve} has no crest to put {label} at: it does not rise and come down again in {self._where()}. '
+                    'Give at="end", at="start" or a share of its length')
+        asked = " and ".join(([] if wish.at is None else [f"at={wish.at!r}"])
+                             + ([] if wish.side is None else [f"side={_SIDES[wish.side]}"]))
+        said = f"no clear place for {label} beside {curve}" + (f" with {asked}" if asked else "")
+        if brief:
+            return said
+        names = [n or f"the edge of {self._where()}" for n, _ in e.blocks[:3]]
+        if e.alone:
+            why = "it has places, but the labels of " + _listed(names) + " need them"
+        elif names:
+            why = "in its way are " + _listed(names)
+        else:
+            why = "its curve runs the other way there"
+        first = "Leave out what is asked, or give" if asked else "Give"
+        return (f"{said}: {why}. {first} smaller type or shorter labels, fewer curves in one plot, or more room; or name "
+                f"a point of the curve in the margin, P.LabelColumn([(point, label)], within=area)")
+
+    # -- at the compile ------------------------------------------------------------------------
+    def settle(self, compiler) -> None:
+        """Finds the places that waited for the timeline, and checks that no curve leaves its label.
+        Asked by every part of a label the scene reaches, and done once in a compile."""
+        done = vars(compiler).setdefault("_curve_labels_settled", set())
+        if id(self) in done:
+            return
+        done.add(id(self))
+        who = f"CurveLabels (made at {self.site[0]}:{self.site[1]})"
+        if self.stores is not None and any(
+                len(a) != len(b) or not all(map(_same, a, b)) for a, b in zip(self.stood, (
+                    _stands(m) for label in self.labels for m in label.get_family() if m.node is not None))):
+            raise ValueError(f"{who}: a label was moved after the labels were made, or its size changed. A curve among "
+                             "these is drawn by a value, so their places are found when the scene is built: place the "
+                             "plot first and make the labels last, and say where one stands with at= and side=")
+        held = {id(h) for h in compiler._declaring_handles()}
+        shown = [label for label in self.labels if any(id(m) in held for m in label.get_family())]
+        try:
+            moved = self._refuse_moves(compiler, shown, who)
+            if moved and self.stores is None:
+                return  # the plot was moved, and then the labels were made for where it is
+            if moved:
+                raise ValueError(f"{who}: {moved}, and the places of these labels are found when the scene is built, a "
+                                 "curve among them being drawn by a value: make the labels before the first play")
+            found = self._look(Reads(compiler))
+        except Unread as e:
+            raise ValueError(f"{who}: {e}") from None
+        if self.stores is None:
+            self._check_still(*found, who)
+            return
+        curves, marks, room = found
+        asked = [room, *((c.reach, [a.tobytes() for a in c.runs]) for c in curves),
+                 *((m.reach, m.points.tobytes(), m.boxes.tobytes(), [f.tobytes() for f in m.fills]) for m in marks)]
+        if self._asked is None or self._asked[0] != asked:
+            self._asked = asked, self._choose(*found, who)
+        places, scale = self._asked[1]
+        compiler.core.enroll(*self.stores)
+        for t, place, off in zip(self.stores, places, self.off):
+            t.value = tuple(map(float, place + scale * off))
+        if scale != 1.:
+            for label in self.labels:
+                for node in _tops(label):  # about the store, which is the label's middle
+                    compiler.core.enroll(node)
+                    moved = [split_constant(v) for v in authored(node, "translation")]
+                    node.translation = tuple(c * scale if e is None else e + c * scale for e, c in moved)
+                    node.scale = tuple(v * scale for v in authored(node, "scale"))
+
+    def _state(self, curves, marks) -> list:
+        """Where everything is, from the first label: the same for as long as it all moves as one."""
+        at = np.array([np.asarray(n.get_corner(c), dtype=float)[:2] for n in self.labels for c in (DL, UR)])
+        return [a - at[0] for a in (at, *(r for c in curves for r in c.runs), *(m.points for m in marks),
+                                    *(m.boxes.reshape(-1, 2) for m in marks), *(f for m in marks for f in m.fills))] + [
+            np.array([c.reach for c in curves]), np.array([m.reach for m in marks])]
+
+    def _check_still(self, curves, marks, room, who) -> None:
+        """Refuses labels that something was moved or drawn wider under, or that were moved, after
+        they were made."""
+        now = self._state(curves, marks)
+        if len(now) == len(self.state) and all(a.shape == b.shape and np.allclose(a, b, atol=1e-6)
+                                               for a, b in zip(now, self.state)):
+            return
+        for k, label in enumerate(self.labels):
+            at = np.asarray(label.get_center(), dtype=float)[None, :2]
+            half = np.array([[label.width / 2, label.height / 2]], dtype=float)
+            own = to_curve(at, half, curves[k])[0]
+            gaps = [(to_curve(at, half, c)[0], c.name) for j, c in enumerate(curves) if j != k]
+            near = [name for gap, name in gaps if gap <= own] + [m.name for m in marks if to_mark(at, half, m)[0] < .02]
+            if own < .02 or own > 3 * self.buff or near:
+                what = (f"now touches {near[0]} or is nearer to it" if near else
+                        "now touches its curve" if own < .02 else "is no longer beside its curve")
+                if any(len(a) != len(b) or np.any(a > b + 1e-6) for a, b in zip(now[-2:], self.state[-2:])):
+                    raise ValueError(f"{who}: {_named(label)} {what}: a line is drawn wider after the labels were made. "
+                                     "Give the labels more room, buff=, or make them for the wide line")
+                raise ValueError(f"{who}: {_named(label)} {what}: something was moved after the labels were made. "
+                                 "Place the plot and what is on it first and make the labels last, or move them all as "
+                                 "one, P.VGroup(ax, *curves, names)")
+
+    def _refuse_moves(self, compiler, shown, who) -> str | None:
+        """Every animation that moves a curve, or a thing to keep clear of, moves the labels with
+        it, or finds them gone. Says what an animation played before the labels were made moves."""
+        from palladion.timeline.animation import played
+
+        seen, before = {id(played(p)) for p in self.played}, None
+        things = [(self._called(k), c) for k, c in enumerate(self.curves)]
+        things += [(_called(m), m) for m in ([] if isinstance(self.within, Area) else [self.within]) + self.clear_of]
+        moves = [(name, m, _movers(compiler, m)) for name, m in things]
+        for label in shown:
+            own = _movers(compiler, label)
+            for name, m, movers in moves:
+                for key, item in movers.items():
+                    if seen and _within(compiler, item, seen):
+                        if key[0] == "morph" or _turns(compiler, item, m):
+                            raise ValueError(f"{who}: {_played_on(name)}: {type(item).__name__} at "
+                                             f"{item.site[0]}:{item.site[1]}")
+                        before = f"{type(item).__name__} at {item.site[0]}:{item.site[1]} moves {name} first"
+                        continue
+                    if key not in own and not _gone(compiler, label, item):
+                        verb = "changes the shape of" if key[0] == "morph" else "moves"
+                        raise ValueError(
+                            f"{who}: {type(item).__name__} at {item.site[0]}:{item.site[1]} {verb} {name}, and "
+                            f"{_named(label)} would stay where it is. Move them as one, P.VGroup(ax, *curves, "
+                            "names).animate.shift(...), or fade the label out by then, and make another for what "
+                            "comes after")
+                for key, item in own.items():
+                    if key not in movers and m is self.curves[self.labels.index(label)]:
+                        raise ValueError(
+                            f"{who}: {type(item).__name__} at {item.site[0]}:{item.site[1]} moves {_named(label)} away "
+                            f"from {name}. Move them as one, P.VGroup(ax, *curves, names).animate.shift(...)")
+        return before
+
+
+# -- the axes ----------------------------------------------------------------------------------
+
+def _is_axes(mob) -> bool:
+    return isinstance(mob, Mobject) and not is_view(mob) and all(hasattr(mob, a) for a in ("x_axis", "y_axis", "c2p"))
+
+
+def _parts_of_axes(ax) -> list:
+    """What axes draw that a label keeps off, by name, in `pieces`: a plane's background lines are
+    not among it."""
+    axes = ax.x_axis, ax.y_axis
+    text = [p for axis in axes for t in (getattr(axis, "numbers", None), getattr(axis, "labels", None)) if t is not None
+            for p in pieces(t)]
+    held = {id(p) for p in text}
+    out = [("the lines of the axes", [p for axis in axes for p in pieces(axis) if id(p) not in held]),
+           ("the numbers of the axes", text)]
+    for name in (getattr(ax, "x_name", None), getattr(ax, "y_name", None)):
+        if name is not None:
+            out.append((f"the name of the axis, {_called(name)}", pieces(name)))
+    if (more := getattr(ax, "axis_labels", None)) is not None:
+        out.append(("the names of the axes", pieces(more)))
+    return out
+
+
+def _shifted(room, by) -> tuple:
+    return room[0] + by[0], room[1] + by[1], room[2] + by[0], room[3] + by[1]
+
+
+def _called(mob) -> str:
+    if isinstance(mob, Typeset):
+        return _named(mob).removeprefix("the label ")
+    key = getattr(mob, "key", None)
+    return f"the {type(mob).__name__} {key!r}" if key else f"the {type(mob).__name__}"
+
+
+def _listed(names) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _at(v):
+    if v is None or v in _AT:
+        return v
+    if isinstance(v, str) or not isinstance(v, numbers.Real) or not 0 <= v <= 1:
+        raise ValueError(f'at={v!r}: "start", "end", "crest" or a share of the curve\'s length, from 0 to 1')
+    return float(v)
+
+
+def _side(v):
+    if v is None:
+        return None
+    side = tuple(np.asarray(v, dtype=float))
+    if side not in _SIDES:
+        raise ValueError(f"side is P.UP, P.DOWN, P.LEFT or P.RIGHT, not {v!r}")
+    return side
+
+
+# -- what the timeline does ----------------------------------------------------------------------
+
+def _tops(label) -> list:
+    """The nodes that carry a label's drawing, each under no other of them."""
+    nodes = {id(n): n for n in family_nodes([label], "CurveLabels")}
+    return [n for n in nodes.values() if n.parent is None or id(n.parent) not in nodes]
+
+
+def _nodes(mobs) -> dict:
+    """The nodes `mobs` are drawn by, down to a text's own and not its letters', by id."""
+    out, stack = {}, family_nodes(mobs, "CurveLabels")
+    while stack:
+        n = stack.pop()
+        if id(n) not in out:
+            out[id(n)] = n
+            if not isinstance(n, (Text, Equation)):
+                stack += n.children
+    return out
+
+
+def _movers(compiler, mob) -> dict:
+    """The animations that move `mob` or change its shape, each under what it does: two plain
+    shifts by one vector over the same frames are one move."""
+    from palladion.morph.fade import FadeTransform
+    from palladion.morph.kin import TransformFromCopy
+    from palladion.morph.matching import TransformMatchingShapes
+    from palladion.morph.morphing import Morphing
+
+    nodes = _nodes([mob])
+    for n in list(nodes.values()):
+        while (n := n.parent) is not None:
+            nodes[id(n)] = n
+    out = {}
+    for node in nodes.values():
+        for prop in _PLACING:
+            for item in compiler.writers(node, prop) if hasattr(type(node), prop) else ():
+                if not _returns(item):
+                    out[_move(compiler, item)] = item
+    for item in compiler.items:
+        if isinstance(item, (Morphing, FadeTransform, TransformMatchingShapes)) and not isinstance(item, TransformFromCopy):
+            if nodes.keys() & _nodes(item.mobjects[:1]).keys():
+                out["morph", id(item)] = item
+    return out
+
+
+def _played_on(name) -> str:
+    return (f"{name} was scaled, turned or bent by a play before these labels were made: make them before that play, and "
+            "animate them with the plot")
+
+
+def _turns(compiler, item, mob) -> bool:
+    """Whether an animation does more to `mob` than shift it."""
+    nodes = list(_nodes([mob]).values())
+    for n in nodes[:]:
+        while (n := n.parent) is not None:
+            nodes.append(n)
+    return any(w is item for n in nodes for prop in _PLACING[1:] if hasattr(type(n), prop) for w in compiler.writers(n, prop))
+
+
+def _within(compiler, item, plays) -> bool:
+    """Whether an animation is one of `plays` or inside one."""
+    while item is not None and id(item) not in plays:
+        place = compiler.places.get(id(item))
+        item = None if place is None else place.parent
+    return item is not None
+
+
+def _move(compiler, item) -> tuple:
+    by, _ = _one_shift(compiler, item)
+    if by is None or any(not isinstance(v, (int, float)) for v in by):
+        return "move", id(item)
+    try:
+        frames = compiler.solved_frame(item, "start"), compiler.solved_frame(item, "end")
+    except (DiagnosticError, NotImplementedError, RuntimeError, ValueError):
+        return "move", id(item)
+    return "shift", tuple(round(float(v), 9) for v in by), frames, item.rate_func
+
+
+def _gone(compiler, label, item) -> bool:
+    """Whether the label, every part of it, has left the screen by the end of `item`, for good."""
+    return all(_part_gone(compiler, part, item) for part in pieces(label) or [label])
+
+
+def _part_gone(compiler, label, item) -> bool:
+    from palladion.timeline.animation import manim_flags
+
+    mine, off, on = _nodes([label]).keys(), [], []
+    for other in compiler.items:
+        introduces, removes = manim_flags(other)
+        if (introduces or removes) and mine & _nodes(other.mobjects).keys():
+            try:
+                (off if removes else on).append(compiler.solved_frame(other, "end" if removes else "start"))
+            except (DiagnosticError, NotImplementedError, RuntimeError, ValueError):
+                return removes
+    if not off:
+        return False
+    try:
+        end = compiler.solved_frame(item, "end")
+    except (DiagnosticError, NotImplementedError, RuntimeError, ValueError):
+        return True
+    left = [f for f in off if f <= end]
+    return bool(left) and not any(f >= max(left) for f in on)
+
+
+__all__ = ["CurveLabels"]
