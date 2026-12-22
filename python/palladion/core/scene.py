@@ -841,14 +841,16 @@ class _Emitter:
             if n is None:
                 fb.GroupStart(b)
                 return fb.NodeKind.Group, fb.GroupEnd(b)
-        if isinstance(n, N.Path):
+        # A timeline can settle a Path to ExprPath's tuple of coordinates
+        # once clips are known. Keep the node (its key, reads and tracks).
+        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
             data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
                                                           (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
-        if isinstance(n, N.ExprPath):
+        if isinstance(n, (N.Path, N.ExprPath)):
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
