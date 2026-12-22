@@ -198,6 +198,11 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
   larger, the order stays open. Pixels of switched-off arms are wrong on
   purpose. The arms with everything on must first repeat 3.16 / 6.10 ms for
   `W-illus-flat`'s P6 within 5%, or the run is void.
+- **Clocks:** the arms differ in load, so a card that lowers its clocks on the
+  light ones would fake a phase's cost. Run it with clocks held at maximum.
+  The script samples them every 100 ms into `OUT.jsonl.clocks`. If the memory
+  clock, or the core clock beyond a few percent, differs between arms, the
+  run is void.
 
 From this branch's worktree:
 
@@ -515,38 +520,30 @@ between 1080p and 4K. So a wholly empty
 
 **Those times leave out the bus.** The spike wrote device-local memory; a
 Readback slot on the L4 prefers cached host memory
-(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`). Measured there by
-gpu-driven-rendering's pair (`1516a36c0`, job `n4-loop-output-pair`, medians
-of 8), whole output pass from a stored picture, in ms:
+(`cpp/gpu/vulkan/device_vk.cpp`, `MemKind::Readback`). **What a store there
+costs is not known.** gpu-driven-rendering's two runs (`1516a36c0`,
+`68436b0c2`, job `n4-loop-output-pair`) submit one dispatch and then check it
+on the CPU, and the card seems to have changed clocks in between. In the
+second run the same arm at the same size moves in steps of about two: direct
+RGBA8, sparse 1080p, took 0.64, 1.63, 3.29, 6.57 and 13.1 ms in different
+laps. Nothing here rests on either run. The advisor repeats it with clocks
+held.
 
-| Sparse picture | Bytes | Stored straight to host | Device-local, then one copy |
-|---|---|---|---|
-| RGBA8, 1080p / 4K | 8.3 / 33.2 MB | 1.61 / 6.51 | 0.69 / 4.09 |
-| NV12, 1080p / 4K | 3.1 / 12.4 MB | 0.25 / 3.4 | 0.34 / 4.4 |
+**G's first arm on the L4 still writes the fused output to device memory and
+copies it once,** for RGBA8 and NV12 alike, now as a choice and not a finding:
+a tile's NV12 rows are only 16 bytes long, and the copy leaves the shader
+free. Direct stores from tiles are the second arm. An output the GPU encodes
+itself never crosses the bus.
 
-The fused output reads no picture, so only the cost of the destination
-carries over.
+Prices until then: no destination charge for device memory, and the copy is
+not a compute cost. For stores into host memory charge 0.2 ns a byte for
+RGBA8 and 0.4 for NV12 in E, S, C32 and P6. These are allowances.
 
-- **What a direct store costs depends on its shape, not only on its bytes.**
-  RGBA8 takes 0.195 ns a byte at both sizes, dense or sparse. At that rate
-  the 1080p NV12 would need 0.61 ms, and it took 0.25 with all its shading.
-  Per word stored a gap remains (0.78 against 0.32 ns). What differs is that the RGBA8 kernel
-  is 8×8 threads, so its rows come in runs of 32 bytes, and the NV12 kernel
-  is 64×1, with runs of 256. That the runs are the cause is an inference;
-  no arm has varied them alone.
-- **A 16×16 tile of fused NV12 has runs of 16 bytes,** shorter than either.
-  If a run is what costs (6.3 ns each, from RGBA8), direct stores take up to
-  1.2 / 4.9 ms a frame at 1080p / 4K. A copy takes at most 0.083 ns a byte
-  (the whole 0.69 ms), or about 0.26 / 1.0 ms.
-
-**So G's first arm on the L4 writes the fused output to device memory and
-copies it once, for RGBA8 and NV12 alike.** The pair's win for direct NV12
-belongs to a kernel that writes long rows. Direct stores from tiles stay a
-second arm. An output the GPU encodes itself never crosses the bus.
-
-Prices: no destination charge for device memory, and the copy is not a
-compute cost. For stores into host memory charge 0.2 ns a byte for RGBA8 and
-0.4 for NV12 in E, S, C32 and P6. The earlier 0.125 was too low.
+**Light frames in the spike may have the same fault.** It submits each frame
+20 times back to back and drops the first ten. That is about 39 ms of work
+before the illustration samples, but only about 3 ms for `W-math` at 1080p,
+and less for an empty frame. Repeat the empty-tile and `W-math` rows with
+clocks held before relying on them.
 
 **How: a tile list, not a fill.**
 

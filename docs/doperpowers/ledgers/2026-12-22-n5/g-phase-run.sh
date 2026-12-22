@@ -18,6 +18,7 @@
 # The chain from 9 to 0 gives each phase as "only up to this one". 0 less one arm gives "all minus this one", where a
 # phase can go alone: 1, 0x1000. Taking A out (2) takes B2 with it. The profile rows are the second view of A, B1 and
 # B2: cycles of thread 0 from barrier to barrier, in a kernel with counters, so their shares count and not their sum.
+# Hold the clocks at maximum for the run. OUT.jsonl.clocks has them every 100 ms; arms at different clocks void it.
 set -euo pipefail
 [ $# -eq 3 ] || { sed -n '2,8p' "$0"; exit 2; }
 bin=$1 data=$2 out=$3
@@ -27,7 +28,13 @@ sha=$(sha256sum "$bin" | cut -c1-16) token=$(cat /proc/sys/kernel/random/boot_id
 echo "bin $sha, $(date -u +%H:%M:%SZ)"
 nvidia-smi --query-gpu=name,driver_version,clocks.sm,temperature.gpu --format=csv,noheader
 nvidia-smi --query-compute-apps=pid,name --format=csv,noheader
+: > "$out.clocks"
+nvidia-smi --query-gpu=timestamp,pstate,clocks.sm,clocks.mem,pcie.link.gen.current,utilization.gpu \
+  --format=csv,noheader,nounits -lms 100 >> "$out.clocks" &
+sampler=$!
+trap 'kill "$sampler" 2>/dev/null || true' EXIT
 arm() {  # file frames knob round
+  echo "$(date '+%Y/%m/%d %H:%M:%S.%3N'), arm $1 k$3 r$4" >> "$out.clocks"
   "$bin" time "$data/$1.pdl" --workload "$1/k$3/r$4" --scales 1,2 --frames "$2" --batch 1 --sustain 20 --cpu-reps 1 \
     --no-bs --commit "$sha" --token "$token" --knob "$3" >> "$out"
 }
@@ -39,4 +46,6 @@ for spec in "W-illus-flat every:6" "W-illus-flat-paint 1" "S-60k 0,4"; do
   "$bin" profile "$data/$f.pdl" --workload "$f/profile" --scales 1,2 --frames "${fr/every:6/0,24,48}" --no-bs >> "$out"
   echo "$f done, $(date -u +%H:%M:%SZ)"
 done
+kill -0 "$sampler" 2>/dev/null || { echo "the clock sampler stopped: void"; exit 1; }
 echo "$(grep -c '^{' "$out") rows in $out"
+echo "busy samples by memory clock:"; grep -v arm "$out.clocks" | awk -F', ' '$6 > 0 {n[$4]++} END {for (c in n) print c, n[c]}'
