@@ -46,20 +46,19 @@
 # beside them, recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused
 # chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
-# and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
+# and KosmicKrisp on the mini, Vulkan on the L4, software Vulkan (the lock's lavapipe) on linux. Through
+# cpp/graph/check/run_graph_check.sh, which runs N2's
 # run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/) after clearing every inherited validation,
 # executor, selection and GTEST_* override and every VK_* variable but the two layer search paths (the Khronos layer's
 # environment settings outrank the testkit's own), and fails by name unless the binary's listing succeeded and each of
 # the role's executors ran and completed and passed every GraphCheck test it lists (a skip fails). Its output and
 # graph-check.log carry each executor's name and validation mode, and no absolute path or NAME=value assignment.
-# linux is not a host of this job yet: the lock's lavapipe loads some 8-bit unorm texels one unit in the last place off
-# the correctly rounded code / 255 that the pointwise model and the fused forms across an 8-bit product compute, so the
-# cases on those fail there. The script is ready for it: on that role alone it requires the lock's cpu-vulkan extra and
-# runs lavapipe from the manifest the install's environment gives as PALLADION_LAVAPIPE_ICD, failing by name where either
-# is absent.
+# On linux, lavapipe alone: on that role alone the script requires the lock's cpu-vulkan extra and runs lavapipe from the
+# manifest the install's environment gives as PALLADION_LAVAPIPE_ICD, failing by name where either is absent.
+# There it stays on demand (`tools/gate run graph-check --host linux`).
 # Proposed for premerge once M3 has landed, after one untimed run on each host it names.
 name = "graph-check"
-hosts = ["mac", "l4"]
+hosts = ["mac", "l4", "linux"]
 needs = ["build"]
 run = 'cpp/graph/check/run_graph_check.sh check build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 30
