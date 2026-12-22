@@ -72,7 +72,7 @@ It is also where the engine's shading gets the form that later steps need: refle
 ### Binding
 
 - **`[binding — one material, both stages]`** A material returns a description of scattering and of emission at a surface point, with its footprint passed in. One engine function evaluates that description for one lamp or for the sky, and every caller loops over the lamps with it: the shading kernel, the fold of glass, motion blur's resolve (root `C5`, `C12`'s `B14`). A function that returned the light of all lamps could not serve Phase 2's path tracer, which has to sample and weigh the scattering, and a second copy of the shading would be what that tracer has to replace.
-- **`[binding — a frame is a pure function of its time]`** Nothing reads an earlier or a later frame. What is made once and kept (shadow depth of still things, a blurred sky, a fill's colour) is a product under a key of its inputs, and dropping it changes no byte (root `I3`, `C12`'s `NX6`). What such a product covers follows from the package alone, never from the frames a job asked for, and its inputs are parameters of the node in each frame that reads it. A shadow map's grid does not depend on which things are still or on what a shot shows, and a caster that starts to move changes no byte of the others' shadows. A fill found by averaging is found at a named instant of the package.
+- **`[binding — a frame is a pure function of its time]`** Nothing reads an earlier or a later frame. What is made once and kept (shadow depth of still things, a blurred sky, a fill's colour) is a product under a key of its inputs, and dropping it changes no byte (root `I3`, `C12`'s `NX6`). What such a product covers follows from the package alone, never from the frames a job asked for, and its inputs are parameters of the node in each frame that reads it. A shadow map's grid does not depend on which things are still or on what a shot shows, and a caster that starts to move changes no byte of the others' shadows. A fill's colour is found at build.
 - **`[binding — a shadow does not travel with a surface]`** Light that has met its shadow is never looked up along a surface's motion, unless the frame's description shows that no lamp, caster or receiver concerned changes relative to the others within the shutter. Where it shows that, the product may be formed at once and the lamps summed. Elsewhere what a lamp would give and how much of it arrives stay separable, stored or computed again, and how much arrives is asked at several moments of the shutter. The same holds for sky and fill with their occlusion. For motion blur a pixel is still only when its surface, its lamps, its material and what can shade it all are. A filter against grain works on how much arrives, surface by surface, never on the finished picture, so ink over 3D keeps its exact rule (`C12`'s item 6a).
 - **`[binding — how much arrives is a mean over the pixel]`** Multisampling smooths the edges of triangles only. A shadow's edge that crosses a flat floor would get one yes or no a pixel, and would step and crawl. So the shading passes the surface point's change per pixel to the function that asks how much arrives, and that function averages over at least a pixel's footprint, whatever the mechanism.
 - **`[binding — lamps have units and shapes]`** A sun has an angle, a lamp a size and a power, a sky a direction, all in the physical units of root `I4`, so that Phase 2's path tracer lights the same package. A fill is an artist's light: a colour stated per scene, darkened by occlusion. It is a node of its own and never disguised as a physical lamp, because a path tracer leaves it out where it computes bounced light itself.
@@ -125,7 +125,7 @@ The same maps over directions of the sky could give the sky's light with its occ
 
 **Occlusion** from the depth picture (GTAO) on both machines first. Its known faults are the pop at the picture's edge (draw a margin round the picture, or fade there) and halos round thin things. Two rays against the scene have neither and cost three times as much on the L4.
 
-**The fill's colour**: what an author states; else the average of a small picture of the scene lit once, at a named instant of the package, so that nobody has to guess it. The study's good result used the right average.
+**The fill's colour**: what an author states; else a closed form over the lamps and the base colours, found at build, so that nobody has to guess it. The study's good result used the right average.
 
 **Glass is shaded where its layers are folded.** A translucent fragment is shaded where it is drawn today. `cube_shell` at 4K shades some 10 million of them a frame against 8.3 million pixels, so at ten times the shading glass would cost more than everything opaque. A link that keeps the draw, the triangle and the depth instead of a colour and its slopes is 12 to 16 bytes instead of 32, and writing links is what the drawing of glass waits for (4.1 ms a frame there, 0.74 without them). The fold then shades a layer from the same function. It comes as `L3`'s second member. Until it lands, a translucent fragment shades where it is drawn, with shadowed lamps. Water and glass that reflect and tint, a later step, need this form: only the layers near the eye deserve the dear shading.
 
@@ -159,7 +159,7 @@ After this step, in the study's order: reflections by ray, water and glass, ligh
 
 ## Schema 41: the proposed shape
 
-Proposed by `3d-light`, 2026-12-23; open until palladion-architecture-design (ledger) and C3-Manim-Advisor (names) have read it. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half (a colour per corner, colour by value) joins from `L2`.
+Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation and palladion-architecture-design, whose remarks are in it; the names wait for C3-Manim-Advisor. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half (a colour per corner, colour by value) joins from `L2`.
 
 **In the package.** `LightKind` gains `Rectangle`, `Sky` and `Fill`.
 
@@ -167,23 +167,27 @@ Proposed by `3d-light`, 2026-12-23; open until palladion-architecture-design (le
 |---|---|---|---|
 | `Directional` (today's) | direction by its rotation, colour, illuminance in lux | `angle`, the disc's width in radians, 0.0093 (the real sun) when absent | a sun |
 | `Environment` (today's) | colour, scale | | a sky equal on all sides |
-| `Rectangle` | place, direction and size by its transform (its scale counts), colour, power in lumens | `width`, `height` in metres; `two_sided` | a softbox: it shines along its local -Z, with the same luminance everywhere on it |
+| `Rectangle` | place, direction and size by its transform (its scale counts), colour, `Power` in lumens (a property of its own; `Illuminance` stays lux) | `width`, `height` in metres; `two_sided` | a softbox: it shines along its local -Z, with the same luminance everywhere on it. The power is the whole lamp's, so `two_sided` splits it |
 | `Sky` | the colours overhead, at the horizon and below it, and a scale | | light that depends on height above the horizon alone, so that what a matte or a rough surface gets from it is a function of one number and needs no cube map |
 | `Fill` | colour, scale | | an artist's light, equal on all sides, darkened by near occlusion only; a path tracer leaves it out |
 
 - `Light.casts` and `Surface.casts`: true unless stated.
-- The composition's view gains `look`, by name (`film` when absent).
-- An automatic fill is written into the package at build as a `Fill` marked automatic, so that a reader never has to decide.
-- One sky and one fill at most, and at most eight lamps, as today. A picture as a sky comes with textures.
+- `Composition` gains `look`, an enum (`Film` when absent).
+- An automatic fill is computed at build in closed form, from the lamps' light and the area-weighted mean of the surfaces' base colours, and written as a plain `Fill` with a mark for tools. A colour found from a picture at an instant would make every frame depend on that instant's scene, and an edit there would leave stale frames under unchanged keys. If the closed form looks wrong on the four scenes, the author's stated colour is the way out, not a picture.
+- Suns and rectangles count towards the limit of eight; the sky and the fill do not. At most one sky or one environment, not both, and one fill. A picture as a sky comes with textures.
+- Bounds, refused by name: width and height finite and above 0, a sun's angle at least 0, a rectangle under a transform with shear. Its size follows its transform's scale, a parent's included.
+- A look at an output with high dynamic range is refused by name until `C4` defines it there: Khronos PBR Neutral is a curve for ordinary screens.
+- A kind that no renderer draws yet is refused by name until its part lands. The landing that starts to draw shadows moves the render epoch, since `casts` is true by default and the keys would otherwise serve frames without shadows.
 
 **In the frame description** (`NX1`; palladion-e4 read it on 2026-12-23).
 
 - Each lamp, sky and fill holds its distinct values within the shutter in order of first appearance, and each step names one of them for each lamp. A lamp with one entry is still, so motion blur can tell which lamp of eight moved. A step's hash covers the values it names, never their index, so two steps are equal exactly when their lamps are, and a still view is still drawn once a frame. An entry has the transform as a whole matrix (a rectangle can turn within the shutter), the colour and the power. Kind and constants (`angle`, `width`, `height`, `two_sided`, `casts`) stand once, outside the sets.
 - What an author left out is resolved before anything is hashed: the sun's width, `casts`, the look, the automatic fill. That a fill is automatic is kept in the package for tools and left out of the description.
 - The look is a value of the view section that the composite alone reads. It is in the frame key and not in the 3D scene's section or the view node's hash, so another look costs one composite and draws no view again.
+- What a frame cannot show holds one value: without scene-referred 3D the look is a fixed one, and there are no lamps, no sky and no fill; ink's `casts` is fixed too. So another look keys no 2D frame again.
 - Whether a surface casts is a value of its draw. It leaves the camera view's hash once shadows are products of their own.
 
-**Which look wins.** The command's `--look`, then the shot's own, then its film's, then `film`.
+**Which look wins.** The command's `--look`, then the shot's own, then its film's, then `film`. A film's look is written at build into each shot that states none, so a shot drawn alone looks as it does in the film. The preset's `view_transform` is then empty unless somebody asks for another, or it would beat every package.
 
 **What an author writes** (names to be settled): `Light(kind="rectangle", size=(3, 2))`, `lamp.aim(at=point, illuminance=3)`, which finds the rotation and the power that give 3 lux there, `Light(kind="sky", color=..., horizon=..., ground=...)`, `Light(kind="fill", color=...)`, `Scene(look="vivid")`, `surface.casts = False`.
 
