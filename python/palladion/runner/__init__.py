@@ -29,8 +29,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        cells a page, and for each the texts on screen; then every action with its
                        time and source line, and lint's findings with the cells that show them
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
-    <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, and
-                       before the scene is built whole (`Runner.first_frame`)
+    <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, by
+                       a copy of the process while this one builds the whole scene (`runner/first.py`)
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
