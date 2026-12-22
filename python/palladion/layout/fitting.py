@@ -674,6 +674,62 @@ def _overlap(a, b) -> bool:
     return bool(np.all(np.minimum(a[2:], b[2:]) - np.maximum(a[:2], b[:2]) > _SLACK))
 
 
+# -- what moves -------------------------------------------------------------------------------
+def _moving(mob, error) -> str | None:
+    """Of `mob`, whose size `error` says cannot be read: which part follows what, and what to
+    write; None where no part's edges follow a value."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.plot.functions import ParametricFunction
+
+    from .ink import pieces
+
+    if not (isinstance(error, DiagnosticError) and error.code == "TIME_VARYING_READ" or type(error) is TypeError):
+        return None
+    found = [(p, what) for p in pieces(mob) if not _is_live(p) and (what := _followed(p)) is not None]
+    if not found:
+        return None
+    part, what = next(((p, w) for p, w in found if isinstance(p, ParametricFunction)), found[0])
+    others = f", as {'does' if len(found) == 2 else 'do'} {len(found) - 1} more of its parts" if len(found) > 1 else ""
+    said = (f"it follows {what}" if part is mob else f"{_made(part)} in it follows {what}{others}") + \
+        ", so its edges move and there is no size to fit. "
+    if isinstance(part, ParametricFunction):
+        return said + ("Draw the axes in the area, `ax = P.Axes(..., within=area)`, and plot on them: the curve is then "
+                       "in the area at every value")
+    if isinstance(part, Typeset):
+        return said + ("For words with a changing number place `P.Readout(\"speed \", P.DecimalNumber(x.value, "
+                       "value_range=(0, 10)))`, which keeps the room of its widest value and stands still")
+    return said + ("Place what stands still, `base = area.place(...)` (of a bar that grows, its full length), and then "
+                   "make what moves from its edges, as `P.Dot(P.interpolate(base.get_left(), base.get_right(), x.value))`")
+
+
+def _made(mob) -> str:
+    """`mob` (or a node) by its kind, its key and the line that made it."""
+    name, site = label(mob), getattr(getattr(mob, "node", mob), "site", None)
+    return f"the {name.replace('Tracker', 'ValueTracker') if name.startswith('Tracker') else name}" + (
+        f" of {_at(site)}" if site and site[1] > 0 else "")
+
+
+def _followed(part) -> str | None:
+    """What the edges of `part` follow, for its author; None where they stand still."""
+    from palladion import expr as X
+    from palladion.core import Tracker
+    from palladion.expr import Expr
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.membership import _OWNER
+    from palladion.timeline.presence import _read_targets, _stated_exprs
+
+    try:
+        exprs = [v for v in (*part.get_corner(DL)[:2], *part.get_corner(UR)[:2]) if isinstance(v, Expr)]
+    except (DiagnosticError, NotImplementedError, TypeError, ValueError):  # its points are the engine's at each frame
+        exprs = _stated_exprs(part.node)
+    if not exprs:
+        return None
+    for target in _read_targets(exprs):
+        made = _made(getattr(target.node, _OWNER, None) or target.node)
+        return made if isinstance(target.node, Tracker) else f"what {made} draws (`.live`)"
+    return "the time" if any(leaf.op == X.Op.Time for e in exprs for leaf in X.leaves(e)) else "a value that changes"
+
+
 # -- the placement -------------------------------------------------------------------------
 def place(area, mob, align, breaks):
     """`Area.place`."""
@@ -701,9 +757,9 @@ def place(area, mob, align, breaks):
                          "equation itself")
     _guard_edit(mob)
     site = call_site()
-    _check_numbers(mob, site)
     undo: list = []  # what puts back the placement before this one, if this one is refused
     try:
+        _check_numbers(mob, site)
         if isinstance(mob, Typeset):
             misfit, nudge = _fit(area, _One(mob, area, undo, breaks), site)
         elif isinstance(mob, _Container):
@@ -712,9 +768,11 @@ def place(area, mob, align, breaks):
             misfit, nudge = _fit(area, _Drawing(mob, area, undo), site)
         else:
             misfit, nudge = _fit_picture(area, mob, undo, site)
-    except BaseException:
+    except BaseException as e:
         for put_back in reversed(undo):
             put_back()
+        if (said := _moving(mob, e)) is not None:
+            raise ValueError(f"place({label(mob)}): {said}") from None
         raise
     mob.__dict__.pop("_area_misfit", None)
     if misfit is not None:

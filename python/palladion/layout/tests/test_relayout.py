@@ -119,7 +119,9 @@ def test_a_chain_of_a_layout_method_and_a_property_change_is_one_animation() -> 
     (pose,) = p.poses()
     assert pose.sets == {"b": {"in_flow": False}} and p.labels[pose.interval] == "both"
     # Manim's target copy no longer holds b after the remove: the opacity is a's alone
-    assert model.clips(model.node("a"), P.FillOpacity) and not model.clips(model.node("b"), P.FillOpacity)
+    # (its stroke's: a rectangle with no fill gets none)
+    assert model.clips(model.node("a"), P.StrokeOpacity) and not model.clips(model.node("b"), P.StrokeOpacity)
+    assert not model.clips(model.node("a"), P.FillOpacity)
 
 
 # -- the tree does not change in time; presence follows the method -------------------------------

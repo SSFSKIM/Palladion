@@ -99,6 +99,8 @@ def _copy_handle(handle, memo: dict):
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
             continue
+        if name == "_fill_given":  # said by an animation of the original (`animate.fills_now`)
+            continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
             # by no item, and the author's to write
             new.__dict__.pop(name, None)
@@ -122,6 +124,11 @@ def _copy_handle(handle, memo: dict):
 
         current = c[1] is authored(handle.node, "translation")
         new.__dict__["_correction"] = (_copy_value(c[0], memo), authored(new.node, "translation")) if current else None
+    if new.__dict__.get("_updaters"):
+        from palladion.animation.updaters import link
+
+        new.__dict__["_updaters_copied"] = True
+        link(new)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
     if new.node is not None and new._owns_members():
@@ -231,6 +238,8 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
     """Copy the played parts of a graph first, then assemble the rest around them.
     Both names of a placed object (the authored handle and its shadow) designate
     one copy, including its node. No copy ever imports the shadow itself."""
+    from .animate import fills_now
+
     for real in family:
         shadow = poses.get(id(real))
         if shadow is None:
@@ -244,6 +253,8 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
         if id(real) not in memo and placed in poses:
             memo[placed] = poses[placed]
         _alias(real, new, memo)
+        if getattr(real, "_paints", None) is not None and real._paints() and fills_now(real):
+            new.__dict__["_filled"] = True  # one that an animation has hidden shows its fill again
 
     return copy_placed(handle, memo, family=family)
 

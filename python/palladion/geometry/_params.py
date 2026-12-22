@@ -64,16 +64,16 @@ def _refuse_mobject(cls_name: str, name: str, decides: str) -> None:
         "give one built from numbers, and move or scale the shape as a whole", file, line)
 
 
-def _refuse(cls_name: str, name: str, decides: str, value: Expr) -> None:
+def _refuse(cls_name: str, name: str, decides: str, value: Expr, instead: str = "") -> None:
     """AD3's guard, at the author's line: a parameter that decides structure was given a
-    value that varies with time or has no single value."""
+    value that varies with time or has no single value. `instead` is what to write, where a class has it."""
     if value.has_time:
         file, line = call_site()
         raise DiagnosticError(
             "TIME_VARYING_READ",
             f"{cls_name}'s `{name}` is given a value that varies with time, but it decides {decides}, which is "
             f"fixed when the shape is built: give it a number. For a shape whose {decides} changes as the scene "
-            "runs, build one per value and animate from one to the next", file, line)
+            "runs, build one per value and animate from one to the next" + instead, file, line)
     raise TypeError(f"{cls_name}'s `{name}` decides {decides} and needs one number; it was given an expression "
                     "of a domain parameter or loop variable, which has none")
 
@@ -157,7 +157,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                     else:
                         varies = None
                     if varies is not None:  # raised outside the handler: no chained traceback
-                        _refuse(type(self).__name__, name, decides, varies)
+                        _refuse(type(self).__name__, name, decides, varies, getattr(self, "_INSTEAD", ""))
                     given = ba.arguments[name]
                     for m in (given if isinstance(given, (list, tuple)) else (given,)):
                         if isinstance(m, Mobject) and _follows(m):

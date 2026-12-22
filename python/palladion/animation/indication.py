@@ -42,6 +42,7 @@ from palladion.geometry.line import Line
 from palladion.geometry.polygram import Rectangle, RoundedRectangle
 from palladion.mobject import VGroup, as_point, at_start
 from palladion.mobject.handle import Mobject, family_nodes
+from palladion.mobject.in_frame import goes_with
 from palladion.rate import there_and_back, wiggle
 from palladion.theme import constants as C
 from palladion.theme.colors import GREY, PURE_YELLOW
@@ -105,6 +106,8 @@ class FocusOn(ManimAnimation):
         super().__init__(dot, run_time=run_time, remover=True, **kwargs)
         if not isinstance(focus_point, Mobject):
             focus_point = as_point(focus_point, "FocusOn.focus_point")
+        else:
+            goes_with(dot, focus_point)
         self.focus_point, self.opacity, self.color = focus_point, opacity, color
 
     def introduces(self):
@@ -273,6 +276,8 @@ class Flash(HandOver, AnimationGroup):
         self.flash_radius, self.line_stroke_width, self.time_width = flash_radius, line_stroke_width, time_width
         self.animation_config = kwargs
         self.lines = self._create_lines(key)
+        if self.focus is not None:
+            goes_with(self.lines, self.focus)
         super().__init__(*self._create_line_anims(run_time), group=self.lines, key=key)
 
     def _create_lines(self, key: str | None) -> VGroup:
@@ -455,6 +460,7 @@ class Circumscribe(ManimGroup, Succession):
             raise ValueError("Circumscribe with a Circle takes one buff, not (x_buff, y_buff): the circle is scaled "
                              "evenly")
         self.subject, self.frame, self.shape, self.buff = mobject, frame, shape, buff
+        goes_with(frame, mobject)
         half = run_time / 2
         if fade_in and fade_out:
             members = [_placed(FadeIn)(frame, run_time=half), FadeOut(frame, run_time=half)]
@@ -522,9 +528,9 @@ class _SetOpacity(Recorded):
 
 
 class Blink(ManimGroup, Succession):
-    """Shows `mobject` (its fill and stroke at opacity 1) for `time_on` and hides it (at
-    0) for `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in
-    Manim, showing sets the opacity outright: a shape with no fill is shown filled. The
+    """Shows `mobject` (what it draws at opacity 1) for `time_on` and hides it (at 0) for
+    `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in Manim, showing
+    sets the opacity outright, but a shape with no fill gets none (`set_opacity`). The
     other keywords are the `Succession`'s."""
 
     def __init__(self, mobject, time_on: float = 0.5, time_off: float = 0.5, blinks: int = 1,

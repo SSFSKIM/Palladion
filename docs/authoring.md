@@ -64,7 +64,7 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 | `MathTex("7.5")`, worked out on paper | `P.MathTex(f"{sum(payouts)/len(payouts):g}")` | every number that depends on the data |
 | `wait(2.3)`, or a list of clock times | `.at(voice.cue("the area"))`, `.at(walk.end)`, `.until(...)` | the times |
 | `always_redraw`, most updaters | `x.value` where the number would stand; `label.always.next_to(dot, P.UP)` | all that depends on `x` |
-| `label.next_to(curve)`, nudged until clear | `P.CurveLabels`, `P.LabelColumn` | labels apart and off the curves |
+| `label.next_to(dot)` or `next_to(curve)`, nudged until clear | `P.CurveLabels`, `P.LabelColumn` | labels apart and off the curves |
 
 `next_to` is right for a short label on the thing it names. For anything with a sentence in it, or that must miss something else, it is not: it goes wherever its neighbour is, over the edge too.
 
@@ -106,7 +106,7 @@ Add `"glass": (1.5, "#74e0b8")` to `INDEX`: the page has three rows, and a third
 - **Several texts are a `Flex`**: `area.place(P.Flex(first, second, direction="column", gap=.3))`. It breaks each in the width there is. Every item is still shown and animated by itself.
 - **A second picture gets a second `P.Grid`.** A page is only rectangles, so two may cover each other; what is on screen together must not. To move a picture into an area of the next page, `race.animate.scale_to_fit_width(small.width).move_to(((small.x0 + small.x1)/2, (small.y0 + small.y1)/2, 0))`.
 - **A free part of a plot is an area too**, `P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(9, 5)[:2])`, in the data's units and not a gap you measured. On axes with a `LiveRange` it stays where it was made.
-- **Axes** made `within=` an area leave room for their own numbers and `names=("year", "dollars")`. Draw on them only through `ax.plot`, `ax.c2p` and the like. `cross_at=("low", "low")` puts the lines at the left and bottom, off the curve.
+- **Axes** made `within=` an area leave room for their own numbers and `names=("year", "dollars")`. Draw on them only through `ax.plot`, `ax.c2p` and the like. `cross_at=("low", "low")` puts the lines at the left and bottom, off the curve. `P.data_range(..., headroom=.15)` leaves room for labels over the data, `margin=.15` over and under them.
 
 ## Tie the times
 
@@ -227,7 +227,7 @@ For the edit, ask about something rare and ask more people: `TRUTH, NEAR, SIZES 
 - `P.bar_range(values)` is the axis for them; `trim=.002` leaves off the tails. Where names come and go, give every set, `P.bar_range([before, after])`.
 - `bars[3]` is one bar, `bars.select(test)` a group, `bars.top(3)` the point for an arrow. `bars.get_bar_labels()` writes the values over the bars; leave them room with `P.data_range(values, zero=True, headroom=.15)`.
 - `P.ReplacementTransform(bars, ax.plot_bars(others))` changes the data. Where the number of bars changes, fade the old numbers out and the new ones in.
-- `P.aligned_axes(areas, ...)` lines up plots, one above another or side by side. A list gives each plot its own value of a keyword; `one_scale=True` gives them one unit.
+- `P.aligned_axes(areas, ...)` lines up plots, one above another or side by side. A list gives each plot its own value of a keyword; `one_scale=True` gives them one unit; `P.aligned_axes(page.area("plots"), y_range=[r1, r2], one_scale="y")` shares one area out by the ranges, a unit of y as long in every plot.
 
 **Counting people:** `P.Crowd` draws "9 of 1,000" as marks, by group. Change the counts and nothing else.
 
@@ -262,7 +262,7 @@ scene.play(view.to(0))  # back to the first stop
 P.run(scene)
 ```
 
-`view.to` takes a declared pair or its index, and is timed like any animation. `P.Axes(x_range=view, ...)` keeps its curves (`ax.plot`, written with NumPy or `P.expr`, not `math`), fills and marks on it, and chooses its own numbers. A `LiveRange` is for linear axes and number lines, not for planes, log scales, bars, Riemann strips or plots with `samples=`. To enlarge everything, type too, move the camera: `scene.camera.frame.animate.set(width=6).move_to(dot)`.
+`view.to` takes a declared pair or its index, and is timed like any animation. `P.Axes(x_range=view, ...)` keeps its curves (`ax.plot`, written with NumPy or `P.expr`, not `math`), fills and marks on it, and chooses its own numbers, unless every stop gives its step, `P.LiveRange((0, 8, 2), (3, 6, 1))`. A `LiveRange` is for linear axes and number lines, not for planes, log scales, bars, Riemann strips or plots with `samples=`. To enlarge everything, type too, move the camera: `scene.camera.frame.animate.set(width=6).move_to(dot)`.
 
 ## Leave the path of a moving point
 
@@ -351,6 +351,8 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | brace something | `P.BraceLabel(box, "w", P.DOWN)`; `color=` is the label's, `brace_config={"color": …}` the brace's; words: `P.BraceText`; along a slope: `P.BraceBetweenPoints(a, b)` |
 | bend an arrow | `P.CurvedArrow(a, b, angle=-P.PI/3)` |
 | dash a line or a plot, a changing one too | `P.DashedVMobject(curve, num_dashes=32)` |
+| name a dot, off every curve | `P.CurveLabels({curve: a, dot: b, other: c}, within=ax)` |
+| draw a tangent or a secant that slides | `ax.get_tangent_line(x.value, curve, length=3)`, its number `.slope`; `ax.get_secant_line(a.value, b.value, curve)` |
 | mark an angle that changes | `P.Arc(radius=.5, start_angle=0, angle=v.value*P.DEGREES, arc_center=corner)` |
 | cut holes, moving ones too | `P.Cutout(plate, hole)` |
 | draw through measured points | `ax.plot_line_graph(xs, ys)` |
@@ -364,11 +366,13 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | write at another pace | `P.Write(eq, run_time=1)`: it takes 1 s, and 2 s from 15 letters on |
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
 | move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play |
+| hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`, where it is made |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
+| number an axis in π or in degrees | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`; on a `LiveRange` too |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
-| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`: without it the updater does not run |
+| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`, which starts it |
 | tell the time | `X.time()`, seconds from the scene's start |
 
 There is no picture from a file or an array yet, no gradient fill and no magnifier.

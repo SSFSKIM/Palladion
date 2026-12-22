@@ -64,6 +64,7 @@ difference closes with the gradient paint.
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import replace
 from functools import cached_property, reduce
 from itertools import pairwise
@@ -81,10 +82,12 @@ from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
+from . import _area_edge, tangents
 from ._values import constant, contains_expr, varies
 from .functions import FunctionGraph, ImplicitFunction, ParametricFunction, _GraphFormula, _PathCapture, _point
 from .regions import MovingRegion, at_base
 from .scale import LinearBase
+from .tangents import GraphLine
 from ._strip_sample import OutsideSamples, chord, path_samples, reads_samples, sampler, spans
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
@@ -164,6 +167,11 @@ def _strip_rectangle(corners):
         target = VGroup(*map(VectorizedPoint, box or [np.zeros(3)]))
         return Rectangle(width=4., height=2.).replace(target, stretch=True)
     return Rectangle._from_bounds(lo, hi)
+
+
+def _filled(region, color, opacity):
+    """An area, which is its fill even where it starts at opacity 0."""
+    return region.set_fill(opacity=1.).set_opacity(opacity).set_color(color)
 
 
 def _colour_sequence(color) -> bool:
@@ -616,6 +624,19 @@ def _tangent(reader, dx):
     return lambda x: _secant(read, x, dx, held)
 
 
+def _line_reader(graph, axes, what) -> _PlotReader:
+    reader = _PlotReader(graph, axes)
+    if reader.ordinate is None and not reader.path:
+        raise NotImplementedError(f"{what} takes a graph the axes plotted from a function, ax.plot(f) or "
+                                  f"ax.plot_parametric_curve(f), not {graph!r}. For any other path, TangentLine(path, alpha) "
+                                  "is the tangent at a share of its length")
+    return reader
+
+
+def _slopes(reader):
+    return None if reader.path else _tangent(reader, None)
+
+
 def _fits(held, a, b):
     if held is None:
         return True
@@ -860,13 +881,24 @@ class GraphMethods:
         return VGroup(self.get_horizontal_line(point, **kwargs), self.get_vertical_line(point, **kwargs))
 
     # -- graphing ----------------------------------------------------------------------------
+    def _drew(self, mob):
+        """Notes a thing drawn on these axes and returns it: the name of a point keeps off them all
+        (`CurveLabels`). A copy of the axes has none: what is drawn on it are copies too."""
+        ax = self.__dict__.get("_real", self)  # `ax.live`
+        ax.__dict__.setdefault("_on_axes", []).append((weakref.ref(ax), weakref.ref(mob)))
+        return mob
+
+    def _drawn(self) -> list:
+        """What was drawn on these axes so far and still exists, in the order it was made."""
+        return [m for at, ref in self.__dict__.get("_on_axes", ()) if at() is self and (m := ref()) is not None]
+
     def _plot(self, function, x_range=None, use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1,
               samples: int | None = None, key: str | None = None, **kwargs) -> ParametricFunction:
         if getattr(self, "_live_ranges", False):
             if samples is not None or kwargs.get("discontinuities") is not None or colorscale:
                 raise ValueError("Axes.plot with LiveRange traces a continuous function. Omit samples=, "
                                  "discontinuities= and colorscale=; plot continuous pieces separately")
-            return self._window_plot(function, x_range, key, **kwargs)
+            return self._drew(self._window_plot(function, x_range, key, **kwargs))
         t_range = list(np.array(self.x_range, dtype=float))
         if x_range is not None:
             t_range[: len(x_range)] = list(x_range)  # an end may be an expression: the plot's reveal
@@ -883,7 +915,7 @@ class GraphMethods:
         graph.underlying_function = function
         graph._formula = formula.expression if hasattr(graph.node, "components") else None
         graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
-        return graph
+        return self._drew(graph)
 
     def _window_plot(self, function, x_range, key, **kwargs):
         a, b = self.x_range[:2]
@@ -942,12 +974,21 @@ class GraphMethods:
         x = a + u * (b - a)
         y, = X.substitute((graph._formula,), {0: x})
         edge = tuple(map(X.lift, point(x, y)[:2]))
-        points = [point(a, 0.), *(X.substitute(edge, {0: X.const(i / n)}) for i in range(n + 1)), point(b, 0.)]
-        if domain is not None or x_range is not None:  # out of the window there is no outline to draw either
-            points = [[X.where(X.eq(a, b), math.nan, v) for v in p[:2]] for p in points]
+        feet = point(a, 0.), point(b, 0.)
+
+        def whole(edges) -> list:
+            points = [feet[0], *edges[0], feet[1]]
+            if domain is None and x_range is None:
+                return points
+            return [[X.where(X.eq(a, b), math.nan, v) for v in p[:2]] for p in points]  # out of the window: no outline either
+
+        points = whole([[X.substitute(edge, {0: X.const(i / n)}) for i in range(n + 1)]])
         if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        region = _filled(MovingRegion(points, **kwargs), color, opacity)
+        leaf = _area_edge.input_leaf()
+        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n)
+        return region
 
     def _held_samples(self, function):
         """For the samples a plot takes while it is made: `ts -> points`, each row
@@ -1000,20 +1041,20 @@ class GraphMethods:
         (graph.stretch(self.get_x_unit_size(), 0, about_point=np.zeros(3))
          .stretch(self.get_y_unit_size(), 1, about_point=np.zeros(3))
          .shift(self.get_origin()))
-        return graph
+        return self._drew(graph)
 
     def plot_parametric_curve(self, function, use_vectorized: bool = False, **kwargs) -> ParametricFunction:
         graph = ParametricFunction(_PathCapture(self, function, False), use_vectorized=use_vectorized, **kwargs)
         graph.underlying_function = function
         graph._plotted_on = (self, self._probe())
-        return graph
+        return self._drew(graph)
 
     def plot_polar_graph(self, r_func, theta_range=None, **kwargs) -> ParametricFunction:
         theta_range = theta_range if theta_range is not None else [0, 2 * PI]
         graph = ParametricFunction(_PathCapture(self, r_func, True), t_range=theta_range, **kwargs)
         graph._plotted_on = (self, self._probe())
         graph.underlying_function = r_func
-        return graph
+        return self._drew(graph)
 
     # -- points on a graph -------------------------------------------------------------------
     def input_to_graph_point(self, x, graph):
@@ -1238,8 +1279,18 @@ class GraphMethods:
                 or _moving(graph, bounded_graph)):
             return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
         a, b = constant(a), constant(b)
+        sharp: list = []  # the graphs whose edge took other points than Manim's
 
         def edge(g):
+            made = manims(g)
+            side = None if _sampled_plot(g) else self._area_side(g, a, b, "get_area")
+            closer = None if side is None else _area_edge.refined(side, a, b, self._spread_of(g), made)
+            if closer is None:
+                return made
+            sharp.append(g)
+            return [made[0], *closer, made[-1]]
+
+        def manims(g):
             if _sampled_plot(g):
                 return self._sampled_edge(g, a, b)
             if hasattr(g, "_path_data"):
@@ -1273,7 +1324,9 @@ class GraphMethods:
             color = _midpoint_colour(color)
         # A region the box leaves nothing of is a path with no points, styled as asked.
         region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
-        return region.set_opacity(opacity).set_color(color)
+        if sharp:
+            region.node.miter_limit = min(region.node.miter_limit, _area_edge.MITER)
+        return _filled(region, color, opacity)
 
     def _bounded_paths(self, graph, bounded, a, b):
         """Check only the shared interval, after clipping on both the fixed and moving paths."""
@@ -1332,18 +1385,57 @@ class GraphMethods:
         xs = None
         if not _sampled_plot(graph) or (bounded_graph is not None and not _sampled_plot(bounded_graph)):
             xs = self._trace_inputs(graph, bounded_graph, a, b)
-        edge = self._drawn_edge(graph, a, b, xs, what)
         if bounded_graph is None:
-            reader = _PlotReader(graph, self)
-            baseline = self._area_baseline(reader)
-            points = [baseline(a), *edge, baseline(b)]
-        else:
-            points = [*edge, *self._drawn_edge(bounded_graph, a, b, xs, what)[::-1]]
-            if empty is not None:  # apart: every vertex the first one, so nothing is drawn
-                points = [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
+            baseline = self._area_baseline(_PlotReader(graph, self))
+            feet = baseline(a), baseline(b)
+
+        def whole(edges) -> list:
+            if bounded_graph is None:
+                return [feet[0], *edges[0], feet[1]]
+            points = [*edges[0], *edges[1][::-1]]
+            if empty is None:
+                return points
+            # Apart: every vertex the first one, so nothing is drawn.
+            return [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
+
+        graphs = [graph] if bounded_graph is None else [graph, bounded_graph]
+        points = whole([self._drawn_edge(g, a, b, xs, what) for g in graphs])
         if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        region = _filled(MovingRegion(points, **kwargs), color, opacity)
+        if not any(map(_sampled_plot, graphs)):  # samples are the curve as they are
+            sides = [self._area_side(g, a, b, what) for g in graphs]
+            if None not in sides:
+                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph))
+        return region
+
+    def _area_side(self, graph, a, b, what: str):
+        """The edge a graph gives an area as a formula of the input (`_area_edge.Side`), None where it has none
+        or was moved off the axes: then it is made of Manim's points."""
+        leaf = _area_edge.input_leaf()
+        try:
+            if _PlotReader(graph, self).view is None and self._drawn_map(graph, what) is not None:
+                return None
+            (x, y, _), = self._drawn_edge(graph, a, b, [leaf], what)
+        except (NotImplementedError, TypeError, ValueError):
+            return None
+        return _area_edge.Side(leaf, (X.lift(x), X.lift(y)), self._area_room())
+
+    def _area_room(self) -> tuple:
+        """The rectangle these axes take, and a little about it; all there is where they follow a value."""
+        try:
+            _, corners = self._probe()
+            at = np.array([[constant(v) for v in p[:2]] for p in corners], dtype=float)
+        except (TypeError, NotImplementedError):
+            at = np.full((3, 2), math.nan)
+        if not np.isfinite(at).all():
+            return -math.inf, -math.inf, math.inf, math.inf
+        at = np.vstack([at, at[1] + at[2] - at[0]])
+        return (*(at.min(axis=0) - _area_edge.MARGIN), *(at.max(axis=0) + _area_edge.MARGIN))
+
+    def _spread_of(self, graph):
+        """The input a share of the way between two, spread as a graph is sampled."""
+        return _area_edge.spread(self._trace_scaling(graph))
 
     def _trace_inputs(self, graph, bounded_graph, a, b):
         """Fixed fractions in the traced parameter, retaining both exact endpoints."""
@@ -1564,6 +1656,34 @@ class GraphMethods:
         reader = _PlotReader(graph, self)
         tangent = _tangent(reader, dx)
         return _values_at(lambda v: reader.data(_rise_over_run(tangent(v))), x)
+
+    def get_tangent_line(self, x, graph, length=None, *, x_range=None, **style) -> GraphLine:
+        """The tangent of `graph` at `x`, which may move: with `x.value` it slides along the curve.
+
+            tangent = ax.get_tangent_line(x.value, curve, length=3, color=P.YELLOW)
+            slope = P.DecimalNumber(tangent.slope, value_range=(-3, 3))
+
+        `length` is how long it is on screen, and stays while it slides and as the axes zoom (two
+        fifths of the x axis, where it is not given). `x_range=(low, high)` says where it starts and
+        ends in x instead, `(x.value - 1, x.value + 1)` or the whole of the axis. It is the tangent of
+        the curve as drawn, on axes of any units and scales, and stands upright where the curve does.
+        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter.
+
+        `tangent.slope` is dy/dx in the axes' units, a number to show or to compute with."""
+        reader = _line_reader(graph, self, "get_tangent_line")
+        return self._drew(tangents.tangent(self, reader, x, _slopes(reader), length, x_range, style))
+
+    def get_secant_line(self, x1, x2, graph, length=None, *, x_range=None, **style) -> GraphLine:
+        """The line through the points of `graph` at `x1` and `x2`, which may move. Where they meet it
+        is the tangent there, so a secant can close in on one:
+
+            secant = ax.get_secant_line(1, 1 + h.value, curve, length=4)
+            scene.play(h.animate.set_value(0))
+
+        `length` and `x_range` are as in `get_tangent_line`; a `length` shorter than from point to
+        point reaches from one to the other. `secant.slope` is the slope between them."""
+        reader = _line_reader(graph, self, "get_secant_line")
+        return self._drew(tangents.secant(self, reader, x1, x2, _slopes(reader), length, x_range, style))
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
         """Plot dy/dx from the original graph's trace, independently of the axes.

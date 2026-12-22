@@ -37,6 +37,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.mobject import VMobject
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.values import Vector, as_point, split_constant
 from palladion.mobject.values import point as point_of
 from palladion.theme.colors import BLACK
@@ -257,6 +258,7 @@ class Brace(VMobject):
             axis = np.round(np.array([np.sin(angle), -np.cos(angle), 0.0]), 12)
             self._built_axis = axis if np.count_nonzero(axis) == 1 else None
         self._built_pts = self._pts
+        goes_with(self, mobject)
 
     def _measure(self, mobject, direction):
         """The lower left corner and the width of the target turned by `-angle` about the
@@ -307,6 +309,7 @@ class Brace(VMobject):
             buff = kwargs.get("buff", DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
             shift_distance = mob.width / 2.0 + buff
             mob.shift(self.get_direction() * shift_distance)
+        goes_with(mob, self)
         return self
 
     def _beyond(self, half, buff):
