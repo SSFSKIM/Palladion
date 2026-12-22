@@ -232,6 +232,7 @@ def test_music_is_a_file_of_the_project_or_one_imported(bench):
         return bench.python(script, "--out", root / out, PALLADION_BLOB_ROOT=str(root / "blobs"))
 
     bench.write("scored/sounds/theme.wav", "one")
+    (root / ".git").mkdir()  # no project above it either
     p = run("'sounds/theme.wav'")
     assert p.returncode == runner.EXIT_USAGE and "palladion.json" in p.stderr, p.stderr  # as for any file of a scene's
     project(root)
