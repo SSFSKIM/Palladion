@@ -340,7 +340,7 @@ struct Adts {
 // Neighbouring pieces therefore overlap, and the join is where both chose the same windows; two that have no such place
 // are encoded again as one. The pieces depend on the sound alone, never on the machine. False with no error for a track
 // too short for two.
-constexpr int64_t kPacket = 1024, kPiece = 5 * int64_t(kMixRate) / kPacket, kOverlap = 32;
+constexpr int64_t kPacket = 1024, kPiece = 5 * int64_t(kMixRate) / kPacket, kOverlap = 32, kMostPieces = 32;
 
 struct Piece {
     int64_t cut = 0;  // the track's packet where it should begin; it is encoded from kOverlap before
@@ -400,10 +400,12 @@ int64_t joinOf(const Piece& a, const Piece& b) {
 
 bool encodePieces(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
     const int64_t n = int64_t(m.frames());
+    // Longer ones for a long track: past what the threads share out, each piece only costs a start and an overlap.
+    const int64_t piece = std::max(kPiece, n / kPacket / kMostPieces);
     // The last is between a half and one and a half as long.
-    std::vector<Piece> pieces(size_t(std::max<int64_t>(1, (n / kPacket + kPiece / 2) / kPiece)));
+    std::vector<Piece> pieces(size_t(std::max<int64_t>(1, (n / kPacket + piece / 2) / piece)));
     if (pieces.size() < 2) return false;
-    for (size_t i = 0; i < pieces.size(); ++i) pieces[i].cut = int64_t(i) * kPiece;
+    for (size_t i = 0; i < pieces.size(); ++i) pieces[i].cut = int64_t(i) * piece;
     std::vector<int64_t> joins;  // where each piece's packets begin, and the end of the last's
     for (bool joined = false; !joined;) {
         if (!encodeMissing(m, pieces, output, error, ffmpeg)) return false;
