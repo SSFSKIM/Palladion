@@ -2,7 +2,6 @@
 #include <chrono>
 #include <cmath>
 #include "palladion/scene/hashes.h"
-#include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_edit_shaders.h"
 #include "pixels.cpp"
 
@@ -19,7 +18,10 @@ const bool software = tk::executor()=="lavapipe";
 const U W = software ? width : 3840, H = software ? height : 2160;
 const Box all{0, 0, W, H};
 constexpr U sphere = 4;
-enum class Mutation { None, Donor, Poison };
+enum class Mutation { None, Donor, Poison, Early };
+// Place: the destination already holds the donor frame and has no other
+// reader. Fresh: a new buffer, for a donor that somebody still holds.
+enum class Write { Place, Fresh };
 constexpr char codes[] = "trial.rgb.patch";
 constexpr char scratch[] = "trial.linear.local";
 A area(Box d) { return d.empty() ? 0 : A(d.x1 - d.x0) * (d.y1 - d.y0); }
@@ -103,29 +105,30 @@ Desc make(const perf::w3d::Workload& workload, float scale, bool revised, bool a
   return frame;
 }
 
-// Host RGB24, no pitch or alpha. Unchanged pixels go straight to the host
-// RGBA8 sink; there is no reason to cross PCIe twice to get them there.
-// The accepted patch already occupies D. No alias with the donor.
-Bytes pack(const Bytes& rgba) {
-  Bytes rgb(3ull*W*H);
-  for (size_t i=0;i<W*H;++i) std::memcpy(&rgb[3*i],&rgba[4*i],3);
-  return rgb;
-}
-void exterior(Bytes& dst,Box d,const Bytes& rgb,Mutation mutation=Mutation::None) {
-  if (rgb.size()!=3ull*W*H || dst.size()!=4ull*W*H) throw std::logic_error("edit sizes");
+// The donor is the previous RGBA8 output itself, unconverted. Unchanged
+// pixels never cross PCIe again. No alias between dst and the donor here.
+void exterior(Bytes& dst,Box d,const Bytes& frame) {
+  if (frame.size()!=4*area(all) || dst.size()!=frame.size()) throw std::logic_error("edit sizes");
+  if (d.empty()) { std::memcpy(dst.data(),frame.data(),frame.size()); return; }
   for (U y=0;y<H;++y) {
     auto outside = [&](U x0,U x1) {
-      for (U x=x0;x<x1;++x) {
-        const U i = y*W+x;
-        std::memcpy(&dst[4*i],&rgb[3*i],3);
-        dst[4*i+3]=255;
-      }
+      const size_t at=4*(size_t(y)*W+x0);
+      std::memcpy(dst.data()+at,frame.data()+at,4*size_t(x1-x0));
     };
     if (y<d.y0 || y>=d.y1) { outside(0,W); continue; }
-    // Mutant: treat the first patched column as part of the donor span.
-    outside(0,d.x0+(mutation==Mutation::Donor));
+    outside(0,d.x0);
     outside(d.x1,W);
   }
+}
+// Tight rows of D. Only an accepted attempt may reach this in place: the
+// destination is then the only donor left.
+void patch(Bytes& dst,Box d,std::span<const std::byte> rows,Mutation mutation) {
+  if (d==all) { std::memcpy(dst.data(),rows.data(),rows.size()); return; }
+  // Mutant: leave the first damaged column as the donor had it.
+  const size_t skip=mutation==Mutation::Donor, columns=d.x1-d.x0;
+  for (U y=d.y0;y<d.y1;++y)
+    std::memcpy(dst.data()+4*(size_t(y)*W+d.x0+skip),
+                rows.data()+4*(size_t(y-d.y0)*columns+skip),4*(columns-skip));
 }
 
 struct Push {
@@ -259,93 +262,7 @@ void poison_views(Registry& r,Box d,Mutation mutation) {
   }
 }
 
-// Test-only raster entries from bd484c570 view.cpp. Preserve the native
-// clears, attachments, counters, pipeline and original draw numbers. Never
-// delete a draw from the description (that would renumber depth ties).
-// Check all poses against the full patch; cards and unsafe bounds stay.
-void culled_raster(RecordContext& c,Box d) {
-  const auto& data=regions::FrameContext::from(c.frame).producers.view;
-  const auto& v=data->view3d;
-  const auto project=footprint(data);
-  const bool build=c.tmpl.name=="build";
-  const auto& r=c.needed;
-  const Box grant{r.x,r.y,r.x+r.width,r.y+r.height};
-  if (intersect(d,grant)!=grant)
-    throw std::logic_error("edit cull requires a grant within damage");
-  const gpu::RenderArea area{r.x,r.y,r.width,r.height};
-  const gpu::Attachment extent{.use=10,.discard=true,.store=false};
-  const gpu::Attachment targets[]={{.use=2},{.use=3},{.use=4}};
-  auto* e=build?c.list.render(c.pass,{&extent,1},area):c.list.render(c.pass,targets,area);
-  if (!e) return;
-  auto addr=[&](U i){return e->address(c.uses[i][0]);};
-  abi::Raster push{};
-  push.step=addr(0);
-  push.draws=addr(1);
-  if (build) {
-    push.opaque_depth=e->handle(c.uses[5][0]);
-    push.opaque_draw=e->handle(c.uses[6][0]);
-    push.heads=addr(7);
-    push.counter=addr(8);
-    push.nodes=addr(9);
-    constexpr U nodes=14; // #636 Slot::Nodes
-    e->bump({8,0,U(c.sizes.slots.at(nodes)/4),8,0,gpu::BumpForm::Guarded});
-  }
-  auto* counts=regions::CounterScope::current();
-  if (counts && !build) {
-    counts->view_raster_pixels+=A(r.width)*r.height;
-    ++counts->restricted_views;
-  }
-  auto emit=[&](U pipeline,U vertices) {
-    e->draw(c.pipelines[pipeline],&push,sizeof push,vertices);
-    if (counts) {
-      ++counts->view_draws;
-      counts->view_triangles+=vertices/3;
-    }
-  };
-  for (U draw:build?v.translucent:v.opaque) {
-    bool miss=true;
-    for (U k=0;k<steps;++k) {
-      const auto b=project(draw,k);
-      if (!b || !intersect(*b,d).empty()) { miss=false; break; }
-    }
-    if (miss) continue;
-    const auto& mesh=data->mesh(draw);
-    const auto pin=mesh.entry->pin(c);
-    if (!pin.ok()) return;
-    push.vertices=pin.address;
-    push.indices=pin.address+mesh.index_offset;
-    push.draw=draw;
-    push.double_sided=v.double_sided[draw];
-    emit(build?1:0,mesh.index_count);
-  }
-  if (build && !v.glyphs.empty()) {
-    push.glyphs=addr(2);
-    push.curves=addr(3);
-    push.words=addr(4);
-    push.draw=0;
-    emit(2,U(v.glyphs.size()*6));
-  }
-  e->end();
-}
-void cull_views(Registry& r,Box d) {
-  Registry source=r;
-  register_view3d(source,ViewStorage::Recyclable);
-  for (const auto& impl:source.implementations()) {
-    if (impl->kind!="engine.view3d") continue;
-    auto i=*impl;
-    i.id+=".edit-cull";
-    i.exec.record=[record=i.exec.record,d](RecordContext& c) {
-      if (c.needed.width && c.needed.height && (c.tmpl.name=="opaque" || c.tmpl.name=="build"))
-        culled_raster(c,d);
-      else record(c);
-    };
-    std::string why;
-    ASSERT_TRUE(r.add_implementation(i,&why)) << why;
-    for (auto cls:i.classes) ASSERT_TRUE(r.prefer(i.kind,cls,{i.id},&why)) << why;
-  }
-}
-
-enum class Arm { Clean, Today, Repair, Cull, Poison };
+enum class Arm { Clean, Today, Repair, Poison };
 struct Route {
   Arm arm;
   Box box;
@@ -354,10 +271,9 @@ struct Route {
   std::shared_ptr<const Pipelines> pipelines;
   std::optional<ResolvedPreset> preset;
   LocalCapacityTable hints;
-  bool patch() const { return arm==Arm::Repair || arm==Arm::Cull || arm==Arm::Poison; }
+  bool patch() const { return arm==Arm::Repair || arm==Arm::Poison; }
   std::string implementation(gpu::Device& dev) const {
     std::string id=view_implementation(dev.deviceClass(),CountLinks::Granted);
-    if (arm==Arm::Cull) id+=".edit-cull";
     if (arm==Arm::Poison) id+=".edit-poison";
     return id;
   }
@@ -375,7 +291,6 @@ struct Route {
     register_engine_forms(r);
     register_graph_tuning(r);
     if (arm==Arm::Poison) { ASSERT_NO_FATAL_FAILURE(poison_views(r,box,mutation)); }
-    else if (arm==Arm::Cull) { ASSERT_NO_FATAL_FAILURE(cull_views(r,box)); }
     else register_view3d(r,ViewStorage::Recyclable);
     if (patch()) { ASSERT_NO_FATAL_FAILURE(consumer(r,box,mutation)); }
     else regions::register_composite(r,arm==Arm::Clean?regions::ViewReads::Whole:regions::ViewReads::ActiveTiles);
@@ -396,7 +311,7 @@ struct Route {
 };
 
 struct Sample {
-  A wall=0, gpu=0, merge=0, charge=0, raster=0;
+  A wall=0, gpu=0, copy=0, charge=0, raster=0;
   A draws=0, triangles=0;
   U attempts=0;
 };
@@ -412,13 +327,16 @@ struct Source {
     return std::make_shared<const FrameData>(desc,*route.preset->table.settings,resources,meshes);
   }
 };
-struct Donor { Proof proof; Bytes rgb; };
+// `frame` is read by Write::Fresh only; in place the destination is it.
+struct Donor { Proof proof; Bytes frame; };
 
-// A fully drained private unit. Capture into preallocated memory only.
-// Do not consume a byte of a rejected attempt. The store has no hits on
+// A fully drained private unit. Hold the readback past its hook, as the
+// loop's bytes sinks do, and copy only once every segment is known to fit:
+// never consume a byte of a rejected attempt. The store has no hits on
 // this material change (all view keys change, overlay absent).
 void submit(gpu::Device& dev,const InstanceContext& ctx,const Instance& inst,
-            const std::shared_ptr<gpu::Frame>& frame,Box d,Bytes& dst,UnitOutcome& out,Sample& sample) {
+            const std::shared_ptr<gpu::Frame>& frame,Box d,Bytes& dst,UnitOutcome& out,Sample& sample,
+            Mutation mutation) {
   ASSERT_EQ(dst.size(),4*area(all));
   ASSERT_FALSE(d.empty());
   ASSERT_EQ(intersect(d,all),d);
@@ -436,7 +354,7 @@ void submit(gpu::Device& dev,const InstanceContext& ctx,const Instance& inst,
   ASSERT_TRUE(record(inst,0,*rec,dev,ctx,&why)) << why;
   ASSERT_EQ(work.restricted_views,grants);
   out.assign(u.graph.segments.size(),{false,gpu::Outcome::Completed,{}});
-  bool copied=false;
+  std::unique_ptr<gpu::ReadbackHold> held;
   rec->onSegment([&](gpu::SegmentEvent& event) {
     U k=event.segment();
     out[k]={true,event.completion().outcome,{}};
@@ -446,17 +364,7 @@ void submit(gpu::Device& dev,const InstanceContext& ctx,const Instance& inst,
       const auto& slot=u.slots[i];
       if (slot.role!=SlotSite::Role::Product || slot.last_segment!=std::int32_t(k) ||
           ctx.plan->products[slot.index].form!=codes) continue;
-      const auto bytes=rec->readback(i);
-      if (bytes.size()!=4*area(d)) continue;
-      // Tentative until the entire shutter fits. Every retry replaces
-      // every row, including any bytes from a rejected attempt.
-      if (d==all) std::memcpy(dst.data(),bytes.data(),bytes.size());
-      else {
-        const U row=4*(d.x1-d.x0);
-        for (U y=d.y0;y<d.y1;++y)
-          std::memcpy(&dst[4*(y*W+d.x0)],bytes.data()+(y-d.y0)*row,row);
-      }
-      copied=true;
+      if (rec->readback(i).size()==4*area(d)) held=rec->holdReadback(i).hold;
     }
   });
   std::vector<gpu::SegmentRef> refs;
@@ -471,7 +379,14 @@ void submit(gpu::Device& dev,const InstanceContext& ctx,const Instance& inst,
     ASSERT_EQ(s.outcome,gpu::Outcome::Completed);
     ASSERT_FALSE(s.verdict.reject);
   }
-  ASSERT_TRUE(copied);
+  ASSERT_TRUE(held) << "no hold on the output's readback";
+  // Mutant: consume the output of an attempt that did not fit.
+  if (!cutoff(out) || mutation==Mutation::Early) {
+    const auto t=stamp();
+    patch(dst,d,held->bytes(),mutation);
+    sample.copy+=ns(t);
+  }
+  held.reset(); // before its frame ends, so a retry can reuse the chunk
   sample.raster+=work.view_raster_pixels;
   sample.draws+=work.view_draws;
   sample.triangles+=work.view_triangles;
@@ -481,12 +396,28 @@ void submit(gpu::Device& dev,const InstanceContext& ctx,const Instance& inst,
   ++sample.attempts;
 }
 
+void same_output(const Bytes& x,const Bytes& y);
+
+// A rejected attempt must leave the donor frame as it was. The mutant's
+// marker requires that it changed D and nothing else.
+void untouched(const Bytes& before,const Bytes& dst,Box d,Mutation mutation) {
+  if (mutation==Mutation::Early && dst!=before) {
+    Bytes outside=before;
+    exterior(outside,d,dst);
+    ASSERT_TRUE(outside==before) << "unexpected mutation signature";
+    std::cout<<"edit witness=early after a rejected attempt"<<std::endl;
+  }
+  ASSERT_NO_FATAL_FAILURE(same_output(before,dst));
+}
+
 // All arms start at validated descriptions with warm pipelines and resident
 // resources. Timer includes preparation/proof, graph, any restart, GPU,
-// readback and moving all host bytes to a complete fresh RGBA8 destination.
-void render(Source& source,Route& route,const Desc& desc,const Donor* donor,
-            Bytes& dst,Sample& metrics,bool force=false,Donor* seed=nullptr) {
+// readback and every host byte moved to complete an RGBA8 output. In place
+// that is D alone, and dst must hold the donor's frame on entry.
+void render(Source& source,Route& route,const Desc& desc,const Donor* donor,Bytes& dst,Sample& metrics,
+            Write mode=Write::Fresh,bool force=false,Donor* seed=nullptr) {
   metrics={};
+  const Bytes before=force?dst:Bytes{}; // the forced retry is never timed
   auto start=stamp();
   auto& dev=source.dev;
   const auto& s=*route.preset->table.settings;
@@ -496,14 +427,17 @@ void render(Source& source,Route& route,const Desc& desc,const Donor* donor,
   ASSERT_EQ(s.output_height,H);
   ASSERT_EQ(s.shutter_steps,steps);
   ASSERT_EQ(s.samples_3d,4u);
+  auto keep=[&](Box d) {
+    const auto t=stamp();
+    if (mode==Write::Fresh) exterior(dst,d,donor->frame);
+    metrics.copy+=ns(t);
+  };
   if (donor && donor->proof.bounds.empty()) {
     // Same transforms and mesh, proven offscreen at all poses: no view
     // preparation, mesh request, graph or GPU submission on this edit.
     auto check=dependencies(*desc);
     if (check && check->same_geometry==donor->proof.same_geometry && damage(donor->proof,check).empty()) {
-      const auto t=stamp();
-      exterior(dst,{},donor->rgb);
-      metrics.merge=ns(t);
+      keep({});
       metrics.wall=ns(start);
       return;
     }
@@ -517,9 +451,7 @@ void render(Source& source,Route& route,const Desc& desc,const Donor* donor,
   if (donor) {
     const Box d=damage(donor->proof,proof(data));
     if (d.empty()) {
-      const auto t=stamp();
-      exterior(dst,d,donor->rgb);
-      metrics.merge=ns(t);
+      keep(d);
       metrics.wall=ns(start);
       return;
     }
@@ -563,9 +495,10 @@ void render(Source& source,Route& route,const Desc& desc,const Donor* donor,
     auto a=testing::serial_admit(dev,u.reservation);
     ASSERT_TRUE(a.frame) << a.what;
     UnitOutcome out;
-    ASSERT_NO_FATAL_FAILURE(submit(dev,ctx,*made.instance,a.frame,route.box,dst,out,metrics));
+    ASSERT_NO_FATAL_FAILURE(submit(dev,ctx,*made.instance,a.frame,route.box,dst,out,metrics,route.mutation));
     a.frame->release();
     if (!cutoff(out)) break;
+    if (force) { ASSERT_NO_FATAL_FAILURE(untouched(before,dst,route.box,route.mutation)); }
     // The failed attempt was Keep-only, with no published product. Restart
     // the whole shutter from its real reported demand, never consume a prefix.
     ASSERT_LT(metrics.attempts,10u);
@@ -578,10 +511,7 @@ void render(Source& source,Route& route,const Desc& desc,const Donor* donor,
   }
   if (force) { ASSERT_GT(metrics.attempts,1u); }
   for (const auto& [key,n]:ctx.demands) route.hints.learn(key,n);
-  const auto transfer=stamp();
-  if (route.patch()) exterior(dst,route.box,donor->rgb,route.mutation);
-  if (seed) seed->rgb=pack(dst);
-  metrics.merge=ns(transfer);
+  if (route.patch()) keep(route.box);
   metrics.wall=ns(start);
   A target=route.arm==Arm::Clean?steps*area(all):
       2*area(route.box)+(steps-2)*area(intersect(route.box,frame.middle_bounds()));
@@ -614,36 +544,40 @@ void print_sample(const char* arm,int run,Box d,const Sample& s) {
   std::cout<<"edit arm="<<arm<<" run="<<run<<" damage="<<area(d)<<" frac="<<double(area(d))/area(all)
            <<" raster="<<s.raster<<" attempts="<<s.attempts<<" charge_B="<<s.charge
            <<" draws="<<s.draws<<" triangles="<<s.triangles
-           <<" gpu_ns="<<s.gpu<<" host_merge_ns="<<s.merge<<" wall_ns="<<s.wall<<'\n';
+           <<" gpu_ns="<<s.gpu<<" host_copy_ns="<<s.copy<<" wall_ns="<<s.wall<<'\n';
 }
 double median(std::vector<double> v) {
   std::sort(v.begin(),v.end());
   return v.at(v.size()/2);
 }
 struct Blocks {
-  double delta=0,mad=0,base_gpu=0,candidate_gpu=0,packing=0;
+  double delta=0,mad=0,base_gpu=0,candidate_gpu=0,copy=0;
 };
 // One observation = mean of two opposite-order differences. Neither
 // comparison nor printing sits between turns. Swap sink buffers by
-// position too. Restore the chosen learned state outside each timer.
-void balanced(Source& src,Box d,const Desc& desc,const Bytes& expected,const Donor* donor,
+// position too. Restore the chosen learned state, and for an in-place
+// candidate the donor's frame, outside each timer: write both sinks either way.
+void balanced(Source& src,Box d,const Desc& desc,const Bytes& expected,const Donor* donor,Write mode,
               Route& base,const LocalCapacityTable& base_state,Route& candidate,
               const LocalCapacityTable& candidate_state,const char* label,Blocks& stats) {
-  std::vector<double> differences,base_gpu,candidate_gpu,packing;
+  std::vector<double> differences,base_gpu,candidate_gpu,copies;
   Bytes sink[2]={Bytes(expected.size()),Bytes(expected.size())};
   for (int block=0;block<5;++block) {
-    double diff=0,left=0,right=0,pack_ns=0;
+    double diff=0,left=0,right=0,copy_ns=0;
     for (int order=0;order<2;++order) {
       const int first=(block+order)%2;
       Sample samples[2];
       Donor trial;
-      for (auto& dest:sink) std::fill(dest.begin(),dest.end(),0xa5);
+      for (int turn=0;turn<2;++turn) {
+        if ((first^turn) && donor && mode==Write::Place) sink[turn]=donor->frame;
+        else std::fill(sink[turn].begin(),sink[turn].end(),0xa5);
+      }
       for (int turn=0;turn<2;++turn) {
         const int arm=first^turn;
         auto& route=arm?candidate:base;
         route.hints=arm?candidate_state:base_state;
         ASSERT_NO_FATAL_FAILURE(render(src,route,desc,arm?donor:nullptr,sink[turn],samples[arm],
-                                       false,arm && !donor?&trial:nullptr));
+                                       arm?mode:Write::Fresh,false,arm && !donor?&trial:nullptr));
       }
       for (const auto& dest:sink) { ASSERT_NO_FATAL_FAILURE(same_output(expected,dest)); }
       const auto& a=samples[0];
@@ -659,23 +593,24 @@ void balanced(Source& src,Box d,const Desc& desc,const Bytes& expected,const Don
       diff+=(double(a.wall)-double(b.wall))/2;
       left+=double(a.gpu)/2;
       right+=double(b.gpu)/2;
-      pack_ns+=double(b.merge)/2;
+      copy_ns+=double(b.copy)/2;
     }
     differences.push_back(donor?diff:-diff);
     base_gpu.push_back(left);
     candidate_gpu.push_back(right);
-    packing.push_back(pack_ns);
+    copies.push_back(copy_ns);
   }
   stats.delta=median(differences);
   for (auto& x:differences) x=std::abs(x-stats.delta);
   stats.mad=median(differences);
   stats.base_gpu=median(base_gpu);
   stats.candidate_gpu=median(candidate_gpu);
-  stats.packing=median(packing);
+  stats.copy=median(copies);
 }
 
 void decision(Box d,const char* arm,const Blocks& seed,const Blocks& first,const Blocks& trained) {
-  const double extra=std::max(seed.packing,seed.delta);
+  // The donor is the frame just delivered, so a seed adds only its proof.
+  const double extra=std::max(0.,seed.delta);
   const double net=first.delta+5*trained.delta-extra;
   const double noise=first.mad+5*trained.mad+seed.mad;
   std::cout<<"edit decision arm="<<arm<<" damage="<<area(d)<<" frac="<<double(area(d))/area(all)
@@ -684,17 +619,18 @@ void decision(Box d,const char* arm,const Blocks& seed,const Blocks& first,const
            <<" first_today_gpu_ns="<<first.base_gpu<<" first_gpu_ns="<<first.candidate_gpu
            <<" trained_saved_ns="<<trained.delta<<" trained_mad_ns="<<trained.mad
            <<" trained_today_gpu_ns="<<trained.base_gpu<<" trained_gpu_ns="<<trained.candidate_gpu
+           <<" first_copy_ns="<<first.copy<<" trained_copy_ns="<<trained.copy
            <<" first_net_ns="<<first.delta-extra<<" six_net_ns="<<net
            <<" keep6="<<(net>2*noise)<<std::endl;
 }
 // A negative run must fail the ordinary byte comparison. Identify it only
 // if the bad column has the expected source and every other byte matches.
 void witness(const Bytes& oracle,const Bytes& out,const Donor& bad,Box d,Mutation mutation) {
-  if (mutation==Mutation::None || oracle==out) return;
+  if ((mutation!=Mutation::Donor && mutation!=Mutation::Poison) || oracle==out) return;
   Bytes expected=oracle;
   for (U y=d.y0;y<d.y1;++y) {
     const U i=y*W+d.x0;
-    if (mutation==Mutation::Donor) std::memcpy(&expected[4*i],&bad.rgb[3*i],3);
+    if (mutation==Mutation::Donor) std::memcpy(&expected[4*i],&bad.frame[4*i],4);
     else std::fill_n(&expected[4*i],3,255); // poison OW=32 even at weight 1/8
   }
   ASSERT_TRUE(out==expected) << "unexpected mutation signature";
@@ -716,15 +652,15 @@ void experiment(gpu::Device& dev,bool timed,Mutation mutation=Mutation::None) {
     auto a=make(workload,scale,false,away),b=make(workload,scale,true,away);
     ASSERT_NE(a->scene3->hash,b->scene3->hash);
     Donor donor;
-    Sample seed,ref,now,patched,culled;
+    Sample seed,ref,now,patched,copied;
     // Keep A independent of B, including B at any previous size.
     clean.hints=LocalCapacityTable{};
     today.hints=LocalCapacityTable{};
     ASSERT_NO_FATAL_FAILURE(render(src,clean,a,nullptr,original,ref));
     ASSERT_NO_FATAL_FAILURE(render(src,clean,b,nullptr,oracle,ref));
-    ASSERT_NO_FATAL_FAILURE(render(src,today,a,nullptr,out,seed,false,&donor));
+    ASSERT_NO_FATAL_FAILURE(render(src,today,a,nullptr,out,seed,Write::Fresh,false,&donor));
     ASSERT_NO_FATAL_FAILURE(same_output(original,out));
-    ASSERT_TRUE(pack(original)==donor.rgb);
+    donor.frame=out;
     const auto today_a=today.hints;
     auto key=proof(src.prepare_data(b,today));
     ASSERT_TRUE(key);
@@ -750,36 +686,31 @@ void experiment(gpu::Device& dev,bool timed,Mutation mutation=Mutation::None) {
     stale.others=ir::Hash{};
     ASSERT_EQ(damage(donor.proof,stale),all);
     std::cout<<"edit scale="<<scale<<" target="<<target<<" changed="<<changes
-             <<" donor_B="<<donor.rgb.size()<<" proof_B="<<sizeof(Proof)<<'\n';
+             <<" donor_B="<<donor.frame.size()<<" proof_B="<<sizeof(Proof)<<'\n';
     print_sample("clean", -1,d,ref);
-    Route repair(Arm::Repair,d),cull(Arm::Cull,d);
+    Route repair(Arm::Repair,d);
     if (!away) {
       ASSERT_NO_FATAL_FAILURE(repair.setup(dev));
-      ASSERT_NO_FATAL_FAILURE(cull.setup(dev));
       repair.borrow_hints(dev,today);
-      cull.borrow_hints(dev,today);
     }
-    const auto repair_a=repair.hints,cull_a=cull.hints;
+    const auto repair_a=repair.hints;
     // Disposable B warm-ups. Snapshot only for the B-trained comparison.
     ASSERT_NO_FATAL_FAILURE(render(src,today,b,nullptr,out,now));
     ASSERT_NO_FATAL_FAILURE(same_output(oracle,out));
     print_sample("today",-1,d,now);
     const auto today_b=today.hints;
     auto& path=away?today:repair;
-    std::fill(out.begin(),out.end(),0xa5);
-    ASSERT_NO_FATAL_FAILURE(render(src,path,b,&donor,out,patched));
+    out=donor.frame;
+    ASSERT_NO_FATAL_FAILURE(render(src,path,b,&donor,out,patched,Write::Place));
     ASSERT_NO_FATAL_FAILURE(same_output(oracle,out));
-    print_sample("repair",-1,d,patched);
+    print_sample("place",-1,d,patched);
     ASSERT_EQ(patched.attempts==0,away);
-    if (!away) {
-      std::fill(out.begin(),out.end(),0x5a);
-      ASSERT_NO_FATAL_FAILURE(render(src,cull,b,&donor,out,culled));
-      ASSERT_NO_FATAL_FAILURE(same_output(oracle,out));
-      print_sample("cull",-1,d,culled);
-      ASSERT_LE(culled.draws*patched.attempts,patched.draws*culled.attempts);
-      ASSERT_LE(culled.triangles*patched.attempts,patched.triangles*culled.attempts);
-    }
-    const auto repair_b=repair.hints,cull_b=cull.hints;
+    std::fill(out.begin(),out.end(),0x5a);
+    ASSERT_NO_FATAL_FAILURE(render(src,path,b,&donor,out,copied,Write::Fresh));
+    ASSERT_NO_FATAL_FAILURE(same_output(oracle,out));
+    print_sample("fresh",-1,d,copied);
+    ASSERT_EQ(copied.attempts==0,away);
+    const auto repair_b=repair.hints;
     if (!timed && !away) {
       ASSERT_GT(d.x1-d.x0,1u);
       Route poison(Arm::Poison,d,mutation);
@@ -787,42 +718,43 @@ void experiment(gpu::Device& dev,bool timed,Mutation mutation=Mutation::None) {
       Donor bad=donor;
       for (U y=d.y0;y<d.y1;++y) for (U x=d.x0;x<d.x1;++x) {
         const U i=y*W+x;
-        bad.rgb[3*i]^=255;
-        if (bad.rgb[3*i]==oracle[4*i]) bad.rgb[3*i]^=1;
+        bad.frame[4*i]^=255;
+        if (bad.frame[4*i]==oracle[4*i]) bad.frame[4*i]^=1;
       }
-      std::fill(out.begin(),out.end(),0x5a);
-      ASSERT_NO_FATAL_FAILURE(render(src,poison,b,&bad,out,patched,true));
+      out=bad.frame;
+      ASSERT_NO_FATAL_FAILURE(render(src,poison,b,&bad,out,patched,Write::Place,true));
       std::cout<<"edit poison retry attempts="<<patched.attempts<<'\n';
       ASSERT_NO_FATAL_FAILURE(witness(oracle,out,bad,d,mutation));
       ASSERT_NO_FATAL_FAILURE(same_output(oracle,out));
       if (target==0.) {
-        // Remove the sphere from view. No new footprint: using only the
-        // new box would send the untouched donor and leave a ghost.
+        // A second edit of the buffer just patched, under B's proof: remove
+        // the sphere from view. No new footprint: using only the new box
+        // would keep the untouched frame and leave a ghost.
         auto gone=make(workload,1.f,true,true);
         auto g=proof(src.prepare_data(gone,today));
         ASSERT_TRUE(g && g->bounds.empty());
-        ASSERT_EQ(damage(donor.proof,g),d);
+        const Donor next{*key,{}};
+        ASSERT_EQ(damage(next.proof,g),d);
         Bytes expect(out.size());
         Sample extra;
         ASSERT_NO_FATAL_FAILURE(render(src,clean,gone,nullptr,expect,extra));
-        ASSERT_NO_FATAL_FAILURE(render(src,repair,gone,&donor,out,extra));
+        ASSERT_TRUE(expect!=out);
+        ASSERT_NO_FATAL_FAILURE(render(src,repair,gone,&next,out,extra,Write::Place));
         ASSERT_NO_FATAL_FAILURE(same_output(expect,out));
-        ASSERT_TRUE(pack(expect)!=donor.rgb);
       }
     }
     if (!timed) continue;
 
     Blocks overhead,first,trained;
-    ASSERT_NO_FATAL_FAILURE(balanced(src,d,a,original,nullptr,today,today_a,today,today_a,"seed_rgb",overhead));
-    ASSERT_NO_FATAL_FAILURE(balanced(src,d,b,oracle,&donor,today,today_a,path,away?today_a:repair_a,
-                                     "repair_first",first));
-    ASSERT_NO_FATAL_FAILURE(balanced(src,d,b,oracle,&donor,today,today_b,path,away?today_b:repair_b,
-                                     "repair_trained",trained));
-    decision(d,"repair",overhead,first,trained);
-    if (!away) {
-      ASSERT_NO_FATAL_FAILURE(balanced(src,d,b,oracle,&donor,today,today_a,cull,cull_a,"cull_first",first));
-      ASSERT_NO_FATAL_FAILURE(balanced(src,d,b,oracle,&donor,today,today_b,cull,cull_b,"cull_trained",trained));
-      decision(d,"cull",overhead,first,trained);
+    ASSERT_NO_FATAL_FAILURE(balanced(src,d,a,original,nullptr,Write::Fresh,today,today_a,today,today_a,
+                                     "seed_proof",overhead));
+    for (auto mode:{Write::Place,Write::Fresh}) {
+      const bool place=mode==Write::Place;
+      ASSERT_NO_FATAL_FAILURE(balanced(src,d,b,oracle,&donor,mode,today,today_a,path,away?today_a:repair_a,
+                                       place?"place_first":"fresh_first",first));
+      ASSERT_NO_FATAL_FAILURE(balanced(src,d,b,oracle,&donor,mode,today,today_b,path,away?today_b:repair_b,
+                                       place?"place_trained":"fresh_trained",trained));
+      decision(d,place?"place":"fresh",overhead,first,trained);
     }
   }
 }
@@ -834,6 +766,7 @@ TEST(EditDelivery, Software) {
     const std::string_view mode(arg);
     if (mode=="donor") mutation=Mutation::Donor;
     else if (mode=="poison") mutation=Mutation::Poison;
+    else if (mode=="early") mutation=Mutation::Early;
     else { ASSERT_EQ(mode,"none"); }
   }
   auto options=tk::options();
