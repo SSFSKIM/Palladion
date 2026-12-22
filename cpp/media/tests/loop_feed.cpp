@@ -12,7 +12,7 @@
 
 namespace palladion::media::loopfeed {
 
-Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation) : format_(format) {
+Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation, bool repeats) : format_(format) {
     gpu::DeviceOptions o;
     o.validation = validation;
     device_ = gpu::Device::create(o, &why_);
@@ -20,6 +20,7 @@ Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation) : form
     LoopEncoderOptions e;
     e.format = format;
     e.ring = ring;
+    e.repeats = repeats;
     encoder_ = createLoopEncoder(*device_, e, &why_);
     if (encoder_) why_.clear();
 }

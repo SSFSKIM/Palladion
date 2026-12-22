@@ -394,7 +394,8 @@ int main(int argc, char** argv) try {
       const media::VideoFormat format{
           width, height, {static_cast<std::uint32_t>(fps->num()), static_cast<std::uint32_t>(fps->den())}};
       const auto movie = rate::movie_of(argv[2]), warming = rate::warm_of(argv[2]);
-      if (fs::exists(movie)) throw std::runtime_error(movie.string() + " already exists");
+      for (const auto& path : {movie, warming})
+        if (fs::exists(path)) throw std::runtime_error(path.string() + " already exists");
       encode(delegate, *package, std::span(frames).first(std::min<std::size_t>(warm, count)), format, Held::Drawn, warming);
       fs::remove(warming);
       file = encode(delegate, *package, frames, format, row == "reuse" ? Held::Reused : Held::Drawn, movie);

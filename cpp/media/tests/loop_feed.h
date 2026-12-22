@@ -28,7 +28,7 @@ enum class Fault : uint8_t {
 class Feeder {
 public:
     // `why()` says what failed: no device, or no encoder on it.
-    Feeder(const VideoFormat&, uint32_t ring, bool validation);
+    Feeder(const VideoFormat&, uint32_t ring, bool validation, bool repeats = true);
     ~Feeder();
     const std::string& why() const { return why_; }
 
