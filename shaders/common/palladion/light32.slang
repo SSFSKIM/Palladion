@@ -3,7 +3,7 @@
 #pragma once
 uint packLight(float3 light, float coverage) {
     const float3 c = clamp(light, 0.0, 65504.0);
-    const float most = max(max(c.x, c.y), max(c.z, 0x1p-15));
+    const float most = max(max(c.x, c.y), max(c.z, 3.0517578125e-5));
     int e = int((asuint(most) >> 23u) & 0xffu) - 126;  // most < 2^e
     if (most * exp2(float(8 - e)) >= 255.5) ++e;
     const uint3 q = uint3(c * exp2(float(8 - e)) + 0.5);

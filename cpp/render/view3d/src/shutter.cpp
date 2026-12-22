@@ -73,7 +73,8 @@ enum Pass : U { Raster1, Motion1, Raster0, Motion0, Views, ClearCounts, ClearOve
                 // With the layer under the nearest surfaces, over the samples that the still tiles have been copied from.
                 RasterUnder, MotionUnder, ViewUnder, ShadeHidden, ClearOpened, ClearHidden };
 constexpr U kShades = 3;  // still, plain, general: no view here has a transparent layer
-enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnder, CsUnderOne, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsStill, CsHidden = CsStill + kShades };
+enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnder, CsUnderOne, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsKinds, CsStill, CsHidden = CsStill + kShades,
+                    CsOne = kShades + 1 /* from a picture's kernel to the one for one light */ };
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csStill", "csPlain", "csGeneral", "csHidden"};
 
 // Where the passes' order is not the enumeration's: what the picture's kernels count in is cleared before them.
@@ -89,7 +90,7 @@ U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
 
 float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
-constexpr U kOneLight = 4, kUnder = 8;
+constexpr U kUnder = 8;
 bool one_light(const void* frame) {
   return std::ranges::none_of(regions::FrameContext::from(frame).description->scene3->draws,
                               [](const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
@@ -414,7 +415,7 @@ void record(RecordContext& c, bool under) {
     return;
   }
   Push p;
-  p.flags = regions::FrameContext::from(c.frame).view() << 8 | 1 | (one ? kOneLight : 0) | (under ? kUnder : 0);
+  p.flags = regions::FrameContext::from(c.frame).view() << 8 | 1 | (under ? kUnder : 0);
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Own, &p.own}, {Counts, &p.counts}, {Over, &p.over},
                               {Given, &p.given}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}})
     *to = address(SlotRef::own(s));
@@ -435,11 +436,11 @@ void record(RecordContext& c, bool under) {
       p.picture = e->handle(use(SlotRef::output()));
       if (under) p.counts = address(SlotRef::own(Hidden));
       if (pass == ShadeHidden) {
-        e->dispatchIndirect(c.pipelines[CsHidden], &p, sizeof p, use(SlotRef::own(Hidden)), 0);
+        e->dispatchIndirect(c.pipelines[CsHidden + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Hidden)), 0);
         break;
       }
       if (under) p.given = address(SlotRef::own(Opened));
-      for (U k = 0; k < kShades; ++k) e->dispatchIndirect(c.pipelines[CsStill + k], &p, sizeof p, use(SlotRef::own(Queue)), 16 * k);
+      for (U k = 0; k < kShades; ++k) e->dispatchIndirect(c.pipelines[CsStill + k + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Queue)), 16 * k);
       break;
     default: break;
   }
@@ -520,9 +521,9 @@ void register_shutter(Registry& r, U most, bool under) {
              {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }}};
   i.forms = {regions::kPicture, "", {std::vector<std::string>{exprnodes::kForm}, {regions::kOverlay, regions::kOverlayTiled}}};
-  const auto raster = shaders::view_coded(), motion = shaders::view_motion(), lookup = regions::shaders::shutter();
+  const auto raster = shaders::view_coded(), motion = shaders::view_motion(), lookup = regions::shaders::shutter(), lookup_one = regions::shaders::shutter_one();
   const auto below = shaders::view_under(), open = shaders::view_open();
-  i.exec.modules = {raster, motion, below, open, lookup};
+  i.exec.modules = {raster, motion, below, open, lookup, lookup_one};
   auto draw = raster_step::pipeline("shutter.view");
   draw.module = raster;
   i.exec.pipelines = {draw, gpu::ComputePipelineDesc{motion, "csMotion", "shutter.motion"},
@@ -532,6 +533,8 @@ void register_shutter(Registry& r, U most, bool under) {
   i.exec.pipelines.insert(i.exec.pipelines.end(), {again, opened, gpu::ComputePipelineDesc{motion, "csUnder", "shutter.under.motion"},
                                                   gpu::ComputePipelineDesc{motion, "csUnderOne", "shutter.under.motion.one"}});
   for (const char* entry : kKernels) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.") + entry});
+  for (const char* entry : std::span(kKernels).last(CsOne))
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{lookup_one, entry, std::string("shutter.one.") + entry});
   i.exec.plan = [under](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, under); };
   i.exec.sizes = [under](const SizeContext& c) { return sizes(c, under); };
   i.exec.cpu = [most](const CpuContext& c) { upload(c, most); };

@@ -31,6 +31,7 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float2>> near1;
     DescriptorHandle<Texture2D<float4>> glass;
     DescriptorHandle<Texture2DMS<float4>> raster;  // the first view's: its samples, as the draws left them (view3d/draw_code.slang)
+    DescriptorHandle<Texture2D<float4>> unused;  // to a multiple of 16 bytes
 };
 struct Params {
     uint2 size, tiles;  // of a view, its margin included
@@ -39,8 +40,8 @@ struct Params {
     uint views, glass;
     uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
     uint margin;  // px on each side, in whole tiles
-    float close;
-    uint3 pad;
+    float close;  // px between a view's instants where they are few
+    uint pad0, pad1, pad2;
     float4 nearness;  // (x z + y) / (z z + w) of the first view's depth z is one over the distance
 };
 struct LookupPush {
@@ -267,10 +268,13 @@ void hide(uint2 xy) {
 }
 
 // ---------------------------------------------------------------- the lookup
-// With ONE_LIGHT no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
+// With ONE_LIGHT defined (shutter_one.slang) no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
 // bound, and the rest of the pixel is background.
-static const uint ONE_LIGHT = 4u;
-bool oneLight() { return (g.flags & ONE_LIGHT) != 0u; }
+#ifdef ONE_LIGHT
+bool oneLight() { return true; }
+#else
+bool oneLight() { return false; }
+#endif
 void apart(inout float4 ow, inout float3 s) {
     if (!oneLight()) return;
     s = ow.xyz;
@@ -278,14 +282,18 @@ void apart(inout float4 ow, inout float3 s) {
 }
 int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->size) - 1), 0); }
 
-float2 motionAt<let layer : uint>(ViewRef r, float2 at, out float near) {
+// The transparent layer's where it has something, else the solid surface's.
+float2 motionAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
-    near = layer == 1u ? r.near1.Load(p).x : r.near0.Load(p).x;
-    if (layer == 1u && near == kFar) {
-        near = r.near0.Load(p).x;
-        return r.motion0.Load(p);
+    return layer == 1u && r.near1.Load(p).x != kFar ? r.motion1.Load(p) : r.motion0.Load(p);
+}
+float nearAt<let layer : uint>(ViewRef r, float2 at) {
+    const int3 p = clamped(at);
+    if (layer == 1u) {
+        const float near = r.near1.Load(p).x;
+        if (near != kFar) return near;
     }
-    return layer == 1u ? r.motion1.Load(p) : r.motion0.Load(p);
+    return r.near0.Load(p).x;
 }
 struct Bilinear { int2 a, b; float2 f; };
 Bilinear bilinear(float2 at) {
@@ -326,8 +334,7 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
             bool known = false;
             for (uint j = 0; j < have; ++j) known = known || all(abs(seen[j] - q) < 0.75);
             if (known) break;
-            float near;
-            const float2 v = motionAt<layer>(r, q, near);
+            const float2 v = motionAt<layer>(r, q);
             const float2 off = at - f * v - q;
             // On a face that turns from edge-on the motion changes faster than the place, and the plain step leads away
             // from what is sought: the last two reads tell how fast (Broyden's step).
@@ -348,7 +355,10 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
                     if (d < best) { best = d; nearest = j; }
                 }
                 own.v[nearest] = v;
-                if (inside(p) && (!found || near > hit.near)) { found = true; hit.at = p; hit.near = near; }
+                if (inside(p)) {
+                    const float near = nearAt<layer>(r, q);
+                    if (!found || near > hit.near) { found = true; hit.at = p; hit.near = near; }
+                }
                 break;
             }
             q = p;
@@ -381,13 +391,17 @@ float nearnessOf(float z) { const float4 n = g.p->nearness; return z < 0.0 ? 0.0
 bool behind(float far, float near) { return nearnessOf(near) - nearnessOf(far) > 0.02 * nearnessOf(near); }
 
 // The layer's place at `t` of the shutter: where view `k` shows it, else where the other one does, else beside what hides it.
-Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, float t, uint n, inout Motions own, float2 here, float hereNear, out uint from) {
+// `compare`: the place's nearness is asked for too.
+Hit place<let layer : uint, let again : bool, let compare : bool>(uint k, uint tile, float2 at, float t, uint n, inout Motions own, float2 here, out uint from) {
     from = k;
     const ViewRef r = g.views[k];
     const float f = past(r, t);
-    Hit hit = {at - f * here, hereNear};
+    Hit hit = {at - f * here, 0.0};
     if ((g.kinds[tile] >> (16u + 2u * k + layer) & 1u) != 0u) {
-        if (inside(hit.at)) return hit;
+        if (inside(hit.at)) {
+            if (compare) hit.near = nearAt<layer>(r, at);
+            return hit;
+        }
     } else if (look<layer>(r, at, f, slotOf(k, layer, 0, tile), n, own, hit)) return hit;
     if (g.p->views > 1u) {
         const uint j = 1u - k, slot = slotOf(j, layer, 1, tile), count = g.lists[slot].n & 0xffu;
@@ -399,11 +413,12 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
         }
     }
     hit.at = at - f * here;
-    const float2 beside = motionAt<layer>(r, hit.at, hit.near);
+    const float2 beside = motionAt<layer>(r, hit.at);
+    if (compare) hit.near = nearAt<layer>(r, hit.at);
     // More of the object that hides it, which is turning; or what lies behind it, which the layer under it has at the place
     // itself, and which is as far from there as the two have moved apart.
     Hit under;
-    if (layer == 0u && (again || (g.flags & UNDER) != 0u) && abs(f) * distance(beside, here) > g.p->tolerance && behind(hit.near, hereNear)) {
+    if (layer == 0u && (again || (g.flags & UNDER) != 0u) && abs(f) * distance(beside, here) > g.p->tolerance && behind(nearAt<layer>(r, hit.at), nearAt<layer>(r, at))) {
         const float gone = past(g.views[0], t);
         if (!again) {
             openAround(at - gone * beside);
@@ -416,6 +431,33 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
     return hit;
 }
 
+// The first view's own pixel, as a frame of one step has it.
+void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
+    const ViewRef r = g.views[0];
+    ow = float4(0);
+    s = float3(0);
+    if (oneLight() || ov.a > 0.0) {
+        // What the overlay lets through at each sample, as compose_step.slang's contribution has it.
+        const float4 q = sampleShares(ov);
+        for (int j = 0; j < 4; ++j) {
+            const float4 c = loadMS(r.raster, int2(xy), j);
+            if (c.w > 0.0) {
+                s += q[j] * c.xyz;
+                ow.w += q[j];
+            } else ow.xyz += q[j] * c.xyz;
+        }
+    } else {
+        ow = r.ow.Load(int3(xy, 0));
+        s = r.s.Load(int3(xy, 0)).xyz;
+    }
+    if (glass) {
+        const float4 c = r.glass.Load(int3(xy, 0));
+        ow *= 1.0 - c.w;
+        s *= 1.0 - c.w;
+        ow.w += c.w;
+        s += c.xyz;
+    }
+}
 void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
@@ -430,60 +472,38 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float4 ow = float4(0);
     float3 s = float3(0);
     if (kind == STILL || (g.kinds[tile] & 0xffffu) == 0u) {
-        const ViewRef r = g.views[0];
-        if (kind == STILL && ov.a > 0.0) {
-            // What the overlay lets through at each sample, as compose_step.slang's contribution has it.
-            const float4 q = sampleShares(ov);
-            for (int j = 0; j < 4; ++j) {
-                const float4 c = loadMS(r.raster, int2(xy), j);
-                if (c.w > 0.0) {
-                    s += q[j] * c.xyz;
-                    ow.w += q[j];
-                } else ow.xyz += q[j] * c.xyz;
-            }
-        } else {
-            if (oneLight()) ow = unpackLight(r.light.Load(int3(xy, 0)));
-            else ow = r.ow.Load(int3(xy, 0));
-            if (!oneLight()) s = r.s.Load(int3(xy, 0)).xyz;
-            apart(ow, s);
-        }
-        if (kind == GLASS) {
-            const float4 c = r.glass.Load(int3(xy, 0));
-            ow *= 1.0 - c.w;
-            s *= 1.0 - c.w;
-            ow.w += c.w;
-            s += c.xyz;
-        }
+        sharp<kind == GLASS>(xy, ov, ow, s);
         g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
         return;
     }
-    bool hidden = false;
+    bool hidden = false, moved = false;
     for (uint k = 0; k < g.p->views; ++k) {
-        const ViewRef r = g.views[k], other = g.views[1u - k];
+        const ViewRef r = g.views[k];
         const float share = r.time.z - r.time.y;
         const uint n = g.kinds[tile] >> (8u * k) & 0xffu;
-        float near = 0.0, nearGlass = 0.0;
-        const float2 here = kind == PLAIN ? r.motion0.Load(int3(xy, 0)) : motionAt<0>(r, at, near);
+        const float2 here = kind == PLAIN ? r.motion0.Load(int3(xy, 0)) : motionAt<0>(r, at);
         const uint slot = slotOf(k, 0, 0, tile), slotGlass = slotOf(k, 1, 0, tile);
         const uint own = kind == PLAIN ? 1u : g.lists[slot].n & 0xffu, ownGlass = kind == GLASS ? g.lists[slotGlass].n & 0xffu : 0u;
         Motions solid, glassy;
         float2 hereGlass = here;
         if (kind != PLAIN) solid = motionsOf(slot, own);
-        if (kind == GLASS) { glassy = motionsOf(slotGlass, ownGlass); hereGlass = motionAt<1>(r, at, nearGlass); }
+        if (kind == GLASS) { glassy = motionsOf(slotGlass, ownGlass); hereGlass = motionAt<1>(r, at); }
         float4 a = float4(0);
         float3 b = float3(0);
         for (uint i = 0; i < n; ++i) {
             const float t = r.time.y + share * (float(i) + 0.5) / float(n);
             if (kind == PLAIN) {
                 const Bilinear p = bilinear(at - past(r, t) * here);
+                moved = true;
                 if (oneLight()) a += read(r.light, p);
                 else a += read(r.ow, p);
                 if (!oneLight()) b += read(r.s, p).xyz;
                 continue;
             }
             uint from;
-            const Hit hit = place<0, again>(k, tile, at, t, own, solid, here, near, from);
+            const Hit hit = place<0, again, kind == GLASS>(k, tile, at, t, own, solid, here, from);
             const Bilinear p = bilinear(hit.at);
+            moved = moved || from != k || any(abs(hit.at - at) > kStill);
             float4 c;
             float3 d = float3(0);
             if (!again && from == 2u) {
@@ -496,6 +516,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 else c = read(r.ow, p);
                 if (!oneLight()) d = read(r.s, p).xyz;
             } else if (!again || from != 2u) {
+                const ViewRef other = g.views[1u - k];
                 if (oneLight()) c = read(other.light, p);
                 else c = read(other.ow, p);
                 if (!oneLight()) d = read(other.s, p).xyz;
@@ -506,12 +527,13 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 if (!oneLight()) d = read(under.s, p).xyz;
             }
             if (kind == GLASS) {
-                const Hit on = place<1, again>(k, tile, at, t, ownGlass, glassy, hereGlass, nearGlass, from);
+                const Hit on = place<1, again, true>(k, tile, at, t, ownGlass, glassy, hereGlass, from);
+                moved = moved || from != k || any(abs(on.at - at) > kStill);
                 if (on.near >= hit.near) {
                     const Bilinear q = bilinear(on.at);
                     float4 e;
                     if (from == k) e = read(r.glass, q);
-                    else e = read(other.glass, q);
+                    else e = read(g.views[1u - k].glass, q);
                     c *= 1.0 - e.w;
                     d *= 1.0 - e.w;
                     c.w += e.w;
@@ -528,8 +550,9 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hide(xy);
         return;
     }
-    apart(ow, s);
-    // Over the shutter's mean: a blurred view has no samples, so at an overlay's edge they are not kept apart.
+    // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
+    if (moved) apart(ow, s);
+    else sharp<kind == GLASS>(xy, ov, ow, s);
     g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {

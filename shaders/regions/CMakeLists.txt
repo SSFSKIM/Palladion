@@ -42,6 +42,8 @@ pld_gpu_shader_library(pld_motion_reference_shaders NAMESPACE palladion::render:
 file(RELATIVE_PATH _shutter_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/shutter.slang")
 file(CONFIGURE OUTPUT "${_gen}/shutter.slang" CONTENT
   "#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_one.slang" CONTENT
+  "#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
-  SOURCES "${_gen}/shutter.slang")
+  SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)
