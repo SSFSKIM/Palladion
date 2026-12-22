@@ -5,8 +5,9 @@
 //   its hidden `<name>_type` field is id N-1, the value id N.
 // - Every builder forces defaults, so every scalar is stored and -0.0 survives.
 //   Scene scalars are float64; nothing narrows before FrameSnapshot.
-// - Fields, enum values and union members are only ever appended. A package is
-//   rebuilt across schema versions, never migrated (ScenePackage.schema_version).
+// - Fields, enum values and union members are only ever appended; one that leaves the
+//   format is taken out, and the ids after it close up. A package is rebuilt across
+//   schema versions, never migrated (ScenePackage.schema_version).
 // - The canonical hash (cpp/ir: canonical_hash) covers every field of every table
 //   except those marked `non_semantic`, by exact bit pattern, tagging tables by type
 //   and fields by id, and telling an absent sub-table from an empty one. An absent
@@ -23,12 +24,13 @@ namespace palladion.schema;
 /// key.
 attribute "non_semantic";
 
-/// A field whose value is baked at build: it rejects any value that depends on a
-/// RuntimeInput (RUNTIME_INPUT_IN_BAKED_SINK). The binding-time validator walks
-/// values to sinks by this attribute, so a new sink needs no validator code: it
-/// checks every expression the field's value names, each ExprRef inside a table or
-/// union field (a Value, or any table that holds expressions as ExprRefs) and the
-/// node of a field that names ExprGraph nodes directly (a ParametricCurve coordinate).
+/// A field whose value is baked at build by a stage that does not evaluate the scene:
+/// the value may vary with time, and one that reads another node is refused
+/// (SCHEMA_MEMBER_UNIMPLEMENTED). The validator walks values to sinks by this attribute,
+/// so a new sink needs no validator code: it checks every expression the field's value
+/// names, each ExprRef inside a table or union field (a Value, or any table that holds
+/// expressions as ExprRefs) and the node of a field that names ExprGraph nodes directly
+/// (a rate).
 attribute "baked_sink";
 
 /// A 256-bit engine hash (BLAKE3-256): resource addresses, keys.

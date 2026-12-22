@@ -407,6 +407,35 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
+TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
+  for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r, ViewStorage::Recyclable, count);
+    const auto base = r.freeze();
+    register_parallel_tail32(r, count);
+    const auto expanded = r.freeze();
+    for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+      const auto id = view_implementation(cls, count);
+      const auto facts = gpu::trace::factsFor(cls);
+      const auto p = builtin_preset("preview", *base);
+      ASSERT_TRUE(p);
+      std::string why;
+      const auto before = resolve_preset(*p, *base, cls, facts, &why);
+      ASSERT_TRUE(before) << why;
+      const auto after = resolve_preset(*p, *expanded, cls, facts, &why);
+      ASSERT_TRUE(after) << why;
+      EXPECT_EQ(before->key, after->key);
+      ASSERT_EQ(before->runnable.size(), 1u);
+      ASSERT_EQ(after->runnable.size(), 1u);
+      EXPECT_EQ(before->runnable.front().second, std::vector<std::string>{id});
+      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{id, std::string(id) + ".parallel32"}));
+    }
+  }
+}
+
 TEST(View3dRecord, EachViewNeedsTheExactSampledTargetsAndStandardPositions) {
   using M = gpu::MsaaFacts;
   struct Target {
