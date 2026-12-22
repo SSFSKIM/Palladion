@@ -16,6 +16,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/source/package.h"
@@ -42,6 +43,7 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
   regions::register_composite(registry);
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
+  loop::register_fused_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   preset.settings->output_width = width;
