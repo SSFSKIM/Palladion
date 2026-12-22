@@ -27,4 +27,11 @@ struct Composed : IPicture {
         const View view = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge };
         return oneStep(view, xy, overlay);
     }
+    // Whether every texel of the overlay tile that holds xy has one value, as far as is known without reading them: the
+    // background under a flat tile, or alone.
+    bool oneValue(uint2 xy) {
+        if ((g.flags & HAS_VIEW) != 0u) return false;
+        if ((g.flags & HAS_OVERLAY) == 0u) return true;
+        return g.overlayTiles != nullptr && overlayTile(g.overlayTiles, xy, low(g.extent)).x != OVERLAY_STORED;
+    }
 };

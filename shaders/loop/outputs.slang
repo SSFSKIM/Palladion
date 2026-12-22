@@ -97,7 +97,7 @@ void csPack32(uint3 t : SV_DispatchThreadID) {
     const uint stride = gNv12.pitch / 4u;
     const Stored picture = { gNv12.picture };
     nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
-              gNv12.height * stride, gNv12.pair0 + t.y, t.x);
+              gNv12.height * stride, gNv12.pair0 + t.y, t.x, false);
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------
@@ -126,5 +126,5 @@ void csPlanes(uint3 t : SV_DispatchThreadID) {
     if (t.x * 2u >= gPlanes.width) return;
     const Stored picture = { gPlanes.picture };
     planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
-                uint2(t.x, gPlanes.pair0 + t.y));
+                uint2(t.x, gPlanes.pair0 + t.y), false);
 }
