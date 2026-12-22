@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -18,6 +21,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/self_check.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -1092,6 +1096,25 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
   return true;
 }
 
+/// The self-check (ir/self_check.h) of an endpoint taken from a part of the scene (nodes_at): the whole
+/// scene `whole` gives the same endpoint and diagnostics, bit for bit; else it aborts.
+void check_endpoint(const SceneEvaluator& e, const S::Composition& comp, const EvaluatedScene& whole,
+                    std::uint32_t node, std::uint32_t x, const char* which, bool taken, const Endpoint& got,
+                    std::span<const ir::Diagnostic> said) {
+  Endpoint want;
+  ir::Diagnostics d;
+  const bool ok = take_endpoint(e, comp, whole, node, x, which, want, d);
+  const auto same = [](const auto& a, const auto& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) == 0);
+  };
+  if (ok == taken && got.point == want.point && same(got.points, want.points) && same(got.style, want.style) &&
+      std::equal(said.begin(), said.end(), d.items().begin(), d.items().end(),
+                 [](const ir::Diagnostic& a, const ir::Diagnostic& b) { return a.code == b.code && a.message == b.message; }))
+    return;
+  std::fprintf(stderr, "palladion: node %u's morph endpoint, node %u, differs from the whole scene's\n", node, x);
+  std::abort();
+}
+
 }  // namespace
 
 std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package, std::span<const std::uint32_t> level,
@@ -1142,7 +1165,7 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     // morph whose sample depends on it is refused. A tie nothing sampled depends on is not
     // this stage's to judge.
     ir::Diagnostics held;
-    const EvaluatedScene scene = e->evaluate_in(samples[i].t, samples[i].state, held);
+    impl_of(*e).ties_in(samples[i].t, samples[i].state, held);
     std::vector<std::pair<std::uint32_t, const ir::Diagnostic*>> ties;  // the node tied, by index
     for (const ir::Diagnostic& x : held.items()) {
       if (by_id.empty())
@@ -1159,6 +1182,17 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
       reach = SampleReach::of(pkg, d);
       if (!reach) return std::nullopt;
     }
+    // Of the scene in that state, the endpoints and what places them and the morphs alone: a video's
+    // morphs are as many as it is long, and the whole scene at each costs the square of its length.
+    std::vector<std::uint32_t> endpoints, parents;  // what take_endpoint reads
+    for (std::size_t k = i; k < samples.size() && samples[k].t == samples[i].t && samples[k].state == samples[i].state; ++k) {
+      endpoints.push_back(samples[k].node);
+      if (const std::int32_t p = nodes->Get(level[samples[k].k])->parent(); p >= 0) parents.push_back(std::uint32_t(p));
+    }
+    const auto part = impl_of(*e).nodes_at(samples[i].t, samples[i].state, endpoints, parents);
+    const EvaluatedScene& scene = *part;
+    std::optional<EvaluatedScene> whole;
+    if (ir::Diagnostics again; ir::self_check()) whole = e->evaluate_in(samples[i].t, samples[i].state, again);
     std::size_t j = i;
     for (; j < samples.size() && samples[j].t == samples[i].t && samples[j].state == samples[i].state; ++j) {
       const Sample& s = samples[j];
@@ -1199,7 +1233,12 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
         ok = false;
         continue;
       }
-      ok = take_endpoint(*e, comp, scene, node, s.node, kRootNames[s.end], ends[s.k][s.end], d) && ok;
+      const std::size_t said = d.items().size();
+      const bool taken = take_endpoint(*e, comp, scene, node, s.node, kRootNames[s.end], ends[s.k][s.end], d);
+      if (whole)
+        check_endpoint(*e, comp, *whole, node, s.node, kRootNames[s.end], taken, ends[s.k][s.end],
+                       std::span(d.items()).subspan(said));
+      ok = taken && ok;
     }
     i = j;
   }
