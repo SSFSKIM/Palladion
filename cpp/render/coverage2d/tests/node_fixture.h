@@ -1,0 +1,446 @@
+// A frame of today's graph with N5's group for engine.overlay2d, for the
+// node's tests: the registry, the frame's data, its plan and instance on a
+// device. The composite is overlay2d's capture, which copies every step's
+// Y5 and the ids of the first into Readback memory, so what is read back is
+// the node's own bytes.
+#pragma once
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "../../overlay2d/tests/capture.h"
+#include "../../overlay2d/tests/fixtures.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/node.h"
+#include "palladion/render/overlay2d/node.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/scene/hashes.h"
+#include "palladion/shaders/pld_coverage2d_control_shaders.h"
+
+namespace palladion::render::coverage2d::test {
+
+using Frame = std::shared_ptr<const scene::FrameDescription>;
+using Tuning = std::vector<std::pair<std::string, uint64_t>>;
+using overlay2d::test::Fixture;
+using overlay2d::test::fixtures;
+using overlay2d::test::PathStore;
+
+// A composite that reads the overlay as the real one does, by the tiles'
+// records, and keeps every step's pixels and records. `stepped`: one pass
+// takes the steps in turn into one slot, as the real one sums them, so
+// `stream_steps` moves it; then every step must be there, and no ids are kept.
+inline void register_tiled_capture(graph::Registry& r, bool stepped) {
+  using namespace graph;
+  using overlay2d::test::kCaptureIds;
+  static constexpr char kForm[] = "check.coverage2d.expanded.v1";
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error(error);
+  };
+  Component y5;
+  y5.name = "pixels", y5.kind = gpu::SlotKind::Bytes, y5.record_bytes = 16, y5.memory = gpu::Memory::Readback;
+  Component records = y5, ids = y5;
+  records.name = "records", ids.name = "ids", ids.record_bytes = 4;
+  Implementation i;
+  i.kind = "engine.composite";
+  i.id = "check.coverage2d.capture";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  require(r.add_form({kForm, {y5, records}, "exact"}, &error));
+  require(r.add_form({kCaptureIds, {ids}, "exact"}, &error));
+  i.forms = {kForm, kCaptureIds, {{}, {regions::kOverlayTiled}}};
+  i.exec.modules = {controls::coverage2d_expand()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{controls::coverage2d_expand(), "coverage_expand", "coverage2d.expand"}};
+  i.exec.plan = [stepped](std::span<const NodeShape> shapes, const PlanContext& pc) {
+    using enum gpu::Access;
+    const NodeShape& n = shapes.front();
+    const auto& overlay = n.inputs[1];
+    const auto absent = [&](size_t e) { return overlay.empty() || overlay[e].from == InputShape::From::Absent; };
+    Fragment f;
+    PassTemplate p;
+    p.cost = Cost{Cost::Fs::fs(1'000'000'000'000), {}, {}};
+    if (stepped) {
+      p.name = "capture.fold";
+      p.repeat = Axis::Step;
+      for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles})
+        p.uses.push_back({SlotRef::input(1, SlotRef::kStep, part), Read, gpu::kStageCompute});
+      UseTemplate sum{SlotRef::output(Port::Main), Write, gpu::kStageCompute};
+      sum.accumulate = true;
+      p.uses.push_back(sum);
+      f.passes.push_back(std::move(p));
+      return f;
+    }
+    for (uint32_t k = 0; k < pc.shutter_steps; ++k) {
+      const uint32_t e = overlay.size() == 1 ? 0 : k;
+      PassTemplate q = p;
+      q.name = "capture.step" + std::to_string(k);
+      const uint32_t stage = absent(e) ? gpu::kStageCopy : gpu::kStageCompute;
+      if (absent(e)) q.kind = gpu::PassKind::Fill, q.cost.reset();
+      else
+        for (const uint32_t part : {regions::OverlayPixels, regions::OverlayTiles})
+          q.uses.push_back({SlotRef::input(1, int32_t(e), part), Read, stage});
+      q.uses.push_back({SlotRef::output(Port::Main, 0), Write, stage, uint16_t(k), uint16_t(pc.shutter_steps)});
+      if (absent(e)) {  // a Fill writes one slot
+        f.passes.push_back(q);
+        q.name += ".records", q.uses.clear();
+      }
+      q.uses.push_back({SlotRef::output(Port::Main, 1), Write, stage, uint16_t(k), uint16_t(pc.shutter_steps)});
+      f.passes.push_back(std::move(q));
+    }
+    if (n.ids) {
+      PassTemplate q;
+      q.name = "capture.ids";
+      q.kind = absent(0) ? gpu::PassKind::Fill : gpu::PassKind::Copy;
+      if (!absent(0)) q.uses.push_back({SlotRef::input(1, 0, 0, Port::Ids), Read, gpu::kStageCopy});
+      q.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCopy});
+      f.passes.push_back(std::move(q));
+    }
+    return f;
+  };
+  i.exec.outputs = [](const SizeContext& c) {
+    const uint64_t steps = regions::FrameContext::from(c.frame).settings.shutter_steps, pixels = uint64_t(c.width) * c.height;
+    return std::vector<std::vector<uint64_t>>{{pixels * 16 * steps, regions::overlay_tile_bytes(c.width, c.height) * steps},
+                                              {pixels * 4}};
+  };
+  i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+  i.exec.record = [stepped](RecordContext& c) {
+    const uint64_t pixels = uint64_t(c.width) * c.height, records = regions::overlay_tile_bytes(c.width, c.height);
+    if (c.tmpl.name == "capture.ids") {
+      if (c.tmpl.kind == gpu::PassKind::Fill) c.list.fill(c.pass, 0, pixels * 4, 0);
+      else c.list.copy(c.pass, 0, 0, pixels * 4, 0, c.width * 4);
+      return;
+    }
+    const uint32_t step = stepped ? c.repetition : uint32_t(std::stoul(c.tmpl.name.substr(sizeof "capture.step" - 1)));
+    if (c.tmpl.kind == gpu::PassKind::Fill) {
+      const uint64_t bytes = c.tmpl.name.ends_with(".records") ? records : pixels * 16;
+      c.list.fill(c.pass, bytes * step, bytes, 0);
+      return;
+    }
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    const uint32_t kept = c.uses[2][0], kept_records = stepped ? c.uses[2][1] : c.uses[3][0];
+    const struct {
+      uint64_t pixels, tiles, kept, records;
+      uint32_t width, height, step, pad = 0;
+    } push{e->address(c.uses[0][0]), e->address(c.uses[1][0]),
+           e->address(kept), e->address(kept_records), c.width, c.height, step};
+    e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 15) / 16, (c.height + 15) / 16);
+    e->end();
+  };
+  require(r.add_implementation(i, &error));
+  for (const auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
+}
+
+// `group`: which of the two a preset resolves to, N5's or today's.
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}, const char* group = kGroup,
+                                                              bool stepped = false) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  graph::register_graph_tuning(r);
+  overlay2d::ensure_overlay_form(r);
+  std::string error;
+  if (!r.add_form(regions::overlay_tiled_form(), &error)) throw std::logic_error(error);
+  if (std::string_view(group) == kGroup) register_tiled_capture(r, stepped);
+  else overlay2d::test::register_capture(r);
+  // Beside the overlay node of today, as S will find it.
+  overlay2d::Options today;
+  today.line = false;
+  overlay2d::register_overlay2d(r, today);
+  register_coverage2d(r, o);
+  for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
+  return r.freeze();
+}
+
+// The capture's registry has no engine.view3d, so the graph is built from
+// the overlay alone. The frame context keeps the description itself.
+inline Frame overlay_only(const Frame& d) {
+  const scene::Scene3& s3 = *d->scene3;
+  if (s3.draws.empty() && s3.cards.empty() && s3.lights.empty() && s3.environment == scene::Vec3{0, 0, 0}) return d;
+  auto p = std::make_shared<scene::FrameDescription>(*d);
+  auto empty = std::make_shared<scene::Scene3>();
+  empty->hash = scene::scene3_hash(*empty);
+  p->scene3 = std::move(empty);
+  std::vector<scene::Hash> steps;
+  for (const auto& o : p->overlay) steps.push_back(o->hash);
+  p->digest = scene::sections_digest(p->view->hash, p->scene3->hash, steps);
+  p->pins.push_back(d);
+  return p;
+}
+
+struct Size {
+  uint32_t width = 160, height = 90;
+};
+
+struct NodeFrame {
+  gpu::Device& device;
+  Frame d;
+  schema::PresetSettingsT settings;
+  std::shared_ptr<const graph::Pipelines> pipelines;
+  std::optional<graph::ResolvedPreset> preset;
+  std::shared_ptr<const FrameData> data;
+  std::unique_ptr<regions::FrameContext> context;
+  std::optional<graph::Graph> graph;
+  std::optional<graph::Canonical> canonical;
+  std::shared_ptr<const graph::Plan> plan;
+  std::unique_ptr<graph::LocalResolver> resolver;
+  graph::InstanceContext ic;
+  std::string error;
+  bool ids;
+
+  NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
+            regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
+            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true)
+      : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids) {
+    if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
+    if (!pipelines) return;
+    auto p = graph::builtin_preset("preview", *reg);
+    if (!p) {
+      error = "no preview preset";
+      return;
+    }
+    p->settings->shutter_steps = uint16_t(steps);
+    p->settings->output_width = size.width;
+    p->settings->output_height = size.height;
+    if (!tuning.empty() && !p->tuning) p->tuning = std::make_unique<schema::TuningT>();
+    for (const auto& [name, value] : tuning) {
+      auto t = std::make_unique<schema::TuningEntryT>();
+      t->name = name, t->value = value;
+      p->tuning->entries.push_back(std::move(t));
+    }
+    settings = *p->settings;
+    preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
+    if (!preset) return;
+    data = FrameData::make(d);
+    regions::Producers producers;
+    if (preset->group(kKind) == kGroup) producers.coverage = data;
+    else producers.overlay = overlay2d::FrameData::make(*d);
+    context = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), std::move(producers));
+    auto built = graph::build_today(*overlay_only(d), *reg, {{}, false, ids});
+    if (!built.graph) {
+      error = built.errors.at(0).to_string();
+      return;
+    }
+    graph.emplace(std::move(*built.graph));
+    canonical.emplace(graph::canonical(*graph));
+    auto lowered = graph::lower(canonical->shape, *preset, *reg);
+    if (!lowered.plan) {
+      error = lowered.error;
+      return;
+    }
+    plan = lowered.plan;
+    resolver = std::make_unique<graph::LocalResolver>(device, device.derivedBudget());
+    resolver->policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
+    ic.graph = &*graph;
+    ic.canonical = &*canonical;
+    ic.plan = plan.get();
+    ic.registry = std::move(reg);
+    ic.preset = &*preset;
+    ic.resolver = resolver.get();
+    ic.chooser = chooser;
+    ic.pipelines = pipelines;
+    ic.device = &device;
+    ic.frame = context->context();
+    ic.count_dispatches = true;
+  }
+};
+
+struct Pixels {
+  uint32_t width = 0, height = 0, steps = 0;
+  std::vector<uint32_t> y5;   // four words a pixel, step after step
+  std::vector<uint32_t> records;  // and a tile, of N5's: motion.overlay.v2's
+  std::vector<uint32_t> ids;  // of the first step
+  std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
+  uint32_t passes = 0;        // of the node, all steps
+  // Of a frame recorded with the graph's timing on: each bracket's passes,
+  // by the first one's label, and its GPU time.
+  std::vector<std::pair<std::string, uint64_t>> times;
+  bool operator==(const Pixels& o) const { return y5 == o.y5 && records == o.records && ids == o.ids; }
+};
+
+// The graph passes of the node in `u`, by the name's start.
+inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view name = "coverage2d.") {
+  std::vector<uint32_t> out;
+  for (uint32_t p = 0; p < u.labels.passes.size(); ++p)
+    if (u.labels.passes[p].find(name) != std::string::npos) out.push_back(p);
+  return out;
+}
+
+struct Recorded {
+  std::shared_ptr<gpu::Frame> frame;
+  std::shared_ptr<gpu::Recording> recording;
+  std::string error;
+};
+// `on`: the frame a retry's unit continues; without one it is admitted.
+inline Recorded record_unit(NodeFrame& f, const graph::Instance& in, uint32_t u, std::shared_ptr<gpu::Frame> on = {}) {
+  Recorded r;
+  const graph::Unit& unit = in.units[u];
+  if (unit.continues.has_value() != bool(on)) {
+    r.error = on ? "a frame for a unit that continues none" : "no frame for a unit that continues one";
+    return r;
+  }
+  if (on) {
+    r.frame = std::move(on);
+    if (const auto more = graph::growth(unit, *r.frame))
+      if (r.frame->grow(gpu::kWholeFrame, more, nullptr) != gpu::Grow::Granted) {
+        r.error = "not grown";
+        return r;
+      }
+  } else {
+    auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
+    if (!a.frame) {
+      r.error = "not admitted: " + a.what;
+      return r;
+    }
+    r.frame = a.frame;
+  }
+  if (!graph::prepare(in, u, *r.frame, f.ic, &r.error)) return r;
+  r.recording = f.device.record(r.frame, unit.graph, unit.bindings, unit.labels);
+  if (r.recording->state() != gpu::RecordingState::Recording) r.error = "refused: " + r.recording->refusal();
+  else graph::record(in, u, *r.recording, f.device, f.ic, &r.error);
+  return r;
+}
+
+// Runs an instance to the end and gives what the node wrote. With `keep`,
+// it records on that frame if there is one, and leaves the frame there for
+// a retry instead of releasing it.
+inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, std::shared_ptr<gpu::Frame>* keep = nullptr) {
+  Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, {}, 0, {}};
+  if (in.units.size() != 1) {
+    error = "expected one unit, not " + std::to_string(in.units.size());
+    return p;
+  }
+  const graph::Unit& u = in.units[0];
+  p.passes = uint32_t(node_passes(u).size());
+  Recorded r = record_unit(f, in, 0, keep ? std::move(*keep) : nullptr);
+  const auto release = [&] {
+    if (keep) *keep = r.frame;
+    else if (r.frame) r.frame->release();
+  };
+  if (!r.error.empty()) {
+    error = r.error;
+    release();
+    return p;
+  }
+  const uint64_t plane = uint64_t(p.width) * p.height;
+  const uint64_t tiles = uint64_t((p.width + 15) / 16) * ((p.height + 15) / 16);
+  p.y5.assign(plane * 4 * p.steps, 0);
+  p.records.assign(tiles * 4 * p.steps, 0);
+  p.ids.assign(plane, 0);
+  int captured = 0;
+  std::vector<uint8_t> taken(u.graph.slots.size(), 0);
+  r.recording->onSegment([&, raw = r.recording.get()](gpu::SegmentEvent&) {
+    for (uint32_t i = 0; i < u.graph.slots.size(); ++i) {
+      if (taken[i] || u.graph.slots[i].memory != gpu::Memory::Readback) continue;
+      const auto bytes = raw->readback(i);
+      if (bytes.empty()) continue;
+      taken[i] = 1;
+      if (u.slots[i].role == graph::SlotSite::Role::Own) {
+        auto& w = p.found.emplace_back(tiles * kFoundWords);
+        if (bytes.size() == w.size() * 4) std::memcpy(w.data(), bytes.data(), bytes.size());
+      } else if (bytes.size() == p.y5.size() * 4) std::memcpy(p.y5.data(), bytes.data(), bytes.size()), captured |= 1;
+      else if (bytes.size() == p.ids.size() * 4) std::memcpy(p.ids.data(), bytes.data(), bytes.size()), captured |= 2;
+      else if (bytes.size() == p.records.size() * 4) std::memcpy(p.records.data(), bytes.data(), bytes.size());
+    }
+  });
+  gpu::Serial last = 0;
+  for (uint32_t s = 0; s < u.graph.segments.size(); ++s) {
+    const gpu::SegmentRef seg{r.recording, s};
+    last = f.device.submit({&seg, 1});
+    if (!last) error = "submit refused: " + r.recording->refusal();
+  }
+  try {
+    const gpu::Completion done = f.device.wait(last);
+    if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
+    else if (captured != (f.ids ? 3 : 1)) error = "not captured";
+  } catch (const std::exception& e) {
+    error = std::string("not completed: ") + e.what();
+  }
+  for (uint32_t q = 0, open = UINT32_MAX; error.empty() && q < u.passes.size(); ++q) {
+    if (u.passes[q].kind != graph::PassSite::Kind::Timestamp) continue;
+    if (open == UINT32_MAX) {
+      open = q;
+      continue;
+    }
+    const auto stamp = [&](uint32_t pass) {  // Metal may still be checking its bracket
+      auto at = r.recording->timestamp(pass);
+      for (int k = 0; k < 200 && at == gpu::kTimestampNotYet; ++k) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        at = r.recording->timestamp(pass);
+      }
+      return at == gpu::kTimestampNotYet ? std::nullopt : at;
+    };
+    const auto a = stamp(open), b = stamp(q);
+    if (a && b) p.times.push_back({u.labels.passes[open + 1], *b - *a});
+    else error = "no time for " + u.labels.passes[open + 1];
+    open = UINT32_MAX;
+  }
+  release();
+  return p;
+}
+inline Pixels run(NodeFrame& f, std::string& error) {
+  if (!f.error.empty()) {
+    error = f.error;
+    return {};
+  }
+  const graph::Instantiated in = graph::instantiate(f.ic);
+  if (!in.instance) {
+    error = in.error;
+    return {};
+  }
+  return run(f, *in.instance, error);
+}
+
+// The same pixels from P, which finishes every step without a GPU. An
+// absent step is zero, and so are the ids of an absent first one. A tile's
+// record is its one value, or where a tile with an edge has its pixels.
+inline Pixels finished(const NodeFrame& f) {
+  Pixels p{f.settings.output_width, f.settings.output_height, f.settings.shutter_steps, {}, {}, {}, {}, 0, {}};
+  const uint64_t plane = uint64_t(p.width) * p.height;
+  p.y5.assign(plane * 4 * p.steps, 0);
+  const uint64_t tiles = regions::overlay_tiles(p.width, p.height);
+  p.records.assign(tiles * 4 * p.steps, 0);
+  p.ids.assign(plane, 0);  // and stay so if none are asked for
+  for (uint32_t k = 0; k < p.steps && !f.d->overlay.empty(); ++k) {
+    const auto& step = f.d->overlay[f.d->overlay.size() == 1 ? 0 : k];
+    const Overlay* o = step ? f.data->finished(step->hash) : nullptr;
+    if (!o) continue;
+    std::memcpy(p.y5.data() + plane * 4 * k, o->pixels.data(), plane * sizeof(Y5));
+    const CpuStep& drawn = *f.data->find(step->hash)->drawn;
+    for (uint32_t t = 0, n = uint32_t(tiles); t < n; ++t) {
+      uint32_t* to = p.records.data() + 4 * (tiles * k + t);
+      if (drawn.view().index[t].length && drawn.counts()[t].edged) {
+        to[0] = regions::kOverlayStored, to[1] = 256 * t;
+      } else {
+        const uint32_t across = (p.width + 15) / 16;
+        std::memcpy(to, p.y5.data() + 4 * (plane * k + uint64_t(t / across * 16) * p.width + t % across * 16), 16);
+      }
+    }
+    if (k == 0 && f.ids) p.ids = o->entity;
+  }
+  return p;
+}
+
+// A price that makes one unit of any axis the whole bound: every chunk is
+// one tile. Test inputs, never taken by production.
+inline constexpr uint64_t kFinestNs = 8'000'000;
+inline Options finest(Options o = {}) {
+  graph::Cost c;
+  c.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000);
+  c.dispatches = 4;
+  o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
+  return o;
+}
+inline Tuning finest_bound() { return {{"dispatch_ns", kFinestNs}}; }
+
+}  // namespace palladion::render::coverage2d::test

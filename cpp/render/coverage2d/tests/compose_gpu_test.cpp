@@ -1,0 +1,410 @@
+// The node's kernels on a GPU: every pixel and id they write against P's own
+// finished ones, which equal the oracle's on the whole corpus
+// (cpu_check.cpp). Run through cpp/gpu/testkit/run_battery.sh, never by
+// ctest.
+//
+//   PLD_N5_PDL     capture files, by ':'; none: the made frames alone
+//   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
+//                  video_frames.h at 1080p and 4K, and three at eight steps
+//   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
+//   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
+#include <chrono>
+#include <cstdlib>
+#include <cstdio>
+#include <map>
+#include <sstream>
+
+#include "cpu_corpus.h"
+#include "node_fixture.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/shaders/pld_coverage2d_control_shaders.h"
+#include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "video_frames.h"
+
+namespace palladion::render::coverage2d::test {
+namespace {
+
+namespace tk = gpu::testkit;
+
+struct Input {
+  std::string name;
+  Frame frame;
+  uint32_t steps = 1;
+  Size size;
+  regions::ResourceFn resources;
+};
+
+// Frames made for the paths captures reach seldom: more than six fragments
+// in a pixel, a stack deeper than any tile of a video, and tiles cut by the
+// frame's right and lower edges.
+std::vector<Input> made() {
+  static PathStore paths;
+  std::vector<Input> out;
+  for (Fixture& f : fixtures(paths))
+    out.push_back({"fixture " + f.name, f.d, f.steps, {171, 90}, std::cref(paths)});
+  const auto star = [](float r, float turn, float x, float y, scene::Vec4 c, uint32_t e) {
+    return overlay2d::test::fill(overlay2d::test::star(r), {std::cos(turn), std::sin(turn), -std::sin(turn), std::cos(turn), x, y},
+                                 c, 1, e, e % 3 ? schema::FillRule::NonZero : schema::FillRule::EvenOdd);
+  };
+  const auto one = [&](const char* name, std::vector<scene::Draw2> draws, Size size) {
+    scene::DescriptionBuilder b;
+    b.view(overlay2d::test::view(float(size.width), float(size.height)));  // a pixel a unit
+    b.overlay_step(std::move(draws));
+    out.push_back({name, b.finish(), 1, size, std::cref(paths)});
+  };
+  std::vector<scene::Draw2> crowd;
+  for (uint32_t i = 0; i < 48; ++i) {
+    const float t = float(i);
+    crowd.push_back(star(20.f + .3f * t, .13f * t, 6.f * std::sin(t), 4.f * std::cos(1.7f * t),
+                         {.5f + .5f * std::sin(t), .5f + .5f * std::sin(2 * t), .5f + .5f * std::sin(3 * t),
+                          i % 5 == 0 ? 1.f : .1f + .017f * t},
+                         i + 1));
+  }
+  one("crowd", std::move(crowd), {67, 53});
+  std::vector<scene::Draw2> deep;
+  for (uint32_t i = 0; i < 700; ++i)
+    deep.push_back(star(i % 7 ? 60.f : 9.f, .01f * float(i), i % 2 ? .25f : -.4f, 0,
+                        {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
+  one("deep", std::move(deep), {33, 32});
+  return out;
+}
+
+template <class F>
+void each_word(const char* name, const char* fallback, char by, F&& f) {
+  const char* v = std::getenv(name);
+  std::stringstream in(v ? v : fallback);
+  for (std::string w; std::getline(in, w, by);)
+    if (!w.empty()) f(w);
+}
+
+// Captures are read one frame at a time: 60,000 draws each.
+template <class F>
+void each_capture(F&& f) {
+  each_word("PLD_N5_PDL", "", ':', [&](const std::string& file) {
+    const corpus::Corpus input(file);
+    const uint32_t count = input.source.frame_count;
+    ASSERT_GT(count, 0u) << file;
+    uint32_t most = 2;
+    each_word("PLD_N5_FRAMES", "", ',', [&](const std::string& w) { most = uint32_t(std::stoul(w)); });
+    const uint32_t take = std::min(std::max(most, 1u), count);
+    const std::string name = file.substr(file.rfind('/') + 1);
+    each_word("PLD_N5_SCALES", "1,2", ',', [&](const std::string& w) {
+      for (uint32_t k = 0; k < take; ++k) {
+        const uint32_t i = uint32_t(uint64_t(k) * count / take);
+        const auto p = input.picture(i, std::stof(w));
+        f(Input{name + " x" + w + " frame " + std::to_string(i), p.frame, 1, {uint32_t(p.list.width), uint32_t(p.list.height)},
+                [](const ir::Hash&) { return std::span<const uint8_t>{}; }});
+      }
+    });
+  });
+}
+
+template <class F>
+void each_video_frame(F&& f) {
+  const char* packages = std::getenv("PLD_N5_VIDEOS");
+  if (!packages || !*packages) return;
+  for (const auto& p : testing::kPairs) {
+    testing::Video video(packages, p.scene);
+    const std::string name = std::string(p.scene) + " frame " + std::to_string(p.frame);
+    for (const Size size : {Size{1920, 1080}, Size{3840, 2160}})
+      f(Input{name + " x" + std::to_string(size.height), video.frame(p.frame), 1, size, video.resources()});
+    if (std::string_view(p.rank) == "median")
+      f(Input{name + " in 8 steps", video.frame(p.frame, 8), 8, {1920, 1080}, video.resources()});
+  }
+}
+template <class F>
+void each_real(F&& f) {
+  each_capture(f);
+  each_video_frame(f);
+}
+
+struct Differences {
+  uint64_t frames = 0, colour = 0, points = 0, records = 0, ids = 0;
+  std::string first;
+  uint64_t all() const { return colour + points + records + ids; }
+};
+void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
+  ++d.frames;
+  ASSERT_EQ(got.y5.size(), want.y5.size()) << name;
+  const auto miss = [&](const char* what, uint64_t pixel, uint32_t a, uint32_t b) {
+    if (!d.first.empty()) return;
+    const uint64_t plane = uint64_t(got.width) * got.height;
+    char s[256];
+    std::snprintf(s, sizeof s, "%s: %s at %llu,%llu step %llu: 0x%08x for 0x%08x", name.c_str(), what,
+                  (unsigned long long)(pixel % plane % got.width), (unsigned long long)(pixel % plane / got.width),
+                  (unsigned long long)(pixel / plane), a, b);
+    d.first = s;
+  };
+  for (uint64_t i = 0; i < got.y5.size(); ++i)
+    if (got.y5[i] != want.y5[i]) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
+  ASSERT_EQ(got.records.size(), want.records.size()) << name;
+  for (uint64_t i = 0; i < got.records.size(); ++i)
+    if (got.records[i] != want.records[i]) {
+      ++d.records;
+      if (d.first.empty())
+        d.first = name + ": word " + std::to_string(i % 4) + " of record " + std::to_string(i / 4) + " is " +
+                  std::to_string(got.records[i]) + " for " + std::to_string(want.records[i]);
+    }
+  for (uint64_t i = 0; i < got.ids.size(); ++i)
+    if (got.ids[i] != want.ids[i]) ++d.ids, miss("id", i, got.ids[i], want.ids[i]);
+}
+
+struct Arm {
+  Options options;
+  Tuning tuning;
+  bool stepped = false;  // the stepped capture, which has no ids
+};
+
+// One registry and its pipelines on a device, for many frames.
+struct Bench {
+  gpu::Device& device;
+  std::shared_ptr<const graph::RegistrySnapshot> reg;
+  std::shared_ptr<const graph::Pipelines> pipelines;
+  Tuning tuning;
+  bool stepped;
+  std::string error;
+
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped) {
+    pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
+  }
+  // Runs one frame; `after` sees the frame's data too.
+  template <class F>
+  void frame(const Input& in, F&& after) {
+    ASSERT_TRUE(pipelines) << error;
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped);
+    ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
+    const auto made = graph::instantiate(f.ic);
+    ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+    std::string why;
+    const Pixels got = run(f, *made.instance, why);
+    ASSERT_TRUE(why.empty()) << in.name << ": " << why;
+    after(f, *made.instance, got);
+  }
+};
+
+void say(const char* arm, const Differences& d, double seconds) {
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.colour, (unsigned long long)d.points,
+              (unsigned long long)d.records,
+              (unsigned long long)d.ids, seconds);
+  if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
+  std::fflush(stdout);
+}
+
+Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, bool real) {
+  Bench bench(device, arm);
+  Differences d;
+  const auto start = std::chrono::steady_clock::now();
+  const auto one = [&](const Input& in) {
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) { compare(in.name, got, finished(f), d); });
+  };
+  for (const Input& in : made()) one(in);
+  if (real) each_real(one);
+  say(name, d, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+  return d;
+}
+
+TEST(CoverageCompose, EveryPixelAndIdIsTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  EXPECT_EQ(against_cpu(*d, "records", {}, true).all(), 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options = finest();
+  arm.tuning = finest_bound();
+  EXPECT_EQ(against_cpu(*d, "finest", arm, false).all(), 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// The order this moves is checked in node_test.cpp.
+TEST(CoverageCompose, SteppedRecordingGivesTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  for (const uint64_t stream : {0u, 1u}) {
+    Arm arm;
+    arm.stepped = true;
+    arm.tuning = {{"stream_steps", stream}};
+    Bench bench(*d, arm);
+    Differences diff;
+    const auto one = [&](const Input& in) {
+      if (in.steps != 8 || in.frame->overlay.size() != 8 ||
+          !std::ranges::all_of(in.frame->overlay, [](const auto& o) { return o && !o->draws.empty(); }))
+        return;
+      bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) { compare(in.name, got, finished(f), diff); });
+    };
+    for (const Input& in : made()) one(in);
+    each_video_frame(one);
+    EXPECT_GT(diff.frames, 1u);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Bench bench(*d, {});
+  Differences diff;
+  for (const Input& in : made()) {
+    NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, nullptr, bench.pipelines);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto first = graph::instantiate(f.ic);
+    ASSERT_TRUE(first.instance) << first.error;
+    std::string why;
+    std::shared_ptr<gpu::Frame> held;
+    run(f, *first.instance, why, &held);
+    ASSERT_TRUE(why.empty()) << why;
+    graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
+    out.at(0).verdict.retry = true;
+    const auto again = graph::retry(*first.instance, std::span(&out, 1), f.ic);
+    ASSERT_TRUE(again.instance) << again.error;
+    const Pixels got = run(f, *again.instance, why, &held);
+    held->release();
+    ASSERT_TRUE(why.empty()) << why;
+    compare(in.name, got, finished(f), diff);
+  }
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// The pass is priced by counts the CPU made from the records. The check
+// build counts again in the kernels' own loops; tile by tile they are the
+// CPU's, and summed they are the terms the instance was cut by.
+TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options.module = controls::coverage2d_compose_found();
+  arm.options.found = true;
+  Bench bench(*d, arm);
+  Differences diff;
+  uint64_t tiles = 0, priced = 0;
+  std::map<std::string, graph::Count> greatest;
+  const auto one = [&](const Input& in) {
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance& instance, const Pixels& got) {
+      compare(in.name, got, finished(f), diff);
+      if (in.steps != 1) return;  // which slot is which step's is not known here
+      ASSERT_EQ(got.found.size(), 1u) << in.name;
+      const StepData& s = *f.data->find(in.frame->overlay[0]->hash);
+      std::map<std::string, graph::Count> counts;
+      const auto add = [&](const char* name, uint64_t n) {
+        auto& c = counts.try_emplace(name, graph::Count{name, 0, 0}).first->second;
+        c.total += n, c.worst = std::max(*c.worst, n);
+      };
+      const uint32_t* w = got.found[0].data();
+      for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
+        const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
+        const TileCounts& c = s.drawn->counts()[t];
+        const bool flat = !s.drawn->view().index[t].length || !c.edged;
+        std::array<uint64_t, kFoundWords> want{};
+        if (!flat)
+          want = {e.entries, e.payload, e.pixel_payload, 0, x.batch_entries, x.payload, x.pixel_payload, x.batches};
+        // The edged pass goes over a wholly complex tile, whose pixels all leave it before the loop.
+        if (c.complex == 256) want[0] = 0;
+        ASSERT_TRUE(std::equal(want.begin(), want.end(), w)) << in.name << " tile " << t << ": " << w[0] << " trips, "
+            << w[1] << " words; complex " << w[4] << " trips, " << w[5] << " words, " << w[7] << " batches";
+        ++tiles;
+        if (flat) continue;
+        add(kEdgedTiles, 1);
+        if (c.complex) add(kComplexTiles, 1);
+        add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
+        if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
+      }
+      for (const auto& [name, depth] : {std::pair{kEdgedEntries, kEdgedDepth}, {kComplexEntries, kComplexDepth}})
+        if (const auto at = counts.find(name); at != counts.end())
+          counts[depth] = {depth, *at->second.worst, *at->second.worst, true};
+      for (const auto& [name, c] : counts)
+        if (auto& g = greatest[name]; c.total > g.total) g = c;
+      const CostRow* row = nullptr;
+      for (const CostRow& each : cost_rows())
+        if (each.device_class == d->deviceClass()) row = &each;
+      ASSERT_NE(row, nullptr);
+      for (const auto& work : instance.works)
+        for (size_t p = 0; p < work.fragment->passes.size() && p < work.cuts.size(); ++p) {
+          if (work.fragment->passes[p].name != kComposePass) continue;
+          const auto& prices = row->compose.counts;
+          const auto& terms = work.cuts[p].terms;
+          ASSERT_EQ(terms.size(), prices.size());
+          for (size_t k = 0; k < terms.size(); ++k) {
+            const auto at = counts.find(prices[k].name);
+            const graph::Count want = at == counts.end() ? graph::Count{"", 0, 0, terms[k].per_dispatch} : at->second;
+            EXPECT_EQ(terms[k].total, want.total) << in.name << " " << prices[k].name;
+            EXPECT_EQ(terms[k].per_unit, *want.worst) << in.name << " " << prices[k].name;
+            EXPECT_EQ(terms[k].per_dispatch, want.per_dispatch) << in.name << " " << prices[k].name;
+            ++priced;
+          }
+        }
+    });
+  };
+  for (const Input& in : made()) one(in);
+  each_real(one);
+  EXPECT_GT(priced, 0u);
+  std::printf("{\"arm\": \"found\", \"tiles\": %llu", (unsigned long long)tiles);
+  for (const auto& [name, c] : greatest)
+    std::printf(", \"%s\": [%llu, %llu]", name.c_str(), (unsigned long long)c.total, (unsigned long long)*c.worst);
+  std::printf("}\n");
+  EXPECT_EQ(diff.all(), 0u) << diff.first;
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(CoverageCompose, EveryByteIsWritten) {
+  {
+    PLD_GPU_OPEN(probe, tk::options());
+    PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
+  }
+  struct Case {
+    const char* name;
+    std::shared_ptr<const gpu::ShaderModule> module;
+    bool equal;
+  };
+  const auto inputs = made();
+  for (const Case& c : {Case{"records", nullptr, true},
+                        Case{"an empty tile skipped", controls::coverage2d_empty_skipped(), false},
+                        Case{"a complex pixel skipped", controls::coverage2d_complex_skipped(), false}})
+    for (const Input& in : inputs) {
+      if (in.name != "fixture one-step" && in.name != "fixture absent-opening-and-middle") continue;
+      int call = 0;
+      bool equal = false;
+      const tk::Case twice = [&](gpu::Device& device) {
+        Arm arm;
+        arm.options.module = c.module;
+        arm.options.prefill = overlay2d::controls::overlay2d_prefill_ids();
+        arm.options.prefill_pattern = call++ == 0 ? 0xA5A5A5A5u : 0x5A5A5A5Au;
+        Bench bench(device, arm);
+        tk::Captures out(3);
+        bench.frame(in, [&](const NodeFrame&, const graph::Instance&, const Pixels& got) {
+          const auto put = [](auto& to, const std::vector<uint32_t>& from) {
+            to.resize(from.size() * 4);
+            std::memcpy(to.data(), from.data(), to.size());
+          };
+          put(out[0], got.y5), put(out[1], got.ids), put(out[2], got.records);
+        });
+        return out;
+      };
+      EXPECT_TRUE(tk::poisonRuns(twice, equal)) << c.name << ", " << in.name;
+      EXPECT_EQ(equal, c.equal) << c.name << ", " << in.name;
+    }
+}
+
+TEST(CoverageCompose, EachFaultIsSeen) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm colour, ids;
+  colour.options.module = controls::coverage2d_colour_step();
+  ids.options.module = controls::coverage2d_id_shifted();
+  const Differences c = against_cpu(*d, "fault: colour", colour, false);
+  EXPECT_GT(c.colour, 0u);
+  EXPECT_EQ(c.points + c.ids, 0u);
+  const Differences i = against_cpu(*d, "fault: ids", ids, false);
+  EXPECT_GT(i.ids, 0u);
+  EXPECT_EQ(i.colour + i.points, 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d::test
