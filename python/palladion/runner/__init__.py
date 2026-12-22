@@ -1263,7 +1263,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     global in_control
     in_control = True
     if argv is None:  # the process ends with this run, so its objects stay: looking for garbage among them
-        gc.set_threshold(50_000, 20, 100)  # took a quarter of an 11-minute film's compile
+        gc.set_threshold(200_000, 20, 100)  # took a quarter of an 11-minute film's compile
     flags, script_path, out = _invocation(argv, script)
     stem = script_path.stem
     want_lint = flags.lint or flags.strict or flags.all
