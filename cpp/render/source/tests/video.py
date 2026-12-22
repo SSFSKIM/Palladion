@@ -352,7 +352,7 @@ def main():
             if core:
                 check_core(refs[shot], package["hash"], runs(package["keys"]))
                 for name in ("core", "coverage"):
-                    if name in firsts:
+                    if name in firsts and against(name):
                         print(f"{height} {shot} {name} against {against(name)}:",
                               json.dumps(refs[shot][firsts[name]].get("difference")), flush=True)
                 if "coverage" in firsts and against("coverage"):
