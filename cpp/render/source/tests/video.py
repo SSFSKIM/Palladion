@@ -113,7 +113,8 @@ def metrics(row, kind):
                                       for thread, ns in at.items() if ns}
         result["loop_cpu_by_quarter"] = {thread: quarters(ns) for thread, ns in at.items() if ns}
     result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms",
-                                      "gpu_gap_ns") if k in row})
+                                      "gpu_gap_ns", "frame_gpu_ns", "estimated_unit_ns", "frame_budget_bytes")
+                   if k in row})
     if row["mode"] == "profile" and row["arm"] == "legacy":
         threads = {}
         for t in row["threads"]:
@@ -177,7 +178,7 @@ def main():
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
-                        default=[rate.FIRST_RUN, *rate.default_settings(1)],
+                        default=[rate.FIRST_RUN, *rate.default_settings(1, 1080)],
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
     parser.add_argument("--cpu", action="store_true",
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
