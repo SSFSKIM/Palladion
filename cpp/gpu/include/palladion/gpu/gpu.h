@@ -872,7 +872,7 @@ struct SurfaceAnswer {
 // GPU's own memory comes from): each reclaim step reads it, and none is read between steps. It counts that heap's
 // memory alone, on a discrete GPU neither staging nor readback memory. While the process holds more than it, a step
 // frees everything idle of that heap. From then new frames are held to what is left of it beside the other frames',
-// and idle chunks beyond that go, until the frame budget's limit fits again. Meanwhile the device's reclaim thread
+// until the frame budget's limit fits again. Meanwhile the device's reclaim thread
 // reads it once a second; on a device without one, each Device::reclaim its owner calls does. The bound is an
 // estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
 // heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).

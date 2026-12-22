@@ -12491,6 +12491,11 @@ TEST(FramePool, AFrameLargerThanItsLoweredBoundRunsAlone) {
         ASSERT_TRUE(large.frame) << large.what;
         EXPECT_EQ(pool().bound, 4 * MiB) << "the bound took a frame's size";
         EXPECT_FALSE(ask(2 * MiB).frame) << "admitted beside a frame that runs alone";
+        const uint64_t made = pool().made;
+        large.frame->release();
+        large = ask(32 * MiB);
+        ASSERT_TRUE(large.frame) << large.what;
+        EXPECT_EQ(pool().made, made) << "the next of its size, with no step between, made its memory again";
         large.frame->release();
         large = {};
         EXPECT_TRUE(f.d().reclaim());
@@ -12512,6 +12517,35 @@ TEST(FramePool, AFrameLargerThanItsLoweredBoundRunsAlone) {
         three = {};
         EXPECT_TRUE(f.d().reclaim());
     }
+}
+
+// What other frames have counts against the bound whatever the request needs made: one that would reuse idle memory
+// alone still waits where a frame in flight has grown past it.
+TEST(FramePool, AFrameThatWouldReuseIdleMemoryIsHeldToTheLoweredBoundToo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const Unsaid unsaid;
+    auto open = f.admit(8 * MiB);
+    f.admit(16 * MiB)->release();
+    f.t->memoryBudget(16 * MiB);  // 24 MiB are held
+    EXPECT_TRUE(f.d().reclaim());
+    ASSERT_EQ(f.t->framePool().bound, 16 * MiB);
+    f.admit(8 * MiB)->release();
+    ASSERT_EQ(f.t->framePool().idleBytes, 8 * MiB);
+    EXPECT_EQ(open->grow(1, 10 * MiB, {}), Grow::Granted);
+    Builder b;
+    b.compute({{b.scratch(10 * MiB, 1), W, kStageCompute}});
+    const auto rec = f.record(open, b.build());
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    ASSERT_EQ(f.t->framePool().idleBytes, 8 * MiB);
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission again = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(again.frame) << "it reused idle memory past the bound";
+    EXPECT_TRUE(again.refused.waits()) << again.what;
+    f.submitAll(rec);
+    f.t->completeAll();
 }
 
 // The budget is one heap's: memory of the host's, which stream regions are on a discrete GPU, is neither counted for it

@@ -2296,25 +2296,15 @@ public:
         reclaimCv_.notify_all();
     }
     // A lowered limit's excess (Budget::setLimit), a reason to free of its own: idle chunks to their free, the least
-    // recently used first, while the pool holds more than its limit with its started frees counted out; and of the
-    // kinds the system's budget counts, while it holds more of them than a lowered BudgetImpl::systemBound.
+    // recently used first, while the pool holds more than its limit with its started frees counted out.
     void trimToLimit(BudgetImpl* root) {
-        trimIdle(root, FramePool::kAll, root->limit());
-        if (root->systemBound != BudgetImpl::kNotLowered) trimIdle(root, root->systemKinds, root->systemBound);
-    }
-    void trimIdle(BudgetImpl* root, uint32_t kinds, uint64_t bound) {
         FramePool& p = root->pool;
-        const auto over = [&] {
-            const uint64_t held = FramePool::sum(p.heldBy, kinds);
-            return held - std::min(held, FramePool::sum(p.retiringBy, kinds)) > bound;
-        };
-        if (!over() || p.idle.empty()) return;
+        if (p.held - std::min(p.held, p.retiring) <= root->limit() || p.idle.empty()) return;
         std::vector<FramePool::Chunk> all = p.idle.takeAll();  // the most recent first
         for (const FramePool::Chunk& c : all) p.idle.restore(c);
-        for (size_t i = all.size(); i-- > 0 && over();) {
+        for (size_t i = all.size(); i-- > 0 && p.held - std::min(p.held, p.retiring) > root->limit();) {
             FramePool::Chunk c;
             const Allocation& a = all[i].alloc;
-            if (!(kinds >> int(a.kind) & 1)) continue;
             if (p.idle.takeId(a.kind, a.bytes, a.id, c)) retiredIdle(c.alloc), retirePoolChunk(root, c.alloc, true);
         }
     }
