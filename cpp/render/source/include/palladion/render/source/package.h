@@ -46,6 +46,7 @@ class SceneWorkers final {
 // `keys`, for a caller that has them already: one for each of `frames`, equal only
 // where the frames' pictures are. Without them, making a source of Runs describes
 // one frame of each run the scene proves that has a neighbour among `frames`.
+// Neither says which entity a pixel shows, so with ids only the scene's proof joins.
 class PackageSource final : public loop::JobSource {
  public:
   PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,

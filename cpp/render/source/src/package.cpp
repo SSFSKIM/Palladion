@@ -80,14 +80,15 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
 
 void PackageSource::join(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys) {
   // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
-  const auto follows = [&](std::int64_t a, std::int64_t b) { return b == a + 1 && b != 0 && b != workers_->scene->duration(); };
+  const auto follows = [&](std::int64_t a, std::int64_t b) { return a >= 0 && b < workers_->scene->duration() && b == a + 1; };
   const auto add = [&](const scene::OpenedScene::Run& run, bool equal) {
     if (equal)
       runs_.back().length += run.length;
     else
       runs_.push_back(run);
   };
-  if (!keys.empty()) {
+  // Which entity a pixel shows is in no key: two like meshes may trade places. With ids, only what is proved joins.
+  if (!keys.empty() && !roots_.ids) {
     for (std::size_t k = 0; k < frames.size(); ++k)
       add({frames[k], 1}, k && follows(frames[k - 1], frames[k]) && keys[k] == keys[k - 1]);
     return;
@@ -104,7 +105,7 @@ void PackageSource::join(std::span<const std::int64_t> frames, std::span<const i
   // Every frame of a proved run has its first frame's description, so comparing the first frames of two neighbouring
   // runs compares the two frames that meet.
   const auto meets = [&](std::size_t k) {
-    return k && k < proved.size() && follows(proved[k - 1].first + proved[k - 1].length - 1, proved[k].first);
+    return !roots_.ids && k && k < proved.size() && follows(proved[k - 1].first + proved[k - 1].length - 1, proved[k].first);
   };
   std::vector<std::int64_t> firsts;
   for (std::size_t k = 0; k < proved.size(); ++k)

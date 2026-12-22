@@ -209,9 +209,9 @@ TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
   ASSERT_EQ(opened->duration(), 12);
   auto device = gpu::trace::TraceDevice::running(cls);
   auto store = std::make_shared<FixedStore>(*device);
-  const graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
-  const auto lengths = [&](std::vector<std::int64_t> frames, std::span<const ir::Hash> keys = {}) {
-    PackageSource source(workers, std::move(frames), registry, preset, store, roots, ViewBounds::Whole, Positions::Runs, keys);
+  const auto lengths = [&](std::vector<std::int64_t> frames, std::span<const ir::Hash> keys = {}, bool ids = false) {
+    PackageSource source(workers, std::move(frames), registry, preset, store, {{graph::OutputKind::Rgba8}, false, ids},
+                         ViewBounds::Whole, Positions::Runs, keys);
     std::vector<std::uint32_t> out;
     for (std::uint32_t p = 0; p < source.positions(); ++p) out.push_back(source.frames(0, p));
     return out;
@@ -230,6 +230,9 @@ TEST_F(PackageTest, NeighboursTheSceneCannotProveEqualJoinByTheirKeys) {
   EXPECT_EQ(lengths({0, 1, 2, 3, 4, 5}, keys), (Lengths{1, 1, 2, 1, 1}));
   keys.assign(4, keys[0]);
   EXPECT_EQ(lengths({2, 3, 7, 8}, keys), (Lengths{2, 2}));
+  EXPECT_EQ(lengths({11, 12, 13, -1}, keys), (Lengths{1, 1, 1, 1})) << "each refused by its own name";
+  EXPECT_EQ(lengths({2, 3, 7, 8}, keys, true), (Lengths{1, 1, 1, 1})) << "keys say nothing of the entity ids";
+  EXPECT_EQ(lengths(all, {}, true).size(), 12u);
   EXPECT_THROW(lengths({2, 3}, keys), std::invalid_argument);
 }
 
