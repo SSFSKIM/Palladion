@@ -259,6 +259,7 @@ enum class Mutation : std::uint8_t {
   JudgeFirstAsk,             // ends an already cold position on its first refusal, not on a fresh ask           -> device finality
   WaitSkipsChild,            // its frame need at the master class's child                                  -> return
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
+  WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
   SecondWaits,               // a second master submission waits beyond T_q                              -> credit
   WaitsBesideEdit,           // one waits beyond T_q while an edit job is live                           -> credit
   WaitsInQuiet,              // ... or before editQuietNs have passed since the last one                 -> credit
@@ -798,9 +799,10 @@ struct Config {
   // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
   // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
   std::uint64_t loadCeiling = 0;
-  // A stream starts with one position, which so gets the pool's and the GPU's first turn, and its window opens once that
-  // position's round is submitted; from then on it stays open. On in the engine; off in the model's worlds that need
-  // several positions to start together.
+  // A stream starts with one position, which so gets the pool's and the GPU's first turn, and its window opens at that
+  // position's verdict: its round clean, or its retry made. A scene whose sizes nobody has learned so loses one frame to
+  // an overflow and not a window of them. On in the engine; off in the model's worlds that
+  // need several positions to start together.
   bool firstAlone = false;
   // Beyond T_q: master work is also granted while at most this many other master submissions are outstanding, whatever
   // the estimates, so the GPU finds the next frame waiting when one ends. Off while an edit job is live and for
@@ -935,8 +937,14 @@ class Core {
   std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
   loop::PositionKey keyOf(std::uint32_t stream, std::uint32_t pos) const;  // of a stream index (winnerHead's)
   AttemptId winnerAttempt() const;
-  // A stream's head, and its attempt's phase (Candidate without one): the model's check of when a window opens.
-  std::pair<std::uint32_t, Phase> head(std::uint32_t stream) const;
+  // A stream's head and where its attempt stands (none: a Candidate of no rounds): the model's check of when a window
+  // opens.
+  struct Head {
+    std::uint32_t pos = 0;
+    Phase phase = Phase::Candidate;
+    std::uint32_t rounds = 0;
+  };
+  Head head(std::uint32_t stream) const;
   using Counters = CoreCounters;
   // What the step recorded (the counters, each job's counts, the cover rule's bookkeeping): write-only here; the
   // record side reads it through TallyView (tally_view.h).

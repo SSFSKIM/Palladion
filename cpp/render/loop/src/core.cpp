@@ -163,6 +163,7 @@ const char* name(Mutation m) {
     case Mutation::LastCauseWins: return "last-cause-wins";
     case Mutation::CreationUnreported: return "creation-unreported";
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
+    case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
@@ -4125,9 +4126,10 @@ bool Core::takeRanges(Attempt& a, bool winner) {
         if (copyCls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
         if (copyCls == Class::Master && loadPaused_ && config_.mutation != Mutation::LoadGuardIgnored) break;
         // A copy goes ahead where a frame may (else the frames behind it would, one after another), and the copies ahead
-        // stay within T_q of their own.
+        // are bounded as the backlog is, by themselves.
+        const std::uint64_t debt = ledger_.debt();
         if (!ledger_.fits(copyCls, masterCharge ? need.estimate : 0) &&
-            !(mastersMayWait() && ledger_.debt() + need.estimate <= ledger_.tq)) {
+            !(mastersMayWait() && (!debt || debt + need.estimate <= ledger_.tq))) {
           tally_.add(&CoreCounters::creditWaits);
           if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
             Effect f;
@@ -4669,18 +4671,22 @@ bool Core::advance(Attempt& a, bool winner) {
   }
 }
 
-std::pair<std::uint32_t, Phase> Core::head(std::uint32_t stream) const {
+Core::Head Core::head(std::uint32_t stream) const {
   const Stream& st = streams_.at(stream);
   const Attempt* a = st.head < st.positions.size() ? attempt(st.positions[st.head].current) : nullptr;
-  return {st.head, a && a->death == Death::None ? a->phase : Phase::Candidate};
+  if (!a || a->death != Death::None) return {st.head};
+  return {st.head, a->phase, std::uint32_t(a->rounds.size())};
 }
 
-// Read from what is there: the head's units are submitted, or a later position has begun (so the window was open).
+// Read from what is there: the first position is judged (its round is clean, or its retry's instance stands, whose sizes
+// are learned) or committed, or a later one has begun (so the window was open).
 bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
-  const Attempt* a = attempt(st.positions[st.head].current);
-  if (a && a->death == Death::None && a->phase >= Phase::Submitted) return true;
-  for (std::uint32_t p = st.head + 1; p < end; ++p)
+  if (st.head) return true;
+  const Attempt* a = attempt(st.positions[0].current);
+  const Phase opens = config_.mutation == Mutation::WindowOpensAtSubmit ? Phase::Submitted : Phase::Final;
+  if (a && a->death == Death::None && (a->phase >= opens || a->rounds.size() > 1)) return true;
+  for (std::uint32_t p = 1; p < end; ++p)
     if (const Position& later = st.positions[p]; later.describing || later.described) return true;
   return false;
 }

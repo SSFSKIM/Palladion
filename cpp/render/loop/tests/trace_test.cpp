@@ -2626,10 +2626,9 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
   }
 }
 
-// At any window a job's first position goes alone until its round is submitted: while it is described and made, no later
-// one begins. (That none begins before the submit is the model's to check: the engine's hook hears of a submission only
-// after the core has opened the window.)
-TEST(TraceLoop, AWideWindowDoesNotDelayTheFirstFrame) {
+// At any window a job's first position goes alone until its verdict: while it is described, made and drawn, no later one
+// begins. So a scene whose sizes nobody has learned loses one frame to them, and not the window's.
+TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   struct Logged final : JobSource {
     std::shared_ptr<JobSource> of;
     std::function<void(std::uint32_t)> on;
@@ -2641,25 +2640,27 @@ TEST(TraceLoop, AWideWindowDoesNotDelayTheFirstFrame) {
   for (const std::uint32_t window : {4u, 16u, 26u}) {
     SCOPED_TRACE(window);
     std::mutex m;
-    std::vector<std::uint32_t> began;  // the positions described, in order
-    std::optional<std::vector<std::uint32_t>> byThen;  // ... by the time the first position stands
-    const auto on = [&](std::uint32_t pos) {
+    std::vector<std::uint32_t> began, byThen;  // the positions described, in order: all, and by the first frame's end
+    ShotRig w;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      if (segs.front().pos) return d;
+      std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
       std::lock_guard l(m);
-      began.push_back(pos);
+      if (!byThen.empty()) return d;
+      byThen = began;
+      d.overflow = true;
+      d.scale = 64;
+      return d;
     };
-    ShotRig w(false, {}, [&](EngineOptions& o) {
-      o.onInstance = [&](JobId, std::uint32_t pos, bool, const graph::Instance&) {
-        if (pos) return;
-        std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
-        std::lock_guard l(m);
-        if (!byThen) byThen = began;
-      };
-    });
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     EngineJob j = jobAt(w.r, 1, Class::Master, 64, 40, window, sink);
     auto source = std::make_shared<Logged>();
-    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 40, kMoving, kStill);
-    source->on = on;
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 40, kMoving, kMoving);
+    source->on = [&](std::uint32_t pos) {
+      std::lock_guard l(m);
+      began.push_back(pos);
+    };
     j.source = source;
     w.r.engine->add(std::move(j));
     w.delivered(1, *sink, 40);

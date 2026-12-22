@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -267,7 +266,7 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {},
 }
 
 // A mutant of a case's world: it must turn the named check red.
-void expectRed(WorldConfig w, Mutation m, const std::string& check) {
+void expectRed(WorldConfig w, Mutation m, const std::string& check, const std::vector<Action>& prefix = {}) {
 #ifdef PLD_LOOP_MODEL_SKIP_MUTANTS  // the sanitize build's (CMakeLists.txt)
   GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
 #endif
@@ -275,7 +274,7 @@ void expectRed(WorldConfig w, Mutation m, const std::string& check) {
   if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
   w.core.mutation = m;
   w.name += std::string("/") + name(m);
-  const Result r = explore(w);
+  const Result r = explore(w, prefix);
   const std::string first = r.violation.substr(0, r.violation.find('\n'));
   std::printf("[mutant] %-48s -> %s\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str());
   EXPECT_FALSE(r.ok) << "mutant " << name(m) << " was not caught";
@@ -351,8 +350,8 @@ TEST(Model, TwoJobsShareOneDevice) {
 }
 
 // first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
-// next one begins once its round is submitted. An overflow of the first, whose retry comes when the window is already
-// open, and an edit that arrives at any point, before that submission too, find the same end.
+// next one begins at its verdict. An overflow of the first, whose retry then goes beside the second, and an edit that
+// arrives at any point, before that verdict too, find the same end.
 WorldConfig firstAlone(bool edit) {
   WorldConfig w = world(edit ? "first-alone/edit" : "first-alone/overflow", 2);
   w.core.firstAlone = true;
@@ -375,40 +374,57 @@ TEST(Model, AStreamsFirstPositionStartsAlone) {
   }
 }
 TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
+TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
 
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
-// at a time. One waits behind the one that runs, and never two; a copy goes ahead likewise; and beside an edit, or before
-// the quiet after it is over, T_q alone decides.
-WorldConfig frameWaits(const char* what) {
-  const bool edit = !std::strcmp(what, "edit"), copy = !std::strcmp(what, "copy");
-  const std::uint32_t frames = edit || copy ? 2 : 3;
-  WorldConfig w = world(std::string("frame-waits/") + what, frames);
-  w.core.firstAlone = true;  // the engine's; a second position's copy is so asked for with the first frame on the queue
+// at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);
+// and beside an edit (edit), or before the quiet after it is over (quiet), T_q alone decides. Each explored from the
+// state it is about: the first frame that waits; the edit that comes then; an edit just over, the first frame committed.
+WorldConfig frameWaits(const std::string& what) {
+  const bool edit = what == "edit", quiet = what == "quiet";
+  const std::uint32_t window = what == "three" ? 3 : 2;
+  WorldConfig w = world("frame-waits/" + what, window + edit);
+  w.core.firstAlone = true;  // the engine's
   w.core.mastersAhead = 1;
   w.core.editQuietNs = 100'000;  // steps; only the action ends it
-  JobPlan m = job(1, frames, 1, 0, frames);
+  JobPlan m = job(1, edit ? 4 : window + 1, 1, 0, window);
   for (PositionPlan& p : m.positions) p.frame.estimate = 3;
-  if (copy) m.positions[1].ranges = {RangeNeed{11, 1, true, false, 3}};
+  if (what == "copy") m.positions[2].ranges = {RangeNeed{11, 1, true, false, 5}};
   w.jobs.push_back(std::move(m));
-  if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
+  if (edit || quiet) w.jobs.push_back(editJob(2, edit, 1, edit));
   return w;
 }
+std::vector<Action> toFrameWaits(const std::string& what) {
+  const Pick pick = [](const World& x, const Core&, const std::vector<Action>& acts) {
+    const auto of = [&](Action::Kind k) { return std::size_t(std::ranges::find(acts, k, &Action::kind) - acts.begin()); };
+    if (x.witness().waitsPastBound)
+      return of(of(Action::Kind::AddJob) < acts.size() ? Action::Kind::AddJob : Action::Kind::CoreStep);
+    std::size_t i = 0;
+    while (i < acts.size() && (acts[i].kind == Action::Kind::AddJob || acts[i].kind == Action::Kind::EndQuiet)) ++i;
+    return i;
+  };
+  const auto prefix = steer(frameWaits(what), pick, [&](const World& x, const Core& core) {
+    return what == "quiet" ? core.committed(1, 0) > 0 && core.jobDone(2)
+                           : (what == "edit" ? x.witness().editsBehindTwo : x.witness().waitsPastBound) > 0;
+  });
+  EXPECT_TRUE(prefix) << what;
+  return prefix.value_or(std::vector<Action>{});
+}
 TEST(Credit, OneFrameWaitsBehindTheRunningOne) {
-  for (const char* what : {"three", "copy", "edit"}) {
+  for (const std::string what : {"three", "copy", "edit", "quiet"}) {
     SCOPED_TRACE(what);
-    const Result r = run(frameWaits(what));
+    const Result r = run(frameWaits(what), toFrameWaits(what));
     ASSERT_TRUE(r.ok) << r.violation;
     expectComplete(r);
     EXPECT_GT(r.witness.waitsPastBound, 0u);
-    const bool edit = !std::strcmp(what, "edit"), copy = !std::strcmp(what, "copy");
-    if (edit) EXPECT_GT(r.witness.editsBehindTwo, 0u) << "no edit met one frame running and one waiting";
-    if (copy) EXPECT_GT(r.witness.copiesPastBound, 0u);
-    EXPECT_EQ(r.witness.ends, std::set<std::string>{edit ? "none;none;" : "none;"});
+    if (what == "copy") EXPECT_GT(r.witness.copiesPastBound, 0u);
+    if (what == "edit") EXPECT_GT(r.witness.editsBehindTwo, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{what == "edit" || what == "quiet" ? "none;none;" : "none;"});
   }
 }
-TEST(Mutant, SecondWaits) { expectRed(frameWaits("three"), Mutation::SecondWaits, "credit:"); }
-TEST(Mutant, WaitsBesideEdit) { expectRed(frameWaits("edit"), Mutation::WaitsBesideEdit, "credit:"); }
-TEST(Mutant, WaitsInQuiet) { expectRed(frameWaits("edit"), Mutation::WaitsInQuiet, "credit:"); }
+TEST(Mutant, SecondWaits) { expectRed(frameWaits("three"), Mutation::SecondWaits, "credit:", toFrameWaits("three")); }
+TEST(Mutant, WaitsBesideEdit) { expectRed(frameWaits("edit"), Mutation::WaitsBesideEdit, "credit:", toFrameWaits("edit")); }
+TEST(Mutant, WaitsInQuiet) { expectRed(frameWaits("quiet"), Mutation::WaitsInQuiet, "credit:", toFrameWaits("quiet")); }
 
 // ---- The named cases (M1) ----------------------------------------------------------------------------------------
 

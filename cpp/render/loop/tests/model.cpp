@@ -2744,11 +2744,10 @@ void World::apply(Core& core, const Action& a) {
       if (cfg.core.firstAlone && violation.empty())
         for (const Effect& x : out) {
           if (x.kind != Effect::Kind::Describe) continue;
-          const auto [head, phase] = core.head(x.stream);
+          const auto [head, phase, rounds] = core.head(x.stream);
           std::uint32_t& begun = begunTo[x.stream];
-          if (x.pos > head && begun <= head && (phase < Phase::Submitted || phase > Phase::Committed)) {
-            violation = "window: position " + std::to_string(x.pos) + " begins before the round of position " +
-                        std::to_string(head) + ", the first of its stream, is submitted";
+          if (x.pos && !head && !begun && rounds < 2 && (phase < Phase::Final || phase > Phase::Committed)) {
+            violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is judged";
             break;
           }
           begun = std::max(begun, x.pos);
@@ -4194,7 +4193,7 @@ void World::creditBound(std::uint64_t work, bool copy) {
   for (Req c : queuedCopies) outstanding += copyEstimate(c), copies += copyEstimate(c);
   if (!outstanding || outstanding + work <= cfg.core.tq) return;
   // mastersAhead: that many other submissions, whatever the estimates; the copies ahead are bounded by themselves.
-  if (cfg.core.mastersAhead && masters <= cfg.core.mastersAhead && (!copy || copies <= cfg.core.tq)) {
+  if (cfg.core.mastersAhead && masters <= cfg.core.mastersAhead && (!copy || copies == work || copies <= cfg.core.tq)) {
     ++(copy ? witness_.copiesPastBound : witness_.waitsPastBound);
     return;
   }
