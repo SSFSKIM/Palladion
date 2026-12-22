@@ -251,6 +251,8 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
         return out;
       }
       // No room for both will come, or there is some and still none for the copy, of a memory no ticket here speaks for.
+      // This ends the job without the core's judgement of what other jobs hold. It may, only because every device we draw
+      // on maps its resident memory and never comes here: one that does not would want that judgement.
       if (out.final || tries == 2) {
         out.final = true, out.asked = 2 * charge, out.text = text;
         return out;
