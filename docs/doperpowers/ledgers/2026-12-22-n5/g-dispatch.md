@@ -313,10 +313,13 @@ Also not times. `n5-cpu-pairs` on the mini gives the time, and decides R.
 ## Stroke outlines that stay on the GPU
 
 light-transport found that illustration's flattening row (about 10 ms of CPU
-a frame) is mostly stroke outlines, and that 98.7% of them, weighted by path
-size, equal the previous frame's apart from a shift. The proposed rule builds
-an outline without the draw's translation and applies the translation
-afterwards, as for a fill. This is what it means for G.
+a frame) is mostly stroke outlines. The agreed rule builds an outline without
+the draw's translation, and for a draw in view without the 2D camera's map
+where that is a uniform scale matching the stroke scale. What was left out is
+applied afterwards, as a fill's transform is. Share of outline points whose
+key the previous changed frame already holds (a count, not a time): 98.6% on
+illustration, 55% linearity, 48% projectile, 36% recap, and 96% on one small
+example with a camera zoom. What this means for G:
 
 - **G.1 is not affected.** It receives finished records, with no path or
   outline in them.
@@ -336,8 +339,9 @@ afterwards, as for a fill. This is what it means for G.
   findings give uploading whole frames of paths 0.5–3.8 ms of CPU and
   3.6–9.2 MB, with GPU time unchanged.
 
-Not built in G.1. G.2 decides residency, its memory bound and eviction when
-it has the count of outlines per video.
+Not built in G.1. For G.2 the memory is small: the distinct outlines of any
+12 frames in a row came to under 1 MB on the four videos, counted with a
+rough form of the rule. Eviction is G.2's to decide.
 
 ## Fully transparent draws
 
