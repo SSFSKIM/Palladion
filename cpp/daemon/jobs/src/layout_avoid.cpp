@@ -1551,6 +1551,7 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       box->max = std::make_unique<S::Vec2>(x0 + e.w, top);
       box->origin = std::make_unique<S::Vec2>(s.x, s.y);
       box->baseline = e.baseline ? s.y : top - e.h;
+      if (e.baseline && *e.baseline != e.oy) box->baseline = top - *e.baseline;
       boxes.push_back(std::move(box));
     }
     for (const lp::Travel& t : a.travels) {

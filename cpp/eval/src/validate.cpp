@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -1541,6 +1542,13 @@ class Constants {
 };
 
 }  // namespace
+
+std::function<std::optional<std::vector<double>>(std::span<const std::uint32_t>)> constant_evaluator(
+    const schema::ScenePackage& package, const Graph& graph) {
+  return [constants = std::make_shared<Constants>(package, graph)](std::span<const std::uint32_t> outputs) {
+    return constants->value(outputs);
+  };
+}
 
 namespace {
 

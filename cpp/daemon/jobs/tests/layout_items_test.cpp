@@ -41,6 +41,167 @@ void expect_near(const std::array<double, 4>& got, const std::array<double, 4>& 
   for (int k = 0; k < 4; ++k) EXPECT_NEAR(got[k], want[k], kTol) << "bound " << k;
 }
 
+// Each ASCII letter in these texts occupies one byte and has one item.
+std::uint32_t letter(et::Package& p, std::uint32_t text, std::uint32_t byte) {
+  S::GlyphT g;
+  g.source_start = byte;
+  g.source_end = byte + 1;
+  S::NodeKindUnion k;
+  k.Set(std::move(g));
+  const auto n = p.add(std::move(k), text, "Glyph");
+  p.pkg->composition->nodes[n]->key = "letter" + std::to_string(n);
+  return n;
+}
+
+// An H's control box is its ink box. Move it off the typeset origin and scale
+// its parent: the evaluator must put the ink exactly into the slot in both cases.
+TEST(LayoutItems, PlacedGlyphIsMeasuredDirectlyAndInAGroup) {
+  for (const bool grouped : {false, true}) {
+    SCOPED_TRACE(grouped);
+    et::Package p;
+    const auto row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Baseline);
+    const auto parent = grouped ? p.group(row) : row;
+    const auto text = jt::text(p, parent, "H");
+    p.base(text, S::PropertyId::Scale, et::constant({2, 2, 1}));
+    const auto glyph = letter(p, text, 0);
+    p.base(glyph, S::PropertyId::Translation, et::constant({-3, -1, 0}));
+    const auto neighbour = jt::equation(p, row, "x");
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto l = jt::build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    auto evaluator = ev::SceneEvaluator::create(*l->c, d);
+    ASSERT_TRUE(evaluator) << et::messages(d);
+    const auto frame = evaluator->evaluate(0);
+    const auto& ink = frame.nodes[glyph].bounds;
+    const auto& slot = *l->of(grouped ? parent : text)[0];
+    expect_near({slot.min()->x(), slot.min()->y(), slot.max()->x(), slot.max()->y()},
+                {ink.min[0], ink.min[1], ink.max[0], ink.max[1]});
+    if (!grouped) {
+      EXPECT_NEAR(slot.baseline(), slot.origin()->y() - 2, kTol);
+      EXPECT_NEAR(slot.baseline(), l->of(neighbour)[0]->baseline(), kTol);
+    }
+  }
+}
+
+// Visibility, like opacity, does not collapse layout. An empty choice
+// has no geometry; the other glyph takes only its chosen item's room.
+TEST(LayoutItems, APlacedGlyphTakesItsChosenInkEvenWhenInvisible) {
+  et::Package p;
+  const auto row = jt::flex(p, 0, et::constant({0}));
+  const auto text = jt::text(p, row, "HHH");
+  const auto glyph = letter(p, text, 0);
+  p.pkg->composition->nodes[glyph]->kind.AsGlyph()->alternates.emplace_back(1, 2, 0, 0xffffffff);
+  p.base(glyph, S::PropertyId::Choice, et::constant({1}));
+  p.base(glyph, S::PropertyId::Visible, et::constant({0}));
+  p.base(glyph, S::PropertyId::Scale, et::constant({2, 2, 1}));  // about the second H's pen
+  p.base(glyph, S::PropertyId::Translation, et::constant({-2, 0, 0}));
+  const auto empty = letter(p, text, 2);
+  p.base(empty, S::PropertyId::Choice, et::constant({-1}));
+  p.base(empty, S::PropertyId::Translation, et::constant({3, 0, 0}));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  auto evaluator = ev::SceneEvaluator::create(*l->c, d);
+  ASSERT_TRUE(evaluator) << et::messages(d);
+  const auto frame = evaluator->evaluate(0);
+  const auto& ink = frame.nodes[glyph].bounds;
+  const auto& slot = *l->of(text)[0];
+  EXPECT_NEAR(slot.min()->x(), ink.min[0], kTol);
+  EXPECT_NEAR(slot.max()->x(), ink.max[0], kTol);
+}
+
+// A time expression is not a static placement. Even declared glyphs keep the
+// original typeset box when nothing moves them at their constant base.
+TEST(LayoutItems, OnlyAConstantGlyphPlacementChangesTheBox) {
+  et::Package p;
+  const auto row = jt::flex(p, 0, et::constant({0}));
+  const auto text = jt::text(p, row, "H");
+  const auto glyph = letter(p, text, 0);
+  const auto zero = p.b.constant(0.0);
+  p.base(glyph, S::PropertyId::Translation, et::expr({(5.0 + p.b.time()).id, zero.id, zero.id}));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const auto& box = *l->of(text)[0];
+  EXPECT_EQ(box.origin()->x(), box.min()->x());
+  EXPECT_EQ(box.origin()->y(), box.baseline());
+  EXPECT_NEAR(box.max()->x() - box.min()->x(), l->typeset(text)->width(), kTol);
+}
+
+// A glyph placed by a tracker nothing animates is measured where it is drawn. A tracker that
+// moves takes no part in the layout. Neither is refused: the script built before its glyphs
+// were measured.
+TEST(LayoutItems, AGlyphPlacedByAStillTrackerIsMeasuredWhereItIsDrawn) {
+  for (const bool tweened : {false, true})
+    for (const bool grouped : {false, true}) {
+      SCOPED_TRACE(std::string(tweened ? "tweened" : "still") + (grouped ? " in a group" : " as an item"));
+      et::Package p;
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      const auto tracker = p.add(std::move(k), 0, "Tracker");
+      p.base(tracker, S::PropertyId::Value, et::constant({5, 0}));
+      const auto iv = p.frames(10);
+      p.t().root = p.seq({p.frames(1), iv});
+      if (tweened) p.tween(tracker, S::PropertyId::Value, iv, et::from_current(), et::constant({7, 0}));
+      auto r = std::make_unique<S::ReadT>();
+      r->node = tracker;
+      r->channel = S::ReadChannel::Property;
+      r->property = S::PropertyId::Value;
+      p.pkg->composition->reads.push_back(std::move(r));
+      const auto row = jt::flex(p, 0, et::constant({0}));
+      const auto item = grouped ? p.group(row) : row;
+      const auto text = jt::text(p, item, "H");
+      const auto glyph = letter(p, text, 0);
+      const auto zero = p.b.constant(0.0);
+      p.base(glyph, S::PropertyId::Translation, et::expr({p.b.read(0).id, zero.id, zero.id}));
+      ir::Diagnostics d;
+      auto l = jt::build(p, d);
+      ASSERT_TRUE(l) << et::messages(d);
+      auto evaluator = ev::SceneEvaluator::create(*l->c, d);
+      ASSERT_TRUE(evaluator) << et::messages(d);
+      const auto frame = evaluator->evaluate(0);
+      const auto& ink = frame.nodes[glyph].bounds;
+      const auto& slot = *l->of(grouped ? item : text)[0];
+      if (tweened) {
+        EXPECT_NEAR(slot.max()->x() - slot.min()->x(), l->typeset(text)->width(), kTol);
+      } else {
+        EXPECT_NEAR(slot.min()->x(), ink.min[0], kTol);
+        EXPECT_NEAR(slot.max()->x(), ink.max[0], kTol);
+      }
+    }
+}
+
+// What hangs on a glyph beneath a group is drawn at the chosen item's origin, not at the text's.
+TEST(LayoutItems, APathBeneathAGroupedGlyphIsMeasuredAtTheGlyph) {
+  et::Package p;
+  const auto row = jt::flex(p, 0, et::constant({0}));
+  const auto group = p.group(row);
+  const auto text = jt::text(p, group, "HHH");
+  const std::array letters{letter(p, text, 0), letter(p, text, 1), letter(p, text, 2)};
+  const auto glyph = letters[2];
+  p.base(glyph, S::PropertyId::Translation, et::constant({4, 0, 0}));
+  const auto square = p.path(glyph, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  auto evaluator = ev::SceneEvaluator::create(*l->c, d);
+  ASSERT_TRUE(evaluator) << et::messages(d);
+  const auto frame = evaluator->evaluate(0);
+  auto drawn = frame.nodes[square].bounds;
+  for (const auto g : letters)
+    for (int i = 0; i < 2; ++i) {
+      drawn.min[i] = std::min(drawn.min[i], frame.nodes[g].bounds.min[i]);
+      drawn.max[i] = std::max(drawn.max[i], frame.nodes[g].bounds.max[i]);
+    }
+  const auto& slot = *l->of(group)[0];
+  expect_near({slot.min()->x(), slot.min()->y(), slot.max()->x(), slot.max()->y()},
+              {drawn.min[0], drawn.min[1], drawn.max[0], drawn.max[1]});
+}
+
 // A row aligned on baselines holds a text, an equation and a 2 by 2 square. CSS: each item's
 // baseline lies b below its top (a typeset item's height above its baseline; the square has
 // none and is aligned by its bottom edge, b = 2), the line's baseline lies A = max(b) below the
