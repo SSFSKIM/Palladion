@@ -395,10 +395,11 @@ class Engine::Resolver final : public graph::Resolver {
     const Key k = e_.keyOf(r.key);
     // Room for it is made first: the finished attempts let go of what their instances pin, then the store of what nothing
     // does. A destroyed product's charge is back at once, so a round that still finds no room lost it to another thread's
-    // ask, and evicts for what is short now.
-    for (bool letGo = true;; letGo = false) {
+    // ask, and evicts for what is short now. While another thread is destroying something, its end is waited for: it is
+    // near, and the scheduler's answer to a full store would empty it.
+    for (bool letGo = true, wait = false;; letGo = std::exchange(wait, false)) {
       Over over;
-      std::vector<std::shared_ptr<gpu::Product>> evicted;
+      std::uint64_t seen = 0;
       std::shared_ptr<gpu::Product> left;  // one held at another layout, left for a new generation
       {
         // The publisher and its readers see one atomic answer and handle.
@@ -422,20 +423,26 @@ class Engine::Resolver final : public graph::Resolver {
             if (letGo) over = e_.takeOver();
             if (!over.size()) {
               Room room = e_.makeRoom(want - limit, {a.job, a.stream, a.pos});
-              evicted = std::move(room.out);
-              // Nothing to evict, and nothing in flight or being destroyed whose end could change that: a wait here might
-              // never end.
-              const bool later = room.later && (e_.dropping_ || e_.inbox_->inFlight());
-              if (evicted.empty() && !again && !later && e_.keeps(a, k, r, false)) return {};
+              over = std::move(room.out);
+              wait = !over.size() && e_.dropping_;
+              seen = e_.destroyed_;
+              // Nothing to evict, and nothing in flight whose end could change that: a wait here might never end.
+              const bool later = room.later && e_.inbox_->inFlight();
+              if (!over.size() && !wait && !again && !later && e_.keeps(a, k, r, false)) return {};
             }
           }
         }
-        if (!over.size() && evicted.empty())
+        if (!over.size() && !wait)
           if (auto answer = ask(r, k, again, left)) return *std::move(answer);
       }
       // Destroyed outside both locks; the ask is then decided afresh. A reader that still holds the one left was woken and
       // lets it go; the wait for room, if any, ends by that return.
       if (over.size()) e_.destroy(std::move(over));
+      // Only once this round has emptied the queue: otherwise what is left of it may be this thread's to destroy.
+      if (wait && letGo) {
+        std::unique_lock l(e_.eM_);
+        e_.dropped_.wait(l, [&] { return e_.destroyed_ != seen; });
+      }
     }
   }
 
@@ -1371,8 +1378,6 @@ void Engine::reclaim() {
         ++it;
       } else {
         over.products.push_back(std::move(it->second.product));
-        over.charge += it->second.charge;
-        droppingCharge_ += it->second.charge;
         ++dropping_;
         it = products_.erase(it);
       }
@@ -1393,18 +1398,13 @@ void Engine::reclaim() {
         j.described.erase(first, last);
       }
     }
-  }
-  if (over.size()) {
-    if (pool_.empty()) {  // a test's engine without threads
-      destroy(std::move(over));
-    } else {
-      {
-        std::lock_guard l(pM_);
-        over_.push_back(std::move(over));
-      }
+    if (over.size() && !pool_.empty()) {  // under eM_, so what is counted there is in the queue or on a thread
+      std::lock_guard pl(pM_);
+      over_.push_back(std::exchange(over, {}));
       pCv_.notify_one();
     }
   }
+  if (over.size()) destroy(std::move(over));  // a test's engine without threads
   if (ended) reapDue();
 }
 
@@ -1432,7 +1432,6 @@ Engine::Over Engine::takeOver() {
     std::ranges::move(o.attempts, std::back_inserter(over.attempts));
     std::ranges::move(o.products, std::back_inserter(over.products));
     std::ranges::move(o.described, std::back_inserter(over.described));
-    over.charge += o.charge;
   }
   over_.clear();
   return over;
@@ -1440,12 +1439,11 @@ Engine::Over Engine::takeOver() {
 
 void Engine::destroy(Over over) {
   const std::size_t n = over.size();
-  const std::uint64_t charge = over.charge;
   std::vector<JobId> jobs;  // one entry a thing that was a job's
   for (const auto& a : over.attempts) jobs.push_back(a->job);
   for (const auto& [job, d] : over.described) jobs.push_back(job);
   over = {};
-  bool ended = false, last = false;
+  bool ended = false;
   {
     std::lock_guard l(eM_);
     for (const JobId id : jobs) {
@@ -1453,10 +1451,10 @@ void Engine::destroy(Over over) {
       --j.dropping;
       ended |= j.ended && !j.dropping;
     }
-    last = !(dropping_ -= n);
-    droppingCharge_ -= charge;
+    dropping_ -= n;
+    ++destroyed_;
   }
-  if (last) dropped_.notify_all();
+  dropped_.notify_all();
   if (ended) reapDue();
 }
 
@@ -1550,7 +1548,7 @@ void Engine::reapJob(JobId job) {
 
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
   std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
-  std::uint64_t now = 0, later = droppingCharge_;
+  std::uint64_t now = 0, later = 0;
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
     if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
@@ -1568,7 +1566,8 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
     if (!core_.evictProduct(which.first, which.second)) continue;
     Stored p = std::move(products_.extract(which).mapped());
     bytes -= std::min(bytes, p.charge);
-    room.out.push_back(std::move(p.product));
+    room.out.products.push_back(std::move(p.product));
+    ++dropping_;
   }
   return room;
 }
@@ -1576,7 +1575,7 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
 void Engine::evictProducts() {
   reclaim();  // drop gone instances and passed generations before checking what is still pinned
   settleOver();
-  decltype(products_) retired;
+  Over over;
   {
     // Same critical section and order as Resolver::resolve: no new reader can acquire the generation
     // between the eviction decision and its removal. Destroy the products outside both locks.
@@ -1584,12 +1583,16 @@ void Engine::evictProducts() {
     std::lock_guard storeLock(eM_);
     for (auto it = products_.begin(); it != products_.end();) {
       const auto [key, gen] = it->first;
-      if (it->second.product.use_count() == 1 && core_.evictProduct(key, gen))
-        retired.insert(products_.extract(it++));
-      else
+      if (it->second.product.use_count() == 1 && core_.evictProduct(key, gen)) {
+        over.products.push_back(std::move(it->second.product));
+        ++dropping_;
+        it = products_.erase(it);
+      } else {
         ++it;
+      }
     }
   }
+  if (over.size()) destroy(std::move(over));
 }
 
 // ---- Scheduler-lane effects -----------------------------------------------------------------------------------------

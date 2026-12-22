@@ -328,7 +328,6 @@ class Engine {
   struct Over {
     std::vector<std::unique_ptr<AttRt>> attempts;
     std::vector<std::shared_ptr<gpu::Product>> products;  // out of the store
-    std::uint64_t charge = 0;                             // theirs, on the derived budget
     std::vector<std::pair<JobId, std::shared_ptr<const Described>>> described;
     std::size_t size() const { return attempts.size() + products.size() + described.size(); }
     Over();  // these where AttRt is whole
@@ -344,7 +343,7 @@ class Engine {
   // take out now, taken out if they are enough (the caller destroys them outside both locks); and whether it could be
   // enough once other frames let go of theirs.
   struct Room {
-    std::vector<std::shared_ptr<gpu::Product>> out;
+    Over out;
     bool later = false;
   };
   Room makeRoom(std::uint64_t bytes, const Where& at);
@@ -464,8 +463,8 @@ class Engine {
   std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
   std::size_t dropping_ = 0;     // under eM_: what was taken out (Over) and is not destroyed yet
-  std::uint64_t droppingCharge_ = 0;  // under eM_: the products' among it, which the store has room for soon
-  std::condition_variable dropped_;  // on eM_: none is left
+  std::uint64_t destroyed_ = 0;  // under eM_: batches of it destroyed
+  std::condition_variable dropped_;  // on eM_: one more is
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;

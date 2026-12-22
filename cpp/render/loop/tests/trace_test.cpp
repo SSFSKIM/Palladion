@@ -83,14 +83,11 @@ struct EngineTestPeer {
       o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
       for (const auto& [which, p] : e.products_) {
         o.products.push_back(p.product);
-        if (taken && e.core_.evictProduct(which.first, which.second)) o.charge += p.charge;
+        if (taken) e.core_.evictProduct(which.first, which.second);
       }
       if (taken) e.products_.clear();
       e.dropping_ += o.size();
-      e.droppingCharge_ += o.charge;
-    }
-    {
-      std::lock_guard l(e.pM_);
+      std::lock_guard pl(e.pM_);
       e.over_.push_back(std::move(o));
     }
     e.pCv_.notify_one();
@@ -2601,8 +2598,8 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
 }
 
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
-// only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the
-// edit waits and the scheduler answers for its room only after that.
+// only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the ask
+// waits for that thread. The scheduler, which would empty the store, is not asked for room.
 TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
   constexpr std::uint32_t kSteps = 4;
   const auto oneFrame = [&] {
@@ -2656,11 +2653,12 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     }, taken);
     EXPECT_TRUE(within(10s, [&] { return going.load(); }));
     const auto sink = w.add(2, Class::Edit, kSteps, 1, 1, named("b"), named("b"));
-    EXPECT_TRUE(within(10s, [&] { return waits(w) == 1; })) << "the edit did not wait for the store's room";
-    EXPECT_FALSE(w.r.engine->wait(2, 20ms));
+    EXPECT_FALSE(w.r.engine->wait(2, 50ms));
+    EXPECT_TRUE(w.of(2).empty()) << "the edit did not wait for the store's room";
     go = true;
     w.delivered(2, *sink, 1);
-    EXPECT_EQ(waits(w), 1u);
+    EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
+    EXPECT_GT(w.of(2).back().units, 1u) << "the edit published nothing";
   }
 }
 
@@ -3154,35 +3152,34 @@ TEST_F(KeptThread, AnEditRunsBesideMastersThatHoldTheOthers) {
 }
 
 // The kept thread also runs a master's submit: its order is settled, and an edit can be waiting for what it draws. Here
-// the edit asks for a view whose submit is granted and still queued, and no other thread is free.
+// the edit is described while the submit of the view it reads is granted and still queued, and no other thread is free.
 TEST_F(KeptThread, AnEditReadsWhatAQueuedSubmitDraws) {
   open(3, 0, /*publishAll=*/true);
   w->onRecord = [&](const std::string& id) {
-    if (id != "standin.abuf" || recording.exchange(true)) return;
+    if (id != "standin.encode" || recording.exchange(true)) return;
     within(20s, [&] { return letRecord.load(); });
   };
-  // One thread records the master's first view, and another is held by its second frame.
+  // One thread records the last of the master's first frame, which one submit takes, and its second holds another.
   const auto sink = master(2, 1);
   ASSERT_TRUE(within(10s, [&] { return recording && held == 1; }));
-  // The edit's first frame reads that view. Describing its second, the kept thread waits until the first is to be
-  // instantiated and the view's submit is queued behind it. The thread that recorded goes to a backlog, and stays there.
+  // Describing the edit's frame, the kept thread waits until that frame is recorded and its submit is queued. The thread
+  // that recorded it goes to a backlog of what is over, and stays there.
   const auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
-  EngineJob j = jobAt(w->r, 2, Class::Edit, 64, 2, 2, edit);
+  EngineJob j = jobAt(w->r, 2, Class::Edit, 64, 1, 1, edit);
   j.source = std::make_shared<HookedSource>(
-      std::make_shared<ShotSource>(w->r, *j.preset, 1, 2, kMoving, named("the edit's")), 1, [&] {
-        Engine& e = *w->r.engine;
-        EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(e).first == 1; }));
+      std::make_shared<ShotSource>(w->r, *j.preset, 1, 1, kMoving, named("the edit's")), 0, [&] {
         for (int k = 0; k < 4; ++k)
-          EngineTestPeer::queueOver(e, [&] {
+          EngineTestPeer::queueOver(*w->r.engine, [&] {
             if (!destroyed.exchange(true)) within(20s, [&] { return letMasters.load(); });
           });
         letRecord = true;
-        EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(e).first == 2; })) << "the submit is not queued";
+        EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(*w->r.engine).first == 1; }))
+            << "the submit is not queued";
       });
   w->r.engine->add(std::move(j));
   EXPECT_TRUE(w->r.engine->wait(2, 10s)) << "the edit waited for a held thread";
-  EXPECT_EQ(edit->committed().size(), 2u);
-  EXPECT_EQ(w->draws("standin.abuf"), 2u) << "the edit drew the master's view again";
+  EXPECT_EQ(edit->committed().size(), 1u);
+  EXPECT_EQ(w->draws("standin.abuf"), 1u) << "the edit drew the master's view again";
   EXPECT_EQ(held, 1u);
   letMasters = true;
   w->delivered(1, *sink, 2);
