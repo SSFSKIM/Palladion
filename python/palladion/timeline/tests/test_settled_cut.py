@@ -742,3 +742,21 @@ def test_unknown_background_paint_refuses_only_its_own_opacity():
         a.get_stroke_opacity(background=True)
     s.play(a.animate.set_background_stroke(opacity=1.).fade(.5))
     assert a.copy().get_stroke_opacity(True) == pytest.approx(.5)
+
+
+def test_slot_projection_rebinds_companion_selections_without_reparenting():
+    old, new = P.Dot(), P.Dot(P.RIGHT)
+    row = P.VGroup(old)
+    companion = P.VGroup(old)
+    row.by_name = {"pair": [P.VGroup(companion), companion]}
+    s = P.Scene(fps=10)
+    s.add(row)
+    s.play(P.ReplacementTransform(old, new))
+    s.play(new.animate.shift(P.UP))
+    saved = row.copy()
+    nested, same = saved.by_name["pair"]
+    assert nested[0] is same and same[0] is saved[0]
+    assert same[0] is not new and companion[0] is old
+    np.testing.assert_allclose(same[0].get_center(), P.UR)
+    assert not new._parents
+    assert s.to_wire()
