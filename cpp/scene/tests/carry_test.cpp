@@ -920,6 +920,10 @@ TEST(SceneCarry, AnUnknownReadTurnsTheDecisionOffAndThePackageRunsAsBefore) {
   EXPECT_NE(off->counts().carry_why.find("read " + std::to_string(live)), std::string::npos) << off->counts().carry_why;
   EXPECT_EQ(off->counts().owned_under_group, off->counts().under_group);
   EXPECT_EQ(off->counts().inexact_nodes, 0u);
+  // Its reader varies at every instant, so no frame holds and each is a run of one; the package as it is has held frames.
+  EXPECT_LT(on->runs(0, on->duration(), 1).size(), std::size_t(on->duration()));
+  EXPECT_FALSE(off->holds_between(0, 1, 1));
+  EXPECT_EQ(off->runs(0, off->duration(), 1).size(), std::size_t(off->duration()));
   Worker w(off);
   for (std::int64_t f = 0; f < off->duration(); ++f)
     for (std::uint32_t steps : {1u, 8u}) {
