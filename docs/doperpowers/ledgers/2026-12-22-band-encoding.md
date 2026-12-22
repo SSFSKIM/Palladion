@@ -1,6 +1,6 @@
 # Encoding only the rows that change: is it possible?
 
-For Palladion-advisor. A study; the engine's part is `docs/doperpowers/plans/2026-12-22-c12-n4-strips.md`. **It works on NVIDIA: strips encoded separately join into one picture and decode exactly. It pays for maths films at 4K, where eight strips raise the encoder's limit 2 to 3 times (calculated) for −1 to +6% of the bytes. It does not pay where everything moves.** Apple's encoder offers no control that would make it safe.
+For Palladion-advisor. A study; the engine's part is `docs/doperpowers/plans/2026-12-22-c12-n4-strips.md`. The scripts named here are on `c12/n4-strip-study`. **It works on NVIDIA: strips encoded separately join into one picture and decode exactly. It pays for maths films at 4K, where eight strips raise the encoder's limit 2 to 3 times (calculated) for −1 to +6% of the bytes. It does not pay where everything moves.** Apple's encoder offers no control that would make it safe.
 
 **Why.** Once the CPU limit is gone, the encoder is next: about 1,000 frames/s per session at 1080p, whatever the picture holds. In C11's three maths videos the smallest band of 64-row steps that covers every change averages 1.8–3.0 of 17 steps, held frames included (12.2 in the illustration; gpu-driven-rendering, 07af19451). That is a ceiling of 5.6–9.6 times less area.
 
