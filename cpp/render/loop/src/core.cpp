@@ -2090,6 +2090,7 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   // own is on the device is not known here and changes no verdict (its use is told in the text).
   Position& p = streams_[w.stream].positions[w.pos];
   const bool again = w.cold && !w.lastAsk && config_.mutation != Mutation::JudgeFirstAsk;
+  if (!w.cold || again) p.lastAsk = true;
   // Between attempts an unpinned hit can be evicted. The cold replay must
   // admit even a newly required producer without loans: it gets one cold turn.
   if ((!w.cold || again) && config_.noLoanAdmission && config_.mutation != Mutation::WarmRolesOnly)
@@ -2791,7 +2792,6 @@ void Core::selfUnwind(Attempt& w) {
   tally_.add(&CoreCounters::selfUnwinds);
   tally_.job(w.job, &JobCounts::selfUnwinds);
   p.unwindWait = true;
-  p.lastAsk = true;
   p.bindWait = w.id;
   bindWaiting_.insert({w.stream, w.pos});
   reclaimDue_ = true;
@@ -4510,6 +4510,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
         }
         if (round > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
           if (config_.reserveForm == ReserveForm::Standing) {
+            if (askOnceMore(a)) return true;
             failJob(jobs_.at(a.job), Failure::Impossible,
                     "a master round larger than its class's limit under the standing edit reserve");
             return true;

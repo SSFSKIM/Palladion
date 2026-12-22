@@ -2761,6 +2761,7 @@ TEST(PoolThird, ReplayWithoutLoans) {
     EXPECT_GT(r.witness.selfUnwinds, 0u) << "no run unwound the producer";
     EXPECT_GT(r.witness.noLoanAdmits, 0u) << "no replay asked without a loan";
     EXPECT_GT(r.witness.retirements, 0u) << "no need retired an idle chunk";
+    EXPECT_EQ(r.witness.lastAsks, 0u) << "a loan's end is no judgement: the frame fits as it was made";
   }
 }
 // The replay borrows again, repeating the same refusal without an independent return.

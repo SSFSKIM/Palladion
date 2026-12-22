@@ -384,7 +384,6 @@ struct Engine::JobRt {
   // ever goes down.
   struct Views {
     std::uint32_t views = 0;
-    std::uint64_t need = 0;  // what a frame made with them takes
     bool timed = false;      // judged with the frame's measured time
     bool leave = false;      // memory was refused for good at them: the next instance needs less
   };
@@ -925,6 +924,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   ViewsChooser* chooser = nullptr;
   Resolver* resolver = nullptr;
   JobRt::Views at;  // the shape's, or the last member tried that needs less than the ones before it
+  std::uint64_t least = 0;  // what this frame needs with that member
   std::uint64_t shape = 0;
   {
     std::lock_guard l(estM_);
@@ -957,7 +957,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   const std::uint32_t before = at.views;
   const bool timedBefore = at.timed;
   bool timed = false;
-  graph::Instantiated made = make(!before ? ViewsChooser::kMost : leave ? before - 1 : before);
+  graph::Instantiated made = make(before ? before : ViewsChooser::kMost);
   // A walk that failed, or was refused a product, says nothing of what a frame needs: its answer stands.
   while (made.instance && !resolver->walk.error) {
     std::uint64_t need = 0, readback = 0, ns = 0;
@@ -972,12 +972,13 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
       ns += estimate ? estimate : estimates_.get(key);
     }
     if (readback) need += dev_.frameCharge({.readback = readback, .surfaces = {}});  // its finished frame's hold, until the sink has it
-    const bool first = !at.views, same = chooser->picked == before && !leave;
-    // A step down frees memory: a member that needs no less than the one being left is passed over.
-    if (first || same || need < at.need || options_.core.mutation == Mutation::ViewsByNumber) {
+    const bool first = !at.views, same = chooser->picked == before;
+    // A step down frees memory: a member that needs no less than the one being left is passed over. The one being left is
+    // measured in this frame too, since frames of one shape differ in what they need.
+    if (first || same || need < least || options_.core.mutation == Mutation::ViewsByNumber) {
       at.views = chooser->picked;
-      at.need = need;
-      if (fitsAFrame(*made.instance, e.job) &&
+      least = need;
+      if (!(same && leave) && fitsAFrame(*made.instance, e.job) &&
           ((same && (timedBefore || !timed)) || fitsItsFrames(need, timed ? ns : 0, e.job))) break;
     }
     const std::uint32_t fewer = chooser->fewer();
@@ -993,8 +994,13 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   JobRt& j = *jobs_.at(e.job);
   j.picks[{e.stream, e.pos}].views = chooser->picked;
   JobRt::Views& kept = j.views[shape];
-  // Another position of this shape may have left these views meanwhile, or found that they are to be left.
-  if (!kept.views || at.views < kept.views || (at.views == kept.views && (!kept.leave || leave))) kept = at;
+  // Another position of this shape may have left these views meanwhile, found that they are to be left, or timed them.
+  if (at.views == kept.views) {
+    kept.timed |= at.timed;
+    kept.leave &= !leave;
+  } else if (!kept.views || at.views < kept.views) {
+    kept = at;
+  }
   return made;
 }
 
