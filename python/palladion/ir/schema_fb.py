@@ -65,6 +65,16 @@ class BlendMode(object):
     SoftLight = 7
 
 
+# The number at a point of a surface that its colour is read by: a coordinate in the surface's own space, before its
+# transform; a formula of its two parameters; or a number given at each vertex of a mesh.
+class SurfaceValue(object):
+    X = 0
+    Y = 1
+    Z = 2
+    Formula = 3
+    Vertex = 4
+
+
 # How a node's colour values are interpreted (root I4).
 class RadiometricDomain(object):
     Inherit = 0
@@ -3997,6 +4007,159 @@ def MeshResourceEnd(builder):
 
 
 
+# A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
+class PaletteStop(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 32
+
+    # PaletteStop
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PaletteStop
+    def Place(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # PaletteStop
+    def Color(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 8)
+        return obj
+
+
+def CreatePaletteStop(builder, place, color_x, color_y, color_z):
+    builder.Prep(8, 32)
+    builder.Prep(8, 24)
+    builder.PrependFloat64(color_z)
+    builder.PrependFloat64(color_y)
+    builder.PrependFloat64(color_x)
+    builder.PrependFloat64(place)
+    return builder.Offset()
+
+
+# A surface's colour by a number at each of its points, in place of BaseColor: `palette`'s colour at that number's
+# place between `low` (place 0) and `high` (place 1), the end colours beyond them. Places never fall, and two at one
+# place are a hard edge.
+class ColorBy(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ColorBy()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsColorBy(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ColorByBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ColorBy
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ColorBy
+    def Value(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ColorBy
+    def Formula(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # ColorBy
+    def Palette(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 32
+            obj = PaletteStop()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ColorBy
+    def PaletteLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ColorBy
+    def PaletteIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # ColorBy
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 2
+
+    # The build finds the range (Baked.color_ranges), and low and high hold zero.
+    # ColorBy
+    def Automatic(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ColorBy
+    def Low(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # ColorBy
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def ColorByStart(builder):
+    builder.StartObject(7)
+
+def ColorByAddValue(builder, value):
+    builder.PrependUint8Slot(0, value, 0)
+
+def ColorByAddFormula(builder, formula):
+    builder.PrependUint32Slot(1, formula, 4294967295)
+
+def ColorByAddPalette(builder, palette):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(palette), 0)
+
+def ColorByStartPaletteVector(builder, numElems):
+    return builder.StartVector(32, numElems, 8)
+
+def ColorByAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(3, interpolation, 2)
+
+def ColorByAddAutomatic(builder, automatic):
+    builder.PrependBoolSlot(4, automatic, 0)
+
+def ColorByAddLow(builder, low):
+    builder.PrependFloat64Slot(5, low, 0.0)
+
+def ColorByAddHigh(builder, high):
+    builder.PrependFloat64Slot(6, high, 0.0)
+
+def ColorByEnd(builder):
+    return builder.EndObject()
+
+
+
 # A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 class Surface(object):
     __slots__ = ['_tab']
@@ -4044,8 +4207,18 @@ class Surface(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Surface
+    def ColorBy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ColorBy()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def SurfaceStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -4055,6 +4228,9 @@ def SurfaceAddSource(builder, source):
 
 def SurfaceAddDoubleSided(builder, doubleSided):
     builder.PrependBoolSlot(2, doubleSided, 0)
+
+def SurfaceAddColorBy(builder, colorBy):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(colorBy), 0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -7970,6 +8146,35 @@ def LayoutTravelEnd(builder):
 
 
 
+# The range of an automatic ColorBy, one for the whole scene, so that a moving surface keeps its colours: the 2nd and
+# the 98th percentile of the number over the surface's grid and the frames that show it.
+class ColorRange(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 24
+
+    # ColorRange
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ColorRange
+    def Node(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # ColorRange
+    def Low(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # ColorRange
+    def High(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+
+def CreateColorRange(builder, node, low, high):
+    builder.Prep(8, 24)
+    builder.PrependFloat64(high)
+    builder.PrependFloat64(low)
+    builder.Pad(4)
+    builder.PrependUint32(node)
+    return builder.Offset()
+
+
 # What the build bakes (FD3): absent in the wire form.
 class Baked(object):
     __slots__ = ['_tab']
@@ -8184,8 +8389,31 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         return o == 0
 
+    # Baked
+    def ColorRanges(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 24
+            obj = ColorRange()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def ColorRangesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def ColorRangesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -8234,6 +8462,12 @@ def BakedAddTrails(builder, trails):
 
 def BakedStartTrailsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def BakedAddColorRanges(builder, colorRanges):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(colorRanges), 0)
+
+def BakedStartColorRangesVector(builder, numElems):
+    return builder.StartVector(24, numElems, 8)
 
 def BakedEnd(builder):
     return builder.EndObject()
@@ -8797,8 +9031,62 @@ class MeshData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # MeshData
+    def Values(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MeshData
+    def ValuesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MeshData
+    def ValuesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeshData
+    def ValuesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+    # MeshData
+    def Colors(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # MeshData
+    def ColorsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # MeshData
+    def ColorsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeshData
+    def ColorsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def MeshDataStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(6)
 
 def MeshDataAddPositions(builder, positions):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(positions), 0)
@@ -8822,6 +9110,18 @@ def MeshDataAddIndices(builder, indices):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(indices), 0)
 
 def MeshDataStartIndicesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def MeshDataAddValues(builder, values):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
+
+def MeshDataStartValuesVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MeshDataAddColors(builder, colors):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(colors), 0)
+
+def MeshDataStartColorsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def MeshDataEnd(builder):
@@ -9694,6 +9994,80 @@ def KernelGeometryEnd(builder):
 
 
 
+# package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output.
+class ValueColor(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ValueColor()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsValueColor(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ValueColorBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ValueColor
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ValueColor
+    def Value(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ValueColor
+    def Low(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # ValueColor
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # ValueColor
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = GradientStops()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ValueColorStart(builder):
+    builder.StartObject(4)
+
+def ValueColorAddValue(builder, value):
+    builder.PrependUint8Slot(0, value, 0)
+
+def ValueColorAddLow(builder, low):
+    builder.PrependFloat32Slot(1, low, 0.0)
+
+def ValueColorAddHigh(builder, high):
+    builder.PrependFloat32Slot(2, high, 0.0)
+
+def ValueColorAddStops(builder, stops):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(stops), 0)
+
+def ValueColorEnd(builder):
+    return builder.EndObject()
+
+
+
 class Material(object):
     __slots__ = ['_tab']
 
@@ -9750,8 +10124,19 @@ class Material(object):
             return obj
         return None
 
+    # The colour in place of base_color's rgb, which is zero, where the surface is coloured by value.
+    # Material
+    def ColorBy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ValueColor()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def MaterialStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def MaterialAddBaseColor(builder, baseColor):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(baseColor), 0)
@@ -9764,6 +10149,9 @@ def MaterialAddRoughness(builder, roughness):
 
 def MaterialAddEmission(builder, emission):
     builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(emission), 0)
+
+def MaterialAddColorBy(builder, colorBy):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(colorBy), 0)
 
 def MaterialEnd(builder):
     return builder.EndObject()

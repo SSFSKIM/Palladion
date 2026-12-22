@@ -1017,10 +1017,13 @@ class _Emitter:
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
+            by = self.color_by(n.color_by) if n.color_by is not None else None
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
+            if by is not None:
+                fb.SurfaceAddColorBy(b, by)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1053,6 +1056,27 @@ class _Emitter:
             return fb.NodeKind.Light, fb.LightEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
+
+    def color_by(self, c: N.ColorBy) -> int:
+        b = self.b
+        formula = self.expr_index(c.value) if isinstance(c.value, Expr) else None
+        fb.ColorByStartPaletteVector(b, len(c.stops))
+        for (red, green, blue), place in reversed(c.stops):
+            fb.CreatePaletteStop(b, place, red, green, blue)
+        palette = b.EndVector()
+        fb.ColorByStart(b)
+        fb.ColorByAddValue(b, fb.SurfaceValue.Formula if formula is not None else
+                           {"x": fb.SurfaceValue.X, "y": fb.SurfaceValue.Y, "z": fb.SurfaceValue.Z}[c.value])
+        if formula is not None:
+            fb.ColorByAddFormula(b, formula)
+        fb.ColorByAddPalette(b, palette)
+        fb.ColorByAddInterpolation(b, fb.Interpolation.OkLab)
+        if c.range is None:
+            fb.ColorByAddAutomatic(b, True)
+        else:
+            fb.ColorByAddLow(b, c.range[0])
+            fb.ColorByAddHigh(b, c.range[1])
+        return fb.ColorByEnd(b)
 
     def trail(self, n: N.StepTrail) -> tuple[int, int]:
         """A StepTrail's track (its holder's property's, by index) and keep (its resolver's at the

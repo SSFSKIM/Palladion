@@ -52,8 +52,10 @@ static_assert(sizeof(CardGlyph) == 112);
 struct PreparedView {
   std::uint32_t draw_count = 0, steps3d = 1, lights = 0;
   std::vector<StepUniforms> steps;
-  // Per step: every mesh and card draw, every card's depth plane, then each visible glyph's map.
+  // Per step: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
+  // surfaces coloured by value, each list once.
   std::uint32_t record_count = 0;
+  std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.

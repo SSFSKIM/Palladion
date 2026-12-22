@@ -1450,6 +1450,15 @@ class LayoutPose:
     site: tuple
 
 
+@dataclass(frozen=True)
+class ColorBy:
+    """A surface's colour by the number at each of its points (package.fbs `ColorBy`), in place of `base_color`."""
+
+    value: str | Expr  # "x", "y", "z" (its own, before its transform), or an expression of param(0) = u, param(1) = v
+    stops: tuple[tuple[tuple[float, float, float], float], ...]  # (sRGB-encoded colour, place 0 to 1), places rising
+    range: tuple[float, float] | None = None  # what places 0 and 1 mean; None: the build's, one for the scene
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
@@ -1472,7 +1481,7 @@ class Surface(Node):
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, smooth=None, double_sided: bool = False,
-                 resolution=None, **kw):
+                 color_by: ColorBy | None = None, resolution=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -1481,6 +1490,7 @@ class Surface(Node):
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
+        self.color_by = color_by
         if fn is not None:
             if normals is not None or smooth is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and smooth= belong to a mesh (positions=, indices=); a function's "

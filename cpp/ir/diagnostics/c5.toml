@@ -4,3 +4,8 @@
 severity = "error"
 summary = "The arrays a mesh Surface was given do not describe one: rows of another length, a value that is not finite, an index past the positions, a normal that is zero or missing, or normals that point to the back of the triangles. The message names the first place that is wrong."
 fix = "Give positions as x, y, z rows, indices as three whole numbers a triangle, counter-clockwise as seen from the front, and normals (when given) one a position; or smooth=True in place of normals to have them computed."
+
+[SURFACE_COLOR_INVALID]
+severity = "error"
+summary = "A surface's colour by value cannot be read: no such palette, a colour or a place outside its bounds, values that are not one a vertex, or a range that is not two finite numbers."
+fix = "Give palette= a name the message lists, a list of colours, or a list of (colour, value) pairs in rising order, and color_range=(low, high) as two numbers."

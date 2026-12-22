@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/color_range.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/step_bake.h"
@@ -127,7 +128,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->morphs()) || count(baked->trails())))) {
+                   count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges())))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -254,6 +255,13 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     const eval::PackageResources bytes{[&](std::uint32_t i) { return resource(i); },
                                        std::uint32_t(resource_count()), &points};
     if (!eval::check_redraw_slots(view(), diagnostics, &bytes)) return std::nullopt;
+  }
+  const auto ranges = eval::plan_color_ranges(view());
+  if (ranges.size() != (package_->baked ? package_->baked->color_ranges.size() : 0)) {
+    diagnostics.add(code("PACKAGE_INVALID"), "node " + std::to_string(ranges.empty() ? 0 : ranges.front()) +
+                                                 " is coloured over a range that no stage of this build found; the bake stage "
+                                                 "(ir::bake_stage) finds every one");
+    return std::nullopt;
   }
   // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
   // bake as not baked yet (the bake stage's own packages hold such), so a package closed
@@ -489,6 +497,24 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
+/// The ranges of surfaces coloured by value (color_range.h), on the package with every other bake: writes
+/// `baked.color_ranges`, by node.
+bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
+  const std::vector<std::uint32_t> nodes = eval::plan_color_ranges(build.view());
+  if (nodes.empty()) return true;
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  const auto ranges = eval::bake_color_ranges(*package, nodes, diagnostics);
+  if (!ranges) return false;
+  auto& out = baked(build).color_ranges;
+  out.clear();
+  for (const eval::ColorRangeBaked& r : *ranges) out.push_back(schema::ColorRange(r.node, r.low, r.high));
+  return true;
+}
+
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -502,6 +528,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
+  if (!color_ranges(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.

@@ -351,6 +351,7 @@ class Writer {
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
+  std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::optional<Card> card(std::uint32_t root);
   std::shared_ptr<const View> view(bool tier1_empty) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's

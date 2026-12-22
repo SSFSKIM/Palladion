@@ -66,6 +66,7 @@ const std::vector<DirectRef>& direct_refs() {
   static const std::vector<DirectRef> refs = {
       {"ParametricCurve", {"x", "y", "z"}, 1, true},
       {"ParametricSurface", {"x", "y", "z"}, 2, false},
+      {"ColorBy", {"formula"}, 2, true},
       {"Tween", {"rate"}, 1, true},
       {"LayoutPose", {"rate"}, 1, true},
       {"LayoutTravel", {"rate"}, 1, true},
@@ -516,6 +517,46 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (solid && n.blend() != schema::BlendMode::Plus)
       refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "in a scene with 3D content, " + name(*solid) +
                                          ", over which only Normal and Plus can be drawn yet");
+  }
+  return ok;
+}
+
+// ------------------------------------------------------------------ surfaces coloured by value (C5)
+
+/// What a ColorBy holds (package.fbs). Its formula, an expression, is checked with the others.
+bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using V = schema::SurfaceValue;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    const schema::ColorBy* c = s ? s->color_by() : nullptr;
+    if (!c) continue;
+    const auto refuse = [&](const std::string& what) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(ir::code("SURFACE_COLOR_INVALID"), "node " + std::to_string(i) + "'s colour by value " + what), pkg, ctx);
+      ok = false;
+    };
+    const bool formula = c->value() == V::Formula, vertex = c->value() == V::Vertex;
+    if (c->value() > V::MAX || c->interpolation() > schema::Interpolation::MAX) refuse("names no value or no way to mix");
+    if (formula != (c->formula() != 0xFFFFFFFFu)) refuse(formula ? "has no formula" : "has a formula that nothing reads");
+    if ((formula && !s->source_as_ParametricSurface()) || (vertex && !s->source_as_MeshResource()))
+      refuse("reads " + std::string(schema::EnumNameSurfaceValue(c->value())) + ", which a surface of this kind has not");
+    if (!std::isfinite(c->low()) || !std::isfinite(c->high()) || (c->automatic() && (c->low() != 0 || c->high() != 0)))
+      refuse("has a range that is not finite, or one beside the build's");
+    const auto* palette = c->palette();
+    if (!palette || palette->size() == 0) refuse("has no colours");
+    double last = 0;
+    for (std::uint32_t k = 0; palette && k < palette->size(); ++k) {
+      const schema::PaletteStop& p = *palette->Get(k);
+      const auto unit = [](double v) { return v >= 0 && v <= 1; };
+      if (!(p.place() >= last && p.place() <= 1) || !unit(p.color().x()) || !unit(p.color().y()) || !unit(p.color().z())) {
+        refuse("has a place or a colour outside [0, 1], or a place before the one it follows (colour " + std::to_string(k) + ")");
+        break;
+      }
+      last = p.place();
+    }
   }
   return ok;
 }
@@ -1823,6 +1864,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   bool members = check_path_attributes(pkg, diagnostics);
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
+  members = check_colors(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

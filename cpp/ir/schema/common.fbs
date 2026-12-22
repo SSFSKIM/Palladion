@@ -90,5 +90,9 @@ enum Interpolation : ubyte { Encoded = 0, Linear = 1, OkLab = 2 }
 /// kept (Plus); or the W3C compositing document's mode of that name. A step's sum saturates at white.
 enum BlendMode : ubyte { Normal = 0, Plus = 1, Screen = 2, Multiply = 3, Darken = 4, Lighten = 5, Overlay = 6, SoftLight = 7 }
 
+/// The number at a point of a surface that its colour is read by: a coordinate in the surface's own space, before its
+/// transform; a formula of its two parameters; or a number given at each vertex of a mesh.
+enum SurfaceValue : ubyte { X = 0, Y = 1, Z = 2, Formula = 3, Vertex = 4 }
+
 /// How a node's colour values are interpreted (root I4).
 enum RadiometricDomain : ubyte { Inherit = 0, DisplayReferred = 1, SceneReferred = 2 }

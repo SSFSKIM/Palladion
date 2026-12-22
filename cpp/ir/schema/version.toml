@@ -13,5 +13,7 @@
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
-version = 40
+# 41: a Surface's colour by value (ColorBy, SurfaceValue, PaletteStop, Baked.color_ranges), and a mesh's values and
+#     colours per vertex.
+version = 41
 fingerprint = "09e9e57fe2fce4fab11f7165adb00176c8d7102afd4f9dc3d54edf3303379cca"

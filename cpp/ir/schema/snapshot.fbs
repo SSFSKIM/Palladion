@@ -131,11 +131,21 @@ table KernelGeometry {
 
 union Tier1Geometry { MeshGeometry, KernelGeometry }
 
+/// package.fbs ColorBy as a frame holds it; `Formula` is the kernel's fourth output.
+table ValueColor {
+  value:SurfaceValue (id: 0);
+  low:float (id: 1);
+  high:float (id: 2);
+  stops:GradientStops (id: 3);
+}
+
 table Material {
   base_color:Vec4f (id: 0);     // linear, straight alpha
   metalness:float (id: 1);
   roughness:float (id: 2);
   emission:Vec3f (id: 3);       // scene-linear radiance
+  /// The colour in place of base_color's rgb, which is zero, where the surface is coloured by value.
+  color_by:ValueColor (id: 4);
 }
 
 /// At equal depth as computed the later draw is in front (Tier1Section.draws,

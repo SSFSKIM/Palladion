@@ -716,6 +716,15 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
 
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
+/// The list as the draws of the frames before hold it, where one does: draws of one list hold one.
+std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList> list) {
+  if (stop_lists_.size() > 1024) stop_lists_.clear();
+  auto& kept = stop_lists_[list->hash];
+  if (auto held = kept.lock()) return held;
+  kept = list;
+  return list;
+}
+
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
                      const std::array<double, 2>* q0) {
   d.blend = prep(i).blend;
@@ -737,11 +746,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   stops.reserve(g.stops.size());
   for (const auto& s : g.stops)
     stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
-  auto list = make_stop_list(std::move(stops), g.interpolation, g.premultiplied);
-  if (stop_lists_.size() > 1024) stop_lists_.clear();
-  auto& kept = stop_lists_[list->hash];  // draws of one list hold one
-  if (auto held = kept.lock()) list = std::move(held);
-  else kept = list;
+  auto list = kept_list(make_stop_list(std::move(stops), g.interpolation, g.premultiplied));
   auto out = std::make_shared<Gradient>();
   out->stops = std::move(list);
   out->spread = g.spread;
@@ -2428,6 +2433,13 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
   d.material.metalness = f32(n[P::Metalness][0]);
   d.material.roughness = f32(n[P::Roughness][0]);
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
+  if (p.color_by) {
+    const eval::NodePrep::ColorByPrep& by = *p.color_by;
+    d.material.base_color = {0, 0, 0, alpha};
+    std::vector<GradientStop> stops;
+    for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
+    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false))};
+  }
   d.translucent = alpha < 1.0f;
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing

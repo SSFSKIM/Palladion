@@ -146,25 +146,28 @@ class Reader {
     return r;
   }
 
+  std::shared_ptr<const StopList> stop_list(const S::GradientStops& stops, const std::string& path) {
+    const std::size_t n = stops.places() ? stops.places()->size() : 0;
+    if ((stops.colors() ? stops.colors()->size() : 0) != n) {
+      fail(path + ": not a colour a place");
+      return nullptr;
+    }
+    std::vector<GradientStop> list(n);
+    for (std::size_t k = 0; k < n; ++k) list[k] = {stops.places()->Get(unsigned(k)), vec(*stops.colors()->Get(unsigned(k)))};
+    auto made = make_stop_list(std::move(list), stops.interpolation(), stops.premultiplied());
+    auto& kept = lists_[made->hash];  // each distinct list once
+    if (!kept) kept = std::move(made);
+    return kept;
+  }
+
   bool gradient(const S::GradientPaint& g, const std::string& path, Draw2& r) {
     const S::GradientStops* stops = need(g.stops(), path + ".stops");
     const S::Affine2d* place = need(g.place(), path + ".place");
     const S::Vec2* from = need(g.from(), path + ".from");
     const S::Vec2* to = need(g.to(), path + ".to");
     if (!stops || !place || !from || !to) return false;
-    const std::size_t n = stops->places() ? stops->places()->size() : 0;
-    if ((stops->colors() ? stops->colors()->size() : 0) != n) {
-      fail(path + ".stops: not a colour a place");
-      return false;
-    }
-    std::vector<GradientStop> list(n);
-    for (std::size_t k = 0; k < n; ++k)
-      list[k] = {stops->places()->Get(unsigned(k)), vec(*stops->colors()->Get(unsigned(k)))};
-    auto made = make_stop_list(std::move(list), stops->interpolation(), stops->premultiplied());
-    auto& kept = lists_[made->hash];  // each distinct list once
-    if (!kept) kept = std::move(made);
     auto out = std::make_shared<Gradient>();
-    out->stops = kept;
+    if (!(out->stops = stop_list(*stops, path + ".stops"))) return false;
     out->spread = g.spread();
     std::copy_n(place->m()->data(), 6, out->place.begin());
     out->from = {from->x(), from->y()};
@@ -244,6 +247,12 @@ class Reader {
     const S::Vec3f* emission = m ? need(m->emission(), path + ".material.emission") : nullptr;
     if (!base || !emission) return std::nullopt;
     r.material = {vec(*base), m->metalness(), m->roughness(), vec(*emission)};
+    if (const S::ValueColor* c = m->color_by()) {
+      const S::GradientStops* stops = need(c->stops(), path + ".material.color_by.stops");
+      auto list = stops ? stop_list(*stops, path + ".material.color_by.stops") : nullptr;
+      if (!list) return std::nullopt;
+      r.color_by = ValueColor{c->value(), c->low(), c->high(), std::move(list)};
+    }
     const auto& table = reinterpret_cast<const flatbuffers::Table&>(d);  // a table's private base
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
@@ -277,6 +286,17 @@ std::vector<S::Mat4f> mat4fs(const std::vector<Mat4>& v) {
   return out;
 }
 
+std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
+  auto out = std::make_unique<S::GradientStopsT>();
+  for (const GradientStop& s : list.stops) {
+    out->places.push_back(s.place);
+    out->colors.push_back(*vec4f(s.color));
+  }
+  out->interpolation = list.interpolation;
+  out->premultiplied = list.premultiplied;
+  return out;
+}
+
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = r.entity;
@@ -303,15 +323,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
   if (r.gradient && r.paint != PaintKind::Solid) {
     const Gradient& g = *r.gradient;
     auto paint = std::make_unique<S::GradientPaintT>();
-    paint->stops = std::make_unique<S::GradientStopsT>();
-    if (g.stops) {
-      for (const GradientStop& s : g.stops->stops) {
-        paint->stops->places.push_back(s.place);
-        paint->stops->colors.push_back(*vec4f(s.color));
-      }
-      paint->stops->interpolation = g.stops->interpolation;
-      paint->stops->premultiplied = g.stops->premultiplied;
-    }
+    paint->stops = g.stops ? gradient_stops(*g.stops) : std::make_unique<S::GradientStopsT>();
     paint->spread = g.spread;
     paint->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(g.place));
     paint->from = std::make_unique<S::Vec2>(g.from[0], g.from[1]);
@@ -455,6 +467,14 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->material->metalness = r.material.metalness;
       draw->material->roughness = r.material.roughness;
       draw->material->emission = vec3f(r.material.emission);
+      if (r.color_by) {
+        auto c = std::make_unique<S::ValueColorT>();
+        c->value = r.color_by->value;
+        c->low = r.color_by->low;
+        c->high = r.color_by->high;
+        c->stops = gradient_stops(*r.color_by->stops);
+        draw->material->color_by = std::move(c);
+      }
       draw->translucent = r.translucent;
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;

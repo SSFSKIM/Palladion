@@ -246,6 +246,14 @@ struct NodePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
+  struct ColorByPrep {
+    S::SurfaceValue value = S::SurfaceValue::Z;
+    float low = 0, high = 0;
+    std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
+    S::Interpolation interpolation = S::Interpolation::OkLab;
+  };
+  std::shared_ptr<const ColorByPrep> color_by;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.

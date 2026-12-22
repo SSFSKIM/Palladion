@@ -921,6 +921,21 @@ class Realizer {
     d->material->metalness = f32(n[S::PropertyId::Metalness][0]);
     d->material->roughness = f32(n[S::PropertyId::Roughness][0]);
     d->material->emission = std::make_unique<S::Vec3f>(f32(emission[0]), f32(emission[1]), f32(emission[2]));
+    if (p.color_by) {
+      const NodePrep::ColorByPrep& by = *p.color_by;
+      d->material->base_color = std::make_unique<S::Vec4f>(0, 0, 0, alpha);
+      auto c = std::make_unique<S::ValueColorT>();
+      c->value = by.value;
+      c->low = by.low;
+      c->high = by.high;
+      c->stops = std::make_unique<S::GradientStopsT>();
+      c->stops->interpolation = by.interpolation;
+      for (const auto& [place, rgb] : by.stops) {
+        c->stops->places.push_back(place);
+        c->stops->colors.push_back(S::Vec4f(rgb[0], rgb[1], rgb[2], 1));
+      }
+      d->material->color_by = std::move(c);
+    }
     d->translucent = alpha < 1.0f;
     d->domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
     if (d->domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing

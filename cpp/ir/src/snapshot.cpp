@@ -352,6 +352,14 @@ struct Checker {
     if (const S::Material* m = d.material(); present(material, m)) {
       present(material(".base_color"), m->base_color());
       const bool emission = present(material(".emission"), m->emission());
+      if (const S::ValueColor* c = m->color_by()) {
+        const At by = material(".color_by");
+        if (c->value() > S::SurfaceValue::MAX) fail(by(".value"), "is not a value of a surface");
+        if (const S::GradientStops* s = c->stops(); present(by(".stops"), s) && (!s->places() || !s->colors() || !s->places()->size() || s->places()->size() != s->colors()->size()))
+          fail(by(".stops"), "not one colour a place, or none");
+        if (m->base_color() && !(zero_bits(m->base_color()->x()) && zero_bits(m->base_color()->y()) && zero_bits(m->base_color()->z())))
+          fail(material(".base_color"), "a colour that color_by hides; it holds zero");
+      }
       if (d.domain() == S::RadiometricDomain::DisplayReferred) {  // drawn unlit
         const char* unlit = "set on a display-referred draw, which renders unlit; it holds zero";
         if (!zero_bits(m->metalness())) fail(material(".metalness"), unlit);

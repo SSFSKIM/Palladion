@@ -198,6 +198,7 @@ class StyleMixin:
         value = fold(value)  # a closed expression is its number
         if name == "fill_color":
             node.base_color = srgb_to_linear(value)
+            node.color_by = None  # one colour now, whatever it was coloured by
             self._style["material_color"] = value
         elif name == "fill_opacity":
             node.opacity = value

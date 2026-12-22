@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/scene/stop_colours.h"
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -314,7 +315,27 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   const double aspect = double(width) / height;
   p.steps.assign(p.steps3d, lighting(s, view, exposure, width, height));
   p.record_count = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
+  // Each distinct list of colours after them, once.
+  constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;  // tier1_geometry.slang
+  std::vector<const scene::StopList*> lists;
+  p.colours.assign(s.draws.size(), 0);
+  for (std::size_t i = 0; i < s.draws.size(); ++i) {
+    if (!s.draws[i].color_by) continue;
+    const auto* list = s.draws[i].color_by->stops.get();
+    auto at = std::ranges::find_if(lists, [&](const auto* l) { return l->hash == list->hash; });
+    if (at == lists.end()) at = lists.insert(at, list);
+    p.colours[i] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
+  }
+  const uint32_t first_colour = p.record_count;
+  p.record_count += uint32_t(lists.size()) * kColourRecords;
   p.records.resize(size_t(p.steps3d) * p.record_count);
+  for (std::size_t l = 0; l < lists.size(); ++l) {
+    const auto table = scene::linear_table(*lists[l], kColours);
+    for (uint32_t k = 0; k < p.steps3d; ++k)
+      for (uint32_t e = 0; e < kColours; ++e)
+        std::copy_n(table[e].data(), 4,
+                    p.records[size_t(k) * p.record_count + first_colour + l * kColourRecords + e / 4].mvp + 4 * (e % 4));
+  }
   std::vector<double> margins(p.glyphs.size());
   for (uint32_t k = 0; k < p.steps3d; ++k) {
     const auto& cam = at_step(view.steps, k);
@@ -334,6 +355,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       transform(r, v, pv, at_step(d.model, k));
       const auto& mat = d.material;
       std::copy_n(mat.base_color.data(), 4, r.base);
+      if (d.color_by) {
+        const M4 inv = inverse(of(at_step(d.model, k)));
+        const std::size_t axis = std::size_t(d.color_by->value);
+        const auto place = scene::value_place(*d.color_by, {inv.at(int(axis), 0), inv.at(int(axis), 1), inv.at(int(axis), 2), inv.at(int(axis), 3)});
+        std::copy_n(place.data(), 3, r.base);
+        r.params[1] = place[3];
+        r.meta[3] = p.colours[i];
+      }
       for (size_t a = 0; a < 3; ++a) r.emission[a] = float(double(mat.emission[a]) * exposure);
       r.emission[3] = mat.roughness;
       r.params[0] = mat.metalness;

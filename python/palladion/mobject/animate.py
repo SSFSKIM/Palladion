@@ -1744,6 +1744,10 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if self.node.color_by is not None:
+                        raise NotImplementedError(
+                            f"{type(self).__name__}: it is coloured by value, and an animation from those colours to "
+                            "one is not drawn yet: give it color= when you make it, or fade another surface in over it")
                     target = tuple(srgb_to_linear(target))
             out.append((name, target))
         return out

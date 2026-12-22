@@ -158,6 +158,14 @@ struct Material {
   Vec3 emission{};
 };
 
+/// A surface's colour by the number at each of its points (snapshot.fbs ValueColor), in place of base_color's rgb,
+/// which is zero: the list's colour at the number's place between `low` and `high`.
+struct ValueColor {
+  schema::SurfaceValue value = schema::SurfaceValue::Z;
+  float low = 0, high = 0;
+  std::shared_ptr<const StopList> stops;
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
@@ -166,6 +174,7 @@ struct Draw3 {
   Kernel kernel;  // Kind::Kernel
   std::vector<Mat4> model;  // per shutter step
   Material material;
+  std::optional<ValueColor> color_by;
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
