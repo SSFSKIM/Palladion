@@ -20,6 +20,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
+#include "../src/scene_impl.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
 
@@ -203,6 +204,35 @@ struct SquareToRing {
     s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
   }
 };
+
+// A morph's bake evaluates what its endpoints wait for, not the scene: the steps run per morph are the
+// same in a video of 4 beats and of 32, each beat a morph of its own under a group that moves, one
+// endpoint following a node of the beat (the whole scene per morph is the square of the length). The
+// samples themselves are checked against the whole scene's by the self-check, on in every ctest run.
+TEST(Morph, ABakeCostsWhatItsEndpointsReachNotTheScene) {
+  const auto steps = [](int beats) {
+    Package s;
+    std::vector<std::uint32_t> spans;
+    for (int k = 0; k < beats; ++k) {
+      const std::uint32_t iv = s.frames(10);
+      spans.push_back(iv);
+      const std::uint32_t g = s.group(), lead = tracker(s);
+      s.tween(g, P::Translation, iv, constant({0, 0, 0}), constant({double(k), 1, 0}));
+      s.tween(lead, P::Translation, iv, constant({0, 0, 0}), constant({1, double(k), 0}));
+      const std::uint32_t a = s.path(g, data_of(kSquare)), z = s.path(g, data_of(kRing));
+      s.base(z, P::Translation, expr({read(s, lead, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+      const std::uint32_t m = morph(s, g, a, z, iv);
+      s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    }
+    s.t().root = s.seq(spans);
+    const std::uint64_t before = node_steps_run();
+    EXPECT_TRUE(build(s));
+    return node_steps_run() - before;
+  };
+  const std::uint64_t few = steps(4), many = steps(32);
+  EXPECT_GT(few, 0u);
+  EXPECT_EQ(many, 8 * few);
+}
 
 // The aligned arrays the build bakes are curve::align's on the same endpoints, bit for bit,
 // under both rules, with each endpoint's nine style values.
