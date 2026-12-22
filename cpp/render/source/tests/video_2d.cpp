@@ -83,6 +83,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   graph::register_graph_tuning(registry);
   view3d::register_view3d(registry);
   regions::register_composite(registry);
+  regions::register_composite_views(registry);
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();
