@@ -1,0 +1,202 @@
+// Whole files (C7): chunks made with the pinned ffmpeg, joined with a mix, and read back.
+#include "palladion/media/assembly.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+using namespace palladion::media;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int64_t kS = kFlicksPerSecond;
+
+struct Assembly : ::testing::Test {
+    fs::path dir;
+    void SetUp() override {
+        dir = fs::path(::testing::TempDir()) /
+              (std::string("pld_assembly_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+    }
+    void TearDown() override {
+        if (!HasFailure()) fs::remove_all(dir);
+    }
+    std::string at(const std::string& name) const { return (dir / name).string(); }
+
+    // `frames` of a moving pattern from `first` on.
+    std::string chunk(const std::string& name, int first, int frames, const std::string& rate,
+                      std::vector<std::string> codec, const std::string& size = "64x48") {
+        std::vector<std::string> args = {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                         "testsrc2=s=" + size + ":r=" + rate, "-vf",
+                                         "trim=start_frame=" + std::to_string(first) + ",setpts=N/(FRAME_RATE*TB)",
+                                         "-frames:v", std::to_string(frames)};
+        args.insert(args.end(), codec.begin(), codec.end());
+        args.push_back(at(name));
+        const RunResult r = run(pinnedTool("ffmpeg"), args);
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    }
+    // A mono 16-bit WAV of `seconds` that is one click, at its first sample.
+    std::string click(const std::string& name, uint32_t rate, double seconds) {
+        std::vector<int16_t> s(size_t(rate * seconds));
+        s[0] = 16000;
+        std::ofstream f(at(name), std::ios::binary);
+        const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        const uint32_t bytes = uint32_t(s.size() * 2);
+        f << "RIFF", u32(36 + bytes), f << "WAVEfmt ", u32(16), u16(1), u16(1), u32(rate), u32(rate * 2), u16(2), u16(16);
+        f << "data", u32(bytes), f.write(reinterpret_cast<const char*>(s.data()), bytes);
+        return at(name);
+    }
+    std::vector<std::string> frameHashes(const std::string& file) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-i", file, "-map", "0:v:0",
+                                                       "-f", "framemd5", "-"});
+        EXPECT_EQ(r.status, 0) << r.err;
+        std::vector<std::string> out;
+        std::istringstream in(r.out);
+        for (std::string line; std::getline(in, line);)
+            if (!line.empty() && line[0] != '#') out.push_back(line.substr(line.rfind(',') + 1));
+        return out;
+    }
+    std::vector<float> sound(const std::string& file) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-i", file, "-map", "0:a:0",
+                                                       "-ac", "1", "-ar", "48000", "-f", "f32le", "-"});
+        EXPECT_EQ(r.status, 0) << r.err;
+        std::vector<float> s(r.out.size() / 4);
+        std::memcpy(s.data(), r.out.data(), s.size() * 4);
+        return s;
+    }
+    size_t filesLeft() const {
+        size_t n = 0;
+        for (const auto& e : fs::directory_iterator(dir)) n += e.path().filename().string()[0] == '.';
+        return n;
+    }
+};
+
+size_t loudest(const std::vector<float>& s, size_t from, size_t to) {
+    size_t best = from;
+    for (size_t i = from; i < std::min(to, s.size()); ++i)
+        if (std::fabs(s[i]) > std::fabs(s[best])) best = i;
+    return best;
+}
+
+const std::vector<std::string> kFfv1 = {"-c:v", "ffv1", "-pix_fmt", "bgra"}, kMpeg4 = {"-c:v", "mpeg4", "-bf", "0"};
+
+}  // namespace
+
+TEST_F(Assembly, LosslessChunksJoinToTheirOwnFramesAt29_97) {
+    AssemblyRequest q;
+    q.chunks = {chunk("a.mkv", 0, 7, "30000/1001", kFfv1), chunk("it's b.mkv", 7, 40, "30000/1001", kFfv1),
+                chunk("c.mkv", 47, 1, "30000/1001", kFfv1)};
+    q.frames = 48;
+    q.rate = {30000, 1001};
+    q.output = at("out.mkv");
+    std::string error;
+    ASSERT_TRUE(assemble(q, &error)) << error;  // which reads the timestamps back
+    std::vector<std::string> want;
+    for (const std::string& c : q.chunks)
+        for (const std::string& h : frameHashes(c)) want.push_back(h);
+    EXPECT_EQ(frameHashes(q.output), want);
+    EXPECT_EQ(want.size(), 48u);
+    EXPECT_EQ(filesLeft(), 0u);
+}
+
+TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
+    // Clicks at 0.5 s and at 2.75 s, from takes at two rates; the picture lasts 3 s.
+    const std::vector<Stem> stems = {{click("one.wav", 24000, 0.4), kS / 2}, {click("two.wav", 48000, 0.4), 11 * kS / 4}};
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix(stems, 3 * kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.frames(), 144000u) << "the second take is cut at the end";
+    EXPECT_EQ(m.channels, 1u);
+    EXPECT_EQ(loudest(m.samples, 0, 72000), 24000u);
+    EXPECT_EQ(loudest(m.samples, 72000, 144000), 132000u);
+    for (const char* ext : {".mp4", ".mkv"}) {
+        const bool mkv = std::string(ext) == ".mkv";
+        AssemblyRequest q;
+        q.chunks = {chunk(std::string("a") + ext, 0, 100, "60", mkv ? kFfv1 : kMpeg4),
+                    chunk(std::string("b") + ext, 100, 80, "60", mkv ? kFfv1 : kMpeg4)};
+        q.frames = 180;
+        q.audio = &m;
+        q.output = at(std::string("out") + ext);
+        ASSERT_TRUE(assemble(q, &error)) << error;
+        const std::vector<float> s = sound(q.output);
+        ASSERT_GE(s.size(), 144000u);
+        EXPECT_NEAR(double(loudest(s, 0, 72000)), 24000, 1) << ext;
+        EXPECT_NEAR(double(loudest(s, 72000, 144000)), 132000, 1) << ext;
+    }
+}
+
+TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "pcm_f32le", at("t.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    Mix one, two, faded;
+    std::string error;
+    const Stem a{at("t.wav"), 0}, b{at("t.wav"), kS, kS / 2, -6};
+    Stem c = b;
+    c.fadeIn = c.fadeOut = kS / 10;
+    ASSERT_TRUE(mix({a}, 3 * kS, {}, &one, &error)) << error;
+    ASSERT_TRUE(mix({a, b}, 3 * kS, {}, &two, &error)) << error;
+    EXPECT_EQ(two.channels, 2u);
+    EXPECT_NEAR(one.loudness, -14, 0.1);
+    EXPECT_NEAR(two.loudness, -14, 0.1);
+    // Alone, the first take is the same samples but for the gain.
+    const double ratio = std::pow(10, (two.gainDb - one.gainDb) / 20);
+    for (size_t i : {1000u, 20001u, 95000u}) EXPECT_NEAR(two.samples[i], one.samples[i] * ratio, 1e-4) << i;
+    EXPECT_EQ(two.samples[size_t(2.6 * 48000) * 2], 0) << "nothing after both end";
+    ASSERT_TRUE(mix({c}, 3 * kS, {}, &faded, &error)) << error;
+    double early = 0, middle = 0;
+    for (size_t i = 0; i < 480; ++i) {
+        early = std::max(early, double(std::fabs(faded.samples[(48000 + i) * 2])));
+        middle = std::max(middle, double(std::fabs(faded.samples[(60000 + i) * 2])));
+    }
+    EXPECT_LT(early, middle * 0.12);
+}
+
+TEST_F(Assembly, SilenceIsNotRaised) {
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({}, kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.frames(), 48000u);
+    EXPECT_EQ(m.gainDb, 0);
+    EXPECT_EQ(m.samples, std::vector<float>(48000));
+}
+
+TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
+    std::ofstream(at("out.mkv")) << "the old video";
+    AssemblyRequest q;
+    q.rate = {30, 1};
+    q.output = at("out.mkv");
+    std::string error;
+    const auto refused = [&](const std::string& why) {
+        error.clear();
+        EXPECT_FALSE(assemble(q, &error));
+        EXPECT_NE(error.find(why), std::string::npos) << error;
+        std::ifstream f(at("out.mkv"));
+        std::string s;
+        std::getline(f, s);
+        EXPECT_EQ(s, "the old video");
+        EXPECT_EQ(filesLeft(), 0u);
+    };
+    refused("no chunk");
+    const std::string a = chunk("a.mkv", 0, 10, "30", kFfv1);
+    q.chunks = {a, chunk("b.mkv", 10, 10, "30", kFfv1, "80x48")};
+    q.frames = 20;
+    refused("b.mkv was encoded with other parameters");
+    q.chunks = {a, at("gone.mkv")};
+    refused("gone.mkv cannot be read");
+    q.chunks = {a, a};
+    q.frames = 21;
+    refused("has 20 frames, not 21");
+    Mix m;
+    EXPECT_FALSE(mix({{at("gone.wav"), 0, 0, 0, 0, 0, "narration \"intro\""}}, kS, {}, &m, &error));
+    EXPECT_NE(error.find("narration \"intro\""), std::string::npos) << error;
+    EXPECT_FALSE(mix({{a, 0}}, kS, {}, &m, &error)) << "a file with no sound";
+}

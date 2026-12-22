@@ -1,0 +1,85 @@
+// The loudness meter against the pinned ffmpeg's, and the limiter's bound.
+#include "../src/loudness.h"
+#include "palladion/media/process.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <fstream>
+#include <random>
+
+using namespace palladion::media;
+
+namespace {
+
+// Speech-like: bursts of filtered noise and tone at changing levels, with silences for the gate.
+std::vector<float> bursts(double seconds, uint32_t channels) {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-1, 1);
+    const size_t n = size_t(seconds * kMixRate);
+    std::vector<float> s(n * channels);
+    float low[2] = {};
+    for (size_t i = 0; i < n; ++i) {
+        const double t = double(i) / kMixRate;
+        const double level = std::fmod(t, 3.0) < 2.2 ? 0.05 + 0.2 * (0.5 + 0.5 * std::sin(t * 9)) : 0.0;
+        for (uint32_t c = 0; c < channels; ++c) {
+            low[c] += 0.3f * (u(rng) - low[c]);
+            s[i * channels + c] = float(level * (low[c] + 0.6 * std::sin(6.2831853 * (180 + 40.0 * c) * t)));
+        }
+    }
+    return s;
+}
+
+double number(const std::string& text, const std::string& after) {
+    const size_t at = text.rfind(after);
+    return at == std::string::npos ? NAN : std::strtod(text.c_str() + at + after.size(), nullptr);
+}
+
+}  // namespace
+
+TEST(Loudness, AgreesWithFfmpegsMeter) {
+    for (uint32_t channels : {1u, 2u}) {
+        const std::vector<float> s = bursts(20, channels);
+        const std::string file = ::testing::TempDir() + "pld_loudness_" + std::to_string(channels) + ".f32";
+        std::ofstream(file, std::ios::binary)
+            .write(reinterpret_cast<const char*>(s.data()), std::streamsize(s.size() * sizeof(float)));
+        // One channel is measured as the two equal ones it is played as.
+        const RunResult r = run(pinnedTool("ffmpeg"),
+                                {"-hide_banner", "-nostats", "-f", "f32le", "-ar", "48000", "-ch_layout",
+                                 channels == 1 ? "mono" : "stereo", "-i", file, "-af",
+                                 "aformat=channel_layouts=stereo,ebur128=peak=true:framelog=quiet", "-f", "null", "-"});
+        ASSERT_EQ(r.status, 0) << r.err;
+        const Loudness l = measure(s, channels);
+        EXPECT_NEAR(l.integrated, number(r.err, "I:"), 0.1) << channels;
+        EXPECT_NEAR(20 * std::log10(l.truePeak), number(r.err, "Peak:"), 0.3) << channels;
+    }
+}
+
+TEST(Loudness, SilenceHasNone) {
+    EXPECT_LT(measure(std::vector<float>(kMixRate * 2), 1).integrated, -1e8);
+    EXPECT_LT(measure({}, 1).integrated, -1e8);
+}
+
+TEST(Limiter, HoldsTheTruePeakAndMovesNothing) {
+    std::vector<float> s = bursts(5, 2);
+    const std::vector<float> dry = s;
+    const double ceiling = std::pow(10, -1 / 20.0), gain = 8;
+    const double lowest = limit(s, 2, gain, ceiling);
+    EXPECT_LT(lowest, 0.9);
+    EXPECT_LE(measure(s, 2).truePeak, ceiling * 1.012) << "within 0.1 dB";
+    double most = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        // Each sample is its own dry one scaled down: nothing is delayed.
+        EXPECT_LE(std::fabs(s[i]), std::fabs(dry[i]) * gain * 1.0001 + 1e-7);
+        most = std::max(most, double(std::fabs(s[i] - dry[i] * gain)));
+        if (HasFailure()) break;
+    }
+    EXPECT_GT(most, 0.1);
+}
+
+TEST(Limiter, LeavesAMixUnderTheCeilingAlone) {
+    std::vector<float> s = bursts(2, 1);
+    const std::vector<float> dry = s;
+    EXPECT_EQ(limit(s, 1, 1, 10), 1);
+    EXPECT_EQ(s, dry);
+}
