@@ -31,6 +31,10 @@ memory), 1080p / 4K:
   there. It is a check on overhead, not the target to tune for.
 - On the Mac the fresh path is P's CPU coverage plus the G.1 composite.
   Tune the pair, by whole-frame time.
+- **Time G.2 on illustration first.** It is the only one of the four videos
+  the CPU half holds back: 250 fps on the L4 at 1080p with 16 threads, where
+  recap gets 7,100 ([times](#what-r-would-keep-and-how-it-finds-it)). The
+  maths videos then check that G.2 is not slower there than P + G.1.
 
 ### What bounds the fine pass, and what could be saved
 
@@ -215,6 +219,13 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
   twice, the second time in reverse. The complexity marks and the segment
   walk are also taken out alone. A cycle profile gives a second view of A,
   B1 and B2.
+- **What reuse could save on the GPU:** the whole pass, timed on six real maths
+  frames (the median and the 90th-percentile frame of `linearity`, `recap` and
+  `projectile`). On the CPU executor 89–100% of their tile time lies in tiles
+  the frame before already holds (L4, `n5-cpu-pairs` at `65e2dc821`), against
+  0.2% on illustration's frame 173. So on these frames P6's own time is close
+  to all that reuse could save, before its lookups and copies. If that is a
+  few tenths of a millisecond, reuse stays off the GPU.
 - **What it cannot do:** take phase A or the composite out alone. B2 needs
   A's lists. For those only the chain and the profile exist.
 - **Reading it:** where the chain and the profile disagree on which phase is
@@ -231,7 +242,7 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
 From this branch's worktree:
 
     tools/on palladion-l4 --commit "$(git rev-parse HEAD)" 'mkdir -p ~/.local/share/n5-g-phase-run'
-    scp -3 'palladion-cpu:.local/share/n5-g-phase-run/{tier0n-g2,real-173-*.pdl}' palladion-l4:.local/share/n5-g-phase-run/
+    scp -3 'palladion-cpu:.local/share/n5-g-phase-run/{tier0n-g2,real-*.pdl}' palladion-l4:.local/share/n5-g-phase-run/
     tools/on palladion-l4 --no-sync 'd=$HOME/.local/share/n5-g-phase-run; tools/measure docs/doperpowers/ledgers/2026-12-22-n5/g-phase-run.sh $d/tier0n-g2 $HOME/.local/share/tier0n/data $d/rows.jsonl'
 
 The binary (SHA-256 starts `1b9c86e10c38e8a4`) was built at `4ee8ea30d`; the
@@ -337,7 +348,26 @@ frame, 1080p. A busy tile has an entry; there are 8,160 tiles:
 | projectile 1474, median / 2628, p90 | 790 / 1,368 | 93% / 97% |
 | illustration 173, median | 4,641 | 13% |
 
-Also not times. `n5-cpu-pairs` on the mini gives the time, and decides R.
+The advisor's times on the L4 at `431f578a6` on 2026-12-22: one CPU thread,
+1080p, whole step without → with kept draws and tiles, median of 15 laps:
+
+| | Median frame | p90 frame |
+|---|---|---|
+| linearity | 1.28 → 0.27 ms | 3.62 → 0.10 ms |
+| projectile | 6.51 → 0.41 ms | 11.09 → 0.52 ms |
+| recap | 8.01 → 0.68 ms | 12.94 → 1.40 ms |
+| illustration | 47.8 → 48.5 ms | |
+
+So the CPU half's reuse stands on the L4; `n5-cpu-pairs` on the mini decides
+the Mac's default. Tile work is 39 of illustration's 48 ms, and few of its
+tiles repeat, so only G.2 lifts that video.
+
+**G.2 may choose by frame, not by render.** P and the GPU both equal F's
+oracle exactly, so mixing them inside one video keeps same-host identity.
+The signal is the share of tile work P already holds. Two things to settle:
+the crossover has to be measured, and a frame the GPU draws leaves P's store
+without that frame's tiles, so the next CPU frame can miss. Time sequences of
+frames for this, not single pairs.
 
 ## Stroke outlines that stay on the GPU
 
@@ -404,10 +434,159 @@ points (P's count).
 - It keeps its draw index and paint slot, because records name draws by
   index. P0 therefore reads a compact list of visible draws, each with its
   original index.
-- G.1 uploads P's paint table whole: 20 B a slot, about 47 KB on that frame.
+- G.1 uploads the paint table whole: 24 B a slot, about 56 KB on that frame.
   G.2 can upload only the visible draws' paints and map to the original
   index where a record is written.
 - The admission summary below counts visible draws only.
+
+## G.1, as it will be built
+
+Written on 2026-12-22 from the overlay node (#535), `cpp/graph` and
+`cpp/gpu` as they are in the 43rd landing. Nothing here is built yet.
+
+### What the node is
+
+- **A second identity group for `engine.overlay2d`: group `coverage2d`,**
+  beside #535's `tier0`. It writes the same two forms, `motion.overlay.v1`
+  and `ids.v1`, so the composite does not change. It lives in
+  `cpp/render/coverage2d/` and `shaders/coverage2d/`, compiled without
+  contraction so that O can fuse over it, and links no `cpp/rhi` (#535's
+  configure-time check covers it).
+- **No preset names the group.** A kind has one line per class, and #535
+  writes it as `{tier0}`. Only test registries register `tier0` without a
+  line and prefer `coverage2d`. S changes the real line.
+  The name is light-transport's constant `coverage2d::kGroup` in
+  `frame_data.h` (branch `c12/n5-g1-source`). The package source makes the
+  frame data when the preset resolves to it, so the node only calls
+  `producers.coverage->build(step, context)`. Our registration adds no
+  `prefer` line: a second one for the kind is refused.
+- **Two members in G.1:** `coverage2d.records` (the GPU composites P's
+  records) and `coverage2d.cpu` (P finishes the frame, the GPU stores it).
+  G.2 adds the third in front. Until N3's request C exists the graph takes
+  the first member; tests pick one through `InstanceContext::chooser`.
+
+### The CPU half
+
+One `StepData` per distinct step hash, in the frame context, built once
+under its own lock in `sizes`, kept through retries. It holds P's `CpuStep`
+and what the kernels need besides:
+
+| Stream | Contents | Size |
+|---|---|---|
+| `tiles` | three lists, below, each in ascending tile order, and the flat tiles' values | 4 B a tile with nothing in it, 8 B any other, 8 B more if it has complex pixels, 20 B a distinct value |
+| `words` | P's record words, copied as they are | exact |
+| `paints` | per draw: the colour in 2⁻²⁴ fixed point (4 words), 1 − alpha as binary32, entity | 24 B a draw |
+
+- **This replaces the six words a tile planned earlier.** The kernels never
+  read a key, and an empty tile needs only its number. The median `W-math`
+  frame sends at most 39 KB of tile data in place of 196 KB at 1080p, and 144
+  in place of 778 KB at 4K. `CpuStep::copy_to` is not used.
+- **Each tile is in exactly one of two lists, and may also be in a third:**
+  - *flat*: no edged entry, so one `Y5` and one entity for all 256 pixels.
+    Empty tiles come first and need no value. For the others the CPU computes
+    the value once with F's `replay` arithmetic, and a tile with the same
+    entries as the one before it shares it. These are the
+    [uniform tiles](#what-an-empty-tile-costs) of the empty-tile section, and
+    here they cost E nothing extra.
+  - *edged*: at least one edged entry.
+  - *complex*: an edged tile whose complex block has a bit set. The flag
+    alone is not enough: it is set for any two edged entries.
+- **Colours are converted on the CPU.** Fixed point to binary16 is then integer
+  work in the kernel, equal to F's because the value never exceeds 2²⁴, where
+  binary32 is exact. Only the four point alphas use float arithmetic.
+- **Work counts** come from the same walk: entries, payload words, batches of
+  32 complex pixels, each with its worst tile. The same figures can be asked for one
+  tile, for the check build to compare with what the kernels found.
+
+### The passes
+
+| Pass | List | Group | Writes |
+|---|---|---|---|
+| `coverage2d.flat` | flat | 256 threads, no group memory | one value to every pixel |
+| `coverage2d.edged` | edged | 256 threads, one per pixel, no barrier | the pixels that are not complex |
+| `coverage2d.complex` | complex | 32 threads, one complex pixel each, in batches | the complex pixels |
+
+These are E, S and C32 below. The last two are the spike's `g2_compose_s` and
+`g2_compose_c32` with its reuse checks removed. They use no subgroup
+operation, so lavapipe can run them.
+
+- **Each pass is cut along its own list, one tile at the finest,** and the
+  three form one `Complement` over both outputs, as #535's `Boundary` form
+  does. A list with nothing in it gives no dispatch. `sizes` checks that flat
+  and edged tiles together are all tiles, once each.
+- **The graph puts a barrier between the three,** because a later writer of
+  the set keeps what the earlier one wrote. It records that the writes are
+  disjoint but does not use it. The timed run has an arm that records all
+  three in one pass. If the barriers cost a measurable share, N3 gets the
+  figure and can leave them out for disjoint sets.
+- **No report slot in production.** A pass with an empty list is allowed only
+  if the set covers *every* slot it writes. A counter the passes update
+  would not be covered, and most frames without complex pixels would be
+  refused (`L5.chunks`). It would also end a segment for every overlay. And in
+  G.1 there is nothing to guess: the counts are read from the very words the
+  kernels loop over. So the check build writes what each tile's kernel found,
+  one word a pass and tile, as a third slot of the set (an edged tile writes
+  0 for a complex pass that will not come), and the test compares it with the
+  CPU's count. N5's gate jobs run that build on both backends, on the scenes with
+  the largest counts. **G.2 does need the report in production,** since its promises
+  are bounds. There every pass that can be empty must have its counter written
+  whole elsewhere, or N3 must allow the case.
+- **`coverage2d.cpu`** copies the finished `Y5` from a stream. The ids need a
+  small compute pass, because `ids.v1` textures can't be a copy's target.
+  A 4K frame sends 166 MB, so this member is for frames nothing else can run.
+
+### Shared code it touches
+
+- `regions/context.h`: one more producer field, for this node's frame data.
+- `regions/worker.h`: the worker scope may also hold P's `CpuExecutor`.
+  Without one, a fresh executor is made and counted, as #535 does.
+- `coverage2d`: F's one-value composite of a tile of solids, as a function.
+
+All three only add, and no other node reads the two new fields. The frame loop
+fills them when it first runs this group; palladion-e4 passes that on. The loop's
+worker-pool change in the 44th landing also touches the workers: if the two meet
+in `WorkerScope`, G.1 is based on it.
+
+### Order of work, each step with its test first
+
+light-transport takes step 1 and the two shared fields; render-research takes
+the rest (agreed 2026-12-22). They meet at one header, the stream layouts and
+the work counts, which light-transport writes first. The frame data also
+takes one `OutlineStore` for the job and one `CpuReuse` for each stream.
+
+1. **The CPU half.** Lists, values, paints and counts against a plain walk of
+   the records, over the corpus. Tiles that are flat, have a zero complex block, or
+   are cut by the frame's edge; equal steps built once; a failed build named.
+2. **The node on the trace devices.** Passes, cuts and stream sizes on both
+   classes; frames missing each list in turn; one to eight steps; an absent step.
+3. **The kernels, on lavapipe first,** then the L4 and the mini, with validation.
+   Every pixel and id against P's `finish()`, which equals F on the whole
+   corpus. The 142 frozen digests cannot be used here: they are of raw
+   captures, whose transforms the scene description rounds.
+4. **What must also hold:** one tile a dispatch; `stream_steps` on and off with
+   several steps; an overflow forced by a neighbour in the same recording, after which
+   nothing is built or uploaded twice; two poison patterns; both members.
+   Four controls must each be caught: one flat tile skipped, one complex
+   pixel left out, a colour one step off, an id one pixel off.
+5. **Times and prices.** Composite alone on the L4 with held clocks, and on the
+   mini, against the spike's figures below. Then the sweeps that turn the
+   provisional prices into calibrated ones, on Apple first, where the bound
+   is enforced.
+
+Spike, composite from kept records, GPU ms at 1080p / 4K. The L4 figures are
+timed, on the files' `-paint` variants; the mini's are indicative. It wrote RGBA8 and no ids; G.1 writes 16
+bytes a pixel and an id texture, so its empty tiles will cost more.
+
+| | L4 | Mini |
+|---|---|---|
+| `W-math` | 0.054 / 0.174 | 0.24 / 0.85 |
+| `W-illus-flat-paint` | 0.78 / 1.71 | 6.08 / 13.55 |
+| `S-60k` | 0.72 / 1.39 | 6.36 / 9.93 |
+
+**Left for later:** the very deep tile through the loop needs request C and the
+L4's dispatch limit, so it closes with G.2. Until then this group refuses such
+a frame by name on Apple, and runs it unbounded on Vulkan, which has no limit. The upload of invisible draws' paints stays
+(56 KB on `W-math` frame 0); leaving them out would mean rewriting records.
 
 ## What gets admitted
 
@@ -432,15 +611,10 @@ safe. Preserve the chosen work and streams on retry. No learned capacity,
 store hit, previous step or future readback may justify admission.
 
 For G.1, P's `CpuFrame` owns the once-built `CpuStep` for each description
-step. A worker's lease ends after `sizes`. CPU preparation copies the retained
-step into graph-owned streams once: six u32 per tile (four key words, region
-word offset and length), packed record words (chunk offsets relative to the
-record), five u32 per paint (four premultiplied encoded float bit patterns
-and entity). No vector padding. Indices follow composed draws in order:
+step. A worker's lease ends after `sizes`. The streams are those of
+[G.1's CPU half](#the-cpu-half). Indices follow composed draws in order:
 omit hidden strokes, retain present zero-alpha slots. Keep the frame and
 package pins across attempts and the stream reservation through completion.
-The final CPU route calls `finish()` and uploads 16 bytes/pixel of Y5 and,
-when requested, 4 bytes/pixel of opening ids, without GPU replay.
 
 ## Proposed Cost declarations
 
@@ -610,7 +784,7 @@ for an empty 1080p frame. The rate with frames sent continuously agrees
 **How: a tile list, not a fill.**
 
 - **E** is a small kernel with no shared memory that stores the constants.
-  G.1 runs it over the CPU's exact list of empty tiles. G.2 runs it over
+  G.1 runs it over the CPU's exact list of flat tiles, empty ones included. G.2 runs it over
   all tiles and returns at once where the count is not zero.
 - **S, C32 and P6 see only nonempty tiles.** In G.2, P4 already scans the
   counts, so it also writes the list (4 B per nonempty tile) and P6's
@@ -688,16 +862,16 @@ No measured crossover exists yet.
 judge readback only. Each figure below has its own pair of words or checked
 wide counters. Include both total and maximum wherever the price uses both. The named writer copies the promise from the same summary
 as fit and independently records the found value, before truncation.
-Initialize on **every attempt and step** before reduction: use a separate
-Fill for G.1, and P0 clears for later stages in G.2. For P0 itself reduce
+Initialize on **every attempt and step** before reduction: P0 clears for
+later stages in G.2. G.1 reports [in its check build only](#the-passes). For P0 itself reduce
 per-group partials in P1 or use a prior Fill. A designated lane writes
 the promise once; reduce found by max or checked sum. No race between
 clearing and updating in one dispatch.
 
 | Writer | Figures (promise, found) |
 |---|---|
-| S | greatest record length, entry count, simple payload visits |
-| C32 | greatest complex population, batch-entry iterations and fragment work |
+| S (check build) | greatest record length, entry count, simple payload visits |
+| C32 (check build) | greatest complex population, batch-entry iterations and fragment work |
 | P0 | transformed draw bounds work, clear extent |
 | P1 | total verbs, path tiles and rows, scan depth |
 | P2 | deepest subdivision/clip walk, row visits and per-verb incidences |

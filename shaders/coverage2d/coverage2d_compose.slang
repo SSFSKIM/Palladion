@@ -1,0 +1,320 @@
+// N5 G.1: P's records to motion.overlay.v1 and ids.v1. A group is a tile of
+// 16 x 16; every tile is in `flat` or in `edged`, and a tile with complex
+// pixels also in `complex`, so the three entries write disjoint pixels that
+// together are all of them (the lists: coverage2d/streams.h; the records:
+// record.h). No subgroup operation, no group memory, no barrier.
+//
+// With COVERAGE2D_FOUND (the check build, coverage2d_compose_found.slang)
+// each tile also writes what its loops did, which a test compares with the
+// counts the passes were priced by. COVERAGE2D_FAULT_* are the harness's
+// controls (CMakeLists.txt): one bounded fault each, that has to be seen.
+#include "coverage2d_arith.slang"
+
+struct Compose {
+    uint* tiles;
+    uint* words;
+    uint* paints;    // six words each: colour (4), keep = 1 - alpha, entity
+    uint4* overlay;  // a pixel each
+    uint* found;     // the check build: eight words a tile
+    uint width;
+    uint height;
+    uint begin;      // the chunk's first tile, in its list
+    uint count;      // and how many
+    uint list;       // the list's first word in `tiles` (flat: of the flat pairs)
+    uint empties;    // flat: tiles of the empty list, which come first
+    uint values;     // flat: first word of the values
+    uint points;     // the four 3D positions' samples, a byte each
+    uint columns;    // groups in a row of the dispatch
+    uint pad;
+    DescriptorHandle<WTexture2D<uint>> ids;
+};
+[[vk::push_constant]] ConstantBuffer<Compose> g;
+
+#ifdef COVERAGE2D_FOUND
+static const bool kCheck = true;
+groupshared uint sFound[4];
+void foundStart(uint lane) {
+    if (lane == 0u) [ForceUnroll] for (uint k = 0u; k < 4u; ++k) sFound[k] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+}
+void foundAdd(uint entries, uint payload, uint batches) {
+    InterlockedMax(sFound[0], entries);
+    InterlockedAdd(sFound[1], payload);
+    InterlockedMax(sFound[2], payload);
+    InterlockedMax(sFound[3], batches);
+}
+void foundEnd(uint lane, uint tile, uint at) {
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u) [ForceUnroll] for (uint k = 0u; k < 4u; ++k) g.found[8u * tile + at + k] = sFound[k];
+}
+#else
+static const bool kCheck = false;
+#endif
+
+uint columns() { return (g.width + 15u) / 16u; }
+uint2 pixelOf(uint tile, uint q) {
+    return uint2(tile % columns() * 16u + (q & 15u), tile / columns() * 16u + (q >> 4));
+}
+bool inside(uint2 p) { return p.x < g.width && p.y < g.height; }
+void store<let IDS : bool>(uint2 at, uint4 y5, uint entity) {
+    uint2 p = at;
+    g.overlay[p.y * g.width + p.x] = y5;
+#ifdef COVERAGE2D_FAULT_ID_SHIFTED
+    p.x = (p.x + 1u) % g.width;
+#endif
+    if (IDS) g.ids.Store(p, entity);
+}
+
+struct Paint {
+    uint4 color;
+    float keep;
+    uint entity;
+};
+Paint paintOf(uint entry) {
+    let p = g.paints + 6u * (entry & 0x3FFFFFFFu);
+    Paint r;
+    r.color = uint4(p[0], p[1], p[2], p[3]);
+    r.keep = asfloat(p[4]);
+    r.entity = p[5];
+    return r;
+}
+
+// What the draws so far leave at the four 3D positions, and the last draw
+// over the first of them.
+struct Points {
+    float4 keep;
+    uint entity;
+    [mutating] void reset() {
+        keep = float4(1.0f, 1.0f, 1.0f, 1.0f);
+        entity = 0u;
+    }
+    [mutating] void cover(uint bits, Paint p) {
+        if ((bits & 1u) != 0u) {
+            keep.x *= p.keep;
+            entity = p.entity;
+        }
+        if ((bits & 2u) != 0u) keep.y *= p.keep;
+        if ((bits & 4u) != 0u) keep.z *= p.keep;
+        if ((bits & 8u) != 0u) keep.w *= p.keep;
+    }
+};
+
+// A record as one pixel walks it. An edged entry covers the pixel wholly,
+// not at all, or by a payload.
+struct Walk {
+    uint* record;
+    uint entries, first, chunks;  // counts and word offsets in the record
+    uint pair, bit, complex;      // the pixel's pair of rows, its bit there, and that pair's complex pixels
+    uint edged;                   // edged entries met
+
+    __init(uint offset, uint q) {
+        record = g.words + offset;
+        entries = record[0];
+        const bool block = (record[1] & 1u) != 0u;
+        first = block ? 10u : 2u;
+        chunks = first + entries;
+        pair = q >> 5;
+        bit = q & 31u;
+        complex = block ? record[2u + pair] : 0u;
+        edged = 0u;
+    }
+    bool isComplex() { return ((complex >> bit) & 1u) != 0u; }
+
+    // 0: not covered. 1: wholly. Else the payload's word in the record.
+    [mutating] uint next(uint entry) {
+        if ((entry >> 31) == 0u) return 1u;
+        const uint chunk = record[chunks + 8u * edged + pair];
+        ++edged;
+        if (chunk == 0u) return 0u;
+        const uint r0 = record[chunk], r1 = record[chunk + 1u];
+        const uint touched = (r0 >> 16) | (r1 & 0xFFFF0000u);
+        if (((touched >> bit) & 1u) == 0u) return (((r0 & 0xFFFFu) | (r1 << 16)) >> bit) & 1u;
+        const uint before = touched & ((1u << bit) - 1u);
+        return chunk + 2u + countbits(before) + countbits(before & complex);
+    }
+};
+
+uint slotOf(uint3 group) { return group.y * g.columns + group.x; }
+
+void flatTile<let IDS : bool>(uint3 group, uint q) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    const uint i = g.begin + slot;
+#ifdef COVERAGE2D_FAULT_EMPTY_SKIPPED
+    if (i == 0u) return;
+#endif
+    uint tile;
+    uint4 y5 = uint4(0u, 0u, 0u, 0u);
+    uint entity = 0u;
+    if (i < g.empties) {
+        tile = g.tiles[i];
+    } else {
+        let pair = g.tiles + g.list + 2u * (i - g.empties);
+        tile = pair[0];
+        let value = g.tiles + g.values + 5u * pair[1];
+        y5 = uint4(value[0], value[1], value[2], value[3]);
+        entity = value[4];
+    }
+#ifdef COVERAGE2D_FOUND
+    if (q < 8u) g.found[8u * tile + q] = 0u;
+#endif
+#ifdef COVERAGE2D_FAULT_COLOUR_STEP
+    if (i == 0u && q == 0u) y5.x ^= 1u;
+#endif
+    const uint2 p = pixelOf(tile, q);
+    if (inside(p)) store<IDS>(p, y5, entity);
+}
+
+void edgedTile<let IDS : bool>(uint3 group, uint q) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    const uint tile = pair[0];
+    const uint2 p = pixelOf(tile, q);
+    Walk w = Walk(pair[1], q);
+    const bool mine = !w.isComplex();
+#ifdef COVERAGE2D_FOUND
+    foundStart(q);
+    uint read = 0u;
+#endif
+    if (mine && (kCheck || inside(p))) {
+        uint4 c = uint4(0u, 0u, 0u, 0u);
+        Points at;
+        at.reset();
+        for (uint j = 0u; j < w.entries; ++j) {
+            const uint entry = w.record[w.first + j];
+            const uint hit = w.next(entry);
+            if (hit == 0u) continue;
+            const Paint paint = paintOf(entry);
+            if (hit == 1u) {
+                c = over(c, paint.color);
+                at.cover(15u, paint);
+            } else {
+                const uint v = w.record[hit];
+                c = over(c, scaled(paint.color, v & 0x1FFFFu));
+                at.cover(v >> 17, paint);
+#ifdef COVERAGE2D_FOUND
+                ++read;
+#endif
+            }
+        }
+        if (inside(p)) store<IDS>(p, packY5(c, at.keep), at.entity);
+    }
+#ifdef COVERAGE2D_FOUND
+    foundAdd(w.entries, read, 0u);
+    foundEnd(q, tile, 0u);
+    // A tile with no complex pixel is in no later pass, which would write these.
+    uint any = 0u;
+    if ((w.record[1] & 1u) != 0u) [ForceUnroll] for (uint k = 0u; k < 8u; ++k) any |= w.record[2u + k];
+    if (any == 0u && q < 4u) g.found[8u * tile + 4u + q] = 0u;
+#endif
+}
+
+uint nthSetBit(uint w, uint k) {
+    uint at = 0u;
+    [ForceUnroll] for (uint half = 16u; half >= 1u; half >>= 1u) {
+        const uint low = countbits(w & ((1u << half) - 1u));
+        if (k >= low) {
+            k -= low;
+            w >>= half;
+            at += half;
+        }
+    }
+    return at;
+}
+
+// The tile's complex pixels, compacted: a lane takes every 32nd.
+void complexTile<let IDS : bool>(uint3 group, uint lane) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    const uint tile = pair[0];
+    let record = g.words + pair[1];
+    uint rows[8], before[8], total = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+        rows[k] = record[2u + k];
+        before[k] = total;
+        total += countbits(rows[k]);
+    }
+#ifdef COVERAGE2D_FOUND
+    foundStart(lane);
+    uint read = 0u, most = 0u;
+#endif
+    for (uint n = lane; n < total; n += 32u) {
+        uint r = 0u, in_ = rows[0], start = 0u;
+        [ForceUnroll] for (uint k = 1u; k < 8u; ++k)
+            if (n >= before[k]) {
+                r = k;
+                in_ = rows[k];
+                start = before[k];
+            }
+        const uint q = 32u * r + nthSetBit(in_, n - start);
+        const uint2 p = pixelOf(tile, q);
+        if (!kCheck && !inside(p)) continue;
+#ifdef COVERAGE2D_FAULT_COMPLEX_SKIPPED
+        if (g.begin + slot == 0u && n == 0u) continue;
+#endif
+        Walk w = Walk(pair[1], q);
+        Fragments f;
+        f.reset();
+        Points at;
+        at.reset();
+#ifdef COVERAGE2D_FOUND
+        uint here = 0u;
+#endif
+        for (uint j = 0u; j < w.entries; ++j) {
+            const uint entry = w.record[w.first + j];
+            const uint hit = w.next(entry);
+            if (hit == 0u) continue;
+            const Paint paint = paintOf(entry);
+            if (hit == 1u) {
+                f.applyAll(paint.color);
+                at.cover(15u, paint);
+            } else {
+                const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
+                f.apply(m, paint.color);
+                uint bits = 0u;
+                [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+                    const uint s = (g.points >> (8u * k)) & 0xFFu;
+                    bits |= (((s >= 32u ? m.y : m.x) >> (s & 31u)) & 1u) << k;
+                }
+                at.cover(bits, paint);
+#ifdef COVERAGE2D_FOUND
+                here += 2u;
+#endif
+            }
+        }
+        if (inside(p)) store<IDS>(p, packY5(f.mean(), at.keep), at.entity);
+#ifdef COVERAGE2D_FOUND
+        read += here;
+        most = max(most, here);
+#endif
+    }
+#ifdef COVERAGE2D_FOUND
+    InterlockedMax(sFound[0], record[0]);
+    InterlockedAdd(sFound[1], read);
+    InterlockedMax(sFound[2], most);
+    InterlockedMax(sFound[3], (total + 31u) / 32u);
+    foundEnd(lane, tile, 4u);
+#endif
+}
+
+#define COVERAGE2D_ENTRY(NAME, THREADS, BODY)                                           \
+    [shader("compute")] [numthreads(THREADS, 1, 1)]                                     \
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<false>(group, lane); } \
+    [shader("compute")] [numthreads(THREADS, 1, 1)]                                     \
+    void NAME##_ids(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<true>(group, lane); }
+
+COVERAGE2D_ENTRY(coverage_flat, 256, flatTile)
+COVERAGE2D_ENTRY(coverage_edged, 256, edgedTile)
+COVERAGE2D_ENTRY(coverage_complex, 32, complexTile)
+
+// The member that finishes on the CPU: its ids go through a kernel, because
+// an ids.v1 texture is no copy's target. A group is 64 pixels of one row;
+// `begin` and `count` are rows of 16.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void coverage_ids(uint3 id : SV_DispatchThreadID) {
+    const uint2 p = uint2(id.x, id.y + 16u * g.begin);
+    if (inside(p)) g.ids.Store(p, g.words[p.y * g.width + p.x]);
+}
