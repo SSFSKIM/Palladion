@@ -83,14 +83,11 @@ struct EngineTestPeer {
       o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
       for (const auto& [which, p] : e.products_) {
         o.products.push_back(p.product);
-        if (taken && e.core_.evictProduct(which.first, which.second)) o.charge += p.charge;
+        if (taken) e.core_.evictProduct(which.first, which.second);
       }
       if (taken) e.products_.clear();
       e.dropping_ += o.size();
-      e.droppingCharge_ += o.charge;
-    }
-    {
-      std::lock_guard l(e.pM_);
+      std::lock_guard pl(e.pM_);
       e.over_.push_back(std::move(o));
     }
     e.pCv_.notify_one();
@@ -2626,8 +2623,8 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
 }
 
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
-// only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the
-// edit waits and the scheduler answers for its room only after that.
+// only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the ask
+// waits for that thread. The scheduler, which would empty the store, is not asked for room.
 TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
   constexpr std::uint32_t kSteps = 4;
   const auto oneFrame = [&] {
@@ -2681,11 +2678,12 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     }, taken);
     EXPECT_TRUE(within(10s, [&] { return going.load(); }));
     const auto sink = w.add(2, Class::Edit, kSteps, 1, 1, named("b"), named("b"));
-    EXPECT_TRUE(within(10s, [&] { return waits(w) == 1; })) << "the edit did not wait for the store's room";
-    EXPECT_FALSE(w.r.engine->wait(2, 20ms));
+    EXPECT_FALSE(w.r.engine->wait(2, 50ms));
+    EXPECT_TRUE(w.of(2).empty()) << "the edit did not wait for the store's room";
     go = true;
     w.delivered(2, *sink, 1);
-    EXPECT_EQ(waits(w), 1u);
+    EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
+    EXPECT_GT(w.of(2).back().units, 1u) << "the edit published nothing";
   }
 }
 
