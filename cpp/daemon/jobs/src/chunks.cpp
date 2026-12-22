@@ -277,7 +277,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
   std::vector<flatbuffers::Offset<W::ChunkDone>> done;
   for (const Chunk& c : chunks) {
-    if (!c.found && !c.published) break;
+    if (!c.found && !c.published) continue;  // it made room for another job before this one
     done.push_back(W::CreateChunkDoneDirect(fbb, c.key.c_str(), c.found, &c.sources));
   }
   const auto dv = fbb.CreateVector(done);

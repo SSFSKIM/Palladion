@@ -8,6 +8,7 @@
 // lets go of all that nobody reads (LoopRequest::let_go). An engine that nobody asks does the same
 // after a while (loop_request.cpp, rest).
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -51,12 +52,12 @@ struct LoopGpu {
   render::source::OverlayStores overlay = render::source::OverlayStores::make();
   render::loop::JobId last_job = 0;
   std::uint64_t positions = 0;  // of all the engine's jobs so far
-  std::uint32_t window = 0;     // a stream's, for the engine's threads
   std::chrono::steady_clock::time_point last_request = {};  // that may have left memory; 0: none since it was let go of
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
-  std::shared_ptr<media::LoopEncoder> encoder;
+  // Of one kind, for the last video's size, rate and depth. The second only where the card codes that faster with two.
+  std::array<std::shared_ptr<media::LoopEncoder>, 2> encoders;
 #endif
 };
 
@@ -94,6 +95,8 @@ class LoopRequest {
   render::loop::Engine& engine();
   // Has the engine give the device back what nobody reads. No job may be running.
   void let_go();
+  // A stream's window in the engine: this machine's.
+  static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::source::PackageSource>,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
@@ -125,15 +128,15 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void wait();    // until the last job has ended
   void settle();  // and until nothing of it is left: ends the daemon where that does not come
-  // Throws where the last job did not end well. A LoopRefusal where it asked for what the loop cannot make, or never has
+  // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the loop cannot make, or never has
   // the memory for, and nothing failed (loop::Engine::faults).
-  void refuse_failure() const;
+  void refuse_failure(render::loop::JobId = 0) const;
   render::loop::Engine& engine;
 
  private:
   LoopRequest& by_;
-  render::loop::JobId last_ = 0;
-  std::uint64_t faults_ = 0;
+  render::loop::JobId first_ = 0, last_ = 0;  // one after another; none: 0
+  std::uint64_t faults_ = 0;                  // the engine's before the first
 };
 
 }  // namespace palladion::daemon::jobs::detail

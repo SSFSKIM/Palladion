@@ -253,6 +253,25 @@ TEST(HevcRepeats, AFrameIsWrittenAtOnceAndItsRepeatsBeforeTheNext) {
     EXPECT_EQ(out.writer.stats().repeats, 3u);
 }
 
+TEST(HevcRepeats, RepeatsThatAreHeardOfLaterGiveTheSameBytes) {
+    for (const char* stream : {"nvenc-360p", "vt-360p", "x265-1080p"}) {
+        SCOPED_TRACE(stream);
+        const auto frames = framesOf(stream);
+        std::vector<uint32_t> repeats(frames.size());
+        repeats[0] = 3, repeats[2] = 1, repeats.back() = 5;
+        Collected at_once, later;
+        ASSERT_TRUE(rewrite(at_once, partFor(stream), frames, repeats)) << at_once.writer.error();
+        ASSERT_TRUE(later.writer.beginPart(partFor(stream)));
+        for (size_t i = 0; i < frames.size(); ++i) {
+            ASSERT_TRUE(later.writer.frame(frames[i], repeats[i] / 3)) << later.writer.error();
+            ASSERT_TRUE(later.writer.more(repeats[i] - repeats[i] / 3)) << later.writer.error();
+        }
+        ASSERT_TRUE(later.writer.endPart());
+        ASSERT_EQ(later.units.size(), at_once.units.size());
+        for (size_t i = 0; i < later.units.size(); ++i) EXPECT_TRUE(later.units[i].bytes == at_once.units[i].bytes) << i;
+    }
+}
+
 TEST(HevcRepeats, TheEncodersStartCodesAreKept) {
     // The same frames with three-byte start codes and zeros behind every NAL unit.
     const auto shorter = [](std::span<const uint8_t> in) {
@@ -660,6 +679,10 @@ TEST(HevcRepeats, RefusesCallsOutOfOrder) {
     HevcRepeats none([](const HevcAccessUnit&) { return true; });
     EXPECT_FALSE(none.frame(key, 0));
     EXPECT_EQ(none.refusal(), HevcRefusal::CallOrder);
+    HevcRepeats early([](const HevcAccessUnit&) { return true; });
+    EXPECT_TRUE(early.beginPart());
+    EXPECT_FALSE(early.more(1)) << "there is no picture to repeat";
+    EXPECT_EQ(early.refusal(), HevcRefusal::CallOrder);
     HevcRepeats twice([](const HevcAccessUnit&) { return true; });
     EXPECT_TRUE(twice.beginPart());
     EXPECT_FALSE(twice.beginPart());
