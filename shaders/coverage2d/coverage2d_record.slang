@@ -40,8 +40,9 @@ Flat flatOf(uint tile) {
 }
 // The same of a tile in P6's list that shows no edge: all its edges lie
 // below an opaque solid, or it has none but more than G2_MAX_FLAT solids.
+// Of any other, `y5` is where its pixels are.
 bool covered(uint tile, out uint4 y5) {
-  y5 = uint4(0u);
+  y5 = uint4(OVERLAY_STORED,placeOf(tile),0u,0u);
   const uint at0 = gWork[at(R_TOFF,1u,tile,0u)], n = gWork[at(R_TOFF,1u,tile+1u,0u)]-at0, ents = at(R_ENT,G2_ENT_WORDS,at0,0u);
   uint solid = 0u, edge = 0u;  // the last opaque one's draw, plus one
   for (uint i=0u; i<n; ++i) {
@@ -49,6 +50,7 @@ bool covered(uint tile, out uint4 y5) {
     if (gWork[at(R_PT,G2_PT_WORDS,pt,0u)] != 0u) edge = max(edge,d+1u);
     else if ((gDraws[d*G2_DRAW_WORDS+10u]&2u) != 0u) solid = max(solid,d+1u);
   }
+  if (PAINTS != 0 && (solid != 0u || cU(C_BASE+3) != 0u)) y5.x = OVERLAY_OPAQUE;
   if (edge > solid) return false;
 #if PAINTS
   for (uint i=0u; i<n; ++i) {
@@ -84,7 +86,7 @@ void tileRecords(uint3 tid : SV_DispatchThreadID) {
   if (g.fault == 3u && tid.x == 0u) return;
   uint4 y5;
   if (isFlat(tid.x)) y5 = flatOf(tid.x).y5;
-  else if (!covered(tid.x,y5)) y5 = uint4(OVERLAY_STORED,placeOf(tid.x),0u,0u);
+  else covered(tid.x,y5);
   g.tiles[tid.x] = y5;
 }
 

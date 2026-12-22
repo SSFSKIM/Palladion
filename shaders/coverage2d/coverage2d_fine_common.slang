@@ -43,13 +43,18 @@ uint placeOf(uint tile) { return 256u*tile; }
 void writeId(uint2 p, uint entity) {
   if (g.writeIds != 0u && p.x < g.width && p.y < g.height) g.ids.Store(p,entity);
 }
-void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity) {
-  g.pixels[placeOf(tile)+lid] = y5;
+void writePixel(uint tile, uint lid, uint2 p, uint4 y5, uint entity, bool opaque) {
+  if (opaque) ((uint2*)(g.pixels+placeOf(tile)))[lid] = y5.xy;
+  else g.pixels[placeOf(tile)+lid] = y5;
   writeId(p,entity);
 }
 // The colour that the draws lie on; its alpha is none where they lie on nothing.
 uint4 baseColor() { return PAINTS != 0 ? uint4(cU(C_BASE),cU(C_BASE+1),cU(C_BASE+2),cU(C_BASE+3)) : uint4(0u); }
 float baseKeep() { return PAINTS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
+// Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
+bool opaqueTile(uint draw, bool solid) {
+  return PAINTS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+}
 // The paint table's word of a draw, and whether it is a gradient.
 uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }
 bool graded(uint db) { return PAINTS != 0 && (whatOf(db)&15u) != PAINT_SOLID; }

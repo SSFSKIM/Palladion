@@ -22,7 +22,7 @@ struct Drawn {
 #if PAINTS
 static const int64_t kPeriod = int64_t(1) << 30;  // t = 1
 
-int64_t word64(uint* p) { return int64_t(uint64_t(p[0]) | (uint64_t(p[1]) << 32)); }
+int64_t word64(uint2 p) { return int64_t(uint64_t(p.x) | (uint64_t(p.y) << 32)); }
 
 // floor(sqrt(v)), v < 2^63. The device's own root is an estimate, whose error the exact remainder takes away; two
 // compares settle the last unit.
@@ -38,17 +38,16 @@ uint isqrt(uint64_t v) {
     return uint(r);
 }
 
+// The table is read four words at a time, as paint.cpp holds it to be laid out.
+
 struct List {
-    uint* w;
+    uint4* w;
     uint n;
     uint spread;
 
-    uint* entry(uint i) { return w + LIST_HEADER + i * ENTRY_WORDS; }
-    uint place(uint i) { return entry(i)[ENTRY_PLACE]; }
-    uint4 color(uint i) {
-        uint* x = entry(i);
-        return uint4(x[ENTRY_COLOR], x[ENTRY_COLOR + 1], x[ENTRY_COLOR + 2], x[ENTRY_COLOR + 3]);
-    }
+    uint4 entry(uint i) { return w[LIST_HEADER / 4u + 2u * i]; }  // its first four words
+    uint place(uint i) { return entry(i).x; }
+    uint4 color(uint i) { return w[LIST_HEADER / 4u + 2u * i + 1u]; }
     uint find(uint q) {
         uint lo = 0u, hi = n - 1u;
         while (lo < hi) {
@@ -59,13 +58,18 @@ struct List {
         return lo;
     }
     uint4 at(uint i, uint q) {
-        const uint per = entry(i)[ENTRY_PER];
-        const uint f = uint((uint64_t((q - place(i)) << (per >> 26)) * uint64_t(per & 0x3FFFFFFu)) >> 32);
+        const uint4 e = entry(i);
+        const uint per = e.y;
+        const uint f = uint((uint64_t((q - e.x) << (per >> 26)) * uint64_t(per & 0x3FFFFFFu)) >> 32);
         const uint4 a = color(i), b = color(min(i + 1u, n - 1u));
-        return mulFixed4(a, kOne - f) + mulFixed4(b, f);
+        uint4 r;
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            r[k] = uint(((uint64_t(a[k]) << 24) + uint64_t(int64_t(int(b[k] - a[k])) * int64_t(int(f))) + uint64_t(kOne / 2u)) >> 24);
+        return r;
     }
     uint64_t whole(uint i, uint k) {
-        return uint64_t(word64(w + LIST_HEADER + n * ENTRY_WORDS + i * ENTRY_SUM_WORDS + 2u * k));
+        const uint4 v = w[(LIST_HEADER + n * ENTRY_WORDS + i * ENTRY_SUM_WORDS) / 4u + k / 2u];
+        return uint64_t(word64((k & 1u) != 0u ? v.zw : v.xy));
     }
     void add(inout uint64_t to[4], uint q0, uint q1) {
         const uint i = find(q0), j = find(q1);
@@ -102,7 +106,7 @@ struct List {
                 r[k] = uint((uint64_t(first[k]) * before + uint64_t(c[k]) * in_ + uint64_t(last[k]) * after + (all_ >> 1)) / all_);
             return r;
         }
-        if ((extent >> 34) != 0ul) return uint4(w[LIST_MEAN], w[LIST_MEAN + 1], w[LIST_MEAN + 2], w[LIST_MEAN + 3]);
+        if ((extent >> 34) != 0ul) return w[LIST_MEAN / 4u];
         const int64_t p0 = a >> 30, p1 = b >> 30;
         const uint f0 = uint(a & (kPeriod - 1l)), f1 = uint(b & (kPeriod - 1l));
         if (p0 == p1) add(s, p0, f0, f1);
@@ -117,12 +121,18 @@ struct List {
 };
 
 struct Place {
-    uint* w;
+    uint4* w;
+    uint2 pair(uint at) {
+        const uint4 v = w[at / 4u];
+        return (at & 2u) != 0u ? v.zw : v.xy;
+    }
+    // a p for p below 2^16
+    int64_t times(uint2 a, int64_t p) { return int64_t(uint64_t(a.x) * uint64_t(uint(p)) + (uint64_t(a.y * uint(p)) << 32)); }
     int64_t form(uint at, uint guard, int64_t2 p) {
-        return (word64(w + at) * p.x + word64(w + at + 2u) * p.y + word64(w + at + 4u) + (int64_t(1) << (guard - 1u))) >> guard;
+        return (times(pair(at), p.x) + times(pair(at + 2u), p.y) + word64(pair(at + 4u)) + (int64_t(1) << (guard - 1u))) >> guard;
     }
     bool coordinate(bool radial, int64_t2 p, out int64_t t) {
-        const uint flags = w[PLACE_FLAGS];
+        const uint flags = w[0].x;
         t = form(PLACE_L, flags & 255u, p);
         if (!radial) return true;
         const int64_t u = form(PLACE_U, 16u, p), v = form(PLACE_V, 16u, p);
@@ -131,7 +141,7 @@ struct Place {
         const int64_t root = int64_t(isqrt(uint64_t(square))) << ((flags >> 8) & 255u);
         t += (flags & PLACE_MINUS) != 0u ? -root : root;
         if ((flags & (PLACE_BELOW | PLACE_ABOVE)) == 0u) return true;
-        const int64_t limit = word64(w + PLACE_LIMIT);
+        const int64_t limit = word64(pair(PLACE_LIMIT));
         return !(((flags & PLACE_BELOW) != 0u && t > limit) || ((flags & PLACE_ABOVE) != 0u && t < limit));
     }
     uint64_t across(int64_t2 p, int64_t2 d, int64_t t) {
@@ -141,7 +151,7 @@ struct Place {
         return uint64_t(r < 0l ? -r : r);
     }
     uint64_t extent(int64_t2 p, int64_t t) {
-        const int64_t e = word64(w + PLACE_EXTENT);
+        const int64_t e = word64(pair(PLACE_EXTENT));
         if (e != 0l) return uint64_t(e);
         uint64_t dx = across(p, int64_t2(1l, 0l), t), dy = across(p, int64_t2(0l, 1l), t);
         const uint64_t most = max(dx, dy);
@@ -154,13 +164,13 @@ struct Place {
 };
 
 uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
-    const Place place = { table + v.x };
-    const List list = { table + v.y, v.z, PAINT_SPREAD(what) };
+    const Place place = { (uint4*)(table + v.x) };
+    const List list = { (uint4*)(table + v.y), v.z, PAINT_SPREAD(what) };
     const int64_t2 p = int64_t2(2u * pixel + 1u);
     int64_t t;
     if (!place.coordinate((what & 15u) == PAINT_RADIAL, p, t)) return uint4(0u);
-    const int64_t reach = word64(place.w + PLACE_REACH);
-    const bool every = reach > int64_t(list.w[LIST_FINE]);
+    const int64_t reach = word64(place.pair(PLACE_REACH));
+    const bool every = reach > int64_t(list.w[0].y);
     // The entries on either side; past an end of `pad` that end alone.
     uint i, next;
     uint q = 0u;
@@ -177,8 +187,8 @@ uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
         i = list.find(q);
         next = min(i + 1u, list.n - 1u);
     }
-    left = every ? 0l : int64_t(list.entry(i)[ENTRY_LEFT]);
-    right = every ? 0l : int64_t(list.entry(next)[ENTRY_RIGHT]);
+    left = every ? 0l : int64_t(list.entry(i).z);
+    right = every ? 0l : int64_t(list.entry(next).w);
     left += after ? t - kPeriod : int64_t(q - list.place(i));
     right += before ? -t : int64_t(list.place(next) - q);
     if ((!before && left < reach) || (!after && right < reach)) return list.mean(t, place.extent(p, t));
@@ -186,7 +196,10 @@ uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
 }
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
-    if (mode == BLEND_NORMAL) return over(d, s);
+    if (mode == BLEND_NORMAL) {
+        if (s.w == kOne) return s;
+        return over(d, s);
+    }
     if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
     const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
     uint4 r;
@@ -225,7 +238,10 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     r.color = v;
     r.keep = keep;
     r.mode = PAINT_BLEND(what);
-    if ((what & 15u) != PAINT_SOLID) r.color = mulFixed4(gradientAt(table, v, what, pixel), v.w);
+    if ((what & 15u) != PAINT_SOLID) {
+        r.color = gradientAt(table, v, what, pixel);
+        if (v.w != kOne) r.color = mulFixed4(r.color, v.w);
+    }
     if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
     return r;
 }

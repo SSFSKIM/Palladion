@@ -16,7 +16,7 @@ struct Compose {
     uint* tiles;
     uint* words;
     uint* paints;    // the paint table
-    uint4* pixels;   // the overlay's: a stored tile's 256 places are together
+    uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
     uint* found;     // the check build: eight words a tile
     uint width;
@@ -73,19 +73,31 @@ void storeId(uint2 at, uint entity) {
 // A producer may put a stored tile's pixels anywhere; these are where all
 // tiles in order would put them.
 uint placeOf(uint tile) { return 256u * tile; }
-void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity) {
-    g.pixels[placeOf(tile) + q] = y5;
+// Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
+bool opaqueTile(uint* record) {
+    return PAINTS != 0 && (g.base != 0u || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
+}
+void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bool opaque) {
+    if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
+    else g.pixels[placeOf(tile) + q] = y5;
     if (IDS) storeId(p, entity);
 }
 
-uint* rowOf(uint entry) { return g.paints + PAINT_WORDS * (entry & 0x3FFFFFFFu); }
-Drawn drawnAt(uint* row, uint2 pixel) {
-    return drawn(g.paints, uint4(row[0], row[1], row[2], row[3]), asfloat(row[PAINT_KEEP]), PAINTS != 0 ? row[PAINT_WHAT] : 0u, pixel);
+struct Row {
+    uint4 color;
+    uint4 rest;
+    float keep() { return asfloat(rest[PAINT_KEEP - 4]); }
+    uint entity() { return rest[PAINT_ENTITY - 4]; }
+    uint what() { return PAINTS != 0 ? rest[PAINT_WHAT - 4] : 0u; }
+};
+Row rowOf(uint entry) {
+    uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
+    return Row(at[0], at[1]);
 }
+Drawn drawnAt(Row row, uint2 pixel) { return drawn(g.paints, row.color, row.keep(), row.what(), pixel); }
 uint4 baseColor() {
     if (PAINTS == 0 || g.base == 0u) return uint4(0u);
-    let row = rowOf(g.base - 1u);
-    return uint4(row[0], row[1], row[2], row[3]);
+    return rowOf(g.base - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -97,10 +109,10 @@ struct Points {
         keep = float4(PAINTS != 0 && g.base != 0u ? 0.0f : 1.0f);
         entity = 0u;
     }
-    [mutating] void cover(uint bits, float k, uint* row) {
+    [mutating] void cover(uint bits, float k, Row row) {
         if ((bits & 1u) != 0u) {
             keep.x *= k;
-            entity = row[PAINT_ENTITY];
+            entity = row.entity();
         }
         if ((bits & 2u) != 0u) keep.y *= k;
         if ((bits & 4u) != 0u) keep.z *= k;
@@ -172,8 +184,9 @@ void coverage_records(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (i == 0u) return;
 #endif
     if (i >= g.empties + g.flats) {
-        const uint tile = g.tiles[g.edged + 2u * (i - g.empties - g.flats)];
-        g.records[tile] = uint4(OVERLAY_STORED, placeOf(tile), 0u, 0u);
+        let pair = g.tiles + g.edged + 2u * (i - g.empties - g.flats);
+        const uint tile = pair[0];
+        g.records[tile] = uint4(opaqueTile(g.words + pair[1]) ? OVERLAY_OPAQUE : OVERLAY_STORED, placeOf(tile), 0u, 0u);
         return;
     }
     Flat f = flatAt(i);
@@ -234,7 +247,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(tile, q, p, packY5(c, at.keep), at.entity);
+        if (inside(p)) store<IDS>(tile, q, p, packY5(c, at.keep), at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
@@ -325,7 +338,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(tile, q, p, packY5(f.mean(), at.keep), at.entity);
+        if (inside(p)) store<IDS>(tile, q, p, packY5(f.mean(), at.keep), at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

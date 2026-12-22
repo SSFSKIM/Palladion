@@ -316,6 +316,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut;
+  const bool allOpaque = opaqueTile(sDraw[cut],sCnt[cut] == 0u);
   // complexity: two different edged entries meeting a pixel make it complex
   if (sEdged >= 2u) {
     const uint total = sSegPre[n];
@@ -442,5 +443,5 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (g.fault==1u) return;
     y5.x ^= 1u;
   }
-  writePixel(t,lid,p,y5,entity);
+  writePixel(t,lid,p,y5,entity,allOpaque);
 }

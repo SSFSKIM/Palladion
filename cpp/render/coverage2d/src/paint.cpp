@@ -14,6 +14,9 @@
 
 namespace palladion::render::coverage2d {
 namespace {
+// The kernels read four words at a time.
+static_assert(PAINT_WORDS == 8 && PLACE_WORDS % 4 == 0 && LIST_HEADER % 4 == 0 && LIST_MEAN % 4 == 0 && LIST_FINE == 1 && ENTRY_WORDS == 8 &&
+              ENTRY_PLACE == 0 && ENTRY_PER == 1 && ENTRY_LEFT == 2 && ENTRY_RIGHT == 3 && ENTRY_COLOR == 4 && ENTRY_SUM_WORDS == 8);
 
 constexpr uint32_t kOne = tier0::kFixedOne;
 constexpr int64_t kEnd = int64_t(1) << 30;  // t = 1
@@ -226,7 +229,7 @@ struct List {
     if (!f) return color(i);
     const C4 a = color(i), b = color(i + 1);
     C4 r;
-    for (size_t k = 0; k < 4; ++k) r[k] = mul_fixed(a[k], kOne - f) + mul_fixed(b[k], f);
+    for (size_t k = 0; k < 4; ++k) r[k] = uint32_t((uint64_t(a[k]) * (kOne - f) + uint64_t(b[k]) * f + kOne / 2) >> 24);
     return r;
   }
   using Sum = std::array<uint64_t, 4>;
