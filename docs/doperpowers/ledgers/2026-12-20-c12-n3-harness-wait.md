@@ -28,7 +28,7 @@ These are durations of the harness's own room handling, not of work. `RoomWait::
 
 ## GPU sitting watch (stated limits: no CPU test reaches these)
 
-The trace device never waits for room in these paths, and its timestamps always increase, so only a GPU sitting can show the following. No fake wait goes into the trace device.
+The trace device's timestamps always increase, so only a GPU sitting can show the following. A wait for room is no longer on this list: `AWaitForRoomFailsATimedExecutionOnlyWithoutValidation` (`check_test.cpp`) makes the oracle and a chain wait on the trace device, against a full frame pool.
 
 - **The oracle with validation on** (`GraphCheck.Runs`). Its intervals are not judged, so the count rule is off (`run_arms.cpp`, `required`), and unanswered dispatches are reported as "not timed". This is by design, not a regression.
 - **A zero on a work bracket.** A work bracket's zero-length reading is a named error (`take.h`, `BracketKind::Work`), and an empty bracket's zero is accepted. The trace device never answers two equal stamps, so a misclassified call site would show only on hardware that does.
