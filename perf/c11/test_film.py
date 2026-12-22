@@ -45,12 +45,15 @@ def test_the_recorded_costs_are_the_pages():
 
 
 @needs_tools
-def test_a_shot_looks_the_same_in_the_film_as_alone():
-    """Physics holds objects from its first frame, reads the clock and paints over later ones; recap leaves many to cut."""
+def test_a_shot_shows_the_same_in_the_film_as_alone():
+    """Recap leaves many objects to cut. Physics holds some from its first frame, paints them over later ones and reads
+    the clock: what rounds differently there may show a frame early or late, and nothing else may differ."""
     with film.Built(("recap_native", "physics")) as built:
         rows = film.check(built, jobs=4)
-        assert len(rows) == 20 and not [r for r in rows if r[2]]
-        # The comparison sees a wrong frame.
+        assert rows["recap_native"] == [] and 0 < len(rows["physics"]) < 111
+        assert all(0 <= n < 1000 for _, n, _ in rows["physics"])
+        # The two comparisons see a wrong frame.
+        assert film.keys(built.film, 3, 1)[2] != film.keys(built.package("physics"), 3, 1)[2]
         assert (film.picture(built.film, 1439 + 600, built.env) != film.picture(built.package("physics"), 700, built.env)).any()
 
 

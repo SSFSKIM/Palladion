@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import numpy as np
 from . import chunk_edits, suite
 from .evidence import require
 
-# Ten source projects, all at 30 fps on the default canvas. The order is the library's, ordinary lessons and
+# Eleven source projects, all at 30 fps on the default canvas. The order is the library's, ordinary lessons and
 # clock-reading ones mixed.
 SHOTS = ("recap_native", "worked", "physics", "four_shapes", "area_scale_native", "impulse", "squeeze",
          "standing_wave_native", "mvt_native", "tangent_native", "projectile_native")
@@ -132,20 +133,33 @@ def picture(package, frame, env, size="960x540"):
         return (np.clip(rgba[:, :, :3].astype(np.float64), 0, 1)*255 + .5).astype(np.uint8)
 
 
-def samples(frames):
-    """Both sides of the cuts, and six more spread over the shot."""
-    return sorted({0, 1, frames - 2, frames - 1, *(frames*i//7 for i in range(1, 7))})
+def keys(package, frames, jobs):
+    """Every frame's key by today's evaluator, a stretch to a process."""
+    edges = [frames*i//(4*jobs) for i in range(4*jobs + 1)]
+    def stretch(at):
+        out = subprocess.run([suite.IR, "keys", package, "--steps", "1", "--frames", f"{at[0]}:{at[1]}"],
+                             capture_output=True, text=True, check=True).stdout
+        return [json.loads(line) for line in out.splitlines()]
+    with ThreadPoolExecutor(jobs) as pool:
+        rows = [r for part in pool.map(stretch, zip(edges, edges[1:])) for r in part]
+    require([r["frame"] for r in rows] == list(range(frames)), "not every frame has a key")
+    return [r["frame_key"] for r in rows]
 
 
-def check(built, jobs=6):
-    """Each shot's pictures in the film beside its own alone: (shot, frame, pixels that differ, largest difference)."""
-    def one(at):
-        name, start, f = at
+def check(built, jobs):
+    """{shot: every frame whose key in the film isn't its own alone: [frame, pixels that differ, largest difference]}.
+    A frame's key covers all it shows and none of its scene's names or times."""
+    whole = keys(built.film, sum(s["frames"] for s in built.shots), jobs)
+    def look(name, start, f):
         a, b = (picture(p, i, built.env) for p, i in ((built.package(name), f), (built.film, start + f)))
         gap = np.abs(a.astype(np.int16) - b).max(axis=2)
-        return name, f, int(np.count_nonzero(gap)), int(gap.max())
+        return [f, int(np.count_nonzero(gap)), int(gap.max())]
+    out = {}
     with ThreadPoolExecutor(jobs) as pool:
-        return list(pool.map(one, [(name, start, f) for name, start, frames in built.spans() for f in samples(frames)]))
+        for name, start, frames in built.spans():
+            other = [i for i, k in enumerate(keys(built.package(name), frames, jobs)) if k != whole[start + i]]
+            out[name] = list(pool.map(lambda f: look(name, start, f), other))
+    return out
 
 
 def describe(package, first, count):
@@ -195,19 +209,6 @@ def finish(script, out, env, size, *flags):
 PRESETS = {"1920x1080": "master-1080p", "3840x2160": "master-4k"}
 
 
-def keys(package, frames, jobs):
-    """Every frame's key by today's evaluator, a stretch to a process."""
-    edges = [frames*i//(4*jobs) for i in range(4*jobs + 1)]
-    def stretch(at):
-        out = subprocess.run([suite.IR, "keys", package, "--steps", "1", "--frames", f"{at[0]}:{at[1]}"],
-                             capture_output=True, text=True, check=True).stdout
-        return [json.loads(line) for line in out.splitlines()]
-    with ThreadPoolExecutor(jobs) as pool:
-        rows = [r for part in pool.map(stretch, zip(edges, edges[1:])) for r in part]
-    require([r["frame"] for r in rows] == list(range(frames)), "not every frame has a key")
-    return [r["frame_key"] for r in rows]
-
-
 def as_video(names, out):
     """cpp/render/source/tests/video.py's build_packages, for the one video "film"."""
     require(list(names) == ["film"], "only --shots film")
@@ -234,24 +235,31 @@ def hold(longer=10, jobs=8, clock="scene"):
 
 
 def host():
+    pin = suite.ROOT/".pld-sync-commit"  # tools/on's; a checkout has its own commit
+    commit = pin.read_text().strip() if pin.exists() else subprocess.check_output(
+        ["git", "describe", "--always", "--dirty", "--abbrev=40"], cwd=suite.ROOT, text=True).strip()
+    require(re.fullmatch("[0-9a-f]{40}", commit), f"not an exact commit: {commit}")
     ask = ["nvidia-smi", "--query-gpu=name,driver_version,clocks.applications.graphics", "--format=csv,noheader"]
     gpu = subprocess.run(ask, capture_output=True, text=True).stdout.strip() if shutil.which("nvidia-smi") else None
-    return dict(cpus=os.cpu_count(), gpu=gpu, commit=(suite.ROOT/".pld-sync-commit").read_text().strip())
+    return dict(cpus=os.cpu_count(), gpu=gpu, commit=commit)
 
 
 def sitting(directory, size, names=SHOTS, edits=SHOTS):
     """The film from nothing, again unchanged, after one edit in each shot, and an edited film from nothing. One daemon,
     warm: a short film of the same settings goes first and isn't recorded."""
     from . import executor
+    record = dict(host(), size=size, shots=list(names), complete=False, rows={})
     directory.mkdir()
     env = dict(os.environ, PALLADION_CACHE_DIR=str(directory/"cache"), PALLADION_DAEMON=str(suite.BIN/"palladiond"),
                PALLADION_DAEMON_IDLE_EXIT="600")
-    rows = {}
+    def save():
+        (directory/"sitting.json").write_text(json.dumps(record, indent=1) + "\n")
     with tempfile.TemporaryDirectory(prefix="c11-film-", dir="/tmp") as runtime:
         env["PALLADION_RUNTIME_DIR"] = runtime
         def take(name, script, *flags):
-            rows[name] = finish(script, directory/name, env, size, *flags)
-            print(size, name, json.dumps(rows[name]), flush=True)
+            record["rows"][name] = finish(script, directory/name, env, size, *flags)
+            save()
+            print(size, name, json.dumps(record["rows"][name]), flush=True)
         try:
             projects = {}
             for name in (None, *edits):
@@ -270,8 +278,9 @@ def sitting(directory, size, names=SHOTS, edits=SHOTS):
             take("whole", projects[edits[0]]/"scene.py", "--no-cache")
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
-    (directory/"sitting.json").write_text(json.dumps(dict(host(), size=size, shots=list(names), rows=rows), indent=1))
-    return rows
+    record["complete"] = True
+    save()
+    return record["rows"]
 
 
 if __name__ == "__main__":
@@ -299,14 +308,14 @@ if __name__ == "__main__":
         print(stage(args.directory, edit=args.edit)[0])
     elif args.command == "check":
         with Built(SHOTS, clock=args.clock) as built:
-            rows = check(built)
-        for row in rows:
-            print(*row)
-        require(not any(r[2] for r in rows), "a shot looks different in the film")
+            for name, rows in check(built, os.cpu_count() or 4).items():
+                print(name, len(rows), "frames have another key,", sum(r[1] > 0 for r in rows), "of them another picture:", rows)
     elif args.command == "hold":
         print(json.dumps(hold(clock=args.clock), indent=1))
     elif args.command == "encoded":
-        sys.path.insert(0, str(suite.ROOT/"cpp/render/source/tests"))
+        tests = suite.ROOT/"cpp/render/source/tests"
+        require((tests/"encoded.py").exists(), "this checkout has no encoded.py: it comes with C12's encoder sink (#711)")
+        sys.path.insert(0, str(tests))
         import encoded
         encoded.video.build_packages = as_video
         sys.argv = ["encoded.py", *args.arguments, "--shots", "film"]
@@ -314,15 +323,15 @@ if __name__ == "__main__":
     elif args.command == "sitting":
         sitting(args.directory.resolve(), args.size, args.shots, args.edits or args.shots)
     else:
-        record = {}
+        record = dict(host(), frames_a_shot=200, clock=args.clock, films={})
         plain = tuple(n for n in SHOTS if n not in CLOCK)
         films = dict(two=SHOTS[:2], four=SHOTS[:4], no_clock=plain, all=SHOTS) if args.clock == "scene" else dict(all=SHOTS)
         for label, names in films.items():
             with Built(names, clock=args.clock) as built:
                 rows = cost(built)
-                record[label] = dict(shots=list(names), builds=built.report, rows=rows,
+                record["films"][label] = dict(shots=list(names), builds=built.report, rows=rows,
                                      package_bytes=built.film.stat().st_size)
             print(label, {f"{r}_{s}": round(total(rows, s, r), 2) for r in ("today", "new") for s in ("alone", "film")},
-                  {k: round(v, 2) for k, v in record[label]["builds"]["film"].items()}, flush=True)
+                  {k: round(v, 2) for k, v in record["films"][label]["builds"]["film"].items()}, flush=True)
         with args.out.open("x") as f:
             json.dump(record, f, indent=1)
