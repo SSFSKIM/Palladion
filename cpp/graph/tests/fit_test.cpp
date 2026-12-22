@@ -1304,6 +1304,20 @@ TEST(NamedMember, TheRegistryHoldsTheMemberInEitherOrderAndRefusesANameItHasNot)
   EXPECT_FALSE(other.r.freeze(&e));
   EXPECT_NE(e.find("'tint.elsewhere'"), std::string::npos) << e;
 
+  // The member may be its group's first; a form that names none has to find one.
+  World alone(false, DeviceClass::VulkanCore, o);
+  std::vector<ChainLink> only = links("tint.only");
+  only[1].group = "alone";
+  ASSERT_TRUE(fused(alone.r, "t.fuse.x", only, true, &e)) << e;
+  EXPECT_FALSE(alone.r.freeze(&e));
+  EXPECT_NE(e.find("'tint.only', which group 'alone'"), std::string::npos) << e;
+  add(alone.r, member("tint.only", "alone"));
+  EXPECT_TRUE(alone.r.freeze(&e)) << e;
+  only[1].group = "nobody";
+  only[1].member.clear();
+  EXPECT_FALSE(fused(alone.r, "t.fuse.y", only, true, &e));
+  EXPECT_NE(e.find("names group 'nobody' of kind 't.tint', which has no member"), std::string::npos) << e;
+
   // The form owes a fit check only where the member it names has one, in either order.
   for (const bool named_checks : {false, true}) {
     const std::string names = named_checks ? "tint.checked" : "tint.plain";

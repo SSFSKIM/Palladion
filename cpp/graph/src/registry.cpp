@@ -262,7 +262,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     const NodeKind* k = kind(link.kind);
     if (!k) return fail(error, who + ": link " + std::to_string(l) + " names kind '" + link.kind + "', which is not registered");
     const auto ms = members(link.kind, link.group);
-    if (ms.empty())
+    if (ms.empty() && link.member.empty())  // a member named may be the group's first, and come later (freeze)
       return fail(error, who + ": link " + std::to_string(l) + " names group '" + link.group + "' of kind '" + link.kind +
                              "', which has no member");
     if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].other_frames))
