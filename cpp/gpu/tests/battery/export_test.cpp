@@ -225,6 +225,10 @@ TEST(Export, CudaReadsTheFramesBytesAndNoFrameWritesASurfaceItHolds) {
     EXPECT_TRUE(maps[0]->read(kN) == written(kN, 301));
     EXPECT_TRUE(ring[0]->released());
 }
+#else
+TEST(Export, CudaReadsTheFramesBytesAndNoFrameWritesASurfaceItHolds) {
+    GTEST_SKIP() << "built without nv-codec-headers";
+}
 #endif
 
 }  // namespace

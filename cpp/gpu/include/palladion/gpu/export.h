@@ -42,9 +42,10 @@ struct ExportableSurface {
 ExportableSurface exportableSurface(Device& d, std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
 
 // The memory of plane `plane` as a file descriptor, a fresh one at each call (vkGetMemoryFdKHR) and the caller's: an
-// import that succeeds takes it, and one that fails leaves it to be closed. The plane begins at offset 0 of the allocation. fd -1, with `what`, when the surface is
-// not exportable. The importer keeps the memory alive on its side; it lets go of it (NVENC unregistered, CUDA's external
-// memory destroyed) before the last reference to the Surface goes.
+// import that succeeds takes it, and one that fails leaves it to be closed. The plane begins at offset 0 of the
+// allocation. fd -1, with `what`, when the surface is not exportable. The importer keeps the memory alive on its side;
+// it lets go of it (NVENC unregistered, CUDA's external memory destroyed) before the last reference to the Surface
+// goes.
 struct ExportedPlane {
     int fd = -1;
     uint64_t allocationBytes = 0;  // the whole allocation, which an import names; at least the plane's bytes
