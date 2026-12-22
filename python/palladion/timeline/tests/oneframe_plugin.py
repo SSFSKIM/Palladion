@@ -8,7 +8,8 @@ scene the suite hands over, and for the core scenes it writes:
 
 Run that over `python/palladion` after a change to the compile that lets a frame depend on
 something new. `ONE_FRAME_LOG` (`one_frame.jsonl`) gets a line per scene, `ONE_FRAME_N` frames
-of each are asked (4)."""
+of each are asked (4). The wrong ones are listed at the end; a test that only counts compiles or
+solves fails under the plugin, which makes more of them."""
 
 from __future__ import annotations
 
@@ -74,7 +75,7 @@ def compare(scene, builder: Builder, count: int, for_build: bool = False) -> dic
 
 # -- the plugin -----------------------------------------------------------------------------------
 
-_test, _asking, _builder = [""], [False], []
+_test, _asking, _builder, _wrong = [""], [False], [], []
 
 
 def pytest_runtest_setup(item):
@@ -94,6 +95,8 @@ def _compared(scene, for_build: bool = False) -> None:
             row = compare(scene, _builder[0], int(os.environ.get("ONE_FRAME_N", 4)), for_build)
     finally:
         _asking[0] = False
+    if row["wrong"] or not row["whole_same"]:
+        _wrong.append(f"{_test[0]}: {row['wrong'] or 'the whole wire is another after them'}")
     with open(os.environ.get("ONE_FRAME_LOG", "one_frame.jsonl"), "a") as log:
         log.write(json.dumps({"test": _test[0], "core": isinstance(scene, Core), **row}) + "\n")
 
@@ -118,3 +121,9 @@ def _core_to_wire(self, *, at=None):
 
 def pytest_configure(config):
     Scene._to_wire, Core.to_wire = _to_wire, _core_to_wire
+
+
+def pytest_terminal_summary(terminalreporter):
+    terminalreporter.section("one frame alone against the whole scene")
+    for line in _wrong or ["none is wrong in this process (with -n, see the log)"]:
+        terminalreporter.write_line(line)
