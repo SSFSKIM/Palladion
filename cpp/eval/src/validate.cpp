@@ -1852,6 +1852,27 @@ bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnost
       fail("its duration is not positive");
       continue;
     }
+    if (const auto* words = c->words()) {
+      // The code points of the text: every byte that does not continue one.
+      std::uint32_t points = 0, from = 0;
+      if (c->text())
+        for (const char ch : c->text()->string_view()) points += (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+      for (std::uint32_t w = 0; w < words->size(); ++w) {
+        const schema::SpokenWord* x = words->Get(w);
+        if (x->c0() < from || x->c1() <= x->c0() || x->c1() > points) {
+          fail("its word " + std::to_string(w) + " is not the text's next: code points " + std::to_string(x->c0()) +
+               " to " + std::to_string(x->c1()) + " after " + std::to_string(from) + ", of " + std::to_string(points));
+          break;
+        }
+        if (x->t0() < 0 || x->t1() < x->t0() || x->t1() > c->duration()) {
+          fail("its word " + std::to_string(w) + " is spoken from " + std::to_string(x->t0()) + " to " +
+               std::to_string(x->t1()) + " Flicks, which is not a span within the audio's " +
+               std::to_string(c->duration()));
+          break;
+        }
+        from = x->c1();
+      }
+    }
     if (c->interval() >= count || !under[c->interval()]) {
       fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
       continue;

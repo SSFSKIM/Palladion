@@ -1,0 +1,1284 @@
+// N5 P: spike A's CPUX, grid 10, 64 lanes. Draws bin independently;
+// a stable scatter gives each tile paint order without sorting it.
+// Rows test exact integer sides, vectorizing only when the products fit.
+#include "palladion/render/coverage2d/cpu.h"
+
+#include <flatbuffers/flatbuffers.h>
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+
+#include "cpu_flat.h"
+#include "cpu_lanes.h"
+#include "palladion/curve/stroke.h"
+#include "palladion/render/coverage2d/grid.h"
+#include "palladion/render/coverage2d/key.h"
+#include "palladion/render/tier0/pattern.h"
+#include "palladion/render/tier0/thread_pool.h"
+#include "palladion/scene/compose.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+using namespace cpu;
+using Clock = std::chrono::steady_clock;
+uint64_t nanos(Clock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+}
+
+constexpr int kTileGrid = kTile * kGrid, kMaxShortcut = 8;
+constexpr int kHalf = kGrid / 2;
+constexpr int64_t kAreaUnit = 65536 / kGrid;
+constexpr float kInvGrid = 1.f / float(kGrid);
+constexpr int64_t kLaneSpan = int64_t(1) << (30 - kGridBits), kLaneDecide = int64_t(1) << 31;
+
+uint32_t checked(size_t n) {
+  if (n > UINT32_MAX) throw std::length_error("coverage2d: word or scratch index overflow");
+  return uint32_t(n);
+}
+
+inline int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
+  int64_t q = a / b;
+  return (a % b != 0 && a < 0) ? q - 1 : q;
+}
+inline int64_t cdiv(int64_t a, int64_t b) { return -fdiv(-a, b); }  // ceil(a / b), b > 0
+// floor(a / b) with inv = 1 / b (double), b > 0, |a| < 2^52: the estimate is within one, which one exact product fixes
+inline int64_t fdivr(int64_t a, int64_t b, double inv) {
+  int64_t q = int64_t(std::floor(double(a) * inv));
+  const int64_t r = a - q * b;
+  if (r < 0) --q;
+  else if (r >= b) ++q;
+  return q;
+}
+// ------------------------------------------------------------------ the edge rule (G2's model, FXP's)
+struct Seg {
+  int32_t x0, y0, x1, y1;
+};
+struct Edge {  // canonical: top (xt, yt), bottom - top (dx, dy >= 0), direction; start and end in contour order
+  int64_t xt, yt, dx, dy;
+  int dir;
+  int64_t sx, sy, ex, ey;
+};
+inline Edge edge_of(const Seg& s) {
+  Edge e;
+  e.sx = s.x0, e.sy = s.y0, e.ex = s.x1, e.ey = s.y1;
+  if (s.y0 < s.y1) {
+    e.xt = s.x0, e.yt = s.y0, e.dx = int64_t(s.x1) - s.x0, e.dy = int64_t(s.y1) - s.y0, e.dir = 1;
+  } else if (s.y0 > s.y1) {
+    e.xt = s.x1, e.yt = s.y1, e.dx = int64_t(s.x0) - s.x1, e.dy = int64_t(s.y0) - s.y1, e.dir = -1;
+  } else {
+    e.xt = s.x0, e.yt = s.y0, e.dx = int64_t(s.x1) - s.x0, e.dy = 0, e.dir = 0;
+  }
+  return e;
+}
+inline bool in_rows(const Edge& e, int64_t Y) { return e.yt <= Y && Y < e.yt + e.dy; }
+inline bool right_of(const Edge& e, int64_t X, int64_t Y) { return (X - e.xt) * e.dy - (Y - e.yt) * e.dx > 0; }
+struct XRange {
+  int64_t lo, hi, den;
+};
+inline bool x_in_band(const Edge& e, int64_t ylo, int64_t yhi, XRange& r) {
+  if (e.dy == 0) {
+    if (e.yt < ylo || e.yt > yhi) return false;
+    r.lo = std::min(e.xt, e.xt + e.dx), r.hi = std::max(e.xt, e.xt + e.dx), r.den = 1;
+    return true;
+  }
+  int64_t a = std::max(ylo, e.yt), b = std::min(yhi, e.yt + e.dy);
+  if (a > b) return false;
+  int64_t na = e.xt * e.dy + (a - e.yt) * e.dx, nb = e.xt * e.dy + (b - e.yt) * e.dx;
+  r.lo = std::min(na, nb), r.hi = std::max(na, nb), r.den = e.dy;
+  return true;
+}
+
+// ------------------------------------------------------------------ FXP's grid (the model's, unchanged)
+struct Grid {
+  curve::Bounds o, v;
+};
+inline void push_snapped(float x0, float y0, float x1, float y1, std::vector<Seg>& out) {
+  const double s = double(kGrid);
+  const double X0 = std::nearbyint(double(x0) * s), Y0 = std::nearbyint(double(y0) * s);
+  const double X1 = std::nearbyint(double(x1) * s), Y1 = std::nearbyint(double(y1) * s);
+  if (X0 == X1 && Y0 == Y1) return;
+  out.push_back({int32_t(X0), int32_t(Y0), int32_t(X1), int32_t(Y1)});
+}
+void clip(const Grid& g, float x0, float y0, float x1, float y1, int depth, std::vector<Seg>& out) {
+  const curve::Bounds& o = g.o;
+  const curve::Bounds& v = g.v;
+  auto in_o = [&](float x, float y) { return x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1; };
+  if (in_o(x0, y0) && in_o(x1, y1)) return push_snapped(x0, y0, x1, y1, out);
+  const float ymn = std::min(y0, y1), ymx = std::max(y0, y1), xmn = std::min(x0, x1), xmx = std::max(x0, x1);
+  if (!(ymx >= v.y0) || !(ymn <= v.y1)) return;
+  if (!(xmn <= v.x1)) return;
+  if (!(xmx >= v.x0)) {
+    auto cl = [&](float y) { return std::min(std::max(y, o.y0), o.y1); };
+    return push_snapped(-2.f, cl(y0), -2.f, cl(y1), out);
+  }
+  if (depth >= 400) return;
+  const float mx = 0.5f * x0 + 0.5f * x1, my = 0.5f * y0 + 0.5f * y1;
+  clip(g, x0, y0, mx, my, depth + 1, out);
+  clip(g, mx, my, x1, y1, depth + 1, out);
+}
+
+// ------------------------------------------------------------------ coverage and compositing (the model's)
+float area_right(float xa, float xb, float j) {
+  auto F = [](float u) { return u <= 0 ? 0.f : (u >= 1 ? u - 0.5f : (0.5f * u) * u); };
+  float u0 = (j + 1) - xa, u1 = (j + 1) - xb, du = u1 - u0;
+  if (std::fabs(du) < 1e-6f) {
+    float u = 0.5f * (u0 + u1);
+    return u <= 0 ? 0.f : (u >= 1 ? 1.f : u);
+  }
+  return (F(u1) - F(u0)) / du;
+}
+inline bool cover(int64_t w, int rule) { return rule ? (w & 1) != 0 : w != 0; }
+inline uint32_t cov_of(int64_t a, int rule) {
+  if (a < 0) a = -a;
+  if (rule) {
+    a %= 2 * 65536;
+    return uint32_t(a > 65536 ? 2 * 65536 - a : a);
+  }
+  return uint32_t(std::min<int64_t>(a, 65536));
+}
+
+void check_verbs(const scene::Path32& path) {
+  static constexpr uint8_t points[] = {1, 1, 2, 3, 0};  // curve::verb_points, inline
+  size_t count = 0;
+  uint32_t unknown = 0;
+  for (uint32_t v : path.verbs) {
+    unknown |= uint32_t(v > 4);
+    count += points[v > 4 ? 4 : v];
+  }
+  if (unknown || count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
+    throw std::invalid_argument("coverage2d: invalid path");
+}
+
+// The rules of curve::Path::from, on the borrowed arrays.
+void check_path(const scene::Path32& path) {
+  check_verbs(path);
+  constexpr uint32_t kExponent = 0x7f800000;
+  uint32_t bad = 0;  // no early exit, so the loop vectorizes
+  for (const auto& p : path.points)
+    bad |= uint32_t((std::bit_cast<uint32_t>(p[0]) & kExponent) == kExponent) |
+           uint32_t((std::bit_cast<uint32_t>(p[1]) & kExponent) == kExponent);
+  if (bad) throw std::invalid_argument("coverage2d: invalid point");
+}
+
+// Generated Path32 fills are borrowed, not decoded per draw, and checked by
+// the worker that builds them. PathData resources are decoded and checked
+// once per distinct hash, before parallel work. A clear draw's path is never
+// read: most of an animated scene can be objects not yet shown.
+scene::Path32 resource_path(const CpuResources& resources, const ir::Hash& hash) {
+  const auto bytes = resources ? resources(hash) : std::span<const uint8_t>{};
+  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+  if (bytes.empty() || !verifier.VerifyBuffer<schema::PathData>(nullptr))
+    throw std::invalid_argument("coverage2d: missing or invalid PathData " + hash.hex());
+  const auto* p = flatbuffers::GetRoot<schema::PathData>(bytes.data());
+  scene::Path32 result;
+  if (auto* verbs = p->verbs()) result.verbs.assign(verbs->begin(), verbs->end());
+  if (auto* points = p->points()) {
+    if (points->size() % 2) throw std::invalid_argument("coverage2d: odd coordinate count");
+    result.points.reserve(points->size()/2);
+    for (uint32_t i = 0; i < points->size(); i += 2) {
+      float x = float(points->Get(i)), y = float(points->Get(i+1));
+      if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("coverage2d: invalid point");
+      result.points.push_back({x, y});
+    }
+  }
+  check_verbs(result);
+  return result;
+}
+
+curve::Affine affine(const scene::Affine2& a) { return {a[0],a[1],a[2],a[3],a[4],a[5]}; }
+
+scene::Path32 outline(const scene::Draw2& draw, const scene::Path32& path, const curve::Affine& transform,
+                      float width, float tolerance) {
+  const auto& s = *draw.stroke;
+  curve::StrokeStyle style;
+  style.width = width;
+  style.miter_limit = s.miter_limit;
+  style.join = curve::Join(s.join);
+  style.cap = s.cap == schema::LineCap::Square ? curve::Cap::Square :
+              s.cap == schema::LineCap::Round ? curve::Cap::Round : curve::Cap::Butt;
+  std::vector<curve::Verb> verbs;
+  std::vector<curve::Point> points;
+  verbs.reserve(path.verbs.size());
+  points.reserve(path.points.size());
+  for (auto v : path.verbs) verbs.push_back(curve::Verb(v));
+  for (auto p : path.points) points.push_back({p[0], p[1]});
+  auto local = curve::Path::from(verbs, points);
+  for (auto& p : points) p = transform.apply(p);
+  auto expanded = curve::stroke_draw(local, affine(scene::scene_units_map(draw)),
+                                     curve::Path::from(verbs, points), style, tolerance);
+  scene::Path32 result;
+  result.verbs.reserve(expanded.verbs().size());
+  result.points.reserve(expanded.points().size());
+  for (auto v : expanded.verbs()) result.verbs.push_back(uint8_t(v));
+  for (auto p : expanded.points()) result.points.push_back({p.x, p.y});
+  return result;
+}
+
+struct Input {
+  const scene::Draw2* draw;
+  const scene::Path32* path;
+};
+// ------------------------------------------------------------------ per frame
+struct DrawW {
+  bool visible = false;
+  bool opaque = false;
+  int rule = 0;
+  int tx0 = 0, tx1 = -1, ty0 = 0, ty1 = -1;
+  std::vector<Seg> pseg;
+  struct Ent {
+    uint32_t col, cnt, first;  // tile column, in-list segments (0: solid), the first in pseg
+    int32_t bd;                    // the backdrop at the tile's corner
+  };
+  std::vector<Ent> ents;           // its path tiles that make tile entries (edged, or solid where its winding covers)
+  std::vector<uint32_t> ent_row;   // per tile row of its box: the first of them
+};
+struct DrawHead {  // what the list phase reads of a draw, dense by draw index (DrawW spans several cache lines)
+  const DrawW::Ent* ents;
+  const uint32_t* ent_row;
+  const Seg* pseg;
+  int32_t ty0;
+  uint8_t rule;
+  bool opaque;
+};
+struct Entry {  // a tile entry with what its coverage reads, so a tile's work touches no per-draw state
+  uint32_t draw, cnt;
+  const Seg* seg;  // its in-list segments
+  int32_t K0;      // the backdrop at the tile's corner
+  uint8_t rule;
+  bool opaque, edged;
+};
+
+// a tile's edged entry being computed
+struct EE {
+  int rule;
+  int64_t K;
+  uint32_t e0, e1, v0, v1;  // its edges and corr vertices in the scratch
+  uint32_t rowoff[16], rowend[16];  // its row edges per pixel row: [rowoff, rowend) in the scratch
+  uint16_t touch[16];
+};
+struct CV {  // a corr vertex: left of the tile, below its top
+  int64_t y;
+  int sign;
+};
+struct RE {  // an edge in a pixel row
+  uint32_t e;
+  int16_t clo, chi;  // the pixels (tile-relative columns) whose closed box it meets, unclipped to [-1, 16]
+  int8_t ka, kb;     // the sample rows (lanes) it spans in the pixel row
+  int8_t cc;         // the first column whose centre sample is right of it (0..16), or 17: not in the centre row
+};
+struct Scratch {
+  std::vector<std::pair<int8_t, int8_t>> rr;  // per edge of an entry: its pixel rows in the tile
+  std::vector<const RE*> ev, act, act_src;
+  std::vector<Edge> edges;
+  std::vector<CV> cv;
+  std::vector<RE> re;
+  std::vector<EE> ee;
+  // Per-worker staging of complete X2 records, no per-tile payload vectors.
+  std::vector<uint32_t> region;
+  size_t entries = 0;  // of the draws this worker binned
+  std::vector<curve::Point> fb;
+  std::vector<curve::Segment> raw;
+  std::vector<Seg> segs;
+  std::vector<uint32_t> cnt, first;
+  std::vector<int32_t> backdrop;
+  std::vector<std::pair<uint32_t, uint32_t>> pairs;
+};
+
+}  // namespace
+
+struct CpuExecutor::Impl {
+  tier0::ThreadPool pool;
+  std::vector<DrawW> draws;
+  std::vector<DrawHead> heads;
+  std::vector<Scratch> scratch;
+  std::vector<uint32_t> band_first, band_draws, band_cnt, tile_first, tile_cost, band_total, band_hist;
+  std::vector<std::vector<Entry>> band_ents;
+  std::vector<std::vector<uint32_t>> band_busy, band_at;
+  std::vector<int> order, owner;
+  std::vector<uint32_t> targets;
+  // An empty tile's key less the frame's seed, which depends on its position
+  // alone: X2's terms add. Kept for the last frame size.
+  std::vector<Key> empty_keys;
+  int empty_tx = 0;
+  int32_t sxq[64], syq[64];
+  int pos[4];
+  int8_t lane_ge[kGrid + 2];
+  const Lanes* lk = &lanes();
+
+  explicit Impl(int threads) : pool(threads), scratch(pool.size()) {
+    const auto& pat = tier0::standard_pattern();
+    for (int k = 0; k < kLanes; ++k) {
+      sxq[k] = int32_t(pat.x[k] * kGrid);
+      syq[k] = int32_t(pat.y[k] * kGrid);
+    }
+    for (int j = 0; j < 4; ++j) pos[j] = pat.bits[j];
+    for (int v = 0; v <= kGrid + 1; ++v) {
+      int k = 0;
+      while (k < kLanes && syq[k] < v) ++k;
+      lane_ge[v] = int8_t(k);
+    }
+  }
+  void geometry(const scene::Path32& path, const curve::Affine& transform, DrawW& w, const Grid& grid,
+                int TX, int TY, float tolerance, Scratch& s) {
+    w.visible = !path.verbs.empty();
+    if (!w.visible) return;
+    s.segs.clear();
+    {
+      float lx0 = 1e30f, ly0 = 1e30f, lx1 = -1e30f, ly1 = -1e30f;
+      for (const auto& p0 : path.points) {  // G2's rule 1: denormal inputs flushed as read
+        const curve::Point p = fl::flushed(curve::Point{p0[0], p0[1]});
+        lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
+      }
+      const curve::Affine m = fl::flushed(transform);
+      float xs[4], ys[4];
+      const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
+      for (int k = 0; k < 4; ++k) {
+        curve::Point q = m.apply(cs[k]);
+        xs[k] = q.x, ys[k] = q.y;
+      }
+      float x0 = std::min(std::min(xs[0], xs[1]), std::min(xs[2], xs[3]));
+      float x1 = std::max(std::max(xs[0], xs[1]), std::max(xs[2], xs[3]));
+      float y0 = std::min(std::min(ys[0], ys[1]), std::min(ys[2], ys[3]));
+      float y1 = std::max(std::max(ys[0], ys[1]), std::max(ys[2], ys[3]));
+      float mag = std::max(std::max(std::max(std::fabs(x0), std::fabs(x1)), std::max(std::fabs(y0), std::fabs(y1))),
+                           std::max(std::fabs(m.e), std::fabs(m.f)));
+      float margin = 1.f + mag * 0x1p-16f;
+      auto tile_of = [](float v, int n) {
+        float t = std::floor(v * 0.0625f);
+        if (!(t >= 0.f)) return -1;
+        if (t >= float(n)) return n;
+        return int(t);
+      };
+      int a = tile_of(x0 - margin, TX), b = tile_of(x1 + margin, TX), c = tile_of(y0 - margin, TY), e = tile_of(y1 + margin, TY);
+      w.tx0 = std::max(a, 0), w.tx1 = std::min(b, TX - 1), w.ty0 = std::max(c, 0), w.ty1 = std::min(e, TY - 1);
+    }
+    if (w.tx0 > w.tx1 || w.ty0 > w.ty1) {
+      w.visible = false;
+      return;
+    }
+    s.raw.clear();
+    fl::flatten(path, transform, tolerance, s.raw, grid.v, s.fb);
+    for (const auto& line : s.raw) clip(grid, line.x0, line.y0, line.x1, line.y1, 0, s.segs);
+    // A winding can include the corner, both endpoint corrections and a side per segment.
+    if (s.segs.size() > INT32_MAX / 4) throw std::length_error("coverage2d: winding overflow");
+    const int bw = w.tx1 - w.tx0 + 1, bh = w.ty1 - w.ty0 + 1;
+    const size_t npt = size_t(bw) * size_t(bh);
+    s.cnt.assign(npt, 0);
+    s.backdrop.assign(npt, 0);
+    s.pairs.clear();
+    const int64_t X0 = int64_t(w.tx0) * kTileGrid, X1 = X0 + kTileGrid;  // the one column's sides, when bw is 1
+    for (uint32_t si = 0; si < s.segs.size(); ++si) {
+      const Edge e = edge_of(s.segs[si]);
+      const int64_t ymin = e.yt, ymax = e.yt + e.dy;
+      int r0 = int(std::max<int64_t>(first_closed_tile(ymin), w.ty0));
+      int r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
+      for (int r = r0; r <= r1; ++r) {
+        XRange xr;
+        if (!x_in_band(e, int64_t(r) * kTileGrid, int64_t(r + 1) * kTileGrid, xr)) continue;
+        if (bw == 1) {  // one column: closed intersection, no divisions
+          if (xr.lo <= X1 * xr.den && xr.hi >= X0 * xr.den) {
+            const uint32_t pt = uint32_t(r - w.ty0);
+            s.cnt[pt] += 1;
+            s.pairs.push_back({pt, si});
+          }
+          continue;
+        }
+        int c0 = int(std::max<int64_t>(first_closed_tile(xr.lo, xr.den), w.tx0));
+        int c1 = int(std::min<int64_t>(fdiv(xr.hi, xr.den * kTileGrid), w.tx1));
+        for (int c = c0; c <= c1; ++c) {
+          uint32_t pt = uint32_t((r - w.ty0) * bw + (c - w.tx0));
+          s.cnt[pt] += 1;
+          s.pairs.push_back({pt, si});
+        }
+      }
+      if (e.dy > 0) {
+        int q0 = int(std::max<int64_t>(fdiv(ymin + kTileGrid - 1, kTileGrid), w.ty0));
+        int q1 = int(std::min<int64_t>(fdiv(ymax - 1, kTileGrid), w.ty1));
+        for (int r = q0; r <= q1; ++r) {
+          int64_t top = int64_t(r) * kTileGrid;
+          int64_t Q = e.xt * e.dy + (top - e.yt) * e.dx;
+          int64_t t = fdiv(Q, e.dy * kTileGrid) + 1;
+          if (t < w.tx0) t = w.tx0;
+          if (t > w.tx1) continue;
+          s.backdrop[size_t((r - w.ty0) * bw + (int(t) - w.tx0))] += e.dir;
+        }
+      }
+    }
+    for (int r = 0; r < bh; ++r) {
+      int32_t acc = 0;
+      for (int c = 0; c < bw; ++c) {
+        acc += s.backdrop[size_t(r * bw + c)];
+        s.backdrop[size_t(r * bw + c)] = acc;
+      }
+    }
+    checked(s.pairs.size());
+    // incidences by path tile, each tile's in segment order (a stable counting sort of the pairs)
+    s.first.assign(npt + 1, 0);
+    for (size_t pt = 0; pt < npt; ++pt) s.first[pt + 1] = s.first[pt] + s.cnt[pt];
+    w.pseg.resize(s.pairs.size());
+    if (npt == 1) {  // one path tile: the pairs are already in segment order
+      for (size_t k = 0; k < s.pairs.size(); ++k) w.pseg[k] = s.segs[s.pairs[k].second];
+    } else {
+      std::vector<uint32_t>& at = s.cnt;  // reused as cursors, then restored
+      for (size_t pt = 0; pt < npt; ++pt) at[pt] = s.first[pt];
+      for (const auto& [pt, si] : s.pairs) w.pseg[at[pt]++] = s.segs[si];
+      for (size_t pt = 0; pt < npt; ++pt) at[pt] -= s.first[pt];
+    }
+    // the path tiles that make entries, row by row
+    w.ents.clear();
+    w.ent_row.assign(size_t(bh) + 1, 0);
+    for (int r = 0; r < bh; ++r) {
+      for (int cc = 0; cc < bw; ++cc) {
+        const uint32_t pt = uint32_t(r * bw + cc);
+        if (s.cnt[pt] > 0 || cover(s.backdrop[pt], w.rule))
+          w.ents.push_back({uint32_t(w.tx0 + cc), s.cnt[pt], s.first[pt], s.backdrop[pt]});
+      }
+      w.ent_row[size_t(r) + 1] = uint32_t(w.ents.size());
+    }
+  }
+
+  // A tile's entries in paint order, from its last opaque solid one.
+  std::span<const Entry> surviving(int ti, int TX) const {
+    const int tx = ti % TX;
+    const size_t ty = size_t(ti / TX), first = tile_first[size_t(ti)];
+    const size_t end = tx + 1 < TX ? tile_first[size_t(ti) + 1] : band_total[ty];
+    const std::span<const Entry> all(band_ents[ty].data() + first, end - first);
+    for (size_t i = all.size(); i-- > 0;)
+      if (!all[i].edged && all[i].opaque) return all.subspan(i);
+    return all;
+  }
+
+  void size_empty_keys(int TX, int TY) {
+    if (empty_tx == TX && empty_keys.size() == size_t(TX) * size_t(TY)) return;
+    empty_keys.clear();
+    empty_keys.reserve(size_t(TX) * size_t(TY));
+    for (int ty = 0; ty < TY; ++ty)
+      for (int tx = 0; tx < TX; ++tx) empty_keys.push_back(tile_seed(Key{}, uint32_t(tx), uint32_t(ty), 0));
+    empty_tx = TX;
+  }
+
+  static Key tile_key(const Key& seed, int tx, int ty, std::span<const Entry> entries) {
+    Key key = tile_seed(seed, uint32_t(tx), uint32_t(ty), uint32_t(entries.size()));
+    for (uint32_t rank = 0; rank < entries.size(); ++rank) {
+      const auto& e = entries[rank];
+      key_entry(key, rank, e.rule, e.K0, e.edged, !e.edged && e.opaque, e.cnt);
+      for (const auto& g : std::span(e.seg, e.cnt)) key_segment(key, rank, g.x0, g.y0, g.x1, g.y1);
+    }
+    return key;
+  }
+
+  // seed: null without keys
+  void coverage(int ti, int TX, int W, int H, const Key* seed, Scratch& s, Index& index) {
+    const int tx = ti % TX, ty = ti / TX;
+    const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
+    const auto entries = surviving(ti, TX);
+    if (seed) index.key = tile_key(*seed, tx, ty, entries);
+    // the in-frame pixels of the tile, per row
+    const int wcols = std::min(kTile, W - tx * kTile), hrows = std::min(kTile, H - ty * kTile);
+    const uint16_t colmask = uint16_t((1u << wcols) - 1);
+    // gather the edged entries: their edges, K, corr vertices, row edges, touch bitmaps
+    s.edges.clear();
+    s.cv.clear();
+    s.re.clear();
+    s.ee.clear();
+    for (const auto& entry : entries) {
+      if (!entry.edged) continue;
+      EE ee{};
+      ee.rule = entry.rule;
+      ee.e0 = uint32_t(s.edges.size());
+      ee.v0 = uint32_t(s.cv.size());
+      int64_t K = entry.K0;
+      for (const auto& seg : std::span(entry.seg, entry.cnt)) {
+        const Edge e = edge_of(seg);
+        if (in_rows(e, top) && right_of(e, L, top)) K -= e.dir;
+        if (e.sx < L && e.sy > top) s.cv.push_back({e.sy, -1});
+        if (e.ex < L && e.ey > top) s.cv.push_back({e.ey, +1});
+        s.edges.push_back(e);
+      }
+      ee.K = K;
+      ee.e1 = checked(s.edges.size());
+      ee.v1 = checked(s.cv.size());
+      // row edges, placed by row directly: per row a capacity from the edges' row spans, then the edges in order
+      uint32_t cap[16] = {};
+
+      s.rr.resize(ee.e1 - ee.e0);
+      for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
+        const Edge& e = s.edges[ei];
+        const int rlo = int(std::max<int64_t>(cdiv(e.yt - top, kGrid) - 1, 0));
+        const int rhi = int(std::min<int64_t>(fdiv(e.yt + e.dy - top, kGrid), 15));
+        s.rr[ei - ee.e0] = {int8_t(rlo), int8_t(rhi)};
+        for (int r = rlo; r <= rhi; ++r) ++cap[r];
+      }
+       uint32_t tb[16] = {};
+      {
+        uint32_t a = uint32_t(s.re.size());
+        for (int r = 0; r < 16; ++r) ee.rowoff[r] = ee.rowend[r] = a, a = checked(size_t(a) + cap[r]);
+        s.re.resize(a);
+      }
+      for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
+        const Edge& e = s.edges[ei];
+        const int64_t Dq = int64_t(kGrid) * (e.dy == 0 ? 1 : e.dy);
+        const double inv = 1.0 / double(Dq);
+        const auto [rlo, rhi] = s.rr[ei - ee.e0];
+        for (int r = rlo; r <= rhi; ++r) {
+          const int64_t Yp0 = top + int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
+          XRange xr;
+          if (!x_in_band(e, Yp0, Yp1, xr)) continue;
+          const int64_t D = int64_t(kGrid) * xr.den;
+          const int64_t lo = xr.lo - L * xr.den, hi = xr.hi - L * xr.den;
+          RE& re = s.re[ee.rowend[r]++];
+          re.e = ei;
+          re.clo = int16_t(std::clamp<int64_t>(-fdivr(-lo, D, inv) - 1, -1, 16));
+          re.chi = int16_t(std::clamp<int64_t>(fdivr(hi, D, inv), -1, 16));
+          {
+            const int ca = std::max<int>(re.clo, 0), cb = std::min<int>(re.chi, 15);
+            if (ca <= cb) tb[r] |= ((1u << (cb - ca + 1)) - 1) << ca;
+          }
+          re.ka = 0, re.kb = -1, re.cc = 17;
+          if (e.dir != 0) {
+            const int64_t a = e.yt - Yp0, b = e.yt + e.dy - Yp0;
+            re.ka = lane_ge[std::clamp<int64_t>(a, 0, kGrid + 1)];
+            re.kb = int8_t(lane_ge[std::clamp<int64_t>(b, 0, kGrid + 1)] - 1);
+            const int64_t Y = Yp0 + kHalf;
+            if (in_rows(e, Y)) {
+              const int64_t P = (Y - e.yt) * e.dx - (L + kHalf - e.xt) * e.dy;
+              re.cc = int8_t(std::clamp<int64_t>(fdivr(P, Dq, inv) + 1, 0, 16));
+            }
+          }
+        }
+      }
+      for (int r = 0; r < 16; ++r) {
+        uint32_t t = tb[r];
+        ee.touch[r] = uint16_t(r < hrows ? (t & colmask) : 0);
+      }
+      s.ee.push_back(ee);
+    }
+    // complex pixels: two or more edged entries touch them
+    uint16_t twice[16] = {};
+    {
+      uint16_t once[16] = {};
+      for (const EE& ee : s.ee)
+        for (int r = 0; r < 16; ++r) {
+          twice[r] |= once[r] & ee.touch[r];
+          once[r] |= ee.touch[r];
+        }
+    }
+
+    // Append in X2 order. Table entries are indices, not pointers:
+    // vector growth cannot invalidate them. No separate raw payload pass.
+    auto& words = s.region;
+    const size_t start = words.size();
+    index.offset = checked(start);
+    words.push_back(uint32_t(entries.size()));
+    words.push_back(s.ee.size() >= 2 ? kHasComplex : 0);
+    if (s.ee.size() >= 2)
+      for (int r = 0; r < 16; r += 2) words.push_back(twice[r] | (uint32_t(twice[r+1]) << 16));
+    for (const auto& e : entries) {
+      words.push_back(e.draw | (e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0));
+    }
+    size_t tab = words.size();
+    words.resize(checked(tab + s.ee.size() * 8));
+    for (const EE& ee : s.ee) {
+      size_t chunk = 0;
+      // the winding at each row's centre line left of the tile: K and the corr vertices at or above it, by prefix
+      int64_t base_r[17];
+      {
+        int32_t dk[17] = {};
+        for (uint32_t v = ee.v0; v < ee.v1; ++v)
+          dk[std::clamp<int64_t>(cdiv(s.cv[v].y - top - kHalf, kGrid), 0, 16)] += s.cv[v].sign;
+        int64_t a = ee.K;
+        for (int r = 0; r < 17; ++r) a += dk[r], base_r[r] = a;
+      }
+      for (int r = 0; r < 16; ++r) {
+        if ((r & 1) == 0) {
+          chunk = words.size();
+          words.resize(chunk + 2);
+        }
+        const int64_t Yp0 = top + int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
+        const RE* rb = s.re.data() + ee.rowoff[r];
+        const RE* rendp = s.re.data() + ee.rowend[r];
+        // centre windings: constant between the columns where an edge crosses the centre line
+        const uint16_t untouched = r < hrows ? uint16_t(~ee.touch[r] & colmask) : 0;
+        uint32_t row = uint32_t(ee.touch[r]) << 16;
+        if (untouched) {
+          int32_t delta[18];
+          uint32_t dm = 0;
+          for (const RE* p = rb; p < rendp; ++p)
+            if (p->cc <= 16) {
+              const int c = p->cc;
+              if (!((dm >> c) & 1)) delta[c] = 0, dm |= 1u << c;
+              delta[c] += s.edges[p->e].dir;
+            }
+          int64_t wv = base_r[r];
+          uint32_t covered = 0;
+          int c0 = 0;
+          while (true) {
+            const int c1 = dm ? std::countr_zero(dm) : 16;
+            if (c1 > c0 && cover(wv, ee.rule)) covered |= ((1u << std::min(c1, 16)) - 1) & ~((1u << c0) - 1);
+            if (!dm || c1 >= 16) break;
+            wv += delta[c1];
+            dm &= dm - 1;
+            c0 = c1;
+          }
+          row |= covered & untouched;
+        }
+        words[chunk + (r & 1)] = row;
+        if (ee.touch[r]) row_records(ee, r, L, Yp0, Yp1, rb, rendp, twice[r], s, words);
+        if (r & 1) {
+          if (words[chunk] | row) words[tab] = checked(chunk - start);
+          else words.resize(chunk);
+          ++tab;
+        }
+      }
+    }
+    index.length = checked(words.size() - start);
+  }
+
+  // The chain test (the model's): the draw's edges meeting the pixel form one open chain, linked end to start, joints
+  // in the closed pixel, no fold back, monotone in x or in y; at most kMaxShortcut of them.
+  static bool chain(const Edge* const* in, int nn, int64_t Xp0, int64_t Xp1, int64_t Yp0, int64_t Yp1) {
+    if (nn < 2) return true;
+    bool analytic = true;
+    int next[kMaxShortcut], prevc[kMaxShortcut] = {};
+    for (int a = 0; a < nn && analytic; ++a) {
+      next[a] = -1;
+      for (int b = 0; b < nn; ++b)
+        if (b != a && in[b]->sx == in[a]->ex && in[b]->sy == in[a]->ey) {
+          if (next[a] >= 0) analytic = false;
+          next[a] = b;
+        }
+      if (next[a] >= 0) ++prevc[next[a]];
+    }
+    int heads = 0, head = 0;
+    for (int a = 0; a < nn && analytic; ++a) {
+      if (prevc[a] > 1) analytic = false;
+      if (prevc[a] == 0) ++heads, head = a;
+    }
+    if (analytic && heads > 1) analytic = false;
+    int order[kMaxShortcut], len = 0;
+    if (analytic) {
+      int a = heads == 1 ? head : 0;
+      for (int k = 0; k < nn && a >= 0; ++k) {
+        order[len++] = a;
+        a = next[a];
+        if (a == order[0]) break;
+      }
+      if (len != nn) analytic = false;
+    }
+    const bool closed = analytic && heads == 0;
+    for (int k = 0; analytic && k + (closed ? 0 : 1) < nn; ++k) {
+      const Edge& a = *in[size_t(order[k])];
+      const Edge& b = *in[size_t(order[(k + 1) % nn])];
+      if (a.ex < Xp0 || a.ex > Xp1 || a.ey < Yp0 || a.ey > Yp1) analytic = false;
+      int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
+      if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) analytic = false;
+    }
+    if (analytic && closed) analytic = false;
+    bool xp = true, xn = true, yp = true, yn = true;
+    for (int k = 0; analytic && k < nn; ++k) {
+      const Edge& a = *in[size_t(k)];
+      xp = xp && a.ex >= a.sx, xn = xn && a.ex <= a.sx, yp = yp && a.ey >= a.sy, yn = yn && a.ey <= a.sy;
+    }
+    if (analytic && !(xp || xn || yp || yn)) analytic = false;
+    return analytic;
+  }
+
+  void append_mask(std::vector<uint32_t>& rec, bool cx, uint64_t M) const {
+    if (cx) {
+      rec.push_back(uint32_t(M));
+      rec.push_back(uint32_t(M >> 32));
+    } else {
+      unsigned bits = 0;
+      for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+      rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
+    }
+  }
+
+  // The records of one edged entry's touched pixels in one pixel row, in column order.
+  // The winding at a sample is K, the corr vertices at or above its row, the edges wholly left of its pixel over its
+  // row (column > chi), and the side tests of the edges meeting its pixel (clo <= column <= chi); an edge right of
+  // the pixel (column < clo) adds nothing. The winding integral over the pixel likewise: K, the corr vertices' areas,
+  // the wholly-left edges' integer parts and the meeting edges' float parts, each rounded alone; integer sums, so the
+  // order is free. The wholly-left parts are swept along the row as events at column chi + 1.
+  // The side test f = (X - xt) dy - (Y - yt) dx splits as F (per edge and pixel, int64) + G_k (per sample:
+  // sx_k dy - sy_k dx, |G_k| < 2^31 when |dx|, |dy| < 2^20), so a sample's test is an int32 comparison unless |F|
+  // decides it alone.
+  void row_records(const EE& ee, int r, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
+                   const RE* rend, uint16_t cxrow, Scratch& s, std::vector<uint32_t>& rec) const {
+    const uint16_t T = ee.touch[r];
+    const int lastc = 31 - std::countl_zero(uint32_t(T));
+    // per row: the four 3D lanes' bases and the area base (K and the corr vertices)
+    int32_t w4[4];
+    int64_t Abase = ee.K * 65536;
+    for (int j = 0; j < 4; ++j) w4[j] = int32_t(ee.K);
+    for (uint32_t q = ee.v0; q < ee.v1; ++q) {
+      const CV& v = s.cv[q];
+      Abase += v.sign * std::clamp<int64_t>(Yp1 - v.y, 0, kGrid) * kAreaUnit;
+      for (int j = 0; j < 4; ++j)
+        if (v.y <= Yp0 + syq[pos[j]]) w4[j] += v.sign;
+    }
+    if (rend - rb <= 12) return row_direct(ee, T, cxrow, L, Yp0, Yp1, rb, rend, s, rec, w4, Abase);
+    // events: the edges (dir != 0) that become wholly left at column chi + 1 (0..15)
+    std::vector<const RE*>& ev = s.ev;
+    uint32_t start[18] = {};
+    for (const RE* p = rb; p < rend; ++p)
+      if (s.edges[p->e].dir != 0 && p->chi + 1 <= lastc) ++start[std::max(p->chi + 1, 0) + 1];
+    for (int b = 0; b < 17; ++b) start[b + 1] += start[b];
+    ev.resize(start[17]);
+    {
+      uint32_t at[17];
+      for (int b = 0; b < 17; ++b) at[b] = start[b];
+      for (const RE* p = rb; p < rend; ++p)
+        if (s.edges[p->e].dir != 0 && p->chi + 1 <= lastc) ev[at[std::max(p->chi + 1, 0)]++] = p;
+    }
+    alignas(64) int32_t acc[64];
+    int done_col = 0;
+    bool have_acc = false;
+    auto make_acc = [&] {
+      init_acc(acc, ee, Yp0, s);
+      // the events of the columns already passed
+      for (uint32_t k = 0; k < start[done_col]; ++k)
+        { const RE* q = ev[k]; lk->add_range(acc, q->ka, q->kb, int32_t(s.edges[q->e].dir)); }
+      have_acc = true;
+    };
+    int64_t Aleft = 0;
+    // the edges meeting some pixel of the row, by first column (clo clamped to 0), for the active list
+    uint32_t astart[18] = {};
+    for (const RE* p = rb; p < rend; ++p)
+      if (p->chi >= 0 && p->clo <= lastc) ++astart[std::max<int>(p->clo, 0) + 1];
+    for (int b = 0; b < 17; ++b) astart[b + 1] += astart[b];
+    s.act_src.resize(astart[17]);
+    {
+      uint32_t at[17];
+      for (int b = 0; b < 17; ++b) at[b] = astart[b];
+      for (const RE* p = rb; p < rend; ++p)
+        if (p->chi >= 0 && p->clo <= lastc) s.act_src[at[std::max<int>(p->clo, 0)]++] = p;
+    }
+    std::vector<const RE*>& act = s.act;
+    act.clear();
+    for (int c = 0; c <= lastc; ++c) {
+      // the events at column c
+      for (uint32_t k = start[c]; k < start[c + 1]; ++k) {
+        const RE& p = *ev[k];
+        const Edge& e = s.edges[p.e];
+        const int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
+        if (ya < yb) Aleft += e.dir * (yb - ya) * kAreaUnit;
+        for (int j = 0; j < 4; ++j)
+          if (pos[j] >= p.ka && pos[j] <= p.kb) w4[j] += e.dir;
+        if (have_acc) lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
+      }
+      done_col = c + 1;
+      if (!((T >> c) & 1)) continue;
+      const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
+      // the edges meeting the pixel: the active list, kept along the row (added at clo, dropped after chi)
+      for (uint32_t k = astart[c]; k < astart[c + 1]; ++k) act.push_back(s.act_src[k]);
+      {
+        size_t m = 0;
+        for (size_t k = 0; k < act.size(); ++k)
+          if (act[k]->chi >= c) act[m++] = act[k];
+        act.resize(m);
+      }
+      const int nt = int(act.size());
+      const bool cx = (cxrow >> c) & 1;
+      bool an = false;
+      if (!cx && nt <= kMaxShortcut) {
+        const Edge* in[kMaxShortcut];
+        for (int k = 0; k < nt; ++k) in[k] = &s.edges[act[k]->e];
+        an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
+      }
+      if (an) {
+        int64_t A = Abase + Aleft;
+        int32_t wj[4] = {w4[0], w4[1], w4[2], w4[3]};
+        for (int k = 0; k < nt; ++k) {
+          const RE& p = *act[k];
+          const Edge& e = s.edges[p.e];
+          if (e.dir == 0) continue;
+          for (int j = 0; j < 4; ++j)
+            if (pos[j] >= p.ka && pos[j] <= p.kb && right_of(e, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]])) wj[j] += e.dir;
+          A += e.dir * area_part(e, Xp0, Xp1, Yp0, Yp1);
+        }
+        unsigned bits = 0;
+        for (int j = 0; j < 4; ++j)
+          if (cover(wj[j], ee.rule)) bits |= 1u << j;
+        rec.push_back(cov_of(A, ee.rule) | (bits << 17));
+        continue;
+      }
+      // a mask: the lanes
+      if (!have_acc) make_acc();
+      LaneEdge le[96];
+      int nle = 0;
+      alignas(64) int32_t wl[64];
+      const int32_t* basep = acc;
+      bool copied = false;
+      auto test = [&](const RE& p) {
+        const Edge& e = s.edges[p.e];
+        if (e.dir == 0 || p.ka > p.kb) return;
+        const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
+        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
+        if (small && F <= -kLaneDecide) return;  // every sample left of it
+        if (!small || nle == 96) {                        // the int64 test, lane by lane
+          if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
+          for (int k = p.ka; k <= p.kb; ++k)
+            if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
+          return;
+        }
+        const bool all = F >= kLaneDecide;
+        le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p.ka, p.kb, all ? 1 : 0};
+      };
+      for (const RE* p : act) test(*p);
+      const uint64_t M = lk->mask(basep, le, nle, ee.rule);
+      append_mask(rec, cx, M);
+    }
+  }
+
+  // The 64 lanes' windings before the row's edges: K, and each corner vertex's sign on the lanes from its first sample
+  // row on (the vertex's lane_ge; 64: none). The same integers as the prefix sum of per-lane deltas, without it.
+  void init_acc(int32_t* acc, const EE& ee, int64_t Yp0, const Scratch& s) const {
+    std::fill(acc, acc + kLanes, int32_t(ee.K));
+    for (uint32_t v = ee.v0; v < ee.v1; ++v) {
+      const int k = lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)];
+      if (k < kLanes) lk->add_range(acc, k, kLanes - 1, s.cv[v].sign);
+    }
+  }
+
+  // A short row: per pixel, every edge of the row once (wholly left: its integer area and its lanes; meeting the
+  // pixel: tested; right of it: nothing).
+  void row_direct(const EE& ee, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
+                  const RE* rb, const RE* rend, Scratch& s, std::vector<uint32_t>& rec, const int32_t* w4,
+                  int64_t Abase) const {
+    alignas(64) int32_t acc[64];
+    bool have_acc = false;
+    uint16_t left_in = 0;  // the row edges (bit i: rb[i]) acc already holds as wholly left
+    // per column, the row edges meeting it (bit i: rb[i]), so a pixel gathers them in row order without a scan
+    uint16_t cm[16] = {};
+    for (int i = 0; i < int(rend - rb); ++i)
+      for (int c = std::max<int>(rb[i].clo, 0), ce = std::min<int>(rb[i].chi, 15); c <= ce; ++c) cm[c] |= uint16_t(1u << i);
+    uint16_t t = T;
+    while (t) {
+      const int c = std::countr_zero(t);
+      t &= uint16_t(t - 1);
+      const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
+      const RE* touching[12];
+      int nt = 0;
+      for (uint32_t m = cm[c]; m; m &= m - 1) touching[nt++] = rb + std::countr_zero(m);
+      const bool cx = (cxrow >> c) & 1;
+      bool an = false;
+      if (!cx && nt <= kMaxShortcut) {
+        const Edge* in[kMaxShortcut];
+        for (int k = 0; k < nt; ++k) in[k] = &s.edges[touching[k]->e];
+        an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
+      }
+      if (an) {
+        int64_t A = Abase;
+        int32_t wj[4] = {w4[0], w4[1], w4[2], w4[3]};
+        for (const RE* p = rb; p < rend; ++p) {
+          const Edge& e = s.edges[p->e];
+          if (e.dir == 0 || c < p->clo) continue;
+          if (c > p->chi) {
+            const int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
+            if (ya < yb) A += e.dir * (yb - ya) * kAreaUnit;
+            for (int j = 0; j < 4; ++j)
+              if (pos[j] >= p->ka && pos[j] <= p->kb) wj[j] += e.dir;
+            continue;
+          }
+          for (int j = 0; j < 4; ++j)
+            if (pos[j] >= p->ka && pos[j] <= p->kb && right_of(e, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]])) wj[j] += e.dir;
+          A += e.dir * area_part(e, Xp0, Xp1, Yp0, Yp1);
+        }
+        unsigned bits = 0;
+        for (int j = 0; j < 4; ++j)
+          if (cover(wj[j], ee.rule)) bits |= 1u << j;
+        rec.push_back(cov_of(A, ee.rule) | (bits << 17));
+        continue;
+      }
+      if (!have_acc) {
+        init_acc(acc, ee, Yp0, s);
+        have_acc = true;
+      }
+      // Add each wholly-left edge once as the sweep passes it.
+      for (int i = 0; i < int(rend - rb); ++i) {
+        const RE& p = rb[i];
+        if (((left_in >> i) & 1) || c < p.clo || c <= p.chi) continue;
+        const Edge& e = s.edges[p.e];
+        if (e.dir == 0 || p.ka > p.kb) continue;
+        lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
+        left_in |= uint16_t(1u << i);
+      }
+      LaneEdge le[12];
+      int nle = 0;
+      alignas(64) int32_t wl[64];
+      const int32_t* basep = acc;
+      bool copied = false;
+      for (const RE* p = rb; p < rend; ++p) {
+        const Edge& e = s.edges[p->e];
+        if (e.dir == 0 || p->ka > p->kb || c < p->clo) continue;
+        if (c > p->chi) continue;
+        const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
+        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
+        if (small && F <= -kLaneDecide) continue;
+        if (!small) {
+          if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
+          for (int k = p->ka; k <= p->kb; ++k)
+            if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
+          continue;
+        }
+        const bool all = F >= kLaneDecide;
+        le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p->ka, p->kb, all ? 1 : 0};
+      }
+      const uint64_t M = lk->mask(basep, le, nle, ee.rule);
+      append_mask(rec, cx, M);
+    }
+  }
+
+  // One edge's part of a pixel's winding integral (2^16 a pixel; the model's, for an edge meeting the pixel row).
+  static int64_t area_part(const Edge& e, int64_t Xp0, int64_t Xp1, int64_t Yp0, int64_t Yp1) {
+    const int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
+    if (ya >= yb) return 0;
+    const int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
+    const int64_t lo = std::min(na, nb), hi = std::max(na, nb);
+    if (hi <= Xp0 * e.dy) return (yb - ya) * kAreaUnit;
+    if (lo >= Xp1 * e.dy) return 0;
+    const float sl = float(e.dx) / float(e.dy);
+    float xa, xb;
+    if (ya - e.yt <= e.yt + e.dy - yb) {
+      const float x0 = float(e.xt - Xp0);
+      xa = x0 + float(ya - e.yt) * sl;
+      xb = x0 + float(yb - e.yt) * sl;
+    } else {
+      const float x1 = float(e.xt + e.dx - Xp0);
+      xa = x1 - float(e.yt + e.dy - ya) * sl;
+      xb = x1 - float(e.yt + e.dy - yb) * sl;
+    }
+    const float h = float(yb - ya) * kInvGrid;
+    const float v = h * area_right(xa * kInvGrid, xb * kInvGrid, 0.f);
+    return int64_t(std::floor(v * 65536.f + 0.5f));
+  }
+
+  void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
+             const CpuResources& resources, CpuStep& out, CpuProfile* profile) {
+    Clock::time_point start;
+    if (profile) start = Clock::now();
+    if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
+        !(tolerance > 0 && tolerance <= curve::kMaxDeviceTolerance) ||
+        !(fw > 0 && std::isfinite(fw)) || step.draws.size() > size_t(kIndexMask) + 1)
+      throw std::invalid_argument("coverage2d: invalid frame extent, draw index or tolerance");
+    const int TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
+    const int WA = (W + 63) / 64 * 64, HA = (H + 3) / 4 * 4;
+    const float b = guard_band(WA, HA);
+    const Grid grid{{-b, -b, float(WA) + b, float(HA) + b}, {-1, -1, float(WA + 1), float(HA + 1)}};
+    const float scale = float(W) / fw;
+    const curve::Affine view{scale, 0, 0, -scale, float(W)*.5f, float(H)*.5f};
+    out.width_ = W;
+    out.height_ = H;
+
+    std::map<ir::Hash, scene::Path32> decoded;
+    std::vector<Input> inputs;
+    inputs.reserve(step.draws.size());
+    for (auto d : step.draws) {
+      if (!scene::composed_shows(*d, step.header)) continue;  // N1's composed draw indices
+      const auto& ref = d->geometry;
+      const scene::Path32* path = ref.path.get();
+      const bool clear = d->color[3] * d->opacity == 0;  // values are checked below
+      if (clear) path = nullptr;
+      else if (ref.kind == scene::GeometryRef::Kind::Resource) {
+        auto [it, inserted] = decoded.try_emplace(ref.hash);
+        if (inserted) it->second = resource_path(resources, ref.hash);
+        path = &it->second;
+      }
+      if (!path && !clear) throw std::invalid_argument("coverage2d: missing Path32");
+      inputs.push_back({d, path});
+    }
+    const size_t ND = inputs.size();
+    if (draws.size() < ND) draws.resize(ND);
+    if (heads.size() < ND) heads.resize(ND);
+    out.paints_.resize(ND);
+    const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
+    for (auto& s : scratch) s.entries = 0;
+    pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
+      const size_t begin = size_t(ch) * grain;
+      for (size_t i = begin; i < std::min(ND, begin + grain); ++i) {
+        auto& w = draws[i];
+        const auto& d = *inputs[i].draw;
+        const auto* p = inputs[i].path;
+        const auto& c = d.color;
+        for (float v : {c[0], c[1], c[2], c[3], d.opacity})  // false for NaN; replay's to_fixed needs the range
+          if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
+        const float a = c[3] * d.opacity;
+        out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
+        w.visible = false;
+        if (!p) continue;
+        // Path::from checks a stroke's path in outline().
+        if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
+        if (p->verbs.empty()) continue;
+        w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
+        w.opaque = a == 1;
+        const auto transform = view * affine(scene::composed_transform(d, step.header));
+        if (d.stroke) {
+          auto stroke = outline(d, *p, transform, scene::composed_width(d, step.header) * scale, tolerance);
+          geometry(stroke, {}, w, grid, TX, TY, tolerance, scratch[tid]);
+        } else geometry(*p, transform, w, grid, TX, TY, tolerance, scratch[tid]);
+        heads[i] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
+        scratch[tid].entries += w.visible ? w.ents.size() : 0;
+      }
+    });
+    if (profile) {
+      profile->geometry_ns = nanos(start);
+      start = Clock::now();
+    }
+    // per tile row the draws reaching it, in paint order (chunks of draws counted and scattered in parallel); per
+    // tile its entries in paint order and its cost (in-list segments), built in parallel by tile row
+    size_t entries = 0;
+    for (const auto& s : scratch) entries += s.entries;
+    // Waking the team four times costs more than listing a small frame.
+    const bool wide = entries >= 4096;
+    const auto spread = [&](int n, auto&& f) {
+      if (wide) return pool.parallel_for(n, f);
+      for (int i = 0; i < n; ++i) f(i, 0);
+    };
+    const int nch = wide ? std::max(1, std::min(int((ND + 255) / 256), pool.size() * 4)) : 1;
+    band_cnt.assign(size_t(nch) * size_t(TY), 0);
+    spread(nch, [&](int ch, int) {
+      const size_t b = ND * size_t(ch) / size_t(nch), e = ND * size_t(ch + 1) / size_t(nch);
+      uint32_t* cnt = band_cnt.data() + size_t(ch) * size_t(TY);
+      for (size_t i = b; i < e; ++i)
+        if (draws[i].visible)
+          for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) ++cnt[r];
+    });
+    band_first.assign(size_t(TY) + 1, 0);
+    {
+      uint32_t a = 0;
+      for (int r = 0; r < TY; ++r) {
+        band_first[size_t(r)] = a;
+        for (int ch = 0; ch < nch; ++ch) {
+          uint32_t& x = band_cnt[size_t(ch) * size_t(TY) + size_t(r)];
+          const uint32_t v = x;
+          x = a;  // the chunk's cursor in band r
+          a = checked(size_t(a) + v);
+        }
+      }
+      band_first[size_t(TY)] = a;
+      band_draws.resize(a);
+    }
+    spread(nch, [&](int ch, int) {
+      const size_t b = ND * size_t(ch) / size_t(nch), e = ND * size_t(ch + 1) / size_t(nch);
+      uint32_t* at = band_cnt.data() + size_t(ch) * size_t(TY);
+      for (size_t i = b; i < e; ++i)
+        if (draws[i].visible)
+          for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) band_draws[at[r]++] = uint32_t(i);
+    });
+    const size_t NT = size_t(TX) * size_t(TY);
+    // per tile row, in one pass of its own: its tiles' entries counted, placed (band-local offsets) and costed
+    tile_first.resize(NT + 1);
+    tile_cost.resize(NT);
+    band_total.assign(size_t(TY), 0);
+    if (band_ents.size() < size_t(TY)) band_ents.resize(size_t(TY));
+    if (band_busy.size() < size_t(TY)) band_busy.resize(size_t(TY));
+    if (band_at.size() < size_t(TY)) band_at.resize(size_t(TY));
+    band_hist.resize(size_t(TY) * 34);
+    spread(TY, [&](int r, int) {
+      band_busy[size_t(r)].clear();
+      std::fill_n(band_hist.data() + size_t(r) * 34, 34, 0u);
+      if (band_first[size_t(r)] == band_first[size_t(r) + 1]) return;  // nothing reads its tiles
+      uint32_t* first = tile_first.data() + size_t(r) * size_t(TX);
+      std::fill(first, first + TX, 0u);
+      for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
+        const DrawHead& h = heads[band_draws[k]];
+        const uint32_t* er = h.ent_row + (r - h.ty0);
+        for (uint32_t q = er[0]; q < er[1]; ++q) ++first[h.ents[q].col];
+      }
+      uint32_t a = 0;
+      for (int cc = 0; cc < TX; ++cc) {
+        const uint32_t v = first[cc];
+        first[cc] = a;
+        a = checked(size_t(a) + v);
+      }
+      std::vector<Entry>& be = band_ents[size_t(r)];
+      be.resize(a);
+      std::vector<uint32_t>& at = band_at[size_t(r)];
+      at.assign(first, first + TX);
+      uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
+      std::fill(cost, cost + TX, 0u);
+      for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
+        const uint32_t di = band_draws[k];
+        const DrawHead& h = heads[di];
+        const uint32_t* er = h.ent_row + (r - h.ty0);
+        for (uint32_t q = er[0]; q < er[1]; ++q) {
+          const DrawW::Ent& en = h.ents[q];
+          be[at[en.col]++] = {di, en.cnt, h.pseg + en.first, en.bd, h.rule, h.opaque, en.cnt > 0};
+          cost[en.col] = checked(size_t(cost[en.col]) + 4 + en.cnt);
+        }
+      }
+      band_total[size_t(r)] = a;
+      std::vector<uint32_t>& bb = band_busy[size_t(r)];
+      uint32_t* hist = band_hist.data() + size_t(r) * 34;
+      for (int cc = 0; cc < TX; ++cc)
+        if (cost[cc]) bb.push_back(uint32_t(cc)), ++hist[33 - std::bit_width(cost[cc])];
+    });
+    // the busy tiles, heaviest first: a counting sort on the cost's bit width, descending, stable in tile order
+    // (bucket, then tile row, then column); bucket offsets per row by one small serial prefix, placed per row
+    size_t busy = 0;
+    for (int k = 0; k < 34; ++k)
+      for (int r = 0; r < TY; ++r) {
+        uint32_t& h = band_hist[size_t(r) * 34 + size_t(k)];
+        const uint32_t v = h;
+        h = uint32_t(busy);
+        busy += v;
+      }
+    order.resize(busy);
+    spread(TY, [&](int r, int) {
+      uint32_t* hist = band_hist.data() + size_t(r) * 34;
+      const uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
+      for (uint32_t cc : band_busy[size_t(r)]) {
+        const int t = r * TX + int(cc);
+        order[hist[33 - std::bit_width(cost[cc])]++] = t;
+      }
+    });
+
+    if (profile) {
+      profile->lists_ns = nanos(start);
+      profile->tile_ns.assign(NT, 0);
+      start = Clock::now();
+    }
+    const bool keyed = out.keyed_;
+    const Key seed = keyed ? frame_seed(W, H, tolerance, sxq, syq, pos) : Key{};
+    out.index_.resize(NT);
+    owner.resize(NT);
+    for (auto& s : scratch) s.region.clear();
+    if (keyed) {
+      size_empty_keys(TX, TY);
+      for (size_t t = 0; t < NT; ++t)  // coverage writes the busy tiles' own
+        for (size_t l = 0; l < seed.size(); ++l) out.index_[t].key[l] = seed[l] + empty_keys[t][l];
+    }
+    pool.parallel_for(int(busy), [&](int k, int tid) {
+      int t = order[k];
+      owner[t] = tid;
+      Clock::time_point tile;
+      if (profile) tile = Clock::now();
+      coverage(t, TX, W, H, keyed ? &seed : nullptr, scratch[tid], out.index_[t]);
+      if (profile) profile->tile_ns[t] = nanos(tile);
+    });
+
+    if (profile) {
+      profile->tiles_ns = nanos(start);
+      start = Clock::now();
+    }
+    // Pack once into the frame's own region, in stable tile order. The
+    // worker's staging, paths and team are not part of the frame.
+    targets.resize(NT);
+    uint32_t at = 0;
+    for (int r = 0; r < TY; ++r)
+      for (uint32_t c : band_busy[size_t(r)]) {
+        const size_t t = size_t(r) * size_t(TX) + c;
+        targets[t] = at;
+        at = checked(size_t(at) + out.index_[t].length);
+      }
+    out.word_count_ = at;
+    out.words_ = std::make_unique_for_overwrite<uint32_t[]>(at);
+    auto pack = [&](int r, int) {
+      for (uint32_t c : band_busy[size_t(r)]) {  // an empty tile's offset stays zero
+        const size_t t = size_t(r) * size_t(TX) + c;
+        auto& ix = out.index_[t];
+        std::memcpy(out.words_.get() + targets[t], scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
+        ix.offset = targets[t];
+      }
+    };
+    if (at >= 65536) pool.parallel_for(TY, pack);
+    else for (int r = 0; r < TY; ++r) pack(r, 0);
+    if (profile) {
+      profile->pack_ns = nanos(start);
+      start = Clock::now();
+      profile->key_replay_ns = 0;
+      if (!keyed) return;
+      pool.parallel_for(int(busy), [&](int k, int) {  // coverage's own schedule
+        const int t = order[k];
+        if (tile_key(seed, t % TX, t / TX, surviving(t, TX)) != out.index_[t].key)
+          throw std::logic_error("coverage2d: key replay differs");
+      });
+      profile->key_replay_ns = nanos(start);
+    }
+  }
+};
+
+CpuExecutor::CpuExecutor(int threads) : impl_(std::make_unique<Impl>(threads)) {}
+CpuExecutor::~CpuExecutor() = default;
+
+struct CpuFrame::Impl {
+  struct Slot {
+    std::once_flag once;
+    std::atomic<bool> ready{false};
+    CpuStep value;
+  };
+  std::shared_ptr<const scene::FrameDescription> frame;
+  int width, height;
+  float tolerance;
+  Keys keys;
+  CpuResources resources;
+  std::unique_ptr<Slot[]> steps;
+  std::atomic<size_t> retained{0};
+};
+
+CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
+                   CpuResources resources, float tolerance, Keys keys) : impl_(std::make_unique<Impl>()) {
+  if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
+  impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
+  impl_->frame = std::move(f);
+  impl_->width = width;
+  impl_->height = height;
+  impl_->tolerance = tolerance;
+  impl_->keys = keys;
+  impl_->resources = std::move(resources);
+}
+
+CpuFrame::~CpuFrame() = default;
+
+const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* profile) const & {
+  auto& f = *impl_;
+  const auto& overlay = f.frame->overlay.at(step);
+  if (!overlay) throw std::invalid_argument("coverage2d: missing overlay step");
+  auto& slot = f.steps[step];
+  std::call_once(slot.once, [&] {
+    CpuStep value;
+    value.keyed_ = f.keys == Keys::Write;
+    worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources, value, profile);
+    f.retained += value.index_.capacity()*sizeof(Index) + size_t(value.word_count_)*sizeof(uint32_t)
+                  + value.paints_.capacity()*sizeof(Paint);
+    slot.value = std::move(value);
+    slot.ready.store(true, std::memory_order_release);
+  });
+  return slot.value;
+}
+
+const CpuStep& CpuFrame::prepared(size_t step) const & {
+  if (step >= impl_->frame->overlay.size()) throw std::out_of_range("coverage2d: no such step");
+  const auto& slot = impl_->steps[step];
+  if (!slot.ready.load(std::memory_order_acquire)) throw std::logic_error("coverage2d: step not prepared");
+  return slot.value;
+}
+
+size_t CpuFrame::retained_bytes() const {
+  return sizeof(*this) + sizeof(Impl) + impl_->frame->overlay.size()*sizeof(Impl::Slot) + impl_->retained.load();
+}
+
+CpuBytes CpuStep::bytes() const {
+  return {view().index.size_bytes(), view().words.size_bytes(), paints().size_bytes()};
+}
+
+void CpuStep::copy_to(std::span<std::byte> index, std::span<std::byte> words, std::span<std::byte> paint) const {
+  const auto n = bytes();
+  if (index.size() < n.index || words.size() < n.words || paint.size() < n.paint)
+    throw std::invalid_argument("coverage2d: short stream");
+  if (n.index) std::memcpy(index.data(), index_.data(), n.index);
+  if (n.words) std::memcpy(words.data(), words_.get(), n.words);
+  if (n.paint) std::memcpy(paint.data(), paints_.data(), n.paint);
+}
+
+Overlay CpuStep::finish() const { return replay(view(), paints()); }
+
+}  // namespace palladion::render::coverage2d

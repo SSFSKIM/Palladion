@@ -13,6 +13,7 @@ include(cmake/Palladion.cmake)
 set(PALLADION_DIRECTORIES
   tools/shaders                                     # K2
   cpp/ir cpp/eval                                   # K1
+  cpp/pywire                                        # the SDK's compiled wire writer (edit-preview)
   cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
@@ -31,6 +32,7 @@ set(PALLADION_DIRECTORIES
   cpp/daemon/core cpp/daemon/ipc                    # K3
   cpp/daemon/jobs cpp/daemon/lint cpp/daemon/cli    # K9
   rust/palladion_typeset                            # K3
+  rust/palladion_vector                             # C2
   shaders/common                                    # K2
   shaders/gpu                                       # N2
   shaders/graph                                     # N3 (C12)
@@ -44,6 +46,7 @@ set(PALLADION_DIRECTORIES
   shaders/expr                                      # K8
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
+  tests/fuzz                                        # C9
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
   perf                                              # K9

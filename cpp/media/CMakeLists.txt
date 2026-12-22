@@ -8,6 +8,11 @@
 pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp)
 target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
+# Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
+# native command line links it.
+pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp PUBLIC_DEPS pld_media_io)
+target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
 set(_media_sources src/convert.cpp src/readback.cpp src/sink.cpp)
 if(APPLE)
   list(APPEND _media_sources src/vt_sink.mm)
@@ -33,8 +38,24 @@ else()
   endif()
 endif()
 
+# HEVC repeat pictures (C12 N4): a bitstream library alone, without a device, an encoder or a file. Its test decodes with
+# the pinned ffmpeg; pld-hevc-repeats rewrites a file, times the writer and counts its allocations.
+pld_library(pld_hevc_repeats SOURCES src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_syntax.cpp)
+target_compile_options(pld_hevc_repeats PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+pld_test(pld_hevc_repeats_test SOURCES tests/hevc_repeats_test.cpp DEPS pld_hevc_repeats)
+target_compile_definitions(pld_hevc_repeats_test PRIVATE
+  PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
+add_executable(pld-hevc-repeats tools/pld_hevc_repeats.cpp)
+target_compile_options(pld-hevc-repeats PRIVATE -Wall -Wextra)
+target_link_libraries(pld-hevc-repeats PRIVATE pld_hevc_repeats)
+
 # Without a GPU: the colour tags, the bitstream framing, the child process.
 pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
+
+# Assembly, without a GPU: the caption rules, the loudness meter against ffmpeg's, and whole files made with the pinned
+# ffmpeg and read back.
+pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
+  DEPS pld_media_assembly)
 
 # encode-check (FD12's standing gate) and the GPU tests: run by the encode-check job (ci/jobs.d/k7.toml) through
 # tests/run_encode_check.sh, one process per backend under its validation. Not a ctest: it needs a GPU, its validation

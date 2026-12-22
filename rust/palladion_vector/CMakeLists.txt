@@ -1,0 +1,16 @@
+# rust/palladion_vector/ — owner C2: shape operations on curves (and SVG import, as it lands). A Rust
+# library and the tool pld-vector; no C++ links it yet (Cargo.toml says how the daemon will).
+#
+# Its own cargo commands and target directory: pld_rust_staticlib keeps one crate's prebuilt state in
+# build/<preset>/cargo, and a second crate there would remove palladion_typeset's files.
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  find_program(PALLADION_CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+  set(_cargo "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-vector"
+    "${PALLADION_CARGO}" test --quiet --locked --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml")
+  add_custom_target(pld_vector ALL
+    COMMAND ${_cargo} --no-run
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "cargo test --no-run palladion_vector"
+    VERBATIM)
+  add_test(NAME pld_vector_rust_tests COMMAND ${_cargo} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
