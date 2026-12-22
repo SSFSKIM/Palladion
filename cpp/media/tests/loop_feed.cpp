@@ -4,8 +4,11 @@
 #include "palladion/gpu/gpu.h"
 #include "palladion/render/loop/outputs.h"
 
-#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 namespace palladion::media::loopfeed {
 
@@ -73,23 +76,37 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
     const auto sink = createLoopEncoderSink(encoder_, o, failure);
     if (!sink) return 0;
     sink_ = sink;
-    std::atomic<uint32_t> early{0};
-    sink->onRelease([&](uint32_t i) { early += sink->surface(i)->state() != gpu::SurfaceState::Free; });
+    // The ring as the loop keeps it: a surface is written again only once its release was announced.
+    std::mutex m;
+    std::condition_variable freed;
+    std::vector<uint32_t> ready;
+    for (uint32_t i = 0; i < sink->ring(); ++i) ready.push_back(i);
+    wokenEarly_ = 0;
+    sink->onRelease([&](uint32_t i) {
+        std::lock_guard l(m);
+        wokenEarly_ += sink->surface(i)->state() != gpu::SurfaceState::Free;
+        ready.push_back(i);
+        freed.notify_one();
+    });
     const size_t size = size_t(format_.width) * format_.height * 3 / 2;
     const uint32_t frames = uint32_t(nv12.size() / size);
     std::string broken;
     for (uint32_t f = 0; f < frames && broken.empty(); ++f) {
-        // A free surface, as the loop finds one: when there is none, the encoder is made to let go of its oldest.
+        // Where there is none, the encoder is made to let go of its oldest.
         int32_t free = -1;
-        for (bool more = true; free < 0;) {
-            for (uint32_t i = 0; i < sink->ring() && free < 0; ++i)
-                if (sink->surface(i)->state() == gpu::SurfaceState::Free) free = int32_t(i);
-            if (free >= 0 || !more) break;
-            more = sink->drain();  // false also when the last surface came back just before: look once more
-        }
-        if (free < 0) {
-            broken = "the encoder let go of nothing";
-            break;
+        {
+            std::unique_lock l(m);
+            if (ready.empty()) {
+                l.unlock();
+                sink->drain();  // false also when the last surface came back just before, so only the wait below decides
+                l.lock();
+            }
+            if (!freed.wait_for(l, std::chrono::seconds(10), [&] { return !ready.empty(); })) {
+                broken = "the encoder let go of nothing";
+                break;
+            }
+            free = int32_t(ready.front());
+            ready.erase(ready.begin());
         }
         const auto frame = [&](uint32_t n) { return nv12.subspan(n * size, size); };
         if (fault != Fault::NeverWritten && !write(*device_, uint32_t(free), frame(f))) broken = why_;
@@ -105,7 +122,6 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
     }
     const uint32_t written = sink->finish();
     *failure = broken.empty() ? sink->failure() : broken;
-    wokenEarly_ = early;
     mostQueued_ = sink->stats().mostQueued;
     sink_.reset();
     return written;

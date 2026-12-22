@@ -58,9 +58,14 @@ inline graph::BuildResult picture_graph(const graph::RegistrySnapshot& s, const 
       b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.f, 0.f, 0.f}), graph::Value::f32s(size)},
             {{graph::Input::absent()}, {graph::Input::absent()}});
   b.picture(comp);
-  for (graph::OutputKind k : kinds)
-    for (std::uint32_t i = 0; i < each; ++i)
-      b.root(graph::RootKind::Output, b.add(graph::output_kind_id(k), {}, {{graph::Input::of(comp)}}));
+  for (std::uint32_t i = 0; i < each; ++i) {  // equal nodes are one node, so each further root has a picture of its own
+    const graph::NodeRef picture =
+        i ? b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.f, 0.f, float(i)}), graph::Value::f32s(size)},
+                  {{graph::Input::absent()}, {graph::Input::absent()}})
+          : comp;
+    for (graph::OutputKind k : kinds)
+      b.root(graph::RootKind::Output, b.add(graph::output_kind_id(k), {}, {{graph::Input::of(picture)}}));
+  }
   if (cache_write)
     b.root(graph::RootKind::CacheWrite,
            b.add(graph::output_kind_id(graph::OutputKind::Rgba8), {}, {{graph::Input::of(comp)}}));
