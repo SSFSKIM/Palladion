@@ -537,9 +537,8 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   auto preset = graph::resolve_preset(input, *registry, o.cls, gpu::trace::factsFor(o.cls), &why);
   EXPECT_TRUE(preset) << why;
   auto device = gpu::trace::TraceDevice::running(o.cls);
-  auto store = std::make_shared<PreloadedStore>(*device);
-  store->load(*scene);
-  store->seal();
+  loop::Engine engine(*device, {});
+  auto store = engine.residents();
   const auto count = std::uint32_t(frames.size());
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
                        std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
