@@ -468,13 +468,16 @@ PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_palladion_wire", nullptr, -1,
 
 }  // namespace
 
-PyMODINIT_FUNC PyInit__palladion_wire() {
+static PyObject* load() {
   PyObject* python = PyImport_ImportModule("flatbuffers.builder");
   if (!python) return nullptr;
   static constexpr const char* kNames[] = {"IsNestedError", "IsNotNestedError", "OffsetArithmeticError",
                                            "StructIsNotInlineError", "BuilderSizeError", "BuilderNotFinishedError"};
   for (std::size_t i = 0; i < errors.size(); ++i)
-    if (!(errors[i] = PyObject_GetAttrString(python, kNames[i]))) return nullptr;
+    if (!(errors[i] = PyObject_GetAttrString(python, kNames[i]))) {
+      Py_DECREF(python);
+      return nullptr;
+    }
   Py_DECREF(python);
   PyObject* numpy = PyImport_ImportModule("numpy");
   if (!numpy) return nullptr;
@@ -488,6 +491,15 @@ PyMODINIT_FUNC PyInit__palladion_wire() {
       PyModule_AddStringConstant(m, "schema_module", kSchemaModule)) {
     Py_DECREF(m);
     return nullptr;
+  }
+  return m;
+}
+
+PyMODINIT_FUNC PyInit__palladion_wire() {
+  PyObject* const m = load();
+  if (!m) {  // the classes it had taken by then go back
+    for (PyObject*& e : errors) Py_CLEAR(e);
+    Py_CLEAR(ndarray);
   }
   return m;
 }

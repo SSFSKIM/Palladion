@@ -88,6 +88,10 @@ TEST(WireBuilder, Refusals) {
   refuses(Kind::Size, [] { Builder(8).start_vector(8, std::size_t(1) << 60, 8); });
   refuses(Kind::Nested, [] { Builder b(8); b.start_object(1); b.string({}); });
   refuses(Kind::NotNested, [] { Builder b(8); b.start_object(1); b.slot(1); });
+  refuses(Kind::Size, [] { Builder(~std::size_t(0)); });  // refused before it is allocated
+  refuses(Kind::Offset, [] { Builder(8).finish(0, as_bytes("seventeen letters")); });
+  refuses(Kind::Offset, [] { Builder(8).scalar_vector(Bytes(8), 0); });
+  refuses(Kind::Offset, [] { Builder(8).scalar_vector(Bytes(9), 8); });
   refuses(Kind::StructNotInline, [] { Builder b(8); b.start_object(1); b.prepend(1.0); b.struct_slot(0, 4); });
   EXPECT_THROW(
       {

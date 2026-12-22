@@ -1,6 +1,7 @@
 """The compiled wire writer against flatbuffers' Python Builder: the same calls, the same bytes or the same refusal; and
 which of the two a process gets (`palladion.ir.builder`)."""
 
+import hashlib
 import os
 import random
 import subprocess
@@ -170,12 +171,31 @@ def test_none_built(unchosen, tmp_path, capfd):
     assert capfd.readouterr() == ("", "")  # the run's report says it; the author's terminal does not
 
 
-def test_one_built_from_another_schema(compiled, unchosen, tmp_path):
-    other = tmp_path / "schema_fb.py"
-    other.write_bytes(Path(fb.__file__).read_bytes() + b"\n")
-    unchosen.setattr(fb, "__file__", str(other))
+def test_one_built_from_another_schema(compiled, unchosen):
+    unchosen.setattr(W, "SCHEMA", hashlib.sha256(Path(fb.__file__).read_bytes() + b"\n").hexdigest())
     assert W._choose() is flatbuffers.Builder
     assert "built from another schema_fb.py" in W.report()["reason"]
+
+
+def test_a_schema_regenerated_under_a_running_process(compiled, tmp_path):
+    """The fields a process writes are the ones it loaded, so the file as it is by its first wire decides nothing."""
+    code = f"""
+from pathlib import Path
+from palladion.ir import builder as W, schema_fb
+new = Path({str(tmp_path)!r}) / "schema_fb.py"
+new.write_text("# regenerated")
+schema_fb.__file__ = str(new)
+W._choose()
+assert W.report() == {{"writer": "compiled"}}, W.report()
+"""
+    env = {k: v for k, v in os.environ.items() if k != "PALLADION_WIRE_WRITER"}
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_an_impossible_size(compiled):
+    for size in (-1, 2**31 + 1, 2**62):
+        with pytest.raises(flatbuffers.builder.BuilderSizeError):
+            compiled.Builder(size)
 
 
 def test_one_that_does_not_load(unchosen, tmp_path):

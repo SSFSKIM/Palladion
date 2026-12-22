@@ -27,6 +27,9 @@ from . import schema_fb
 
 NAME = "_palladion_wire"
 DIRECTORY = Path(__file__).resolve().parents[3] / "build" / "release" / "python"
+# Read as the module is loaded, not at the first wire: a build that regenerates the schema in between leaves this process
+# with the old field numbers, and its compiled writer has the new ones.
+SCHEMA = hashlib.sha256(Path(schema_fb.__file__).read_bytes()).hexdigest()
 
 _lock = threading.Lock()
 _make = None  # the chosen writer's builder class, once chosen
@@ -48,7 +51,7 @@ def _compiled(directory: Path):
         loader.exec_module(module)
     except ImportError as e:
         return None, f"the compiled writer at {path} does not load: {e}"
-    if module.schema_module != hashlib.sha256(Path(schema_fb.__file__).read_bytes()).hexdigest():
+    if module.schema_module != SCHEMA:
         return None, f"the compiled writer at {path} was built from another schema_fb.py: build the release preset again"
     return module, ""
 

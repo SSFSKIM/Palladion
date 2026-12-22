@@ -1,15 +1,22 @@
 #include "palladion/pywire/builder.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace palladion::pywire {
 
 using Kind = BuilderError::Kind;
 
-Builder::Builder(std::size_t initial) : buf_(initial), head_(initial) {
-  if (initial > kMaxSize)
+namespace {
+// Before the storage is asked for.
+std::size_t allowed(std::size_t initial) {
+  if (initial > Builder::kMaxSize)
     throw BuilderError(Kind::Size, "flatbuffers: Cannot create Builder larger than 2 gigabytes.");
+  return initial;
 }
+}  // namespace
+
+Builder::Builder(std::size_t initial) : buf_(allowed(initial)), head_(initial) {}
 
 void Builder::require_nested(bool want) const {
   if (nested_ == want) return;
@@ -44,6 +51,7 @@ void Builder::pad(std::size_t n) {
 }
 
 void Builder::raw(std::span<const std::uint8_t> data) {
+  if (data.size() > head_) throw BuilderError(Kind::Offset, "flatbuffers: more bytes than the space prepared for them");
   head_ -= data.size();
   std::copy(data.begin(), data.end(), buf_.begin() + std::ptrdiff_t(head_));
 }
@@ -136,12 +144,16 @@ Builder::Offset Builder::bytes(std::span<const std::uint8_t> data, std::size_t t
 }
 
 Builder::Offset Builder::scalar_vector(std::span<const std::uint8_t> data, std::size_t element) {
+  if (!std::has_single_bit(element) || data.size() % element)
+    throw BuilderError(Kind::Offset, "flatbuffers: the bytes are not whole elements of a scalar's size");
   start_vector(element, data.size() / element, element);
   raw(data);
   return end_vector();
 }
 
 std::size_t Builder::finish(Offset root, std::span<const std::uint8_t> identifier) {
+  if (!identifier.empty() && identifier.size() != 4)
+    throw BuilderError(Kind::Offset, "flatbuffers: a file identifier is four bytes");
   prep(minalign_, identifier.empty() ? 4 : 8);
   if (!identifier.empty()) {
     prep(4, 4);
