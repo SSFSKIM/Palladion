@@ -41,9 +41,6 @@
 //   value the clip has once the bake exists, where clip_memo would refuse.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
-// - Runtime inputs: one in an expression is refused where that expression is used;
-//   one reached through reads, where the read leads, so the diagnostic names the node
-//   and property that hold it with the chain of reads from the query.
 // - The transform (run_step): local_transform's T * R * Rz(angle) * S, a layout
 //   origin added to its translation (at each frame of the range the travel over it,
 //   from + (to - from) * rate(p) with p and the rate as intervals, else the pose in
@@ -251,14 +248,11 @@ struct RangeValue {
 struct Source {
   RangeValue v;
   std::vector<std::uint32_t> live, captured;  // the reads it reaches (Composition.reads)
-  bool input = false;    // a runtime input in its own expression: refused where it is used
-  bool through = false;  // one reached through its reads: refused where that read leads
 };
 
 /// What a clip's own expressions reach.
 struct ClipInfo {
   std::vector<std::uint32_t> live, captured;
-  bool input = false, through = false;
   std::string what;  // "Node (node 3).translation clip 1"
 };
 
@@ -409,11 +403,8 @@ struct RangeEvaluator::Impl {
   const S::ScenePackage* pkg = nullptr;
   const S::Composition* comp = nullptr;
   FrameGrid grid{1, 1};
-  std::vector<double> inputs;  // each slot's default: the values a SceneEvaluator takes
-  std::vector<Interval> input_box;
   Graph graph;
   std::vector<NodeFacts> facts;    // validate()'s
-  std::vector<NodeFacts> through;  // facts_through_reads': a runtime input reached through reads
   std::vector<NodeInfo> nodes;
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<TrackInfo> tracks;
@@ -546,11 +537,6 @@ struct RangeEvaluator::Impl {
         return true;
     }
   }
-  bool runtime_input(ir::Diagnostics& d, std::uint32_t node, const std::string& what) const {
-    return refuse(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), node,
-                  name(node) + ": " + what + " depends on a runtime input, and a range at build has no slider's value");
-  }
-
   // ---------------------------------------------------------------- creation
 
   bool prepare(ir::Diagnostics& d);
@@ -559,7 +545,7 @@ struct RangeEvaluator::Impl {
   std::shared_ptr<const Program> compile(std::span<const std::uint32_t> outputs, std::uint32_t params,
                                          const std::string& what, std::uint32_t node, ir::Diagnostics& d) {
     std::string error;
-    auto p = Program::compile(graph, outputs, params, std::uint32_t(inputs.size()), error);
+    auto p = Program::compile(graph, outputs, params, error);
     if (!p) {
       invalid(d, node, what + ": " + error);
       return nullptr;
@@ -567,12 +553,8 @@ struct RangeEvaluator::Impl {
     return std::make_shared<const Program>(std::move(*p));
   }
   void reached(std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& live,
-               std::vector<std::uint32_t>& captured, bool& input, bool& input_through) const {
+               std::vector<std::uint32_t>& captured) const {
     for (std::uint32_t r : reads_of(graph, outputs)) (reads[r].captured ? captured : live).push_back(r);
-    for (std::uint32_t o : outputs) {
-      input = input || facts[o].has_runtime_input;
-      input_through = input_through || through[o].has_runtime_input;
-    }
   }
   /// A travel row checked and prepared: frames in order and in range, from and to
   /// finite, its rate a program of progress alone.
@@ -605,7 +587,7 @@ struct RangeEvaluator::Impl {
   static std::int64_t self_of(std::uint32_t k, std::uint32_t c) { return (std::int64_t(k) << 32) | c; }
   /// Whether what a value read in that state depends on is what a range over it would
   /// enclose, with the same refusals: the clips selected there (a Spring, a warp, a
-  /// runtime input, a tie), the geometry and transforms a box or world read reaches.
+  /// tie), the geometry and transforms a box or world read reaches.
   /// Values are not compared: at an instant they are the evaluator's.
   bool instant_read(std::uint32_t r, const At& at, ir::Diagnostics& d) const;
   bool instant_property(std::uint32_t node, S::PropertyId id, const At& at, ir::Diagnostics& d) const;
@@ -770,17 +752,15 @@ bool RangeEvaluator::Impl::make_source(S::Value type, const void* v, std::uint32
         if (x >= graph.nodes.size()) return invalid(d, node, what + ": an expression node out of range");
       auto program = compile(outputs, params, what, node, d);
       if (!program) return false;
-      reached(outputs, out.live, out.captured, out.input, out.through);
+      reached(outputs, out.live, out.captured);
       bool varies = false;  // Preparer::varies: Time or a read, from the graph's own facts
       for (std::uint32_t x : outputs) {
         varies = varies || facts[x].has_time || facts[x].has_read;
       }
       if (varies)
         out.v.program = std::move(program);
-      else if (out.input)  // never a slot's default: NaN, and refused wherever it is used
-        out.v.values.fill(std::numeric_limits<double>::quiet_NaN());
       else  // evaluated once, as the evaluator does
-        program->evaluate(Point{0.0, inputs, {}, {}}, std::span<double>(out.v.values.data(), components));
+        program->evaluate(Point{0.0, {}, {}}, std::span<double>(out.v.values.data(), components));
       return true;
     }
     case S::Value::FromCurrent:
@@ -809,11 +789,11 @@ bool RangeEvaluator::Impl::travel(std::uint32_t node, std::int64_t start, std::i
   out.to = {to->x(), to->y()};
   if (rate != kNone) {
     if (rate >= graph.nodes.size()) return invalid(d, node, what + ": its rate is out of range");
-    if (facts[rate].has_read || facts[rate].has_runtime_input || through[rate].has_runtime_input)
-      return invalid(d, node, what + ": its rate reads a node or a runtime input (a baked sink's reads nothing)");
+    if (facts[rate].has_read)
+      return invalid(d, node, what + ": its rate reads a node (a baked sink's reads nothing)");
     const std::uint32_t outputs[1] = {rate};
     std::string error;
-    auto p = Program::compile(graph, outputs, 1, std::uint32_t(inputs.size()), error);
+    auto p = Program::compile(graph, outputs, 1, error);
     if (!p) return invalid(d, node, what + " rate: " + error);
     out.rate = std::make_shared<const Program>(std::move(*p));
   }
@@ -909,9 +889,6 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           for (std::uint32_t x : outputs) {
             if (x >= graph.nodes.size())
               return refused(ir::code("PACKAGE_INVALID"), "its curve names an expression node out of range");
-            if (facts[x].has_runtime_input || through[x].has_runtime_input)
-              return refused(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
-                             "a function curve that reads a runtime input, which a range at build has no value of");
             if (facts[x].has_time)
               return refused(ir::code("LAYOUT_UNSUPPORTED"),
                              "a function curve that reads time: its chords move, and are not enclosed");
@@ -923,7 +900,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           if (!std::isfinite(c.t_min()) || !std::isfinite(c.t_max()))
             return refused(ir::code("PACKAGE_INVALID"), "its curve's parameter range is not finite");
           std::string error;
-          auto program = Program::compile(graph, outputs, 1, std::uint32_t(inputs.size()), error);
+          auto program = Program::compile(graph, outputs, 1, error);
           if (!program) return refused(ir::code("PACKAGE_INVALID"), "its curve: " + error);
           p.curve = std::make_shared<const Program>(std::move(*program));
           p.curve_source = &c;
@@ -944,18 +921,17 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           if (!o || !o->size()) return;
           const std::span<const std::uint32_t> outputs(o->data(), o->size());
           std::string error;
-          auto program = Program::compile(graph, outputs, 0, std::uint32_t(inputs.size()), error);
+          auto program = Program::compile(graph, outputs, 0, error);
           if (!program) return refused(ir::code("PACKAGE_INVALID"), "its ExprPath: " + error);
           Source xy;
-          reached(outputs, xy.live, xy.captured, xy.input, xy.through);
+          reached(outputs, xy.live, xy.captured);
           if (!xy.captured.empty()) return refused(ir::code("PACKAGE_INVALID"), "its ExprPath holds a captured read");
-          if (xy.input) return refused(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), "its ExprPath reads a runtime input");
           if (!xy.live.empty() || expr_path_varies(facts, outputs)) {
             xy.v.program = std::make_shared<const Program>(std::move(*program));
             p.expr = std::make_unique<Source>(std::move(xy));
           } else {  // As in Preparer::source: realize once, at time zero.
             p.polyline.points.resize(outputs.size());
-            program->evaluate(Point{0, inputs, {}, {}}, p.polyline.points);
+            program->evaluate(Point{0, {}, {}}, p.polyline.points);
             p.points = p.polyline.points;
             for (double x : p.points)
               if (!std::isfinite(x)) return refused(ir::code("LAYOUT_UNSUPPORTED"), "its ExprPath is not finite");
@@ -1043,9 +1019,6 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     curve_tolerance = (h > 0 && std::isfinite(h) ? h : 8.0) * 0x1p-16;
   }
   if (!grid.whole_flicks_per_frame()) return invalid(d, -1, "the frame rate does not give whole Flicks per frame");
-  if (const auto* slots = pkg->runtime_inputs())
-    for (const S::RuntimeInputSlot* s : *slots) inputs.push_back(s->default_value());
-  for (double v : inputs) input_box.push_back(Interval::point(v));
 
   // Expressions, reads and their order, as the build's validation checked them; the
   // package's graph, each Sampled node's table bound from the package's resources
@@ -1056,11 +1029,9 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   if (!check_sampled_expressions(*pkg, resources.count, resources.bytes, d)) return false;
   graph = package_graph(*pkg, resources);
   std::string error;
-  facts = validate(graph, std::uint32_t(inputs.size()), error);
+  facts = validate(graph, error);
   if (facts.empty() && !graph.nodes.empty()) return invalid(d, -1, error);
-  auto th = facts_through_reads(*pkg, graph, facts, d);
-  if (!th) return false;
-  through = std::move(*th);
+  if (!facts_through_reads(*pkg, graph, facts, d)) return false;
   auto order = read_graph(*pkg, graph, d);
   if (!order) return false;
   steps = std::move(*order);
@@ -1225,15 +1196,13 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
           for (const Source* s : {&from, &to}) {
             ci.live.insert(ci.live.end(), s->live.begin(), s->live.end());
             ci.captured.insert(ci.captured.end(), s->captured.begin(), s->captured.end());
-            ci.input = ci.input || s->input;
-            ci.through = ci.through || s->through;
           }
           if (tw.rate() != kNone) {
             if (tw.rate() >= graph.nodes.size()) return invalid(d, tr.node, ci.what + ": its rate is out of range");
             const std::uint32_t rate[1] = {tw.rate()};
             ce.rate = compile(rate, 1, ci.what + " rate", tr.node, d);
             if (!ce.rate) return false;
-            reached(rate, ci.live, ci.captured, ci.input, ci.through);
+            reached(rate, ci.live, ci.captured);
           }
           break;
         }
@@ -1250,7 +1219,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
             if (x >= graph.nodes.size()) return invalid(d, tr.node, ci.what + ": an expression node out of range");
           ce.expr = compile(outputs, progress ? 2 + tr.components : 1, ci.what, tr.node, d);
           if (!ce.expr) return false;
-          reached(outputs, ci.live, ci.captured, ci.input, ci.through);
+          reached(outputs, ci.live, ci.captured);
           if (progress && !resolve()) return false;
           break;
         }
@@ -1334,7 +1303,7 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
     // one is refused (clip_memo, bakes_available), and one that reaches none is answered.
     EvaluatorOptions o;
     o.defer_missing_bakes = true;
-    scene = SceneEvaluator::create(placed_container ? *placed_container : *container, why, {}, o);
+    scene = SceneEvaluator::create(placed_container ? *placed_container : *container, why, o);
     if (!scene) scene_failure = why.items();
   }
   if (scene) return &*scene;
@@ -1433,7 +1402,6 @@ bool RangeEvaluator::Impl::kind_enclosed(std::uint32_t k, std::uint32_t c, ir::D
     case S::ClipContent::Tween:
     case S::ClipContent::ExprClip:
     case S::ClipContent::ProgressClip:
-      if (ci.input) return runtime_input(d, tr.eval.node, ci.what);
       return true;
     case S::ClipContent::Spring:
       return unavailable(d, tr.eval.node,
@@ -1475,7 +1443,6 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
   if (ce.pred >= 0) return end_point(k, std::uint32_t(ce.pred), d);  // the evaluator's start is that end
   // The base value at its start, its live reads in state 2 there (make_start).
   const Source& base = nodes[tr.node].base[std::size_t(tr.property)];
-  if (base.input) return runtime_input(d, tr.node, "its base value"), std::nullopt;
   if (!base.captured.empty()) return invalid(d, tr.node, "a base value holds a captured read"), std::nullopt;
   if (!base.v.program) {  // a constant base: the evaluator's own double (make_start reads it)
     Vec4 out{};
@@ -1487,7 +1454,6 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
   const At at{ce.start, 2, self_of(k, c)};
   for (std::uint32_t r : base.live)
     if (!instant_read(r, at, d)) return std::nullopt;
-  if (base.through) return runtime_input(d, tr.node, "its base value (through its reads)"), std::nullopt;
   auto v = memo(Memo::Kind::Start, k, c, d);
   if (!v) return std::nullopt;
   Vec4 out{};
@@ -1510,7 +1476,7 @@ std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t
     if (!v.program)
       into = v.values;
     else
-      v.program->evaluate(Point{time, inputs, {}, {}}, std::span<double>(into.data(), dims));
+      v.program->evaluate(Point{time, {}, {}}, std::span<double>(into.data(), dims));
   };
   Vec4 out{};
   switch (ce.kind) {
@@ -1524,7 +1490,7 @@ std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t
       double r = 1.0;
       if (ce.rate) {
         const double one[1] = {1.0};
-        ce.rate->evaluate(Point{time, inputs, one, {}}, std::span<double>(&r, 1));
+        ce.rate->evaluate(Point{time, one, {}}, std::span<double>(&r, 1));
       }
       tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
                   std::span(out).first(dims));
@@ -1532,14 +1498,14 @@ std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t
     }
     case S::ClipContent::ExprClip: {
       const double local[1] = {FrameGrid::seconds(ce.end - ce.start)};
-      ce.expr->evaluate(Point{time, inputs, local, {}}, std::span<double>(out.data(), dims));
+      ce.expr->evaluate(Point{time, local, {}}, std::span<double>(out.data(), dims));
       break;
     }
     case S::ClipContent::ProgressClip: {
       double params[6] = {1.0};
       for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = start[j];
       params[1 + dims] = FrameGrid::seconds(ce.end - ce.start);
-      ce.expr->evaluate(Point{time, inputs, std::span<const double>(params, 2 + dims), {}},
+      ce.expr->evaluate(Point{time, std::span<const double>(params, 2 + dims), {}},
                         std::span<double>(out.data(), dims));
       break;
     }
@@ -1580,7 +1546,6 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
   const At at{ce.end, ce.end > ce.start ? 1 : 2, self_of(k, c)};
   for (std::uint32_t r : ci.live)
     if (!instant_read(r, at, d)) return std::nullopt;
-  if (ci.through) return runtime_input(d, tr.node, ci.what + " (through its reads)"), std::nullopt;
   auto v = memo(Memo::Kind::End, k, c, d);
   if (!v) return std::nullopt;
   Vec4 out{};
@@ -1613,11 +1578,9 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
 
 bool RangeEvaluator::Impl::instant_source(const Source& s, std::uint32_t node, const std::string& what, const At& at,
                                           ir::Diagnostics& d) const {
-  if (s.input) return runtime_input(d, node, what);
   if (!s.captured.empty()) return invalid(d, node, what + " holds a captured read outside a clip");
   for (std::uint32_t r : s.live)
     if (!instant_read(r, at, d)) return false;
-  if (s.through) return runtime_input(d, node, what + " (through its reads)");
   return true;
 }
 
@@ -1630,7 +1593,6 @@ bool RangeEvaluator::Impl::instant_clip(std::uint32_t k, std::uint32_t c, const 
     if (!instant_read(r, at, d)) return false;
   if (tr.clips[c].starts_current && !start_point(k, c, d)) return false;
   if (!ci.captured.empty() && !captures_point(k, c, d)) return false;
-  if (ci.through) return runtime_input(d, tr.node, ci.what + " (through its reads)");
   return true;
 }
 
@@ -1713,8 +1675,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     }
     case S::PropertyId::Rotation:
       known = true;
-      ok = base.input ? runtime_input(d, node, what)
-           : k >= 0   ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
+      ok = k >= 0 ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
            : base.v.program ? unsupported(d, node, "a Rotation that is an expression is not enclosed")
                             : true;
       break;
@@ -1787,17 +1748,13 @@ bool RangeEvaluator::Impl::evaluate_source(const Source& s, std::span<Interval> 
   if (!s.captured.empty()) return invalid(d, node, what + " holds a captured read outside a clip");
   std::vector<Interval> rd;
   if (!live_reads(s.live, a, b, rd, d)) return false;
-  if (s.through) return runtime_input(d, node, what + " (through its reads)");
-  s.v.program->evaluate(Box{seconds_over(a, b), input_box, {}, rd}, out);
+  s.v.program->evaluate(Box{seconds_over(a, b), {}, rd}, out);
   return true;
 }
 
 std::optional<Vec4i> RangeEvaluator::Impl::source(const Source& s, std::uint32_t components, std::uint32_t node,
                                                   const std::string& what, std::int64_t a, std::int64_t b,
                                                   ir::Diagnostics& d) const {
-  // A runtime input in its own expression is refused here; one its reads reach, where
-  // the read leads (the node and property that hold it, this one in the chain).
-  if (s.input) return runtime_input(d, node, what), std::nullopt;
   if (!s.v.program) return points(s.v.values);
   Vec4i out;
   if (!evaluate_source(s, std::span<Interval>(out.data(), components), node, what, a, b, d)) return std::nullopt;
@@ -1829,7 +1786,6 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
     if (!caps) return std::nullopt;
     for (std::size_t j = 0; j < ci.captured.size(); ++j) rd[ci.captured[j]] = Interval::point((*caps)[j]);
   }
-  if (ci.through) return runtime_input(d, tr.eval.node, ci.what + " (through its reads)"), std::nullopt;
   Vec4i out;
   switch (ce.kind) {
     case S::ClipContent::Tween: {
@@ -1839,18 +1795,18 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
         if (!s) return std::nullopt;
         from = points(*s);
       } else if (ce.from.program) {
-        ce.from.program->evaluate(Box{time, input_box, {}, rd}, std::span<Interval>(from.data(), dims));
+        ce.from.program->evaluate(Box{time, {}, rd}, std::span<Interval>(from.data(), dims));
       } else {
         from = points(ce.from.values);
       }
       if (ce.to.program)
-        ce.to.program->evaluate(Box{time, input_box, {}, rd}, std::span<Interval>(to.data(), dims));
+        ce.to.program->evaluate(Box{time, {}, rd}, std::span<Interval>(to.data(), dims));
       else
         to = points(ce.to.values);
       Interval r = progress;
       if (ce.rate) {
         const Interval p[1] = {progress};
-        ce.rate->evaluate(Box{time, input_box, p, rd}, std::span<Interval>(&r, 1));
+        ce.rate->evaluate(Box{time, p, rd}, std::span<Interval>(&r, 1));
       }
       // tween_value, every property but Rotation (refused before a clip is reached).
       for (std::uint32_t j = 0; j < dims; ++j) out[j] = add(from[j], mul(sub(to[j], from[j]), r));
@@ -1858,7 +1814,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
     }
     case S::ClipContent::ExprClip: {
       const Interval p[1] = {local};
-      ce.expr->evaluate(Box{time, input_box, p, rd}, std::span<Interval>(out.data(), dims));
+      ce.expr->evaluate(Box{time, p, rd}, std::span<Interval>(out.data(), dims));
       return out;
     }
     case S::ClipContent::ProgressClip: {
@@ -1868,7 +1824,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
       p[0] = progress;
       for (std::uint32_t j = 0; j < dims; ++j) p[1 + j] = Interval::point((*current)[j]);
       p[1 + dims] = local;
-      ce.expr->evaluate(Box{time, input_box, std::span<const Interval>(p, 2 + dims), rd},
+      ce.expr->evaluate(Box{time, std::span<const Interval>(p, 2 + dims), rd},
                         std::span<Interval>(out.data(), dims));
       return out;
     }
@@ -1992,9 +1948,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
       // enclosed, normalized as run_step normalizes it.
       const Source& base = n.base[std::size_t(id)];
       known = true;
-      if (base.input)
-        runtime_input(d, node, n.name + ".rotation");
-      else if (n.track[std::size_t(id)] >= 0)
+      if (n.track[std::size_t(id)] >= 0)
         unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)");
       else if (base.v.program)
         unsupported(d, node, "a Rotation that is an expression is not enclosed");
@@ -2059,7 +2013,7 @@ std::array<Interval, 2> RangeEvaluator::Impl::travel_origin(const NodeInfo::Trav
                             std::min(1.0, above(double(b - t0) / double(length))));
   if (tr.rate) {
     const Interval p[1] = {r};
-    tr.rate->evaluate(Box{seconds_over(a, b), input_box, p, {}}, std::span<Interval>(&r, 1));
+    tr.rate->evaluate(Box{seconds_over(a, b), p, {}}, std::span<Interval>(&r, 1));
   }
   std::array<Interval, 2> out;
   for (std::size_t j = 0; j < 2; ++j)
@@ -2459,7 +2413,7 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   auto& slot = curve_samples[{node, exponent}];
   if (!slot)
     slot = std::make_shared<const EvaluatedPath>(
-        sample_curve(*n.curve, source.t_min(), source.t_max(), 0.0, inputs, {}, mine, nullptr, cuts));
+        sample_curve(*n.curve, source.t_min(), source.t_max(), 0.0, {}, mine, nullptr, cuts));
   if (!slot->complete)
     return unsupported(d, node,
                        "its curve's sampling at tolerance " + std::to_string(mine) +
@@ -2475,7 +2429,7 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
     retained_spans(source.t_min(), source.t_max(), cuts, [&](double lo, double hi) {
       Interval xy[2];
       const Interval t[1] = {Interval::of(lo, hi)};
-      n.curve->evaluate(Box{Interval::point(0), input_box, t, {}}, std::span<Interval>(xy, 2));
+      n.curve->evaluate(Box{Interval::point(0), t, {}}, std::span<Interval>(xy, 2));
       double radius = 0;
       for (const Interval& c : xy)
         radius = finite(c) ? above(radius + std::max(std::abs(c.lo), std::abs(c.hi))) : kInf;
@@ -2567,10 +2521,10 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     return t->clips() && t->clips()->size() ? t : nullptr;
   };
   const auto same_bits = [](double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
-  // A constant base (no program, no runtime input): its components.
+  // A constant base (no program): its components.
   const auto constant = [&](std::uint32_t n, S::PropertyId id) -> const Vec4* {
     const Source& src = nodes[n].base[std::size_t(id)];
-    return src.v.program || src.input ? nullptr : &src.v.values;
+    return src.v.program ? nullptr : &src.v.values;
   };
   // Whether a value's x and y are one expression's output, or one constant.
   const auto uniform = [&](S::Value type, const void* v) {

@@ -150,8 +150,8 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
-  /// The kernel's Time, RuntimeInput and Read leaves in node order: kTimeLeaf, a
-  /// slot, or kReadLeaf | the read's index (C3 AD6).
+  /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
+  /// read's index (C3 AD6).
   std::vector<std::uint32_t> leaves;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
@@ -183,7 +183,7 @@ struct NodePrep {
     std::array<double, 2> from{}, to{};
     std::shared_ptr<const Program> rate;  // null: linear
     /// The origin at `t` (Flicks): from + (to - from) * rate(p), p from integer Flicks.
-    std::array<double, 2> at(std::int64_t t, std::span<const double> inputs) const;
+    std::array<double, 2> at(std::int64_t t) const;
   };
   std::vector<Travel> travels;
   /// The travel that places the node at frame `frame`, or null.
@@ -217,7 +217,7 @@ struct NodePrep {
   // One that varies by what it reads alone (no Time leaf of its own; time through a
   // read arrives as the read's value) keeps its latest sampling with the values it
   // was sampled from: the values of `curve_reads` (the Read leaves its expressions
-  // reach, those that make it vary), every runtime input and the tolerance exponent.
+  // reach, those that make it vary) and the tolerance exponent.
   // Those are all sample_curve reads: the world transform reaches it only through
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
@@ -233,7 +233,7 @@ struct NodePrep {
   struct LastSampling {
     std::mutex mutex;
     int exponent = 0;
-    std::vector<double> values;  // curve_reads' values, then the runtime inputs
+    std::vector<double> values;  // curve_reads' values
     Sampling sampling;           // no path until the first
   };
   std::shared_ptr<LastSampling> last;
@@ -519,7 +519,6 @@ struct SceneEvaluator::Impl {
   const S::ScenePackage* pkg = nullptr;
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
-  std::vector<double> inputs;
   Graph graph;
   std::vector<NodePrep> nodes;
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
@@ -821,11 +820,10 @@ class CapturesIn {
 
 /// A clip's end value (bake.h's rule) from the value it starts from, with `reads`
 /// (its captures in place) at its end (scene.cpp).
-void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value, std::span<const double> inputs,
+void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value,
                   std::span<const double> reads, Vec4& out);
 /// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
-void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
-          std::uint32_t components, Vec4& out);
+void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, std::uint32_t components, Vec4& out);
 
 /// Whether SceneEvaluator::snapshot takes the static path (K1.e, on by default) or the
 /// reference path: every shutter step evaluated in full and the overlay's steps

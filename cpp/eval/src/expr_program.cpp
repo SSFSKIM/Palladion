@@ -8,7 +8,7 @@
 namespace palladion::eval {
 
 std::optional<Program> Program::compile(const Graph& graph, std::span<const std::uint32_t> outputs,
-                                        std::uint32_t param_count, std::uint32_t input_count, std::string& error) {
+                                        std::uint32_t param_count, std::string& error) {
   const auto& src = graph.nodes;
   // The live subgraph: what the outputs reach, in source order.
   std::vector<char> live(src.size(), 0);
@@ -46,7 +46,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     for (std::uint32_t& o : n.args) o = to_live[o];
     sub.nodes.push_back(std::move(n));
   }
-  std::vector<NodeFacts> facts = validate(sub, input_count, error);
+  std::vector<NodeFacts> facts = validate(sub, error);
   if (facts.empty() && !sub.nodes.empty()) {
     // Name the node by its index in the caller's graph.
     for (std::size_t i = 0; i < from_live.size(); ++i) {
@@ -61,7 +61,6 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
 
   Program p;
   p.param_count_ = param_count;
-  p.input_count_ = input_count;
   for (std::uint32_t i = 0; i < sub.nodes.size(); ++i) {
     const ExprNode& n = sub.nodes[i];
     if (n.op == ExprOp::Param && n.index >= param_count) {
@@ -331,7 +330,6 @@ struct Run {
       switch (n.op) {
         case ExprOp::Const: b = Interval::point(n.value); break;
         case ExprOp::Time: b = box->time; break;
-        case ExprOp::RuntimeInput: b = box->inputs[n.index]; break;
         case ExprOp::Read: b = box->reads[n.index]; break;
         case ExprOp::Param: b = box->params[n.index]; break;
         default: b = Interval::point(f.k); break;  // LoopIndex
@@ -347,7 +345,6 @@ struct Run {
       switch (n.op) {
         case ExprOp::Const: b.v = n.value; break;
         case ExprOp::Time: b.v = point->time; break;
-        case ExprOp::RuntimeInput: b.v = point->inputs[n.index]; break;
         case ExprOp::Read: b.v = point->reads[n.index]; break;
         case ExprOp::Param:
           b.v = point->params[n.index];

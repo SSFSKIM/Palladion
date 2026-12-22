@@ -349,12 +349,14 @@ Dispatched dispatch_every(const Exec& ex) {
   out.distinct = distinct.size();
   std::set<std::pair<std::string, std::string>> used;
   std::uint64_t h = 0xcbf29ce484222325ull;
+  bool first = true;
   const auto run_all = [&](const std::vector<Run>& runs, bool coverage) {
     for (const Run& r : runs) {
       const auto t0 = std::chrono::steady_clock::now();
       const Outcome o = execute(ex, r);
-      if (out.first_ms == 0)
-        out.first_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      // The first run alone, judged where it ran: failed or waited for room, it has no figure (take.h, ColdSample).
+      if (first) out.first = coldSample(r.name, o.error, o.room_waits, ms), first = false;
       if (!o.error.empty() && out.error.empty()) out.error = r.name + ": " + o.error;
       for (std::size_t k = 0; k < o.implementations.size(); ++k) used.insert({o.kinds[k], o.implementations[k]});
       h = fnv(h, r.name.data(), r.name.size());

@@ -84,9 +84,6 @@ class _AtBase(X._Eval):
             return v
         if e.op == Op.Time:
             return np.float64(0.0)
-        if e.op == Op.RuntimeInput:
-            raise NotImplementedError(f"{self.who}: its box at the base values reads a run-time input, whose default "
-                                      "Python does not hold: read its box as the engine has it, from `.live`")
         return super().value(e, frame)
 
     def _read(self, target, frame) -> np.float64:
@@ -174,7 +171,7 @@ class MovingRegion(Mobject):
     def _base_box(self, which: str = "points"):
         """The box (lo, hi) of `_placed_local_groups` with the group's offset at its base
         value (contract (b)). A component of the offset whose base value Python does not
-        hold (it reads another node's geometry, `marker.live`, or a run-time input) is
+        hold (it reads another node's geometry, `marker.live`) is
         taken at its constant part (the expression's core at 0): that box serves only as
         the gate (contract (a)), since every number a placement read gives comes from the
         groups, where the offset stays an expression. Building the gate needs no number

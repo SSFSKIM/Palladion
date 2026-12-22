@@ -1,4 +1,5 @@
 #include "harness.h"
+#include "frame_admit.h"
 #include "palladion/graph/check/keep_awake.h"
 
 #include <algorithm>
@@ -379,8 +380,10 @@ Outcome execute(const Exec& ex, const Run& run) {
     }
 
     // The instance's reservation: Device::need of its graph (InstanceContext::device).
-    gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
-    if (!adm.frame) return fail("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
+    // A Wait waits for room and retries (frame_admit.h); a timed reading that spans the wait is the caller's to void.
+    Admitted adm = admitWaiting(dev, dev.frameBudget(), u.reservation, "unit " + std::to_string(ui));
+    out.room_waits += adm.waits;
+    if (!adm.frame) return fail(adm.error);
     std::shared_ptr<gpu::Frame> frame = adm.frame;
     // Every exit below lets the frame and the recording go, after whatever was submitted has completed: the instance and
     // the Pipelines set (ctx.pipelines, held by `ex`) outlive the wait on every submission made from them (N2's rule).
@@ -402,7 +405,7 @@ Outcome execute(const Exec& ex, const Run& run) {
         }
       }
       rec.reset();
-      frame->release();
+      if (frame) frame->release();
       frame.reset();
       return m.empty() ? std::string() : "unit " + std::to_string(ui) + ": " + m;
     };
@@ -414,9 +417,19 @@ Outcome execute(const Exec& ex, const Run& run) {
     }};
     if (run.awake && u.graph.segments.size() != 1)
       return fail(finish("keep-awake requires one measured submission per unit"));
-    if (!prepare(I, ui, *frame, ctx, &e)) return fail(finish(e));
-    rec = dev.record(frame, u.graph, u.bindings, u.labels);
-    if (rec->state() != gpu::RecordingState::Recording) return fail(finish("refused: " + rec->refusal()));
+    {
+      // A stream region's or a placement's Wait waits and retries; a LoansEnd ends the frame and readmits it without
+      // loans, prepared again (frame_admit.h, prepareWaiting, recordWaiting): `frame` is then the readmitted one.
+      const PrepareUnit unit{&I, ui, &ctx};
+      const Readmit again{&dev.frameBudget(), u.reservation, &unit, {}};
+      const Prepared p = prepareWaiting(dev, frame, unit, "unit " + std::to_string(ui), &again);
+      out.room_waits += p.waits;
+      if (!p.prepared) return fail(finish(p.error));
+      Recorded r = recordWaiting(dev, frame, u.graph, u.bindings, u.labels, "unit " + std::to_string(ui), &again);
+      out.room_waits += r.waits;
+      if (!r.rec) return fail(finish(r.error));
+      rec = std::move(r.rec);
+    }
 
     // The hook copies each wanted slot's bytes once readable (the segment holding its last write, or a later one).
     struct Taken {
@@ -474,7 +487,10 @@ Outcome execute(const Exec& ex, const Run& run) {
       for (const std::string& x : errs)
         if (!x.empty()) return fail(finish(x));
       const gpu::SegmentRef ref{rec, s};
-      const gpu::Serial serial = run.awake ? run.awake->execute({&ref, 1}, e) : dev.submit({&ref, 1});
+      // The filler is admitted and recorded while this unit's frame is held (frame_admit.h, HeldOthers).
+      const gpu::Serial serial =
+          run.awake ? run.awake->execute({&ref, 1}, HeldOthers{1, frame->reserved()}, e, &out.room_waits)
+                    : dev.submit({&ref, 1});
       if (!serial && run.awake) return fail(finish(e));
       if (!serial) return fail(finish("segment " + std::to_string(s) + " was not submitted: " + rec->refusal()));
       last = serial;
