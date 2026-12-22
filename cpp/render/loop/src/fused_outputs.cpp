@@ -23,7 +23,10 @@ static_assert(sizeof(abi::FusedBytes) == bytes_push::g::size && sizeof(abi::Fuse
 static_assert(offsetof(abi::FusedBytes, tables) == bytes_push::g::offset::tables);
 static_assert(offsetof(abi::FusedBytes, samples) == bytes_push::g::offset::samples);
 static_assert(offsetof(abi::FusedBytes, overlay) == bytes_push::g::offset::overlay);
-static_assert(offsetof(abi::FusedBytes, rows) == bytes_push::g::offset::rows);
+static_assert(offsetof(abi::FusedBytes, rows) == bytes_push::g::offset::yRow);
+static_assert(offsetof(abi::FusedBytes, rows) + offsetof(abi::FusedRows, cb) == bytes_push::g::offset::cbRow);
+static_assert(offsetof(abi::FusedBytes, rows) + offsetof(abi::FusedRows, cr) + sizeof(float) == bytes_push::g::offset::crRest);
+static_assert(offsetof(abi::FusedBytes, overlay_tiles) == bytes_push::g::offset::overlayTiles);
 static_assert(offsetof(abi::FusedBytes, extent) == bytes_push::g::offset::extent);
 static_assert(offsetof(abi::FusedBytes, chunk) == bytes_push::g::offset::chunk);
 static_assert(offsetof(abi::FusedBytes, stride) == bytes_push::g::offset::stride);
@@ -34,7 +37,10 @@ static_assert(offsetof(abi::FusedBytes, s) == bytes_push::g::offset::s);
 static_assert(offsetof(abi::FusedBytes, edge) == bytes_push::g::offset::edge);
 static_assert(sizeof(abi::FusedPlanes) == planes_push::g::size && sizeof(abi::FusedPlanes) <= gpu::kPushBytes);
 static_assert(offsetof(abi::FusedPlanes, samples) == planes_push::g::offset::samples);
-static_assert(offsetof(abi::FusedPlanes, rows) == planes_push::g::offset::rows);
+static_assert(offsetof(abi::FusedPlanes, rows) == planes_push::g::offset::yRow);
+static_assert(offsetof(abi::FusedPlanes, rows) + offsetof(abi::FusedRows, cb) == planes_push::g::offset::cbRow);
+static_assert(offsetof(abi::FusedPlanes, rows) + offsetof(abi::FusedRows, cr) + sizeof(float) == planes_push::g::offset::crRest);
+static_assert(offsetof(abi::FusedPlanes, overlay_tiles) == planes_push::g::offset::overlayTiles);
 static_assert(offsetof(abi::FusedPlanes, overlay) == planes_push::g::offset::overlay);
 static_assert(offsetof(abi::FusedPlanes, extent) == planes_push::g::offset::extent);
 static_assert(offsetof(abi::FusedPlanes, chunk) == planes_push::g::offset::chunk);
@@ -53,10 +59,10 @@ constexpr bool whole_words(U even_width) { return even_width % 4 == 0; }
 // The host byte forms' pipelines after the narrow kernel's. The linear plane is Vulkan's alone and has just its wide one.
 enum : U { kWide = 1, kWords = 2 };
 
-Fragment plan(FusedOutput o, const PlanContext& pc) {
+Fragment plan(FusedOutput o, const NodeShape& composite, const PlanContext& pc) {
   PassTemplate p;
   p.name = name(o);
-  p.uses = step::uses(0);
+  p.uses = step::uses(0, composite);
   const auto write = [&](U component) {
     p.uses.push_back({SlotRef::output(Port::Main, component, 1), gpu::Access::Write, gpu::kStageCompute});
   };
@@ -120,15 +126,16 @@ void record(FusedOutput o, RecordContext& c) {
   const step::Inputs in = step::inputs(c, *e);
   const Extent x = even_extent(c.width, c.height);
   const U extent = abi::halves(c.width, c.height), chunk = abi::halves(begin, units);
-  const abi::Rows rows = abi::video_rows_block();
+  const abi::FusedRows rows = abi::fused_rows();
   if (o == FusedOutput::Planes) {
-    check_bound_planes(c, step::kUses, step::kUses + 1);
-    const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, extent, chunk, in.flags, in.records, in.ow, in.s, in.edge,
-                             e->handle(c.uses[step::kUses][0]), e->handle(c.uses[step::kUses + 1][0])};
+    const U luma = U(c.uses.size()) - 2, chroma = luma + 1;  // the form's own uses, last
+    check_bound_planes(c, luma, chroma);
+    const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, in.overlay_tiles, extent, chunk, in.flags,
+                             in.records, in.ow, in.s, in.edge, e->handle(c.uses[luma][0]), e->handle(c.uses[chroma][0])};
     e->dispatch(c.pipelines[0], &p, sizeof p, groups(x.width / 2, abi::kFusedPlanesGroup[0]), groups(units, abi::kFusedPlanesGroup[1]));
   } else {
     const U stride = o == FusedOutput::Linear ? surface_pitch(c.width) / 4 : x.width / 4;
-    const abi::FusedBytes p{e->address(c.uses[step::kUses][0]), in.tables, in.samples, in.overlay, rows, extent, chunk,
+    const abi::FusedBytes p{e->address(c.uses.back()[0]), in.tables, in.samples, in.overlay, rows, in.overlay_tiles, extent, chunk,
                             stride, in.flags, in.records, 0, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
     const bool wide = o == FusedOutput::Linear || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore);
@@ -143,6 +150,16 @@ void record(FusedOutput o, RecordContext& c) {
 }
 
 }  // namespace
+
+abi::FusedRows abi::fused_rows() {
+  const Rows all = video_rows_block();
+  if (all.cb[3] != 128.f || all.cr[3] != 128.f) throw std::logic_error("the one-pass outputs hold a chroma offset of 128");
+  FusedRows r;
+  std::ranges::copy(all.y, r.y);
+  std::copy_n(all.cb, 3, r.cb);
+  std::copy_n(all.cr, 3, r.cr);
+  return r;
+}
 
 const char* name(FusedOutput o) {
   switch (o) {
@@ -186,7 +203,7 @@ FusedForm fused_output(FusedOutput o) {
     f.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, wide, f.id + ".wide"});
   }
   if (o == FusedOutput::Nv12) f.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "csFusedWords", f.id + ".words"});
-  f.exec.plan = [o](std::span<const NodeShape>, const PlanContext& pc) { return plan(o, pc); };
+  f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [](const CpuContext& c) { step::upload(c, 0); };
   f.exec.record = [o](RecordContext& c) { record(o, c); };

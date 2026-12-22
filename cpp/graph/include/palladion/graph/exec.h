@@ -82,6 +82,23 @@ struct Component {
   std::uint32_t usage = 0;                      // Texture: the gpu::TextureUsage bits its slots carry
   std::uint32_t record_bytes = 0;               // Bytes: a slot holds whole records of this size
   gpu::Memory memory = gpu::Memory::Scratch;    // Bytes: Scratch, or Readback for a product the CPU reads (a root)
+  /// The component of the same form, by its name, that says where this one is defined ("": it is defined everywhere).
+  /// How it says so is the form's: the graph knows only that it does, and assumes no layout and no size of either
+  /// (Executable::outputs may make this one smaller or larger than the picture).
+  ///   - Whoever writes the product writes the defining component whole (as RecordContext::region and `needed` ask of
+  ///     any component), and of this one what the defining one defines. The rest may stay unwritten: its content is then
+  ///     undefined, whatever the memory held or an earlier product's. The declared access stays a whole Write.
+  ///   - A reader tests the defining component first and uses nothing undefined, not even as an index or an address. A
+  ///     pass that reads this component of an input names the defining one of the same element too, by its index: one
+  ///     that does not is refused by name when it is lowered, a fused form's too. SlotRef::kAll reads both and names
+  ///     neither, so a pass that takes whatever form arrives is refused, and says it knows this one by adding the other
+  ///     as a use of its own. What a kernel does with the two is not checked: only InstanceContext::lifetime_fill shows
+  ///     a reader that skips the test.
+  ///   - Two products are equal where their defining components are, and this one is wherever they define it: that is
+  ///     what the members of an identity group owe each other, and what a comparison of two products may compare.
+  /// The defining component is no component defined by another. A surface form has no such component, a Readback one is
+  /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
+  std::string defined_by;
   bool operator==(const Component&) const = default;
 };
 
@@ -697,8 +714,8 @@ struct RecordContext {
   /// The rectangle of its node's output this pass computes. Outside a run of regional nodes it is the whole raster,
   /// {0, 0, width, height}. Inside a run (L8; Executable::regional) it is a band of rows: x 0 and the raster's width, y
   /// and height the band's rows of this stage (for a fused stage, of its last link's output), never empty. The pass
-  /// writes every texel of its main output (but what `needed` excuses), and of its ids where they are demanded, in that
-  /// rectangle and no other row;
+  /// writes every texel of its main output (but what `needed` excuses, and what the form leaves undefined:
+  /// Component::defined_by), and of its ids where they are demanded, in that rectangle and no other row;
   /// across the run each row of each product is written exactly once, by rows in order. It reads each input only within
   /// its rows grown by the node's reach and clipped at the raster (main and ids alike); an input that an earlier stage
   /// of the run writes has those rows complete when the pass runs (L5 checks it), and any other input is complete.
@@ -719,9 +736,10 @@ struct RecordContext {
   /// Where it is granted, and only there, the producer may leave what lies outside it unwritten, in every component of
   /// the product (of a byte component, what belongs to texels outside). Its content is then undefined: whatever the
   /// memory held, or an earlier view's. The reader uses none of it, not even as an index or an address. Nothing else is
-  /// excused: the declared access stays a whole Write, and every pass is opened and ended as declared, also where
-  /// nothing is needed. A producer shrinks a dispatch and drops none, since a Calibrated Cost's count is exact
-  /// (InstanceContext::count_dispatches). Where nothing is granted, all that `region` and `chunk` give is written.
+  /// excused but what the product's own form leaves undefined, granted or not (Component::defined_by): the declared
+  /// access stays a whole Write, and every pass is opened and ended as declared, also where nothing is needed. A producer shrinks a dispatch and drops none, since a Calibrated Cost's count is exact
+  /// (InstanceContext::count_dispatches). Where nothing is granted, all that `region` and `chunk` give is written, but
+  /// for that.
   /// InstanceContext::lifetime_fill shows a reader that breaks its side.
   ///
   /// A rectangle may carry a narrower promise: where the frame data that both kinds share defines it as the bounds of a

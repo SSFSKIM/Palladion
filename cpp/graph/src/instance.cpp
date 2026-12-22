@@ -376,13 +376,13 @@ std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
 }
 
 /// InstanceContext::lifetime_fill: a pass before the first use of each lifetime of each Scratch slot reuse made hold
-/// several, or that `granted` marks (physical slots). `slot_of`: each slot as it was, the physical slot it became;
+/// several, or that `always` marks (physical slots). `slot_of`: each slot as it was, the physical slot it became;
 /// `first_use`: each one's first use, by the uses' order, which reuse keeps. The lists keep their passes and gain the
 /// fills before them. A texture is cleared by a Render pass rather than copied into: a staging slot would be read by a
 /// copy and filled again, the write after a copy read that #343 keeps off vulkan_core. The lowering makes no texture of
 /// several levels or layers, so one clear is the whole slot.
 void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
-                    const std::vector<std::uint8_t>& granted, std::uint32_t fill) {
+                    const std::vector<std::uint8_t>& always, std::uint32_t fill) {
   gpu::PassGraph& g = u.graph;
   std::vector<std::vector<std::uint32_t>> lifetimes(g.slots.size());  // per physical slot: its slots' first uses
   for (std::uint32_t s = 0; s < slot_of.size(); ++s)
@@ -406,7 +406,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   bool any = false;
   for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
     gpu::SlotDecl& d = g.slots[s];
-    if (lifetimes[s].size() < (granted[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
+    if (lifetimes[s].size() < (always[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
     if (d.kind == gpu::SlotKind::Bytes && d.bytes < 4) continue;
     if (d.kind == gpu::SlotKind::Texture)
       d.texture.usage |= d.texture.format == gpu::Format::Depth32Float ? gpu::kTexDepthTarget : gpu::kTexColorTarget;
@@ -3485,13 +3485,29 @@ class Build {
       }
     }
     if (std::string e = grant_needed(u, unit_id, rc, member, slot_of); !e.empty()) return e;
-    if (ctx_.lifetime_fill && !slot_of.empty()) {
-      std::vector<std::uint8_t> granted(g.slots.size());
+    if (ctx_.lifetime_fill) {
+      if (slot_of.empty()) {  // no reuse: each slot is its own
+        slot_of.resize(g.slots.size());
+        std::iota(slot_of.begin(), slot_of.end(), 0u);
+      }
+      std::vector<std::uint8_t> always(g.slots.size());
       for (const auto& [slot, at] : member)
         for (const NeededInput& in : u.needed)
           if (in.verdict == NeededInput::Verdict::Granted && in.product == rc.groups[at.first].products[at.second])
-            granted[slot_of[slot]] = 1;
-      fill_lifetimes(u, slot_of, first_use, granted, ctx_.lifetime_fill);
+            always[slot_of[slot]] = 1;
+      // A component another defines (Component::defined_by), where this unit writes it: a frame-local product's (carried
+      // in, it holds an earlier unit's bytes), and a published one's in bytes or in a texture a pass may clear (another's
+      // product was not made with that usage).
+      for (std::uint32_t s = 0; s < slot_of.size(); ++s) {
+        const SlotSite& site = a.sites[s];
+        const gpu::SlotDecl& d = g.slots[slot_of[s]];
+        if (site.role != SlotSite::Role::Product || d.carried) continue;
+        const bool clears = d.kind == gpu::SlotKind::Bytes || (d.texture.usage & gpu::kTexColorTarget);
+        if (d.own != gpu::Ownership::FrameLocal && !(d.produced && clears)) continue;
+        const Form* form = ctx_.registry->form(ctx_.plan->products[site.index].form);
+        if (!form->components[site.component].defined_by.empty()) always[slot_of[s]] = 1;
+      }
+      fill_lifetimes(u, slot_of, first_use, always, ctx_.lifetime_fill);
     }
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
     // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
