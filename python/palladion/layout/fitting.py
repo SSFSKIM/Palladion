@@ -28,6 +28,7 @@ from palladion.expr import call_site
 from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import members_now, owner_of, reachable, scene_linear, to_scene
+from palladion.mobject.owner import note_place
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 
@@ -601,7 +602,12 @@ def place(area, mob, align, breaks):
     if misfit is not None:
         _ANY[0] = True
         mob._area_misfit = misfit
-    mob.shift(_against(area, side, mob) + nudge)
+    move = _against(area, side, mob) + nudge
+    mob.shift(move)
+    if owner is None:
+        for h in reachable([mob]):
+            if h.node is not None and owner_of(h) is None:
+                note_place(h, move)
     return mob
 
 

@@ -476,6 +476,15 @@ class Typeset(VectorFamily, Mobject):
             t = authored(self.node, "translation")  # beneath any clips, which start from it
             self.node.translation = tuple(add(t[i], -vector[i]) for i in range(3))
 
+    def _centre_in_place(self) -> None:
+        """Counts its place as a centred one without moving it: a copy that has left the
+        container whose item it copies, which stands where that item is drawn."""
+        if "_correction" in self.__dict__:
+            return
+        x0, y0, x1, y1 = ink = self._ink_box()
+        self._correction = (-(frame_of(self).M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])), self._mark())
+        self._centred_ink = ink
+
     def _edit(self, L, about, v) -> None:
         """A base edit composed onto the node; the centring vector maps with it."""
         f = self._typeset_frame()

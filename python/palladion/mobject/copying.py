@@ -152,11 +152,17 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     copied leaves that owner, so the owners' mapping above it is baked into its own
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
-    from .frame import affine_vector
+    from .frame import add, affine_vector
     from .membership import held, owner_of, scene_affine
+    from .owner import LayoutOwner, note_place
+    from .typeset import Typeset
     from .values import point
 
     memo = {} if memo is None else memo
+    family = _handles(handle) if family is None else family
+    for h in family:  # an item's own transform is its offset from its slot, whatever a read of it centred before
+        if isinstance(h, Typeset) and h._in_container():
+            h._uncentre()
     family = _prepare(handle, memo, family)
     before = {id(h) for h in family if id(h) in memo}
     new = _copy_handle(handle, memo)
@@ -175,11 +181,21 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 A, b = baked
                 Ai = np.linalg.inv(A)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+                back = memo[id(orig)].__dict__  # an item again, in the copy of its container
+                back.pop("_place_given", None)
+                if isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
+                    back.pop("_correction", None)
             continue
         if o is None or id(o) in memo:
             continue
         A, b = scene_affine(orig)
+        item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]
+        if item and isinstance(orig, Typeset):
+            new_item._centre_in_place()
         _bake(orig, memo, A, point(b), held)
+        if item:  # a container the copy joins places it anew
+            centring = new_item._correction_now() if isinstance(orig, Typeset) else None
+            note_place(new_item, b if centring is None else [add(b[i], -centring[i]) for i in range(3)])
         memo[("placed", id(orig))] = (A, b)
     return new
 

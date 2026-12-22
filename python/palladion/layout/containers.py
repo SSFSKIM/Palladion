@@ -109,7 +109,7 @@ from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import held, members_now, owner_of, register_owner
-from palladion.mobject.owner import LayoutOwner, Owner
+from palladion.mobject.owner import LayoutOwner, Owner, take_place_off
 from palladion.rate import linear
 
 from . import measure
@@ -167,6 +167,17 @@ class _Container(LayoutOwner):
         if not groups:
             return self._submobjects
         return [next((g for o, g in groups if o is m), m) for m in self._submobjects]
+
+    def _members_moving(self, entering: list, leaving: list):
+        """The place an area gave an item, or its being a copy did, is not an offset from the
+        slot it gets now: it is taken off (`owner.take_place_off`)."""
+        undos = [undo for h, _ in entering if (undo := take_place_off(h)) is not None]
+
+        def undo() -> None:
+            for one in undos:
+                one()
+
+        return undo
 
     def _check_placement(self) -> None:
         groups = self.__dict__.get("_item_groups") or ()

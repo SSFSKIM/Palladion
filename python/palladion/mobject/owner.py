@@ -29,7 +29,7 @@ import numpy as np
 
 from palladion.core import Node
 
-from .frame import frame_of
+from .frame import add, authored, frame_of
 from .handle import Mobject
 from .membership import _PROBE, drawn_through, held, register_owner
 
@@ -178,6 +178,41 @@ class LayoutOwner(Owner):
 
     def _has_own_points(self) -> bool:
         return bool(self._submobjects)
+
+
+def note_place(handle, v) -> None:
+    """Records that `v` of where `handle` stands was given to it as a place (an area's, or the
+    place of the item it copies), not written by its author as a move. A path needs no record:
+    a container boxes its points wherever they are."""
+    from .typeset import Typeset
+
+    if isinstance(handle, Typeset) or (handle._owns_members() and handle.RIGID):
+        old = handle.__dict__.get("_place_given", (0.0, 0.0, 0.0))
+        handle._place_given = tuple(add(a, b) for a, b in zip(old, v, strict=True))
+
+
+def take_place_off(handle):
+    """Takes off the place `note_place` recorded, for a container that is about to say where
+    `handle` stands: what is left is its author's own offset. Returns the undo, or None."""
+    v = handle.__dict__.pop("_place_given", None)
+    if v is None:
+        return None
+    from .typeset import Typeset
+
+    node, typeset = handle.node, isinstance(handle, Typeset)
+    t, centring = authored(node, "translation"), handle._correction_now() if typeset else None
+
+    def put(translation) -> None:
+        node.translation = translation
+        if centring is not None:
+            handle._correction = (centring, handle._mark())
+
+    def undo() -> None:
+        put(t)
+        handle._place_given = v
+
+    put(tuple(add(a, -b) for a, b in zip(t, v, strict=True)))
+    return undo
 
 
 __all__ = ["Owner", "LayoutOwner"]
