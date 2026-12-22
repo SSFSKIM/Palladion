@@ -81,6 +81,7 @@ from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
+from . import _area_edge
 from ._values import constant, contains_expr, varies
 from .functions import FunctionGraph, ImplicitFunction, ParametricFunction, _GraphFormula, _PathCapture, _point
 from .regions import MovingRegion, at_base
@@ -942,12 +943,21 @@ class GraphMethods:
         x = a + u * (b - a)
         y, = X.substitute((graph._formula,), {0: x})
         edge = tuple(map(X.lift, point(x, y)[:2]))
-        points = [point(a, 0.), *(X.substitute(edge, {0: X.const(i / n)}) for i in range(n + 1)), point(b, 0.)]
-        if domain is not None or x_range is not None:  # out of the window there is no outline to draw either
-            points = [[X.where(X.eq(a, b), math.nan, v) for v in p[:2]] for p in points]
+        feet = point(a, 0.), point(b, 0.)
+
+        def whole(edges) -> list:
+            points = [feet[0], *edges[0], feet[1]]
+            if domain is None and x_range is None:
+                return points
+            return [[X.where(X.eq(a, b), math.nan, v) for v in p[:2]] for p in points]  # out of the window: no outline either
+
+        points = whole([[X.substitute(edge, {0: X.const(i / n)}) for i in range(n + 1)]])
         if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        region = MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        leaf = _area_edge.input_leaf()
+        region._edges = _area_edge.Edges(0., 1., [_area_edge.Side(leaf, X.substitute(edge, {0: leaf}), self._area_room())], whole, n)
+        return region
 
     def _held_samples(self, function):
         """For the samples a plot takes while it is made: `ts -> points`, each row
@@ -1238,8 +1248,18 @@ class GraphMethods:
                 or _moving(graph, bounded_graph)):
             return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
         a, b = constant(a), constant(b)
+        sharp: list = []  # the graphs whose edge took other points than Manim's
 
         def edge(g):
+            made = manims(g)
+            side = None if _sampled_plot(g) else self._area_side(g, a, b, "get_area")
+            closer = None if side is None else _area_edge.refined(side, a, b, self._spread_of(g), made)
+            if closer is None:
+                return made
+            sharp.append(g)
+            return [made[0], *closer, made[-1]]
+
+        def manims(g):
             if _sampled_plot(g):
                 return self._sampled_edge(g, a, b)
             if hasattr(g, "_path_data"):
@@ -1273,6 +1293,8 @@ class GraphMethods:
             color = _midpoint_colour(color)
         # A region the box leaves nothing of is a path with no points, styled as asked.
         region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
+        if sharp:
+            region.node.miter_limit = min(region.node.miter_limit, _area_edge.MITER)
         return region.set_opacity(opacity).set_color(color)
 
     def _bounded_paths(self, graph, bounded, a, b):
@@ -1332,18 +1354,57 @@ class GraphMethods:
         xs = None
         if not _sampled_plot(graph) or (bounded_graph is not None and not _sampled_plot(bounded_graph)):
             xs = self._trace_inputs(graph, bounded_graph, a, b)
-        edge = self._drawn_edge(graph, a, b, xs, what)
         if bounded_graph is None:
-            reader = _PlotReader(graph, self)
-            baseline = self._area_baseline(reader)
-            points = [baseline(a), *edge, baseline(b)]
-        else:
-            points = [*edge, *self._drawn_edge(bounded_graph, a, b, xs, what)[::-1]]
-            if empty is not None:  # apart: every vertex the first one, so nothing is drawn
-                points = [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
+            baseline = self._area_baseline(_PlotReader(graph, self))
+            feet = baseline(a), baseline(b)
+
+        def whole(edges) -> list:
+            if bounded_graph is None:
+                return [feet[0], *edges[0], feet[1]]
+            points = [*edges[0], *edges[1][::-1]]
+            if empty is None:
+                return points
+            # Apart: every vertex the first one, so nothing is drawn.
+            return [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
+
+        graphs = [graph] if bounded_graph is None else [graph, bounded_graph]
+        points = whole([self._drawn_edge(g, a, b, xs, what) for g in graphs])
         if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        region = MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        if not any(map(_sampled_plot, graphs)):  # samples are the curve as they are
+            sides = [self._area_side(g, a, b, what) for g in graphs]
+            if None not in sides:
+                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph))
+        return region
+
+    def _area_side(self, graph, a, b, what: str):
+        """The edge a graph gives an area as a formula of the input (`_area_edge.Side`), None where it has none
+        or was moved off the axes: then it is made of Manim's points."""
+        leaf = _area_edge.input_leaf()
+        try:
+            if _PlotReader(graph, self).view is None and self._drawn_map(graph, what) is not None:
+                return None
+            (x, y, _), = self._drawn_edge(graph, a, b, [leaf], what)
+        except (NotImplementedError, TypeError, ValueError):
+            return None
+        return _area_edge.Side(leaf, (X.lift(x), X.lift(y)), self._area_room())
+
+    def _area_room(self) -> tuple:
+        """The rectangle these axes take, and a little about it; all there is where they follow a value."""
+        try:
+            _, corners = self._probe()
+            at = np.array([[constant(v) for v in p[:2]] for p in corners], dtype=float)
+        except (TypeError, NotImplementedError):
+            at = np.full((3, 2), math.nan)
+        if not np.isfinite(at).all():
+            return -math.inf, -math.inf, math.inf, math.inf
+        at = np.vstack([at, at[1] + at[2] - at[0]])
+        return (*(at.min(axis=0) - _area_edge.MARGIN), *(at.max(axis=0) + _area_edge.MARGIN))
+
+    def _spread_of(self, graph):
+        """The input a share of the way between two, spread as a graph is sampled."""
+        return _area_edge.spread(self._trace_scaling(graph))
 
     def _trace_inputs(self, graph, bounded_graph, a, b):
         """Fixed fractions in the traced parameter, retaining both exact endpoints."""
