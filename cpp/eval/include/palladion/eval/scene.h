@@ -382,6 +382,7 @@ class SceneEvaluator {
 
   struct Impl;
   friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)
+  friend Impl& layout_impl_of(SceneEvaluator&);       // for set_layout alone (scene_impl.h)
 
  private:
   explicit SceneEvaluator(std::unique_ptr<Impl> impl);

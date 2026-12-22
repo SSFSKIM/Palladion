@@ -258,6 +258,33 @@ def test_play_of_one_external_part_compiles_without_a_preceding_size_read(projec
     _built(project, scene, "part", pld_ir)
 
 
+PART_PLAYS = {
+    "write": lambda s, eq: s.play(P.Write(eq[1])),
+    "beside another": lambda s, eq: s.play(P.FadeIn(eq[1]), P.FadeIn(P.Square(key="other"))),
+    "in a group": lambda s, eq: s.play(P.FadeIn(P.VGroup(eq[1], P.Square(key="other")))),
+    "faded out": lambda s, eq: (s.add(eq), s.play(P.FadeOut(eq[1]))),
+    "transformed": lambda s, eq: (s.add(eq), s.play(P.Transform(eq[0], P.Square(key="other")))),
+    "played twice": lambda s, eq: (s.play(P.Write(eq[1])), s.play(P.FadeOut(eq[1]))),
+}
+
+
+@pytest.mark.parametrize("form", PART_PLAYS)
+def test_a_play_of_an_uncompiled_part_asks_for_no_page(form, project, fake):
+    """What a play leaves is recorded when it is written; the page arrives at the build. (No TeX needed.)"""
+    scene, eq = P.Scene(fps=30), equation()
+    PART_PLAYS[form](scene, eq)
+    with pytest.raises(DiagnosticError, match="materialize_tex"):
+        eq[1].get_center()
+    assert not project[0].with_suffix(".lock").exists()
+
+
+def test_a_play_of_an_uncompiled_part_leaves_the_others_known(project, fake):
+    scene, eq, square = P.Scene(fps=30), equation(), P.Square(key="other")
+    scene.add(square)
+    scene.play(P.Write(eq[1]), square.animate.shift(P.UP))
+    assert tuple(square.get_center()) == (0., 1., 0.)
+
+
 def test_external_width_and_item_ink_in_em_match_the_native_example(project, tool):
     # Compare ink in DVI order. Use the x glyph as an anchor: the native
     # radical pivots at its centre whereas the DVI starts at its top.
