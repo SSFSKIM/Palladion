@@ -184,9 +184,10 @@ inline bool modes_self_check() { return !kSanitized && ir::self_check(); }
 /// The reduced corpus runs a 1/kReducedShare share of what it rotates.
 inline constexpr std::uint32_t kReducedShare = 3;
 
-/// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged).
+/// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class merged) and no class split: the
+/// corpus's scenes split nothing, so a split here is news even where the tool lets it pass.
 inline ::testing::AssertionResult clean(const VerifyResult& r) {
-  if (r.ok()) return ::testing::AssertionSuccess();
+  if (r.ok() && r.split == 0) return ::testing::AssertionSuccess();
   return ::testing::AssertionFailure() << summary(r);
 }
 
@@ -248,7 +249,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     if (!r) continue;
     std::string why;
     for (const std::string& ex : r->examples) why += "\n  " + ex;
-    EXPECT_TRUE(r->ok()) << name << ": " << summary(*r) << why;
+    EXPECT_TRUE(r->ok() && r->split == 0) << name << ": " << summary(*r) << why;
     if (r->composed_values)  // the report's tolerance row: the largest difference over its bound
       ::testing::Test::RecordProperty("composed_" + name + "_" + m.name,
                                       std::to_string(r->composed_values) + " values, largest " +
