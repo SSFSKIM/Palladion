@@ -287,7 +287,9 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
         // The synchronous whole-call wait and one tile's work are
         // different questions. Never include per-tile clocks above.
         std::sort(sizes.begin(), sizes.end());
+        block.check();  // before the diagnostic, which would widen its allowance
         CpuProfile p;
+        block.begin();
         current(&p, false);
         block.check();
         label();

@@ -1155,12 +1155,10 @@ struct CpuExecutor::Impl {
     if (profile) {
       profile->pack_ns = nanos(start);
       start = Clock::now();
-      pool.parallel_for(TY, [&](int r, int) {
-        for (int c = 0; c < TX; ++c) {
-          const int t = r * TX + c;
-          if (tile_key(seed, c, r, surviving(t, TX)) != out.index_[t].key)
-            throw std::logic_error("coverage2d: key replay differs");
-        }
+      pool.parallel_for(int(busy), [&](int k, int) {  // coverage's own schedule
+        const int t = order[k];
+        if (tile_key(seed, t % TX, t / TX, surviving(t, TX)) != out.index_[t].key)
+          throw std::logic_error("coverage2d: key replay differs");
       });
       profile->key_replay_ns = nanos(start);
     }

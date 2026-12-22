@@ -54,7 +54,7 @@ using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
 // builds. A tile task is not an interruption point of the calling sizes.
 struct CpuProfile {
   uint64_t geometry_ns, lists_ns, tiles_ns, pack_ns;
-  uint64_t key_replay_ns;  // every key once more over the finished lists; not part of the phases above
+  uint64_t key_replay_ns;  // wall time to recompute the busy tiles' keys from finished lists; in no phase above
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
