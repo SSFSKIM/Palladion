@@ -12,7 +12,7 @@ from palladion import expr as X
 from palladion.core import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .presence import _read_targets, _subtree
+from .presence import _read_targets
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
 
@@ -85,9 +85,8 @@ def _incoming(compiler, edits):
                 continue
             if not any(r.node is node and r.captured for r in _read_targets(expr)):
                 continue
-            copy = node.copy()
-            for a, b in zip(_subtree(node), _subtree(copy), strict=True):
-                b._clips.extend(c for c in a.clips() if c.interval is not iv and c.kind != "step")
+            copy = node.copy(keep_clip=lambda c: c.interval is not iv and c.kind != "step"
+                             and c.prop is not Node.visible)
             copy.visible = False
             compiler.core.root.add(copy)
             prior[node, iv] = copy
