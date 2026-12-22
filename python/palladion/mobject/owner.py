@@ -186,9 +186,9 @@ class LayoutOwner(Owner):
 
 
 def note_place(handle, v) -> None:
-    """Records that `v` of where `handle` stands was given to it as a place (an area's, or the
-    place of the item it copies), not written by its author as a move. A path needs no record:
-    a container boxes its points wherever they are."""
+    """Records that `v` of where `handle` stands was given to it as a place (an area's, the
+    place of the item it copies, one beside another object: `Placement._put`), not written by
+    its author as a move. A path needs no record: a container boxes its points wherever they are."""
     from .typeset import Typeset
 
     if isinstance(handle, Typeset) or (handle._owns_members() and handle.RIGID):

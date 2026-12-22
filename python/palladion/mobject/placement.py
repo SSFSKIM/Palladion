@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import reduce
+from functools import reduce, wraps
 
 import numpy as np
 
@@ -32,7 +32,8 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from . import plain_reads
 from .frame import add, affine_vector, matmul3, mul
-from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
+from .membership import (item_group, item_group_above, member_read, members_now, owner_of, reachable, scene_affine,
+                         scene_linear, to_scene)
 from . import stepping as _stepping
 from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
@@ -67,6 +68,21 @@ def _own_reads_against(target):
         yield
     finally:
         OWN_READS_LIVE.reset(token)
+
+
+def _among_themselves(arrange):
+    """Arranges the members of a layout's item, or of a part of one, in the item's own coordinates:
+    where the layout puts the item, which changes as the item does, says nothing of how its members
+    stand to one another."""
+    @wraps(arrange)
+    def arranged(self, *args, **kwargs):
+        group = None if _IN_CALL and CALL.get() is not None else item_group_above(self)
+        if group is None:
+            return arrange(self, *args, **kwargs)
+        with group.apart():
+            return arrange(self, *args, **kwargs)
+
+    return arranged
 
 
 def plain_scale(scale):
@@ -466,18 +482,31 @@ class Placement:
         from .handle import is_view
         from .typeset import refuse_bent_glyph_edit
 
+        moved: list = []
         if call is None and not is_view(self):
-            for parent in list(self._parents.values()):
-                if (o := parent()) is not None and o._offset_member(self, total):
-                    return self
+            moved = _items_whole(self)
         carriers = self._carriers()
+        if moved:
+            with_them = {id(c) for item, _ in moved for c in item._carriers()}
+            carriers = [c for c in carriers if id(c) not in with_them]
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
+        for _, group in moved:
+            group.offset(total)
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
             else:
                 m._shift_own(m._shift_in(total))
+        return self
+
+    def _put(self, v) -> Placement:
+        """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
+        `to_corner`, ...). A layout it is given to later says where it stands instead, where a
+        `shift` its author writes stays, as an offset from the slot (`owner.take_place_off`)."""
+        self.shift(v)
+        if not (_IN_CALL and CALL.get() is not None):
+            _note_put(self, v)
         return self
 
     def _shift_in(self, v):
@@ -525,6 +554,8 @@ class Placement:
                 call.affine(m, func, L, about)
             else:
                 m._affine_own(*m._affine_in(func, L, about, local_pivot=local_pivot))
+                if (put := m.__dict__.get("_place_given")) is not None and L is not None and owner_of(m) is None:
+                    m._place_given = tuple(affine_vector(L, put, about))
         return self
 
     @plain_scale
@@ -586,7 +617,7 @@ class Placement:
         return self.stretch(factor, dim, about_point=point)
 
     def center(self) -> Placement:
-        self.shift(-self.get_center())
+        self._put(-self.get_center())
         self._at_plot_point(None)
         return self
 
@@ -597,7 +628,7 @@ class Placement:
         point_to_align = self.get_critical_point(direction)
         shift_val = target_point - point_to_align - buff * np.array(direction)
         shift_val = shift_val * abs(np.sign(direction))
-        self.shift(shift_val)
+        self._put(shift_val)
         self._off_plot_point(np.flatnonzero(direction))
         return self
 
@@ -678,7 +709,7 @@ class Placement:
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
-        self.shift(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
+        self._put(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
         self._at_plot_point(mobject_or_point, coor_mask)
         return self
 
@@ -720,7 +751,7 @@ class Placement:
             curr = self.get_coord(dim, direction)
         shift_vect = [0.0, 0.0, 0.0]
         shift_vect[dim] = fold(value - curr)
-        self.shift(point(shift_vect))
+        self._put(point(shift_vect))
         if not is_expr(value):
             self._off_plot_point([dim])
         return self
@@ -749,7 +780,7 @@ class Placement:
             target = as_point(point_or_mobject, "move_to")
         with _own_reads_against(target):
             point_to_align = self.get_critical_point(aligned_edge)
-        self.shift((target - point_to_align) * np.asarray(coor_mask))
+        self._put((target - point_to_align) * np.asarray(coor_mask))
         self._at_plot_point(point_or_mobject, coor_mask)
         return self
 
@@ -867,14 +898,20 @@ class Placement:
                 self.set_coord(p[dim], dim, direction)
         return self
 
+    @_among_themselves
     def arrange(self, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, center: bool = True,
                 **kwargs) -> Placement:
+        group = item_group_above(self)
+        at = self.get_center() if center and group is not None else None
         for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
             m2.next_to(m1, direction, buff, **kwargs)
-        if center:
+        if at is not None:  # in a layout, which places the item it is or is in
+            self.shift(at - self.get_center())
+        elif center:
             self.center()
         return self
 
+    @_among_themselves
     def arrange_in_grid(self, rows=None, cols=None, buff=C.MED_SMALL_BUFF, cell_alignment=C.ORIGIN,
                         row_alignments=None, col_alignments=None, row_heights=None, col_widths=None,
                         flow_order: str = "rd", **kwargs) -> Placement:
@@ -1022,7 +1059,7 @@ class Placement:
         from palladion.geometry import BackgroundRectangle
 
         from .frame import add
-        from .membership import _placing_owner, scene_affine
+        from .membership import keeps_placed, scene_affine
         from .values import split_constant
 
         def less(v, w):
@@ -1036,8 +1073,7 @@ class Placement:
 
         rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
         self.add_to_back(rect)
-        if getattr(_placing_owner(rect), "KEEPS_MEMBERS_PLACED", False):  # its hook converted it (#62), as
-            # `add_as_drawn` reads it: the nearest owner that places it, through any grouping owners
+        if keeps_placed(rect):  # its hook converted it (#62), as `add_as_drawn` reads it
             self.background_rectangle = rect
             return self
         try:
@@ -1061,6 +1097,35 @@ class Placement:
 
 
 plain_reads.install(Placement)
+
+
+def _note_put(h, v) -> None:
+    from .handle import is_view
+    from .owner import note_place
+
+    if is_view(h) or any(is_expr(fold(x)) for x in v):  # what it follows stays: no layout has a slot that moves
+        return
+    for m in reachable([h]):
+        if m.node is not None and owner_of(m) is None:
+            note_place(m, v)
+
+
+def _items_whole(h) -> list:
+    """`(item, its group)` for `h`, or for each it holds, that is an item of a layout drawn with
+    several nodes: a shift moves the item in the layout, which its pieces' own places do not say
+    (the slot boxes them wherever they are)."""
+    out, seen, stack = [], set(), [h]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        group = item_group(m)
+        if group is not None:
+            out.append((m, group))
+        elif m.node is None:
+            stack += members_now(m)
+    return out
 
 
 class _Empty:

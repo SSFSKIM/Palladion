@@ -145,14 +145,7 @@ def check_held(container, name: str, call: str, xs) -> None:
     for x in xs:
         if not isinstance(x, Mobject) or any(x is m for m in container.submobjects):
             continue
-        whole = piece_of(container, x)
-        if whole is not None:
-            raise ValueError(
-                f"{call}: {_members.label(x)} is a piece of {_members.label(whole)}, which {_members.label(container)} "
-                f"lays out as one item, so it is no member of {_members.label(container)} to "
-                f"{'remove' if name == 'remove' else 'add'}: write the change on the item that holds it "
-                f"({_on_the_whole(whole, 'remove' if name == 'remove' else 'add')}), or give its members to "
-                f"{_members.label(container)} one by one (`*group`) where they are to be items of their own")
+        refuse_piece(container, call, x)
         if name in _JOINING and not any(x is h for h in container._items()):
             inside = next((m for m in container.submobjects if m is not x and any(h is x for h in m.get_family())),
                           None)
@@ -187,8 +180,14 @@ def piece_of(container, x):
     return None
 
 
-def _on_the_whole(whole, method: str) -> str:
-    return f"`{type(whole).__name__.lower()}.{method}(...)`"
+def refuse_piece(container, call: str, x) -> None:
+    """Refuses a call that names, as an item, a piece of one."""
+    whole = piece_of(container, x)
+    if whole is not None:
+        raise ValueError(
+            f"{call}: {_members.label(x)} is a piece of {_members.label(whole)}, which {_members.label(container)} lays "
+            "out as one item: write the change on the item that holds it, or give the layout the members of the group "
+            "one by one, `*group`, where each is to be an item of its own")
 
 
 def no_item(call: str, container) -> TypeError:
@@ -219,8 +218,8 @@ def bind(container, name: str, args, kwargs) -> dict:
     named = (*b.get("mobjects", ()), *([b["item"]] if b.get("item", OMITTED) is not OMITTED else []))
     for m in named:
         if not isinstance(m, Mobject):
-            raise TypeError(f"{call}: {m!r} is a {type(m).__name__}: an item of a pose is an object the container "
-                            "holds, or one that joins it")
+            raise TypeError(f"{call}: {m!r} is a {type(m).__name__}: an item of a pose is a handle, one the "
+                            "container holds or one that joins it")
     return b
 
 
@@ -456,6 +455,7 @@ def plan(container, calls, scene, site) -> list:
 
     def item(m, call: str):
         if not flow.has(m):
+            refuse_piece(container, call + where, m)
             raise ValueError(f"{call}{where}: {_members.label(m)} is not an item of {_members.label(container)} "
                              f"at this pose: add it to the container (before the timeline, or with "
                              f"`{_members.var(container)}.animate.add(item)`), or write the pose on the "

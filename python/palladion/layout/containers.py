@@ -92,6 +92,7 @@ flow has no slot, and its read is refused.
 
 from __future__ import annotations
 
+import contextlib
 import random
 import weakref
 
@@ -104,10 +105,12 @@ from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
-from palladion.mobject.membership import held, members_now, owner_of, register_owner
+from palladion.mobject.membership import held, last_held, members_now, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner, take_place_off
+from palladion.mobject.values import fold, is_expr
 from palladion.rate import linear
 
+from . import item_checks as _item_checks
 from . import measure
 from .areas import Area, page_area
 from . import members as _members
@@ -134,6 +137,7 @@ class _ItemGroup(Owner):
 
     RIGID = False
     LAYS_OUT = True
+    KEEPS_MEMBERS_PLACED = True
 
     def __init__(self, obj: Mobject, container: _Container):
         # No settlement here: the container's, which reaches this through `_placed_members`,
@@ -145,14 +149,57 @@ class _ItemGroup(Owner):
         obj._parents[id(self)] = weakref.ref(self)
         self._parents[id(container)] = weakref.ref(container)
 
-    def _offset_member(self, member, v) -> bool:
+    def offset(self, v) -> None:
         """The object moved whole, by `v` in the scene: its offset from the slot, which its
         pieces' own places are not (the slot boxes them wherever they are)."""
-        if not any(member is m for m in self._submobjects):
-            return False
         v = self._shift_in(v)
         self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(authored(self.node, "translation")))
-        return True
+
+    @contextlib.contextmanager
+    def apart(self):
+        """The group on its own, for the while: what is read and moved in it is in its own
+        coordinates, which no slot changes, and a move of the whole says nothing."""
+        node = self.node
+        held_by, stated = node.parent, node.stated_properties()
+        node.parent = None
+        try:
+            yield
+        finally:
+            node.parent = held_by
+            node.replace_stated_properties(stated)
+
+    def _members_moving(self, entering: list, leaving: list):
+        """What joins the object once the layout has placed it stays where it was drawn, and so
+        does what leaves it, as in Manim, whose points are absolute: `lines.add(c.next_to(lines,
+        DOWN))` puts `c` below the lines. The object itself comes and goes as it is, and while
+        nothing places it (its container is open, or it is out of the flow) its members' places are
+        those they have to one another."""
+        from palladion.glyphs.typeset import _apply, _between, _chain, _converted, _snapshot, _undo
+
+        box = owner_of(self)
+        if not self._submobjects or not last_held(self) or not isinstance(box, _Container) or not box._places(self):
+            return None
+        moves = [(h, src, self) for h, src in entering if not getattr(src, "KEEPS_MEMBERS_PLACED", False)]
+        moves += [(h, self, dst) for h, dst in leaving if not isinstance(dst, LayoutOwner)]
+        edits, saved = [], []
+        for h, src, dst in moves:
+            edit = _between(None if src is None else _chain(src, h), None if dst is None else _chain(dst, h))
+            if edit is None or (dst is self and any(is_expr(fold(v)) for v in edit[1])):
+                raise ValueError(
+                    f"{_members.label(self._submobjects[0])}, an item of {_members.label(box)}: {_members.label(h)} "
+                    "cannot be kept where it is drawn as it " + ("joins" if dst is self else "leaves") + ", since "
+                    + (f"{_members.label(box)} follows a value or is" if edit else "one of them is")
+                    + " turned out of the picture plane: change the members before the layout is moved")
+            edits.append((h, edit))
+        try:
+            for h, (L, t) in edits:
+                for c in _converted(h):
+                    saved.append(_snapshot(c))
+                    _apply(c, L, t)
+        except BaseException:
+            _undo(saved)
+            raise
+        return lambda: _undo(saved)
 
     def _member_groups(self, member: Mobject, groups: list) -> list:
         return groups if authored(self.node, "translation") == (0.0, 0.0, 0.0) else frame_of(self).map_groups(groups)
@@ -170,10 +217,10 @@ class _Container(LayoutOwner):
         settlement of this container asks it before any link changes, whatever changed (a
         member of a group held here included), so it refuses there what cannot be placed
         (`_check_placement`)."""
-        groups = self.__dict__.get("_item_groups")
+        groups = self.__dict__.get("_item_groups") or ()
+        self._check_placement(groups)
         if not groups:
             return self._submobjects
-        self._check_placement(groups)
         return [next((g for o, g in groups if o is m), m) for m in self._submobjects]
 
     def _members_moving(self, entering: list, leaving: list):
@@ -188,32 +235,46 @@ class _Container(LayoutOwner):
         return undo
 
     def _check_placement(self, groups) -> None:
-        """Refuses a layout inside an item that is a group, and a handle with two places: a
-        piece of two items, or an item that is a piece of another."""
-        whole: dict[int, Mobject] = {}  # every handle in an object's family, and every node, by id -> the object
+        """Refuses a layout inside an item that is a group, a part given to an item that is one
+        path, and a handle with two places: a piece of two items, or an item that is a piece of
+        another."""
+        me, call = _members.label(self), f"{_members.var(self)}'s members"
+
+        def two_places(m, o) -> ValueError:
+            return ValueError(
+                f"{call}: {_members.label(m)} is an item of {me} and a piece of {_members.label(o)}, which {me} lays "
+                f"out as one item: a handle has one place, so take it out of one of them (`{_members.var(self)}"
+                f".remove(...)`, or `{type(o).__name__.lower()}.remove(...)` on the object)")
+
+        # Every handle of a group, and every node (an alias stands for the same drawing), by id -> its item
+        whole: dict[int, Mobject] = {id(o): o for o, _ in groups}
         for o, _ in groups:
             for h in _relayout.pieces(o):
-                for k in (h, h.node):  # and the node they stand for: an alias handle shares one
-                    if k is not None and (other := whole.setdefault(id(k), o)) is not o:
-                        raise ValueError(
-                            f"{_members.var(self)}'s members: {_members.label(h)} is a piece of "
-                            f"{_members.label(other)} and of {_members.label(o)}, and {_members.label(self)} lays "
-                            "out each as one item: a handle has one place, so give it to one of them, and a copy "
-                            "(`.copy()`) to the other")
+                for k in (h, h.node):
+                    if k is None or (other := whole.setdefault(id(k), o)) is o:
+                        continue
+                    if other is h:
+                        raise two_places(h, o)
+                    raise ValueError(
+                        f"{call}: {_members.label(h)} is a piece of {_members.label(other)} and of {_members.label(o)}, "
+                        f"and {me} lays out each as one item: a handle has one place, so give it to one of them, and a "
+                        "copy (`.copy()`) to the other")
                 if measure.is_container(h):
                     raise TypeError(
-                        f"{_members.var(self)}'s members: {_members.label(o)} holds {_members.label(h)}, and "
-                        f"{_members.label(self)} lays a group out as one item, which cannot hold a layout: write a "
-                        "layout in place of the group, `P.Flex(*group, direction=\"column\")`, which is one item too, "
-                        "or give the members one by one, `*group`")
+                        f"{call}: {_members.label(o)} holds {_members.label(h)}, and {me} lays a group out as one item, "
+                        "which cannot hold a layout: write a layout in place of the group, "
+                        "`P.Flex(*group, direction=\"column\")`, which is one item too, or give the members one by one, "
+                        "`*group`")
         for m in self._submobjects:
-            o = whole.get(id(m)) or (whole.get(id(m.node)) if m.node is not None else None)
-            if o is not None:
+            if any(m is o for o, _ in groups):
+                continue
+            if _relayout.is_one_object(m):
                 raise ValueError(
-                    f"{_members.var(self)}'s members: {_members.label(m)} is an item of {_members.label(self)} and a "
-                    f"piece of {_members.label(o)}, which {_members.label(self)} lays out as one item: a handle has "
-                    f"one place, so take it out of one of them (`{_members.var(self)}.remove(...)`, or "
-                    f"`{type(o).__name__.lower()}.remove(...)` on the object)")
+                    f"{call}: {_members.label(m)} got a part, {_members.label(members_now(m)[0])}, once it was an item "
+                    f"of {me}, which placed it as one drawing: give it its parts before it goes into the layout, or "
+                    "put the two in a group, which is one item, `P.VGroup(item, part)`")
+            if (o := whole.get(id(m)) or whole.get(id(m.node))) is not None:
+                raise two_places(m, o)
 
     def _set_members(self, members: list) -> None:
         """Every change of the members, as one reversible change: each member of several
@@ -322,9 +383,21 @@ class _Container(LayoutOwner):
 
     def _hand_over(self) -> None:
         """A hand-over starts a build: the poses the last compile declared no longer count
-        for `reach.width_reaches` (this build's compile declares its own)."""
+        for `reach.width_reaches` (this build's compile declares its own), and what no layout
+        can measure is refused."""
         super()._hand_over()
         _reach.begin_build(self)
+        _item_checks.check(self)
+
+    def _opened(self) -> list:
+        """The containers of this one's layout tree that are still open."""
+        root = measure.chain(self)[-1]
+        return [c for c in list(_OPEN) if measure.in_tree(c, root)]
+
+    def _places(self, item) -> bool:
+        """Whether the layout says where `item`, one it holds, stands: its tree is finished, and it
+        is in the flow, as every container around it is."""
+        return not self._opened() and all(measure.flowing(h.node) for h in (item, *measure.chain(self)[:-1]))
 
     def _guard(self, subject: str) -> None:
         """Raises the container guard when a container anywhere in this one's layout tree is
@@ -332,8 +405,7 @@ class _Container(LayoutOwner):
         Names this container when it is open, else the innermost open one above it, else an
         open one below or beside it."""
         ancestors = measure.chain(self)
-        root = ancestors[-1]
-        opened = [c for c in list(_OPEN) if measure.in_tree(c, root)]
+        opened = self._opened()
         if not opened:
             return
         c = next((a for a in ancestors if a in _OPEN), opened[0])
@@ -440,10 +512,7 @@ class _Container(LayoutOwner):
             raise TypeError(f"{call}: an item is a handle of this container, not {type(item).__name__}; "
                             f"its own members are given without one, `{_members.var(self)}.layout(gap=...)`")
         node = self._item_node(item)
-        whole = _relayout.piece_of(self, item)
-        if whole is not None:
-            raise ValueError(f"{call}: {_members.label(item)} is a piece of {_members.label(whole)}, which "
-                             f"{_members.label(self)} lays out as one item: name the item that holds it")
+        _relayout.refuse_piece(self, call, item)
         if node is None or node.parent is not self.node:
             raise ValueError(f"{call}: {_members.label(item)} is not an item of {_members.label(self)}: add it first "
                              f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
