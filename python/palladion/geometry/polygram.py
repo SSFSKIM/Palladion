@@ -22,12 +22,13 @@ from math import ceil
 
 import numpy as np
 
+from palladion.core.nodes import FILL_RULES
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject.values import pack, static
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
-from ._params import classified
+from ._params import _follows, classified
 from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit
 from .arc import ArcBetweenPoints
 
@@ -267,16 +268,20 @@ class RoundedRectangle(Rectangle):
 
 
 class Cutout(VMobject):
-    """A shape with holes: each further shape is appended turning the other way."""
+    """A shape with holes: each further shape is appended turning the other way.
 
-    @classified(
-        structural={
-            "main_shape": "which way each hole turns (Manim reverses a hole that turns the main shape's way)",
-            "mobjects": "which way each hole turns (Manim reverses a hole that turns the main shape's way)",
-        },
-    )
+    Where one of them varies (corners that are expressions, a `.move_to` of a value), which way it
+    turns is not a number to choose by: every shape is appended as it is, and the fill leaves out
+    what lies inside an even number of them, which is the same holes at every instant."""
+
+    @classified(targets=("main_shape", "mobjects"))
     def __init__(self, main_shape, *mobjects, **kwargs) -> None:
         super().__init__(**kwargs)
+        if _follows(main_shape) or any(map(_follows, mobjects)):
+            for mobject in (main_shape, *mobjects):
+                self._append_points(mobject.points)
+            self.node.fill_rule = FILL_RULES["evenodd"]
+            return
         self._append_points(main_shape.points)
         sub_direction = "CCW" if main_shape.get_direction() == "CW" else "CW"
         for mobject in mobjects:
