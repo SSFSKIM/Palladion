@@ -539,7 +539,8 @@ struct Misfit {
   std::string text;          // "": nothing was recorded
   std::uint32_t pass = ~0u;  // the pass template above the hard ceiling, where that is why, with both figures
   std::uint64_t estimate_ps = 0, bound_ps = 0;
-  bool defect = false;  // the promise names no count a pass is priced by: the check's own error, whatever it answers
+  bool defect = false;  // the check's own error, whatever it answers: it leaves out a count a pass is priced by, or says
+                        // no and records nothing
 };
 
 /// What an executable's check sees (Executable::fits): what is known of the frame before the resolver is asked. It holds
@@ -561,8 +562,8 @@ struct FitContext {
   /// Whether a figure of the executable's own is within its own limit; recorded, by the figure's name, where it is not.
   /// For a device whose class holds no ceiling.
   bool within(std::string_view figure, std::uint64_t promised, std::uint64_t limit) const;
-  /// What `within` last recorded. The refusal of a frame no member fits gives it, so a check that answers no without it
-  /// is refused with no figure.
+  /// What `within` last recorded. The refusal of a frame no member fits gives it, so a check that answers no records one
+  /// first; a bare no is the check's own error (a Defect).
   mutable Misfit misfit = {};
 };
 
@@ -790,8 +791,8 @@ struct Executable {
   std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
   /// Optional: whether it can run this frame within the device's dispatch limits. Asked while the node is first needed,
   /// before the resolver is asked for its product (so on a hit too) and before anything is sized, once per fragment the
-  /// frame may record of it (without its ids and with them): so pure and cheap. No: another member of the group is
-  /// picked, or the fused form is not taken; with no member left, a frame that must produce the node is refused by name
+  /// frame may record of it (without its ids and with them): so pure and cheap. No, with the figure and the limit it is
+  /// above (FitContext::within): another member of the group is picked, or the fused form is not taken; with no member left, a frame that must produce the node is refused by name
   /// (Refusal::Kind::DispatchBound), and a stored product, or a fused form that fits, still serves it. Yes is a promise,
   /// so it is answered from upper bounds: refused at those limits afterwards, by the cut or in parts on apple_tile
   /// (Instance), the frame ends with a Defect that names the executable, and so it does where a judge reports more than

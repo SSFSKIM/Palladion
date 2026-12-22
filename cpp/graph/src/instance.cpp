@@ -647,6 +647,7 @@ class Build {
     if (carry_) {
       if (carry_->settled.size() != N || carry_->picks.size() != N) return fail("the retry's plan is not its instance's");
       I_.settled = carry_->settled;
+      I_.picks = carry_->picks;  // with it: a node this attempt does not reach keeps its pick for the next
     }
     unfit_match_.assign(P.chains.size(), 0);
     elidable_ = elidable_products(P);
@@ -1054,18 +1055,19 @@ class Build {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
       if (x.fits(c) && !c.misfit.defect) continue;
-      if (c.misfit.text.empty()) c.misfit.text = "its check (Executable::fits) says it does not fit";
+      if (c.misfit.text.empty())
+        c.misfit = {"its fit check (Executable::fits) says it does not fit and names no figure and limit (FitContext::within), "
+                    "which a refusal would have to give", ~0u, 0, 0, true};
       return std::move(c.misfit);
     }
     return std::nullopt;
   }
 
-  /// Asks the check of every match for which `which` holds and that it could yet take, once each.
-  template <class Which>
-  std::string check_matches(const Which& which) {
+  /// Asks the check of match `c`, or with kNone of every match over node `i`, that it could yet take, once each.
+  std::string check_matches(std::uint32_t c, std::uint32_t i = kNone) {
     for (MatchCheck& k : match_checks_) {
       const PlanChain& ch = ctx_.plan->chains[k.chain];
-      if (k.asked || !which(ch)) continue;
+      if (k.asked || (c != kNone ? k.chain != c : std::find(ch.nodes.begin(), ch.nodes.end(), i) == ch.nodes.end())) continue;
       k.asked = true;
       const std::optional<Misfit> m = misfit(k.form->exec, ch.nodes, ch.fragment, ch.with_ids ? &ch.ids_fragment : nullptr);
       if (m && m->defect)
@@ -1121,21 +1123,60 @@ class Build {
     return true;
   }
 
-  /// ProductRequest::elidable of product `q`: the matches as take_chains would take them, were `q` and every product not
-  /// yet asked for kept, and were a unit to hold each match's last node unless its product is already read or carried.
-  bool would_elide(std::uint32_t q) const {
+  /// ProductRequest::elidable of product `q`: whether take_chains would take a match that elides it, were it and every
+  /// product not yet asked for kept. Of the matches considered before those that elide it, only one that overlaps them,
+  /// itself or through others between, bears on that: no other is considered, or has its check asked, here. The walk
+  /// asks for a product before anything it is made from, and an elided product has one reader, so none of these
+  /// matches' own products is read or carried: a unit holds its last node wherever the main walk can come to it.
+  std::string would_elide(std::uint32_t q, bool& out) {
     const Plan& P = *ctx_.plan;
-    std::vector<std::uint8_t> covered(P.nodes.size(), 0);
-    for (std::uint32_t c = 0; c < P.chains.size(); ++c) {
+    const auto over = [&](const PlanChain& ch, const std::vector<std::uint8_t>& nodes) {
+      return std::any_of(ch.nodes.begin(), ch.nodes.end(), [&](std::uint32_t v) { return nodes[v] != 0; });
+    };
+    const auto elides = [&](const PlanChain& ch) { return std::find(ch.elides.begin(), ch.elides.end(), q) != ch.elides.end(); };
+    std::vector<std::uint8_t> near(P.nodes.size(), 0), covered(P.nodes.size(), 0);
+    std::vector<std::uint32_t> bearing;  // the last considered first
+    for (std::uint32_t c = std::uint32_t(P.chains.size()); c-- > 0;) {
       const PlanChain& ch = P.chains[c];
-      const ProductAnswer& last = I_.answers[*P.nodes[ch.nodes.back()].main];
-      if (!open(c) || last.carried || (last.asked && last.answer == Answer::Read) ||
-          std::any_of(ch.nodes.begin(), ch.nodes.end(), [&](std::uint32_t v) { return covered[v]; }))
-        continue;
-      if (std::find(ch.elides.begin(), ch.elides.end(), q) != ch.elides.end()) return true;
+      if (!elides(ch) && !over(ch, near)) continue;
+      bearing.push_back(c);
+      for (std::uint32_t v : ch.nodes) near[v] = 1;
+    }
+    out = false;
+    for (std::size_t k = bearing.size(); k-- > 0;) {
+      const PlanChain& ch = P.chains[bearing[k]];
+      if (over(ch, covered) || !comes_to(ch.nodes.back())) continue;
+      if (std::string e = check_matches(bearing[k]); !e.empty()) return e;
+      if (!open(bearing[k])) continue;
+      if (elides(ch)) {
+        out = true;
+        return {};
+      }
       for (std::uint32_t v : ch.nodes) covered[v] = 1;
     }
-    return false;
+    return {};
+  }
+
+  /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root,
+  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions.
+  bool comes_to(std::uint32_t v) {
+    const Plan& P = *ctx_.plan;
+    if (main_side_.empty()) {
+      main_side_.assign(P.nodes.size(), 0);
+      std::vector<std::uint32_t> stack{P.picture};
+      for (const Root& r : P.roots)
+        if (r.kind != RootKind::Ids) stack.push_back(r.node);
+      while (!stack.empty()) {
+        const std::uint32_t n = stack.back();
+        stack.pop_back();
+        if (main_side_[n]) continue;
+        main_side_[n] = 1;
+        for (const auto& port : P.nodes[n].wiring)
+          for (const ShapeInput& in : port)
+            if (const std::optional<std::uint32_t> u = producer(in)) stack.push_back(*u);
+      }
+    }
+    return main_side_[v] != 0;
   }
 
   // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work drafted (unsized) and its
@@ -1170,8 +1211,7 @@ class Build {
       can.push_back(m);
     }
     if (first == kNone) return who(i) + ": no member of group '" + pn.group + "' registered for the class has its needs hold";
-    if (I_.settled[i].picked) {
-      I_.picks[i] = carry_->picks[i];
+    if (I_.settled[i].picked) {  // a retry's: I_.picks holds it
     } else if (can.empty()) {
       // The members store the same product, so the first lays out what the store may hold; none of them is run.
       I_.picks[i] = first;
@@ -1188,11 +1228,7 @@ class Build {
       }
       I_.settled[i].picked = true;
     }
-    if (std::string e = check_matches([i](const PlanChain& ch) {
-          return std::find(ch.nodes.begin(), ch.nodes.end(), i) != ch.nodes.end();
-        });
-        !e.empty())
-      return e;
+    if (std::string e = check_matches(kNone, i); !e.empty()) return e;
     Draft& d = draft_[i];
     if (std::string e = draft_node(i, false, d); !e.empty()) return e;
     d.outputs.clear();
@@ -1295,7 +1331,7 @@ class Build {
     std::deque<std::pair<std::uint32_t, std::vector<std::uint32_t>>> todo;  // (unit, its start products)
     if (!carry_ || !carry_->frame_done) {
       std::vector<std::uint32_t> f;
-      if (const std::optional<std::uint32_t> q = P.nodes[P.picture].main; q && !spent(*q)) f.push_back(*q);
+      if (const std::optional<std::uint32_t> q = picture_start()) f.push_back(*q);
       for (const Root& r : P.roots)
         if (r.kind != RootKind::Ids)
           if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
@@ -1335,14 +1371,12 @@ class Build {
     return {};
   }
 
-  /// Whether a retry's frame unit has no use left for product `q`, a start of it: a match an earlier attempt took elides
-  /// it, and what that match made is carried.
-  bool spent(std::uint32_t q) const {
-    const std::optional<std::uint32_t> c = held_elided(q);
-    if (!c) return false;
-    // From the carry itself: the walk may come here before it lays the match's product out (carried_in).
-    const auto kept = carry_->units.find(kFrameUnit);
-    return kept != carry_->units.end() && kept->second.contains(*ctx_.plan->nodes[ctx_.plan->chains[*c].nodes.back()].main);
+  /// The picture's product as a start of the frame's unit. Not in a retry where a match an earlier attempt took elides
+  /// it: only that match reads it, so the unit comes to it through the match's own product, where it has to make that
+  /// one, and where that one is carried or read it needs neither.
+  std::optional<std::uint32_t> picture_start() const {
+    const std::optional<std::uint32_t>& q = ctx_.plan->nodes[ctx_.plan->picture].main;
+    return q && !held_elided(*q) ? q : std::nullopt;
   }
 
   /// The resolver's answer for a product stored Shared, asked once.
@@ -1352,7 +1386,7 @@ class Build {
     ProductAnswer& a = I_.answers[q];
     if (pp.storage != Storage::Shared || a.asked || a.carried || a.held) return {};
     a.offset_read = pp.offset_read;
-    if (held_elided(q)) {  // a retry takes the match that elides it again, or needs neither: kept, and not asked
+    if (held_elided(q)) {  // a retry that comes to it is making its match's product, and takes that match again
       a.held = true;
       a.answer = Answer::Keep;
       return {};
@@ -1372,14 +1406,8 @@ class Build {
     req.fresh = no_reuse_;
     req.offset_read = pp.offset_read;
     req.place_read = pp.place_read;
-    if (elidable_[q]) {
-      // A match considered first may lie over nodes no unit has needed yet, and its check decides this answer too. No
-      // match crosses frames, so the data of another frame is not asked for here.
-      if (std::string e = check_matches([&](const PlanChain& ch) { return P.nodes[ch.nodes.back()].frame == req.frame; });
-          !e.empty())
-        return e;
-      req.elidable = would_elide(q);
-    }
+    if (elidable_[q])
+      if (std::string e = would_elide(q, req.elidable); !e.empty()) return e;
     Resolution r = ctx_.resolver->resolve(req);
     if (r.answer != Answer::Keep && !r.product) return who(pp.node) + ": the resolver answered " + name(r.answer) + " with no product";
     if (no_reuse_ && r.answer != Answer::Keep)
@@ -1681,7 +1709,7 @@ class Build {
         if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
         f.starts.push_back(P.products[*q].node);
       };
-      if (const std::optional<std::uint32_t> q = P.nodes[P.picture].main; q && !spent(*q)) root(q);
+      root(picture_start());
       for (const Root& r : P.roots)
         if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
       wants.push_back(std::move(f));
@@ -3556,6 +3584,7 @@ class Build {
   };
   std::vector<MatchCheck> match_checks_;
   std::vector<std::uint8_t> elidable_;     // per product: elidable_products
+  std::vector<std::uint8_t> main_side_;    // per node: the main walk can come to it (comes_to); made on first use
   std::vector<std::uint8_t> unfit_match_;  // per match of the plan: its form's check said it does not fit
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
   std::vector<std::int32_t> covered_;    // per node: the match taken over it, or -1

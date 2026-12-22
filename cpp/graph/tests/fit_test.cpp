@@ -27,7 +27,7 @@ std::vector<Count> items(std::uint64_t n) { return {{"items", n, std::nullopt}};
 
 using Check = std::function<bool(const FitContext&)>;
 bool yes(const FitContext&) { return true; }
-bool no(const FitContext&) { return false; }
+bool no(const FitContext& c) { return c.within("figure", 2, 1); }
 /// The check of the kinds below: the work promised, in items, held to the hard ceiling.
 bool promised(const FitContext& c) {
   return c.within(items(c.nodes[0]->params[1].u));
@@ -316,7 +316,7 @@ TEST(Fit, WhereNoMemberFitsAStoredProductServesAndProducingItIsRefusedByName) {
     const Instantiated out = f.make();
     refused(out, Refusal::Kind::DispatchBound, f.node("t.job_shared"),
             {"(t.job_shared) has to be produced", "group 'job'", "implementation 'job.whole': pass 0 'main' is promised at 40001000 ns",
-             "for items 40000", "hard ceiling of 25000000 ns", "implementation 'job.cut': its check (Executable::fits) says it does not fit"});
+             "for items 40000", "hard ceiling of 25000000 ns", "implementation 'job.cut': figure is promised at 2, above its own limit of 1"});
     EXPECT_EQ(out.refusal->pass, 0u);
     EXPECT_EQ(out.refusal->estimate_ps, us(40'001));
     EXPECT_EQ(out.refusal->bound_ps, us(25'000));
@@ -358,6 +358,16 @@ TEST(Fit, APromiseThatCannotBePricedIsADefect) {
   Fit x(DeviceClass::VulkanCore, job_checks(yes, yes, form));
   Frame g(x, chain(*x.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}}));
   refused(g.make(), Refusal::Kind::Defect, g.node("t.offset"), {"fused form 't.fuse.", "'texels'"});
+}
+
+// So is a no with no figure: a refusal would have nothing to say.
+TEST(Fit, ANoThatNamesNoFigureIsADefect) {
+  const auto bare = [](const FitContext&) { return false; };
+  const auto g = [](const Fit& x) { return chain(*x.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}}); };
+  Fit w(DeviceClass::VulkanCore, job_checks(yes, bare)), x(DeviceClass::VulkanCore, job_checks(yes, yes, bare));
+  Frame member(w, g(w)), form(x, g(x));
+  refused(member.make(), Refusal::Kind::Defect, member.node("t.job"), {"implementation 'job.cut'", "names no figure and limit"});
+  refused(form.make(), Refusal::Kind::Defect, form.node("t.offset"), {"fused form 't.fuse.", "names no figure and limit"});
 }
 
 // ---- Fused forms ---------------------------------------------------------------------------------------------------
@@ -433,7 +443,7 @@ TEST(Fit, WhereIdsAreDemandedBothFragmentsHaveToFit) {
   std::vector<std::size_t> uses;  // of each fragment asked about: 2 without ids, 4 with (the input's and its own)
   const auto without = [&](const FitContext& c) {
     uses.push_back(c.fragment.passes[0].uses.size());
-    return uses.back() == 2;
+    return c.within("uses", uses.back(), 2);
   };
   Fit w(DeviceClass::VulkanCore, {{"t.ids_shared", without}, {"t.fuse.ids_shared_offset", yes}});
   Frame plain(w, graph(w, false), Answer::Read), ids(w, graph(w, true), Answer::Read);
@@ -451,7 +461,7 @@ TEST(Fit, WhereIdsAreDemandedBothFragmentsHaveToFit) {
     std::size_t asked = 0;
     Fit x(DeviceClass::VulkanCore, {{"t.fuse.ids_shared_offset", [&](const FitContext& c) {
                                        ++asked;
-                                       return fits || c.fragment.passes[0].uses.size() == 2;
+                                       return fits || c.within("uses", c.fragment.passes[0].uses.size(), 2);
                                      }}}, o);
     GraphBuilder b(*x.snapshot());
     const NodeRef src = b.add("t.fill", den1());
@@ -777,6 +787,32 @@ TEST(FitRetry, WhatNoAttemptLoweredIsPickedAndCheckedAfresh) {
             (std::set<std::string>{"job.whole", "job.cut", "t.fuse.fill_job_offset", "t.fuse.job_offset"}));
 }
 
+// A pick outlives an attempt that has no use for its node: made by the first attempt, under a hit in the second, made
+// again by the third.
+TEST(FitRetry, APickIsHeldAcrossAnAttemptThatDoesNotReachItsNode) {
+  Fit w(DeviceClass::VulkanCore, job_checks(no, yes));
+  Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)}}));
+  const Instantiated first = f.make();
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_EQ(f.picked(*first.instance, "t.job"), "job.cut");
+  f.answer([](const ProductRequest&) { return Answer::Read; });
+  const Instantiated second = retry(*first.instance, overflowed(*first.instance), f.ctx);
+  ASSERT_TRUE(second.instance) << second.error;
+  for (const Work& x : second.instance->works) EXPECT_NE(x.node, f.node("t.job")) << "under the hit";
+  EXPECT_EQ(second.instance->picks, first.instance->picks);
+  f.answer([](const ProductRequest&) { return Answer::Keep; });
+  const Instantiated third = retry(*second.instance, overflowed(*second.instance, 0, 0, 2'000), f.ctx);
+  ASSERT_TRUE(third.instance) << third.error;
+  EXPECT_EQ(f.picked(*third.instance, "t.job"), "job.cut");
+  std::size_t made = 0;
+  for (const Work& x : third.instance->works)
+    if (x.node == f.node("t.job")) {
+      ++made;
+      EXPECT_EQ(x.implementation, "job.cut");
+    }
+  EXPECT_EQ(made, 1u);
+}
+
 // A node none of whose members fits is served by the store in one attempt; evicted before the next, it has to be
 // produced, and the retry refuses the frame by name.
 TEST(FitRetry, ANodeNoMemberFitsIsRefusedOnceTheStoreNoLongerServesIt) {
@@ -789,10 +825,11 @@ TEST(FitRetry, ANodeNoMemberFitsIsRefusedOnceTheStoreNoLongerServesIt) {
   refused(again, Refusal::Kind::DispatchBound, f.node("t.job_shared"), {"promised at 40001000 ns"});
 }
 
-// The picture elided by a match whose own product a retry carries: nothing in the frame reads it, so it is neither made
-// nor, where no member of it fits, refused.
-TEST(FitRetry, APictureElidedBehindACarriedProductIsNotMadeAgain) {
+// The picture elided by a match whose own product a retry carries, or reads from the store: nothing in the frame reads
+// it, so it is neither made nor, where no member of it fits, refused.
+void check_elided_picture(bool read) {
   for (const bool fits : {true, false}) {
+    SCOPED_TRACE(fits ? "a member of it fits" : "no member of it fits");
     // Ids that report, so that their shadow productions end segments after the picture's.
     ExecOptions o;
     o.wrap = [](const std::string& id, Executable& x) {
@@ -815,6 +852,7 @@ TEST(FitRetry, APictureElidedBehindACarriedProductIsNotMadeAgain) {
     store.conversion = Conversion::OutputEncode;
     store.inputs = {port("picture", display())};
     store.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster()});
+    if (read) store.reuse = Reuse::Shared;
     ASSERT_TRUE(w.r.add_kind(store));
     add(w.r, impl("t.store", "t.store", "", {"t.rgba16", "", {}}, generic));
     line(w.r, "t.store", {"t.store"});
@@ -833,16 +871,22 @@ TEST(FitRetry, APictureElidedBehindACarriedProductIsNotMadeAgain) {
     const Instance& I = *first.instance;
     ASSERT_EQ(f.taken(I), (Ids{"t.fuse.job_store"}));
     ASSERT_EQ(I.units[0].graph.segments.size(), 2u) << I.print();
-    const Instantiated again = retry(I, overflowed(I, 0, 1), f.ctx);
+    if (read) f.answer([](const ProductRequest&) { return Answer::Read; });
+    // The segment that made the output completed and is carried; where it is read, that one overflowed.
+    const Instantiated again = retry(I, overflowed(I, 0, read ? 0 : 1), f.ctx);
     ASSERT_TRUE(again.instance) << again.error;
     const Unit& u = again.instance->units[0];
     bool kept = false;
     for (const std::string& l : carried(u)) kept |= l.rfind("t.store#", 0) == 0;
-    EXPECT_TRUE(kept) << again.instance->print();
+    EXPECT_EQ(kept, !read) << again.instance->print();
+    EXPECT_EQ(again.instance->answers[*f.p.plan->nodes[f.node("t.store")].main].answer, read ? Answer::Read : Answer::Keep);
     for (std::uint32_t x : u.works) EXPECT_NE(again.instance->works[x].node, f.node("t.job")) << again.instance->print();
     EXPECT_EQ(f.taken(*again.instance), Ids{});
   }
 }
+
+TEST(FitRetry, APictureElidedBehindACarriedProductIsNotMadeAgain) { check_elided_picture(false); }
+TEST(FitRetry, APictureElidedBehindAProductNowStoredIsNotMadeAgain) { check_elided_picture(true); }
 
 // ---- What the loop is told of a product a match could elide (ProductRequest::elidable, elidable_keys) ----------------
 
@@ -902,6 +946,41 @@ TEST(ElidableProducts, CountTheMatchesConsideredFirst) {
     EXPECT_EQ(f.taken(*in.instance), longest ? (Ids{"t.fuse.first", "t.fuse.jobshared_offset"}) : (Ids{"t.fuse.job_job"}));
     EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", longest}}));
     EXPECT_EQ(in.instance->answers[*f.p.plan->nodes[f.node("t.job_shared")].main].elided, longest);
+  }
+}
+
+// No other match is considered: of two apart, the one below is not asked its check where its nodes lie under a hit.
+TEST(ElidableProducts, AskNoCheckOfAMatchApart) {
+  Fit w(DeviceClass::VulkanCore, job_checks(yes, yes));
+  Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.1f)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)},
+                                   {"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}));
+  ASSERT_EQ(f.p.plan->chains.size(), 3u) << "fill-job-offset, job-offset, jobshared-offset";
+  const std::string stored = "t.rgba16@" + std::to_string(f.node("t.tint_shared"));
+  f.answer([&](const ProductRequest& q) { return q.label == stored ? Answer::Read : Answer::Keep; });
+  const Instantiated in = f.make();
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", true}, {"t.tint_shared", false}}));
+  EXPECT_EQ(w.of("fits"), (Ids{"t.fuse.jobshared_offset", "job.whole", "job.cut"}));
+}
+
+// A match whose last node is made for its ids alone is never taken: that is a shadow production, which takes none.
+TEST(ElidableProducts, AreNoneWhereTheMatchIsMadeForIdsAlone) {
+  for (const bool main : {false, true}) {
+    ExecOptions o;
+    o.fused_ids = true;
+    Fit w(DeviceClass::VulkanCore, {{"t.fuse.ids_shared_offset", yes}}, o);
+    GraphBuilder b(*w.snapshot());
+    const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(b.add("t.fill", den1()))}});
+    const NodeRef c = b.add("t.ids_offset", amount(0.3f), {{Input::of(a)}});
+    b.picture(main ? c : a);
+    if (main) b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(c)}}));  // or no output: only the match reads `a`
+    b.root(RootKind::Ids, c);
+    Frame f(w, built(b.build()));
+    ASSERT_EQ(f.p.plan->chains.size(), 1u);
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(elidable(f), (Elidable{{"t.ids_shared", main}}));
+    EXPECT_EQ(f.taken(*in.instance).size(), main);
   }
 }
 

@@ -660,7 +660,7 @@ struct Instance {
   std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
-  std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
+  std::vector<std::uint32_t> picks;    // per canonical node: the plan's member picked, in this attempt or an earlier one (0: none)
   /// Per canonical node, what the frame's attempts so far, this one included, settled, which a retry holds to (retry).
   struct Settled {
     bool picked = false;      // its member (`picks`), among those that fit
