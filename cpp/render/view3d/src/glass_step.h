@@ -1,0 +1,59 @@
+// The transparent surfaces and the cards of one step of a view, for a node that draws several views of a frame and wants
+// their layer by itself (shutter.cpp; shaders/view3d/glass_pixel.slang says what a pixel of it keeps): the stored view's
+// lists per pixel, built over a raster of raster_step's, with the same pools, queues and kernels, and the same demands
+// told to the graph where a pool was too small. The views share the slots, one after another; a header each says what
+// its pools were asked for. The node routes the pixels into the queues itself (motion.slang's csMotionGlass).
+#pragma once
+#include <memory>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "palladion/graph/exec.h"
+#include "palladion/render/view3d/raster_step.h"
+
+namespace palladion::render::view3d::glass_step {
+using U = std::uint32_t;
+
+/// The slots, in this order, of which the node's first is `first`; and the capacities, which are all of the node's.
+enum Slot : U { Glyphs, Curves, Words, Initial, Pools, Report, Extent, Heads, Nodes, Indirect, kSlots };
+std::vector<graph::SlotTemplate> slots();
+std::vector<std::string> capacities();
+/// The bytes of a view's header in Pools and Report, and where in it are the resolve's report and the queues.
+inline constexpr U kHeader = 120, kReport = 16, kQueues = 40;
+
+/// Where the node keeps them, and the raster's own slots of the view.
+struct Own {
+  U first, uniforms, records, color, depth;
+  U operator()(Slot s) const { return first + s; }
+};
+/// The passes of a view, each with these uses first. `resolve` runs once for every page (Axis::Band), and the node adds
+/// the textures that it writes; `report` is one for all views.
+graph::PassTemplate clear(const Own&), initialize(const Own&), arguments(const Own&), resolve(const Own&), report(const Own&);
+graph::PassTemplate build(gpu::DeviceClass, const graph::NodeShape& view, const Own&);
+/// The pools' sizes for a view on textures of this size, into `s`, whose counts are empty as yet; false with its error.
+bool sizes(const graph::SizeContext&, U width, U height, U views, const Own&, graph::Sizes& s);
+void upload(const graph::CpuContext&, U views, const Own&);
+graph::Judgement judge(U views, std::span<const std::byte> report);
+
+/// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
+inline constexpr U kPipelines = 8;
+using ExecPipeline = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
+std::vector<ExecPipeline> pipelines();
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
+
+void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
+void record_build(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view, U step, const raster_step::Target&);
+void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);
+/// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
+void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
+/// What the node's own part of glass_pixel.slang's push block is.
+struct Layer {
+  std::uint64_t overlay = 0, overlay_tiles = 0;
+  U across = 0, flags = 0;
+  std::uint64_t raster = 0, light = 0, display = 0, near = 0, sharp_ow = 0, sharp_s = 0;
+};
+inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18;
+void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, std::uint64_t pixels, const Layer&);
+
+}  // namespace palladion::render::view3d::glass_step

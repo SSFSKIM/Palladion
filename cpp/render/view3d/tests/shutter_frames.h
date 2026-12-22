@@ -11,7 +11,11 @@ struct Shutter {
   float way = 1;          // of the motion below
   bool display = false;   // one still draw is display-referred
   bool pan = false;       // the camera turns, and everything moves
-  bool overlay = false, moving_overlay = false, glass = false;
+  bool overlay = false, moving_overlay = false;
+  bool glass = false;     // a transparent cube that stands still over the still draws, and one that crosses, turning
+  bool display_glass = false;  // they are display-referred
+  bool cards = false;     // a card of two shapes that stands still, and one that crosses
+  int deep = 0;           // so many more transparent cubes, one inside another, that cross
   float turn = 1.2f;      // radians, times `way`, of the crossing cube
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
 };
@@ -57,7 +61,30 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   put(meshes.cube, [&](float t) { return P{1.2f + 1.1f * t, -.4f + .5f * t, .8f, .7f, .3f + s.turn * t}; }, {.2f, .7f, .4f, 1});
   put(meshes.cube, [](float t) { return P{7.6f - 1.8f * t, 2.3f, 0, .6f, .9f}; }, {.4f, .5f, .9f, 1});
   if (s.covered) put(meshes.cube, [](float) { return P{2.86f, .15f, -1.2f, .2f, .3f}; }, {.95f, .1f, .8f, 1});
-  if (s.glass) put(meshes.cube, [](float) { return P{0, 0, 2.f, .5f, .3f}; }, {.5f, .5f, .5f, .4f}, true, true);
+  if (s.glass) {
+    put(meshes.cube, [](float) { return P{-2.9f, -.5f, 1.6f, .8f, .3f}; }, {.5f, .5f, .7f, .4f}, !s.display_glass, true);
+    put(meshes.cube, [](float t) { return P{-.2f + 1.3f * t, .9f, 1.7f, .6f, .3f + .8f * t}; }, {.9f, .5f, .2f, .45f}, !s.display_glass, true);
+  }
+  for (int k = 0; k < s.deep; ++k)
+    put(meshes.cube, [k](float t) { return P{.2f + t, -1.5f, 1.5f, .9f - .8f * float(k) / 64, .2f}; }, {.4f, .8f, .9f, .04f}, true, true);
+  if (s.cards) {
+    const auto shape = [](float x) {
+      scene::Draw2 d;
+      d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 1, 1, 4}, {{x, 0}, {x + .5f, 0}, {x + .5f, .12f}, {x + .14f, .12f}, {x + .14f, .8f}, {x, .8f}}));
+      d.transform = {1, 0, 0, 1, 0, 0};
+      d.color = {.95f, .9f, .8f, 1};
+      d.opacity = .9f;
+      return d;
+    };
+    const auto card = [&](auto&& x) {
+      std::vector<scene::Mat4> planes;
+      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, 2.1f, 1});
+      if (std::ranges::all_of(planes, [&](const auto& m) { return m == planes[0]; })) planes.resize(1);
+      b.card(planes, schema::RadiometricDomain::DisplayReferred, {shape(0), shape(.65f)});
+    };
+    card([](float) { return -3.2f; });
+    card([](float t) { return .6f + 1.2f * t; });
+  }
   if (s.overlay || s.moving_overlay)
     for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
       scene::Draw2 d;

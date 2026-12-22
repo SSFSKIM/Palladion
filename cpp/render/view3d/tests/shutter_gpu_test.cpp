@@ -22,10 +22,12 @@ struct Drawer {
   std::vector<std::uint8_t> operator()(const Shutter& s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
+    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
+    if (s.deep)  // more than a cold view's pools take
+      ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}};
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store,
-                                                {.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views}, f));
-      ASSERT_EQ(f.ran().contains("shutter.lookup"), two_views);
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
+      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -64,6 +66,25 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
       EXPECT_LE(differ, 2 * 3u);
       EXPECT_GT(values.size(), 16u);
     }
+  // Transparent surfaces and cards over them, whose light is rounded once less: a code here or there.
+  for (bool overlay : {false, true})
+    for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}}) {
+      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards);
+      Shutter moving = s, one = s;
+      moving.overlay = one.overlay = overlay;
+      one.only = 2;
+      const auto two = plain(moving, true), held = plain(one);
+      std::size_t differ = 0;
+      int most = 0;
+      for (U y = 0; y < kHeight; ++y)
+        for (U x = 0; x < kWidth / 3 * 4; ++x) {
+          const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+          const int by = std::abs(int(two[i]) - held[i]);
+          differ += by > 1, most = std::max(most, by);
+        }
+      std::printf("[shutter] still glass: %zu values differ by more than one code, at most by %d\n", differ, most);
+      EXPECT_LE(differ, 2 * 3u);
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -72,8 +93,10 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
-  for (const Shutter& s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.overlay = true}}) {
-    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay);
+  for (const Shutter& s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.overlay = true}, {.glass = true}, {.way = 2, .glass = true, .display_glass = true},
+                           {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.way = 2, .overlay = true, .glass = true, .cards = true}, {.deep = 24}, {.deep = 120}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << " glass " << s.glass << s.display_glass
+                                      << " cards " << s.cards << " deep " << s.deep);
     const auto two = draw(s, true), eight = draw(s);
     Shutter many = s;
     many.steps = 64;

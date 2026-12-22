@@ -17,18 +17,24 @@
 #include "distinct.slang"
 
 static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
-static const float kFar = -2.0, kStill = 0.02;  // px
+static const float kStill = 0.02;  // px
 
 struct ViewRef {
     float4 time;  // at, from, to
+    uint2 pad;
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
-    DescriptorHandle<Texture2D<float2>> near0;    // nearness, kFar where the layer has nothing; and the draw
-    DescriptorHandle<Texture2D<float2>> near1;
-    DescriptorHandle<Texture2D<float4>> glass;
-    DescriptorHandle<Texture2DMS<float4>> raster;  // the first view's: its samples, as the draws left them (view3d/draw_code.slang)
+    DescriptorHandle<Texture2D<float2>> near0;    // nearness, and the draw's code (view3d/draw_code.slang)
+    DescriptorHandle<Texture2D<float2>> near1;    // the same, 0 where the layer has nothing
+    DescriptorHandle<Texture2D<float4>> glass;    // the transparent layer's radiance, and the coverage of what has it
+    DescriptorHandle<Texture2D<float4>> display;  // its display-linear light, and what it takes of the light behind it
+    // The first view's: its samples as the draws left them, and its pixels with a transparent surface as a frame of one step
+    // has them (view3d/glass_pixel.slang).
+    DescriptorHandle<Texture2DMS<float4>> raster;
+    DescriptorHandle<Texture2D<float4>> sharpOw;
+    DescriptorHandle<Texture2D<float4>> sharpS;
 };
 struct Params {
     uint2 size, tiles;  // of a view, its margin included
@@ -60,16 +66,18 @@ struct LookupPush {
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
-struct RefPush { uint4* to; uint2 pad; uint4 a; uint4 b; uint4 c; uint4 d; float4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; float4 time; };
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csRefs() {
     ref.to[0] = asuint(ref.time);
-    ref.to[1] = ref.a;
-    ref.to[2] = ref.b;
-    ref.to[3] = ref.c;
-    ref.to[4] = ref.d;
+    ref.to[1] = uint4(0u, 0u, ref.first);
+    ref.to[2] = ref.a;
+    ref.to[3] = ref.b;
+    ref.to[4] = ref.c;
+    ref.to[5] = ref.d;
+    ref.to[6] = ref.e;
 }
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
@@ -189,6 +197,7 @@ bool alike(uint view, uint layer, uint tile) {
     }
     return true;
 }
+static const uint kSees = 1u << 20u;
 static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u;
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -208,7 +217,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
     // begins to move.
     const bool still = max(longest[0], longest[1]) < kStill;
-    uint code = 0;
+    uint code = see ? kSees : 0u;
     bool plain = !see;
     for (uint k = 0; k < g.p->views && !still; ++k) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
@@ -281,13 +290,13 @@ int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->
 // The transparent layer's where it has something, else the solid surface's.
 float2 motionAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
-    return layer == 1u && r.near1.Load(p).x != kFar ? r.motion1.Load(p) : r.motion0.Load(p);
+    return layer == 1u && r.near1.Load(p).y != 0.0 ? r.motion1.Load(p) : r.motion0.Load(p);
 }
 float nearAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
     if (layer == 1u) {
-        const float near = r.near1.Load(p).x;
-        if (near != kFar) return near;
+        const float2 near = r.near1.Load(p);
+        if (near.y != 0.0) return near.x;
     }
     return r.near0.Load(p).x;
 }
@@ -423,11 +432,23 @@ Hit place<let layer : uint, let again : bool, let compare : bool>(uint k, uint t
     return hit;
 }
 
+// Whether some transparent surface is display-referred, and whether nothing at all is, so that sharpOw holds radiance and
+// the coverage of what has it.
+static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
+
 // The first view's own pixel, as a frame of one step has it.
 void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     const ViewRef r = g.views[0];
     ow = float4(0);
     s = float3(0);
+    if (glass && r.near1.Load(int3(xy, 0)).y != 0.0) {
+        ow = r.sharpOw.Load(int3(xy, 0));
+        if ((g.flags & SHARP_ONE) != 0u) {
+            s = ow.xyz;
+            ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
+        } else s = r.sharpS.Load(int3(xy, 0)).xyz;
+        return;
+    }
     if (oneLight() || ov.a > 0.0) {
         // What the overlay lets through at each sample, as compose_step.slang's contribution has it.
         const float4 q = sampleShares(ov);
@@ -441,13 +462,6 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
     } else {
         ow = r.ow.Load(int3(xy, 0));
         s = r.s.Load(int3(xy, 0)).xyz;
-    }
-    if (glass) {
-        const float4 c = r.glass.Load(int3(xy, 0));
-        ow *= 1.0 - c.w;
-        s *= 1.0 - c.w;
-        ow.w += c.w;
-        s += c.xyz;
     }
 }
 void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
@@ -517,15 +531,21 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             if (kind == GLASS) {
                 const Hit on = place<1, again, true>(k, tile, at, t, ownGlass, glassy, hereGlass, from);
                 moved = moved || from != k || any(abs(on.at - at) > kStill);
+                apart(c, d);
                 if (on.near >= hit.near) {
                     const Bilinear q = bilinear(on.at);
-                    float4 e;
-                    if (from == k) e = read(r.glass, q);
-                    else e = read(g.views[1u - k].glass, q);
-                    c *= 1.0 - e.w;
-                    d *= 1.0 - e.w;
-                    c.w += e.w;
-                    d += e.xyz;
+                    float4 e, o = float4(0);
+                    if (from == k) {
+                        e = read(r.glass, q);
+                        if ((g.flags & DISPLAY_GLASS) != 0u) o = read(r.display, q);
+                    } else {
+                        const ViewRef other = g.views[1u - k];
+                        e = read(other.glass, q);
+                        if ((g.flags & DISPLAY_GLASS) != 0u) o = read(other.display, q);
+                    }
+                    const float through = 1.0 - ((g.flags & DISPLAY_GLASS) != 0u ? o.w : e.w);
+                    c = through * c + float4(o.xyz, e.w);
+                    d = through * d + e.xyz;
                 }
             }
             a += c;
@@ -539,8 +559,8 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
-    if (moved) apart(ow, s);
-    else sharp<kind == GLASS>(xy, ov, ow, s);
+    if (!moved) sharp<kind == GLASS>(xy, ov, ow, s);
+    else if (kind != GLASS) apart(ow, s);
     g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {
@@ -559,10 +579,16 @@ void csGeneral(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<GLASS>(gid, lid); }
+void shadeHidden<let glass : bool>(uint i) {
+    if (i >= g.counts[3]) return;
+    const uint2 xy = uint2(g.counts[kHiddenHead + i] & 0xffffu, g.counts[kHiddenHead + i] >> 16u);
+    const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
+    if (glass && (g.kinds[tile] & kSees) != 0u) shade<GLASS, true>(tile, xy);
+    else shade<GENERAL, true>(tile, xy);
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csHidden(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= g.counts[3]) return;
-    const uint2 xy = uint2(g.counts[kHiddenHead + id.x] & 0xffffu, g.counts[kHiddenHead + id.x] >> 16u);
-    shade<GENERAL, true>(xy.y / kTile * g.p->tiles.x + xy.x / kTile, xy);
-}
+void csHidden(uint3 id : SV_DispatchThreadID) { shadeHidden<false>(id.x); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeHidden<true>(id.x); }

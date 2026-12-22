@@ -20,14 +20,17 @@ std::multiset<std::string> ran(const Shutter& s, U steps, bool two_views = true,
 }
 
 TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
-  const std::string lookup = "shutter.lookup";
+  const std::string lookup = "shutter.lookup.opaque", glass = "shutter.lookup";
   EXPECT_TRUE(ran({}, 8).contains(lookup));
   EXPECT_FALSE(ran({}, 8, false).contains(lookup)) << "no caller asked for it";
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
   EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "no step lies in the middle of its half";
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
   EXPECT_FALSE(ran({.moving_overlay = true}, 8).contains(lookup));
-  EXPECT_FALSE(ran({.glass = true}, 8).contains(lookup));
+  for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}}) {
+    EXPECT_TRUE(ran(s, 8).contains(glass));
+    EXPECT_FALSE(ran(s, 8).contains(lookup)) << "a transparent surface or a card has another member";
+  }
   EXPECT_FALSE(ran({.way = 0}, 8).contains(lookup)) << "nothing moves";
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
 }

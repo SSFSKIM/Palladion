@@ -18,7 +18,11 @@ struct Raster {
 #else
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
 #endif
+#ifdef VIEW_GLASS
+    DescriptorHandle<Texture2DMS<float4>> opaqueDraw;  // the coded colour (draw_code.slang)
+#else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene

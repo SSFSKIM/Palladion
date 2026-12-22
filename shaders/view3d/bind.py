@@ -34,8 +34,15 @@ def generate(old, out):
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
-    for name in ("list", "depth", "card_map"):
+    for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
+    # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
+    # code, so that the largest is the nearest, and of equal ones the later draw.
+    emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#ifdef VIEW_GLASS
+    if (acc.front == kNoDraw) acc.front = f2h(f.z) << 16 | (draw + 0x400u);
+#else
+    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
+#endif"""))
 
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
@@ -72,6 +79,8 @@ import palladion.gpu.bump;
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("view_motion", (here / "motion.slang").read_text())
+    emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
+    emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
@@ -91,6 +100,8 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build)
     variants("card_build", cards)
+    emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
+    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -104,6 +115,12 @@ import palladion.gpu.bump;
     abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
+#endif""")
+    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, "    uint od = loadMS(gBuild.opaqueDraw, p, s);", """#ifdef VIEW_GLASS
+    const float code = loadMS(gBuild.opaqueDraw, p, s).w;
+    uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
+#else
+    uint od = loadMS(gBuild.opaqueDraw, p, s);
 #endif""")
     emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
 
@@ -136,7 +153,13 @@ import palladion.gpu.bump;
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_tail_parallel32", (here / "tail_fours.slang").read_text())
+    fours = (here / "tail_fours.slang").read_text()
+    emit("view_tail_parallel32", fours)
+    # The same lists of a view of engine.shutter: only what a pixel keeps differs.
+    for limit in (128, 512, 4096):
+        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
+    emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
+    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,9 @@
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
 #include "distinct.slang"
+#include "tail_route.slang"
+#include "tail_enqueue.slang"
+import palladion.gpu.bump;
 
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
 // / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
@@ -17,6 +20,10 @@ struct MotionPush {
     float scale;  // of the way between the two ends, where the later one is short of the interval's
     float tolerance;  // px between motions that count as one
     List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
+    uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets
+    BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
+    uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
+    uint2 target;
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -66,21 +73,113 @@ float2 resolve<let one : bool>(int2 xy) {
     g.near.Store(xy, float2(code != 0.0 ? near : -1.0, abs(code)));  // -1: farther than any surface
     return motion;
 }
-void tile<let one : bool>(uint2 group, uint2 place, uint i) {
+// A ticket for each pixel with transparent surfaces, in the queue of its list's length (tail_route.slang). A quarter of
+// the group asks at once for those of its short lists: 64 at most, as many as the queue's guard is declared for (view.cpp).
+groupshared uint listedRows[8], groupBase[4];
+groupshared uint groupSeen, groupLong;
+void route(uint2 xy, bool ours, uint i, uint tile) {
+    if (i < 8u) listedRows[i] = 0u;
+    if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    const uint pixels = g.target.x * g.target.y, pixel = xy.y * g.target.x + xy.x;
+    const uint links = ours ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
+    const bool listed = links != 0u && work == 0u;
+    if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));
+    if (links != 0u) InterlockedOr(groupSeen, 1u);
+    if (work == 5u) InterlockedOr(groupLong, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    if (groupSeen == 0u) return;
+    const uint quarter = i / 64u, own = listedRows[i / 32u] & ((1u << (i % 32u)) - 1u);
+    const uint before = countbits(own) + ((i / 32u & 1u) != 0u ? countbits(listedRows[2u * quarter]) : 0u);
+    if (i % 64u == 0u) {
+        const uint all = countbits(listedRows[2u * quarter]) + countbits(listedRows[2u * quarter + 1u]);
+        if (all != 0u) groupBase[quarter] = bumpTakeGuarded(g.queues + kListQueue, 2u * all);
+    }
+    if (i == 0u) {
+        uint n;
+        InterlockedAdd(g.seen[0], 1u, n);
+        g.seen[1] = 1u;
+        g.seen[2] = 1u;
+        g.seen[4u + n] = tile;
+        // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report).
+        if (groupLong != 0u) *((uint*)g.queues - 1) = 1u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (links == 0u || work == 5u) return;
+    uint ticket = 0xFFFFFFFFu;  // bumpRefused's
+    if (!listed) ticket = tailTicket(g.queues, work - 1u);
+    else if (!bumpRefused(groupBase[quarter])) ticket = queueStart(g.queues, kListQueue) + groupBase[quarter] + 2u * before;
+    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
+}
+
+void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, kMost, g.tolerance, g.own + group.y * ((g.size.x + 15u) / 16u) + group.x);
+    const uint2 tiles = (g.size + 15u) / 16u;
+    const uint at = group.y * tiles.x + group.x;
+    distinct(i, ours, kMost, g.tolerance, g.own + at);
+    if (!glass) return;
+    // The transparent layer's motions are the solid one's where it has nothing.
+    if (i == 0u) g.own[tiles.x * tiles.y + at] = g.own[at];
+    route(xy, ours, i, at);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false>(gid.xy, lid.xy, i); }
+void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true>(gid.xy, lid.xy, i); }
+void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, false>(gid.xy, lid.xy, i); }
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true>(gid.xy, lid.xy, i); }
+
+// The transparent layer's motions, once glass_pixel.slang has said which of its surfaces is nearest, in the tiles that have
+// one; where a pixel has none, the solid one's is listed.
+struct GlassPush {
+    DrawMotion* draws;
+    uint2 size;
+    float scale;
+    float tolerance;
+    List* own;
+    uint* seen;
+    DescriptorHandle<Texture2D<float2>> near;
+    DescriptorHandle<Texture2D<float2>> solid;
+    DescriptorHandle<WTexture2D<float2>> motion;
+};
+[[vk::push_constant]] ConstantBuffer<GlassPush> layer;
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    const uint2 tiles = (layer.size + 15u) / 16u;
+    const uint at = layer.seen[4u + gid.x];
+    const uint2 xy = uint2(at % tiles.x, at / tiles.x) * 16u + lid.xy;
+    const bool ours = all(xy < layer.size);
+    if (i == 0u) sharedGlass = 0u;
+    sharedMotion[i] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (ours) {
+        const float2 near = layer.near.Load(int3(xy, 0));
+        float2 motion;
+        if (near.y != 0.0) {
+            const DrawMotion d = layer.draws[drawOf(near.y)];
+            const float4 p = float4(float2(xy) + 0.5, near.x, 1.0);
+            motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
+            layer.motion.Store(xy, motion);
+            InterlockedOr(sharedGlass, 1u);
+        } else motion = layer.solid.Load(int3(xy, 0));
+        sharedMotion[i] = packed(motion);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    distinct(i, ours, kMost, layer.tolerance, layer.own + tiles.x * tiles.y + at);
+}
 
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
 void under<let one : bool>(uint group, uint2 place) {

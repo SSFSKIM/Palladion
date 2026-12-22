@@ -258,6 +258,7 @@ struct Ask {
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
   const char* transform = "AgX";
+  std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
 
@@ -316,6 +317,10 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
   for (const std::string& member : {view, view + ".opaque"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+  for (const auto& [name, records] : ask.pools) {
+    capacities.learn({"engine.view3d", view, name, preset.key}, records);
+    capacities.learn({kShutter, "shutter.lookup", name, preset.key}, records);
+  }
 }
 
 /// The frame's graph, what its nodes read and its capacities: everything before a plan.

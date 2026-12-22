@@ -5,6 +5,28 @@ struct ResolveReport {
     Atomic<uint> layers;
     Atomic<uint> truncated;
 };
+#ifdef VIEW_GLASS
+// Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
+struct Resolve {
+    StepUniforms* step;
+    DrawRec* draws;
+    uint* heads;
+    uint* nodes;
+    ResolveReport* report;
+    uint firstRow;
+    uint width;
+    uint4* overlay;       // the shutter's one overlay, or null
+    uint4* overlayTiles;  // (../regions/overlay_record.slang)
+    uint across;          // px of the frame, which begins `margin` px in
+    uint flags;           // the margin in the low half, then GLASS_*
+    DescriptorHandle<Texture2DMS<float4>> raster;
+    DescriptorHandle<WTexture2D<float4>> light;    // radiance and the coverage of what has it
+    DescriptorHandle<WTexture2D<float4>> display;  // display-linear light, and all that is taken from what lies behind
+    DescriptorHandle<WTexture2D<float2>> near;     // the nearest one's depth and code
+    DescriptorHandle<WTexture2D<float4>> sharpOw;  // the pixel with what lies behind, as a frame of one step has it
+    DescriptorHandle<WTexture2D<float4>> sharpS;
+};
+#else
 struct Resolve {
     StepUniforms* step;
     DrawRec* draws;
@@ -24,5 +46,6 @@ struct Resolve {
     DescriptorHandle<WTexture2D<uint>> outEntity;
     DescriptorHandle<WTexture2D<float>> outDepth;
 };
+#endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;
 #define gRes gScene

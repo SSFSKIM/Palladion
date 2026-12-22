@@ -89,7 +89,7 @@ struct DrawMotion {
   float end[2][3][4]{};
 };
 static_assert(sizeof(DrawMotion) == 96);
-// One for each of the scene's draws, in px of the frame. `from` and `to` are steps.
+// One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
 std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                        std::uint32_t at, std::uint32_t from, std::uint32_t to);
 

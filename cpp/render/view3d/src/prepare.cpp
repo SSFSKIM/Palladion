@@ -460,7 +460,8 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_
     const auto& cam = at_step(cameras, step);
     return mul(raster, mul(projection(cam, aspect), of(cam.view_from_world)));
   };
-  std::vector<DrawMotion> out(d.scene3->draws.size());
+  const auto& draws = d.scene3->draws;
+  std::vector<DrawMotion> out(draws.size() + d.scene3->cards.size());
   if (out.empty()) return out;
   const uint32_t ends[2] = {from, to};
   const auto& cam = at_step(cameras, at);
@@ -469,7 +470,7 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_
   const M4 there[2] = {pixels(from), pixels(to)};
   const M4 still[2] = {mul(there[0], unview), mul(there[1], unview)};
   for (size_t i = 0; i < out.size(); ++i) {
-    const auto& model = d.scene3->draws[i].model;
+    const auto& model = i < draws.size() ? draws[i].model : d.scene3->cards[i - draws.size()].plane;
     const bool moves = model.size() > 1;
     if (!moves && cameras.size() == 1) continue;
     for (int e = 0; e < 2; ++e) {
