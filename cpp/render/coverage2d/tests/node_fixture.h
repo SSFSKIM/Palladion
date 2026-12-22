@@ -6,7 +6,9 @@
 #pragma once
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -140,8 +142,19 @@ inline void register_tiled_capture(graph::Registry& r, bool stepped) {
   for (const auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }
 
+// Most checks are of one member at a time.
+inline Options records(Options o = {}) {
+  o.members = Options::Members::Records;
+  return o;
+}
+// Both, the front passes wherever they fit.
+inline Options fronted(Options o = {}) {
+  o.members = Options::Members::Both;
+  o.front_from = 0;
+  return o;
+}
 // `group`: which of the two a preset resolves to, N5's or today's.
-inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}, const char* group = kGroup,
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = records(), const char* group = kGroup,
                                                               bool stepped = false) {
   graph::Registry r;
   graph::register_today_kinds(r);
@@ -158,7 +171,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   overlay2d::register_overlay2d(r, today);
   register_coverage2d(r, o);
   for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (!r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
+    if (std::ranges::any_of(r.members(kKind, group), [&](const auto* m) { return m->runs_on(c); }) && !r.prefer(kKind, c, {group}, &error)) throw std::logic_error(error);
   return r.freeze();
 }
 
@@ -197,6 +210,8 @@ struct NodeFrame {
   graph::InstanceContext ic;
   std::string error;
   bool ids;
+  // Whether the front passes drew it (all steps have one pick here or fail).
+  bool fronted(const graph::Instance& in) const;
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
@@ -276,6 +291,12 @@ inline std::vector<uint32_t> node_passes(const graph::Unit& u, std::string_view 
   return out;
 }
 
+inline bool NodeFrame::fronted(const graph::Instance& in) const {
+  const size_t front = node_passes(in.units.at(0), "coverage2d.draws").size(), other = node_passes(in.units[0], kComposePass).size();
+  if (front && other) throw std::logic_error("two members drew one frame");
+  return front != 0;
+}
+
 struct Recorded {
   std::shared_ptr<gpu::Frame> frame;
   std::shared_ptr<gpu::Recording> recording;
@@ -338,6 +359,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   p.records.assign(tiles * 4 * p.steps, 0);
   p.ids.assign(plane, 0);
   int captured = 0;
+  std::string judged;  // a promise of the front passes that did not hold
   std::vector<uint8_t> taken(u.graph.slots.size(), 0);
   r.recording->onSegment([&, raw = r.recording.get()](gpu::SegmentEvent&) {
     for (uint32_t i = 0; i < u.graph.slots.size(); ++i) {
@@ -345,7 +367,12 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
       const auto bytes = raw->readback(i);
       if (bytes.empty()) continue;
       taken[i] = 1;
-      if (u.slots[i].role == graph::SlotSite::Role::Own) {
+      if (u.slots[i].role == graph::SlotSite::Role::Own && bytes.size() == 4 * K_WORDS && f.fronted(in)) {
+        const auto said = f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
+        if (said.broken)
+          judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
+                   std::to_string(said.broken->promised);
+      } else if (u.slots[i].role == graph::SlotSite::Role::Own) {
         auto& w = p.found.emplace_back(tiles * kFoundWords);
         if (bytes.size() == w.size() * 4) std::memcpy(w.data(), bytes.data(), bytes.size());
       } else if (bytes.size() == p.y5.size() * 4) std::memcpy(p.y5.data(), bytes.data(), bytes.size()), captured |= 1;
@@ -362,6 +389,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
   try {
     const gpu::Completion done = f.device.wait(last);
     if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
+    else if (!judged.empty()) error = judged;
     else if (captured != (f.ids ? 3 : 1)) error = "not captured";
   } catch (const std::exception& e) {
     error = std::string("not completed: ") + e.what();
@@ -413,6 +441,7 @@ inline Pixels finished(const NodeFrame& f) {
   p.ids.assign(plane, 0);  // and stay so if none are asked for
   for (uint32_t k = 0; k < p.steps && !f.d->overlay.empty(); ++k) {
     const auto& step = f.d->overlay[f.d->overlay.size() == 1 ? 0 : k];
+    if (step) f.data->build(step->hash, *f.context);  // the member that ran may not have
     const Overlay* o = step ? f.data->finished(step->hash) : nullptr;
     if (!o) continue;
     std::memcpy(p.y5.data() + plane * 4 * k, o->pixels.data(), plane * sizeof(Y5));
@@ -431,6 +460,24 @@ inline Pixels finished(const NodeFrame& f) {
   return p;
 }
 
+// Lines of `points` that turn about inside 40 pixels of a 1080p frame.
+inline Frame knots(uint32_t points, uint32_t copies = 1) {
+  std::vector<uint8_t> verbs(points, uint8_t(curve::Verb::Line));
+  std::vector<scene::Vec2> at(points);
+  verbs.at(0) = uint8_t(curve::Verb::Move);
+  for (uint32_t i = 0; i < points; ++i)  // far apart one after the other, and never the same
+    at[i] = {20 * std::sin(2.4f * float(i)) * std::cos(.013f * float(i)), 20 * std::cos(2.4f * float(i) + .0007f * float(i % 977))};
+  const auto path = scene::make_path32(std::move(verbs), std::move(at));
+  std::vector<scene::Draw2> draws;
+  for (uint32_t k = 0; k < copies; ++k)
+    draws.push_back(overlay2d::test::fill(path, {1, 0, 0, 1, 64.f * float(k % 28) - 900, 64.f * float(k / 28 % 16) - 480},
+                                          {.9f, .5f, .2f, 1}, .7f, k + 1, schema::FillRule::EvenOdd));
+  scene::DescriptionBuilder b;
+  b.view(overlay2d::test::view(1920, 1080));  // a pixel a unit
+  b.overlay_step(std::move(draws));
+  return b.finish();
+}
+
 // A price that makes one unit of any axis the whole bound: every chunk is
 // one tile. Test inputs, never taken by production.
 inline constexpr uint64_t kFinestNs = 8'000'000;
@@ -439,7 +486,7 @@ inline Options finest(Options o = {}) {
   c.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000);
   c.dispatches = 4;
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
-  return o;
+  return records(std::move(o));
 }
 inline Tuning finest_bound() { return {{"dispatch_ns", kFinestNs}}; }
 

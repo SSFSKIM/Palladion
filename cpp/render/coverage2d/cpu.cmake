@@ -3,11 +3,11 @@ pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve
 pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
-pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_render_context)
+pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
   DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
 # The node: engine.overlay2d's group coverage2d.
-pld_library(pld_coverage2d_node SOURCES src/node.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders
+pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders
   PUBLIC_DEPS pld_coverage2d_frame pld_graph pld_gpu pld_motion_composite)
 set(PLD_OVERLAY2D_PRODUCTION ${PLD_OVERLAY2D_PRODUCTION} pld_coverage2d_node CACHE INTERNAL "")
 pld_test(pld_coverage2d_node_test SOURCES tests/node_test.cpp
@@ -36,7 +36,7 @@ add_executable(pld-n5-exact tests/exact_pixels.cpp)
 target_link_libraries(pld-n5-exact PRIVATE pld_coverage2d_cpu pld_render_tier0_overlay)
 set_target_properties(pld-n5-exact PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-n5-reuse tests/reuse_scenes.cpp)
-target_link_libraries(pld-n5-reuse PRIVATE pld_coverage2d_cpu)
+target_link_libraries(pld-n5-reuse PRIVATE pld_coverage2d_bin)
 set_target_properties(pld-n5-reuse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-n5-supply tests/supply.cpp)
 target_link_libraries(pld-n5-supply PRIVATE pld_coverage2d_cpu)

@@ -49,6 +49,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
     outlines_ = std::make_shared<coverage2d::OutlineStore>();
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
+    paths_ = std::make_shared<coverage2d::bin::PathStore>();
   }
   if (positions == Positions::Frames)
     for (const std::int64_t f : frames) runs_.push_back({f, 1});
@@ -107,10 +108,11 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   regions::Producers data;
   try {
     for (const auto& node : built.graph->nodes()) {
-      // Empty until the node's own preparation: a section already published is never built.
+      // Empty until the node's own preparation: a section already published is never built
+      // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_);
         else
           data.overlay = overlay2d::FrameData::make(*description);
       }

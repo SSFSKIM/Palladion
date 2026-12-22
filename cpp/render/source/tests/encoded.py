@@ -93,7 +93,7 @@ def main():
     parser.add_argument("--draw", action="store_true", help="also today's renderer drawing every frame")
     parser.add_argument("--settings", type=rate.setting, nargs="+", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=[(os.cpu_count() or 4, 2 * max(2, (os.cpu_count() or 4) - 3), rate.QUEUE_MS, rate.AHEAD)])
-    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d"], default=["tier0"],
+    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d", "coverage2d.front", "coverage2d.records"], default=["tier0"],
                         help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
@@ -106,7 +106,7 @@ def main():
     if args.frames is not None and args.frames < 60:
         parser.error("need at least 60 frames")
     core = {}  # a row's name: its settings, its 2D function, and how its frames and encoder sessions are taken
-    for family, function in (("core", "tier0"), ("coverage", "coverage2d")):
+    for family, function in (("core", "tier0"), ("coverage", "coverage2d"), ("front", "coverage2d.front"), ("records", "coverage2d.records")):
         if function in args.functions:
             for row, arm in rate.loop_arms(family, args.settings).items():
                 core.update({f"{row}{name}": (*arm[1:], function, how) for name, how, asked in (

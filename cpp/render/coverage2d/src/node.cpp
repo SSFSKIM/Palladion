@@ -12,12 +12,14 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/tier0/pattern.h"
+#include "node_parts.h"
 #include "palladion/shaders/pld_coverage2d_shaders.h"
 
 namespace palladion::render::coverage2d {
 namespace {
 
 using namespace graph;
+using namespace parts;
 namespace layout = shaders::push::coverage2d_compose;
 static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found == offsetof(ComposePush, found) &&
               layout::g::offset::width == offsetof(ComposePush, width) &&
@@ -74,14 +76,6 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
   }
   f.passes.push_back(std::move(p));
   return f;
-}
-
-ir::Hash step_of(std::span<const Node* const> nodes) { return nodes.front()->params[0].hash; }
-
-const FrameData& frame_data(const regions::FrameContext& ctx) {
-  if (!ctx.producers.coverage)
-    throw std::invalid_argument("the frame context holds no coverage data (coverage2d::FrameData::make)");
-  return *ctx.producers.coverage;
 }
 
 // After `sizes`: the step is there and has no error.
@@ -146,10 +140,6 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
                 {kComplexMasks, x.payload, x.worst.payload},
                 {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true}};
   });
-}
-
-void count_stream(uint64_t bytes) {
-  if (auto* counts = regions::CounterScope::current()) counts->overlay_stream_bytes += bytes;
 }
 
 void cpu_records(const CpuContext& c) {
@@ -219,12 +209,12 @@ void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
-  Implementation i;
-  i.kind = kKind;
-  i.id = kRecords;
-  i.group = kGroup;
+  // First, so that it is the group's choice wherever it fits.
+  std::string error;
+  if (o.members != Options::Members::Records && !r.add_implementation(front_member(o), &error)) throw std::logic_error(error);
+  if (o.members == Options::Members::Front) return;
+  Implementation i = member(kRecords);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kOverlayTiled, graph::kIds, {}};
   i.exec.modules = {module};
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
                         "coverage_complex_ids"})
@@ -235,13 +225,8 @@ void register_coverage2d(Registry& r, const Options& o) {
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
-  i.exec.outputs = [](const SizeContext& c) {
-    return std::vector<std::vector<uint64_t>>{
-        {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};
-  };
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };
-  std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
 }
 

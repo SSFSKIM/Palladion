@@ -4,8 +4,16 @@
 // names the empty and the flat tiles, where today's is motion.overlay.v1; its
 // ids are ids.v1. No preset names the group; tests prefer it.
 //
-// One member so far. P draws the coverage on the CPU, and one pass composites
-// its records on the GPU: a dispatch for the tiles' records and one for each
+// Two members, which give the same pixels, ids and records. kFront (G.2) draws
+// a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
+// the size of, with paths enough that their coverage would cost the CPU more
+// than the front passes cost the GPU (CostRow::front_from). kRecords (G.1),
+// which takes every step, is described here. As the bytes are the same, the
+// choice is in no key; it reads the step's description alone, so a render
+// repeats it.
+//
+// P draws the coverage on the CPU, and one pass composites its records on
+// the GPU: a dispatch for the tiles' records and one for each
 // kind of stored pixel (streams.h), and with ids one more for the tiles that
 // store none. No two write one place, so there is no barrier between them. The
 // pass is cut along the lists in a row, one tile at the finest.
@@ -27,6 +35,7 @@
 namespace palladion::render::coverage2d {
 
 inline constexpr char kKind[] = "engine.overlay2d";
+inline constexpr char kFront[] = "coverage2d.front";
 inline constexpr char kRecords[] = "coverage2d.records";
 
 inline constexpr char kComposePass[] = "coverage2d.compose";
@@ -62,13 +71,21 @@ struct CostRow {
   gpu::DeviceClass device_class;
   graph::Cost compose;  // without ids
   graph::Cost::Fs ids;  // more a tile with them
+  uint64_t front_from = 0;  // the least points (bin::drawn_points) of a step the front passes draw
 };
 // Provisional on both classes (node_cost.cpp says from what).
 std::span<const CostRow> cost_rows();
 
 // Production takes the defaults.
 struct Options {
-  std::vector<CostRow> costs;  // test-only: in place of cost_rows()
+  // Both: the front passes for the steps that fit them, else the CPU's records.
+  enum class Members { Both, Front, Records };
+  Members members = Members::Both;
+  // Test-only: in place of the row's; 0: whatever they can prove. A Front
+  // alone has no other to leave a step to.
+  std::optional<uint64_t> front_from;
+  uint32_t front_fault = 0;  // test-only: P6's bounded faults (coverage2d_fine_common.slang)
+  std::vector<CostRow> costs;  // test-only: in place of cost_rows(), and of every front pass's price
 
   // Test-only: a faulty or checking build of the kernels. `found`: the module
   // is the check build, and every tile's own counts are left in a Readback

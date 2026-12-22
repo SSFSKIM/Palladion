@@ -19,7 +19,9 @@ SHOTS = ("linearity_native", "recap_native", "projectile_native", "illustration"
 TODAY = ("draw", "reuse")
 # The new core's families of rows: the 2D function (the overlay node's group), and whether a run of equal frames is drawn once.
 FAMILIES = {"core": ("tier0", "frames"), "runs": ("tier0", "runs"),
-            "coverage": ("coverage2d", "frames"), "coverage-runs": ("coverage2d", "runs")}
+            "coverage": ("coverage2d", "frames"), "coverage-runs": ("coverage2d", "runs"),
+            "front": ("coverage2d.front", "frames"), "front-runs": ("coverage2d.front", "runs"),
+            "records": ("coverage2d.records", "frames"), "records-runs": ("coverage2d.records", "runs")}
 # N5's registered bound against today's function (below-package design, section 13): the flat row's worst, in 8-bit codes.
 MOST_CODES = 14
 KINDS = ("new", "held", "repeat")
@@ -238,7 +240,7 @@ def main():
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
-    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d"], default=["tier0"],
+    parser.add_argument("--functions", nargs="+", choices=["tier0", "coverage2d", "coverage2d.front", "coverage2d.records"], default=["tier0"],
                         help="the new core's rows by 2D function: today's, N5's (rows named coverage-...) or both")
     parser.add_argument("--runs", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         help="the new core's rows that draw a run of equal frames once, as it does by default (one, "

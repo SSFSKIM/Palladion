@@ -84,7 +84,7 @@ class Counted final : public loop::JobSource {
     std::set<ir::Hash> steps;  // equal ones are one section
     for (const auto& step : frame.mapped()->description->overlay)
       if (step && steps.insert(step->hash).second)
-        builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && made.coverage->find(step->hash));
+        builds_ += (made.overlay && made.overlay->find(step->hash)) || (made.coverage && (made.coverage->find(step->hash) || made.coverage->find_front(step->hash)));
   }
   std::uint64_t builds() const { return builds_; }
 
@@ -106,7 +106,13 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   view3d::register_view3d(registry);
   source::test::register_folds(registry, d.deviceClass());
   overlay2d::register_overlay2d(registry);
-  coverage2d::register_coverage2d(registry);
+  // N5's group by its name, as it ships. By a member's, that one alone, or
+  // for kFront wherever it fits.
+  const bool records = overlay == coverage2d::kRecords, front = overlay == coverage2d::kFront;
+  coverage2d::Options members;
+  if (records) members.members = coverage2d::Options::Members::Records;
+  if (front) members.front_from = 0;
+  coverage2d::register_coverage2d(registry, members);
   loop::register_output_kinds(registry);
   loop::register_fused_outputs(registry);
   job.registry = registry.freeze();
@@ -119,7 +125,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
           "expected 4x AgX to sRGB");
   // The 2D function: today's nodes or N5's. No built-in preset names the second, so this one does.
   for (auto& line : preset.class_preferences)
-    if (line->node == overlay2d::kKind) line->implementations = {overlay};
+    if (line->node == overlay2d::kKind) line->implementations = {records || front ? std::string(coverage2d::kGroup) : overlay};
   if (passes) rate::time_nodes(preset);
   std::string why;
   auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
@@ -429,12 +435,12 @@ int main(int argc, char** argv) try {
   const std::string_view how = argc >= 14 ? argv[13] : "";
   const bool encoding = mode == "encode" || mode == "encode-verify", validated = mode == "verify" || mode == "encode-verify";
   require((executor == "hardware" || executor == "cpu") &&
-              (overlay == overlay2d::kGroup || overlay == coverage2d::kGroup) &&
+              (overlay == overlay2d::kGroup || overlay == coverage2d::kGroup || overlay == coverage2d::kFront || overlay == coverage2d::kRecords) &&
               (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two"))) &&
               (argc == 14 || (argc == 15 && mode == "verify")) &&
               (encoding || mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes"),
           "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT MODE hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD "
-          "tier0|coverage2d HOW [write:FD|compare:FD], where MODE is verify, rate, profile or passes and HOW "
+          "tier0|coverage2d|coverage2d.front|coverage2d.records HOW [write:FD|compare:FD], where MODE is verify, rate, profile or passes and HOW "
           "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two or cold-two");
   std::optional<rate::Pixels> pixels;
   if (argc == 15) pixels.emplace(argv[14]);

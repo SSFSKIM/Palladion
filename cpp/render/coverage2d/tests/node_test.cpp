@@ -106,7 +106,7 @@ TEST(CoverageNode, EveryChunkOfEveryListIsDispatchedOnce) {
         SCOPED_TRACE(std::string(gpu::className(c)) + (ids ? " ids" : "") + (cut ? " finest" : ""));
         auto dev = gpu::trace::TraceDevice::running(c);
         Seen seen;
-        NodeFrame f(*dev, registry(watched(cut ? finest() : Options{}, seen)), d, std::cref(paths), {320, 180}, 1,
+        NodeFrame f(*dev, registry(watched(cut ? finest() : records(), seen)), d, std::cref(paths), {320, 180}, 1,
                     cut ? finest_bound() : Tuning{}, nullptr, {}, ids);
         ASSERT_TRUE(f.error.empty()) << f.error;
         const auto in = graph::instantiate(f.ic);
@@ -228,7 +228,7 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
       const Frame d = frame({c.draws});
       auto dev = gpu::trace::TraceDevice::running(cls);
       Seen seen;
-      NodeFrame f(*dev, registry(watched({}, seen)), d, nothing(), {160, 96});
+      NodeFrame f(*dev, registry(watched(records(), seen)), d, nothing(), {160, 96});
       std::string error;
       run(f, error);
       EXPECT_TRUE(error.empty() || error == "not captured") << error;
@@ -240,7 +240,7 @@ TEST(CoverageNode, AnEmptyListGivesNoDispatch) {
   const Frame d = frame({{square(5, {.8f, .6f, -.6f, .8f, .3f, .7f}, {0, 1, 0, .5f}, 3)}}, 16, 16);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
   Seen seen;
-  NodeFrame f(*dev, registry(watched({}, seen)), d, nothing(), {16, 16});
+  NodeFrame f(*dev, registry(watched(records(), seen)), d, nothing(), {16, 16});
   std::string error;
   run(f, error);
   EXPECT_TRUE(error.empty() || error == "not captured") << error;
@@ -252,7 +252,7 @@ TEST(CoverageNode, MoreTilesThanAGridRowTakeTwoFullRows) {
   const Frame d = frame({{square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1)}}, 4112, 4112);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
   Seen seen;
-  NodeFrame f(*dev, registry(watched({}, seen)), d, nothing(), {4112, 4112});
+  NodeFrame f(*dev, registry(watched(records(), seen)), d, nothing(), {4112, 4112});
   std::string error;
   run(f, error);
   EXPECT_TRUE(error.empty() || error == "not captured") << error;
@@ -269,7 +269,7 @@ TEST(CoverageNode, SteppedRecordingFoldsAStepBeforeTheNextIsDrawn) {
     if (x.name != "every-step-different") continue;
     for (const uint64_t stream : {0u, 1u}) {
       auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-      NodeFrame f(*dev, registry({}, kGroup, true), x.d, std::cref(paths), {}, x.steps, {{"stream_steps", stream}}, nullptr, {}, false);
+      NodeFrame f(*dev, registry(records(), kGroup, true), x.d, std::cref(paths), {}, x.steps, {{"stream_steps", stream}}, nullptr, {}, false);
       ASSERT_TRUE(f.error.empty()) << f.error;
       const auto in = graph::instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
@@ -342,6 +342,100 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
   EXPECT_TRUE(two.error.empty()) << two.error;
   EXPECT_EQ(resent.overlay_stream_bytes, 0u);
   one.frame->release();
+}
+
+// Both members, as production registers them: the front passes take what
+// they can prove, and the CPU's records the rest.
+TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
+  const auto reg = registry(fronted());
+  const auto members = reg->members(kKind, kGroup);
+  ASSERT_EQ(members.size(), 2u);
+  EXPECT_EQ(members[0]->id, kFront);
+  EXPECT_EQ(members[0]->forms, members[1]->forms);
+  for (const auto& module : members[0]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
+  const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
+  const Frame shallow = frame({{one}}), deep = frame({std::vector<scene::Draw2>(G2_MAX_ENT + 1, one)});
+  for (const DeviceClass c : kClasses)
+    for (const Frame& d : {shallow, deep}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      NodeFrame f(*dev, reg, d, nothing(), {160, 96});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(f.fronted(*in.instance), c == DeviceClass::VulkanCore && d == shallow);
+      // The CPU draws nothing the front passes will.
+      EXPECT_EQ(f.data->find(d->overlay[0]->hash) == nullptr, f.fronted(*in.instance));
+      const auto r = record_unit(f, *in.instance, 0);
+      EXPECT_TRUE(r.error.empty()) << r.error;
+      if (r.frame) r.frame->release();
+    }
+  // Nor a tile's segments past what its slowest kernel is let have.
+  for (const uint32_t points : {4000u, 40000u}) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    NodeFrame f(*dev, reg, knots(points), nothing(), {1920, 1080});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.fronted(*in.instance), points == 4000);
+  }
+  // Alone, it says what is too deep.
+  Options o;
+  o.members = Options::Members::Front;
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  NodeFrame f(*dev, registry(o), deep, nothing(), {160, 96});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const auto in = graph::instantiate(f.ic);
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
+}
+
+// Of what the front passes could draw, the CPU keeps what is cheap there.
+TEST(CoverageNode, AStepOfFewPointsIsTheCpus) {
+  const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
+  scene::Draw2 clear = one;
+  clear.opacity = 0;
+  const Frame few = frame({{one, clear}}), enough = frame({{one, one}});
+  Options o;
+  o.front_from = bin::drawn_points(*enough, 0);
+  EXPECT_EQ(*o.front_from, 2 * bin::drawn_points(*few, 0));
+  const auto reg = registry(o);
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  for (const Frame& d : {few, enough}) {
+    NodeFrame f(*dev, reg, d, nothing(), {160, 96});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.fronted(*in.instance), d == enough);
+    EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, d == enough);  // nor is its input laid out
+  }
+  // As shipped, neither is enough.
+  NodeFrame f(*dev, registry(Options{}), enough, nothing(), {160, 96});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const auto in = graph::instantiate(f.ic);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_FALSE(f.fronted(*in.instance));
+}
+
+TEST(CoverageNode, ABrokenPromiseIsNamed) {
+  const auto reg = registry(Options{});
+  const auto judge = reg->members(kKind, kGroup)[0]->exec.judge;
+  std::array<uint32_t, K_WORDS> report{};
+  const auto say = [&] {
+    const std::span<const std::byte> bytes = std::as_bytes(std::span(report));
+    return judge(0, std::span(&bytes, 1));
+  };
+  for (uint32_t k = 0; k < B_COUNT; ++k) report[K_PAIRS + 2 * k] = report[K_PAIRS + 2 * k + 1] = k;
+  EXPECT_TRUE(say().fits());
+  report[K_PAIRS + 2 * B_ENTRIES + 1] = 40;
+  const auto entries = say();
+  ASSERT_TRUE(entries.broken);
+  EXPECT_STREQ(entries.broken->what.text(), "coverage2d: tile entries");
+  EXPECT_EQ(entries.broken->promised, uint64_t(B_ENTRIES));
+  EXPECT_EQ(entries.broken->reported, 40u);
+  report[K_PAIRS + 2 * B_ENTRIES + 1] = 0;
+  report[K_ERROR + 5] = 1;
+  EXPECT_FALSE(say().fits());
+  EXPECT_FALSE(judge(0, {}).fits());
 }
 
 TEST(CoverageNode, RefusalsAreNamed) {

@@ -15,3 +15,5 @@ endforeach()
 pld_gpu_shader_library(pld_coverage2d_control_shaders NAMESPACE palladion::render::coverage2d::controls NO_CONTRACT
   SOURCES coverage2d_compose_found.slang coverage2d_expand.slang ${_controls}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/regions")
+
+include(bin.cmake)

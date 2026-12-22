@@ -13,6 +13,7 @@
 #include <string>
 
 #include "palladion/ir/hash.h"
+#include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/coverage2d/streams.h"
 
 namespace palladion::render::regions {
@@ -34,13 +35,21 @@ struct StepData {
   bool fresh_executor = false;  // no worker's executor was at hand
 };
 
+// The step as the front passes take it (bin.h), for the member that draws
+// the coverage on the GPU too. Its refusal says why another member has to.
+struct FrontData {
+  uint32_t step = 0;
+  bin::Upload upload;
+};
+
 class FrameData {
  public:
-  // Either store may be missing: strokes are then expanded, or tiles drawn,
-  // afresh, to the same bytes.
+  // Any store may be missing: strokes are then expanded, tiles drawn or
+  // paths laid out afresh, to the same bytes.
   static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
                                                std::shared_ptr<OutlineStore> outlines = nullptr,
-                                               std::shared_ptr<CpuReuse> reuse = nullptr);
+                                               std::shared_ptr<CpuReuse> reuse = nullptr,
+                                               std::shared_ptr<bin::PathStore> paths = nullptr);
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -49,6 +58,13 @@ class FrameData {
   const StepData* build(const ir::Hash& step, const regions::FrameContext& context) const;
   // The entry if it has been built, else null.
   const StepData* find(const ir::Hash& step) const;
+  // The same for the front passes' input, which draws nothing on the CPU.
+  // Content that cannot be drawn at all is a refusal too: the other member
+  // then names the error.
+  const FrontData* front(const ir::Hash& step, const regions::FrameContext& context) const;
+  const FrontData* find_front(const ir::Hash& step) const;
+  // bin::drawn_points of a step; 0 for one the frame does not have.
+  uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   // The finished pixels of a built step, for the member that needs no GPU
   // coverage. Made on the first call. Null: not built, or built with an error.
   const Overlay* finished(const ir::Hash& step) const;
@@ -64,6 +80,7 @@ class FrameData {
   std::shared_ptr<const scene::FrameDescription> frame_;
   std::shared_ptr<OutlineStore> outlines_;
   std::shared_ptr<CpuReuse> reuse_;
+  std::shared_ptr<bin::PathStore> paths_;
   mutable std::once_flag once_;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;

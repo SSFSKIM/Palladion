@@ -90,7 +90,7 @@ build/release/bin/pld-n5-cpu-pairs check "$P"
 tools/measure build/release/bin/pld-n5-cpu-pairs cost "$P"'''
 timeout = 10
 
-# G.1, the node's composite on the GPU: every pixel and id against P's, one
+# The node on the GPU, each member: every pixel and id against P's, one
 # tile a dispatch, retried frames, poison, the faults that must be seen, and
 # the kernels' loops against the counts they were priced by (the check
 # build), on the made frames, the captures and the videos' frames.
@@ -101,6 +101,18 @@ needs = ["build"]
 blobs = "ci/blobs/n5-cpu.json"
 run = '''ctest --preset release -R '^pld_coverage2d_node_test$' --output-on-failure &&
 cpp/render/coverage2d/check.sh "$PALLADION_ARTIFACTS" check "$PALLADION_GATE_BLOBS"/*.pdl'''
+timeout = 60
+
+# G.2's kernels by themselves against the oracle: the bins, tile by tile, then
+# every pixel, id and tile record, on made frames and all frames of the
+# captures at 1x and 2x, with the fallback kernel alone and as shipped.
+[[job]]
+name = "n5-front"
+hosts = ["l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-cpu.json"
+run = '''ctest --preset release -R '^pld_coverage2d_bin_test$' --output-on-failure &&
+cpp/render/coverage2d/tests/bin_corpus.sh "$PALLADION_GATE_BLOBS"'''
 timeout = 60
 
 # On demand in a booked window: its GPU time beside today's node's.

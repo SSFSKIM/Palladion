@@ -61,6 +61,19 @@ std::vector<Input> made() {
                          i + 1));
   }
   one("crowd", std::move(crowd), {67, 53});
+  // An edge in the frame's first pixel, where the kernels' faults are.
+  one("corner", {star(.7f, 0, -16.f, 15.5f, {1, .5f, .25f, 1}, 1), star(9.f, .4f, 3, -4, {.2f, .5f, .7f, .5f}, 2)}, {33, 32});
+  // Tiles of solids alone, more than the record pass takes by itself, and
+  // edges below an opaque one.
+  for (const bool opaque : {false, true}) {
+    std::vector<scene::Draw2> veils{star(14.f, .2f, 0, 0, {.9f, .3f, .1f, 1}, 1)};
+    if (!opaque) veils.clear();
+    for (uint32_t i = 0; i < 40; ++i)
+      veils.push_back(star(400.f, .1f * float(i), 0, 0, {.02f * float(i), .5f, .9f, opaque && i == 7 ? 1.f : .06f}, i + 2));
+    one(opaque ? "covered" : "veils", std::move(veils), {50, 40});
+  }
+  // More segments in a tile than the fast kernels take, and in its pixels.
+  out.push_back({"knot", knots(1500), 1, {1920, 1080}, std::cref(paths)});
   std::vector<scene::Draw2> deep;
   for (uint32_t i = 0; i < 700; ++i)
     deep.push_back(star(i % 7 ? 60.f : 9.f, .01f * float(i), i % 2 ? .25f : -.4f, 0,
@@ -119,7 +132,7 @@ void each_real(F&& f) {
 }
 
 struct Differences {
-  uint64_t frames = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
@@ -150,7 +163,7 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
 }
 
 struct Arm {
-  Options options;
+  Options options = records();
   Tuning tuning;
   bool stepped = false;  // the stepped capture, which has no ids
 };
@@ -183,8 +196,8 @@ struct Bench {
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -196,7 +209,14 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   Differences d;
   const auto start = std::chrono::steady_clock::now();
   const auto one = [&](const Input& in) {
-    bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) { compare(in.name, got, finished(f), d); });
+    bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
+      compare(in.name, got, finished(f), d);
+      d.fronted += f.fronted(in_);
+      if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
+      for (const auto& step : in.frame->overlay)
+        if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
+          EXPECT_EQ(front->upload.refusal.empty(), f.fronted(in_)) << in.name;
+    });
   };
   for (const Input& in : made()) one(in);
   if (real) each_real(one);
@@ -211,13 +231,27 @@ TEST(CoverageCompose, EveryPixelAndIdIsTheCpus) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// The front passes draw every frame they do not refuse.
+TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options = fronted();
+  const Differences diff = against_cpu(*d, "front", arm, true);
+  EXPECT_EQ(diff.all(), 0u);
+  EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
   Arm arm;
-  arm.options = finest();
   arm.tuning = finest_bound();
+  arm.options = finest();
   EXPECT_EQ(against_cpu(*d, "finest", arm, false).all(), 0u);
+  arm.options = fronted(finest());  // 64 lanes a dispatch
+  EXPECT_EQ(against_cpu(*d, "finest front", arm, false).all(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -225,8 +259,10 @@ TEST(CoverageCompose, OneTileADispatchGivesTheSameBytes) {
 TEST(CoverageCompose, SteppedRecordingGivesTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  for (const uint64_t stream : {0u, 1u}) {
+  for (const uint64_t k : {0u, 1u, 2u, 3u}) {
+    const uint64_t stream = k % 2;
     Arm arm;
+    if (k > 1) arm.options = fronted();
     arm.stepped = true;
     arm.tuning = {{"stream_steps", stream}};
     Bench bench(*d, arm);
@@ -248,8 +284,11 @@ TEST(CoverageCompose, SteppedRecordingGivesTheSameBytes) {
 TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
   PLD_GPU_COMPARES_KERNEL_BYTES(*d);
-  Bench bench(*d, {});
   Differences diff;
+  for (const Options& options : {records(), fronted()}) {
+  Arm arm;
+  arm.options = options;
+  Bench bench(*d, arm);
   for (const Input& in : made()) {
     NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, nullptr, bench.pipelines);
     ASSERT_TRUE(f.error.empty()) << f.error;
@@ -267,6 +306,7 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
     held->release();
     ASSERT_TRUE(why.empty()) << why;
     compare(in.name, got, finished(f), diff);
+  }
   }
   EXPECT_EQ(diff.all(), 0u) << diff.first;
   EXPECT_TRUE(tk::noErrors(*d));
@@ -403,6 +443,13 @@ TEST(CoverageCompose, EachFaultIsSeen) {
   const Differences i = against_cpu(*d, "fault: ids", ids, false);
   EXPECT_GT(i.ids, 0u);
   EXPECT_EQ(i.colour + i.points, 0u);
+  if (d->deviceClass() == gpu::DeviceClass::VulkanCore)
+    for (const uint32_t fault : {1u, 2u, 3u}) {
+      Arm front;
+      front.options = fronted();
+      front.options.front_fault = fault;
+      EXPECT_GT(against_cpu(*d, ("fault: front " + std::to_string(fault)).c_str(), front, false).all(), 0u);
+    }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

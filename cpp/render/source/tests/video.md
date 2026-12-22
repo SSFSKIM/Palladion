@@ -40,8 +40,13 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   than `reuse` draws, because that one compares the frames' keys.
 - **`coverage-POOLxWINDOW`** and **`coverage-runs-POOLxWINDOW`** are `core` and `runs` with
   N5's 2D function in place of today's: the overlay node's group `coverage2d`, which
-  draws the coverage on the CPU and composites it on the GPU. `--functions tier0 coverage2d` runs
-  both functions with the same settings; without the option only today's runs.
+  draws the coverage of a frame with many path points on the GPU and of the others on the CPU
+  (`cost_rows` in `cpp/render/coverage2d/src/node_cost.cpp`). `--functions tier0 coverage2d` runs both
+  functions with the same settings; without the option only today's runs.
+- **`front-POOLxWINDOW`** and **`front-runs-POOLxWINDOW`** (`--functions coverage2d.front`) are
+  N5's with the coverage drawn on the GPU wherever it can be.
+- **`records-POOLxWINDOW`** and **`records-runs-POOLxWINDOW`** (`--functions coverage2d.records`)
+  are N5's with the coverage always drawn on the CPU. The three give the same pixels.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
@@ -164,7 +169,8 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
   today's file byte for byte wherever the two renderers' pixels agree.
 - `--functions tier0 coverage2d` draws the overlay with today's node (rows `core-...`), N5's
-  (`coverage-...`) or both. It is today's alone by default.
+  (`coverage-...`) or both. It is today's alone by default. `coverage2d.front` and `coverage2d.records`
+  add N5's with one member taking every frame it can (`front-...`, `records-...`).
 - `--cold` adds `...-cold`: the renderer is warm and CUDA is open, as in a daemon, but the video opens an
   encoder of its own inside the clock, while its first frames are made. `opening_*` says where that time
   went, and `opening_wait_ms` is how long the first finished frame waited for it.

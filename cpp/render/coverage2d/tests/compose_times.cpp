@@ -4,12 +4,16 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES [CAPTURE...]
+//   pld-n5-compose-times LAPS PACKAGES [CAPTURE...|knot:POINTS[xCOPIES]...]
+//
+// A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
+// a few tiles: the front passes' slowest kernel. COPIES of it are apart.
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
 // own counts. No ids are asked for, as in a video.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <map>
 
@@ -20,12 +24,14 @@
 
 using namespace palladion::render::coverage2d;
 namespace graph = palladion::graph;
+namespace regions = palladion::render::regions;
 
 namespace {
 
 struct Arm {
   const char* name;
   const char* group;
+  Options::Members members = Options::Members::Records;
 };
 
 double at(std::vector<uint64_t> v, double q) {
@@ -45,14 +51,16 @@ int main(int argc, char** argv) try {
   const auto validation = device->validationState();
   std::printf("{\"validation\": %s}\n", validation.api || validation.shader ? "true" : "false");
 
-  const std::vector<Arm> arms{{"records", kGroup}, {"today", "tier0"}};
+  const std::vector<Arm> arms{{"records", kGroup}, {"front", kGroup, Options::Members::Both}, {"today", "tier0"}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
     std::shared_ptr<const graph::Pipelines> pipelines;
   };
   std::vector<Warm> warm;
   for (const Arm& a : arms) {
-    auto reg = test::registry({}, a.group);
+    Options o;
+    o.members = a.members, o.front_from = 0;
+    auto reg = test::registry(o, a.group);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);
     warm.push_back({std::move(reg), std::move(pipelines)});
@@ -87,6 +95,27 @@ int main(int argc, char** argv) try {
           }
         }
       }
+    // What a frame costs the host before anything is recorded: the least of
+    // a few, with a stream's stores kept as in a render.
+    {
+      const auto& f = *frames[0][0];
+      const auto outlines = std::make_shared<OutlineStore>();
+      const auto paths = std::make_shared<bin::PathStore>();
+      double least = 1e30;
+      for (int k = 0; k < 8; ++k) {
+        const auto data = FrameData::make(frame, outlines, nullptr, paths);
+        const auto begin = std::chrono::steady_clock::now();
+        const auto* front = data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources));
+        least = std::min(least, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
+        if (k) continue;
+        const auto& u = front->upload;
+        std::printf("{\"file\": \"%s\", \"height\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
+                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"first_us\": %.0f}\n",
+                    name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
+                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, least);
+      }
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f}\n", name.c_str(), size.height, least);
+    }
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
     const TileLists& l = s->lists;
     const StreamBytes n = stream_bytes(l, *s->drawn);
@@ -113,6 +142,10 @@ int main(int argc, char** argv) try {
   }
   for (int a = 3; a < argc; ++a) {
     const std::string file = argv[a];
+    if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {
+      measure(file, test::knots(points, copies), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
     const corpus::Corpus input(file);
     for (const float scale : {1.f, 2.f}) {
       const auto picture = input.picture(0, scale);

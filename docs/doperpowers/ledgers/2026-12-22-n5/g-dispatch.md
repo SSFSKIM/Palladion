@@ -684,33 +684,118 @@ L4's dispatch limit, so it closes with G.2. Until then this group refuses such
 a frame by name on Apple, and runs it unbounded on Vulkan, which has no limit. The upload of invisible draws' paints stays
 (56 KB on `W-math` frame 0); leaving them out would mean rewriting records.
 
-## G.2's front passes, measured in counts
+## G.2, as built
 
-P0 to P5 are on `c12/n5-g2` (`bin.cpp`, `coverage2d_bin.slang`, layout in
-`bin_layout.h`). Their bins equal the oracle's, tile by tile, on all 548
-frames of the 14 gate captures at both sizes on lavapipe, and on the real
-frames on lavapipe and an L4.
+The node has two members in one group: `coverage2d.front` (`src/front.cpp`)
+draws a step wholly on the GPU, and `coverage2d.records` (G.1) every other.
+Same pixels, ids and tile records, so a preset names the group and never a
+member. [Which one draws a step](#which-member-draws-a-step) follows from its
+description.
 
-**Every buffer is reserved at the size the CPU proves. No grown retry.** On
-illustration 173, the heaviest of the seven real frames, in MB:
+- **Passes:** P0 to P5 bin the paths' chords by tile, then the tiles'
+  records, then P6 in three indirect dispatches: one batch a tile, batched
+  tiles, and the general kernel for what neither takes. In the four videos
+  the last two draw nothing.
+- **P6 takes a lane for each (segment, pixel).** The lane finds which of the
+  64 samples its segment changes, all with one sign, so a pixel only counts
+  masks. On illustration 173 this is 3.7 times faster than the spike's order.
+- **P2 and P5 take a lane a chord.** With a lane a curve they took as long as
+  the frame's longest curve.
+- **Every buffer is reserved at the size the CPU proves,** so nothing is
+  grown or retried. A frame that cannot be proven (over 512 draws in a tile,
+  over 65,535 tiles, a curve of over 4,096 chords, over 32,768 segments in a
+  tile, and the other names in `bin.cpp`) is the other member's. None of the
+  four videos has one.
+- **A small detailed shape is the general kernel's case,** since its pixels
+  are met by more segments than the fast ones hold. A line of 1,000 points
+  turning about inside 40 pixels took it 9.4 ms on the L4 with a test a
+  sample; counting a mask a segment, as the fast kernels do, it takes 0.68.
+  400 such shapes in one frame take 23 ms.
+- **The input is laid out before the frame's stored products are looked up,**
+  because it says which member fits. So a step of over 12,000 points whose
+  overlay is already stored still costs the host its 2 to 4 ms. Runs of equal
+  frames don't reach this: they are one position.
+- **The judge** compares 30 promised counts with what the kernels found, and
+  P6 draws nothing once a promise is broken. A broken one ends the frame by
+  name, since no retry can cure it.
+- **Not on `apple_tile` yet:** P6 cannot be cut into smaller dispatches, and
+  its time there is unknown.
 
-| | 1080p, reserved / used | 4K |
+Promised beside found on 173 at 4K, after the bound went from a curve's box
+to what one chord can cross:
+
+| | Before | Now |
 |---|---|---|
-| Segments | 11.1 / 1.5 | 29.2 / 2.2 |
-| Work slot, all | 12.1 / 2.3 | 32.4 / 4.9 |
-| Everything in front of P6 | 14.5 / 4.7 | 35.4 / 7.9 |
+| Incidences of one unit | 255× | 2.0× |
+| Row visits of one unit | 159× | 1.1× |
+| Segments of one tile | 10× | 2.1× |
+| Work buffer | 33 MB | 8.4 MB |
 
-**The bounds for one unit are far too loose, and that is about price, not
-memory:** at 4K the worst verb is charged 38,280 incidences where 150 are
-found, and the densest tile 1,300 segments for 130. A price made of these
-would refuse frames the GPU can draw. They follow the box's area; they
-should follow the control polygon's length.
+**The CPU's part** is a frame's draw list, the paths' words (kept across
+frames by content, copied into each frame's stream) and the proof. Thread
+time a changed frame at 1080p on `palladion-cpu`, 8 threads, means over each
+whole video, beside drawing the coverage there with reuse:
 
-**What the graph has to give:** a slot of 65 words (P6's group count, six
-error words, 28 pairs of promised and found) that P0 writes whole and P1 to
-P5 read and write, over their chunks; it is outside any complementary set, so
-`L5.chunks` does not meet it. And a pin per kept path, whose address the
-CPU writes into a stream.
+| | Front passes' input | Coverage by the CPU |
+|---|---|---|
+| linearity | 0.12 ms | 0.33 ms |
+| recap | 0.32 ms | 0.82 ms |
+| projectile | 0.20 ms | 0.36 ms |
+| **illustration** | **2.4 ms** | **20.7 ms** |
+
+Three quarters of the 2.4 ms was the proof, about 31 ns a curve. It now takes
+eight curves at once where each stays inside one tile, three in four of
+illustration's: 1.9 → 1.6 ms a frame with one thread. The rest cross a line
+of the grid and are still bounded one by one.
+
+GPU time of the node for direction only (a shared L4, medians, µs), 1080p /
+4K. The maths frames cost the GPU more with this member and the CPU less.
+
+| | CPU's records | Front passes |
+|---|---|---|
+| linearity 2163 | 8 / 15 | 125 / 231 |
+| recap 899 | 21 / 37 | 152 / 306 |
+| projectile 2628 | 19 / 35 | 211 / 414 |
+| illustration 173 | 78 / 166 | 420 / 938 |
+
+### Which member draws a step
+
+Finished files at 1080p on `palladion-l4` (`844fb4368`, one encoder session,
+6 blocks, clocks free), pictures a second. Today is the renderer as it
+ships.
+
+| | Today | Front passes everywhere | CPU's records everywhere |
+|---|---|---|---|
+| linearity | 724 | 1,567 | **1,635** |
+| recap | 431 | **1,773** | 1,756 |
+| projectile | 405 | 1,278 | **1,385** |
+| illustration | 43.7 | **918** | 232 |
+
+So neither member is the faster one for every video. The front passes ask
+0.15 to 0.2 ms more of the one GPU for a maths frame, and the 16-core host
+has that frame's coverage almost for nothing, because most tiles are kept
+from the frame before.
+
+**A step goes to the front passes from 12,000 path points on** (its drawn
+paths' points, a path once a draw; `CostRow::front_from`). It is read from the
+description before either member's input is made, in 1 to 70 µs. It is not a
+time, a count of cores or what a store holds, so a render repeats the choice;
+and because the members' bytes are equal, it is in no key. One thread's time
+a changed frame at 1080p on `palladion-cpu`, in order with reuse:
+
+| | Points a step | Coverage by the CPU | Front passes' input |
+|---|---|---|---|
+| linearity | 0 to 3,231 | 0.05–0.6 ms | 0.07–0.29 ms |
+| projectile | 84 to 11,316 | 0.2–0.55 ms | 0.11–0.38 ms |
+| recap, to frame 861 | 0 to 11,974 | 0.36–0.6 ms | 0.18–0.40 ms |
+| recap, from 862 | 12,029 to 16,267 | 1.9–2.3 ms, a stretch of 40 at 5–8 | 0.5–0.6 ms |
+| illustration | 44,647 | 24–34 ms | 2.9–3.7 ms |
+
+Points only add up over a maths scene, so none of the four alternates: recap
+changes member once, the others never. A video that did would pay the full
+price of the first CPU step after each GPU stretch, which has no tiles to
+keep. The number is for the L4's 16-core host; with fewer cores the front
+passes pay from fewer points on.
 
 ## What gets admitted
 

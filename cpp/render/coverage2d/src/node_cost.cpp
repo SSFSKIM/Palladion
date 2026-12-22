@@ -30,7 +30,12 @@ std::span<const CostRow> cost_rows() {
        cost(8'000'000, 1'000,
             {{kEdgedTiles, 56'000}, {kEdgedEntries, 2'000}, {kEdgedPayload, 100}, {kEdgedDepth, 500'000},
              {kComplexTiles, 16'000}, {kComplexEntries, 5'000}, {kComplexMasks, 100}, {kComplexDepth, 500'000}}),
-       Cost::Fs::fs(28'000'000)}};
+       Cost::Fs::fs(28'000'000),
+       // Between the four films' steps (2026-12-22, ledger g-dispatch.md):
+       // with up to 11,300 points the CPU member spends 0.2 to 0.6 ms on a
+       // changed one, which saves less than the front passes ask of the GPU;
+       // from 12,300 it spends 2 ms, and at 45,000 up to 30.
+       12'000}};
   return rows;
 }
 

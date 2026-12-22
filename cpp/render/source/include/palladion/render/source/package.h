@@ -16,6 +16,7 @@
 namespace palladion::render::coverage2d {
 class CpuReuse;
 class OutlineStore;
+namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 
 namespace palladion::render::source {
@@ -70,6 +71,7 @@ class PackageSource final : public loop::JobSource {
   // Made with the source, because several workers describe at once. One reuse, since a source is one stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
+  std::shared_ptr<coverage2d::bin::PathStore> paths_;
 };
 
 }  // namespace palladion::render::source
