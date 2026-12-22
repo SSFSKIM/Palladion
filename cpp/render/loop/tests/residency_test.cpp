@@ -4,50 +4,76 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <memory>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace loop = palladion::render::loop;
 
 static_assert(std::is_abstract_v<loop::ResidentStore>);
-static_assert(std::is_abstract_v<loop::ResidentEntry>);
+static_assert(std::is_abstract_v<loop::ResidentSet>);
+static_assert(std::is_abstract_v<loop::ResidentLoader>);
 static_assert(sizeof(loop::ResidentLayout{}.metadata) == 64);
 static_assert(std::is_aggregate_v<loop::ResidentKey>);
 
 namespace {
-// A store that refuses every request by name: what a client sees of a refusal.
-struct Refusing final : loop::ResidentStore {
-  loop::ResidentAnswer request(const loop::ResidentRequest& r) override { return {nullptr, r.label + ": refused"}; }
-};
-}  // namespace
-
-TEST(Residency, AClientSeesARefusalByName) {
-  Refusing store;
-  loop::ResidentRequest req;
-  req.key.layout = "test.layout";
-  req.key.version = 1;
-  req.label = "mesh";
-  req.measure = [] { return loop::ResidentLayout{}; };
-  req.write = [](std::span<std::byte>) {};
-  const auto answer = static_cast<loop::ResidentStore&>(store).request(req);
-  EXPECT_EQ(answer.entry, nullptr);
-  EXPECT_EQ(answer.refusal, "mesh: refused");
+palladion::ir::Hash content(unsigned char c) {
+  palladion::ir::Hash h{};
+  h.bytes[0] = decltype(h.bytes)::value_type(c);
+  return h;
 }
 
-namespace {
-// An entry that only reports its key: what usage() reads.
-struct KeyOnly final : loop::ResidentEntry {
-  explicit KeyOnly(loop::ResidentKey k) : k_(std::move(k)) {}
-  const loop::ResidentKey& key() const override { return k_; }
-  std::uint64_t generation() const override { return 1; }
-  std::span<const std::byte> metadata() const override { return {}; }
-  palladion::gpu::Pin pin(const palladion::graph::RecordContext&) const override { return {}; }
-  loop::ResidentKey k_;
+// A client's side of a load, and of a store that measures and holds nothing.
+struct Loader final : loop::ResidentLoader {
+  loop::ResidentLayout measure(const palladion::ir::Hash& h) const override { return {std::uint64_t(h.bytes[0]), {}}; }
+  void write(const palladion::ir::Hash&, const loop::ResidentLayout&, std::span<std::byte>) const override {}
+};
+struct Set final : loop::ResidentSet {
+  std::vector<loop::ResidentKey> keys;
+  std::vector<loop::ResidentLayout> layouts;
+  std::vector<std::uint32_t> places;
+  std::size_t size() const override { return keys.size(); }
+  std::uint32_t place(std::size_t i) const override { return places.at(i); }
+  const loop::ResidentKey& key(std::uint32_t p) const override { return keys.at(p); }
+  const loop::ResidentLayout& layout(std::uint32_t p) const override { return layouts.at(p); }
+  std::vector<palladion::gpu::Pin> pin(const palladion::graph::RecordContext&) const override { return {}; }
+};
+struct Describing final : loop::ResidentStore {
+  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+    auto s = std::make_shared<Set>();
+    for (const auto& h : r.contents) {
+      const loop::ResidentKey k{h, r.layout, r.version, r.usage};
+      const auto at = std::ranges::find(s->keys, k);
+      s->places.push_back(std::uint32_t(at - s->keys.begin()));
+      if (at != s->keys.end()) continue;
+      s->keys.push_back(k);
+      s->layouts.push_back(r.loader->measure(h));
+    }
+    return s;
+  }
 };
 }  // namespace
 
-// The same bytes requested for indices and for bytes are two keys: unequal, hashed apart, two entries in a store's map.
+TEST(Residency, AClientReadsSizesByPlaceAndNamesAContentAsOftenAsItLikes) {
+  Describing store;
+  loop::ResidentRequest req;
+  req.layout = "test.layout";
+  req.version = 1;
+  req.usage = palladion::gpu::ResidentUsage::Index;
+  req.contents = {content(5), content(3), content(5)};
+  req.loader = std::make_shared<Loader>();
+  const auto set = static_cast<loop::ResidentStore&>(store).request(req);
+  ASSERT_EQ(set->size(), 2u);
+  EXPECT_EQ(set->place(0), set->place(2));
+  EXPECT_EQ(set->layout(set->place(1)).bytes, 3u);
+  EXPECT_EQ(set->key(set->place(1)).usage, palladion::gpu::ResidentUsage::Index);
+  EXPECT_EQ(req.loader->name(content(5)), content(5).hex()) << "a loader that names nothing is named by the hash";
+}
+
+// The same bytes requested for indices and for bytes are two keys: unequal, hashed apart, two contents of a store.
 TEST(Residency, KeysThatDifferOnlyInUsageAreTwoKeys) {
   loop::ResidentKey pulled;
   pulled.layout = "test.layout";
@@ -62,13 +88,4 @@ TEST(Residency, KeysThatDifferOnlyInUsageAreTwoKeys) {
   EXPECT_EQ(hash(pulled), hash(loop::ResidentKey(pulled)));
   const std::unordered_set<loop::ResidentKey, loop::ResidentKeyHash> keys{pulled, indexed, pulled};
   EXPECT_EQ(keys.size(), 2u);
-}
-
-TEST(Residency, AnEntryReportsItsKeysUsage) {
-  loop::ResidentKey k;
-  k.layout = "test.layout";
-  k.version = 1;
-  EXPECT_EQ(KeyOnly(k).usage(), palladion::gpu::ResidentUsage::Bytes);
-  k.usage = palladion::gpu::ResidentUsage::Index;
-  EXPECT_EQ(KeyOnly(k).usage(), palladion::gpu::ResidentUsage::Index);
 }

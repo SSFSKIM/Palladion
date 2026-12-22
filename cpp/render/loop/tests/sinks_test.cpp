@@ -596,7 +596,6 @@ TEST(SinkLoop, ARefusedDescriptionFailsItsJobAlone) {
        [] {
          auto d = std::make_shared<Described>();
          d->refusal = "no such mesh";
-         d->ranges = {RangeNeed{1, 1ull << 50, true, false, 1}};  // never read: no store could hold it
          return d;
        }},
       {"the package is torn", []() -> std::shared_ptr<const Described> { throw std::runtime_error("the package is torn"); }},
