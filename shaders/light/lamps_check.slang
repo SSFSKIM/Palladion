@@ -76,6 +76,23 @@ void csLamps(uint3 t : SV_DispatchThreadID) {
     gCases.results[t.x] = r;
 }
 
+// Glass is shaded in a fragment shader: the same functions there. Compiled, not run.
+struct Glass {
+    float4 clip : SV_Position;
+    float3 position : WORLDPOS;
+    float3 normal : NORMAL;
+};
+[shader("fragment")]
+float4 fsLamps(Glass i) : SV_Target0 {
+    const Case c = gCases.cases[0];
+    const LobeTableAt table = { gCases.lobes };
+    const float3 n = normalize(i.normal);
+    Footprint f = { ddx(i.position), ddy(i.position), ddx(n), ddy(n) };
+    Scattering s = metalRough(c.base, c.metal, c.roughness, float3(0.0), i.position, n, normalize(c.eye - i.position));
+    s.width = widthInPixel(s.width, f);
+    return float4(lampLight<kLampAll>(s, lobeOf(s, table), c.lamp).total(), 1.0);
+}
+
 // ---- a picture: matte and metal balls and a rounded box on a floor under rectangle lamps ----------------------------
 
 struct Ball {
