@@ -86,7 +86,9 @@ class Capture {
 #ifdef __linux__
       if (!pos) copier_ = ::gettid();
 #endif
-      copy_ += thread_cpu() - began;
+      const auto now = thread_cpu();
+      copy_ += now - began;
+      copier_cpu_ = now;
       times_[pos] = elapsed();
     }
     ++next_;
@@ -117,7 +119,7 @@ class Capture {
       << ",\"slots\":" << slots << ",\"workers\":" << workers << ",\"width\":" << width_
       << ",\"height\":" << height_ << ",\"count\":" << next_ << ",\"hash\":\"" << digest()
       << "\",\"elapsed_ns\":" << wall_ << ",\"cpu_ns\":" << cpu_ << ",\"copy_cpu_ns\":" << copy_
-      << ",\"copy_thread\":" << copier_ << ",\"copied_frames\":" << copied_
+      << ",\"copy_thread\":" << copier_ << ",\"copy_thread_cpu_ns\":" << copier_cpu_ << ",\"copied_frames\":" << copied_
       << ",\"began_ns\":" << std::chrono::nanoseconds(start_.time_since_epoch()).count()  // the clock of perf -k mono
       << ",\"gpu_ns\":" << gpuNs
       << ",\"retries\":" << retries;
@@ -164,6 +166,7 @@ class Capture {
   std::vector<std::uint8_t> bytes_;
   Clock::time_point start_{};
   std::uint64_t wall_ = 0, cpu_ = 0, copy_ = 0;
+  std::uint64_t copier_cpu_ = 0;  // all of that thread's own, at its last delivery: a job's thread may end before stop()
   std::uint32_t copied_ = 0;
   int copier_ = 0;  // Linux: the delivering thread, as resources.h lists it
 };
