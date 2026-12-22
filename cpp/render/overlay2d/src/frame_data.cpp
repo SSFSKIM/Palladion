@@ -1,12 +1,14 @@
 #include "palladion/render/overlay2d/frame_data.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <stdexcept>
 
 #include "palladion/render/overlay2d/adapter.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/thread_pool.h"
 
@@ -87,17 +89,6 @@ const Section* FrameData::find(const ir::Hash& h) const {
   return nullptr;
 }
 
-Counters FrameData::counters() const {
-  Counters c;
-  for (const auto& s : slots_) {
-    if (!s->ready.load(std::memory_order_acquire)) continue;
-    c.strip_builds += s->builds;
-    c.fresh_builders += s->section.fresh_builder ? 1 : 0;
-    c.path_parses += s->section.path_parses;
-  }
-  return c;
-}
-
 FrameData::Slot* FrameData::slot(const ir::Hash& h) const {
   for (const auto& s : slots_)
     if (s->hash == h) return s.get();
@@ -106,26 +97,34 @@ FrameData::Slot* FrameData::slot(const ir::Hash& h) const {
 
 void FrameData::fill(Slot& slot, const std::function<void(Section&, PathCache&)>& strips) {
   std::call_once(slot.once, [&] {
-    ++slot.builds;
+    using Clock = std::chrono::steady_clock;
+    regions::ProducerCounts* const counts = regions::CounterScope::current();
+    const Clock::time_point start = counts ? Clock::now() : Clock::time_point{};
     Section& sec = slot.section;
     sec.step = slot.step;
     PathCache& cache = thread_path_cache();
     const std::uint64_t parsed = cache.parses();
     try {
       strips(sec, cache);
+      if (counts) {
+        counts->flat_segments += sec.strips.stats.segments;
+        counts->strip_commands += sec.strips.commands.size() / 2;
+      }
       // Every wide tile in exactly one list (strips.cpp), checked before anything indexes the strips by a listed tile
       // (finish's counts): the lists together write every pixel once, which the boundary cut's two passes rely on
       // (neither clears what the other leaves). A failure is the section's, by name, as any build failure is.
       if (std::string why = partition_error(sec.strips); !why.empty()) throw std::runtime_error(why);
       finish(sec);
     } catch (const std::exception& e) {
-      const bool fresh = sec.fresh_builder;
       sec = Section{};
       sec.step = slot.step;
       sec.error = e.what();
-      sec.fresh_builder = fresh;
     }
-    sec.path_parses = cache.parses() - parsed;
+    if (counts) {  // a failed build counts too: its work was done, though it left no strips
+      counts->overlay_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+      ++counts->strip_builds;
+      counts->path_parses += cache.parses() - parsed;
+    }
     slot.ready.store(true, std::memory_order_release);
   });
 }
@@ -145,7 +144,7 @@ const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size
     if (tier0::StripBuilder* b = lease.strips()) {
       b->build(list.list, cfg, sec.strips);
     } else {
-      sec.fresh_builder = true;
+      if (auto* counts = regions::CounterScope::current()) ++counts->fresh_builders;
       tier0::ThreadPool pool(1);
       tier0::StripBuilder fresh(pool);
       fresh.build(list.list, cfg, sec.strips);

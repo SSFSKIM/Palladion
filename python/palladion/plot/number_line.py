@@ -455,7 +455,8 @@ class NumberLine(Line):
                 start_point += x_step
             x_min_segment = np.arange(start_point, np.abs(x_min) + slack, x_step) * -1
             x_max_segment = np.arange(start_point, x_max, x_step)
-            tick_range = np.unique(np.concatenate((x_min_segment, x_max_segment)))
+            tick_range = np.sort(np.concatenate((x_min_segment, x_max_segment)))  # np.unique, which loads numpy.ma
+            tick_range = tick_range[np.concatenate(([True], tick_range[1:] != tick_range[:-1]))[:tick_range.size]]
         return self.scaling.function(tick_range)
 
     # -- placed ends (cached: the module's docstring) -------------------------------------

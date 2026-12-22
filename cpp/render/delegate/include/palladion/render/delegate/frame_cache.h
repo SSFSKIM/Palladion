@@ -34,9 +34,10 @@
 // for, both lengths) and decodes under zstd's content checksum, which is what catches a torn or
 // damaged entry (no store is synced, so a power loss can tear one); the BLAKE3 of the pixels is
 // recomputed only when asked (`verify_digest`). Any failure is a miss, and the next store
-// replaces the entry. A load never modifies an entry, and an entry is never rewritten in place:
-// C7 may unlink one at any time (a vanished entry is a miss), and a temporary older than a day is
-// a killed writer's (a staged one lives until its frame is published or discarded; one swept from
+// replaces the entry. A load never changes an entry's bytes, and sets its modification time, at
+// most once an hour, to say it was served; an entry is never rewritten in place. The cache is
+// bounded (frame_bound.h): one may be unlinked at any time (a vanished entry is a miss), and a
+// temporary older than an hour is a killed writer's (a staged one lives until its frame is published or discarded; one swept from
 // under it is a failed publish, a later miss).
 #pragma once
 #include <cstdint>
