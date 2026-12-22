@@ -122,6 +122,11 @@ class ShowPartial(_Prepared):
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
         # each with its own slot in the lag; the shape itself has no points there.
         plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) else None for m in members]
+        if len(members) > 1 and self.lag_ratio < 1:  # the lag is over the shapes (`dashed_reveal._InTurn`)
+            n = len(members)
+            return [(_member(i, n), _revealed(m, start, end, what, self.site)) if p is None else
+                    (dashed_reveal._InTurn(m, p[0], i, n, p[1], p[2], what), m._reveal(None, lambda e: e))
+                    for i, (m, p) in enumerate(zip(members, plans, strict=True)) if p is None or p[0]]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
@@ -313,7 +318,8 @@ def _keeps_cut(w, equal_lengths: bool) -> str | None:
 class Create(ShowPartial):
     """Draws `mobject` from the start of each of its paths to the end, one member after
     another (`lag_ratio` 1), and puts it on screen. A dashed path is drawn dash after
-    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`)."""
+    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`); in a group with
+    a `lag_ratio` below 1 each dashed path is one member, `lag_ratio=0` drawing all of them together."""
 
     _by_dash = True
 
