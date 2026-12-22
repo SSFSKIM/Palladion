@@ -4,7 +4,7 @@
 #
 #   tools/measure g-phase-run.sh BIN DATA OUT.jsonl
 #     BIN   tier0n-g2, built at 5bbf22547 (branch spike/tier0-native-g2); beside it real-173-{1920x1080,3840x2160}.pdl,
-#           frame 173 of the illustration video (pld-overlay-pdl --stroke-tolerance 0.05)
+#           frame 173 of the illustration video (pld-overlay-pdl --stroke-tolerance 0.05), and the six maths frames below
 #     DATA  the directory with W-illus-flat.pdl, W-illus-flat-paint.pdl and S-60k.pdl
 #
 # Each arm switches phases of P6 off (--knob), so its pixels are wrong on purpose and nothing reads them.
@@ -25,7 +25,10 @@ set -euo pipefail
 bin=$1 data=$2 out=$3
 for f in W-illus-flat W-illus-flat-paint S-60k; do [ -r "$data/$f.pdl" ] || { echo "missing $data/$f.pdl"; exit 2; }; done
 real=$(cd "$(dirname "$bin")" && pwd)
-for s in 1920x1080 3840x2160; do [ -r "$real/real-173-$s.pdl" ] || { echo "missing $real/real-173-$s.pdl"; exit 2; }; done
+maths="linearity-1203 linearity-2163 recap-604 recap-899 projectile-1474 projectile-2628"
+for f in 173 $maths; do for s in 1920x1080 3840x2160; do
+  [ -r "$real/real-$f-$s.pdl" ] || { echo "missing $real/real-$f-$s.pdl"; exit 2; }
+done; done
 [ ! -e "$out" ] || { echo "$out exists"; exit 2; }
 sha=$(sha256sum "$bin" | cut -c1-16) token=$(cat /proc/sys/kernel/random/boot_id)
 echo "bin $sha, $(date -u +%H:%M:%SZ)"
@@ -42,6 +45,9 @@ arm() {  # file frames knob round scales
   "$bin" time "$path" --workload "$1/k$3/r$4" --scales "$5" --frames "$2" --batch 1 --sustain 20 --cpu-reps 1 \
     --no-bs --commit "$sha" --token "$token" --knob "$3" >> "$out"
 }
+# What reuse could save on the GPU at most: the whole pass on frames whose tiles nearly all repeat. No phase arms.
+for r in 1 2; do for f in $maths; do for s in 1920x1080 3840x2160; do arm "real-$f-$s" 0 0 "$r" 1; done; done; done
+echo "maths done, $(date -u +%H:%M:%SZ)"
 # Illustration first; the stress file last, so a short slot still answers the question.
 for spec in "W-illus-flat every:6 1,2" "real-173-1920x1080 0 1" "real-173-3840x2160 0 1" "W-illus-flat-paint 1 1,2" "S-60k 0,4 1,2"; do
   read -r f fr sc <<< "$spec"

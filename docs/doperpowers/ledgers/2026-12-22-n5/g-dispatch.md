@@ -215,6 +215,13 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
   twice, the second time in reverse. The complexity marks and the segment
   walk are also taken out alone. A cycle profile gives a second view of A,
   B1 and B2.
+- **What reuse could save on the GPU:** the whole pass, timed on six real maths
+  frames (the median and the 90th-percentile frame of `linearity`, `recap` and
+  `projectile`). On the CPU executor 89–100% of their tile time lies in tiles
+  the frame before already holds (L4, `n5-cpu-pairs` at `65e2dc821`), against
+  0.2% on illustration's frame 173. So on these frames P6's own time is close
+  to all that reuse could save, before its lookups and copies. If that is a
+  few tenths of a millisecond, reuse stays off the GPU.
 - **What it cannot do:** take phase A or the composite out alone. B2 needs
   A's lists. For those only the chain and the profile exist.
 - **Reading it:** where the chain and the profile disagree on which phase is
@@ -231,7 +238,7 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
 From this branch's worktree:
 
     tools/on palladion-l4 --commit "$(git rev-parse HEAD)" 'mkdir -p ~/.local/share/n5-g-phase-run'
-    scp -3 'palladion-cpu:.local/share/n5-g-phase-run/{tier0n-g2,real-173-*.pdl}' palladion-l4:.local/share/n5-g-phase-run/
+    scp -3 'palladion-cpu:.local/share/n5-g-phase-run/{tier0n-g2,real-*.pdl}' palladion-l4:.local/share/n5-g-phase-run/
     tools/on palladion-l4 --no-sync 'd=$HOME/.local/share/n5-g-phase-run; tools/measure docs/doperpowers/ledgers/2026-12-22-n5/g-phase-run.sh $d/tier0n-g2 $HOME/.local/share/tier0n/data $d/rows.jsonl'
 
 The binary (SHA-256 starts `1b9c86e10c38e8a4`) was built at `4ee8ea30d`; the
