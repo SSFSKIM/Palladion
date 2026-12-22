@@ -22,6 +22,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/node.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
@@ -94,6 +95,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   view3d::register_view3d(registry);
   regions::register_composite(registry);
   overlay2d::register_overlay2d(registry);
+  coverage2d::register_coverage2d(registry);
   loop::register_output_kinds(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
