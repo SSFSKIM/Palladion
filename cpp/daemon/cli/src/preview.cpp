@@ -228,7 +228,7 @@ std::optional<Stamp> stamp(const std::string& path) {
 }
 
 // The variables that a Python, its C library, numpy's threads or the SDK's import read, before a
-// spare is given its caller's environment. test_spare.py holds what the SDK's import reads to it.
+// spare is given its caller's environment. test_preview.py holds what the SDK's import reads to it.
 bool read_at_start(std::string_view entry) {
   static constexpr std::string_view kPrefixes[] = {
       "PYTHON", "_PYTHON", "__PYVENV", "LD_",   "DYLD_", "GLIBC_", "MALLOC_", "LANG=", "LANGUAGE=", "LC_",  "TZ=",      "HOME=",
