@@ -24,7 +24,9 @@ using namespace palladion;
 // With PLD_FUZZ_SHOW, what became of each input: how far the search really gets (README.md).
 void show(const char* outcome, const ir::Diagnostics& d) {
   static const bool on = std::getenv("PLD_FUZZ_SHOW") != nullptr;
-  if (on) std::fprintf(stderr, "outcome: %s %s\n", outcome, d.items().empty() ? "" : std::string(d.items().front().code->code).c_str());
+  if (!on) return;
+  if (d.items().empty()) std::fprintf(stderr, "outcome: %s\n", outcome);
+  else std::fprintf(stderr, "outcome: %s %s: %s\n", outcome, std::string(d.items().front().code->code).c_str(), d.items().front().message.c_str());
 }
 
 [[noreturn]] void defect(const char* what, const ir::Diagnostics& d) {
