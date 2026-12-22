@@ -515,7 +515,7 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
   std::string why;
   auto preset = graph::resolve_preset(input, *registry, o.cls, gpu::trace::factsFor(o.cls), &why);
   EXPECT_TRUE(preset) << why;
-  auto device = gpu::trace::TraceDevice::running(o.cls);
+  std::shared_ptr device = gpu::trace::TraceDevice::running(o.cls);
   auto store = std::make_shared<PreloadedStore>(*device);
   store->load(*scene);
   store->seal();
@@ -525,7 +525,10 @@ std::vector<std::shared_ptr<const loop::Described>> with_rows(std::shared_ptr<co
                        {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.rows, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    out.push_back(source.describe(0, pos));
+    // A frame that holds a mesh needs the device to let go of it: each keeps the device for as long.
+    auto frame = source.describe(0, pos);
+    const loop::Described* at = frame.get();
+    out.emplace_back(at, [device, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;

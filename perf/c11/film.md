@@ -7,6 +7,10 @@ plans, compiles and describes the whole scene for whatever it draws. No
 single shot shows it: they last 6 to 100 seconds, and C7's nine-minute
 test video repeats a few simple squares.
 
+**[The new renderer](#on-the-new-renderer) makes the same video from its
+built package in 19.6 s where today's takes 182, and about as fast as its
+shots one by one.** An edit hasn't been timed on it yet.
+
 [`film.py`](film.py) puts eleven of the library's 2D shots into one
 narrated scene, one after another: 20,271 frames at 30 fps, 11.3
 minutes, eleven source projects. Each shot is built by its own script,
@@ -139,9 +143,31 @@ pictures.
 60 s alone.** Today's renderer describes each frame from the whole film, and
 that sets the pace: 4K costs the film only 1.2 times 1080p.
 
-`encoded` runs C12's `encoded.py` on the film: today's renderer and the
-new one, first frame to closed file. It needs a checkout that holds
-#711. Not measured yet.
+## On the new renderer
+
+`palladion master` on the film's built package, 1080p, the same host, two
+takes of each at `c135a5271` ([record](film-master.json)). Neither
+Python nor the build job is in this clock.
+
+| Whole command | Today's renderer | The frame loop | The loop with N5's 2D |
+|---|---:|---:|---:|
+| in a daemon that has just made it | 182 s | 26.1 s | **19.6 s** |
+| a daemon's first video | 183 s | 27.9 s | 21.6 s |
+| its eleven shots, each a video of its own | 61 s | 24.0 s | 17.6 s |
+
+**9 times today's speed, and a film no longer costs much more than its
+shots.** As one scene they take today's renderer three times as long as
+one by one, and the new one 1.1 times: a frame costs it what is on
+screen, not the whole film. The last row adds up eleven commands from
+[another page's record](renderer-transfer.md), native cuts replaced by
+their originals of the same length.
+
+The pictures were compared at `ee693b418`, with today's 2D pass in the
+loop: every one of the 20,271 decoded pictures against today's file. The
+lowest is at 50.3 dB, the median at 66. The new file is 4% smaller at the
+same settings. N5's pictures were compared [shot by
+shot](renderer-quality.md), not in the film, and an edit through the loop
+hasn't been timed.
 
 ## Limits
 

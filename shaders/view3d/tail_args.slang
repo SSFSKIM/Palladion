@@ -16,7 +16,7 @@ struct TailArgs {
 
 // Flatten the four classes in order, then the short lists. Each group-count triple is written
 // once, including every page past the live end of its queue.
-void writePage(uint i) {
+void writePage(uint i, uint first) {
     uint page = i;
     uint groups = 0;
     for (uint k = 0; k <= kListQueue; ++k) {
@@ -29,7 +29,9 @@ void writePage(uint i) {
                 groups = requestedGroups(used, capacity, q, page, gArgs.nodes->restLo, gArgs.nodes->restHi);
             else
                 groups = tailGroups(used, capacity, q, page);
-            if (k == kListQueue) groups = (groups + 7) / 8;  // lists.slang's eight pixels
+            // A group takes one ticket, but for lists.slang's eight pixels and tail_fours.slang's four.
+            if (k == kListQueue) groups = (groups + 7) / 8;
+            else if (k == 0) groups = (groups + first - 1) / first;
             break;
         }
         page -= pages;
@@ -43,5 +45,12 @@ void writePage(uint i) {
 [numthreads(32, 1, 1)]
 void csTailArgs(uint3 tid : SV_DispatchThreadID) {
     for (uint i = tid.x; i < gArgs.count; i += gArgs.stride)
-        writePage(gArgs.firstPage + i);
+        writePage(gArgs.firstPage + i, 1);
+}
+// The same where the first class is tail_fours.slang's.
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csFoursArgs(uint3 tid : SV_DispatchThreadID) {
+    for (uint i = tid.x; i < gArgs.count; i += gArgs.stride)
+        writePage(gArgs.firstPage + i, 4);
 }
