@@ -2704,6 +2704,21 @@ def _built_today(path: Path) -> bool:
         owners.table, owners.refuse = real_table, real_refuse
 
 
+def _stopped_in(scene) -> Exception | None:
+    """What stops the model in the scene's own compile, which orders it by the build's solve."""
+    import palladion.timeline.owners as owners
+
+    tables, real = [], owners.table
+    owners.table = lambda compiler: tables.append(real(compiler)) or tables[-1]
+    try:
+        scene.to_wire()
+    except Exception:  # noqa: BLE001 - the refusal the caller has
+        pass
+    finally:
+        owners.table = real
+    return tables[-1].stopped
+
+
 def _top(case, label: str) -> str:
     """The label of the play's own item that holds item `label` (itself, or a group)."""
     def holds(a):
@@ -2748,7 +2763,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
         label = at_line[err.site[1]]
         _no_source(str(err), *(k for k, v in ns.items() if not isinstance(v, type) and hasattr(v, "_submobjects")))
         if err.kind == "unresolved":
-            assert isinstance(Compiler(ns["s"]).owners.stopped, SL.ManimRaises)
+            assert isinstance(_stopped_in(ns["s"]), SL.ManimRaises)
             return ns, met, err
         if isinstance(err, O.ModelStopped) and err.kind == "unported":
             return ns, met, err  # a step the model does not port (a named limit: `BLOCKED`)
@@ -3552,11 +3567,10 @@ def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_m
 # refusal's words: every other remedy builds as worded.
 _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
-    # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
-    "own0081": "whose node opacities differ when it starts, or are not proved equal",
     # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
     # through one stops the model
+    "gen0027": _MET,
     "gen0158": _MET,
     "gen0372": _MET,
     "own0223": _MET,

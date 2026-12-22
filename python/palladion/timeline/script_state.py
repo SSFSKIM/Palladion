@@ -1,9 +1,10 @@
 """The script's pose after each play, separate from the authored scene.
 
-The proved list (_decide) establishes the endpoint. Parallel edits
-must stand apart or have a common start and disjoint writes. Cut
-evaluates the compiler's per-carrier writes into a
-private graph of shadows. The originals still build the timeline. A read
+The proved list (_decide) establishes the endpoint. A play's animations
+are taken one by one, each after those it follows in time (order.py).
+Two that share an object in no order leave it unknown, but for edits with
+a common start and disjoint writes. Cut evaluates the compiler's
+per-carrier writes into a private graph of shadows. The originals still build the timeline. A read
 consults those shadows, including inside new selections; a copy gets its
 own graph. Unknown writes, updaters and placement left to the solve
 refuse dependent reads by name rather than guessing a pose.
@@ -336,6 +337,7 @@ class ScriptState:
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
+        self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
         self.plays = 0  # the plays applied
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
@@ -592,9 +594,9 @@ class ScriptState:
         writing = set()
         if self.controls and len(acting) > 1:
             writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
-        if tangled and self._common_start(item, acting) and self._from_one_start(acting, writing):
-            self._answers.clear()
-            return
+        shared = [leaf for leaf in acting if id(leaf) in tangled]
+        if shared and self._common_start(item, shared) and self._from_one_start(shared, writing):
+            acting = [leaf for leaf in acting if id(leaf) not in tangled]
         filled = self._filled()
         for leaf in acting:
             tangle = tangled.get(id(leaf))
@@ -660,7 +662,7 @@ class ScriptState:
             touched.append(item.target_mobject)
         elif type(item) is TransformFromCopy:
             read = [item.mobject]
-        elif d.kind == _EDIT:
+        elif d.kind in (_EDIT, _REPLACE):
             read = d.operands
         elif d.kind == _UNKNOWN:
             read = item._handles()
@@ -845,7 +847,8 @@ class ScriptState:
         from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import TransformFromCopy
-        from palladion.morph.transform import ReplacementTransform
+        from palladion.morph.terms import TransformMatchingTex
+        from palladion.morph.transform import ReplacementTransform, Transform
 
         from .animation import Hold, Wait
 
@@ -972,7 +975,7 @@ class ScriptState:
                 return _partway(r)
             return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
                                                               "this build does not follow at the script's line")
-        if kind is ReplacementTransform:
+        if kind in (ReplacementTransform, Transform, TransformMatchingTex):
             # 1: the source left wearing the target's state; 0: as it was. Either way its
             # points are aligned to the target's (its box as it is). Cases
             # "replacement_transform", "replacement_transform_there_and_back".
@@ -996,7 +999,7 @@ class ScriptState:
         return _Decision.unknown("is not among the animations whose end this build knows at the script's line")
 
     def _settle(self, leaf: _Leaf) -> bool:
-        """Whether the leaf of a play of one animation is carried out on the shadows. A leaf
+        """Whether a leaf is carried out on the shadows. A leaf
         off the list marks what it touches; a partial one marks its objects for the reads
         it leaves unknown; an edit whose subject, its family or an owner above it, or whose
         operand, holds an object not known (or one an updater moves, for an operand) marks
@@ -1017,7 +1020,9 @@ class ScriptState:
                 self.mark_unknown(h, leaf.item, d.why, reads=d.reads, remedy=copied)
             return False
         why, remedy = None, ""
-        if self._marked(d.subject, whole=d.kind != _EDIT):
+        # A replacement takes its target's whole state, so its subject's own need not be known.
+        if self._marked(d.subject, whole=False) if d.kind == _EDIT else \
+                any(id(x) in self.unknown for x in _owners_above(d.subject)):
             earlier = self._left(d.subject)
             why = f"edits {d.subject!r}, which holds an object {earlier or 'whose state at this line is not known here'}"
             remedy = _EARLIER if earlier else ""
@@ -1138,9 +1143,11 @@ class ScriptState:
                               f"they were: read {target!r}")
         for real in reachable([source])[1:] + _owners_above(source):
             self._mark(real, mark)
+        self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         self.memo[id(source)] = worn
+        self.worn.add(id(source))
         self.pinned.append(source)
 
     # -- a read ------------------------------------------------------------------------
@@ -1186,7 +1193,8 @@ class ScriptState:
             if kept[2] == "shadow":
                 return self.memo[id(h)]
         try:
-            family = reachable([h]) if copy_memo is None else _handles(h)
+            # A source that wears its target answers from it; its own members say nothing of it.
+            family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else reachable([h])
         except ValueError:
             if inside_edit:
                 return None

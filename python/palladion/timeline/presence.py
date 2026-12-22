@@ -705,43 +705,58 @@ class PresenceMixin:
                     continue
                 nodes = self._nodes_at(item, h)
                 after = [r for n in nodes for r in left.get(id(n), ()) if self.before(r[0], item)]
-                if not (fades or after):
+                if not after:
+                    if fades and nodes and not any(self._ever_shown(events, n, now) for n in nodes):
+                        _warn_off(item, h)
                     continue
                 states = {id(n): self._shown(events, n, now) for n in nodes}
-                if not fades and "on" in states.values():
+                if not fades and any(states.values()):
                     continue  # a group moved with what is on screen in it
                 for rewrite, off, here in reversed(after):
                     stays = self._nodes_at(item, here)
-                    if all(states.get(id(n)) != "on" for n in self._nodes_at(rewrite, off)) \
-                            and any(self._shown(events, n, now) == "on" for n in stays) \
+                    if not any(states.get(id(n)) for n in self._nodes_at(rewrite, off)) \
+                            and any(self._shown(events, n, now) for n in stays) \
                             and not any(together(x, item) for n in stays for x in leaving.get(id(n), ())):
                         _warn_off(item, off, rewrite, here)
                         break
                 else:
-                    if fades and nodes and set(states.values()) == {"never"}:
+                    if fades and not any(self._ever_shown(events, n, now) for n in nodes):
                         _warn_off(item, h)
 
-    def _shown(self, events: dict, node: Node, now: tuple) -> str:
-        """Whether `node`, or one it holds or is held by, is "on" screen at `now`, "off" after it
-        was, or "never" was. One whose order is not known counts as on."""
+    def _near(self, node: Node) -> list[Node]:
+        """`node`, the nodes it holds and those that hold it."""
         near = _subtree(node)
         while (node := node.parent) is not None and node is not self.core.root:
             near.append(node)
-        said = "never"
-        for x in near:
+        return near
+
+    def _ever_shown(self, events: dict, node: Node, now: tuple) -> bool:
+        """Whether something put `node`, or one it holds or is held by, on screen by `now`; one
+        whose order is not known did."""
+        for x in self._near(node):
+            if id(x) in self.present:
+                return True
+            for ev in events[id(x)].events if id(x) in events else ():
+                e = ("in" if ev.value else "out", self.item_of[id(ev.interval)], ev.which, ev.order)
+                if self._instant_order(e, now) < (1 if ev.value else 0):
+                    return True
+        return False
+
+    def _shown(self, events: dict, node: Node, now: tuple) -> bool:
+        """Whether `node`, or one it holds or is held by, is on screen at `now`. One whose order
+        is not known is."""
+        for x in self._near(node):
             on, latest = id(x) in self.present, None
             for ev in events[id(x)].events if id(x) in events else ():
                 e = ("in" if ev.value else "out", self.item_of[id(ev.interval)], ev.which, ev.order)
                 first = self._instant_order(e, now)
                 if first == 0 and ev.value:
-                    return "on"
-                if first < 0:
-                    said = "off"
-                    if latest is None or self._instant_order(latest, e) <= 0:
-                        latest, on = e, bool(ev.value)
+                    return True
+                if first < 0 and (latest is None or self._instant_order(latest, e) <= 0):
+                    latest, on = e, bool(ev.value)
             if on:
-                return "on"
-        return said
+                return True
+        return False
 
     def _keep_copied_sources(self) -> None:
         """A morph's source that nothing puts on screen (`TransformFromCopy(x, t)` of an `x`

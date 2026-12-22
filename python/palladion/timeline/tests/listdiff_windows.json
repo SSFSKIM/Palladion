@@ -1,6 +1,12 @@
 {
+ "gen0040": {
+  "refused": "NotImplementedError"
+ },
  "gen0271": {
   "refused": "ModelStopped"
+ },
+ "gen0403": {
+  "refused": "NotImplementedError"
  },
  "gen0410": {
   "refused": "OrderRefused"
@@ -13,6 +19,9 @@
  },
  "own0037": {
   "rejected": true
+ },
+ "own0081": {
+  "refused": "NotImplementedError"
  },
  "own0108": {
   "rejected": true
@@ -38,6 +47,9 @@
  "own0503": {
   "refused": "ModelStopped"
  },
+ "own0506": {
+  "refused": "NotImplementedError"
+ },
  "own0520": {
   "refused": "OrderRefused"
  },
@@ -49,6 +61,9 @@
  },
  "own0602": {
   "refused": "OrderRefused"
+ },
+ "own0619": {
+  "refused": "NotImplementedError"
  },
  "own0705": {
   "refused": "ModelStopped"

@@ -1,19 +1,9 @@
 {
   "dot/Transform/none/constant/single": {
     "refused": [
-      "last/get_center()",
-      "last/get_x()",
-      "last/get_y()",
-      "last/width",
-      "last/height",
       "last/get_start()",
       "last/get_end()",
       "last/points",
-      "last/get_fill_color()",
-      "last/get_fill_opacity()",
-      "last/get_stroke_color()",
-      "last/get_stroke_opacity()",
-      "last/get_stroke_width()",
       "last/copy"
     ]
   }

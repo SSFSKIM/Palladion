@@ -262,7 +262,7 @@ fill on a disconnected domain, plot and fill each piece separately.
 
 ## Choose the timeline notation
 
-In `scene.play`, unanchored actions start together. An anchor such as `.at(fade.end)` can place an action later in the same play. The next play starts when the last action finishes. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
+In `scene.play`, unanchored actions start together. An anchor such as `.at(fade.end)` can place an action later in the same play; `fade.end - .4` and `fade.end + .5` are points before and after it. The next play starts when the last action finishes. For a reusable score, replace the `play` and `wait` calls above with this tree, leaving `scene.add` and `P.run` in place:
 
 ```python
 scene.timeline = P.Sequential(
@@ -281,6 +281,44 @@ python3 scene.py --rehearse --encode   # writes scene.rehearsal.out/
 ```
 
 An unbound narration gets estimated word times, so every cue resolves; the video has no sound. A sentence already recorded keeps its real times. The estimate is for staging and pacing: against 16 recordings of one voice, lengths came out within 11%, and words up to an eighth of the narration's length from their real place. Check cues that must hit a word exactly once the speech is bound. Without the flag, an unbound scene still stops before building.
+
+### Narrate a section at a time
+
+Play one section per `scene.play`: the voice, and beside it a `Sequential` of what starts on its words. A narrated scene needs a `palladion.json` in its directory: `{"format": "palladion.project/1", "project": "area-lesson"}`.
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=30)
+VOICE = dict(provider="elevenlabs", model="eleven_multilingual_v2", voice="JBFqnCBsd6RMkjVDRZzb")
+page = P.Grid(width=12, height=6, columns=("1fr", "1fr"), column_gap=.6, areas=["plot math"])
+ax = P.Axes(x_range=(0, 2), y_range=(0, 4), within=page.area("plot"), names=("x", "y"), numbers=True)
+curve = ax.plot(lambda x: x*x, color="#55bbdc")
+area, whole, third = (page.area("math").place(P.MathTex(tex, font_size=48)) for tex in (
+    r"\int_0^2 x^2\,dx", r"\int_0^2 x^2\,dx=\left[\frac{x^3}{3}\right]_0^2", r"\int_0^2 x^2\,dx=\frac{8}{3}"))
+
+curve_voice = scene.narrate("curve", "Take x squared, from zero to two, and ask for the area under it.", **VOICE)
+scene.play(curve_voice, P.FadeIn(ax), P.Sequential(
+    P.Create(curve, run_time=1.2).at(curve_voice.cue("x squared")),
+    P.FadeIn(area, run_time=.6).at(curve_voice.cue("area"))))
+
+fill = ax.get_area(curve, x_range=(0, 2), color="#ffbe68", opacity=.5)
+sum_voice = scene.narrate("sum", "An antiderivative is x cubed over three. At two it gives eight thirds.", **VOICE)
+scene.play(sum_voice, P.Sequential(
+    P.FadeIn(fill, run_time=.8),
+    P.TransformMatchingTex(area, whole).at(sum_voice.cue("x cubed")),
+    P.TransformMatchingTex(area, third).at(sum_voice.cue("eight thirds"))),
+    P.Indicate(fill, scale_factor=1).at(sum_voice.cue("eight thirds") + .3))
+scene.wait(1)
+P.run(scene)
+```
+
+Rewrite either sentence and every action moves with its word.
+
+- **What may share an object.** Two actions on one object must follow one another: list them in one `Sequential`, or start the second `.at(first.end)`. Actions on different objects may overlap, so give those their own place in the play.
+- **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes. In a `Sequential`, `.at` waits by itself; an action with only `.until` needs a `P.Hold()` before it to wait in.
+- **After a section**, a plain read such as `ax.c2p(1, 1)` or `next_to(area)` answers where the section left the object, so later parts can be made and placed between plays.
+- **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`. The build warns when an action is given the one that is not there.
 
 ### Remember where the point was when the fade finished
 

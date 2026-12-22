@@ -75,7 +75,7 @@
   ]
  },
  "gen0040": {
-  "refused": "NotImplementedError"
+  "refused": "NeverOnScreen"
  },
  "gen0041": {
   "refused": "ModelStopped"
@@ -572,7 +572,11 @@
   "refused": "NotImplementedError"
  },
  "gen0403": {
-  "refused": "NotImplementedError"
+  "presence": 1,
+  "order": 0,
+  "causes": [
+   "Manim draws: another entry"
+  ]
  },
  "gen0404": {
   "refused": "ModelStopped"
@@ -1067,7 +1071,7 @@
   "rejected": true
  },
  "own0081": {
-  "refused": "NotImplementedError"
+  "rejected": true
  },
  "own0084": {
   "refused": "ModelStopped"
@@ -1909,7 +1913,7 @@
   "refused": "NotImplementedError"
  },
  "own0506": {
-  "refused": "NotImplementedError"
+  "rejected": true
  },
  "own0508": {
   "refused": "ModelStopped"
@@ -2157,7 +2161,7 @@
   ]
  },
  "own0619": {
-  "refused": "NotImplementedError"
+  "rejected": true
  },
  "own0622": {
   "presence": 3,

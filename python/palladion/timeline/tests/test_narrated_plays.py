@@ -117,6 +117,36 @@ def test_two_that_may_overlap_leave_their_object_alone_unknown_and_say_what_to_w
     assert "`.at(first.end)`" in said
 
 
+def test_two_edits_that_start_together_answer_beside_other_animations(narrated, pld_ir):
+    s, voice = narrated()
+    a, b = P.Square(key="a"), P.Circle()
+    s.add(a)
+    s.play(voice, a.animate.shift(P.UP), a.animate.set_fill(P.RED, opacity=.5), P.FadeIn(b))
+    np.testing.assert_allclose(a.get_center(), (0, 1, 0))
+    assert a.get_fill_opacity() == pytest.approx(.5) and b.get_center()[1] == pytest.approx(0)
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    np.testing.assert_allclose(_middle(ev.points("a", -1)), (0, 1, 0), atol=1e-9)
+    assert ev.style("a", -1)[3] == pytest.approx(.5)
+
+
+def test_an_object_stands_where_a_chain_of_transforms_took_it(narrated, pld_ir):
+    """`Transform` keeps its first argument: a read of it answers from its last target."""
+    s, voice = narrated()
+    a, b, c = P.Square(key="a"), P.Circle(radius=.5).shift(2 * P.UP), P.Triangle().shift(P.DR)
+    s.add(a)
+    s.play(voice, P.Transform(a, b).at(voice.cue("two")))
+    np.testing.assert_allclose(P.Dot().move_to(a).get_center(), (0, 2, 0), atol=1e-9)
+    s.play(P.Transform(a, c, key="last"))
+    np.testing.assert_allclose(a.get_center(), c.get_center(), atol=1e-9)
+    assert a.width == pytest.approx(c.width)
+    assert "points" in _refused(lambda: a.points)
+    s.wait(.2)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    (drawn,) = [k for k in ev.ids if k.startswith("last.morph")]
+    np.testing.assert_allclose(_middle(ev.points(drawn, -1)), c.get_center(), atol=1e-3)
+
+
 def test_a_lagged_group_whose_members_follow_one_another_answers_as_the_package(pld_ir):
     s = P.Scene(fps=10)
     dot, path = P.Dot(key="dot"), P.Line(P.LEFT, 2 * P.RIGHT + P.UP)

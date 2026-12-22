@@ -369,8 +369,11 @@ def test_data_survive_an_unknown_pose_but_not_a_replacement(ax, mixed):
     assert ax.i2gc(.5, g) == pytest.approx((.5, .25))
     assert ax.slope_of_tangent(.5, g) == pytest.approx(1.)
     np.testing.assert_allclose(ax.i2gp(.5, g), [.5, .25, 0.], atol=1e-12)
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-        ax.get_area(g)
+    if mixed:
+        ax.get_area(g)  # drawn whole beside the other plot's morph
+    else:
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            ax.get_area(g)
     scene.to_wire()
 
 

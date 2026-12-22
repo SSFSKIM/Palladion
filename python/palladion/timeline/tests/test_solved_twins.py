@@ -140,9 +140,11 @@ def test_solved_argument_reads_the_first_replacement(monkeypatch, needs_solver):
     assert held.members == (h["t"], h["b"])
 
 
-def test_replayed_fade_no_longer_masks_an_overlapping_morph(needs_solver):
-    error, _ = _refusal("p1_1_replay_that_stops", NotImplementedError)
-    assert "TransformMatchingShapes" in str(error) and "FadeIn changes its source's opacity" in str(error)
+def test_the_solve_orders_a_fade_of_the_source_after_its_matching_and_the_scene_builds(monkeypatch,
+                                                                                     needs_solver) -> None:
+    """The matching plays from 0 s to 1 s, and its source fades back in from 2 s."""
+    comp, h = _solved(monkeypatch, "p1_1_replay_that_stops")
+    assert comp.owners.stopped is None
 
 
 def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
@@ -159,7 +161,9 @@ def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(
     e = error.value
     assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
                       "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
-                      "result after it")
+                      "result after it: ReplacementTransform(...) plays from 0.00 to 1.00 s; FadeOut(...) plays from "
+                      "0.00 to 1.00 s. Put the two in a Sequential, in the order they should play, or write "
+                      "`FadeOut(...).at(first.end)`, `first` being the ReplacementTransform(...)")
 
 
 def test_the_solve_orders_the_neighbour_and_the_alignment_stop_follows(needs_solver) -> None:
@@ -278,7 +282,7 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
 # gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
 # draws its record, and the windows route differs as listdiff_windows.json lists.
-NEWLY_DECIDED = {"gen0079", "gen0352", "own0120", "own0348", "own0577", "own0863", "own0890"}
+NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0506", "own0120", "own0348", "own0577", "own0863", "own0890"}
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
 # `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
 # steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).

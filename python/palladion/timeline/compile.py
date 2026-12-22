@@ -3525,10 +3525,11 @@ class Compiler(PresenceMixin):
 
     def plan(self, item) -> None:
         """`item`'s `_plan`, once: at its turn, or when one listed before it but played after it
-        needs what it gives (`Lens._version`)."""
-        if id(item) in self._planned:
+        needs what it gives (`Lens._version`). Nothing before the plans begin (`_hooks`)."""
+        planned = self.__dict__.get("_planned")
+        if planned is None or id(item) in planned:
             return
-        self._planned.add(id(item))
+        planned.add(id(item))
         if item.__dict__.get("_deferred") or getattr(item, "_result_source", None) is not None:
             self.lens.prepare(item)
         item._plan(self)

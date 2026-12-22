@@ -963,16 +963,18 @@ def test_a_released_item_stays_out_of_its_containers_later_introduction() -> Non
     assert model.clips(model.node("x"), P.Visible)[-1].end == (1.0,)
 
 
-def test_a_release_ordered_against_the_containers_introduction_only_by_pins_is_refused() -> None:
+def test_a_release_pinned_before_the_containers_introduction_holds_and_one_beside_it_is_refused() -> None:
     from palladion.animation import FadeIn
 
-    a, b = keyed("a", "b")
-    row = Flex(a, b, key="row")
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(3.0))
+    def model(back):
+        a, b = keyed("a", "b")
+        row = Flex(a, b, key="row")
+        return wired(row, timeline=TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(back)))[1]
+
+    apart = model(3.0)
+    assert apart.clips(apart.node("b"), P.Visible)[-1].end == (0.0,)
     with pytest.raises(NotImplementedError, match="write the two in a Sequential"):
-        s.to_wire()
+        model(0.5)
 
 
 def test_a_box_read_of_an_item_the_chain_adopts_after_the_containers_move_is_refused() -> None:
