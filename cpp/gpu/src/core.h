@@ -1001,9 +1001,9 @@ public:
     virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
-    // Starts reporting the system's memory level (Core::systemMemory): the level now, before it returns, and each
-    // change until shutdown. Called once, as the core is ready for it. False where the backend hears none.
-    virtual bool watchSystemMemory() { return false; }
+    // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
+    // each change until shutdown. Called once, as the core is ready for it.
+    virtual void watchSystemMemory() {}
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}
@@ -1164,7 +1164,7 @@ public:
     virtual FramePoolStats framePool() const = 0;
     virtual CompletionStats completions() const = 0;
     virtual ReclaimStats reclaimStats() const = 0;
-    // The system's memory level as last heard; none where the backend hears none (BackendImpl::watchSystemMemory).
+    // The system's memory level as the backend last reported it (BackendImpl::watchSystemMemory); none before a report.
     virtual std::optional<SystemMemory> systemMemoryHeard() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the

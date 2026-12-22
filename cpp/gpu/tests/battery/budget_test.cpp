@@ -562,7 +562,6 @@ TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
         return;
     }
 #if defined(__APPLE__)
-    ASSERT_TRUE(heard());
     const auto system = [] {
         int level = 0;
         size_t size = sizeof level;
@@ -574,7 +573,7 @@ TEST(Budget, AMetalDeviceHearsTheSystemsMemoryLevel) {
     // The system may change its level between the two reads: they agree within the time it takes to say so.
     bool agree = false;
     for (int i = 0; i < 500 && !agree; ++i) {
-        agree = *heard() == system();
+        agree = heard() == system();  // none heard is no level of the system's
         if (!agree) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     EXPECT_TRUE(agree) << "the device's level is not the system's";

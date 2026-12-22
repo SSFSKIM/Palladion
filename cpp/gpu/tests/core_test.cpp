@@ -12191,10 +12191,18 @@ TEST(FramePool, TheReclaimThreadTrimsAfterTheIdleTimeAndNotBefore) {
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
+// How often the log said that idle memory went for the system's sake, at `level`.
+size_t saidAt(const std::string& log, const char* level) {
+    const std::string line = std::string("the system's memory is at its ") + level + " level: ";
+    size_t n = 0;
+    for (size_t at = log.find(line); at != std::string::npos; at = log.find(line, at + 1)) ++n;
+    return n;
+}
+
 // What the system says of its memory changes how long idle memory waits, not what a running loop reuses: at the warning
 // the time is at most a minute (longer than any pause here), at the critical level everything idle goes as it
-// arrives, floor or not, and what goes idle after it goes a quarter of a second later; back at normal, idle memory
-// waits its time again.
+// arrives, floor or not and a frame open or not, and what goes idle after it goes a quarter of a second later, not
+// before; back at normal, idle memory waits its time again.
 TEST(FramePool, IdleMemoryGoesWhenTheSystemIsShortOfMemory) {
     for (bool thread : {false, true}) {
         SCOPED_TRACE(thread ? "reclaim thread" : "the owner's calls alone");
@@ -12212,27 +12220,39 @@ TEST(FramePool, IdleMemoryGoesWhenTheSystemIsShortOfMemory) {
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         step();
         EXPECT_EQ(idle(), 24 * MiB) << "a warning alone cost a short pause its memory";
+        auto open = f.admit(4 * MiB);
+        ASSERT_EQ(idle(), 20 * MiB);
         ::testing::internal::CaptureStderr();
         const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
         f.t->systemMemory(detail::SystemMemory::Critical);
         step();
         EXPECT_TRUE(within10s([&] { return idle() == 0 && detail::coreOf(f.d()).reclaimStats().runs > runs; }))
             << "idle memory kept while the system has none";
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the reclaim thread writes its line after it
-        const std::string said = ::testing::internal::GetCapturedStderr();
-        EXPECT_NE(said.find("critical level: 24.0 MiB"), std::string::npos) << "in the log: " << said;
         // Still critical: a running loop reuses its chunk; the pause after it does not keep one.
-        auto open = f.admit(4 * KiB);
         frameOf(f, 4 * MiB);
         f.t->completeAll();
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         step();
         EXPECT_EQ(idle(), 4 * MiB) << "trimmed with a frame in flight";
+        const auto t0 = std::chrono::steady_clock::now();
         open->release();
         open.reset();
+        step();
+        const uint64_t early = idle();
+        const bool before = std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(250);
+        const std::string arrival = ::testing::internal::GetCapturedStderr();  // the thread wrote its line long since
+        if (before) {
+            EXPECT_EQ(early, 8 * MiB) << "a pause under a quarter of a second cost its memory";
+            EXPECT_EQ(saidAt(arrival, "critical"), 1u) << "in the log: " << arrival;
+        }
+        EXPECT_NE(arrival.find("critical level: giving back 20.0 MiB"), std::string::npos) << "in the log: " << arrival;
+        ::testing::internal::CaptureStderr();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         step();
         EXPECT_TRUE(within10s([&] { return idle() == 0; })) << "under the floor, and kept at the critical level";
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the reclaim thread writes its line after it
+        const std::string later = ::testing::internal::GetCapturedStderr();
+        if (before) EXPECT_EQ(saidAt(later, "critical"), 1u) << "in the log: " << later;
         f.t->systemMemory(detail::SystemMemory::Normal);
         for (int i = 0; i < 6; ++i) frameOf(f, 4 * MiB);
         f.t->completeAll();
@@ -12240,6 +12260,57 @@ TEST(FramePool, IdleMemoryGoesWhenTheSystemIsShortOfMemory) {
         step();
         EXPECT_EQ(idle(), 24 * MiB) << "back at normal, and not kept";
     }
+}
+
+// The critical level asks for memory while it lasts. One that has gone before any step ran asks for nothing: the next
+// step takes nothing for it and says nothing. A refusal of the device's in the same time still has its step.
+TEST(FramePool, ACriticalLevelThatHasGoneTakesNothing) {
+    for (detail::SystemMemory after : {detail::SystemMemory::Normal, detail::SystemMemory::Warning}) {
+        SCOPED_TRACE(after == detail::SystemMemory::Normal ? "back to normal" : "back to the warning");
+        DeviceOptions o;
+        o.budgets.frame = 64 * MiB;
+        Fixture f(DeviceClass::AppleTile, o);
+        f.t->systemMemory(detail::SystemMemory::Critical);
+        f.t->systemMemory(after);
+        frameOf(f, 4 * MiB);
+        f.t->completeAll();
+        ::testing::internal::CaptureStderr();
+        EXPECT_TRUE(f.d().reclaim());
+        EXPECT_EQ(f.t->framePool().idleBytes, 4 * MiB) << "swept for a level that has gone";
+        // A device refusal, noted between the two reports, is not the level's to take back.
+        f.t->systemMemory(detail::SystemMemory::Critical);
+        f.t->capMemory(f.t->liveBytes());
+        Reservation r;
+        r.scratch = 32 * MiB;
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), r).frame);
+        f.t->systemMemory(after);
+        EXPECT_TRUE(f.d().reclaim());
+        EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "the device's refusal went with the level";
+        const std::string said = ::testing::internal::GetCapturedStderr();
+        EXPECT_EQ(saidAt(said, "critical") + saidAt(said, "warning"), 0u) << "in the log: " << said;
+        f.t->capMemory(~0ull);
+    }
+}
+
+// At the critical level a trim leaves no floor, so what it takes goes for the system's sake though the idle time itself
+// has passed: said, once.
+TEST(FramePool, ATrimWithoutAFloorIsSaidPastTheIdleTimeToo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimIdleMs = 100;
+    Fixture f(DeviceClass::AppleTile, o);
+    ::testing::internal::CaptureStderr();
+    f.t->systemMemory(detail::SystemMemory::Critical);
+    EXPECT_TRUE(f.d().reclaim());  // its arrival, with nothing idle
+    frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u);
+    EXPECT_TRUE(f.d().reclaim());
+    const std::string said = ::testing::internal::GetCapturedStderr();
+    EXPECT_EQ(saidAt(said, "critical"), 1u) << "in the log: " << said;
+    EXPECT_NE(said.find("critical level: giving back 4.0 MiB"), std::string::npos) << "in the log: " << said;
 }
 
 // The warning's shorter time, passed: a trim to the floor, as the idle time's own is, and a line in the log that says
@@ -12261,8 +12332,8 @@ TEST(FramePool, IdleMemoryIsTrimmedSoonerWhileTheSystemWarns) {
     std::this_thread::sleep_for(std::chrono::milliseconds(300));  // its line comes after the step; no more goes
     EXPECT_EQ(f.t->framePool().idleBytes, 16 * MiB);
     const std::string said = ::testing::internal::GetCapturedStderr();
-    EXPECT_NE(said.find("warning level: 8.0 MiB"), std::string::npos) << "in the log: " << said;
-    EXPECT_EQ(said.find("level", said.find("level") + 1), std::string::npos) << "said more than once: " << said;
+    EXPECT_NE(said.find("warning level: giving back 8.0 MiB"), std::string::npos) << "in the log: " << said;
+    EXPECT_EQ(saidAt(said, "warning"), 1u) << "in the log: " << said;
 }
 
 // Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing

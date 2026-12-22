@@ -830,8 +830,9 @@ struct SurfaceAnswer {
 //    together to another.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: not heard). At its warning level the time above
-//    is at most DeviceOptions::reclaimWarnedIdleMs. As its critical level arrives, all idle memory is freed as for a
-//    device refusal, and while it lasts the time is at most 250 ms and no floor is kept.
+//    is at most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
+//    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
+//    lasts the time is at most 250 ms and no floor is kept.
 // Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each

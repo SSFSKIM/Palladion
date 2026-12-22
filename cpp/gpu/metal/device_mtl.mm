@@ -375,7 +375,7 @@ public:
         return hold;
     }
     void observeDeviceEnds() override;
-    bool watchSystemMemory() override;
+    void watchSystemMemory() override;
     std::vector<int64_t> observerLateness() const override {
         std::lock_guard<std::mutex> ll(lateM);
         return lateness;
@@ -1032,14 +1032,16 @@ void MtlBackend::shutdown() {
     }
 }
 
-// The source reports changes only, so the level the system is at already is read here first. Its handlers run one at a
-// time on the source's queue; once its cancellation is signalled (shutdown) none runs again.
-bool MtlBackend::watchSystemMemory() {
+// The source reports changes only, and only once it is registered, which dispatch_activate does not wait for: the level
+// the system is at already is read in the registration handler, so no change falls between the two. The handlers run one
+// at a time on the source's queue; once its cancellation is signalled (shutdown) none runs again. A read that fails
+// reports nothing, and the device then hears the first change.
+void MtlBackend::watchSystemMemory() {
     dispatch_queue_t q = dispatch_queue_create("palladion.gpu.system-memory", DISPATCH_QUEUE_SERIAL);
     dispatch_source_t s = dispatch_source_create(
         DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
         DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
-    if (!s) return false;
+    if (!s) return;
     const auto report = [this](unsigned long level) {
         core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
                            : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
@@ -1050,16 +1052,18 @@ bool MtlBackend::watchSystemMemory() {
     __unsafe_unretained dispatch_source_t self = s;  // the source keeps its handler: no cycle
     dispatch_source_set_event_handler(s, ^{ report(dispatch_source_get_data(self)); });
     dispatch_source_set_cancel_handler(s, ^{ dispatch_semaphore_signal(ended); });
-    memorySource = s;
-    // On the source's queue, so that a change it reports is handled after the level read here.
-    dispatch_sync(q, ^{
-        dispatch_activate(s);
+    dispatch_semaphore_t opened = dispatch_semaphore_create(0);
+    dispatch_source_set_registration_handler(s, ^{
         int level = 0;  // the values are the source's: 1 normal, 2 warning, 4 critical
         size_t size = sizeof level;
         if (sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nullptr, 0) == 0)
             report((unsigned long)level);
+        dispatch_semaphore_signal(opened);
     });
-    return true;
+    memorySource = s;
+    dispatch_activate(s);
+    // The device opens knowing its level. Bounded: a registration that is late, or never comes, costs no open device.
+    dispatch_semaphore_wait(opened, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
 }
 
 void MtlBackend::observeDeviceEnds() {
