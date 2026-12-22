@@ -82,6 +82,29 @@ def test_build_through_the_daemon(tmp_path, runtime):
 
 
 @needs_daemon
+def test_typesetting_past_its_bound_ends_the_build_and_names_the_equation(tmp_path, runtime, capsys, monkeypatch):
+    """The daemon stops itself, since nothing else ends the call, and the next build finds a new one."""
+    monkeypatch.setenv("PALLADION_TYPESET_LIMIT", "0.005")  # the daemon's, which this run starts
+    long = scene("+".join([r"\frac{a}{b}"] * 4000))
+    status = runner.run(long, ["--build", "--out", str(tmp_path / "a")], script=tmp_path / "probe.py")
+    err = capsys.readouterr().err
+    assert status == runner.EXIT_ERROR
+    assert "typesetting did not end within 0.005 s" in err and "test_runner.py:" in err and r"\frac{a}{b}+" in err
+    monkeypatch.delenv("PALLADION_TYPESET_LIMIT")
+    status = runner.run(long, ["--build", "--out", str(tmp_path / "b")], script=tmp_path / "probe.py")
+    assert status == runner.EXIT_OK, capsys.readouterr().err
+
+
+@needs_daemon
+@pytest.mark.parametrize("limit", ["0", "-1", "nan", "inf", "ten"])
+def test_a_build_limit_that_is_no_duration_is_refused_before_the_job(tmp_path, runtime, capsys, monkeypatch, limit):
+    monkeypatch.setenv("PALLADION_BUILD_LIMIT", limit)
+    status = runner.run(scene("a"), ["--build", "--out", str(tmp_path / "out")], script=tmp_path / "probe.py")
+    err = capsys.readouterr().err
+    assert status == runner.EXIT_DAEMON and "PALLADION_BUILD_LIMIT" in err and "killed" not in err
+
+
+@needs_daemon
 def test_build_error_names_the_line(tmp_path, runtime, capsys):
     out = tmp_path / "out"
     status = runner.run(scene("x + \\text{\u4e2d}"), ["--out", str(out)], script=tmp_path / "probe.py")

@@ -4430,8 +4430,15 @@ def _followed(node: Node) -> list[str]:
     freeze holds by an identity warp (`_held_point`), so a frozen object is held whole."""
     from palladion.core.nodes import Prop
 
+    from .composition import _reads_live
+
+    live = {k for k, es in node.authored_exprs() if _reads_live(es)}
+    if isinstance(getattr(type(node), "geometry", None), Prop) and _follows(node, "geometry"):
+        live.add("geometry")
+    if len(live) < 2:
+        return list(live)
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if k in live]
 
 
 def _function_reads(node: Node) -> list[str]:

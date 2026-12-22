@@ -21,13 +21,13 @@ from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
 
-import flatbuffers
 import numpy as np
 
 from palladion import ir
 from palladion.expr import Expr, Graph, call_site, lift, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
 from . import nodes as N
@@ -753,7 +753,7 @@ WRITTEN_CHECKS: list = []
 class _Emitter:
     def __init__(self, scene: Scene):
         self.s = scene
-        self.b = flatbuffers.Builder(1 << 20)
+        self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
         self.graph = Graph()
         self.resources: list[bytes] = []
@@ -825,7 +825,7 @@ class _Emitter:
 
     @staticmethod
     def _flat_resource(start, fields, end) -> bytes:
-        rb = flatbuffers.Builder(1024 + sum(a.nbytes for _, a in fields if isinstance(a, np.ndarray)))
+        rb = builder(1024 + sum(a.nbytes for _, a in fields if isinstance(a, np.ndarray)))
         rb.ForceDefaults(True)
         offs = [(add, rb.CreateNumpyVector(a) if isinstance(a, np.ndarray) else a) for add, a in fields]
         start(rb)

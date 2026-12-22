@@ -40,7 +40,11 @@ static_assert(offsetof(abi::Planes, chroma) == push::gPlanes::offset::chroma);
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 
-// The NV12 kernel's threads along x for one pair: its luma words (width / 2), then the most CbCr words a pair owns
+// A 4x2 block can own three whole words only when every row starts at a word boundary.
+constexpr bool packable(U even_width) { return even_width % 4 == 0; }
+constexpr char kVulkanCodes[] = "vulkan_codes";
+
+// The word kernel's threads along x for one pair: its luma words (width / 2), then the most CbCr words a pair owns
 // (ceil(width / 4): a CbCr row of an even width starts at a word boundary or two bytes into one).
 constexpr std::uint64_t nv12_threads(U width) { return width / 2 + (width + 3) / 4; }
 
@@ -85,6 +89,12 @@ Sizes sizes(OutputKind k, const SizeContext& c) {
   }
   const Extent e = even_extent(c.width, c.height);
   s.counts = {{kPairsAxis, e.height / 2, 1}, {kPixelsCount, std::uint64_t(e.width) * e.height, 2ull * e.width}};
+  if (k == OutputKind::Nv12) {
+    const std::uint64_t codes_per_pair = (packable(e.width) ? 2ull : 4ull) * e.width;
+    // A straddling CbCr word codes the next row's first 2x2 too, unless this is the only pair.
+    const auto worst = codes_per_pair + (!packable(e.width) && e.height > 2 ? 4 : 0);
+    s.counts.push_back({kVulkanCodes, codes_per_pair * (e.height / 2), worst});
+  }
   if (k == OutputKind::Nv12 && c.slot_bytes_limit && nv12_bytes(c.width, c.height) > c.slot_bytes_limit)
     s.error = "engine.out.nv12 needs one contiguous slot of " + std::to_string(nv12_bytes(c.width, c.height)) +
               " bytes, past the slot limit";
@@ -114,10 +124,11 @@ void record(OutputKind k, RecordContext& c) {
     return;
   }
   const U units = U(end - begin);
-  auto* pipeline = c.pipelines[0];
+  const bool vk = c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
   if (k == OutputKind::Rgba8) {
     const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(begin), units, e->handle(c.uses[0][0])};
-    e->dispatch(pipeline, &p, sizeof p, groups(c.width, abi::kRgba8Group[0]), groups(units, abi::kRgba8Group[1]));
+    const auto& group = vk ? abi::kWideGroup : abi::kRgba8Group;
+    e->dispatch(c.pipelines[vk ? 1 : 0], &p, sizeof p, groups(c.width, group[0]), groups(units, group[1]));
   } else {
     const Extent x = even_extent(c.width, c.height);
     const abi::Rows rows = rows_of(video_rows());
@@ -132,8 +143,10 @@ void record(OutputKind k, RecordContext& c) {
       p.pair0 = U(begin);
       p.pairs = units;
       p.picture = e->handle(c.uses[0][0]);
-      e->dispatch(pipeline, &p, sizeof p, groups(nv12_threads(x.width), abi::kNv12Group[0]),
-                  groups(units, abi::kNv12Group[1]));
+      const bool packed = vk && packable(x.width);
+      const auto& group = packed ? abi::kWideGroup : abi::kNv12Group;
+      const auto threads = packed ? x.width / 4 : nv12_threads(x.width);
+      e->dispatch(c.pipelines[packed ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
     } else {
       // The surface's planes are the sink's. The engine refuses a surface that does not fit before it binds one
       // (surface_refusal), so a binding of another extent here is a caller's broken contract: thrown rather than
@@ -155,7 +168,8 @@ void record(OutputKind k, RecordContext& c) {
       p.picture = e->handle(c.uses[0][0]);
       p.luma = e->handle(c.uses[1][0]);
       p.chroma = e->handle(c.uses[2][0]);
-      e->dispatch(pipeline, &p, sizeof p, groups(x.width / 2, abi::kPlanesGroup[0]), groups(units, abi::kPlanesGroup[1]));
+      e->dispatch(c.pipelines[0], &p, sizeof p, groups(x.width / 2, abi::kPlanesGroup[0]),
+                  groups(units, abi::kPlanesGroup[1]));
     }
   }
   e->end();
@@ -223,8 +237,7 @@ VideoRows video_rows() {
 // named here:
 //   fixed    apple_tile 6.5 us and vulkan_core 8 us: the high end of N3's L8 added dispatch costs, as engine.composite
 //            declares them (cpp/render/regions/src/composite.cpp).
-//   pixels   per texel of the extent the pass computes (the even extent for the NV12 kinds), its worst unit one unit's
-//            rows, from the bytes it moves:
+//   pixels   per texel (even extent for NV12), except Vulkan raw NV12 prices each sRGB conversion (vulkan_codes).
 //     apple_tile, from the composite's Fold.Matrix rate on the mini (7aba48366: up to 898 ps a texel a step for a kernel
 //     moving about 132 bytes a texel a step), about 7 ps a byte, doubled for the code's eight-step search on each
 //     channel and margin:
@@ -232,25 +245,25 @@ VideoRows video_rows() {
 //       nv12     each texel loaded and coded twice (its luma word and its CbCr word), 32 read and 1.5 written: 235 ps,
 //                declared 500 ps;
 //       surface  each texel loaded and coded once, 16 read and 1.5 written to the planes: 125 ps, declared 300 ps.
-//     vulkan_core, from the L4's direct RGBA32F readback (cpp/render/regions/tests/composite_gpu_test.cpp: 156.66 ms for
-//     4K including the composite, about 18.9 ns a texel for 16 bytes written to Readback memory, about 1.2 ns a byte
-//     written there):
-//       rgba8    4 bytes written to Readback: 4.7 ns, declared 6 ns;
-//       nv12     1.5 bytes written to Readback, each texel loaded twice: 1.8 ns, declared 3 ns;
-//       surface  device memory, not Readback: the composite's L4 rate (656 ps a texel a step, a heavier kernel), declared
-//                1 ns.
+//     vulkan_core: n4-loop-output-pair at 68436b0c2 on L4, clocks held at 2040/6251 MHz. Dense medians in ms
+//     at 1080p / 4K; ps per texel rounded up to cover all seven shapes, dense and sparse, plus the fixed term:
+//       rgba32  0.632 / 2.522  direct Readback, 310 ps;
+//       pack32  0.278 / 1.085  direct Readback, 140 ps;
+//       planes  0.273 / 1.087  R8/RG8 device textures, excluding capture and encoding, 140 ps.
+//     For non-word-aligned rows charge 280 ps per texel (word64 0.559 / 2.148 on aligned rows; the
+//     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) {
   const bool apple = c == gpu::DeviceClass::AppleTile;
   std::uint64_t pixel_fs = 0;
   switch (k) {
-    case OutputKind::Rgba8: pixel_fs = apple ? 300'000 : 6 * kNs; break;
-    case OutputKind::Nv12: pixel_fs = apple ? 500'000 : 3 * kNs; break;
-    case OutputKind::Surface: pixel_fs = apple ? 300'000 : 1 * kNs; break;
+    case OutputKind::Rgba8: pixel_fs = apple ? 300'000 : 310'000; break;
+    case OutputKind::Nv12: pixel_fs = apple ? 500'000 : 140'000; break;
+    case OutputKind::Surface: pixel_fs = apple ? 300'000 : 140'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);
-  cost.counts = {{kPixelsCount, fs(pixel_fs)}};
+  cost.counts = {{!apple && k == OutputKind::Nv12 ? kVulkanCodes : kPixelsCount, fs(pixel_fs)}};
   cost.dispatches = 1;
   cost.provenance = Cost::Provenance::Provisional;
   return cost;
@@ -290,6 +303,10 @@ Implementation output_implementation_of(OutputKind k) {
   i.exec.modules = {module};
   const char* entry = k == OutputKind::Rgba8 ? "csRgba8" : k == OutputKind::Nv12 ? "csNv12" : "csPlanes";
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, i.id}};
+  if (k != OutputKind::Surface) {
+    const char* wide = k == OutputKind::Rgba8 ? "csRgba32" : "csPack32";
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, wide, i.id + ".wide"});
+  }
   i.exec.plan = [k](std::span<const NodeShape>, const PlanContext& pc) { return plan(k, pc); };
   i.exec.sizes = [k](const SizeContext& c) { return sizes(k, c); };
   i.exec.outputs = [k](const SizeContext& c) { return outputs(k, c); };

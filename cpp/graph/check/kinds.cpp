@@ -1326,10 +1326,12 @@ namespace rsh = palladion::graph::rshaders;
 namespace rpush = palladion::graph::rshaders::push::recycle;
 
 struct ViewPush {
-  std::uint32_t extent[2], first, count, seed, pad;
+  std::uint32_t extent[2], first, count, seed, pad, needed_origin[2], needed_extent[2];
   std::uint64_t ow, s, edge, depth;
 };
 static_assert(sizeof(ViewPush) == rpush::gView::size && offsetof(ViewPush, ow) == rpush::gView::offset::ow &&
+              offsetof(ViewPush, needed_origin) == rpush::gView::offset::neededOrigin &&
+              offsetof(ViewPush, needed_extent) == rpush::gView::offset::neededExtent &&
               offsetof(ViewPush, depth) == rpush::gView::offset::depth);
 struct ResolvePush {
   std::uint64_t store, report;
@@ -1338,10 +1340,12 @@ struct ResolvePush {
 static_assert(sizeof(ResolvePush) == rpush::gResolve::size && offsetof(ResolvePush, demand) == rpush::gResolve::offset::demand);
 struct FoldPush {
   std::uint64_t store;
-  std::uint32_t origin[2], extent[2], width, store_words, flags, pad;
+  std::uint32_t origin[2], extent[2], width, store_words, flags, pad, read_origin[2], read_extent[2];
   std::uint64_t ow, s, edge, depth, acc, output;
 };
 static_assert(sizeof(FoldPush) == rpush::gFold::size && offsetof(FoldPush, flags) == rpush::gFold::offset::flags &&
+              offsetof(FoldPush, read_origin) == rpush::gFold::offset::readOrigin &&
+              offsetof(FoldPush, read_extent) == rpush::gFold::offset::readExtent &&
               offsetof(FoldPush, ow) == rpush::gFold::offset::ow && offsetof(FoldPush, output) == rpush::gFold::offset::output);
 struct PointPush {
   std::uint32_t origin[2], extent[2];
@@ -1361,7 +1365,19 @@ std::pair<std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>> covered(co
 
 std::uint32_t recycle_view_seed(std::uint32_t step) { return mix(step, 0x7EC7u, 0, 0); }
 
-void register_recycle(Registry& r, bool declare) {
+Region recycle_read(std::uint32_t step, std::uint32_t width, std::uint32_t height) {
+  if (step == 0) return {0, 0, width, height};
+  if (step == 1) return {};
+  return {3 * step, 2 * step, 24, 17 + step};  // inside 64 by 64 up to step 13
+}
+
+Region recycle_stated(std::uint32_t step, std::uint32_t width, std::uint32_t height) {
+  const Region r = recycle_read(step, width, height);
+  if (!r.width || !r.height) return r;
+  return {r.x + 2, r.y, r.width - 5, r.height - 4};
+}
+
+void register_recycle(Registry& r, bool declare, RecycleReads reads) {
   Reg g{r, {}};
   const auto module = rsh::recycle();
   register_engine_forms(r);
@@ -1420,7 +1436,8 @@ void register_recycle(Registry& r, bool declare) {
           const std::uint32_t n = c.width * c.height;
           const std::uint32_t first = c.chunk.count > 1 ? std::uint32_t(c.chunk.begin) : 0;
           const std::uint32_t count = c.chunk.count > 1 ? std::uint32_t(c.chunk.end - c.chunk.begin) : n;
-          ViewPush push{{c.width, c.height}, first, count, seed, 0, p.handle(0), p.handle(1), p.handle(2), p.handle(3)};
+          ViewPush push{{c.width, c.height}, first, count, seed, 0, {c.needed.x, c.needed.y},
+                        {c.needed.width, c.needed.height}, p.handle(0), p.handle(1), p.handle(2), p.handle(3)};
           dispatch(p, pl, push, groups(count, pl->groupThreads() == view[0] ? view[0] : 0));
         });
         return;
@@ -1474,7 +1491,12 @@ void register_recycle(Registry& r, bool declare) {
       }
       return f;
     };
-    i.exec.record = [acc, t = threads(module, "csFold")](RecordContext& c) {
+    if (reads == RecycleReads::Honest || reads == RecycleReads::Lying)
+      i.exec.input_region = [reads](const SizeContext& c, std::uint32_t, std::uint32_t step) -> std::optional<Region> {
+        return reads == RecycleReads::Lying ? recycle_stated(step, c.width, c.height)
+                                            : recycle_read(step, c.width, c.height);
+      };
+    i.exec.record = [acc, reads, t = threads(module, "csFold")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto [origin, extent] = covered(c);
@@ -1482,8 +1504,11 @@ void register_recycle(Registry& r, bool declare) {
         const bool last = !acc && p.has(6);
         const std::uint32_t store_words = std::uint32_t(p.bytes(4) / 4);
         const std::uint64_t sum = p.handle(5);
+        const Region read = reads == RecycleReads::Whole
+                                ? Region{0, 0, c.width, c.height}
+                                : recycle_read(acc ? c.repetition : c.template_index, c.width, c.height);
         FoldPush push{p.address(4), {origin[0], origin[1]}, {extent[0], extent[1]}, c.width, store_words,
-                      (first ? 1u : 0u) | (last ? 2u : 0u) | 4u, 0,
+                      (first ? 1u : 0u) | (last ? 2u : 0u) | 4u, 0, {read.x, read.y}, {read.width, read.height},
                       p.handle(0), p.handle(1), p.handle(2), p.handle(3), sum, last ? p.handle(6) : sum};
         dispatch(p, pl, push, groups(extent[0], t[0]), groups(extent[1], t[1]));
       });

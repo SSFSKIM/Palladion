@@ -2,9 +2,10 @@
 # macOS and NVENC through CUDA on Linux (both loaded from the system: the OS frameworks, the NVIDIA driver); the
 # software encoders and the MP4 container are the pinned ffmpeg binary run as a child process.
 #
-# pld_media_io is the file and process half (video.cpp, process.cpp, mux.cpp): it links no RHI and no GPU layer, and
-# pld_media links it publicly, so its consumers see what they saw before.
-pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp)
+# The split (the frame loop plan's R7, granted with conditions by the Phase 1 writer on 2026-12-14): the file and process
+# half is pld_media_io, which links no RHI and no GPU layer; pld_media links it publicly, so its consumers see what they
+# saw before. The frame loop's sinks (pld_loop_sinks, below) link pld_media_io and never pld_media.
+pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp)
 target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
@@ -37,6 +38,17 @@ else()
   endif()
 endif()
 
+# HEVC repeat pictures (C12 N4): a bitstream library alone, without a device, an encoder or a file. Its test decodes with
+# the pinned ffmpeg; pld-hevc-repeats rewrites a file, times the writer and counts its allocations.
+pld_library(pld_hevc_repeats SOURCES src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_syntax.cpp)
+target_compile_options(pld_hevc_repeats PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+pld_test(pld_hevc_repeats_test SOURCES tests/hevc_repeats_test.cpp DEPS pld_hevc_repeats)
+target_compile_definitions(pld_hevc_repeats_test PRIVATE
+  PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
+add_executable(pld-hevc-repeats tools/pld_hevc_repeats.cpp)
+target_compile_options(pld-hevc-repeats PRIVATE -Wall -Wextra)
+target_link_libraries(pld-hevc-repeats PRIVATE pld_hevc_repeats)
+
 # Without a GPU: the colour tags, the bitstream framing, the child process.
 pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 
@@ -59,3 +71,9 @@ add_executable(pld-media-bench tools/pld_media_bench.cpp tests/sequence.cpp)
 target_include_directories(pld-media-bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_options(pld-media-bench PRIVATE -Wall -Wextra)
 target_link_libraries(pld-media-bench PRIVATE pld_media pld_media_test_shaders)
+
+# The frame loop's readback sinks (C12 N4, the frame loop plan's sink section and M1): the raw and the ffmpeg (FFV1)
+# sinks ported onto the loop's sink interface (palladion/render/loop/sink.h), taking each committed position's bytes
+# through the layer's readback hold. pld_media_io and the loop's core only: no RHI, no pld_media.
+pld_library(pld_loop_sinks SOURCES src/loop_sinks.cpp PUBLIC_DEPS pld_media_io pld_loop)
+target_compile_options(pld_loop_sinks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
