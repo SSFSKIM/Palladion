@@ -1,5 +1,5 @@
 // The payloads of palladiond's jobs (C1 FD14, contract Y8 extended): those src/jobs.cpp registers,
-// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; and `solve` and
+// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; storyboard; and `solve` and
 // `session.build`, which register themselves from src/solve.cpp and src/session_build.cpp (C3,
 // on leave: `solve` touches no device, renderer or frame state).
 //
@@ -102,7 +102,7 @@ table RenderReply {
 }
 
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
-// of `columns`, each cell `cell_width` wide, as a PNG at `out` (and `out` + ".json" naming each
+// of `columns`, each cell `cell_width` wide, or of the frames `frames` names, as a PNG at `out` (and `out` + ".json" naming each
 // cell's frame), by atomic rename. Replay::Yes.
 table SheetRequest {
   jobs_schema: string;
@@ -114,6 +114,9 @@ table SheetRequest {
   cell_width: uint = 480;
   package_hash: string;
   cache: bool = true;
+  frames: [long];          // the frames of the cells, in order, in place of `cells` even ones
+  captions: bool = false;  // a strip under each cell: its number, frame and time
+  first_cell: uint = 1;    // the number of the first cell in a caption (a later page's go on)
 }
 table SheetReply {
   outcome: Outcome;
@@ -376,4 +379,21 @@ table SessionBuildReply {
   rebuild_asked: bool;        // the named outcome "a rebuild was asked": the builder answered Rebuild, nothing was committed
   rebuild_moves: [ubyte];     // the Rebuild answer's bytes
   queries_per_call: [uint];   // queries served in each call, in call order (its length the calls made)
+}
+
+// storyboard: what a scene shows and when, to be read beside contact sheets of the frames it
+// names (cpp/daemon/lint, storyboard.h): Markdown to `out`, by atomic rename; no device. The
+// reply's `frames` are the settled frames, one per cell, for `sheet` jobs with `captions`.
+// Replay::No: it writes source lines, which the package hash leaves out.
+table StoryboardRequest {
+  jobs_schema: string;
+  package: string;
+  out: string;
+  package_hash: string;
+}
+table StoryboardReply {
+  outcome: Outcome;        // of writing it; what lint finds is in the text, not here
+  out: string;
+  frames: [long];
+  job_seconds: double;
 }
