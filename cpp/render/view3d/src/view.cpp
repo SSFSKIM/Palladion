@@ -830,6 +830,11 @@ void record(RecordContext& c, gpu::Pipeline* pipeline) {
 
 }  // namespace raster_step
 
+// Its groups take four tickets where it sorts in parallel (tail_fours.slang), which the arguments must know.
+static gpu::ComputePipelineDesc arguments_pipeline(TailSort sort) {
+  return {shaders::tail_args(), sort == TailSort::Parallel ? "csFoursArgs" : "csTailArgs", "view3d.arguments"};
+}
+
 static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
   if (sort == TailSort::Parallel) return {shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
   return {shaders::view_tail_32(), "csTail", "view3d.tail0"};
@@ -881,7 +886,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.pipelines.push_back(p);
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixels", "view3d.resolve"});
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
+  x.pipelines.push_back(arguments_pipeline(device_tail_sort(cls)));
   x.pipelines.push_back(tail32);
   for (U k = 1; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
@@ -945,6 +950,7 @@ void register_other_tail32(graph::Registry& r, CountLinks counts) {
     const auto it = std::ranges::find(modules, pipeline.module);
     if (it == modules.end()) throw std::logic_error("missing view3d tail module");
     pipeline = tail32_pipeline(sort);
+    member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
     *it = pipeline.module;
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
