@@ -397,7 +397,7 @@ def test_a_lane_that_tests_where_it_builds_saves_its_compiler_cache_once_the_bui
 
 def test_named_test_bounds_replace_the_builds_on_that_runner_and_name_real_tests(tmp_path):
     """$PALLADION_TEST_TIMEOUTS (cmake/Palladion.cmake), run as the functions the build defers."""
-    assert '          PALLADION_TEST_TIMEOUTS: "pld_gpu_core_test=600 pld_scene_corpus_test=1800"\n' in advisory_text()
+    assert '          PALLADION_TEST_TIMEOUTS: "pld_scene_corpus_test=1800"\n' in advisory_text()
     assert "PALLADION_TEST_TIMEOUTS" not in workflow()
     text = (REPO / "cmake/Palladion.cmake").read_text()
     body = text[text.index("function(_pld_named_test_timeouts"):]

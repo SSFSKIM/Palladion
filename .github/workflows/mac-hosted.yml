@@ -65,7 +65,7 @@ jobs:
         env:
           PALLADION_REDUCED_CORPUS: "1"
           PALLADION_REQUIRE_TEX: "1"
-          PALLADION_TEST_TIMEOUTS: "pld_gpu_core_test=600 pld_scene_corpus_test=1800"
+          PALLADION_TEST_TIMEOUTS: "pld_scene_corpus_test=1800"
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -146,7 +146,7 @@ jobs:
         env:
           PALLADION_REDUCED_CORPUS: "1"
           PALLADION_REQUIRE_TEX: "1"
-          PALLADION_TEST_TIMEOUTS: "pld_gpu_core_test=600 pld_scene_corpus_test=1800"
+          PALLADION_TEST_TIMEOUTS: "pld_scene_corpus_test=1800"
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
