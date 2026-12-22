@@ -110,7 +110,7 @@ void resolvePixel(int2 p) {
 
 // csResolve's pixels: from firstRow's origin, its columns in eights, to width's end, its rows in the high half.
 [shader("compute")]
-[numthreads(32, 2, 1)]
+[numthreads(8, 8, 1)]
 void csPixels(uint3 t : SV_DispatchThreadID) {
     const uint2 p = t.xy + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
     if (p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16) resolvePixel(int2(p));

@@ -20,7 +20,7 @@ static_assert(sizeof(Raster) == 104);
 // csTiles in shallow.slang names the same number.
 inline constexpr std::uint32_t kTilesPerRow = 64;
 // csPixels' group.
-inline constexpr std::uint32_t kPixelsWide = 32, kPixelsHigh = 2;
+inline constexpr std::uint32_t kPixelsWide = 8, kPixelsHigh = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;
 // csPixels' the same (and its end in width, columns and then rows);
 // csLimited's first row (and its end in width); a tail page's ticket capacity.
