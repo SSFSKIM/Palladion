@@ -472,7 +472,6 @@ struct Cycle {
   U group_limit = 0;
   const std::vector<CardGlyph>* quads = nullptr;  // in place of the prepared ones
   CardMeter* cards = nullptr;
-  bool plane_proxy = false;
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
@@ -863,8 +862,6 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else if (cycle.quads) {
     ASSERT_NO_FATAL_FAILURE(register_quads(r, *cycle.quads));
-  } else if (cycle.plane_proxy) {
-    ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
   } else if (cycle.audit) {
     tail_control::register_capture(r, counts);
   } else {
@@ -922,7 +919,6 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
-  if (cycle.plane_proxy) impl += ".plane";
   if (cycle.tail == tail_control::Trial::Parallel) impl += ".parallel32";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
