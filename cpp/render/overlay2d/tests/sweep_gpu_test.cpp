@@ -475,7 +475,7 @@ void sweep(bool timed) {
           check::take<check::SubmissionArm>("the submission pair", [&](std::uint64_t& waits) {
             std::string e;
             const check::SubmissionArm arm = awake->submission_arm(separate, e);
-            waits = arm.waits;
+            waits = check::timed_waits(*d, arm.waits);
             if (!e.empty()) return check::Measured<check::SubmissionArm>::failed(e);
             return check::Measured<check::SubmissionArm>::ok(arm);
           });
