@@ -327,7 +327,8 @@ class Engine {
   // the take to its end, by job too: a job is let go of after everything its attempts held.
   struct Over {
     std::vector<std::unique_ptr<AttRt>> attempts;
-    std::vector<std::shared_ptr<gpu::Product>> products;
+    std::vector<std::shared_ptr<gpu::Product>> products;  // out of the store
+    std::uint64_t charge = 0;                             // theirs, on the derived budget
     std::vector<std::pair<JobId, std::shared_ptr<const Described>>> described;
     std::size_t size() const { return attempts.size() + products.size() + described.size(); }
     Over();  // these where AttRt is whole
@@ -415,16 +416,18 @@ class Engine {
   bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
+  std::uint32_t poolSize_ = 0;  // set before the threads start
   std::uint32_t poolBusy_ = 0;  // under pM_
   // One thread kept for the edits (under pM_): while an edit job is live, and for the edit reserve's linger after the
   // last one, all but one of them run what is not an edit's task or a submit. A pool of one keeps none back.
-  std::uint32_t poolSize_ = 0;  // set before the threads start
   std::uint32_t others_ = 0;    // threads inside a master's task or a destruction
   std::uint32_t edits_ = 0;     // live edit jobs
   std::chrono::steady_clock::time_point keptUntil_{};
   bool otherMayRun() const;
   void editEnded();
-  std::deque<Over> over_;       // under pM_: after the edits' tasks and before the masters'
+  // Under pM_: after the edits' tasks and before the masters'. A backlog of more batches than threads goes first, so an
+  // edit that keeps every thread busy holds what a window needs and not what the whole job has drawn.
+  std::deque<Over> over_;
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
@@ -461,7 +464,8 @@ class Engine {
   std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // the jobs add() took and the reaper has not yet let go of
   std::size_t dropping_ = 0;     // under eM_: what was taken out (Over) and is not destroyed yet
-  std::condition_variable dropped_;  // ... on eM_: none is left
+  std::uint64_t droppingCharge_ = 0;  // under eM_: the products' among it, which the store has room for soon
+  std::condition_variable dropped_;  // on eM_: none is left
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;

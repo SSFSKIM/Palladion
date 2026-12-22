@@ -78,14 +78,21 @@ struct EngineTestPeer {
     for (const Engine::Over& o : e.over_) n += o.size();
     return n;
   }
-  // Something that is over, whose destruction runs `first` and then lets go of every product in the store.
-  static void queueOver(Engine& e, std::function<void()> first) {
+  // Something that is over, whose destruction runs `first` and then lets go of every product in the store; `taken`: they
+  // have left the store for it.
+  static void queueOver(Engine& e, std::function<void()> first, bool taken = false) {
     Engine::Over o;
     {
+      std::lock_guard cl(e.coreM_);
       std::lock_guard l(e.eM_);
       o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
-      for (const auto& [which, p] : e.products_) o.products.push_back(p.product);
+      for (const auto& [which, p] : e.products_) {
+        o.products.push_back(p.product);
+        if (taken && e.core_.evictProduct(which.first, which.second)) o.charge += p.charge;
+      }
+      if (taken) e.products_.clear();
       e.dropping_ += o.size();
+      e.droppingCharge_ += o.charge;
     }
     {
       std::lock_guard l(e.pM_);
@@ -2084,6 +2091,27 @@ TEST(TraceLoop, AFrameSlowToDestroyHoldsUpNoOther) {
   EXPECT_TRUE(r.engine->settle(10s));
 }
 
+// An edit's tasks go before what waits to be destroyed, until more of it waits than there are threads: an edit that never
+// leaves a thread free would otherwise hold all it has drawn.
+TEST(TraceLoop, ABacklogToDestroyIsServedUnderAnEdit) {
+  Rig r;
+  r.reopen([](EngineOptions& o) { o.poolThreads = 1, o.narrowStart = false; });
+  r.gpu->start();
+  std::string order;  // the one pool thread's
+  const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob j = jobAt(r, 1, Class::Edit, 64, 3, 3, sink);
+  const auto second = std::make_shared<HookedSource>(j.source, 1, [&] { order += 'e'; });
+  j.source = std::make_shared<HookedSource>(second, 0, [&] {
+    EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(*r.engine).first == 2; }));
+    for (int k = 0; k < 3; ++k) EngineTestPeer::queueOver(*r.engine, [&] { order += 'd'; });
+  });
+  r.engine->add(std::move(j));
+  ASSERT_TRUE(r.engine->wait(1, 10s));
+  ASSERT_TRUE(r.engine->settle(10s));
+  EXPECT_EQ(order, "dded");  // two of the three, the edit's next task, and the last once the edit leaves the thread free
+  EXPECT_EQ(sink->committed().size(), 3u);
+}
+
 // ---- What a frame stores (S3) ---------------------------------------------------------------------------------------
 
 graph::Value hashOf(const std::string& s) {
@@ -2620,16 +2648,17 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     EXPECT_EQ(queued, 0u);
     EXPECT_EQ(waits(w), 0u);
   }
-  for (const bool all : {true, false}) {  // ... whether or not the edit could keep what the store has no room for
-    SCOPED_TRACE("being destroyed");
+  // ... whether or not the edit could keep what the store has no room for, and with what fills it still in it or not.
+  for (const auto& [all, taken] : {std::pair{true, false}, {false, false}, {false, true}}) {
+    SCOPED_TRACE(std::string("being destroyed, ") + (all ? "published" : "kept or published") + (taken ? ", taken" : ""));
     std::atomic<bool> going{false}, go{false};
-    ShotRig w(false, device, [&](EngineOptions& o) { o.publishAll = all; });
+    ShotRig w(false, device, [all = all](EngineOptions& o) { o.publishAll = all; });
     const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
     w.delivered(1, *first, 1);
     EngineTestPeer::queueOver(*w.r.engine, [&] {
       going = true;
       within(20s, [&] { return go.load(); });
-    });
+    }, taken);
     EXPECT_TRUE(within(10s, [&] { return going.load(); }));
     const auto sink = w.add(2, Class::Edit, kSteps, 1, 1, named("b"), named("b"));
     EXPECT_TRUE(within(10s, [&] { return waits(w) == 1; })) << "the edit did not wait for the store's room";

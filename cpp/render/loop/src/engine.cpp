@@ -1211,7 +1211,7 @@ void Engine::poolLoop() {
         else pCv_.wait_until(l, keptUntil_);  // no event marks the linger's end
       }
       if (poolStop_) return;
-      other = pq_[0].empty();
+      other = pq_[0].empty() || (over_.size() > poolSize_ && otherMayRun());
       others_ += other;
       if (other && !over_.empty()) {
         over = std::move(over_.front());
@@ -1370,6 +1370,8 @@ void Engine::reclaim() {
         ++it;
       } else {
         over.products.push_back(std::move(it->second.product));
+        over.charge += it->second.charge;
+        droppingCharge_ += it->second.charge;
         ++dropping_;
         it = products_.erase(it);
       }
@@ -1429,6 +1431,7 @@ Engine::Over Engine::takeOver() {
     std::ranges::move(o.attempts, std::back_inserter(over.attempts));
     std::ranges::move(o.products, std::back_inserter(over.products));
     std::ranges::move(o.described, std::back_inserter(over.described));
+    over.charge += o.charge;
   }
   over_.clear();
   return over;
@@ -1436,6 +1439,7 @@ Engine::Over Engine::takeOver() {
 
 void Engine::destroy(Over over) {
   const std::size_t n = over.size();
+  const std::uint64_t charge = over.charge;
   std::vector<JobId> jobs;  // one entry a thing that was a job's
   for (const auto& a : over.attempts) jobs.push_back(a->job);
   for (const auto& [job, d] : over.described) jobs.push_back(job);
@@ -1449,6 +1453,7 @@ void Engine::destroy(Over over) {
       ended |= j.ended && !j.dropping;
     }
     last = !(dropping_ -= n);
+    droppingCharge_ -= charge;
   }
   if (last) dropped_.notify_all();
   if (ended) reapDue();
@@ -1544,7 +1549,7 @@ void Engine::reapJob(JobId job) {
 
 Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
   std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
-  std::uint64_t now = 0, later = 0;
+  std::uint64_t now = 0, later = droppingCharge_;
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
     if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
