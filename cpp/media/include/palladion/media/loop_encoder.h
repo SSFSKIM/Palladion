@@ -30,8 +30,11 @@
 #include "palladion/render/loop/sink.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace palladion::gpu {
 class Device;
@@ -92,7 +95,7 @@ struct LoopEncoderStats {
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
     uint64_t slotsNs = 0;         // of it, introducing each surface to the encoder at its first picture
     uint64_t waitNs = 0;          // the collecting thread, waiting for the encoder
-    uint64_t writeNs = 0;         // the collecting thread, writing to the muxer (its back-pressure included)
+    uint64_t writeNs = 0;         // the collecting thread, writing to the file (the muxer's back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
 };
@@ -102,9 +105,47 @@ public:
     virtual LoopEncoderStats stats() const = 0;
 };
 
+// One MP4 file (HEVC Main, 8-bit, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
+// each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
+// session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
+// refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that
+// order as they come. What a later segment writes before its turn waits in memory, as a bitstream.
+//
+// A segment need not come from a sink: whoever has its bytes from before (HEVC in Annex B, of the same settings) writes
+// and ends it here.
+class LoopFile {
+public:
+    // Null, with the reason in *error, when ffmpeg (the pinned binary, run as the muxer) cannot be started.
+    static std::shared_ptr<LoopFile> create(const std::string& ffmpeg, const VideoFormat&, const std::string& output,
+                                            uint32_t segments, std::string* error = nullptr);
+    ~LoopFile();
+    LoopFile(const LoopFile&) = delete;
+    LoopFile& operator=(const LoopFile&) = delete;
+
+    uint32_t segments() const;
+    bool finished() const;  // every segment ended well and the file is closed
+    std::string failure() const;  // the first one's: a segment's or the muxer's
+    uint64_t mostHeldBytes() const;
+
+    // From any thread, one segment's calls in order: bytes of its stream, and its end with its failure, if any. The last
+    // end closes the file. False once the muxer reads no more; one segment's failure stops no other.
+    bool write(uint32_t segment, std::vector<uint8_t> bytes);
+    bool end(uint32_t segment, const std::string& failure);
+
+private:
+    struct Impl;
+    explicit LoopFile(std::unique_ptr<Impl>);
+    const std::unique_ptr<Impl> impl_;
+};
+
 struct LoopEncoderSinkOptions {
-    std::string output;                         // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
-    std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
+    std::string output;                         // the file the sink writes alone ...
+    std::string ffmpeg = pinnedTool("ffmpeg");
+    std::shared_ptr<LoopFile> file;             // ... or the one it writes `segment` of
+    uint32_t segment = 0;
+    // Where set: also the stream's own bytes as they are written, a picture at a time, on the collecting thread. They are
+    // good once finish() returned the job's length and failure() is empty, whatever becomes of the file.
+    std::function<void(std::span<const uint8_t>)> bytes;
 };
 // The stream starts with a key frame and refers to nothing before it. Null, with the reason in *error, when the encoder
 // serves another sink or did not open, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be

@@ -73,7 +73,7 @@ bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> fram
 
 uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, Fault fault, std::string* failure,
                      std::span<const uint32_t> counts) {
-    LoopEncoderSinkOptions o;
+    LoopEncoderSinkOptions o = this->sink;
     o.output = output;
     const auto sink = createLoopEncoderSink(encoder_, o, failure);
     if (!sink) return 0;

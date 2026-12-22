@@ -2,7 +2,6 @@
 // input gives one bitstream on both. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
-#include "mux.h"
 #include "palladion/gpu/export.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
@@ -430,8 +429,9 @@ private:
 
 class NvencLoopSink final : public LoopEncoderSink {
 public:
-    NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::unique_ptr<ChildProcess> mux)
-        : encoder_(std::move(e)), mux_(std::move(mux)), repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
+    NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::shared_ptr<LoopFile> file, const LoopEncoderSinkOptions& o)
+        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), tap_(o.bytes),
+          repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
         repeats_.beginPart();
         collector_ = std::thread([this] { collect(); });
     }
@@ -513,10 +513,11 @@ public:
             work_.notify_one();
         }
         if (collector_.joinable()) collector_.join();  // everything queued is collected first
-        const bool closed = mux_->close();
+        file_->end(segment_, failure());
         std::lock_guard l(m_);
-        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure.
-        if (!closed && next_ && failure_.empty()) failure_ = "the muxer did not end cleanly: " + mux_->diagnostics();
+        // A job stopped before its first picture leaves the muxer nothing to make a file of, which is no failure. A shared
+        // file's failure is the caller's to ask for: this stream may be good.
+        if (!shared_ && next_ && failure_.empty()) failure_ = file_->failure();
         finished_ = true;
         encoder_->end(encoderFailed_);
         return uint32_t(stats_.frames);
@@ -615,10 +616,11 @@ private:
         std::vector<uint8_t> bytes;
         bytes.reserve(unit.bytes);
         unit.appendTo(bytes);
-        const bool ok = mux_->write(std::move(bytes));
+        if (tap_) tap_(bytes);
+        const bool ok = file_->write(segment_, std::move(bytes));
         std::lock_guard l(m_);
         if (ok) ++stats_.frames, stats_.bitstreamBytes += unit.bytes;
-        else if (failure_.empty()) failure_ = "the muxer stopped reading: " + mux_->diagnostics();
+        else if (failure_.empty()) failure_ = file_->failure();
         return ok;
     }
     // Under m_: the writer refused something, unless the muxer did.
@@ -641,7 +643,10 @@ private:
     }
 
     const std::shared_ptr<NvencLoopEncoder> encoder_;
-    const std::unique_ptr<ChildProcess> mux_;
+    const std::shared_ptr<LoopFile> file_;
+    const bool shared_;
+    const uint32_t segment_;
+    const std::function<void(std::span<const uint8_t>)> tap_;
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
@@ -683,8 +688,9 @@ std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncod
     auto e = std::static_pointer_cast<NvencLoopEncoder>(std::move(encoder));
     std::string why = e ? e->begin() : "no encoder";
     if (why.empty()) {
-        if (auto mux = startMp4Muxer(o.ffmpeg, e->format(), o.output, &why))
-            return std::make_shared<NvencLoopSink>(std::move(e), std::move(mux));
+        const auto file = o.file ? o.file : LoopFile::create(o.ffmpeg, e->format(), o.output, 1, &why);
+        if (file && o.segment >= file->segments()) why = "the file has no segment " + std::to_string(o.segment);
+        else if (file) return std::make_shared<NvencLoopSink>(std::move(e), file, o);
         e->end(false);
     }
     if (error) *error = why;

@@ -36,6 +36,7 @@ public:
     // for one where there is none. The number of pictures the sink says it wrote, and in *failure what it reports.
     uint32_t run(std::span<const uint8_t> nv12, const std::string& output, Fault, std::string* failure,
                  std::span<const uint32_t> counts = {});
+    LoopEncoderSinkOptions sink;  // each run's, beside `output`
     // Of the last run's releases, those that came before the surface was free again. The rule says none.
     uint32_t wokenEarly() const { return wokenEarly_; }
     uint32_t released() const { return released_; }  // how many the last run's sink made

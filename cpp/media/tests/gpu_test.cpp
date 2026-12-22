@@ -797,6 +797,73 @@ TEST_F(Encode, TheLoopsSinkCatchesEveryNegativeControl) {
     }
 }
 
+// Segments of one video, each through a session of its own and written in any order, make the file one session writes when
+// they are cut where it puts key frames; cut elsewhere, a file of the same pictures. A segment's bytes, kept from its sink,
+// stand in for it later.
+TEST_F(Encode, TheLoopsSinksWriteSegmentsOfOneFile) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    const uint32_t interval = 2 * kHardware.rate.num / kHardware.rate.den;
+    ASSERT_LT(interval, kFrames);
+    loopfeed::Feeder one(kHardware, 4, g.validation), two(kHardware, 4, g.validation);
+    ASSERT_EQ(one.why(), "");
+    ASSERT_EQ(two.why(), "");
+    std::string failure;
+    const std::string whole = g.out + "/loop-whole.mp4";
+    ASSERT_EQ(one.run(nv12, whole, loopfeed::Fault::None, &failure), kFrames) << failure;
+    for (const uint32_t cut : {interval, 7u}) {
+        SCOPED_TRACE(cut);
+        const auto first = std::span(nv12).first(cut * size), second = std::span(nv12).subspan(cut * size);
+        const std::string file = g.out + "/loop-cut-" + std::to_string(cut) + ".mp4";
+        std::string why;
+        one.sink = two.sink = {};
+        one.sink.file = two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, file, 2, &why);
+        ASSERT_TRUE(one.sink.file) << why;
+        std::vector<uint8_t> kept;
+        two.sink.segment = 1;
+        two.sink.bytes = [&](std::span<const uint8_t> b) { kept.insert(kept.end(), b.begin(), b.end()); };
+        EXPECT_EQ(two.run(second, "", loopfeed::Fault::None, &failure), kFrames - cut);  // whole before the first begins
+        EXPECT_EQ(failure, "");
+        EXPECT_FALSE(one.sink.file->finished());
+        EXPECT_EQ(one.sink.file->mostHeldBytes(), kept.size());
+        EXPECT_EQ(one.run(first, "", loopfeed::Fault::None, &failure), cut);
+        EXPECT_EQ(failure, "");
+        EXPECT_TRUE(one.sink.file->finished()) << one.sink.file->failure();
+        if (cut == interval) EXPECT_TRUE(readFile(file) == readFile(whole));
+        const Judged j = judge(sources(), decode(file), "decode");
+        EXPECT_TRUE(j.pass) << j.summary();
+        expectStream(file, kHardware, "hevc");
+
+        // The kept bytes, and the other segment encoded again.
+        const std::string again = g.out + "/loop-kept-" + std::to_string(cut) + ".mp4";
+        one.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, again, 2, &why);
+        ASSERT_TRUE(one.sink.file) << why;
+        EXPECT_TRUE(one.sink.file->write(1, kept));
+        EXPECT_TRUE(one.sink.file->end(1, ""));
+        EXPECT_EQ(one.run(first, "", loopfeed::Fault::None, &failure), cut);
+        EXPECT_TRUE(one.sink.file->finished()) << one.sink.file->failure();
+        EXPECT_TRUE(readFile(again) == readFile(file));
+    }
+    {  // One segment's failure is the file's, and leaves the other stream good.
+        std::string why;
+        one.sink = two.sink = {};
+        one.sink.file = two.sink.file = LoopFile::create(pinnedTool("ffmpeg"), kHardware, g.out + "/loop-cut-failed.mp4", 2, &why);
+        ASSERT_TRUE(one.sink.file) << why;
+        two.sink.segment = 1;
+        const auto part = std::span(nv12).first(3 * size);
+        EXPECT_EQ(one.run(part, "", loopfeed::Fault::NeverWritten, &failure), 0u);
+        EXPECT_NE(failure, "");
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 3u);
+        EXPECT_EQ(failure, "");
+        EXPECT_FALSE(one.sink.file->finished());
+        EXPECT_NE(one.sink.file->failure().find("segment 0: "), std::string::npos) << one.sink.file->failure();
+        two.sink.segment = 2;
+        EXPECT_EQ(two.run(part, "", loopfeed::Fault::None, &failure), 0u);
+        EXPECT_NE(failure.find("no segment 2"), std::string::npos) << failure;
+    }
+}
+
 // A job stopped before its first picture has no file, and leaves the session to the next one.
 TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
