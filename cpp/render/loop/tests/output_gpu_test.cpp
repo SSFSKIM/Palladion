@@ -10,7 +10,10 @@
 // the binary32 neighbourhoods of every threshold, where alone the two can differ.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
+#include <cstdlib>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -166,7 +169,37 @@ Implementation present_rgba8() {
   return i;  // its record pushes abi::Rgba8, which present.slang's block shares
 }
 
-enum class World { Production, Present };
+// Identical compute pipeline and push constants. Move only its byte
+// destination to scratch, then copy the entire packed result to the root.
+Implementation staged(OutputKind kind) {
+  auto i = output_implementation_of(kind);
+  i.id += ".copy";
+  auto& x = i.exec;
+  x.plan = [plan = x.plan](auto nodes, const PlanContext& pc) {
+    auto f = plan(nodes, pc);
+    f.slots = {{"local", gpu::SlotKind::Bytes, gpu::Memory::Scratch}};
+    f.passes.at(0).uses.at(1).slot = SlotRef::own(0);
+    PassTemplate copy;
+    copy.name = "to readback";
+    copy.kind = gpu::PassKind::Copy;
+    copy.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy},
+                 {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
+    f.passes.push_back(std::move(copy));
+    return f;
+  };
+  x.sizes = [sizes = x.sizes, kind](const SizeContext& c) {
+    auto s = sizes(c);
+    s.slots = {kind == OutputKind::Rgba8 ? rgba8_bytes(c.width, c.height) : nv12_bytes(c.width, c.height)};
+    return s;
+  };
+  x.record = [record = x.record](RecordContext& c) {
+    if (!c.template_index) return record(c);
+    c.list.copy(c.pass, 0, 0, c.sizes.slots.at(0));
+  };
+  return i;
+}
+
+enum class World { Production, Present, Staged };
 
 std::shared_ptr<const RegistrySnapshot> registry(World which) {
   Registry r;
@@ -179,8 +212,9 @@ std::shared_ptr<const RegistrySnapshot> registry(World which) {
     c.memory = gpu::Memory::Readback;
     std::string error;
     ASSERT_TRUE(r.add_form({kPlanesForm, {c}, "", false}, &error)) << error;
-    for (Implementation i : {which == World::Present ? present_rgba8() : output_implementation_of(OutputKind::Rgba8),
-                             output_implementation_of(OutputKind::Nv12), planes_check()}) {
+    auto output = [which](OutputKind k) { return which == World::Staged ? staged(k) : output_implementation_of(k); };
+    for (Implementation i : {which == World::Present ? present_rgba8() : output(OutputKind::Rgba8),
+                             output(OutputKind::Nv12), planes_check()}) {
       ASSERT_TRUE(r.add_implementation(i, &error)) << error;
       for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
     }
@@ -235,16 +269,26 @@ reference::Picture picture(U width, U height, U seed) {
 // ---- A frame on the device ----------------------------------------------------------------------------------------
 
 struct Captured {
+  U copies = 0;
+  A interval = 0, scratch = 0;
   std::map<std::string, std::vector<std::uint8_t>> bytes;  // per output kind
   U chunks = 0;                                            // the output kinds' sites
 };
 
 void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
-         const reference::Picture& pic, std::uint64_t dispatch_ns, Captured& out) {
+         const reference::Picture& pic, std::uint64_t dispatch_ns, Captured& out,
+         std::set<OutputKind> kinds = {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface},
+         bool bracket = false) {
   auto p = builtin_preset("preview", *reg);
   ASSERT_TRUE(p);
   p->settings->output_width = pic.width;
   p->settings->output_height = pic.height;
+  if (bracket) {
+    auto t = std::make_unique<schema::TuningEntryT>();
+    t->name = "timed";
+    t->value = 1;
+    p->tuning->entries.push_back(std::move(t));
+  }
   if (dispatch_ns) {
     std::erase_if(p->tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
     auto t = std::make_unique<schema::TuningEntryT>();
@@ -255,8 +299,7 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   std::string why;
   const auto preset = resolve_preset(*p, *reg, dev.deviceClass(), dev.facts(), &why);
   ASSERT_TRUE(preset) << why;
-  const BuildResult built =
-      test::picture_graph(*reg, {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}, pic.width, pic.height);
+  const BuildResult built = test::picture_graph(*reg, kinds, pic.width, pic.height);
   ASSERT_TRUE(built.graph) << built.errors.at(0).message;
   const Canonical canon = canonical(*built.graph);
   const Lowered lowered = lower(canon.shape, *preset, *reg);
@@ -273,10 +316,13 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
   ctx.pipelines = pl;
   ctx.device = &dev;
   ctx.frame = &pic;
+  if (bracket) ctx.bracket_only = [](const Work& w) { return w.nodes.front()->kind->id.starts_with("engine.out."); };
   const Instantiated inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   for (U u = 0; u < inst.instance->units.size(); ++u) {
     const Unit& unit = inst.instance->units[u];
+    out.scratch += unit.reservation.scratch;
+    for (const auto& pass : unit.graph.passes) out.copies += pass.kind == gpu::PassKind::Copy;
     for (const PassSite& s : unit.passes)
       if (s.kind == PassSite::Kind::Work &&
           inst.instance->works[s.work].implementation.rfind("check.picture", 0) != 0 &&
@@ -303,7 +349,20 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
     for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
     const auto serial = dev.submit(segs);
     ASSERT_NE(serial, 0u) << rec->refusal();
-    dev.wait(serial);
+    const auto done = dev.wait(serial);
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed);
+    if (bracket) {
+      std::vector<U> stamps;
+      for (U pass = 0; pass < unit.passes.size(); ++pass)
+        if (unit.passes[pass].kind == PassSite::Kind::Timestamp) stamps.push_back(pass);
+      ASSERT_EQ(stamps.size(), 2u);
+      ASSERT_EQ(stamps[1] - stamps[0], 1 + out.chunks + out.copies);
+      for (U pass = stamps[0] + 1; pass < stamps[1]; ++pass)
+        ASSERT_TRUE(inst.instance->works.at(unit.passes[pass].work).nodes.front()->kind->id.starts_with("engine.out."));
+      auto start = rec->timestamp(stamps[0]), end = rec->timestamp(stamps[1]);
+      ASSERT_TRUE(start && end && *end != gpu::kTimestampNotYet && *start < *end);
+      out.interval = *end - *start;
+    }
     a.frame->release();
   }
 }
@@ -455,6 +514,74 @@ TEST(OutputKindsGpu, ReportedDifferencesFromThePresentWriteFinal) {
   for (const auto& [code, n] : by_code) std::printf("[outputs]   code %u: %u\n", code, n);
   EXPECT_LE(most, 1u);  // a tie flipped, never more
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The timed interval starts after the picture producer and ends after
+// the output node, including its copy and dependency in the staged arm.
+// Use both varying and mostly constant codes: threshold divergence differs.
+void output_pairs(gpu::Device& d, bool measure) {
+  const bool software = d.facts().executor == gpu::Executor::Cpu;
+  std::array regs = {registry(World::Production), registry(World::Staged)};
+  std::array<std::shared_ptr<const Pipelines>, 2> pipelines;
+  for (U arm = 0; arm < 2; ++arm) {
+    std::string why;
+    pipelines[arm] = Pipelines::warm(*regs[arm], d, nullptr, &why);
+    ASSERT_TRUE(pipelines[arm]) << why;
+  }
+  for (Extents x : {Extents{1366, 11}, Extents{1920, 1080}, Extents{3840, 2160}}) {
+    if (software && x.width > 1366) continue;
+    if (measure && x.width < 1920) continue;
+    for (bool sparse : {false, true}) {
+      auto pic = picture(x.width, x.height, 42);
+      if (sparse) {
+        for (U i = 0; i < x.width * x.height; ++i)
+          if ((i * 17u / x.width) % 32 != 0)
+            for (U k = 0; k < 3; ++k) pic.rgba[4 * i + k] = 0;
+      }
+      for (auto kind : {OutputKind::Rgba8, OutputKind::Nv12}) {
+        const auto expected = kind == OutputKind::Rgba8 ? reference::rgba8(pic) : reference::nv12(pic);
+        const auto name = output_kind_id(kind);
+        for (U lap = 0; lap < (measure ? 10u : 1u); ++lap) {
+          A ns[2]{}, scratch[2]{};
+          for (U arm : {lap % 2, 1u - lap % 2}) {
+            Captured out;
+            ASSERT_NO_FATAL_FAILURE(run(d, regs[arm], pipelines[arm], pic, 0, out, {kind}, true));
+            ASSERT_EQ(out.copies, arm);
+            ASSERT_EQ(out.chunks, 1u);
+            ASSERT_EQ(out.bytes.size(), 1u);
+            ASSERT_EQ(first_difference(out.bytes.at(std::string(name)), expected), "");
+            ns[arm] = out.interval;
+            scratch[arm] = out.scratch;
+          }
+          ASSERT_GE(scratch[1], scratch[0] + expected.size());
+          if (measure && lap >= 2)
+            std::printf("outputPair kind=%s width=%u height=%u sparse=%u lap=%u first=%u bytes=%zu "
+                        "direct_ns=%llu copy_ns=%llu saved_ns=%lld extra_scratch=%llu\n",
+                        std::string(name).c_str(), x.width, x.height, U(sparse), lap, lap % 2, expected.size(),
+                        (unsigned long long)ns[0], (unsigned long long)ns[1], (long long)ns[0] - (long long)ns[1],
+                        (unsigned long long)(scratch[1] - scratch[0]));
+        }
+      }
+    }
+  }
+}
+
+TEST(OutputPair, Validated) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(d->validationState().api && tk::runsKernels(*d) && d->facts().timestamps);
+  ASSERT_NO_FATAL_FAILURE(output_pairs(*d, false));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(OutputPair, Timed) {
+  if (!std::getenv("PALLADION_OUTPUT_PAIR")) GTEST_SKIP();
+  ASSERT_NE(std::getenv("PALLADION_MEASURE_LOCK_FILE"), nullptr);
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(!d->validationState().on() && d->facts().timestamps);
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_EQ(d->facts().adapter, "NVIDIA L4");
+  ASSERT_NO_FATAL_FAILURE(output_pairs(*d, true));
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 }  // namespace

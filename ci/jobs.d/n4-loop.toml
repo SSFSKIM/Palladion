@@ -34,3 +34,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cpp/render/loop/check_outputs.sh build/release/cpp/render/loop "$PALLADION_ARTIFACTS"'
 timeout = 30
+
+[[job]]
+name = "n4-loop-output-pair"
+hosts = ["l4"]
+needs = ["build"]
+timed = true
+run = 'bash cpp/render/loop/check_output_pair.sh build/release/cpp/render/loop/pld_loop_output_gpu_test "$PALLADION_ARTIFACTS"'
+timeout = 30
