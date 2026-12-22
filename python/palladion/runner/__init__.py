@@ -784,10 +784,10 @@ class Runner:
         self._record("keys", dt, oc, {"frame": index})
         return r.RenderKeys(0).decode() if oc and oc.Ok() else ""
 
-    def first_frame(self, scene, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+    def first_frame(self, to_wire, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
                     cache: bool = True) -> None:
-        """Starts on the frame at `at` seconds before the scene is built whole, in a copy of this
-        process (`runner/first.py`)."""
+        """Starts on the frame at `at` seconds, whose wire `to_wire(at=at)` gives, before the scene is
+        built whole, in a copy of this process (`runner/first.py`)."""
         from .first import FirstFrame
 
         try:
@@ -796,7 +796,7 @@ class Runner:
             self.report["first_frame"] = {"jobs": [], "none": f"{type(e).__name__}: {e}"}
             return
         clients = [r for r in (self, self.peer, _measuring) if r is not None]
-        self.first = FirstFrame(self, scene, at, clients,
+        self.first = FirstFrame(self, to_wire, at, clients,
                                 lambda package: self.frame(package, out, preset, size, at, cache=cache))
 
     def first_over(self) -> dict:
@@ -1333,7 +1333,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     global in_control
     in_control = True
     if argv is None:  # the process ends with this run, so its objects stay: looking for garbage among them
-        gc.set_threshold(50_000, 20, 100)  # took a quarter of an 11-minute film's compile
+        gc.set_threshold(200_000, 20, 100)  # took a quarter of an 11-minute film's compile
     flags, script_path, out = _invocation(argv, script)
     stem = script_path.stem
     want_lint = flags.lint or flags.strict or flags.all
@@ -1401,10 +1401,11 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 raise _Stop(EXIT_UNBOUND)
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
-            if flags.at is not None and scene is not core:
-                runner.first_frame(scene, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
+            to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
+            if flags.at is not None:
+                runner.first_frame(to_wire, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
-            wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
+            wire = to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         if _measured is not None:
             _measured.save()
