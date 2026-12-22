@@ -171,7 +171,7 @@ sweep = [(-60, 0)] + [(5 + 5 * math.sin(q), 5 - 5 * math.cos(q)) for q in np.lin
 backdrop = (np.array([(x, y, DESK + z) for y, z in sweep for x in (-60, 60)]),
             np.vstack([[(2 * i, 2 * i + 1, 2 * i + 3), (2 * i, 2 * i + 3, 2 * i + 2)] for i in range(len(sweep) - 1)]))
 
-spare = moved(plate(gear(PLANET), bored(gear(PLANET), 0.17), -0.12, 0.25), turn=TO_VIEWER.T)  # lying on the desk
+spare = moved(plate(gear(PLANET), bored(gear(PLANET), 0.17), -0.12, 0.25), turn=TO_VIEWER)  # lying on the desk
 loose = []
 for x, y, q in ((1.62, -0.95, 0.7), (2.0, -1.28, 2.4)):
     lying = np.array([[math.cos(q), 0, math.sin(q)], [math.sin(q), 0, -math.cos(q)], [0, 1, 0]]) @ np.diag([-1, 1, 1])
