@@ -2388,6 +2388,9 @@ bool Core::coldWithoutLoans(const Attempt& w) const {
 // Refusal::bytes() is the admission's whole charge or includes the placement's existing
 // reservation. Add only the simultaneous sibling charges on the root or standing child.
 // A passing reserve can be raised. Products are charged to the independent derived root.
+// What the winner's output still holds of an earlier round's frame isn't counted, and needn't be: the hold exists only
+// from the second round on, where the verdict is never final (coldWithoutLoans). The answer there decides only whether
+// the winner waits for one more reclaim before it unwinds, and its unwind lets the hold go.
 bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
   const bool admission = u.wait == Unit::Wait::Room;
   if (!u.requestBytes || config_.mutation == Mutation::PerFrameOnly) return false;
