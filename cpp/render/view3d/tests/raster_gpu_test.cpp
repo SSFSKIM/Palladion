@@ -63,9 +63,9 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
   };
   constexpr Look looks[] = {{{}, "AgX"}, {{.overlay = true}, "AgX"}, {{.empty = true}, "AgX"}, {{.overlay = true}, "test:reinhard-w4"},
                             {{.overlay = true, .formula = true}, "AgX"},
-                            // Lists: short ones, then of up to 64 and of up to 300 links, so that every size of the tail runs.
+                            // Lists: short ones, then of tens of links, of hundreds and of more than 512 in a few pixels.
                             {{.translucent = true}, "AgX"}, {{.overlay = true, .translucent = true, .layers = 30, .formula = true}, "AgX"},
-                            {{.overlay = true, .layers = 280}, "test:reinhard-w4"}};
+                            {{.overlay = true, .layers = 900}, "test:reinhard-w4"}};
   for (FusedOutput form : loop::kFusedOutputs) {
     if (form == FusedOutput::Linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
     const auto reg = registry(form == FusedOutput::Linear);
@@ -81,7 +81,7 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
           Pair p;
           ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, look.scene,
                                        {.form = form, .width = width, .height = height, .dispatch_ns = ns,
-                                        .links = look.scene.layers ? 96u : 8u, .transform = look.transform}, p));
+                                        .links = look.scene.layers ? 128u : 8u, .transform = look.transform}, p));
           EXPECT_TRUE(same(p));
           shown += std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size() > 32;
         }

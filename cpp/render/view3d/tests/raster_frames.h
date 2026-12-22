@@ -233,9 +233,11 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
-  for (U k = 0; k < scene.layers; ++k)
-    put(k % 3 ? meshes.cube : meshes.fan, .9f + .004f * float(k % 7), -.5f + .003f * float(k), 2.4f - .011f * float(k),
-        k % 3 ? .7f : 1.6f, .3f + .02f * float(k), k % 2 == 0, {.6f, .1f + .012f * float(k % 60), .4f, .2f}, 1, true);
+  for (U k = 0; k < scene.layers; ++k) {
+    const float at = .001f * float(k % 7), size = k < 40 ? 1 : .15f;  // past forty, a few pixels
+    put(k % 3 ? meshes.cube : meshes.fan, .9f + at, -.5f + at, 2.4f - .002f * float(k), size * (k % 3 ? .7f : 1.6f),
+        .3f + .02f * float(k % 40), k % 2 == 0, {.6f, .1f + .012f * float(k % 60), .4f, .2f}, 1, true);
+  }
   if (scene.overlay)
     for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -318,8 +320,9 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
   if (ask.links) {
     const std::string form = std::string("engine.view3d+engine.composite+") + output_kind_id(kind_of(ask.form));
     for (const auto& [kind, id] : {std::pair{std::string("engine.view3d"), view}, {form, list_output_id(ask.form, d.deviceClass())}})
-      for (const char* pool : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"})
-        f.capacities.learn({kind, id, pool, f.preset->key}, pool == std::string_view("nodes") ? ask.links * pixels : pixels);
+      for (const auto& [pool, room] : {std::pair{"nodes", ask.links * pixels}, {"edges", pixels}, {"tail32", pixels},
+                                       {"tail128", pixels}, {"tail512", std::min<A>(pixels, 512)}, {"tail4096", std::min<A>(pixels, 512)}})
+        f.capacities.learn({kind, id, pool, f.preset->key}, room);
   }
   f.ctx.graph = &*f.built.graph;
   f.ctx.canonical = &f.canon;
