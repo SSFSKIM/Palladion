@@ -340,6 +340,11 @@ public:
                            " was next";
             else if (o.surface < 0 || size_t(o.surface) >= encoder_->slots.size())
                 failure_ = "position " + std::to_string(o.position) + " came with no surface of the encoder's ring";
+            // The engine gave the surface as its frame was released, if the frame wrote it. Until then the encoder may not
+            // read it (export.h).
+            else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
+                failure_ = "position " + std::to_string(o.position) +
+                           " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
             ++next_;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
