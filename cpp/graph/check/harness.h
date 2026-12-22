@@ -165,7 +165,7 @@ struct Outcome {
   std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   /// The rounds its admissions and placements waited for room, LoansEnd redos included (frame_admit.h): a timed figure
-  /// that spans one (gpu_span_ns) is void when this is nonzero.
+  /// that spans one (gpu_span_ns) is no measurement when this is nonzero (take.h).
   std::uint64_t room_waits = 0;
   std::vector<RunFigure> runs;    // every unit's runs, in unit order
   std::uint32_t time_cuts = 0;    // every unit's passes the time rule cuts (a PassCut whose most is below its extent)
@@ -189,6 +189,12 @@ struct Outcome {
   std::size_t fills(const std::string& slot_part) const;
   bool uses(const std::string& implementation) const;
 };
+/// The rounds of `waits` that a take counts against its sample on `d` (take.h): all of them where the device runs without
+/// validation. Where it validates, no time is judged and a wait changes no result, so a wait fails nothing; the
+/// room-waits line still tells of it (graph_open.h).
+inline std::uint64_t timed_waits(const gpu::Device& d, std::uint64_t waits) {
+  return d.validationState().on() ? 0 : waits;
+}
 
 Outcome execute(const Exec& exec, const Run& run);
 
