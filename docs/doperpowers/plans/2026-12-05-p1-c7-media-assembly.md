@@ -42,6 +42,11 @@ The first consumer is `C10`'s first video: at least 8 minutes, narrated, finishe
 - **D13 — Every `--encode` goes through chunks**, narrated or not, so an edit to a silent scene is as cheap. `palladion encode` and the daemon's `encode` job stay as they were, for the comparisons that read one file from one session.
 - **D14 — A long sound is encoded in pieces of twenty seconds, side by side**, and joined packet by packet. The pieces share one grid of 1,024 samples and overlap, and the join is a packet where both encodes chose the same transform windows, so the overlapped halves that meet cancel as they do inside one encode. Where two neighbours never agree the track is encoded in one piece. The pieces follow from the length alone: a machine's threads change no byte.
 - **D10 — Clips are not drawn on the present renderer.** `C2` adds the image draw as a node on `C12`'s graph. What survives is built here: which source frame an output frame shows, the decode by blob and frame index into the clip's own planes with their tags beside them, the reference colour conversion the GPU pass is tested against, and the clip's audio. A decoded frame's identity is the blob, the source frame and the conversion's settings, never a hash of its pixels.
+  - Agreed with palladion-e4 (2026-12-22), who has the graph: the draw gets the decoder's planes, NV12 or P010, and does the upload, the conversion and any reduced levels; it is on the Screen only in Phase 1. Several readers may have one clip open, each with a decoder of its own, in order from one task; what is read is the caller's to hold, and can go straight into the caller's memory. The chroma filter is bilinear and named in the identity.
+  - The package says what a clip's file is (schema 38, `ClipFile`), the lock's record being the only place where an untagged file is given a meaning. A file with uneven frames, a rotation, pixels that are not square or HDR colour is refused where the video is bound (`CLIP_NOT_READABLE`), and by the reader again.
+  - The colour match is one affine map for a whole clip, fitted on the ends that were conditioned and held close to the identity. Its identity is that of the pictures it is fitted to, so nothing is decoded to name a frame.
+  - *Measured (S4's Wan 3.0 clips, both ends of six):* read as BT.601 they are 0.2 to 5.8 dB nearer to the frames they were given than as BT.709, as `S4` found; read with chroma at the centre of its four pixels, nearer again at all twelve ends, by 0.04 to 1.2 dB, so that is what an untagged file now means. The match gains 1.9 to 2.7 dB on the illustrated clips' first frames and next to nothing on the mathematics. Reading in order gives 913 to 3,968 frames a second (1080p to 480p) on palladion-cpu.
+  - A clip's own sound is mixed from its slot's start and ends with its picture. No interpolated file is made yet: RIFE waits for the draw, when a clip can be seen.
 
 ## Milestones
 
@@ -66,7 +71,7 @@ The first consumer is `C10`'s first video: at least 8 minutes, narrated, finishe
    Holds when: `A4`'s shard-parity bullet and the assembly half of its second-machine bullet pass; chunks from the mini and from the MacBook join, and a join of chunks with different parameter sets either decodes to exactly the separately decoded frames or is refused by name; a chunk of another shader pack or colour configuration is refused.
 
 **M4 — Media in, up to the draw** (`D10`).
-   - Cadence: 30 into 60 shows each source frame twice; other rates take the nearest; a clip pinned at both ends whose slot is not its own length is retimed whole, never trimmed.
+   - Cadence: 30 into 60 shows each source frame twice; other rates take the nearest in time, ties to the earlier; a clip pinned at both ends whose slot is not its own length is retimed whole, never trimmed.
    - The package and its blobs alone decide how a clip conforms: what the file does not say about itself (its tags, alpha 254 as opaque), whether its ends are pinned, and an interpolated blob where there is one all travel in the record.
    - Stills, the colour match at a conditioned cut and the transition policy are values computed here; seeing them in a frame is checked with `C2`'s draw, and `C7` does not close before that.
    - The decoded frame's interface is agreed with `C2` before it is fixed.
@@ -105,5 +110,12 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
 
   A sheet asked for during a master took 1.5 s. A first run was as long as its sound, 7 s of mixing and 13 s of encoding on one thread each, until the next item.
 - [ ] (2026-12-22) `M3` and `M5`'s bound built and reviewed (one review, six findings, all taken), with the sound's work shared over threads (`D14`): on branch `c7/shards`, stacked on `M2`'s. On the L4, `worker-check`, `chunk-check` and `master-check-long` hold; still to run: `mac`, and a join of the MacBook's and the mini's chunks. The 8.91-minute scene from nothing takes 5.9 s in place of 22: 4.6 s of sound beside 2.0 s of picture, and 1.0 s of joining.
-- [ ] `M4`
-- [ ] `M5`'s disk and memory peaks on the 8-minute video.
+- [ ] (2026-12-22) `M4` built but for interpolation and reviewed (one review, five findings, all taken), on branch `c7/clips`: the reader, cadence, colour, match and identity (`pld_media_clip`), schema 38 with the SDK's and the materializer's side of it, and clip sound in the mix. What `C2`'s draw needs is there; its acceptance in a frame waits for that draw.
+- [x] (2026-12-22) `M5`'s peaks on the 8.91-minute video from nothing, at the `preview` preset on the L4 (resident memory; the frame cache is not written by `--encode`):
+
+  | | daemon | client | ffmpeg | GPU | disk, the video included | time |
+  |---|---|---|---|---|---|---|
+  | 1920x1080 | 514 MB | 587 MB | 241 MB | 438 MB | 33 MB | 9.0 s |
+  | 3840x2160 | 1,032 MB | 603 MB | 239 MB | 1,014 MB | 36 MB | 15.6 s |
+
+  The client's is the mix, held whole: 8.91 minutes of stems, the track and its measures.

@@ -5857,6 +5857,154 @@ def NarrationClipEnd(builder):
 
 
 
+# One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
+# node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
+# points, resolved before the package: a file without tags has what was measured in their place, so 2
+# (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
+# not is refused where it is bound.
+class ClipFile(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClipFile()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClipFile(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClipFileBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClipFile
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClipFile
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Frames(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Rate(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Rational()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClipFile
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Primaries(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Transfer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Matrix(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def ChromaLocation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def FullRange(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ClipFile
+    def Sound(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ClipFileStart(builder):
+    builder.StartObject(11)
+
+def ClipFileAddBlob(builder, blob):
+    builder.PrependUint32Slot(0, blob, 0)
+
+def ClipFileAddFrames(builder, frames):
+    builder.PrependInt64Slot(1, frames, 0)
+
+def ClipFileAddRate(builder, rate):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(rate), 0)
+
+def ClipFileAddWidth(builder, width):
+    builder.PrependUint32Slot(3, width, 0)
+
+def ClipFileAddHeight(builder, height):
+    builder.PrependUint32Slot(4, height, 0)
+
+def ClipFileAddPrimaries(builder, primaries):
+    builder.PrependUint8Slot(5, primaries, 0)
+
+def ClipFileAddTransfer(builder, transfer):
+    builder.PrependUint8Slot(6, transfer, 0)
+
+def ClipFileAddMatrix(builder, matrix):
+    builder.PrependUint8Slot(7, matrix, 0)
+
+def ClipFileAddChromaLocation(builder, chromaLocation):
+    builder.PrependUint8Slot(8, chromaLocation, 0)
+
+def ClipFileAddFullRange(builder, fullRange):
+    builder.PrependBoolSlot(9, fullRange, 0)
+
+def ClipFileAddSound(builder, sound):
+    builder.PrependBoolSlot(10, sound, 0)
+
+def ClipFileEnd(builder):
+    return builder.EndObject()
+
+
+
 # A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
 # `video`). `interval` is a Leaf under Timing.root whose min, preferred and max are
 # `duration` rounded up to the frame grid, declared whether or not the asset is bound, so
@@ -5864,10 +6012,15 @@ def NarrationClipEnd(builder):
 # (C6's id grammar), unique among the package's generated clips. A frame descriptor's
 # `anchor` names it, and the daemon resolves the descriptor against `interval`'s solved
 # span; so, unlike NarrationClip.key, it is inside the package hash: a job's result that
-# resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `blob` is the bound output (an index into ScenePackage.blobs, role
-# "generated-video"), or 0xFFFFFFFF while unbound (the build places a placeholder; C6's
-# plates). Nothing here draws: C7's media-in places the clip from this record, extending
-# it, not adding another. Generated clips may overlap each other and narrations (the mix
+# resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `file` is the
+# bound output (its blob's role "generated-video"), absent while unbound (the build places a
+# placeholder; C6's plates). `interpolated` is the same clip at more frames a second, made ahead
+# of the render (role "interpolated-video"): shown in `file`'s place where present, its sound
+# never mixed. `first` and `last` are the pictures the clip's first and last frames were
+# conditioned on (indices into ScenePackage.blobs, role "conditioning-frame"), 0xFFFFFFFF for
+# none: with both, the clip is spread over its slot whole, never trimmed; either is what the
+# colour match at the cut is fitted to. Nothing here draws yet: C7's media-in places the clip
+# from this record, extending it, not adding another. Generated clips may overlap each other and narrations (the mix
 # of their audio, if any, is C7's).
 class GeneratedClip(object):
     __slots__ = ['_tab']
@@ -5913,14 +6066,41 @@ class GeneratedClip(object):
         return 0
 
     # GeneratedClip
-    def Blob(self):
+    def File(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClipFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GeneratedClip
+    def Interpolated(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClipFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GeneratedClip
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # GeneratedClip
+    def Last(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
 def GeneratedClipStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(7)
 
 def GeneratedClipAddKey(builder, key):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
@@ -5931,8 +6111,17 @@ def GeneratedClipAddInterval(builder, interval):
 def GeneratedClipAddDuration(builder, duration):
     builder.PrependInt64Slot(2, duration, 0)
 
-def GeneratedClipAddBlob(builder, blob):
-    builder.PrependUint32Slot(3, blob, 4294967295)
+def GeneratedClipAddFile(builder, file):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(file), 0)
+
+def GeneratedClipAddInterpolated(builder, interpolated):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(interpolated), 0)
+
+def GeneratedClipAddFirst(builder, first):
+    builder.PrependUint32Slot(5, first, 4294967295)
+
+def GeneratedClipAddLast(builder, last):
+    builder.PrependUint32Slot(6, last, 4294967295)
 
 def GeneratedClipEnd(builder):
     return builder.EndObject()

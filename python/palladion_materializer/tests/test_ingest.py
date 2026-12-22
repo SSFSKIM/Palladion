@@ -1,0 +1,49 @@
+"""What ingest records of a video file (C6-D7 `media`): its colour, with what S4 measured in place of missing tags, and what
+keeps the engine from decoding it as it stands."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from palladion_materializer.ingest import UNTAGGED_COLOUR, probe_video
+
+
+def make(path: Path, *args: str, source: str = "testsrc2=s=64x48:r=30:d=1") -> dict:
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, *args, str(path)], check=True)
+    return probe_video(path)
+
+
+def test_an_untagged_file_has_the_measured_colour(tmp_path):
+    media = make(tmp_path / "a.mp4", "-c:v", "mpeg4")
+    assert media["colour"] == {**UNTAGGED_COLOUR, "tagged": False}
+    assert (media["frames"], media["frame_rate"], media["audio"]) == (30, [30, 1], None)
+    assert "irregular" not in media
+
+
+def test_a_tagged_file_keeps_its_tags(tmp_path):
+    media = make(tmp_path / "a.mkv", "-vf", "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", "-c:v",
+                 "ffv1")
+    assert media["colour"] == {"matrix": "bt709", "range": "limited", "transfer": "bt709", "primaries": "bt709",
+                               "chroma_location": "left", "tagged": True}
+
+
+def test_a_tag_is_kept_without_the_others(tmp_path):
+    media = make(tmp_path / "a.mkv", "-vf", "setparams=color_trc=smpte2084", "-c:v", "ffv1")
+    assert (media["colour"]["transfer"], media["colour"]["matrix"]) == ("smpte2084", "bt601")
+
+
+@pytest.mark.parametrize("filters,why", [
+    ("select='not(between(n,5,12))'", "a variable frame rate"),
+    ("setsar=4/3", "pixels that are not square (4:3)"),
+])
+def test_what_the_engine_cannot_decode_is_recorded(tmp_path, filters, why):
+    media = make(tmp_path / "a.mkv", "-vf", filters, "-fps_mode", "passthrough", "-c:v", "ffv1")
+    assert media["irregular"] == [why]
+
+
+def test_a_turned_file_is_recorded(tmp_path):
+    make(tmp_path / "a.mp4", "-c:v", "mpeg4")
+    subprocess.run(["ffmpeg", "-v", "error", "-display_rotation", "90", "-i", str(tmp_path / "a.mp4"), "-c", "copy",
+                    str(tmp_path / "b.mp4")], check=True)
+    assert probe_video(tmp_path / "b.mp4")["irregular"] == ["a rotation of 90 degrees"]

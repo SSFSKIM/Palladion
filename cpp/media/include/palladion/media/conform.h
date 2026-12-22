@@ -1,0 +1,67 @@
+// How a locked clip meets the video it is placed in (C7 D10): which of its frames each output frame shows, and what its
+// decoded planes mean as colour. Values only: nothing here reads a file, so what a frame shows is known, and hashed,
+// before anything is decoded.
+#pragma once
+
+#include "palladion/media/video.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace palladion::media {
+
+struct ClipTiming {
+    int64_t frames = 0;      // the clip's own
+    Rate rate;               // and their rate
+    int64_t slot = 0;        // output frames it is shown for
+    Rate master;             // and theirs
+    // Its first and last frames were given to the model that made it: both are shown, at the slot's ends.
+    bool pinned = false;
+};
+// The clip's frame at output frame `k` of the slot (0 to slot - 1): the nearest in time to k / master, ties to the earlier,
+// so 30 into 60 shows each twice; the last is held when the slot is longer. A pinned clip whose last frame would not come,
+// that way, exactly in time for the slot's end is spread over the slot whole instead: its first frame at 0, its last at
+// slot - 1, the nearest between, ties to the later. Exact in integers.
+int64_t sourceFrame(const ClipTiming&, int64_t k);
+
+// What a clip's code values are, as H.273 code points. The file's own tags or what was measured where it has none.
+struct ClipColour {
+    uint8_t primaries = 1, transfer = 13, matrix = 6;
+    bool fullRange = false;
+    uint8_t chromaLocation = 0;  // chroma_sample_loc_type: 0 left (H.264's when unstated), 1 centre, 2 top left
+};
+// An empty string if toRgb can read it; otherwise which tag it cannot. HDR transfers are not read.
+std::string validate(const ClipColour&);
+
+// A decoded frame: a luma plane and an interleaved CbCr plane of half its width and height (rounded up). `bits` 8 is
+// NV12; 10 is P010, 16-bit little-endian words with the value in the high ten bits.
+struct ClipPlanes {
+    uint32_t width = 0, height = 0;
+    int bits = 8;
+    const uint8_t* luma = nullptr;
+    size_t lumaPitch = 0;  // bytes
+    const uint8_t* chroma = nullptr;
+    size_t chromaPitch = 0;
+};
+
+// Rows of (r, g, b, 1) -> r', g', b', on sRGB-encoded values.
+using ColourMatch = std::array<float, 12>;
+inline constexpr ColourMatch kNoMatch = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+
+// The definition a GPU conversion is tested against: straight, sRGB-encoded R'G'B' in BT.709 primaries, three floats a
+// pixel in rows from the top, clamped to 0 to 1. Chroma is interpolated bilinearly from where its samples sit, clamped at
+// the edges; the matrix and range are the tags'; the encoded values of the SDR video transfers are taken as they are, as
+// players show them; other primaries are converted in linear light; `match` comes last.
+std::vector<float> toRgb(const ClipPlanes&, const ClipColour&, const ColourMatch& match = kNoMatch);
+
+// The one correction, over a whole clip, that brings `got` (its boundary frames, as toRgb gives them) nearest to `wanted`
+// (the frames it was given there): the affine map with the least squared error, held to the identity by a hundredth of it
+// per unit, so that pictures of few colours do not decide what happens to others. On S4's illustrated clips it gains 1.9 to
+// 2.7 dB at the first frame, within 0.15 dB of the free fit, and turns no colour by more than about a hundredth.
+ColourMatch fitColourMatch(std::span<const float> got, std::span<const float> wanted);
+
+}  // namespace palladion::media

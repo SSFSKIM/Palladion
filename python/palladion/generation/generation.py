@@ -23,6 +23,7 @@ import re
 import warnings
 from fractions import Fraction
 
+from palladion.core.scene import ClipMedia
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
 from palladion.generation.lock import Malformed, read_lock_entry, relpath
@@ -339,6 +340,36 @@ def _extend(spec: dict, extra: dict) -> None:
     spec.update(extra)
 
 
+# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points. HDR transfers are
+# left out: nothing here shows them.
+_PRIMARIES = {"bt709": 1, "bt470bg": 5, "smpte170m": 6, "smpte240m": 7, "bt2020": 9, "smpte432": 12}
+_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15}
+_MATRIX = {"bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
+_CHROMA = {"left": 0, "center": 1, "topleft": 2}
+
+
+def clip_media(media: dict) -> ClipMedia:
+    """What a lock entry's `media` says a video's file is, as the package states it. ValueError,
+    with the reason, for a file the engine cannot decode as it stands."""
+    from palladion_materializer.ingest import UNTAGGED_COLOUR
+
+    if media.get("irregular"):
+        raise ValueError(f"the file has {', '.join(media['irregular'])}")
+    stated = media.get("colour", {})
+    colour = {**UNTAGGED_COLOUR, **({"chroma_location": "left"} if stated.get("tagged") else {}),
+              **{k: v for k, v in stated.items() if v not in ("unknown", "unspecified")}}  # as older entries say it
+
+    def code(table: dict, what: str) -> int:
+        if colour[what] not in table:
+            raise ValueError(f"its {what.replace('_', ' ')}, {colour[what]!r}, is not one of {', '.join(table)}")
+        return table[colour[what]]
+
+    return ClipMedia(media["frames"], Fraction(*media["frame_rate"]), media["width"], media["height"],
+                     primaries=code(_PRIMARIES, "primaries"), transfer=code(_TRANSFER, "transfer"),
+                     matrix=code(_MATRIX, "matrix"), chroma_location=code(_CHROMA, "chroma_location"),
+                     full_range=colour["range"] == "full", sound=media.get("audio") is not None)
+
+
 class _Generated:
     """What an image and a video share: the request, and its binding read back."""
 
@@ -536,11 +567,19 @@ class GeneratedVideo(_Generated, Animation):
     def _write_record(self, compiler, iv) -> None:
         """The clip's record (package.fbs GeneratedClip) on `iv`, bound or not: its key is the
         asset id (its grammar and its uniqueness in the scene refused at the declaration, where
-        the author's line is known), its blob the bound entry's (role generated-video)."""
-        e = self.entry
-        compiler.core.generated_clip(self.asset_id, iv, duration_flicks=self.duration_flicks,
-                                     sha256=None if e is None else e["blob"].removeprefix("sha256:"),
-                                     size=0 if e is None else e["size"], site=self.site)
+        the author's line is known), its file the bound entry's, and its first and last pictures
+        those the entry was conditioned on."""
+        bound = {}
+        if (e := self.entry) is not None:
+            try:
+                media = clip_media(e["media"])
+            except ValueError as why:
+                raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({e['blob']}): {why}",
+                                      *self.declared_at) from None
+            pins = {p["role"]: (p["blob"].removeprefix("sha256:"), 0) for p in e["conditioning"]}
+            bound = {"sha256": e["blob"].removeprefix("sha256:"), "size": e["size"], "media": media,
+                     "first": pins.get("first_frame"), "last": pins.get("last_frame")}
+        compiler.core.generated_clip(self.asset_id, iv, duration_flicks=self.duration_flicks, site=self.site, **bound)
 
     @property
     def duration_flicks(self) -> int:

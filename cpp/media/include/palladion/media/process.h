@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,26 @@ public:
 private:
     struct Impl;
     explicit ChildProcess(std::unique_ptr<Impl>);
+    std::unique_ptr<Impl> impl_;
+};
+
+// A child whose standard output is read here as it is written; its standard input is empty. The pipe holds it back while
+// nothing is read, so its output takes no memory of ours.
+class ChildReader {
+public:
+    static std::unique_ptr<ChildReader> start(const std::string& exe, const std::vector<std::string>& args,
+                                              std::string* error = nullptr);
+    ~ChildReader();  // ends the child, whatever it was doing
+    ChildReader(const ChildReader&) = delete;
+    ChildReader& operator=(const ChildReader&) = delete;
+
+    // Fills `to`. False when the child's output ended before: diagnostics() then says how it did.
+    bool read(std::span<uint8_t> to);
+    std::string diagnostics() const;
+
+private:
+    struct Impl;
+    explicit ChildReader(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;
 };
 

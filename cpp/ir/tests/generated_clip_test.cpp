@@ -37,12 +37,23 @@ void name_blob(et::Package& p, std::uint8_t fill, std::string role) {
   p.pkg->blobs.push_back(std::move(b));
 }
 
+std::unique_ptr<S::ClipFileT> file(std::uint32_t blob, std::int64_t rate = 30, bool sound = false) {
+  auto f = std::make_unique<S::ClipFileT>();
+  f->blob = blob;
+  f->frames = 5 * rate;
+  f->rate = std::make_unique<S::Rational>(rate, 1);
+  f->width = 1280, f->height = 720;
+  f->primaries = 1, f->transfer = 13, f->matrix = 6;
+  f->sound = sound;
+  return f;
+}
+
 void clip(et::Package& p, std::string key, std::uint32_t interval, std::int64_t duration, std::uint32_t blob) {
   auto c = std::make_unique<S::GeneratedClipT>();
   c->key = std::move(key);
   c->interval = interval;
   c->duration = duration;
-  c->blob = blob;
+  if (blob != kUnbound) c->file = file(blob);
   p.pkg->composition->generated.push_back(std::move(c));
 }
 
@@ -85,8 +96,10 @@ TEST(GeneratedClip, ABoundAndAnUnboundClipBuild) {
   const auto* g = c->package()->composition()->generated();
   ASSERT_TRUE(g && g->size() == 3);
   EXPECT_EQ(g->Get(0)->key()->str(), "shots/intro");
-  EXPECT_EQ(g->Get(0)->blob(), 0u);
-  EXPECT_EQ(g->Get(1)->blob(), kUnbound);
+  ASSERT_TRUE(g->Get(0)->file());
+  EXPECT_EQ(g->Get(0)->file()->blob(), 0u);
+  EXPECT_EQ(g->Get(0)->first(), kUnbound);
+  EXPECT_FALSE(g->Get(1)->file());
 }
 
 TEST(GeneratedClip, AKeyOutsideTheIdGrammarIsRefused) {
@@ -333,7 +346,7 @@ TEST(GeneratedClip, ADurationThatIsNotPositiveIsRefused) {
 TEST(GeneratedClip, ABlobOutOfRangeOrOfAnotherRoleIsRefused) {
   {
     et::Package p = scene();
-    p.pkg->composition->generated[1]->blob = 1;  // one blob in the table
+    p.pkg->composition->generated[1]->file = file(1);  // one blob in the table
     EXPECT_TRUE(says(build_messages(p), "generated clip 1 \"shots/outro\": its blob 1 is not in the package's blob "
                                         "table"));
   }
@@ -343,6 +356,37 @@ TEST(GeneratedClip, ABlobOutOfRangeOrOfAnotherRoleIsRefused) {
     EXPECT_TRUE(says(build_messages(p), "generated clip 0 \"shots/intro\": its blob's role is not \"generated-video\""))
         << role;
   }
+}
+
+TEST(GeneratedClip, AFileThatCannotBeReadRightlyIsRefused) {
+  const auto refused = [](const std::string& why, auto change) {
+    et::Package p = scene();
+    change(*p.pkg->composition->generated[0]);
+    const std::string m = build_messages(p);
+    EXPECT_TRUE(says(m, "generated clip 0 \"shots/intro\": " + why)) << m;
+  };
+  using C = S::GeneratedClipT;
+  refused("its file has no frames or no size", [](C& c) { c.file->frames = 0; });
+  refused("its file has no frames or no size", [](C& c) { c.file->height = 0; });
+  refused("its file's frame rate is not positive", [](C& c) { c.file->rate.reset(); });
+  refused("its file's frame rate is not positive", [](C& c) { c.file->rate = std::make_unique<S::Rational>(30, 0); });
+  refused("its file's colour is not specified", [](C& c) { c.file->matrix = 2; });
+  refused("its file's colour is not specified", [](C& c) { c.file->primaries = 0; });
+  refused("its file's colour is not specified, or not that of video planes", [](C& c) { c.file->matrix = 0; });
+  refused("its interpolated blob's role is not \"interpolated-video\"", [](C& c) { c.interpolated = file(0, 60); });
+  refused("its interpolated file is marked as having sound", [](C& c) { c.interpolated = file(0, 60, true); });
+  refused("its first frame's blob 7 is not in the package's blob table", [](C& c) { c.first = 7; });
+  refused("its last frame's blob's role is not \"conditioning-frame\"", [](C& c) { c.last = 0; });
+  refused("it has an interpolated file or a conditioning frame and no file of its own", [](C& c) { c.file.reset(), c.first = 0; });
+}
+
+TEST(GeneratedClip, AnInterpolatedAndConditionedClipBuilds) {
+  et::Package p = scene();
+  name_blob(p, 0x22, "conditioning-frame"), name_blob(p, 0x33, "interpolated-video");
+  S::GeneratedClipT& c = *p.pkg->composition->generated[0];
+  c.file->sound = true, c.interpolated = file(2, 60), c.first = c.last = 1;
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(p.wire(), d)) << et::messages(d);
 }
 
 ir::Hash hash_of(et::Package& p) {
@@ -363,9 +407,9 @@ TEST(GeneratedClip, KeysSwappedBetweenEqualClipsMoveThePackageHash) {
 
 TEST(GeneratedClip, TheBoundBlobIsInThePackageHash) {
   et::Package bound = scene(), unbound = scene(), other = scene();
-  unbound.pkg->composition->generated[0]->blob = kUnbound;
+  unbound.pkg->composition->generated[0]->file.reset();
   name_blob(other, 0x22, "generated-video");  // the second blob in the table
-  other.pkg->composition->generated[0]->blob = 1;
+  other.pkg->composition->generated[0]->file->blob = 1;
   et::Package both = scene();
   name_blob(both, 0x22, "generated-video");  // the same table as `other`, the clip on the first
   EXPECT_NE(hash_of(bound), hash_of(unbound));

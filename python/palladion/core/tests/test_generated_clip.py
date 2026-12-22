@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import flatbuffers
@@ -25,7 +26,9 @@ ROOT = Path(__file__).resolve().parents[4]
 F30 = T.FLICKS_PER_SECOND // 30
 VIDEO = "cd" * 32
 AUDIO = "ab" * 32  # sorts before VIDEO, so the video's blob is index 1
-UNBOUND = 0xFFFFFFFF
+FIRST = "ef" * 32
+NONE = 0xFFFFFFFF
+MEDIA = core_scene.ClipMedia(150, Fraction(30), 1280, 720, 1, 13, 6, sound=True)
 SITE = ("scene.py", 7)
 
 
@@ -41,7 +44,7 @@ def two_clips() -> tuple[Scene, int]:
     a, b = leaf(s, five, "a"), leaf(s, five + 1, "b")
     # The video is named first and the audio, whose digest sorts lower, after it: the clip's blob
     # index is the video's place in the table sorted by digest (1), not its call order (0).
-    s.generated_clip("shots/intro", a, duration_flicks=five, sha256=VIDEO, size=4321)
+    s.generated_clip("shots/intro", a, duration_flicks=five, sha256=VIDEO, size=4321, media=MEDIA, first=(FIRST, 7))
     s.generated_clip("shots/outro", b, duration_flicks=five + 1)
     narr = s.narration(AUDIO, size=10, duration_flicks=30 * F30, key="voice")
     s.timeline = s.par(s.seq(a, b), narr)
@@ -58,10 +61,14 @@ def test_clips_round_trip_in_call_order():
     s, five = two_clips()
     pkg, comp, (bound, unbound) = records(s)
     blobs = [pkg.Blobs(i) for i in range(pkg.BlobsLength())]
-    assert [b.Role() for b in blobs] == [b"narration", b"generated-video"]
+    assert [b.Role() for b in blobs] == [b"narration", b"generated-video", b"conditioning-frame"]
     assert blobs[1].Size() == 4321
-    assert (bound.Key(), bound.Duration(), bound.Blob()) == (b"shots/intro", five, 1)
-    assert (unbound.Key(), unbound.Duration(), unbound.Blob()) == (b"shots/outro", five + 1, UNBOUND)
+    assert (bound.Key(), bound.Duration(), bound.File().Blob()) == (b"shots/intro", five, 1)
+    assert (unbound.Key(), unbound.Duration(), unbound.File()) == (b"shots/outro", five + 1, None)
+    f = bound.File()
+    assert core_scene.ClipMedia(f.Frames(), Fraction(f.Rate().Num(), f.Rate().Den()), f.Width(), f.Height(), f.Primaries(),
+                                f.Transfer(), f.Matrix(), f.ChromaLocation(), f.FullRange(), f.Sound()) == MEDIA
+    assert (bound.First(), bound.Last(), bound.Interpolated()) == (2, NONE, None)
     timing = comp.Timing()
     for clip, frames in ((bound, 150), (unbound, 151)):
         iv = timing.Intervals(clip.Interval())
@@ -139,6 +146,17 @@ def test_the_bound_output_is_a_generated_video_blob():
     assert [b.role for b in s.blobs] == ["narration", "generated-video"]
 
 
+def test_a_refused_picture_names_no_blob():
+    s = Scene(fps=30)
+    iv = leaf(s, F30)
+    s.narration(AUDIO, size=1, duration_flicks=F30)
+    with pytest.raises(ValueError, match="already named with role 'narration', not conditioning-frame"):
+        s.generated_clip("v", iv, duration_flicks=F30, sha256=VIDEO, size=9, last=(AUDIO, 1), site=SITE)
+    assert s._generated == [] and [b.role for b in s.blobs] == ["narration"]
+    s.generated_clip("v", iv, duration_flicks=F30, sha256=VIDEO, interpolated=(FIRST, 3, MEDIA))
+    assert [b.role for b in s.blobs] == ["narration", "generated-video", "interpolated-video"]
+
+
 def test_a_failed_compile_takes_its_clips_back():
     s = Scene(fps=30)
     with pytest.raises(RuntimeError), s.compiling():
@@ -148,16 +166,16 @@ def test_a_failed_compile_takes_its_clips_back():
     assert s._generated == [] and s.blobs == ()
 
 
-def test_the_unbound_sentinel_is_the_schemas():
-    """A GeneratedClip written without its blob reads back the schema's default, which is the
-    core's `_UNBOUND`: the two cannot drift apart."""
+def test_the_sentinel_of_no_picture_is_the_schemas():
+    """A GeneratedClip written without its conditioning frames reads back the schema's default,
+    which is the core's `_NONE`: the two cannot drift apart."""
     b = flatbuffers.Builder(64)
     fb.GeneratedClipStart(b)
     fb.GeneratedClipAddDuration(b, F30)
     b.Finish(fb.GeneratedClipEnd(b))
     clip = fb.GeneratedClip.GetRootAs(b.Output(), 0)
-    assert (clip.Duration(), clip.Blob()) == (F30, UNBOUND)
-    assert core_scene._UNBOUND == clip.Blob()
+    assert (clip.Duration(), clip.File(), clip.First(), clip.Last()) == (F30, None, NONE, NONE)
+    assert core_scene._NONE == NONE
 
 
 def test_a_digest_named_again_without_a_size_keeps_the_known_size():
@@ -245,7 +263,7 @@ def test_pld_ir_builds_a_scene_with_a_bound_clip_and_an_unbound_one(tmp_path):
     built = fb.ScenePackage.GetRootAs(read(pkg.read_bytes()).ir)
     comp = built.Composition()
     assert [comp.Generated(i).Key() for i in range(comp.GeneratedLength())] == [b"shots/intro", b"shots/outro"]
-    assert [comp.Generated(i).Blob() for i in range(2)] == [1, UNBOUND]
+    assert comp.Generated(0).File().Blob() == 1 and comp.Generated(1).File() is None
 
 
 @pytest.mark.skipif(_pld_ir() is None, reason="no pld-ir built")

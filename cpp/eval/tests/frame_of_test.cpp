@@ -21,14 +21,12 @@ using palladion::eval::kFlicksPerSecond;
 
 namespace {
 
-constexpr std::uint32_t kUnbound = 0xFFFFFFFFu;
 
 void clip(et::Package& p, std::string key, std::uint32_t interval, std::int64_t frames) {
   auto c = std::make_unique<S::GeneratedClipT>();
   c->key = std::move(key);
   c->interval = interval;
   c->duration = frames * (kFlicksPerSecond / 30);
-  c->blob = kUnbound;
   p.pkg->composition->generated.push_back(std::move(c));
 }
 

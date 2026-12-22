@@ -1,0 +1,62 @@
+// Reading a locked clip's frames (C7 D10), by the pinned ffmpeg in a process of its own: a file that crashes a decoder
+// ends that process and nothing else. No device: whoever draws the clip uploads the planes and converts them (conform.h
+// says to what).
+#pragma once
+
+#include "palladion/media/conform.h"
+#include "palladion/media/process.h"
+#include "palladion/media/video.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace palladion::media {
+
+// What a clip's file holds. Its frames are the ones that are shown, in the order they are.
+struct ClipFile {
+    std::string file;
+    uint32_t width = 0, height = 0;
+    int bits = 8;  // of the planes read() gives: 8 (NV12), or 10 (P010) for a deeper file
+    int64_t frames = 0;
+    Rate rate;
+    std::vector<double> times;  // each frame's, in the file's own clock, seconds
+    // Bytes of one frame, its rows without padding.
+    uint64_t frameBytes() const;
+};
+// Reads the file's index, decoding nothing. Nothing, with the reason, for a file without video, with alpha or in RGB, to be
+// shown turned, with pixels that are not square or as HDR, or whose frames are not evenly spaced (frame n is then not at n / rate, and neither a seek nor a slot could name it).
+std::optional<ClipFile> openClip(const std::string& file, std::string* error,
+                                 const std::string& ffprobe = pinnedTool("ffprobe"));
+
+struct ClipFrame {
+    ClipPlanes planes;  // into `bytes`
+    std::shared_ptr<const uint8_t[]> bytes;
+    uint64_t size = 0;  // of `bytes`
+};
+
+// One reader's place in a clip. Any number may read one file at once, each with a decoder of its own; one cursor is one
+// thread's at a time. It keeps no frame it has given: what is held, and for how long, is the caller's.
+class ClipCursor {
+public:
+    explicit ClipCursor(ClipFile clip, std::string ffmpeg = pinnedTool("ffmpeg"));
+
+    // The clip's frame `n`. The next one is read as fast as it is decoded; a short way on reads past those between; any
+    // other place starts a decoder there (tens of milliseconds). Blocks on the decoder's process and on nothing of ours.
+    bool read(int64_t n, ClipFrame* out, std::string* error);
+    // The same into memory of the caller's: rows of `luma` and `chroma` their pitches apart.
+    bool readInto(int64_t n, uint8_t* luma, size_t lumaPitch, uint8_t* chroma, size_t chromaPitch, std::string* error);
+
+private:
+    bool seek(int64_t n, std::string* error);
+    bool failed(int64_t n, std::string* error);
+    ClipFile clip_;
+    std::string ffmpeg_;
+    std::unique_ptr<ChildReader> child_;
+    int64_t next_ = 0;  // the frame the child gives next
+    std::vector<uint8_t> scratch_;
+};
+
+}  // namespace palladion::media

@@ -36,7 +36,22 @@ from .invocation import scene_script
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
-_UNBOUND = 0xFFFFFFFF  # GeneratedClip.blob while the asset is unbound
+_NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
+
+
+class ClipMedia(NamedTuple):
+    """What a clip's file is (package.fbs `ClipFile`): its evenly spaced frames, their rate and
+    size, and its colour as H.273 code points, never 2 (unspecified)."""
+    frames: int
+    rate: Fraction
+    width: int
+    height: int
+    primaries: int
+    transfer: int
+    matrix: int
+    chroma_location: int = 0
+    full_range: bool = False
+    sound: bool = False
 
 
 class Blob(NamedTuple):
@@ -106,7 +121,7 @@ class Scene:
         self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
-        self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
+        self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         if _register:  # a private measurement wire is never a script to report or materialize
@@ -174,15 +189,20 @@ class Scene:
         return iv
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
-                       size: int = 0, site=None) -> None:
+                       size: int = 0, media: ClipMedia | None = None,
+                       interpolated: tuple[str, int, ClipMedia] | None = None, first: tuple[str, int] | None = None,
+                       last: tuple[str, int] | None = None, site=None) -> None:
         """A generated video's slot on the timeline (package.fbs `GeneratedClip`), one record in
         Composition.generated per call, in call order. `key` is the request's asset id;
         `interval` is the caller's leaf of this scene, which the member binds to `duration_flicks`
         (the clip's length in Flicks) rounded up to the frame grid; `sha256` names the bound
-        output (role "generated-video") with its `size` in bytes, None while unbound. Only the
-        arguments' types and shapes are refused here, naming `site`: the member's rules (the id
-        grammar, a unique key, the leaf's length, a positive duration) are the build's
-        (PACKAGE_INVALID). Draws nothing."""
+        output (role "generated-video") with its `size` in bytes, None while unbound, and
+        `media` says what that file is. `interpolated` is the same clip at more frames a second,
+        shown in its place (role "interpolated-video"), and `first` and `last` the pictures its
+        first and last frames were conditioned on (role "conditioning-frame"), each a digest and
+        a size. Only the arguments' types and shapes are refused here, naming `site`: the
+        member's rules (the id grammar, a unique key, the leaf's length, a positive duration,
+        what a file must state) are the build's (PACKAGE_INVALID). Draws nothing."""
         site = T.site_of(site)  # checked before anything changes
         where = f"generated clip {key!r} at {site[0]}:{site[1]}"
         if not isinstance(key, str):
@@ -197,17 +217,20 @@ class Scene:
             raise TypeError(f"{where}: duration_flicks is a whole number of Flicks, not {duration!r}")
         if not T.INT64_MIN <= duration <= T.INT64_MAX:
             raise ValueError(f"{where}: duration_flicks is a whole number of Flicks in int64, not {duration}")
-        if isinstance(size, bool) or not isinstance(size, int):
-            raise TypeError(f"{where}: size is a whole number of bytes, not {size!r}")
-        if not 0 <= size < 1 << 64:
-            raise ValueError(f"{where}: size is a whole number of bytes in uint64, not {size}")
-        digest = None
-        if sha256 is not None:
+
+        # Each blob checked before any is named, so a refused call changes nothing.
+        named: list[tuple[str, int, str]] = []
+
+        def check(sha256, size, role) -> bytes:
+            if isinstance(size, bool) or not isinstance(size, int):
+                raise TypeError(f"{where}: size is a whole number of bytes, not {size!r}")
+            if not 0 <= size < 1 << 64:
+                raise ValueError(f"{where}: size is a whole number of bytes in uint64, not {size}")
             if not isinstance(sha256, str) or not _DIGEST.fullmatch(sha256):
                 raise ValueError(f"{where}: its output is named by its 64-hex-digit SHA-256 digest, not {sha256!r}")
             held = self._blobs.get(bytes.fromhex(sha256))
-            if held is not None and held[1] not in ("", "generated-video"):
-                raise ValueError(f"{where}: blob {sha256} is already named with role {held[1]!r}, not generated-video")
+            if held is not None and held[1] not in ("", role):
+                raise ValueError(f"{where}: blob {sha256} is already named with role {held[1]!r}, not {role}")
             if held is not None and held[0] and size and held[0] != size:
                 raise ValueError(f"{where}: blob {sha256} is already named with size {held[0]}, not {size}")
             # A size left unstated (0) keeps the one the table already holds for the digest; that
@@ -216,9 +239,15 @@ class Scene:
             if not 0 <= effective < 1 << 64:
                 raise ValueError(f"{where}: size is a whole number of bytes in uint64, not {effective} (the size "
                                  f"blob {sha256} is already named with)")
-            self.blob(sha256, size=effective, role="generated-video")
-            digest = bytes.fromhex(sha256)
-        self._generated.append((key, interval, duration, digest))
+            named.append((sha256, effective, role))
+            return bytes.fromhex(sha256)
+
+        file = None if sha256 is None else (check(sha256, size, "generated-video"), media)
+        faster = None if interpolated is None else (check(*interpolated[:2], "interpolated-video"), interpolated[2])
+        ends = [None if x is None else check(*x, "conditioning-frame") for x in (first, last)]
+        for digest, size_, role in named:
+            self.blob(digest, size=size_, role=role)
+        self._generated.append((key, interval, duration, file, faster, *ends))
 
     def frame_offset(self, offset_flicks: int) -> T.Flicks:
         """`offset_flicks` (Flicks) rounded to the nearest whole frame, ties to the later frame,
@@ -1400,16 +1429,38 @@ class _Emitter:
             fb.NarrationClipAddCueGrade(b, cue_grade)
             clip_offsets.append(fb.NarrationClipEnd(b))
 
+        def clip_file(digest: bytes, media: ClipMedia | None) -> int:
+            fb.ClipFileStart(b)
+            fb.ClipFileAddBlob(b, digests.index(digest))
+            if media is not None:
+                fb.ClipFileAddFrames(b, media.frames)
+                fb.ClipFileAddRate(b, fb.CreateRational(b, media.rate.numerator, media.rate.denominator))
+                fb.ClipFileAddWidth(b, media.width)
+                fb.ClipFileAddHeight(b, media.height)
+                fb.ClipFileAddPrimaries(b, media.primaries)
+                fb.ClipFileAddTransfer(b, media.transfer)
+                fb.ClipFileAddMatrix(b, media.matrix)
+                fb.ClipFileAddChromaLocation(b, media.chroma_location)
+                fb.ClipFileAddFullRange(b, media.full_range)
+                fb.ClipFileAddSound(b, media.sound)
+            return fb.ClipFileEnd(b)
+
         generated = []
-        for key, iv, duration, digest in s._generated:
+        for key, iv, duration, file, faster, first, last in s._generated:
             if id(iv) not in self.interval_index:
                 raise ValueError(f"generated clip {key!r}: its interval is not one of this scene's")
             k_off = self.string(key)
+            files = [None if f is None else clip_file(*f) for f in (file, faster)]
             fb.GeneratedClipStart(b)
             fb.GeneratedClipAddKey(b, k_off)
             fb.GeneratedClipAddInterval(b, self.interval_index[id(iv)])
             fb.GeneratedClipAddDuration(b, duration)
-            fb.GeneratedClipAddBlob(b, _UNBOUND if digest is None else digests.index(digest))
+            if files[0] is not None:
+                fb.GeneratedClipAddFile(b, files[0])
+            if files[1] is not None:
+                fb.GeneratedClipAddInterpolated(b, files[1])
+            fb.GeneratedClipAddFirst(b, _NONE if first is None else digests.index(first))
+            fb.GeneratedClipAddLast(b, _NONE if last is None else digests.index(last))
             generated.append(fb.GeneratedClipEnd(b))
 
         expr = self.expr_graph()  # after every value has been indexed

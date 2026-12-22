@@ -10,7 +10,8 @@ Builds a 60 fps scene whose narration is the repository's two locked takes in tu
 - a master killed while it joins leaves the previous video and captions as they were, and nothing writes them later;
 - the lossless video of a changed package has its own captions, and the finished video keeps its own;
 - a word spoken a little later, and nothing else, makes another package: refused where the caller asked for the old one,
-  and mastered with the captions moved.
+  and mastered with the captions moved;
+- a generated clip's own sound, and nothing past its picture's end, stands at the clip's solved start.
 
     python3 cpp/media/tests/master_check.py --out DIR [--minutes 8.2] [--preset preview] [--size 640x360]
 
@@ -55,6 +56,15 @@ for i, spec in enumerate(plan):
     beats += [P.Parallel(n, P.Sequential(P.Create(square, run_time=2.0), P.FadeOut(square, run_time=1.0))),
               P.Wait(0.35)]
 s.timeline = P.Sequential(*beats)
+if __name__ == "__main__":
+    P.run(s)
+'''
+
+CLIP_SCENE = '''
+import palladion as P
+
+s = P.Scene(fps=60)
+s.timeline = P.Sequential(P.Wait(1.5), s.video("gen/clip", "a test card", duration_s=2, audio=True), P.Wait(1.0))
 if __name__ == "__main__":
     P.run(s)
 '''
@@ -113,6 +123,31 @@ def write_scene(where: Path, count: int) -> None:
     specs = [json.loads(TAKES[i % 2].read_text())["request"]["spec"] for i in range(count)]
     (where / "plan.json").write_text(json.dumps(specs))
     (where / "scene.py").write_text(SCENE)
+
+
+def write_clip_scene(where: Path, store: Path) -> Path:
+    """A scene with one bound video of two seconds whose sound, noise, runs on for half a second more. Returns the file."""
+    sys.path += [str(ROOT / "python/palladion_materializer/src"), str(ROOT / "python/palladion_materializer/tests")]
+    from entries import video_entry
+    from palladion_materializer.blobstore.local import BlobStore
+    from palladion_materializer.formats import LockDirectory, request_identity
+    from palladion_materializer.ingest import probe_video
+
+    where.mkdir()
+    clip = where / "clip.mp4"
+    out_of([tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i",
+            "anoisesrc=d=2.5:a=0.2:seed=5:r=48000", "-c:v", "mpeg4", "-c:a", "aac", clip])
+    request = {"id": "gen/clip", "kind": "video", "tier": "draft",
+               "spec": {"provider": "openrouter", "aspect": [16, 9], "model": "alibaba/wan-3.0", "audio": True,
+                        "prompt": "a test card", "duration_s": 2}}
+    entry = video_entry(BlobStore(store).put_bytes(clip.read_bytes()), request)
+    entry.update(tier="draft", size=clip.stat().st_size, conditioning=[], rendition={"resolution": "480p"}, go_ahead=None,
+                 media=probe_video(clip), request=request_identity(request))
+    entry["provenance"]["generated_rendition"] = entry["rendition"]
+    (where / "palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
+    LockDirectory.create(where / "scene.lock", "palladion-master-check", "scene").write_asset("gen/clip", entry)
+    (where / "scene.py").write_text(CLIP_SCENE)
+    return clip
 
 
 def main() -> int:
@@ -255,6 +290,15 @@ def main() -> int:
         words_only = re.compile(r"^.*-->.*$", re.M)
         hold(moved == own and words_only.sub("", moved) == words_only.sub("", first),
              "mastered again, the same captions at their new time")
+
+        env["PALLADION_BLOB_ROOT"] = str(scratch / "blobs")
+        take = pcm(write_clip_scene(scratch / "clip", scratch / "blobs"))[:2 * RATE]
+        encode(scratch / "clip", scratch / "clip-out")
+        sound = pcm(scratch / "clip-out/scene.mp4")
+        off, start = lag(sound, take, 3 * RATE // 2), 3 * RATE // 2
+        around = max(np.abs(sound[:start - 2048]).max(), np.abs(sound[start + 2 * RATE + 2048:]).max())
+        hold(abs(off) <= 1 and around < 1e-3 and np.abs(sound[start:start + 2 * RATE]).max() > 0.1,
+             f"a clip's sound is {off} samples off its slot, and there is none past the clip's end")
 
         measured = {"minutes": seconds / 60, "frames": frames, "wall_seconds": time.perf_counter() - t0,
                     "encode": jobs["encode"], "master": jobs["master"], "video_bytes": len(before), "failed": failed}

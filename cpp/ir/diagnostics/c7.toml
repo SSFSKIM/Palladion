@@ -1,0 +1,6 @@
+# C7, media and assembly.
+
+[CLIP_NOT_READABLE]
+severity = "error"
+summary = "A generated video's bound file is one the engine does not decode as it stands: its frames are unevenly spaced, turned or of pixels that are not square, or its colour is not that of standard-range video."
+fix = "Convert the file to an evenly spaced, upright, square-pixel clip in BT.709 or BT.601 and import that, or order another; the message names what is wrong with this one."

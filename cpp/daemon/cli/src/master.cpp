@@ -61,10 +61,10 @@ bool resolve(const fs::path& blobs, const S::Blob& blob, const std::string& name
   const std::string hex = *digest = hex_of(std::span(blob.digest()->bytes()->Data(), 32));
   const fs::path path = blobs / "sha256" / hex.substr(0, 2) / hex;
   std::ifstream in(path, std::ios::binary);
-  if (!in) return say(name + ": its audio sha256:" + hex + " is not in the blob store " + blobs.string());
+  if (!in) return say(name + ": its sound sha256:" + hex + " is not in the blob store " + blobs.string());
   const std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
   if (hex_of(curve::sha256(bytes)) != hex)
-    return say(name + ": " + path.string() + " does not hold the audio it is named for");
+    return say(name + ": " + path.string() + " does not hold the sound it is named for");
   *file = path.string();
   return true;
 }
@@ -109,6 +109,18 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
         for (const S::SpokenWord* w : *n.words()) u.words.push_back({w->c0(), w->c1(), w->t0(), w->t1()});
         p.utterances.push_back(std::move(u));
       }
+      p.stems.push_back(std::move(s));
+    }
+  if (const auto* clips = comp->generated())
+    for (const S::GeneratedClip* c : *clips) {
+      if (!c->file() || !c->file()->sound()) continue;
+      media::Stem s;
+      s.name = "generated clip \"" + (c->key() ? c->key()->str() : std::string()) + "\"";
+      s.start = solved->Get(c->interval())->start() * frame;
+      // The track may run past the picture by an AAC packet or two: cut with it, over 5 ms so that it does not click.
+      s.duration = c->duration();
+      s.fadeOut = media::kFlicksPerSecond / 200;
+      if (!resolve(o.blobs, *pkg.blobs()->Get(c->file()->blob()), s.name, &s.file, &p.digests.emplace_back())) return std::nullopt;
       p.stems.push_back(std::move(s));
     }
   return p;
@@ -206,7 +218,8 @@ struct Sound {
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
   std::string s = "palladion.sound.v2 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
-    s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration);
+    s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
+         std::to_string(plan.stems[i].fadeOut);
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }
 

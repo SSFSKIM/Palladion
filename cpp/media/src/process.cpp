@@ -242,6 +242,74 @@ std::string ChildProcess::diagnostics() const {
     return s;
 }
 
+struct ChildReader::Impl {
+    std::string exe;
+    pid_t pid = -1;
+    int out = -1, errRead = -1;
+    std::thread reader;
+    std::string errTail, end;  // errTail is the thread's until it is joined
+
+    // Once the output has ended, or to end it.
+    void finish(bool kill) {
+        if (pid < 0) return;
+        if (kill) ::kill(pid, SIGKILL);  // not waited for yet, so the pid is still this child's
+        const int status = waitFor(pid);
+        pid = -1;
+        reader.join();
+        ::close(out);
+        end = status < 0 ? "could not be waited for" : describeStatus(status);
+    }
+};
+
+ChildReader::ChildReader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+ChildReader::~ChildReader() { impl_->finish(true); }
+
+std::unique_ptr<ChildReader> ChildReader::start(const std::string& exe, const std::vector<std::string>& args,
+                                                std::string* error) {
+    int outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
+    const bool made = makePipe(outPipe) && makePipe(errPipe);
+    if (!made && error) *error = std::string("pipe: ") + std::strerror(errno);
+    auto impl = std::make_unique<Impl>();
+    impl->exe = exe;
+    if (made) impl->pid = spawn(exe, args, -1, outPipe[1], errPipe[1], error);
+    for (int fd : {outPipe[1], errPipe[1]})
+        if (fd >= 0) ::close(fd);
+    if (impl->pid < 0) {
+        for (int fd : {outPipe[0], errPipe[0]})
+            if (fd >= 0) ::close(fd);
+        return nullptr;
+    }
+#ifdef F_SETPIPE_SZ
+    fcntl(outPipe[0], F_SETPIPE_SZ, 1 << 20);  // fewer turns between the two processes; refused, it is only slower
+#endif
+    impl->out = outPipe[0], impl->errRead = errPipe[0];
+    impl->reader = std::thread([p = impl.get()] {
+        char buf[4096];
+        for (;;) {
+            const ssize_t n = ::read(p->errRead, buf, sizeof buf);
+            if (n > 0) keepTail(p->errTail, buf, size_t(n));
+            else if (n == 0 || errno != EINTR) break;
+        }
+        ::close(p->errRead);
+    });
+    return std::unique_ptr<ChildReader>(new ChildReader(std::move(impl)));
+}
+
+bool ChildReader::read(std::span<uint8_t> to) {
+    Impl& I = *impl_;
+    while (!to.empty() && I.pid >= 0) {
+        const ssize_t n = ::read(I.out, to.data(), to.size());
+        if (n > 0) to = to.subspan(size_t(n));
+        else if (n == 0 || errno != EINTR) I.finish(n != 0);
+    }
+    return to.empty();
+}
+
+std::string ChildReader::diagnostics() const {
+    if (impl_->pid >= 0) return impl_->exe + " is running";
+    return impl_->exe + " " + impl_->end + (impl_->errTail.empty() ? "" : "; its standard error ends:\n" + impl_->errTail);
+}
+
 RunResult run(const std::string& exe, const std::vector<std::string>& args) {
     RunResult r;
     int outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
