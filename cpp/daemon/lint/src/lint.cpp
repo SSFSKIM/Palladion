@@ -141,6 +141,8 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
   };
   std::map<std::uint32_t, Text> texts;
   std::vector<Shape> shapes;
+  std::set<std::int32_t> running_off;  // axes that go on past the frame themselves
+  auto past_edge = [&](const Box& b) { return std::max({frame.x0 - b.x0, b.x1 - frame.x1, frame.y0 - b.y0, b.y1 - frame.y1}); };
   for (std::size_t at = 0; at < order.size(); ++at) {
     const std::uint32_t i = order[at];
     const eval::EvaluatedNode& n = s.nodes[i];
@@ -157,9 +159,12 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
         t.letters.push_back(std::move(c));
       }
       t.at = at;
-    } else if (!e.grid[i]) {
+    } else {
+      if (e.grid[i] && e.axes[i] < 0) continue;
       const Box b = ink.box(s, i);
-      if (!b.empty()) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
+      if (b.empty()) continue;
+      if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, fill >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
@@ -179,8 +184,8 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
   std::vector<Hit> hits;
   for (auto a = texts.begin(); a != texts.end(); ++a) {
     const Text& t = a->second;
-    if (e.axes[a->first] < 0) {  // an axis's own numerals run off with it
-      const double past = std::max({frame.x0 - t.drawn.x0, t.drawn.x1 - frame.x1, frame.y0 - t.drawn.y0, t.drawn.y1 - frame.y1});
+    if (!running_off.contains(e.axes[a->first])) {  // an axis's own numerals run off with it
+      const double past = past_edge(t.drawn);
       if (past > -kMargin && !unseen(t.drawn.common(frame), t.at, nullptr)) hits.push_back({a->first, a->first, past, Hit::Edge});
     }
     for (auto b = std::next(a); b != texts.end(); ++b) {

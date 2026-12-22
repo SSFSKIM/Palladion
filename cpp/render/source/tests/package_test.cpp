@@ -1,10 +1,13 @@
 #include <future>
 #include <gtest/gtest.h>
+#include <string>
+#include <vector>
 
 #include "fixed_store.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/source/package.h"
@@ -130,30 +133,41 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_EQ(device->residentBudget().used(), 0u);
 }
 
-// A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is
-// already published; each frame still carries its own data, made but not built until the node asks.
-TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
+// A square that moves for five frames in front of one that stays, both filled and stroked.
+std::shared_ptr<const scene::OpenedScene> flat_scene() {
   using eval::test::constant;
+  using schema::PropertyId;
   eval::test::Package p;
   const auto span = p.frames(10);
   p.t().root = span;
-  p.path(0, eval::test::unit_square());
-  p.tween(p.path(0, eval::test::unit_square()), schema::PropertyId::Translation, p.frames(5), constant({0, 0, 0}),
-          constant({3, 0, 0}));
+  const auto still = p.path(0, eval::test::unit_square()), moving = p.path(0, eval::test::unit_square());
+  p.base(still, PropertyId::StrokeWidth, constant({.1}));
+  p.base(moving, PropertyId::StrokeWidth, constant({.2}));
+  p.tween(moving, PropertyId::Translation, p.frames(5), constant({0, 0, 0}), constant({3, 0, 0}));
   auto package = eval::test::build(p);
-  ASSERT_TRUE(package);
+  if (!package) return nullptr;
   ir::Diagnostics diag;
-  auto flat = scene::OpenedScene::open(std::move(package->file), diag);
-  ASSERT_TRUE(flat) << eval::test::messages(diag);
+  auto opened = scene::OpenedScene::open(std::move(package->file), diag);
+  EXPECT_TRUE(opened) << eval::test::messages(diag);
+  return opened;
+}
+
+// A 2D shot needs nothing resident. The same picture at another frame is the same graph, so its overlay is
+// already published; each frame still carries its own data, made but not built until the node asks.
+TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
+  const auto flat = flat_scene();
+  ASSERT_TRUE(flat);
   auto device = gpu::trace::TraceDevice::running(cls);
   auto store = std::make_shared<FixedStore>(*device);
   store->seal();
   PackageSource source(std::make_shared<SceneWorkers>(flat), {1, 7, 8}, registry, preset, store);
+  EXPECT_FALSE(source.outlines());
   const auto moving = source.describe(0, 0), held = source.describe(0, 1), again = source.describe(0, 2);
   for (const auto& frame : {moving, held, again}) {
     ASSERT_TRUE(frame->refusal.empty()) << frame->refusal;
     const auto& data = frame->context->producers;
     EXPECT_FALSE(data.view);
+    EXPECT_FALSE(data.coverage);
     ASSERT_TRUE(data.overlay);
     EXPECT_GE(data.overlay->sections(), 1u);
     EXPECT_EQ(data.overlay->counters().strip_builds, 0u);
@@ -161,6 +175,54 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   EXPECT_NE(moving->frameKey, held->frameKey);
   EXPECT_EQ(held->frameKey, again->frameKey);
   EXPECT_NE(held->context->producers.overlay, again->context->producers.overlay);
+}
+
+// N5's group of the same kind: the source makes that group's data in place of today's, and its frames share the
+// strokes' outlines and the tiles of the frame before.
+TEST_F(PackageTest, FramesOfTheCoverageGroupShareTheirSourcesStores) {
+  // The group with today's executable: nothing here runs it.
+  graph::Registry extended(*registry);
+  auto member = *registry->implementation(overlay2d::kKind, overlay2d::kImplementation);
+  member.id = "coverage2d.stand-in", member.group = coverage2d::kGroup;
+  std::string why;
+  ASSERT_TRUE(extended.add_implementation(std::move(member), &why)) << why;
+  const auto both = extended.freeze();
+  auto input = graph::builtin_preset("preview", *both).value();
+  for (auto& line : input.class_preferences)
+    if (line->node == overlay2d::kKind) line->implementations = {coverage2d::kGroup};
+  auto resolved = graph::resolve_preset(input, *both, cls, gpu::trace::factsFor(cls), &why);
+  ASSERT_TRUE(resolved) << why;
+  const auto flat = flat_scene();
+  ASSERT_TRUE(flat);
+  auto device = gpu::trace::TraceDevice::running(cls);
+  auto store = std::make_shared<FixedStore>(*device);
+  store->seal();
+  auto source = std::make_unique<PackageSource>(std::make_shared<SceneWorkers>(flat), std::vector<std::int64_t>{1, 2, 3, 7, 8},
+                                                both, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store);
+  const auto outlines = source->outlines();
+  ASSERT_TRUE(outlines);
+  // Several workers describe at once, and a frame outlives its source.
+  std::vector<std::future<std::shared_ptr<const loop::Described>>> asked;
+  for (std::uint32_t pos = 0; pos < 5; ++pos)
+    asked.push_back(std::async(std::launch::async, [&, pos] { return source->describe(0, pos); }));
+  std::vector<std::shared_ptr<const loop::Described>> frames;
+  for (auto& f : asked) frames.push_back(f.get());
+  source.reset();
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    ASSERT_TRUE(frames[i]->refusal.empty()) << frames[i]->refusal;
+    const auto& context = *frames[i]->context;
+    EXPECT_FALSE(context.producers.overlay);
+    ASSERT_TRUE(context.producers.coverage);
+    const auto& data = *context.producers.coverage;
+    ASSERT_EQ(data.steps(), 1u);
+    const auto& step = context.description->overlay[0]->hash;
+    EXPECT_FALSE(data.find(step));  // the node's to build
+    const auto* built = data.build(step, context);
+    ASSERT_TRUE(built && built->drawn) << (built ? built->error : "no step");
+    EXPECT_EQ(built->drawn->reused() > 0, i > 0);
+  }
+  EXPECT_EQ(outlines->built(), 2u);  // one for each stroke, wherever it is
+  EXPECT_EQ(frames[3]->frameKey, frames[4]->frameKey);
 }
 
 TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {

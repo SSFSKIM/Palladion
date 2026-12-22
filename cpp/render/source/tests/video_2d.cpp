@@ -7,6 +7,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
@@ -64,7 +66,14 @@ class Counted final : public loop::JobSource {
   void delivered(U pos) {
     std::lock_guard l(m_);
     const auto frame = frames_.extract(pos);
-    if (frame && frame.mapped()->producers.overlay) builds_ += frame.mapped()->producers.overlay->counters().strip_builds;
+    if (!frame) return;
+    const auto& made = frame.mapped()->producers;
+    if (made.overlay) builds_ += made.overlay->counters().strip_builds;
+    if (made.coverage) {  // one entry per distinct step
+      std::set<ir::Hash> steps;
+      for (const auto& step : frame.mapped()->description->overlay)
+        if (step && steps.insert(step->hash).second) builds_ += made.coverage->find(step->hash) != nullptr;
+    }
   }
   std::uint64_t builds() const { return builds_; }
 
@@ -75,7 +84,8 @@ class Counted final : public loop::JobSource {
   std::uint64_t builds_ = 0;
 };
 
-loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, bool passes) {
+loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
+                        bool passes) {
   loop::EngineJob job;
   graph::Registry registry;
   graph::register_today_kinds(registry);
@@ -93,6 +103,9 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
   settings.shutter_steps = 1;
   require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
           "expected 4x AgX to sRGB");
+  // The 2D function: today's nodes or N5's. No built-in preset names the second, so this one does.
+  for (auto& line : preset.class_preferences)
+    if (line->node == overlay2d::kKind) line->implementations = {overlay};
   if (passes) rate::time_nodes(preset);
   std::string why;
   auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
@@ -107,11 +120,11 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
          U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs,
-         rate::Pixels* pixels) {
+         const std::string& overlay, rate::Pixels* pixels) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
-  const loop::EngineJob base = prepare(device, format, build, passes);
+  const loop::EngineJob base = prepare(device, format, build, overlay, passes);
   // Nothing in a 2D frame is resident. A shot with a mesh is refused by the mesh's name.
   auto store = std::make_shared<source::test::FixedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
@@ -202,7 +215,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const auto after = counters();
   require(!after.loadPauses, "load guard interrupted measurement");
 
-  std::string extra = ",\"row\":\"core\",\"drawn\":" + std::to_string(count) +
+  std::string extra = ",\"row\":\"core\",\"overlay\":\"" + overlay + "\",\"drawn\":" + std::to_string(count) +
                       ",\"reused\":0,\"queue_ms\":" + std::to_string(queueMs) + used.json();
   if (facts) extra += facts->json(count, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
@@ -216,12 +229,14 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 7 ? argv[6] : "", executor = argc >= 8 ? argv[7] : "";
-  require((argc == 11 || argc == 12) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
-              (executor == "hardware" || executor == "cpu") && (argc == 11 || mode == "verify"),
+  const std::string overlay = argc >= 12 ? argv[11] : "";
+  require((argc == 12 || argc == 13) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
+              (executor == "hardware" || executor == "cpu") && (overlay == overlay2d::kGroup || overlay == coverage2d::kGroup) &&
+              (argc == 12 || mode == "verify"),
           "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes hardware|cpu POOL_THREADS WINDOW QUEUE_MS "
-          "[write:FD|compare:FD]");
+          "tier0|coverage2d [write:FD|compare:FD]");
   std::optional<rate::Pixels> pixels;
-  if (argc == 12) pixels.emplace(argv[11]);
+  if (argc == 13) pixels.emplace(argv[12]);
   const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]);
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
@@ -248,7 +263,7 @@ int main(int argc, char** argv) try {
           "validated runs need full validation, and timed ones none");
   require(d->facts().executor == (executor == "cpu" ? gpu::Executor::Cpu : gpu::Executor::Hardware), "unexpected executor");
   try {
-    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, pixels ? &*pixels : nullptr);
+    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, overlay, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

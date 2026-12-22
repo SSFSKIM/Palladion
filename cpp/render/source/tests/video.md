@@ -34,6 +34,10 @@ report `"whole": false`; use it to check the program, not to quote a rate.
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
+- **`coverage-POOLxWINDOW`** is the same with N5's 2D function in place of today's:
+  the overlay node's group `coverage2d`, whose CPU half draws the frame's coverage and
+  whose kernels composite it. `--functions core coverage` runs both, each with the
+  settings above; without the option only `core` runs.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
@@ -60,8 +64,15 @@ frames would pass a timed run, but not the validated one.
 The new core's validated run is compared with `draw` pixel by pixel while both render: today's
 program writes its frames into a pipe. `difference` has the frames and pixels that differ,
 the largest channel difference, and how many pixels differ by at least 2, 5 and 17. It is a
-report and fails nothing: the new 2D nodes need not match today's bytes. The core's rows
-must match each other's bytes, whatever their settings.
+report and fails nothing: the new 2D nodes need not match today's bytes. The rows of one
+2D function must match each other's bytes, whatever their settings.
+
+`coverage` is compared in the same way with `core`, which differs from it in the overlay
+alone, or with `draw` if `core` is not run. There the largest difference may be 14 codes,
+the worst registered for N5's function
+([section 13](../../../../docs/doperpowers/specs/2026-12-11-below-package-design.md)). The
+row was registered on three workloads' frames; a video above it is a finding to explain,
+not a bound to raise.
 
 ## Reading the numbers
 

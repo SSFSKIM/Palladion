@@ -21,6 +21,10 @@ class FrameContext;
 
 namespace palladion::render::coverage2d {
 
+// The identity group of engine.overlay2d that reads this data. The source
+// makes it only for frames whose preset resolved this group.
+inline constexpr char kGroup[] = "coverage2d";
+
 struct StepData {
   uint32_t step = 0;  // of the description
   // Not empty: the step could not be drawn. Nothing below is set then.

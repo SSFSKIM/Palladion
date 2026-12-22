@@ -11,6 +11,11 @@
 #include "palladion/render/loop/residency.h"
 #include "palladion/scene/frame_program.h"
 
+namespace palladion::render::coverage2d {
+class CpuReuse;
+class OutlineStore;
+}  // namespace palladion::render::coverage2d
+
 namespace palladion::render::source {
 
 enum class ViewBounds { Whole, Swept };
@@ -42,6 +47,8 @@ class PackageSource final : public loop::JobSource {
                 ViewBounds bounds = ViewBounds::Whole);
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
+  // The strokes' outlines this source's frames share. Null unless the preset resolved the overlay to N5's group.
+  const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
   const std::shared_ptr<SceneWorkers> workers_;
@@ -52,6 +59,9 @@ class PackageSource final : public loop::JobSource {
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
   graph::PlanMemo plans_;
+  // Made with the source, because several workers describe at once. One reuse, since a source is one stream.
+  std::shared_ptr<coverage2d::OutlineStore> outlines_;
+  std::shared_ptr<coverage2d::CpuReuse> reuse_;
 };
 
 }  // namespace palladion::render::source
