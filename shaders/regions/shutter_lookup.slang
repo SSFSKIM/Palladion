@@ -1,6 +1,7 @@
 // Motion blur from two views of a frame: each pixel's light at several instants of the shutter is looked up in the view
 // nearest in time, at the place the surface seen there comes from (perf/tools/motionblur/motion_blur.cpp has the method,
-// and its names are used here). A trial, timed alone: no graph has it.
+// and its names are used here). Reads through the hardware's filter would save 8% of Classroom 90 at 4K on L4 (tried: at
+// most 0.4 codes away); the layer has no samplers, and this is not worth them. A trial, timed alone: no graph has it.
 //
 //   csRefs    stores one view's textures where the later kernels find them (a push cannot hold two views')
 //   csOwn     the distinct motions of a tile's own pixels, one view and layer
@@ -48,6 +49,7 @@ struct LookupPush {
     uint* given;    // the same with kGiven each
     List* lists;    // the same
     uint* kinds;    // [tile]
+    uint4* overlay; // the shutter's one overlay record a pixel, or null
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
     uint which;     // csOwn: view * 2 + layer
@@ -337,6 +339,13 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
     const uint tile = g.queue[kQueueHead + kind * tileCount() + gid.x];
     const uint2 xy = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy;
     if (any(xy >= g.p->size)) return;
+    uint4 raw = uint4(0u);
+    if (g.overlay != nullptr) raw = g.overlay[xy.y * g.p->size.x + xy.x];
+    const OverlayRec ov = unpackOverlay(raw);
+    if (ov.a == 1.0) {  // nothing of the views is seen
+        g.picture[xy] = float4(srgbDecode(ov.o), 1);
+        return;
+    }
     const float2 at = float2(xy) + 0.5;
     float4 ow = float4(0);
     float3 s = float3(0);
@@ -408,7 +417,8 @@ void shade<let kind : uint>(uint3 gid, uint3 lid) {
         ow += share / float(n) * a;
         s += share / float(n) * b;
     }
-    g.picture[xy] = float4(closeRun(ow, float4(s, 1), unpackOverlay(uint4(0u))), 1);
+    // Over the shutter's mean: an edge's samples are not kept apart, since a blurred view has none.
+    g.picture[xy] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]

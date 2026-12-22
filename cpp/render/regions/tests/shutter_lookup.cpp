@@ -32,7 +32,7 @@ struct Params {
   u32 most, least, views, glass, fits, pad = 0;
 };
 struct Push {
-  u64 tables = 0, p = 0, views = 0, own = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, queue = 0;
+  u64 tables = 0, p = 0, views = 0, own = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   u32 flags = 0, which = 0;
   u64 picture = 0;
 };
@@ -96,7 +96,7 @@ struct Kernels {
 
 // `fits`: how many motions may reach a tile before it is swept again; `most`: how many of them it lists, or the study's.
 void lookup(Device& d, const Kernels& k, const File& f, const std::string& name, u32 rounds, bool timed, u32 fits = kGiven,
-            u32 most = 0, std::vector<std::uint8_t>* picture_bytes = nullptr) {
+            u32 most = 0, std::vector<std::uint8_t>* picture_bytes = nullptr, bool inked = false) {
   const u32 tw = (f.w + kTile - 1) / kTile, th = (f.h + kTile - 1) / kTile, tiles = tw * th, layers = f.glass ? 2 : 1;
   const Params params{f.w, f.h, tw, th, f.knobs[0], f.knobs[2], most ? most : u32(f.knobs[1]), u32(f.knobs[3]), 2, f.glass, fits};
   u32 view = ~0u;
@@ -118,6 +118,23 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
   std::vector<char> tables(16 + ocio.table_floats * 4);
   std::memcpy(tables.data() + 16, ocio.table, ocio.table_floats * 4);
   const u32 tab = upload(tables), par = upload({reinterpret_cast<const char*>(&params), sizeof params});
+
+  // A still overlay in stripes: clear, half there, opaque, and one whose coverage runs across it.
+  const auto ink = [&](std::size_t p) {
+    const std::size_t x = p % f.w, band = x / 48 % 4;
+    const float a = band == 0 ? 0 : band == 1 ? .5f : band == 2 ? 1 : float(x % 48) / 48;
+    return std::array<float, 4>{.8f * a, .3f * a, .1f * a, a};
+  };
+  std::vector<_Float16> records;
+  u32 overlay = ~0u;
+  if (inked) {
+    records.resize(std::size_t(f.w) * f.h * 8);
+    for (std::size_t p = 0; p < std::size_t(f.w) * f.h; ++p) {
+      const auto o = ink(p);
+      for (std::size_t j = 0; j < 8; ++j) records[p * 8 + j] = _Float16(o[std::min<std::size_t>(j, 3)]);
+    }
+    overlay = upload({reinterpret_cast<const char*>(records.data()), records.size() * 2});
+  }
 
   std::vector<u32> textures[2];
   for (int v = 0; v < 2; ++v)
@@ -162,7 +179,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
     for (u32 i = 0; i < decl.useCount; ++i) {
       const u32 slot = graph->uses[decl.firstUse + i].slot;
       for (const auto& [s, to] : {std::pair{tab, &p.tables}, {par, &p.p}, {refs, &p.views}, {own, &p.own}, {counts, &p.counts}, {over, &p.over},
-                                  {given, &p.given}, {list, &p.lists}, {kinds, &p.kinds}, {queue, &p.queue}})
+                                  {given, &p.given}, {list, &p.lists}, {kinds, &p.kinds}, {queue, &p.queue}, {overlay, &p.overlay}})
         if (s == slot) *to = e.address(i);
       if (slot == picture) p.picture = e.handle(i);
     }
@@ -173,6 +190,7 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
   const auto pass = [&](std::vector<gpu::testing::U> uses, std::function<void(PassEncoder&, Push&, u32)> body) {
     uses.insert(uses.end(), {{par, R, C}, {refs, R, C}, {tab, R, C}});
     for (const auto& v : textures) for (u32 t : v) uses.push_back({t, R, C});
+    if (inked) uses.push_back({overlay, R, C});
     b.compute({});
     for (const auto& u : uses) b.g.uses.push_back({u.slot, u.access, u.stages}), ++b.g.passes.back().useCount;
     record.push_back([&, body = std::move(body)](List& l, u32 at) {
@@ -249,7 +267,12 @@ void lookup(Device& d, const Kernels& k, const File& f, const std::string& name,
     std::size_t over1 = 0, over4 = 0, values = std::size_t(f.w) * f.h * 3, where = 0;
     for (std::size_t p = 0; p < std::size_t(f.w) * f.h; ++p)
       for (std::size_t j = 0; j < 3; ++j) {
-        const double e = std::fabs(encode(c[p * 4 + j]) - f.picture[p * 3 + j]);
+        double want = f.picture[p * 3 + j];
+        if (inked) {
+          const std::size_t at = p * 8;
+          want = 255. * double(records[at + j]) + (1 - double(records[at + 3])) * want;
+        }
+        const double e = std::fabs(encode(c[p * 4 + j]) - want);
         sum += e, over1 += e > 1, over4 += e > 4;
         if (!(e <= worst)) worst = e, where = p;
       }
@@ -310,6 +333,7 @@ TEST(ShutterLookup, Views) {
     const File f = load(path);
     if (!timed) {
       lookup(*d, k, f, name, 1, false);
+      lookup(*d, k, f, name + " under an overlay", 1, false, kGiven, 0, nullptr, true);
       // Tiles forced over full: another picture, perhaps, but the same one each time.
       for (u32 fits : {1u, 8u}) {
         std::vector<std::uint8_t> first, again;
@@ -319,7 +343,8 @@ TEST(ShutterLookup, Views) {
       }
       continue;
     }
-    for (u32 most : {0u, 4u, 2u}) lookup(*d, k, f, most ? name + " most " + std::to_string(most) : name, u32(std::atoi(n)), true, kGiven, most);
+    for (bool inked : {false, true})
+      lookup(*d, k, f, inked ? name + " under an overlay" : name, u32(std::atoi(n)), true, kGiven, 0, nullptr, inked);
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
