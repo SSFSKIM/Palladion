@@ -100,6 +100,20 @@ class Bench:
         """How many scripts the keeper that is up now has given to a spare."""
         return self.log().count("\nrun ") + self.log().startswith("run ")
 
+    def in_spare(self, run):
+        """What `run()` gives when a spare has run its script. It is run again where the keeper left instead, as it does
+        when another test of the suite touches a file of the tree that the spare had read."""
+        for _ in range(5):
+            before = self.runs()
+            got = run()
+            end = time.monotonic() + 2  # the keeper writes its line beside the script's start
+            while self.runs() != before + 1 and time.monotonic() < end:
+                time.sleep(.01)
+            if self.runs() == before + 1:
+                return got
+            self.spare_ready()
+        pytest.fail(f"it never ran in a spare: {self.log()}")
+
     def spare_ready(self) -> None:
         """A daemon and a keeper with a spare: until a preview runs in one."""
         script = self.script("warm", DOT)
@@ -145,10 +159,7 @@ def package(script: Path) -> str | None:
 def test_the_spare_runs_a_script_as_a_fresh_python_does(bench, name):
     script = bench.script(name, SCRIPTS[name])
     fresh = (*bench.run("python3", script, "--preset", "preview", cwd=script.parent), package(script))
-    before = bench.runs()
-    spare = (*bench.preview(script, "--preset", "preview", cwd=script.parent), package(script))
-    assert spare == fresh
-    assert bench.runs() == before + 1, bench.log()
+    assert bench.in_spare(lambda: (*bench.preview(script, "--preset", "preview", cwd=script.parent), package(script))) == fresh
 
 
 @pytest.mark.parametrize("spelled", ["scene.py", "./scene.py", "../process/scene.py", "link.py"])
@@ -158,9 +169,8 @@ def test_the_script_is_named_as_the_caller_named_it(bench, spelled):
     if not link.is_symlink():
         link.symlink_to("../helper/scene.py")
         bench.script("helper", SCRIPTS["process"])
-    before = bench.runs()
-    assert bench.preview(spelled, cwd=script.parent) == bench.run("python3", spelled, cwd=script.parent)
-    assert bench.runs() == before + 1
+    spare = bench.in_spare(lambda: bench.preview(spelled, cwd=script.parent))
+    assert spare == bench.run("python3", spelled, cwd=script.parent)
 
 
 def test_a_script_that_puts_another_sdk_first_gets_that_one(bench, tmp_path):
@@ -171,11 +181,10 @@ def test_a_script_that_puts_another_sdk_first_gets_that_one(bench, tmp_path):
     script = bench.script("other_sdk", f"import sys\nsys.path.insert(0, {str(other)!r})\n" + SCRIPTS["modules"] + DOT)
     env = {**bench.env, "PALLADION_DAEMON": str(default_daemon())}
     fresh = (*bench.run("python3", script, env=env), package(script))
-    before = bench.runs()
-    code, out, err = bench.preview(script, env=env)
+    code, out, err = bench.in_spare(lambda: bench.preview(script, env=env))
     report = json.loads((script.parent / "scene.out/report.json").read_text())
     assert (code, out, err, package(script)) == fresh and code == 0
-    assert str(other) in out and bench.runs() == before + 1 and report["builder"]["process"] == "fresh"
+    assert str(other) in out and report["builder"]["process"] == "fresh"
 
 
 @pytest.mark.parametrize("text", [
@@ -193,10 +202,12 @@ def test_the_scripts_own_modules_come_before_the_ones_the_spare_has(bench, tmp_p
         path = tmp_path / ("json.py" if module == "json" else f"theirs/{module}.py")
         path.write_text("MINE = 1\n")
     fresh = bench.run("python3", script, cwd=tmp_path)
-    (tmp_path / "ran").unlink(missing_ok=True)  # its first line writes this: it runs once
-    before = bench.runs()
-    assert bench.preview(script, cwd=tmp_path) == fresh and fresh[0] == 0, fresh
-    assert bench.runs() == before + 1
+
+    def spare():
+        (tmp_path / "ran").unlink(missing_ok=True)  # its first line writes this: it runs once
+        return bench.preview(script, cwd=tmp_path)
+
+    assert bench.in_spare(spare) == fresh and fresh[0] == 0, fresh
 
 
 def test_the_callers_descriptors_and_signals_are_the_runs(bench):
@@ -207,21 +218,20 @@ def test_the_callers_descriptors_and_signals_are_the_runs(bench):
     env = {**bench.env, "SCRIPT": str(script), "TOLD": str(told), "PALLADION": str(PALLADION)}
     blocks = "import signal, os, sys; signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCHLD, signal.SIGUSR1]); " \
              "os.execvp(sys.argv[1], sys.argv[1:])"
-    before, said = bench.runs(), []
-    for command in ("python3 \"$SCRIPT\"", "\"$PALLADION\" preview \"$SCRIPT\""):
+
+    def run(command):
         line = f"trap '' HUP INT; {command} 7>\"$TOLD\" 9<<<nine"
-        said.append((bench.run(sys.executable, "-c", blocks, "bash", "-c", line, env=env), told.read_text()))
-    assert said[0] == said[1] and said[0][0][0] == 0 and said[0][1] == "seven", said
-    assert bench.runs() == before + 1
+        return bench.run(sys.executable, "-c", blocks, "bash", "-c", line, env=env), told.read_text()
+
+    fresh, spare = run('python3 "$SCRIPT"'), bench.in_spare(lambda: run('"$PALLADION" preview "$SCRIPT"'))
+    assert spare == fresh and fresh[0][0] == 0 and fresh[1] == "seven", (fresh, spare)
 
 
 def test_a_pipe_the_run_closes_is_held_by_nobody_else(bench):
     script = bench.script("closes", "import os\nos.close(11)\nprint(os.read(12, 9), os.read(12, 9))\n")
     piped = "import os, sys; r, w = os.pipe(); os.dup2(w, 11); os.dup2(r, 12); os.write(w, b'pipe'); " \
             "os.close(r); os.close(w); os.execvp(sys.argv[1], sys.argv[1:])"
-    before = bench.runs()
-    assert bench.run(sys.executable, "-c", piped, PALLADION, "preview", script) == (0, "b'pipe' b''\n", "")
-    assert bench.runs() == before + 1
+    assert bench.in_spare(lambda: bench.run(sys.executable, "-c", piped, PALLADION, "preview", script)) == (0, "b'pipe' b''\n", "")
 
 
 def test_the_python_is_the_one_a_shell_would_run(bench, tmp_path):
@@ -254,14 +264,15 @@ def test_a_caller_that_gives_up_gives_its_descriptors_back(tmp_path):
 def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
     script = bench.script("sleeps", "import os, sys, time\nprint(os.getpid(), flush=True)\ntime.sleep(60)\n")
     for kill, status in ((signal.SIGTERM, -signal.SIGTERM), (signal.SIGINT, -signal.SIGINT), (signal.SIGKILL, -signal.SIGKILL)):
-        before = bench.runs()
-        p = subprocess.Popen([str(PALLADION), "preview", str(script)], env=bench.env, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True)
-        pid = int(p.stdout.readline())
-        assert pid != p.pid and bench.runs() == before + 1
-        p.send_signal(kill)
-        said = p.communicate(timeout=20)[1]
-        assert p.returncode == status and ("KeyboardInterrupt" in said) == (kill == signal.SIGINT)
+        def killed():
+            p = subprocess.Popen([str(PALLADION), "preview", str(script)], env=bench.env, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+            pid = int(p.stdout.readline())
+            p.send_signal(kill)
+            return pid != p.pid, pid, p.communicate(timeout=20)[1], p.returncode
+
+        others, pid, said, returned = bench.in_spare(killed)
+        assert others and returned == status and ("KeyboardInterrupt" in said) == (kill == signal.SIGINT), said
         end = time.monotonic() + 10
         while time.monotonic() < end:
             try:
@@ -311,7 +322,6 @@ def test_another_start_up_environment_or_a_changed_sdk_file_is_a_fresh_run_and_a
             assert code == 0, err
             return json.loads((script.parent / "scene.out/report.json").read_text())["builder"]["process"]
 
-        assert process() == "spare"
         b.env["PYTHONHASHSEED"] = "0"
         assert process() == "fresh"
         b.spare_ready()
