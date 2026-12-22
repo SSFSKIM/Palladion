@@ -22,6 +22,7 @@
 #include "palladion/gpu/import.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/loop_encoder.h"
+#include "palladion/media/testing.h"
 
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -79,6 +81,14 @@ constexpr auto kCollectBound = std::chrono::seconds(60);
 
 constexpr const char* kNoOpening = "a picture that begins a stream, a part or a key interval is no key picture with its "
                                     "parameter sets";
+
+std::atomic<testing::LoopOpening> failing{testing::LoopOpening::None};  // testing::failNextLoopOpening
+// Whether this opening is the one a test makes fail: late, so that the first commit waits for it.
+bool madeToFail(testing::LoopOpening o) {
+    if (!failing.compare_exchange_strong(o, testing::LoopOpening::None)) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    return true;
+}
 
 uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
@@ -467,7 +477,7 @@ public:
         std::lock_guard l(m_);
         if (busy_) return "the encoder serves another sink";
         if (lost_) return "an earlier stream of this encoder never got a surface back";
-        if (open_ && !failure_.empty()) return failure_;
+        if (open_ && !failure_.empty()) return "the encoder did not open: " + failure_;
         busy_ = true;
         return {};
     }
@@ -475,6 +485,7 @@ public:
     // before it. It waits for the first picture.
     std::string stream(Deliver deliver) {
         if (std::string why = opened(); !why.empty()) return why;
+        if (madeToFail(testing::LoopOpening::Stream)) return "a test made its session fail";
         auto s = std::make_unique<Session>();
         if (std::string why = s->open(o_, interval, std::move(deliver)); !why.empty()) return why;
         for (const Slot& slot : slots)
@@ -500,6 +511,7 @@ private:
     // with a picture only. It is of the ring's first surface, which a frame may write meanwhile: what it shows is
     // nobody's, and no stream reads the ring before this is over.
     std::string firstPicture() {
+        if (madeToFail(testing::LoopOpening::FirstPicture)) return "a test made its first picture fail";
         if (std::string why = probe_.encode(slots[0].memory.get(), 0, 0, false); !why.empty()) return why;
         if (std::string why = probe_.complete(); !why.empty()) return why;
         if (!probed_.empty()) return probed_;
@@ -913,6 +925,8 @@ private:
 };
 
 }  // namespace
+
+void testing::failNextLoopOpening(LoopOpening o) { failing = o; }
 
 std::string streamSettings(const LoopEncoderOptions& o) {
     // The encoder is the system's, and a new system may bring another.
