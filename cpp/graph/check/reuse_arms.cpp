@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <numeric>
@@ -192,6 +193,9 @@ void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* capt
 
 // ---- Other frames ----------------------------------------------------------------------------------------------------
 
+/// The seed of frame `g`'s source, where the frame `changed` has another.
+std::uint32_t source_seed(std::int64_t g, std::int64_t changed) { return (g == changed ? 200 : 100) + std::uint32_t(g); }
+
 /// The scene's frame `f`: its place "src" and the same place at the frames within kWindowReach, under g.window. Of the
 /// frame `changed`, if any, the picture is another.
 BuildResult window_frame(const RegistrySnapshot& r, std::int64_t f, std::int64_t changed = -1) {
@@ -201,7 +205,7 @@ BuildResult window_frame(const RegistrySnapshot& r, std::int64_t f, std::int64_t
   const std::function<NodeRef(std::int64_t)> place = [&](std::int64_t g) {
     if (const auto it = made.find(g); it != made.end()) return it->second;
     const std::int32_t at = std::int32_t(g - f);
-    const NodeRef src = b.add("g.source", {Value::u32((g == changed ? 200 : 100) + std::uint32_t(g))}, {}, {}, at);
+    const NodeRef src = b.add("g.source", {Value::u32(source_seed(g, changed))}, {}, {}, at);
     return made[g] = b.add("g.src.shared", {Value::f32s(link_params("g.mad.h16", 70 + std::uint32_t(g)))}, {{Input::of(src)}}, "src", at);
   };
   const NodeRef host = place(f);
@@ -209,6 +213,30 @@ BuildResult window_frame(const RegistrySnapshot& r, std::int64_t f, std::int64_t
   for (std::int32_t o = -kWindowReach; o <= kWindowReach; ++o)
     if (o) frames.push_back(Input::frame(scene, f, o, "src", place));
   return encoded(b, b.add("g.window", {}, {{Input::of(host)}, std::move(frames)}, "window"));
+}
+
+/// The picture window_frame(f, changed) has, computed here (exact.h's model of g.mad.h16, then reuse.slang's weights in
+/// its order): each frame of the window known by its own seed and parameters, not by where the layer bound it.
+std::vector<std::uint8_t> window_model(std::int64_t f, std::int64_t changed) {
+  static const Chain place{"g.src.shared", {"g.mad.h16"}, "", ""};
+  constexpr std::pair<std::int32_t, float> kWeights[] = {{0, 0.375f}, {-2, 0.0625f}, {-1, 0.1875f}, {1, 0.25f}, {2, 0.125f}};
+  std::vector<std::uint8_t> out(std::size_t(kSide) * kSide * 16);
+  for (std::uint32_t y = 0; y < kSide; ++y)
+    for (std::uint32_t x = 0; x < kSide; ++x) {
+      std::array<float, 4> v{};
+      for (const auto& [o, weight] : kWeights) {
+        const std::int64_t g = f + o;
+        if (g < 0 || g >= kWindowFrames) continue;
+        const std::array<float, 8> p = link_params("g.mad.h16", 70 + std::uint32_t(g));
+        const std::array<float, 4> t = chain_texel(place, {&p, 1}, x, y, source_seed(g, changed));
+        for (int c = 0; c < 4; ++c) {
+          const float part = t[c] * weight;
+          v[c] = o ? v[c] + part : part;
+        }
+      }
+      std::memcpy(&out[(std::size_t(y) * kSide + x) * 16], v.data(), 16);
+    }
+  return out;
 }
 
 /// The scene's frames a frame's window reaches.
@@ -229,7 +257,8 @@ struct Scene {
   std::uint32_t productions = 0, reads = 0;
 };
 
-/// `order` over a store of its own, each frame's graph built again; `in_flight`: every frame recorded, then submitted, before any is delivered.
+/// `order` over a store of its own, each frame's graph built again; `in_flight`: every frame recorded, then submitted,
+/// before any is delivered.
 void run_shard(const Bench& bench, Scene& scene, const std::string& name, const std::vector<std::int64_t>& order,
                bool in_flight, std::vector<std::vector<std::uint8_t>>* captures) {
   SCOPED_TRACE(name);
@@ -341,14 +370,16 @@ void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vect
   gpu::Device& d = *bench.device;
   Scene scene;
   scene.registry = w.registry.get();
-  // Every frame rendered alone, and again with each neighbour in turn another picture: the host is the same, so only the
-  // neighbour can move the frame's key and its picture, and each of them does.
-  const auto alone = [&](const Subject& s, std::size_t window) -> std::vector<std::uint8_t> {
+  // Every frame rendered alone, and again with each neighbour in turn another picture: each the CPU's picture word for
+  // word, so every neighbour is read, in its own place. The host is the same, so only the neighbour can move the frame's
+  // key.
+  const auto alone = [&](const Subject& s, std::int64_t f, std::int64_t changed) -> std::vector<std::uint8_t> {
     LocalResolver none(d, d.derivedBudget());
     none.policy = [](const ProductRequest&) { return Answer::Keep; };
     Flight x(bench, s, none);
     EXPECT_TRUE(x.run()) << x.error();
-    EXPECT_EQ(x.count(Answer::Keep), window) << s.name;
+    EXPECT_EQ(x.count(Answer::Keep), window_of(f).size()) << s.name;
+    if (bench.kernels) EXPECT_EQ(words_apart(window_model(f, changed), x.picture()), 0u) << s.name << ": not the CPU's picture";
     keep(captures, x.picture());
     return x.picture();
   };
@@ -356,7 +387,7 @@ void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vect
     scene.frames.push_back(scene.graphs.add("frame " + std::to_string(f), window_frame(*w.registry, f)));
     ASSERT_TRUE(scene.frames.back().graph);
     scene.frame_keys.push_back(frame_key(*scene.frames.back().graph));
-    scene.alone.push_back(alone(scene.frames.back(), window_of(f).size()));
+    scene.alone.push_back(alone(scene.frames.back(), f, -1));
     ASSERT_FALSE(scene.alone.back().empty());
     std::set<ir::Hash> keys{scene.frame_keys.back()};
     for (const std::int64_t g : window_of(f)) {
@@ -365,7 +396,7 @@ void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vect
       const Subject s = scene.graphs.add(name, window_frame(*w.registry, f, g));
       ASSERT_TRUE(s.graph);
       EXPECT_TRUE(keys.insert(frame_key(*s.graph)).second) << name << ": a neighbour's change left the key as it was";
-      const std::vector<std::uint8_t> other = alone(s, window_of(f).size());
+      const std::vector<std::uint8_t> other = alone(s, f, g);
       if (bench.kernels) EXPECT_GT(words_apart(scene.alone.back(), other), 0u) << name << ": the picture does not hold that neighbour";
     }
     for (std::int64_t g = 0; g < f; ++g) {
