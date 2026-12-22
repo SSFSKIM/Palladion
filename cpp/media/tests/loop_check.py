@@ -7,6 +7,7 @@ of meshes, and one of both.
   in a scene that reads the clock, where only the keys can tell;
 - where the device has an encoder, the finished video shows those frames, each its own; where it has none, refused by name;
 - a scene the loop cannot draw, a job it does not have yet, and a renderer nobody knows: refused by name, no file left;
+- its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
 - beside it a daemon of the present renderer, from the same binaries and in the same directory: its own process, and
   its frames differ from the loop's by little (`--alone` leaves that out, on a host where it has no device).
@@ -24,9 +25,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -104,6 +107,18 @@ def main() -> int:
 
     def pid(env) -> int:
         return int(re.search(r"palladiond pid (\d+)", run("daemon", "status", env=env).stdout)[1])
+
+    def ready() -> int:
+        return sum(f.read_text().count("pipelines were ready") for f in runtime.glob("*loop*.log"))
+
+    def ends(was: int) -> bool:
+        """Whether the daemon's process goes by itself."""
+        for _ in range(120):
+            if not Path(f"/proc/{was}").exists():
+                return True
+            time.sleep(0.1)
+        os.kill(was, signal.SIGKILL)
+        return False
 
     def pixels(video: Path) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -197,6 +212,27 @@ def main() -> int:
                 measured[f"{name} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
+        # The three ways a daemon ends, each with an encoder open where the device has one.
+        sink = "hardware" if encoder else "readback"
+        last = pid(env)
+        run("daemon", "stop", env=env)
+        gone = [ends(last)]
+        idle = {**env, "PALLADION_RUNTIME_DIR": str(runtime / "idle"), "PALLADION_DAEMON_IDLE_EXIT": "4"}
+        (runtime / "idle").mkdir(mode=0o700)
+        master = ("master", packages["shapes"], "--sink", sink, "--no-cache", "--out", scratch / f"ends.{'mp4' if encoder else 'mkv'}")
+        made = run(*master, "--size", a.size, env=idle).returncode == 0
+        gone.append(ends(pid(idle)))
+        before = ready()
+        p = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while p.poll() is None and ready() == before:
+            time.sleep(0.02)
+        last, during = pid(env), p.poll() is None
+        run("daemon", "stop", env=env)
+        gone.append(ends(last))
+        p.wait()  # it goes on with a daemon of its own
+        hold(made and during and all(gone), f"the loop's daemon ends: told to after a master, idle after one, told to "
+             f"during one ({', '.join(map(str, gone))})")
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:

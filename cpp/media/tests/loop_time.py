@@ -33,26 +33,38 @@ from master_check import BIN, ROOT, out_of
 PRESETS = ("master-1080p", "master-4k")
 
 
-def packages(names: list[str], at: Path) -> dict[str, Path]:
-    sys.path[:0] = [str(ROOT / "python"), str(ROOT / "cpp/render/source/tests"), str(ROOT / "perf/c11/library/classroom")]
+SHOT = '''
+import sys
+sys.path.insert(0, "{classroom}")
+import palladion as P
+from scene import classroom
+s = classroom(revised=False)
+if {titled}:
+    title = P.Text("The classroom", font_size=48, key="title")
+    title.node.translation = (0.0, 3.0, 0.0)
+    s.add(title.node)
+P.run(s)
+'''
+
+
+def packages(names: list[str], at: Path, base: dict[str, str]) -> dict[str, Path]:
     found = {n.split("=")[0]: Path(n.split("=")[1]).resolve(strict=True) for n in names if "=" in n}
     if "film" in names:
+        sys.path[:0] = [str(ROOT / "python"), str(ROOT / "cpp/render/source/tests")]
         from video import build_packages
         found["film"] = build_packages(["linearity"], at)["linearity"]["path"]
-    if {"shot", "titled"} & set(names):
-        from palladion import UP, Text
-        from scene import classroom
+    runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
+    env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond")}
+    try:
         for name in ("shot", "titled"):
-            if name not in names:
-                continue
-            scene = classroom(revised=False)
-            if name == "titled":
-                title = Text("The classroom", font_size=48, key="title")
-                title.shift(UP * 3)
-                scene.add(title)
-            wire, found[name] = at / f"{name}.wire", at / f"{name}.pldn"
-            scene.write_wire(wire)
-            out_of([ROOT / "build/release/cpp/ir/pld-ir", "build", wire, "-o", found[name]])
+            if name in names:
+                script = at / f"{name}.py"
+                script.write_text(SHOT.format(classroom=ROOT / "perf/c11/library/classroom", titled=name == "titled"))
+                out_of([sys.executable, script, "--build", "--out", at / name], env=env)
+                found[name] = at / name / "scene.pldn"
+    finally:
+        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, check=False, capture_output=True)
+        shutil.rmtree(runtime, ignore_errors=True)
     return found
 
 
@@ -69,7 +81,7 @@ def main() -> int:
     base = {k: v for k, v in os.environ.items() if k != "PALLADION_FRAME_PATH"}
     rows: list[dict] = []
     try:
-        made = packages(a.packages.split(","), scratch)
+        made = packages(a.packages.split(","), scratch, base)
         for preset in a.presets.split(","):
             for name, package in made.items():
                 for block in range(a.blocks):
