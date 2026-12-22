@@ -1,6 +1,6 @@
 # A whole 2D video, start to finish: today's renderer against the new core
 
-Plan for Palladion-advisor. Nothing is built or measured yet. Today's renderer is measured first. The new core joins once the overlay node (#535) is on `main`.
+Plan for Palladion-advisor. Today's renderer is measured at 1080p (results at the end); 4K is queued. The new core joins once the overlay node (#535) is on `main`.
 
 **Why.** By scene class, 98% of the scenes in the owner's finished videos are 2D (2,731 of 2,780), while most recent timing is on one heavy 3D scene. **The questions:** how long does a typical 2D video take today, what limits it, and does the new core change that?
 
@@ -51,3 +51,28 @@ The gap between 1 and 2 shows what Python, start-up and the encoder add. If the 
 4. Add the new-core arm after #535 lands.
 
 **Sources:** `perf/c11/{pilot.py,delivery.md,confidence.md,library/README.md,library/native-cuts.md}` on `main`; #646 at 1682e7a10; the 60% figure from `2026-12-10-archrev-encode-ceiling-findings.md`; the scene count from `2026-12-22-edit-repair-design.md`; reuse advice from palladion-e4 (chat e810b5c8:2431).
+
+## Today's renderer at 1080p (L4)
+
+Orders below are linearity / recap / projectile / illustration.
+
+- **Finished file** (12fd6efce, medians of 6): 429 / 260 / 309 / 37 frames a second, from starting Python to the closed file.
+- **Raw frames** (02cc42190): 390 / 282 / 263 / 43 with held frames reused, 313 / 210 / 230 / 36 with every frame drawn. The GPU is mostly idle: one CPU thread is 94–99% busy.
+
+**Where the job's thread spends a drawn frame** (6afa1d690, stack samples of one untimed run, ms):
+
+| | linearity | recap | projectile | illustration |
+|---|---:|---:|---:|---:|
+| Whole loop | 2.61 | 4.38 | 3.62 | 30.26 |
+| Coverage on the CPU | 0.77 | 1.74 | 1.56 | 9.57 |
+| Evaluating the scene | 0.45 | 1.03 | 0.92 | 6.04 |
+| Listing draws, flattening curves | 0.21 | 0.34 | 0.30 | 10.00 |
+| Packing and uploading strips | 0.07 | 0.11 | 0.15 | 2.53 |
+| Waiting for the encoder, all 16 slots full | 0.67 | 0.54 | 0.27 | 0.12 |
+| The encoder sink's own work | 0.25 | 0.25 | 0.18 | 0.59 |
+| Hashing, recording, the rest | 0.19 | 0.37 | 0.24 | 1.41 |
+
+- **The wait for the encoder comes in still stretches,** up to 123 ms without a break. It is 26 / 12 / 7 / 0.4% of the loop, the most that repeat pictures could save today by removing it.
+- **With coverage on the GPU and nothing else changed,** 1.17 / 2.10 / 1.80 / 20.6 ms a drawn frame stay on that thread.
+- **Outside the frame loop,** the encode job spends about 0.2 s creating the device, 0.22 s opening the encoder and 0.09 s closing it. Outside the job, about 0.39 s is Python starting and importing `palladion`.
+- **A bias in the sampler:** it is delayed while all threads are busy and then sees the job waiting for its last helper. Coverage's total holds, but its split into passes does not. Correcting for it predicts the thread's own CPU clock within 1.3% (5% on projectile).
