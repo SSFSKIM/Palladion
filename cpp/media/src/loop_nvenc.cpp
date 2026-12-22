@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -168,6 +169,9 @@ struct Slot {
     std::shared_ptr<gpu::Surface> surface;
     CUexternalMemory memory = nullptr;
     CUdeviceptr at = 0;
+    // CUDA's view of the surface, made ahead of its first picture. Under importM_ until Done.
+    enum class Import { None, Running, Done } import = Import::None;
+    std::string importFailure;
     NV_ENC_REGISTERED_PTR registered = nullptr;
     NV_ENC_OUTPUT_PTR bitstream = nullptr;
     NV_ENC_INPUT_PTR mapped = nullptr;  // while a picture of it is with the encoder
@@ -182,6 +186,8 @@ public:
         : o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
     ~NvencLoopEncoder() override {
         if (!opener_.joinable()) return;  // no more than surfaces was made, and the host may still be opening
+        leaving_ = true;
+        importer_.join();
         opener_.join();
         // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
@@ -219,6 +225,15 @@ public:
             openFailure_ = std::move(why);
             open_ = true;
             opened_.notify_all();
+        });
+        // Beside the session's opening and then beside the pictures, in the order the loop takes a fresh ring. A picture that comes before its
+        // surface's turn imports it itself.
+        importer_ = std::thread([this] {
+            if (!host_->opened().empty()) return;
+            for (Slot& s : slots) {
+                if (leaving_) return;
+                import(s);
+            }
         });
         return {};
     }
@@ -323,6 +338,23 @@ private:
         return std::string(what) + " failed: " + std::to_string(int(r)) + (last ? std::string(" ") + last : "");
     }
 
+    // Once for each slot, by whoever comes first; the other waits. Empty, or why there is none.
+    std::string import(Slot& s) {
+        {
+            std::unique_lock l(importM_);
+            imported_.wait(l, [&] { return s.import != Slot::Import::Running; });
+            if (s.import == Slot::Import::Done) return s.importFailure;
+            s.import = Slot::Import::Running;
+        }
+        Current c(cuda_);
+        std::string why = importSlot(s);
+        std::lock_guard l(importM_);
+        s.importFailure = std::move(why);
+        s.import = Slot::Import::Done;
+        imported_.notify_all();
+        return s.importFailure;
+    }
+
     // On the opening thread.
     std::string openRest() {
         auto t = Clock::now();
@@ -414,9 +446,7 @@ private:
         return {};
     }
 
-    // A surface's place in CUDA and in the session, and its bitstream buffer. 1 to 3 ms each, so it waits for the surface's
-    // first picture: the encoder works on the pictures before it meanwhile.
-    std::string openSlot(Slot& s) {
+    std::string importSlot(Slot& s) {
         const gpu::ExportedPlane p = gpu::exportFd(*s.surface, 0);
         if (p.fd < 0) return p.what;
         CUDA_EXTERNAL_MEMORY_HANDLE_DESC h{};
@@ -435,6 +465,12 @@ private:
                                           cuda_.f->cuExternalMemoryGetMappedBuffer(&s.at, s.memory, &b));
             !why.empty())
             return why;
+        return {};
+    }
+
+    // A surface's place in the session, and its bitstream buffer: at its first picture, since one thread submits.
+    std::string openSlot(Slot& s) {
+        if (std::string why = import(s); !why.empty()) return why;
         NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
         r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
         r.resourceToRegister = reinterpret_cast<void*>(s.at);
@@ -466,7 +502,10 @@ private:
     bool open_ = false;  // the opening thread is done, well or not
     std::string openFailure_;
     LoopEncoderOpening opening_;  // the opening thread's until then
-    std::thread opener_;          // uses all of the above
+    std::mutex importM_;
+    std::condition_variable imported_;
+    std::atomic<bool> leaving_ = false;
+    std::thread opener_, importer_;  // use all of the above
 };
 
 class NvencLoopSink final : public LoopEncoderSink {
