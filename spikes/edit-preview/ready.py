@@ -27,7 +27,7 @@ for m in pkgutil.walk_packages(palladion.__path__, "palladion."):
     if not any(s in m.name for s in SKIP) and not m.name.endswith(("tool", "_fb")):
         with contextlib.suppress(ImportError): importlib.import_module(m.name)
 import palladion_materializer.blobstore  # noqa: F401
-if native: import fbw; fbw.install()
+if native: import fbw; fbw.install(); print("expressions made at import:", fbw.install_expr()) if "--expr" in sys.argv else None
 R = palladion.runner
 gc.collect(); gc.freeze()
 threads = len(os.listdir("/proc/self/task")) if os.path.isdir("/proc/self/task") else None

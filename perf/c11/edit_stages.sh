@@ -25,3 +25,12 @@ run cold --cold 3
 run small --runs 5 --edits colour --flags "--size 960x540"
 OPENBLAS_NUM_THREADS=1 run blas1 --runs 5 --edits colour
 run nocache --runs 3 --edits colour --flags "--no-cache"
+# The private prototypes: a ready process, with the native writer alone and with native expression nodes too. Every wire is
+# compared with a fresh run's.
+if spikes/edit-preview/fbwriter/build.sh; then
+  for arm in "--python-writer" "" "--expr"; do
+    echo "== ready $arm"; w=$(mktemp -d /tmp/pldready-XXXX)
+    python3 spikes/edit-preview/ready.py "$w" $arm 2>&1 | tee -a "$out/ready.txt"; rm -r "$w"
+  done
+fi
+uptime | tee -a "$out/uptime.txt"
