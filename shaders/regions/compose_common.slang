@@ -7,6 +7,7 @@
 struct View {
     uint4* samples;
     uint records;  // in its store: a larger edge names none
+    uint present;  // zero: the step has no view, and nothing here is read
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -75,7 +76,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
 
 // A float4 prefix before the LUT supplies the linear background when there is no view.
 void contribution(View view, uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
-    if ((g.flags & HAS_VIEW) == 0u) {
+    if (view.present == 0u) {
         ow = float4(g.tables[0], g.tables[1], g.tables[2], 0);
         s = float3(0);
         return;

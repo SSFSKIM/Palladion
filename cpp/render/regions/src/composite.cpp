@@ -118,7 +118,7 @@ static_assert(sizeof(Push) == gpu::kPushBytes);
 // compose_views.slang's.
 struct StepRef {
   Address samples, overlay;
-  U records, pad;
+  U records, present;
   Address ow, s, edge;
 };
 struct StepPush {
@@ -190,6 +190,12 @@ Sizes sizes_for(U views, const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
+  // The passes alone do not tell seven steps from eight.
+  for (const auto& port : c.nodes.front()->inputs)
+    if (port.size() > 1 && port.size() != frame->steps()) {
+      s.error = "motion data has " + std::to_string(frame->steps()) + " shutter steps and the graph " + std::to_string(port.size());
+      return s;
+    }
   auto present = [&](U port) {
     return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
       return in.from == Input::From::Node || in.present;
@@ -350,7 +356,7 @@ Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext
     };
     PassTemplate refs;
     refs.name = "steps." + std::to_string(k);
-    refs.cost = Cost{fixed, {}, {}};
+    refs.cost = Cost{.fixed = fixed, .dispatches = end - k};
     add(refs, SlotRef::own(ViewsSteps), Write);
     inputs(refs);
     f.passes.push_back(std::move(refs));
@@ -401,7 +407,7 @@ void views_record(U views, RecordContext& c) {
       const U v = 1 + (held ? 0 : j) * kViewComponents;
       const U o = 1 + (held ? 1 : end - k) * kViewComponents + (still ? 0 : j);
       StepPush p{addr(0) + j * sizeof(StepRef), 0, {}};
-      if (bound(v)) p.step = {addr(v + 3), 0, store_records(c, v + 3), 0, handle(v), handle(v + 1), handle(v + 2)};
+      if (bound(v)) p.step = {addr(v + 3), 0, store_records(c, v + 3), 1, handle(v), handle(v + 1), handle(v + 2)};
       p.step.overlay = addr(o);
       e->dispatch(c.pipelines[2], &p, sizeof p, 1);
     }

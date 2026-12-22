@@ -7,7 +7,7 @@ struct StepRef {
     uint4* samples;
     uint4* overlay;
     uint records;
-    uint pad;
+    uint present;
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -21,7 +21,7 @@ struct ViewsPush {
     uint* ids;
     uint2 extent;
     uint count;      // of them
-    uint flags;      // compose.slang's
+    uint flags;      // compose.slang's; HAS_VIEW and HAS_OVERLAY are the opening step's, for its ids
     uint2 lo;
     uint2 hi;
     DescriptorHandle<Texture2D<uint>> viewIds;
@@ -44,7 +44,7 @@ void csViews() {
 void add(uint2 xy, uint i, StepRef ref, out float4 ow, out float4 s, out uint4 raw) {
     raw = uint4(0u);
     if (ref.overlay != nullptr) raw = ref.overlay[i];
-    View view = {ref.samples, ref.records, ref.ow, ref.s, ref.edge};
+    View view = {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge};
     float3 radiance;
     contribution(view, xy, unpackOverlay(raw), ow, radiance);
     s = float4(radiance, 1);
