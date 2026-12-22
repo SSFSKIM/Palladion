@@ -46,6 +46,7 @@
 #include "calibrate_plan.h"
 #include "check_corpus.h"
 #include "frame_admit.h"  // graph/check: HeldOthers
+#include "harness.h"      // graph/check: timed_waits
 #include "plan_charge.h"
 #include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/check/calibrate_io.h"
@@ -276,16 +277,17 @@ check::RunExecution attempt(gpu::Device& dev, Rig& r, const std::string& name, c
   return x;
 }
 
-/// One execution, taken whole (N3's take.h): an attempt whose filler waited for room is void and re-taken, said on a
-/// line, and a failed one is the execution's error by name.
+/// One execution, taken whole and never again (N3's take.h): a failed one is the execution's error by name, and so is
+/// one whose filler waited for room, on a device that runs without validation (harness.h, timed_waits).
 check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake = nullptr,
                             std::optional<std::size_t>* committed = nullptr) {
   check::Taken<check::RunExecution> t = check::take<check::RunExecution>(name, [&](std::uint64_t& waits) {
-    check::RunExecution x = attempt(dev, r, name, awake, committed, waits);
+    std::uint64_t waited = 0;
+    check::RunExecution x = attempt(dev, r, name, awake, committed, waited);
+    waits = check::timed_waits(dev, waited);
     if (!x.error.empty()) return check::Measured<check::RunExecution>::failed(x.error);
     return check::Measured<check::RunExecution>::ok(std::move(x));
   });
-  if (t.voided) std::printf("%s: %u execution(s) voided (the filler waited for room), re-taken\n", name.c_str(), t.voided);
   if (t.value) return std::move(*t.value);
   check::RunExecution failed;
   failed.error = t.error;
