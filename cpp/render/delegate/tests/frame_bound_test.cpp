@@ -93,9 +93,9 @@ TEST_F(FrameBound, ALoadSaysTheEntryWasServed) {
   fs::last_write_time(file, then);
   ASSERT_TRUE(cache.load(key, 16, 9));
   const auto served = fs::last_write_time(file);
-  EXPECT_LT(fs::file_time_type::clock::now() - served, hours(1));
+  EXPECT_TRUE(fs::file_time_type::clock::now() - served < hours(1));  // libc++ prints no file time
   ASSERT_TRUE(cache.load(key, 16, 9));
-  EXPECT_EQ(fs::last_write_time(file), served) << "at most once an hour";
+  EXPECT_TRUE(fs::last_write_time(file) == served) << "at most once an hour";
   EXPECT_EQ(dl::bound_frame_cache(frames, 0).removed, 1u);
   EXPECT_FALSE(cache.load(key, 16, 9)) << "a miss";
   ASSERT_TRUE(cache.store(key, 16, 9, rgba)) << "and written again";
