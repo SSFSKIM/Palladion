@@ -23,6 +23,7 @@
 #include "palladion/daemon/lint/storyboard.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/frame_of.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
@@ -63,6 +64,9 @@ bool env_on(const char* name) {
 // Vulkan driver segfaulted under a static Gpu's destructor), and the daemon is crash-only, so
 // the process's end releases the device.
 Gpu& gpu() {
+  if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
+    throw JobError("this daemon draws through the frame loop (PALLADION_FRAME_PATH=loop), which makes only the chunks of "
+                   "a master so far: unset the variable for this command");
   static Gpu& g = *new Gpu;
   if (!g.device) {
 #ifdef __APPLE__
@@ -294,11 +298,10 @@ void require_frames(const dl::PackageFrames& pkg, const char* job) {
 
 // ------------------------------------------------------------------ frames into a sink
 
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const rhi::ResolvedPreset& preset, const char* job) {
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& settings, const char* job) {
   const S::Rational* rate = pkg.container().package()->frame_rate();
   if (!rate || rate->num() <= 0 || rate->den() <= 0 || rate->num() > 0xFFFFFFFFll || rate->den() > 0xFFFFFFFFll)
     throw JobError(std::string(job) + ": the package's frame rate is not one a stream can carry");
-  const auto& settings = *preset.table.settings;
   media::VideoFormat format;
   format.width = settings.output_width;
   format.height = settings.output_height;
@@ -825,7 +828,7 @@ JobReply encode_job(const JobRequest& q) {
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
-  const media::VideoFormat format = video_format(*pkg, delegate.preset(), "encode");
+  const media::VideoFormat format = video_format(*pkg, *delegate.preset().table.settings, "encode");
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
