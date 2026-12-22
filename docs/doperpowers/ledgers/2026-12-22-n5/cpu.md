@@ -115,6 +115,7 @@ median and 90th percentile by `segments × tiles` among those that differ from t
   snapshot and the display list. All 14 frames passed on x86.
 * The packages carry the schema of the engine that opens them. For schema 36 all four were built
   anew with their `scene.py --build` (`perf/c11/library`); the seven pairs passed again on x86.
+  Results: *Tile reuse*, below.
 * `same_key_tile_ns / tile_sum_ns` is the share of tile time in tiles whose key the frame before
   already holds. It bounds the saving. A hit still pays for geometry, lists, its key and a copy.
 * `whole_frame_same=1` marks a frame where every key matches, so one lookup could serve it all.
@@ -204,3 +205,77 @@ above, but for `linearity`: 14,000 pixels for 13,940, and 585 over one code for 
 What it does not cure is a vertex itself far outside the view, as with the line above.
 `W-illus-flat-move` at 4K has draws beyond 4,096 px, so the benchmark holds the historical prototype
 to F without the last map, and P to F with it.
+
+## Tile reuse
+
+Child R's half for this executor. The workers of one stream share a `CpuReuse`, which holds one
+finished step: of those that have finished, the one that started last. `sizes` lists a new step's
+tiles as before and makes each tile's key. Where the held step has the same key at that position,
+with as many entries and the same flags, the record is copied with the current draw indices;
+otherwise the tile is drawn. A step owns all its words, so nothing refers to an older one, and the
+held step pins no description. No step waits for another. A later shutter step finds an earlier one
+of its frame when that has finished. `CpuReuse::Mode::Check` also draws every tile it would copy and
+throws if a word differs.
+
+**Cost and saving on the L4's host CPU** (`n5-cpu-pairs` at `65e2dc821`, run
+`20261222-053849-advisor-635-gate-65e2dc8-64162`; one thread, medians of 15 laps, ms). This run
+precedes reuse. It gives the time lying in tiles the frame before holds, which bounds the saving.
+
+| Frame | tiles, same key | with keys | without | geometry | tiles | in same-key tiles |
+|---|---|---|---|---|---|---|
+| `linearity` 1203, median | 127, 121 | 1.28 | 1.24 | 0.25 | 0.99 | 0.89 |
+| `linearity` 2163, p90 | 523, 523 | 3.62 | 3.50 | 0.50 | 3.05 | 3.05 |
+| `recap` 604, median | 854, 810 | 8.05 | 7.81 | 1.22 | 6.73 | 6.36 |
+| `recap` 899, p90 | 1248, 1222 | 12.95 | 12.58 | 2.11 | 10.72 | 9.87 |
+| `projectile` 1474, median | 790, 735 | 6.51 | 6.32 | 0.95 | 5.49 | 5.29 |
+| `projectile` 2628, p90 | 1368, 1326 | 11.11 | 10.80 | 1.65 | 9.34 | 9.16 |
+| `illustration` 173, median | 4641, 611 | 47.9 | 46.4 | 8.25 | 38.9 | 0.09 |
+
+**Which earlier step.** A simulation replayed the four videos' tile keys with 16 workers and a window
+of 26 frames started in order. The newest finished frame saves 69, 92, 78 and 8% of the tile time
+(`linearity`, `projectile`, `recap`, `illustration`); a table of every finished frame saves 71, 93,
+83 and 8%. Looking in the newest eight adds under 0.4%. Giving each worker a run of frames, so that
+its own last frame is the neighbour, loses more in waiting than it saves.
+
+**Whole videos** (`pld-n5-reuse copy`, `palladion-eng1`, a shared host; a thread's CPU time per
+changed frame, eight workers taking frames in order; for direction, not a result). "Without" writes
+no keys. Both keep outlines.
+
+| Video | tiles copied | 1080p without | with | 4K without | with |
+|---|---|---|---|---|---|
+| `linearity` | 75% | 0.96 ms | 0.43 | 1.67 | 0.76 |
+| `projectile` | 93% | 3.37 | 0.87 | 5.55 | 1.42 |
+| `recap` | 88% | 3.97 | 1.41 | 6.17 | 2.17 |
+| `illustration` | 22% (38% at 4K) | 23.9 | 22.6 | 37.9 | 36.6 |
+
+With 16 workers the shares copied fall by at most three points. In the frame pairs (`loop`, one
+thread) a median `projectile` frame falls from 2.94 ms without keys to 0.65, of which geometry is
+0.42; `illustration` 173, where almost nothing repeats, rises from 21.3 to 22.0. `n5-cpu-pairs` now
+times this arm too (`reuse_ns`).
+
+**Keys are written always.** Stopping them for a while when too little was copied was built and
+measured in six settings (decide after 4 to 16 lookups, pause for 8 to 96 frames). Of the time
+without reuse, it gained at most 2% on `illustration` and cost up to 4% on `linearity`, because
+stretches that repeat begin again during the pause. The most that writing them can lose is their own 3%, in a stream where
+everything moves.
+
+**Bytes a frame keeps** (directory, records and paints; mean, largest):
+
+| Video | 1080p | 4K |
+|---|---|---|
+| `linearity` | 0.28, 0.35 MB | 0.95, 1.12 MB |
+| `projectile` | 0.41, 0.56 | 1.23, 1.55 |
+| `recap` | 0.40, 0.60 | 1.21, 1.64 |
+| `illustration` | 1.92, 1.98 | 4.07, 4.17 |
+
+**Checks** (`palladion-eng1`, x86, release):
+
+* `pld-n5-reuse` over the four videos, 4,479 changed frames: every frame with reuse is the bytes of
+  the frame drawn in full. This holds as shipped and in `Check`, at 1080p and 4K, and at 1080p with
+  the held step dropped before every fifth frame. Tiles were copied in every run. The 18 example
+  scenes pass in `Check` at 1080p (3,226 changed frames). The job is `n5-reuse`.
+* Unit tests alter one frame in eleven ways (recoloured, inserted, removed, reordered, faded to zero
+  and back, moved by 1/256 unit, another fill rule, mirrored, newly opaque and back) and compare with
+  F. They also cover forgetting, other extents and tolerances, frames that finish out of order, and
+  shutter steps. With the key comparison, the draw indices, the order of finishing or the
+  recomputation taken out, one or more of them fail.

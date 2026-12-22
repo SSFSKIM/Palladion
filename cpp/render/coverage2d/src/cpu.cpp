@@ -225,6 +225,7 @@ struct Entry {  // a tile entry with what its coverage reads, so a tile's work t
   uint8_t rule;
   bool opaque, edged;
 };
+inline uint32_t entry_flags(const Entry& e) { return e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0; }
 
 // a tile's edged entry being computed
 struct EE {
@@ -255,6 +256,7 @@ struct Scratch {
   std::vector<uint32_t> region;
   size_t entries = 0;  // of the draws this worker binned
   size_t strokes = 0, built = 0;
+  size_t copied = 0;  // tiles taken from an earlier step
   StrokePlan plan;
   std::vector<curve::Point> fb;
   std::vector<curve::Segment> raw;
@@ -263,6 +265,25 @@ struct Scratch {
   std::vector<int32_t> backdrop;
   std::vector<std::pair<uint32_t, uint32_t>> pairs;
 };
+
+// The earlier step's record of this tile if it is proven to be the one these
+// entries give, but for the draw indices; else empty.
+Record held(const CpuStep& from, size_t tile, const Key& key, std::span<const Entry> entries) {
+  const auto v = from.view();
+  if (v.index[tile].key != key || key == Key{}) return {};
+  const Record r = v.tile(tile);
+  if (r.empty() || r[0] != entries.size()) return {};
+  const uint32_t* e = r.data() + 2 + (r[1] ? 8 : 0);
+  for (const auto& now : entries)
+    if ((*e++ & ~kIndexMask) != entry_flags(now)) return {};
+  return r;
+}
+
+void copy_held(Record from, std::span<const Entry> entries, uint32_t* to) {
+  std::memcpy(to, from.data(), from.size_bytes());
+  to += 2 + (from[1] ? 8 : 0);
+  for (const auto& e : entries) *to++ = e.draw | entry_flags(e);
+}
 
 }  // namespace
 
@@ -449,12 +470,9 @@ struct CpuExecutor::Impl {
     return key;
   }
 
-  // seed: null without keys
-  void coverage(int ti, int TX, int W, int H, const Key* seed, Scratch& s, Index& index) {
+  void coverage(int ti, int TX, int W, int H, std::span<const Entry> entries, Scratch& s, Index& index) {
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
-    const auto entries = surviving(ti, TX);
-    if (seed) index.key = tile_key(*seed, tx, ty, entries);
     // the in-frame pixels of the tile, per row
     const int wcols = std::min(kTile, W - tx * kTile), hrows = std::min(kTile, H - ty * kTile);
     const uint16_t colmask = uint16_t((1u << wcols) - 1);
@@ -555,9 +573,7 @@ struct CpuExecutor::Impl {
     words.push_back(s.ee.size() >= 2 ? kHasComplex : 0);
     if (s.ee.size() >= 2)
       for (int r = 0; r < 16; r += 2) words.push_back(twice[r] | (uint32_t(twice[r+1]) << 16));
-    for (const auto& e : entries) {
-      words.push_back(e.draw | (e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0));
-    }
+    for (const auto& e : entries) words.push_back(e.draw | entry_flags(e));
     size_t tab = words.size();
     words.resize(checked(tab + s.ee.size() * 8));
     for (const EE& ee : s.ee) {
@@ -937,7 +953,8 @@ struct CpuExecutor::Impl {
   }
 
   void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
-             const CpuResources& resources, CpuStep& out, CpuProfile* profile) {
+             const CpuResources& resources, const CpuStep* from, bool check, CpuStep& out,
+             CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
@@ -1136,18 +1153,36 @@ struct CpuExecutor::Impl {
     const Key seed = keyed ? frame_seed(W, H, tolerance, sxq, syq, pos) : Key{};
     out.index_.resize(NT);
     owner.resize(NT);
-    for (auto& s : scratch) s.region.clear();
+    for (auto& s : scratch) s.region.clear(), s.copied = 0;
+    if (from && !(keyed && from->keyed_ && from->width_ == W && from->height_ == H)) from = nullptr;
     if (keyed) {
       size_empty_keys(TX, TY);
-      for (size_t t = 0; t < NT; ++t)  // coverage writes the busy tiles' own
+      for (size_t t = 0; t < NT; ++t)  // the busy tiles write their own
         for (size_t l = 0; l < seed.size(); ++l) out.index_[t].key[l] = seed[l] + empty_keys[t][l];
     }
     pool.parallel_for(int(busy), [&](int k, int tid) {
       int t = order[k];
-      owner[t] = tid;
       Clock::time_point tile;
       if (profile) tile = Clock::now();
-      coverage(t, TX, W, H, keyed ? &seed : nullptr, scratch[tid], out.index_[t]);
+      auto& s = scratch[tid];
+      auto& ix = out.index_[t];
+      const auto entries = surviving(t, TX);
+      if (keyed) ix.key = tile_key(seed, t % TX, t / TX, entries);
+      const Record old = from ? held(*from, size_t(t), ix.key, entries) : Record{};
+      if (old.empty() || check) coverage(t, TX, W, H, entries, s, ix);
+      if (old.empty()) owner[t] = tid;
+      else {
+        if (check) {
+          std::vector<uint32_t> copy(old.size());
+          copy_held(old, entries, copy.data());
+          if (!std::ranges::equal(copy, std::span(s.region).subspan(ix.offset)))
+            throw std::logic_error("coverage2d: a reused tile differs");
+          s.region.resize(ix.offset);
+        }
+        owner[t] = -1;  // pack copies it from the earlier step
+        ix.length = uint32_t(old.size());
+        ++s.copied;
+      }
       if (profile) profile->tile_ns[t] = nanos(tile);
     });
 
@@ -1171,12 +1206,15 @@ struct CpuExecutor::Impl {
       for (uint32_t c : band_busy[size_t(r)]) {  // an empty tile's offset stays zero
         const size_t t = size_t(r) * size_t(TX) + c;
         auto& ix = out.index_[t];
-        std::memcpy(out.words_.get() + targets[t], scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
+        uint32_t* to = out.words_.get() + targets[t];
+        if (owner[t] < 0) copy_held(from->view().tile(t), surviving(int(t), TX), to);
+        else std::memcpy(to, scratch[owner[t]].region.data() + ix.offset, size_t(ix.length) * 4);
         ix.offset = targets[t];
       }
     };
     if (at >= 65536) pool.parallel_for(TY, pack);
     else for (int r = 0; r < TY; ++r) pack(r, 0);
+    for (const auto& s : scratch) out.reused_ += s.copied;
     if (profile) {
       profile->pack_ns = nanos(start);
       start = Clock::now();
@@ -1196,23 +1234,55 @@ CpuExecutor::CpuExecutor(int threads, std::shared_ptr<OutlineStore> outlines)
     : impl_(std::make_unique<Impl>(threads, std::move(outlines))) {}
 CpuExecutor::~CpuExecutor() = default;
 
+namespace {
+size_t retained(const CpuStep& s) {
+  const auto b = s.bytes();
+  return b.index + b.words + b.paint;
+}
+}  // namespace
+
+CpuReuse::Turn CpuReuse::begin() {
+  std::lock_guard lock(mutex_);
+  return {++begun_, newest_};
+}
+
+void CpuReuse::finished(uint64_t number, std::shared_ptr<const CpuStep> step) {
+  std::lock_guard lock(mutex_);
+  if (number < newest_number_) return;
+  newest_number_ = number;
+  newest_.swap(step);  // the old one is freed outside the lock
+}
+
+void CpuReuse::clear() {
+  std::shared_ptr<const CpuStep> old;
+  std::lock_guard lock(mutex_);
+  old = std::exchange(newest_, nullptr);
+}
+
+size_t CpuReuse::bytes() const {
+  std::lock_guard lock(mutex_);
+  return newest_ ? retained(*newest_) : 0;
+}
+
 struct CpuFrame::Impl {
   struct Slot {
     std::once_flag once;
     std::atomic<bool> ready{false};
-    CpuStep value;
+    std::shared_ptr<const CpuStep> value;
   };
   std::shared_ptr<const scene::FrameDescription> frame;
   int width, height;
   float tolerance;
   Keys keys;
   CpuResources resources;
+  std::shared_ptr<CpuReuse> reuse;
   std::unique_ptr<Slot[]> steps;
   std::atomic<size_t> retained{0};
 };
 
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
-                   CpuResources resources, float tolerance, Keys keys) : impl_(std::make_unique<Impl>()) {
+                   CpuResources resources, float tolerance, Keys keys,
+                   std::shared_ptr<CpuReuse> reuse) : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
   impl_->frame = std::move(f);
@@ -1221,6 +1291,7 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
   impl_->tolerance = tolerance;
   impl_->keys = keys;
   impl_->resources = std::move(resources);
+  if (keys == Keys::Write) impl_->reuse = std::move(reuse);
 }
 
 CpuFrame::~CpuFrame() = default;
@@ -1231,22 +1302,25 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
   if (!overlay) throw std::invalid_argument("coverage2d: missing overlay step");
   auto& slot = f.steps[step];
   std::call_once(slot.once, [&] {
-    CpuStep value;
-    value.keyed_ = f.keys == Keys::Write;
-    worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources, value, profile);
-    f.retained += value.index_.capacity()*sizeof(Index) + size_t(value.word_count_)*sizeof(uint32_t)
-                  + value.paints_.capacity()*sizeof(Paint);
-    slot.value = std::move(value);
+    auto value = std::make_shared<CpuStep>();
+    value->keyed_ = f.keys == Keys::Write;
+    CpuReuse::Turn turn{};
+    if (f.reuse) turn = f.reuse->begin();
+    worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
+                        turn.from.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check, *value, profile);
+    f.retained += retained(*value);
+    slot.value = value;
+    if (f.reuse) f.reuse->finished(turn.number, std::move(value));
     slot.ready.store(true, std::memory_order_release);
   });
-  return slot.value;
+  return *slot.value;
 }
 
 const CpuStep& CpuFrame::prepared(size_t step) const & {
   if (step >= impl_->frame->overlay.size()) throw std::out_of_range("coverage2d: no such step");
   const auto& slot = impl_->steps[step];
   if (!slot.ready.load(std::memory_order_acquire)) throw std::logic_error("coverage2d: step not prepared");
-  return slot.value;
+  return *slot.value;
 }
 
 size_t CpuFrame::retained_bytes() const {

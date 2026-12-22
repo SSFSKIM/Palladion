@@ -95,22 +95,25 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
   if (guarded) guard.begin();
   for (int lap = 0; lap < std::max(laps, 1); ++lap) {  // check runs the same code, and reports no time
     // The worker, and the store if it has one, come from the frame before.
-    auto build = [&](Keys keys, bool keep, CpuProfile* profile, auto&& read) {
+    auto build = [&](Keys keys, bool keep, CpuProfile* profile, auto&& read, std::shared_ptr<CpuReuse> reuse = nullptr) {
       CpuExecutor by(1, keep ? std::make_shared<OutlineStore>() : nullptr);
-      CpuFrame last(before, kWidth, kHeight, resources, .05f, keys);
+      CpuFrame last(before, kWidth, kHeight, resources, .05f, keys, reuse);
       last.sizes(0, by);
-      CpuFrame frame(now, kWidth, kHeight, resources, .05f, keys);
+      CpuFrame frame(now, kWidth, kHeight, resources, .05f, keys, reuse);
       const auto start = Clock::now();
       const auto& step = frame.sizes(0, by, profile);
       const auto ns = elapsed(start);
       read(step);
       return ns;
     };
-    // kept outlines with keys, the same without keys, no store with keys
-    uint64_t ns[3];
-    for (int i = 0; i < 3; ++i) {
-      const int arm = (lap + i) % 3;
-      ns[arm] = build(arm == 1 ? Keys::Skip : Keys::Write, arm != 2, nullptr, [](auto&) {});
+    // kept outlines with keys, the same without keys, no store with keys,
+    // and the first with the tiles the frame before holds copied
+    uint64_t ns[4];
+    for (int i = 0; i < 4; ++i) {
+      const int arm = (lap + i) % 4;
+      ns[arm] = build(arm == 1 ? Keys::Skip : Keys::Write, arm != 2, nullptr, [&](const CpuStep& step) {
+        require(step.reused() == (arm == 3 ? same : 0), "wrong number of reused tiles");
+      }, arm == 3 ? std::make_shared<CpuReuse>() : nullptr);
     }
     CpuProfile p, f;
     uint64_t all = 0, hit = 0;
@@ -126,7 +129,7 @@ void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, s
     require(p.strokes == f.strokes && f.outlines_built == f.strokes && f.strokes <= strokes, "wrong stroke count");
     if (lap == 0) label() << " expanded_strokes=" << p.strokes << " outlines_built=" << p.outlines_built << '\n';
     if (!timed) continue;
-    label() << " lap=" << lap << " sizes_ns=" << ns[0] << " keyless_ns=" << ns[1] << " no_store_ns=" << ns[2]
+    label() << " lap=" << lap << " sizes_ns=" << ns[0] << " keyless_ns=" << ns[1] << " no_store_ns=" << ns[2] << " reuse_ns=" << ns[3]
             << " geometry_ns=" << p.geometry_ns << " no_store_geometry_ns=" << f.geometry_ns << " lists_ns=" << p.lists_ns
             << " tiles_ns=" << p.tiles_ns << " pack_ns=" << p.pack_ns << " key_replay_ns=" << p.key_replay_ns
             << " tile_sum_ns=" << all << " same_key_tile_ns=" << hit << '\n';

@@ -12,4 +12,7 @@ set_target_properties(pld-n5-cpu-pairs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CM
 add_executable(pld-n5-outlines tests/outline_scenes.cpp)
 target_link_libraries(pld-n5-outlines PRIVATE pld_coverage2d_cpu pld_render_tier0_overlay)
 set_target_properties(pld-n5-outlines PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(pld-n5-reuse tests/reuse_scenes.cpp)
+target_link_libraries(pld-n5-reuse PRIVATE pld_coverage2d_cpu)
+set_target_properties(pld-n5-reuse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include(tests/cpu_bench.cmake)
