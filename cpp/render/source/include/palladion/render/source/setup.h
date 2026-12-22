@@ -32,9 +32,12 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
                                                          gpu::Device&,
                                                          const std::function<void(schema::PresetT&)>& change = {});
-// Every pipeline of the registry, compiled: the slow part, and the same for every preset. On so many threads; 0 is as many
-// as help on the device's class and this host.
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, gpu::Device&, std::uint32_t threads = 0);
+// Every pipeline a job of the preset can use, compiled: the slow part, and the same for two presets that choose the same
+// groups. `base`: a set of this device's whose pipelines are taken where it has them. On so many threads; 0 is as many as
+// help on the device's class and this host.
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
+                                                       gpu::Device&, const graph::Pipelines* base = nullptr,
+                                                       std::uint32_t threads = 0);
 
 // Whose frames these are. The registry's content is the shader pack. The colour code has no hash of its own yet, so the
 // engine's build stands for it: two builds never share an epoch or a colour configuration.

@@ -3489,6 +3489,33 @@ TEST(Threading, PipelinesWarmedOnAnyNumberOfThreadsAreTheSameSet) {
   }
 }
 
+TEST(Threading, PipelinesWarmedForAPresetAreThoseOfItsGroups) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  Registry more(*w.snapshot());
+  Implementation other = *more.implementation("t.tint", "t.tint");
+  other.id = other.group = "t.tint.other";
+  ASSERT_TRUE(more.add_implementation(std::move(other)));
+  fused(more, "t.fuse.chosen", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  fused(more, "t.fuse.other", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint.other", 0}});
+  const std::shared_ptr<const RegistrySnapshot> B = more.freeze();
+  std::string e;
+  const auto all = Pipelines::warm(*B, w.td->device(), nullptr, &e);
+  ASSERT_TRUE(all) << e;
+  const auto set = Pipelines::warm(*B, w.td->device(), all.get(), &e, 1, &pr);
+  ASSERT_TRUE(set) << e;
+  EXPECT_EQ(set->created(), 0u);
+  std::set<std::string> left;
+  for (const auto& i : B->implementations())
+    if (all->of(*i) && !set->of(*i)) left.insert(i->id);
+  for (const FusedForm* f : B->fused_forms())
+    if (all->of(*f) && !set->of(*f)) left.insert(f->id);
+  EXPECT_EQ(left, (std::set<std::string>{"t.fuse.other", "t.tint.other"}));
+  World apple(true, DeviceClass::AppleTile);
+  EXPECT_FALSE(Pipelines::warm(*apple.snapshot(), apple.td->device(), nullptr, &e, 1, &pr));
+  EXPECT_NE(e.find("another device class"), std::string::npos) << e;
+}
+
 /// A device that refuses two pipelines, by label, and the earlier one only once the later was refused.
 class RefusingDevice final : public CountingDevice {
  public:

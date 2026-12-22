@@ -9,6 +9,7 @@
 #include <thread>
 #include <type_traits>
 
+#include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 
 namespace palladion::graph {
@@ -89,15 +90,17 @@ gpu::PassEncoder* RecordContext::open() const {
 }
 
 std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registry, gpu::Device& device, const Pipelines* base,
-                                                 std::string* error, std::uint32_t threads) {
+                                                 std::string* error, std::uint32_t threads, const ResolvedPreset* preset) {
   const auto fail = [&](std::string m) -> std::shared_ptr<const Pipelines> {
     if (error) *error = std::move(m);
     return nullptr;
   };
   if (base && base->device_ != &device) return fail("the base set was warmed on another device");
+  const gpu::DeviceClass cls = device.deviceClass();
+  if (preset && gpu_class(preset->table.device_class) != cls)
+    return fail("preset '" + preset->table.name + "' was resolved for another device class than " + gpu::className(cls));
   auto out = std::make_shared<Pipelines>();
   out->device_ = &device;
-  const gpu::DeviceClass cls = device.deviceClass();
   struct Item {
     std::pair<std::string, std::string> name;
     const Executable* exec;
@@ -125,14 +128,16 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
     for (std::size_t k = 0; k < e.pipelines.size(); ++k) todo.push_back({items.size(), k, nullptr});
     items.push_back(std::move(i));
   };
+  const auto chosen = [&](std::string_view kind, std::string_view group) { return !preset || preset->group(kind) == group; };
   for (const auto& ip : registry.implementations()) {
     const Implementation& i = *ip;
-    if (!i.runs_on(cls)) continue;
+    if (!i.runs_on(cls) || !chosen(i.kind, i.group_id())) continue;
     if (!std::all_of(i.needs.begin(), i.needs.end(), [&](const Need& n) { return n.holds(device.facts()); })) continue;
     add(ip, i.exec, i.kind, i.id);
   }
   for (const auto& [fid, f] : registry.fused_)
-    if (f->runs_on(cls)) add(f, f->exec, "", f->id);
+    if (f->runs_on(cls) && std::ranges::all_of(f->chain, [&](const ChainLink& l) { return chosen(l.kind, l.group); }))
+      add(f, f->exec, "", f->id);
 
   // Threads take the next one in order, so when one is refused every earlier one has been taken, and is finished.
   std::atomic<std::size_t> next{0};

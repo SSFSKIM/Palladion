@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -42,9 +43,10 @@ constexpr auto kSettles = 60s;
 struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::shared_ptr<const graph::RegistrySnapshot> registry;
-  // Being made since the first request, which is a plan: beside the frames' keys. Asked for by make(), before anything is
-  // drawn. The process's end waits for no thread of it (palladiond.cpp).
-  std::shared_future<std::shared_ptr<const graph::Pipelines>> pipelines;
+  // By the groups a preset chose, being made since the first request for one, which is a plan: beside the frames' keys.
+  // Asked for by make(), before anything is drawn. The process's end waits for no thread of it (palladiond.cpp).
+  using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
+  std::map<std::string, Pipelines> pipelines;
 #ifdef PLD_LOOP_ENCODER
   std::shared_ptr<media::LoopEncoderHost> host;
   std::shared_ptr<media::LoopEncoder> encoder;
@@ -89,21 +91,32 @@ void tell_errors(const gpu::Device& device, std::uint64_t before) {
     if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
 }
 
-// Starts the pipelines, or starts them again where that failed: the driver's reason is in the log, since the request
+// A preset's pipelines: started, or started again where that failed. The driver's reason is in the log, since the request
 // that meets the failure may count its errors from after it.
-void warm(LoopGpu& g) {
-  if (g.pipelines.valid() && g.pipelines.wait_for(0s) == std::future_status::ready) try {
-      g.pipelines.get();
-    } catch (const std::exception&) {
-      g.pipelines = {};
-    }
-  if (g.pipelines.valid()) return;
-  g.pipelines = std::async(std::launch::async, [&g] {
+LoopGpu::Pipelines warm(LoopGpu& g, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
+  std::string groups;
+  for (const auto& i : preset->table.implementations) groups += i.node + "=" + i.group + ";";
+  // Where they are there; null while they are made, or where that failed.
+  const auto made_by = [](const LoopGpu::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
+    if (p.wait_for(0s) == std::future_status::ready) try {
+        return p.get();
+      } catch (const std::exception&) {
+      }
+    return nullptr;
+  };
+  if (const auto it = g.pipelines.find(groups);
+      it != g.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
+    return it->second;
+  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
+  for (const auto& [_, other] : g.pipelines)
+    if (!base) base = made_by(other);
+  return g.pipelines[groups] = std::async(std::launch::async, [&g, preset, base] {
     const auto start = std::chrono::steady_clock::now();
     const std::uint64_t before = g.device->errorCount();
     try {
-      auto made = source::warm_pipelines(*g.registry, *g.device);
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", made->size(), seconds_since(start));
+      auto made = source::warm_pipelines(*g.registry, *preset, *g.device, base.get());
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
+                   seconds_since(start), made->created());
       tell_errors(*g.device, before);
       return made;
     } catch (...) {
@@ -230,7 +243,7 @@ class LoopChunks final : public ChunkPath {
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = m_.backend + " " + g_.device->facts().adapter;
     m_.shutter_steps = std::max(1u, preset_->table.settings->shutter_steps);
-    warm(g_);
+    warm(g_, preset_);
   }
 
   const ChunkMaker& maker() const override { return m_; }
@@ -305,8 +318,7 @@ class LoopChunks final : public ChunkPath {
     if (!scene || scene->package_hash() != a_.package.container().package_hash)
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
     refuse_expression_surfaces(*a_.package.container().package());
-    warm(g_);
-    g_.pipelines.get();  // throws what the compile threw
+    pipelines_ = warm(g_, preset_).get();  // throws what the compile threw
     Making out;
     out.store = std::make_shared<source::PreloadedStore>(*g_.device);
     try {
@@ -339,7 +351,7 @@ class LoopChunks final : public ChunkPath {
     loop::EngineJob job;
     job.registry = g_.registry;
     job.preset = preset_;
-    job.pipelines = g_.pipelines.get();
+    job.pipelines = pipelines_;
     job.renderEpoch = m_.render_epoch;
     job.spec.window = by.window;
     job.spec.streams.push_back({s->positions(), 0});
@@ -453,6 +465,7 @@ class LoopChunks final : public ChunkPath {
   LoopGpu& g_;
   const std::uint64_t errors_;
   std::shared_ptr<const graph::ResolvedPreset> preset_;
+  std::shared_ptr<const graph::Pipelines> pipelines_;
   ChunkMaker m_;
 };
 

@@ -1,4 +1,4 @@
-// How long the frame loop's pipelines take to make on a device. Once in a process, since a driver remembers them within
+// How long the frame loop's pipelines for a master preset take to make on a device. Once in a process, since a driver remembers them within
 // one, and with a cache of the driver's that is empty where the first time ever is asked for: NVIDIA's is where
 // __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
 // `getconf DARWIN_USER_CACHE_DIR`.
@@ -31,6 +31,7 @@ int main(int argc, char** argv) try {
   const auto device = gpu::Device::create(options, &why);
   if (!device) throw std::runtime_error(why);
   const auto registry = render::source::make_registry(device->deviceClass());
+  const auto preset = render::source::make_preset("master-1080p", *registry, *device);
   std::vector<std::pair<double, std::string>> each;
   const auto start = Clock::now();
   if (how == "each") {
@@ -49,12 +50,15 @@ int main(int argc, char** argv) try {
       }
     };
     for (const auto& i : registry->implementations())
-      if (i->runs_on(device->deviceClass()) && std::ranges::all_of(i->needs, [&](const auto& n) { return n.holds(device->facts()); }))
+      if (i->runs_on(device->deviceClass()) && preset->group(i->kind) == i->group_id() &&
+          std::ranges::all_of(i->needs, [&](const auto& n) { return n.holds(device->facts()); }))
         make(i->exec);
     for (const graph::FusedForm* f : registry->fused_forms())
-      if (f->runs_on(device->deviceClass())) make(f->exec);
+      if (f->runs_on(device->deviceClass()) &&
+          std::ranges::all_of(f->chain, [&](const auto& l) { return preset->group(l.kind) == l.group; }))
+        make(f->exec);
   } else {
-    render::source::warm_pipelines(*registry, *device, std::uint32_t(std::stoul(how)));
+    render::source::warm_pipelines(*registry, *preset, *device, nullptr, std::uint32_t(std::stoul(how)));
   }
   std::printf("%s: %s: %.0f ms", device->facts().adapter.c_str(), how.c_str(), ms(start));
   std::printf(how == "each" ? " for %zu pipelines\n" : "\n", each.size());

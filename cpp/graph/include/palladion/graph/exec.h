@@ -905,6 +905,7 @@ struct FusedForm {
 
 class RegistrySnapshot;      // registry.h
 struct Implementation;       // registry.h
+struct ResolvedPreset;       // preset.h
 
 /// The pipelines of a device's implementations: an immutable value, made by an Owner before the frames that use it
 /// (the layer's threading model: Recording creates and frees nothing, so a kind's pipelines are made when its
@@ -931,9 +932,12 @@ class Pipelines {
   /// the one a single thread makes. A refusal still names the first in the registry's order; once it is seen no more are
   /// started, but those under way are finished, so the device may have counted more than one incident. What a creation
   /// throws comes out of this call.
+  /// `preset`, resolved against this registry: only what it can choose, the members of its groups and the fused forms of
+  /// them. An instance of another preset may then lack a set's pipelines, and is refused by name. So is, by this call, a
+  /// preset resolved for another device class.
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
                                                const Pipelines* base = nullptr, std::string* error = nullptr,
-                                               std::uint32_t threads = 1);
+                                               std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
   /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
   /// own entry for the kind and id. A fused form is named by kind "" and its id.
   const std::vector<gpu::Pipeline*>* of(std::string_view kind, std::string_view id) const;

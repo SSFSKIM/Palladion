@@ -59,12 +59,13 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   return std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
 }
 
-std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry, gpu::Device& device,
-                                                       std::uint32_t threads) {
+std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot& registry,
+                                                       const graph::ResolvedPreset& preset, gpu::Device& device,
+                                                       const graph::Pipelines* base, std::uint32_t threads) {
   // On Metal two pipelines of one module wait for each other's compile, and nobody has timed it.
   if (!threads) threads = device.deviceClass() == gpu::DeviceClass::AppleTile ? 1 : std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
   std::string why;
-  auto pipelines = graph::Pipelines::warm(registry, device, nullptr, &why, threads);
+  auto pipelines = graph::Pipelines::warm(registry, device, base, &why, threads, &preset);
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }
@@ -79,7 +80,7 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   loop::EngineJob job;
   job.registry = make_registry(device.deviceClass(), parts);
   job.preset = make_preset(preset, *job.registry, device, change);
-  job.pipelines = warm_pipelines(*job.registry, device);
+  job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);
   return job;
 }
