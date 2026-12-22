@@ -87,6 +87,35 @@ TEST(JobsGpu, ASheetOfANarrowPortraitIsRefused) {
   EXPECT_TRUE(fs::exists(out));
 }
 
+TEST(JobsGpu, ASheetOfNamedFramesHasThemInOrderEachOverItsCaption) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  auto side = [&](bool captions) {
+    const fs::path out = daemon.dir / "sheet.png";
+    const std::vector<std::int64_t> frames = {4, 1};
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 12, 4, 160,
+                                         hash.c_str(), true, &frames, captions, 13));
+    const auto* r = daemon.call<W::SheetReply>("sheet", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ((std::vector<std::int64_t>(r->frames()->begin(), r->frames()->end())), frames);
+    std::ifstream f(out, std::ios::binary);
+    const std::string png(std::istreambuf_iterator<char>(f), {});
+    auto u32 = [&](std::size_t at) {
+      std::uint32_t v = 0;
+      for (std::size_t k = 0; k < 4; ++k) v = v << 8 | static_cast<unsigned char>(png.at(at + k));
+      return v;
+    };
+    return std::pair{u32(16), u32(20)};  // IHDR's width and height
+  };
+  const auto plain = side(false), captioned = side(true);
+  EXPECT_EQ(plain, (std::pair{4u + 2 * 164, 4u + 94}));
+  EXPECT_EQ(captioned.first, plain.first);
+  EXPECT_GT(captioned.second, plain.second);
+}
+
 TEST(JobsGpu, AnOutputLargerThanTheDeviceAllowsIsAJobError) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;

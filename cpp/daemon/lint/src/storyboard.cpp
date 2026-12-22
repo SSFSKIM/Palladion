@@ -4,11 +4,13 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <tuple>
 
 #include "elements.h"
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/lint/moments.h"
+#include "speech.h"
 #include "sweep.h"
 
 namespace palladion::daemon::lint {
@@ -84,7 +86,7 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
     }
     // Its letters as nodes: which are on screen, and of a slot with choices, which one.
     std::vector<std::pair<double, std::string>> chosen;
-    bool live = false;
+    bool live = false, known = true;
     std::size_t on = 0;
     std::uint32_t top = 0;
     for (std::uint32_t g : glyphs) {
@@ -92,10 +94,7 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
       const eval::EvaluatedNode& x = s.nodes[g];
       const bool choice = glyph.alternates() && glyph.alternates()->size();
       live |= choice;
-      if (!shown(x) || x.bounds.empty()) {
-        on += choice;  // an empty slot is as shown as it will be
-        continue;
-      }
+      if (!shown(x) || x.bounds.empty()) continue;
       if (!on || x.bounds.max[1] > s.nodes[top].bounds.max[1] || s.nodes[top].bounds.empty()) top = g;
       ++on;
       std::uint32_t from = glyph.source_start(), to = glyph.source_end();
@@ -103,16 +102,19 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
         const S::GlyphAlt* a = glyph.alternates()->Get(std::uint32_t(k) - 1);
         from = a->source_start(), to = a->source_end();
       }
-      chosen.emplace_back(x.bounds.min[0], from < to && to <= source.size() ? source.substr(from, to - from) : "?");
+      const bool here = from < to && to <= source.size();
+      known &= here;
+      chosen.emplace_back(x.bounds.min[0], here ? source.substr(from, to - from) : "");
     }
     if (chosen.empty()) continue;
-    std::string words = source;
-    if (live) {
+    std::string words = known || !live ? source : e.name(i);  // no telling which digits: its name
+    if (live && known) {
       std::stable_sort(chosen.begin(), chosen.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
       words.clear();
       for (const auto& c : chosen) words += c.second;
     }
-    add(top, words, on < glyphs.size() ? " (part)" : "");
+    // A live number leaves the slots it has no use for empty (its sign, a higher digit).
+    add(top, words, !live && on < glyphs.size() ? " (part)" : "");
   }
   for (const auto& [text, m] : morphs) add(m.first, source_of(*e.nodes[text]), m.second ? "" : " (changing)");
   std::stable_sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) {
@@ -123,19 +125,60 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
   return out;
 }
 
+// Labels of the clips the SDK adds of its own (palladion/timeline/presence.py): one shows or hides
+// an element, and is called so in the table; the other only orders the painting.
+constexpr const char *kPresence = "presence", *kPlacement = "placement", *kShown = "shown", *kHidden = "hidden";
+
 struct Action {
-  std::int64_t start, end;
-  std::string label, where;
+  std::int64_t start, end;  // frames
+  std::string label, where, cue;
   std::vector<std::string> elements;
 };
 
 // One per action the script wrote: the intervals that hold clips, those of one line, label and
 // span together (an animation of ten labels is one).
-std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg) {
+std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const eval::SceneEvaluator& evaluator,
+                            const Speech& speech) {
   const S::Composition& c = *pkg.composition();
   const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
   if (!solved || !c.tracks() || !c.timing() || !c.timing()->intervals()) return {};
-  std::map<std::tuple<std::int64_t, std::int64_t, std::string, std::string>, std::vector<std::string>> by;
+  const auto& intervals = *c.timing()->intervals();
+  const eval::FrameGrid& grid = evaluator.grid();
+
+  // What the script pinned to a spoken word: an interval's start or end held at one offset from a
+  // narration's start, which is a word's, rounded to a frame as the SDK rounds it (Scene.frame_offset).
+  std::map<std::pair<std::uint32_t, bool>, std::string> pins;  // an interval and whether its end -> the word
+  if (const auto* constraints = c.timing()->constraints())
+    for (const S::Constraint* k : *constraints) {
+      if (k->lo() != k->hi() || !k->a() || !k->b() || k->a()->kind() != S::TimeAnchorKind::IntervalStart ||
+          (k->b()->kind() != S::TimeAnchorKind::IntervalStart && k->b()->kind() != S::TimeAnchorKind::IntervalEnd))
+        continue;
+      const auto n = std::find_if(speech.clips.begin(), speech.clips.end(),
+                                  [&](const Speech::Clip& x) { return x.interval == k->a()->index(); });
+      if (n == speech.clips.end()) continue;
+      const std::int64_t frame = grid.frame_start(1) - grid.frame_start(0);
+      const auto w = std::find_if(n->words.begin(), n->words.end(), [&](const Speech::Word& x) {
+        return (2 * (x.t0 - n->start) + frame) / (2 * frame) * frame == k->lo();
+      });
+      const std::string to = w != n->words.end() ? "\"" + std::string(w->word) + "\"" + (n->measured || !speech.measured() ? "" : " (its time estimated)")
+                             : k->lo() == 0      ? "the narration's start"
+                                                 : "";
+      if (!to.empty()) pins[{k->b()->index(), k->b()->kind() == S::TimeAnchorKind::IntervalEnd}] = to;
+    }
+  std::vector<std::int32_t> parent(intervals.size(), -1);
+  for (std::uint32_t i = 0; i < intervals.size(); ++i)
+    if (const auto* children = intervals.Get(i)->children())
+      for (std::uint32_t x : *children) parent[x] = std::int32_t(i);
+  // Pinned itself, or the first (for an end, the last) of a group that is.
+  auto pinned = [&](std::uint32_t interval, bool end) -> std::string {
+    auto edge = [&](std::uint32_t i) { return end ? solved->Get(i)->end() : solved->Get(i)->start(); };
+    for (std::int32_t i = std::int32_t(interval); i >= 0 && edge(std::uint32_t(i)) == edge(interval); i = parent[std::size_t(i)])
+      if (const auto p = pins.find({std::uint32_t(i), end}); p != pins.end()) return p->second;
+    return "";
+  };
+
+  std::map<std::tuple<std::int64_t, std::int64_t, std::string, std::string>, Action> by;
+  std::map<std::int64_t, eval::EvaluatedScene> at_frame;
   for (const S::Track* t : *c.tracks()) {
     if (!t->clips()) continue;
     // Named as the author made it: a letter by its text, a part of an axis by the axis.
@@ -143,18 +186,43 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg) {
     const std::uint32_t owner = e.text[node] >= 0 ? std::uint32_t(e.text[node]) : e.axes[node] >= 0 ? std::uint32_t(e.axes[node]) : node;
     const std::string name = e.name(owner);
     for (const S::Clip* clip : *t->clips()) {
-      const S::Interval* v = c.timing()->intervals()->Get(clip->interval());
+      const S::Interval* v = intervals.Get(clip->interval());
       const S::SolvedInterval* at = solved->Get(clip->interval());
       const S::Provenance* p = v->provenance() ? v->provenance() : clip->provenance();
       const std::string file = p && p->file() ? p->file()->str() : "";
-      auto& names = by[{at->start(), at->end(), v->label() ? v->label()->str() : "",
-                        file.empty() ? "" : file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line())}];
-      if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+      std::string label = v->label() ? v->label()->str() : "";
+      if (label == "AnimationBuilder") label = "animate";
+      if (label == kPlacement) continue;
+      if (label == kPresence && at->start() < evaluator.duration()) {
+        const auto [s, fresh] = at_frame.try_emplace(at->start());
+        if (fresh) s->second = evaluator.evaluate(grid.frame_start(at->start()));
+        const eval::EvaluatedNode& n = s->second.nodes[node];
+        label = n.visible && eval::opacity_shows(n.opacity) ? kShown : kHidden;
+      }
+      const std::string where = file.empty() ? "" : file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line());
+      Action& a = by.try_emplace({at->start(), at->end(), label, where}, Action{at->start(), at->end(), label, where, "", {}}).first->second;
+      if (std::find(a.elements.begin(), a.elements.end(), name) == a.elements.end()) a.elements.push_back(name);
+      if (a.cue.empty()) {
+        a.cue = pinned(clip->interval(), false);
+        if (const std::string end = a.end > a.start ? pinned(clip->interval(), true) : ""; !end.empty())
+          a.cue += (a.cue.empty() ? "ends at " : ", ends at ") + end;
+      }
     }
   }
+
+  // The SDK shows or hides an element with a clip of its own beside the animation that brings it in
+  // or takes it out; it is a row only where the script wrote nothing else.
+  auto own = [](const Action& a) { return a.label == kShown || a.label == kHidden; };
+  std::set<std::pair<std::string, std::int64_t>> written;
+  for (const auto& [key, a] : by)
+    if (!own(a)) written.insert({a.where, a.start}), written.insert({a.where, a.end});
   std::vector<Action> out;
-  for (auto& [key, names] : by)
-    out.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key), std::get<3>(key), std::move(names)});
+  for (auto& [key, a] : by) {
+    if (own(a) && written.contains({a.where, a.start})) continue;
+    if (a.cue.empty())
+      if (const Speech::Word* w = speech.at(grid.frame_start(a.start))) a.cue = "during " + std::string(w->word);
+    out.push_back(std::move(a));
+  }
   return out;
 }
 
@@ -169,6 +237,9 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   auto seconds = [&](std::int64_t frame) { return eval::FrameGrid::seconds(grid.frame_start(frame)); };
   out.frames = settled_frames(package, evaluator);
 
+  const Speech speech(pkg, [&](std::int64_t frame) { return grid.frame_start(frame); });
+  const bool spoken = speech.has_words();
+
   std::vector<std::vector<std::string>> texts(out.frames.size());
   in_parallel(out.frames.size(), [] { return 0; }, [&](std::size_t k, int) {
     texts[k] = texts_on_screen(e, evaluator.evaluate(grid.frame_start(out.frames[k])));
@@ -179,23 +250,36 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
        std::to_string(out.frames.size()) +
        " cells. A cell is the last moment before something at rest leaves or changes, so together they show everything "
        "that rests a second or longer, where it rests. Motion between them is not shown.\n\n## Pictures\n\n"
-       "| cell | frame | time | since the last | texts on screen, top to bottom |\n|--:|--:|--:|--:|---|\n";
+       "Texts are listed top to bottom, those new since the cell before in **bold**.\n\n"
+       "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " texts on screen |\n|--:|--:|--:|--:|" +
+       (spoken ? "---|" : "") + "---|\n";
   std::int64_t from = 0;
   for (std::size_t k = 0; k < out.frames.size(); ++k) {
     std::string shown_texts;
-    for (const std::string& t : texts[k]) shown_texts += (shown_texts.empty() ? "" : " · ") + cell(t, 72);
+    std::multiset<std::string> before;
+    if (k > 0) before.insert(texts[k - 1].begin(), texts[k - 1].end());
+    for (const std::string& t : texts[k]) {
+      const auto old = before.find(t);
+      shown_texts += (shown_texts.empty() ? "" : " · ") + (old == before.end() ? "**" + cell(t, 72) + "**" : cell(t, 72));
+      if (old != before.end()) before.erase(old);
+    }
     md += "| " + std::to_string(k + 1) + " | " + std::to_string(out.frames[k]) + " | " + clock(seconds(out.frames[k])) +
-          " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s | " + shown_texts + " |\n";
+          " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s | " +
+          (spoken ? cell(speech.between(grid.frame_start(from), grid.frame_start(out.frames[k])), 400) + " | " : "") + shown_texts + " |\n";
     from = out.frames[k];
   }
 
-  md += "\n## Actions\n\n| frame | time | lasts | action | line | changes |\n|--:|--:|--:|---|---|---|\n";
-  for (const Action& a : actions(e, pkg)) {
+  md += "\n## Actions\n\n";
+  if (spoken) md += "A word in quotes is one the script pinned the action to; *during* names the word being said as it starts." +
+                    std::string(speech.measured() ? "" : " The words' times are estimated, so an action pinned to one moves when the audio is made.") + "\n\n";
+  md += "| frame | time | lasts | action | line | changes |" + std::string(spoken ? " word |" : "") + "\n|--:|--:|--:|---|---|---|" +
+        (spoken ? "---|" : "") + "\n";
+  for (const Action& a : actions(e, pkg, evaluator, speech)) {
     std::string names;
-    for (std::size_t k = 0; k < std::min<std::size_t>(3, a.elements.size()); ++k) names += (k ? ", " : "") + cell(a.elements[k], 60);
+    for (std::size_t k = 0; k < std::min<std::size_t>(3, a.elements.size()); ++k) names += (k ? ", " : "") + cell(a.elements[k], 90);
     if (a.elements.size() > 3) names += " and " + std::to_string(a.elements.size() - 3) + " more";
     md += "| " + std::to_string(a.start) + " | " + clock(seconds(a.start)) + " | " + fixed(seconds(a.end) - seconds(a.start)) +
-          " s | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |\n";
+          " s | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + "\n";
   }
 
   ir::Diagnostics found;
@@ -209,7 +293,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
         if (const std::int64_t t = grid.frame_start(out.frames[k]); t >= *d.time_start && t < *d.time_end)
           cells += (cells.empty() ? "" : ", ") + std::to_string(k + 1);
     md += "- " + std::string(d.code->code) + " " + d.file + ":" + std::to_string(d.line) + ": " + d.message +
-          (cells.empty() ? " No cell shows it: render its frames.\n" : " Cells in that time: " + cells + ".\n");
+          (cells.empty() ? ". No cell shows it: render its frames.\n" : ". Cells in that time: " + cells + ".\n");
   }
   return out;
 }
