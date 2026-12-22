@@ -16,7 +16,6 @@ struct Compose {
     uint* paints;    // six words each: colour (4), keep = 1 - alpha, entity
     uint4* overlay;  // a pixel each
     uint* found;     // the check build: eight words a tile
-    DescriptorHandle<WTexture2D<uint>> ids;
     uint width;
     uint height;
     uint begin;      // the chunk's first tile, in its list
@@ -27,6 +26,7 @@ struct Compose {
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint pad;
+    DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
 
