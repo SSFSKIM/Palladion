@@ -7,7 +7,8 @@
 //   become. A text partly shown is marked `(part)`, a morph under way `(changing)`; one outside the
 //   frame, or wholly under a later opaque fill, is not on screen.
 // - Actions: a row per action of the timeline in time order: when, how long, what the script calls
-//   it, its source line, the elements it changes, and the spoken word the script pinned it to.
+//   it, its source line, the elements it changes, the spoken word the script pinned it to, and else
+//   the action whose end or start holds its start.
 // - Findings: lint's (lint.h), each with the cells in its time, or none when no cell falls in it.
 //
 // Read from the package and its evaluation alone; no device.

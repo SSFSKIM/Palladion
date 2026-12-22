@@ -6,11 +6,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <set>
 #if defined(__linux__)
 #include <sched.h>
 #endif
 
 #include "palladion/graph/key.h"
+#include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/strips.h"
@@ -40,6 +42,7 @@ struct Builders {
   tier0::ThreadPool self{1};
   tier0::StripBuilder strips{self};
   view3d::ShapeCache shapes;
+  coverage2d::CpuExecutor coverage;  // one thread of its own too; a job's stores come with its frames
 };
 Builders& builders() {
   thread_local Builders b;
@@ -290,6 +293,7 @@ void postAfterRecorded(Track& t, In& in, gpu::Serial serial, Event e) {
 struct Engine::AttRt {
   JobId job = 0;
   std::uint32_t stream = 0, pos = 0;
+  std::int32_t surface = -1;                   // of its stream's ring
   std::shared_ptr<const Described> described;  // its frame context, held from the attempt's start (S11)
   graph::InstanceContext ctx;
   std::unique_ptr<Resolver> resolver;
@@ -338,6 +342,11 @@ struct Engine::StreamRt {
   std::uint32_t index = 0, local = 0;
   std::shared_ptr<Sink> sink;
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
+  // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
+  // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
+  std::set<std::uint32_t> gave;
+  // Under eM_: why a surface's frame was released without giving it. Its commit is refused with it.
+  std::map<std::uint32_t, std::string> ungiven;
   std::mutex m;
   std::condition_variable cv;
   std::deque<Effect> q;
@@ -508,20 +517,6 @@ Engine::Over::Over(Over&&) noexcept = default;
 Engine::Over& Engine::Over::operator=(Over&&) noexcept = default;
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
-
-static std::uint64_t chunkOf(std::uint64_t bytes) {
-  if (!bytes) return 0;
-  const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
-  if (b <= (std::uint64_t(1) << 20)) return b;
-  std::uint64_t top = std::uint64_t(1) << 63;
-  while (!(b & top)) top >>= 1;
-  const std::uint64_t step = top / 8;
-  return (b + step - 1) / step * step;
-}
-
-std::uint64_t frameCharge(const gpu::Reservation& r) {
-  return chunkOf(r.scratch) + chunkOf(r.stream) + chunkOf(r.readback) + chunkOf(r.textures);
-}
 
 namespace {
 Config configFor(gpu::Device& d, const EngineOptions& o) {
@@ -846,8 +841,10 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += frameCharge(r);
-    if (most && std::max({chunkOf(r.scratch), chunkOf(r.stream), chunkOf(r.readback), chunkOf(r.textures)}) > most) return false;
+    whole += dev_.frameCharge(r);
+    // Each part is one chunk: its size is the charge of a reservation of that part alone.
+    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures})
+      if (most && dev_.frameCharge({.scratch = part}) > most) return false;
   }
   return whole <= room;
 }
@@ -973,6 +970,54 @@ void Engine::keepHolds(AttemptId att, AttRt& a, std::optional<FrameId> frame) {
     k->count = k->holds.size();
     k->charge = chargeOf(k->holds);
     kept_.emplace(att, std::move(k));
+  }
+}
+
+namespace {
+const char* stateName(gpu::SurfaceState s) {
+  switch (s) {
+    case gpu::SurfaceState::Free: return "free";
+    case gpu::SurfaceState::Held: return "held by a frame and not written";
+    case gpu::SurfaceState::Bound: return "bound and not finished";
+    case gpu::SurfaceState::Finished: return "finished by a segment that did not end well";
+    case gpu::SurfaceState::ConsumerHeld: return "the consumer's already";
+  }
+  return "in no known state";
+}
+}  // namespace
+
+// The output's surface goes to its consumer as its frame is released, which would free it: past here a commit finds it
+// the consumer's, and an attempt that never commits gets it back by ReturnSurface. Only the last instance that writes
+// the surface may give it, and only when none of that unit's segments asked for the output again, since the layer calls a
+// frame that overflowed good. A round that is retried writes it again, in a later instance or in the same frame.
+void Engine::giveSurfaces(AttRt& a, FrameId frame) {
+  if (a.surface < 0) return;
+  StreamRt& st = *streams_[a.stream];
+  const std::uint32_t index = std::uint32_t(a.surface);
+  if (st.gave.contains(index)) return;
+  for (const auto& s : a.ctx.surfaces) {
+    const UnitTrack* writer = nullptr;
+    std::string why;
+    for (std::uint32_t r = std::uint32_t(a.rounds.size()); r-- > 0 && !writer && why.empty();)
+      for (std::uint32_t u = 0; u < a.rounds[r]->units.size() && !writer && why.empty(); ++u) {
+        const auto& bound = a.rounds[r]->units[u].reservation.surfaces;
+        if (std::find(bound.begin(), bound.end(), s) == bound.end()) continue;
+        const auto named = [&] { return "unit " + std::to_string(u) + " of round " + std::to_string(r); };
+        const auto t = a.tracks.find({r, u});
+        if (t == a.tracks.end()) {
+          why = named() + " writes it again and is not recorded yet";
+          continue;
+        }
+        std::lock_guard l(t->second->m);
+        if (t->second->frame != frame) return;  // that frame's release gives it
+        if (t->second->again) why = "a segment of " + named() + " asked for the output again";
+        else writer = t->second.get();
+      }
+    if (!writer && why.empty()) why = "no unit of its attempt writes it";
+    // Refused by the layer unless this frame finished it and completed.
+    if (writer && !s->give()) why = std::string("the layer refused to give it, ") + stateName(s->state());
+    if (why.empty()) st.gave.insert(index), st.ungiven.erase(index);
+    else st.ungiven[index] = std::move(why);
   }
 }
 
@@ -1383,8 +1428,14 @@ Engine::Over Engine::takeGone() {
       ++it;
       continue;
     }
-    keepHolds(id, *it->second);  // its frame's release may still be to come (another thread's eviction)
-    ++dropping_, ++jobs_.at(it->second->job)->dropping;
+    // Its frame's release may still be to come (another thread's eviction, between the core's step and its effects). What
+    // that release would take from here is taken now: the output's holds, and the surface, which it would free ungiven.
+    AttRt& a = *it->second;
+    if (!core_.attemptDead(id) && core_.phase(id) >= Phase::Eligible)
+      for (const auto& [ru, frame] : a.frames)
+        if (frames_.contains(frame)) giveSurfaces(a, frame);
+    keepHolds(id, a);
+    ++dropping_, ++jobs_.at(a.job)->dropping;
     over.attempts.push_back(std::move(it->second));
     it = atts_.erase(it);
     admitLineage_.erase(admitLineage_.lower_bound({id, 0, 0}), admitLineage_.lower_bound({id + 1, 0, 0}));
@@ -1696,6 +1747,7 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Release: {
       std::shared_ptr<gpu::Frame> f;
+      const bool ended = dead(e.att);  // before the engine's lock (the core's comes first)
       {
         std::lock_guard l(eM_);
         if (auto it = frames_.find(e.frame); it != frames_.end()) {
@@ -1705,6 +1757,7 @@ void Engine::execSched(const Effect& e) {
         if (auto a = atts_.find(e.att); a != atts_.end()) {
           for (auto& [ru, t] : a->second->tracks)
             if (std::lock_guard tl(t->m); t->frame == e.frame) t->frameReleased = true;
+          if (f && !ended) giveSurfaces(*a->second, e.frame);
           keepHolds(e.att, *a->second, e.frame);
         }
       }
@@ -1943,7 +1996,22 @@ void Engine::execSched(const Effect& e) {
       }
       return;
     }
-    case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
+    case Effect::Kind::ReturnSurface: {
+      // The ring's state is the core's. A surface given at its frame's release and never committed comes back here,
+      // before the core can hand it to another attempt; one never given is refused by the layer and goes with its frame.
+      std::shared_ptr<Sink> sink;
+      {
+        std::lock_guard l(eM_);  // add() may be growing streams_
+        if (e.stream < streams_.size()) {
+          StreamRt& st = *streams_[e.stream];
+          if (st.gave.erase(std::uint32_t(e.value))) sink = st.sink;
+          st.ungiven.erase(std::uint32_t(e.value));
+        }
+      }
+      if (sink)
+        if (const std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(e.value))) s->released();
+      return;
+    }
     case Effect::Kind::Reclaim: {
       // Only the scheduler reclaims. Tickets post their own Room events independently of this answer.
       Event r;
@@ -1989,7 +2057,7 @@ namespace {
 // The source's description of a position, never null: what it throws, and a null return, become a refusal.
 std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
   Builders& own = builders();
-  const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: a source prepares a frame's data in its context
+  const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: a source prepares a frame's data in its context
   std::string why;
   try {
     if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
@@ -2100,7 +2168,7 @@ void Engine::execPool(const Effect& e) {
       bool ok = inst && frame;
       if (ok) {
         Builders& own = builders();
-        const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: around prepare, which runs the unit's CPU work
+        const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
         ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
       } else {
         err = "no instance or frame";
@@ -2134,8 +2202,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
 
 namespace {
 // The surface form of the plan's one Output root whose product is in a surface form, or null when there are none or
-// more than one (N3 binds InstanceContext::surfaces in the roots' order).
-const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry) {
+// more than one (N3 binds InstanceContext::surfaces in the roots' order), with which in `why`.
+const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry, std::string* why) {
   if (!d.plan) return nullptr;
   const graph::Form* found = nullptr;
   std::size_t n = 0;
@@ -2149,7 +2217,10 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
       ++n;
     }
   }
-  return n == 1 ? found : nullptr;
+  if (n == 1) return found;
+  *why = "the sink takes a surface of its ring for each frame, and the plan has " + (n ? std::to_string(n) : "no") +
+         " engine.out.surface root" + (n ? "s" : "") + " to write one";
+  return nullptr;
 }
 }  // namespace
 
@@ -2169,7 +2240,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   bool missing = false;  // its description is gone
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
-  std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
+  std::string surfaceWhy;  // the plan has no one surface root, or the ring surface does not fit it
   std::string bytesWhy;    // ... or no output of the plan is what the bytes sink reads
   if (!retry) {
     std::lock_guard cl(coreM_);
@@ -2190,6 +2261,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         rt->job = e.job;
         rt->stream = e.stream;
         rt->pos = e.pos;
+        rt->surface = surface;
         rt->described = dit->second;
         rt->resolver = std::make_unique<Resolver>(*this, e.att);
         const Described& ds = *rt->described;
@@ -2213,13 +2285,19 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         // (its planes, formats, usage or extent) fails the attempt by name below, before N3 reads a plane of it.
         Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
         // A job without a registry is left to instantiate's own refusal of it.
-        const graph::Form* form = surface >= 0 && j.job.registry ? surfaceRoot(ds, *j.job.registry) : nullptr;
-        if (sink && form)
-          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface))) {
-            const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
-            surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
-            if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
-          }
+        // Nor is a description without a plan, which is refused below.
+        if (sink && surface >= 0 && j.job.registry && ds.plan)
+          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface)))
+            if (const graph::Form* form = surfaceRoot(ds, *j.job.registry, &surfaceWhy)) {
+              const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
+              surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
+              const auto [w, h] = sink->pictureSize();
+              const Extent ours = even_extent(st ? st->output_width : 0, st ? st->output_height : 0);
+              if (surfaceWhy.empty() && w && h && (w != ours.width || h != ours.height))
+                surfaceWhy = "the sink reads pictures of " + std::to_string(w) + " x " + std::to_string(h) +
+                             ", and the job renders " + std::to_string(ours.width) + " x " + std::to_string(ours.height);
+              if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
+            }
         if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
@@ -2288,7 +2366,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
-    const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: around instantiate and retry, which run sizes
+    const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around instantiate and retry, which run sizes
     if (retry) {
       if (!prev) {
         d.text = "a retry with no earlier instance";
@@ -2332,9 +2410,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? growthFor(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
+      s.bytes = f ? growthFor(unit, *f) : dev_.frameCharge(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = frameCharge(unit.reservation);
+      s.bytes = dev_.frameCharge(unit.reservation);
     }
     if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
     d.units.push_back(s);
@@ -2910,13 +2988,31 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
-  if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
+  std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
+  if (c.commit == CommitResult::Done) {
+    kept = takeHolds(e.att);
+    if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
+      // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
+      std::lock_guard l(eM_);
+      if (!s.gave.erase(std::uint32_t(e.value))) {
+        const auto why = s.ungiven.find(std::uint32_t(e.value));
+        notGiven = why == s.ungiven.end() ? "no frame of its attempt was released with it" : why->second;
+      }
+    }
+  }
   const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
+  // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
+  if (notGiven)
+    failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven);
   post(c);
   if (c.commit != CommitResult::Done) return;
+  if (notGiven) {
+    dropHolds(e.att, std::move(kept));
+    return;
+  }
   if (s.sink) {
     // The output: of the latest round (and unit) that wrote it. The holds go when the sink's commit returns.
     const Held* output = nullptr;

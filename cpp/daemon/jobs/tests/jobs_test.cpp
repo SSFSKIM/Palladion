@@ -263,6 +263,19 @@ TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+TEST(Jobs, ASheetOfARunTakesOnlyOneOfTheScene) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(20));
+  for (const auto& [first, last] : {std::pair{5, 20}, std::pair{8, 7}, std::pair{-2, 4}, std::pair{20, -1}}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), 0, (daemon.dir / "sheet.png").c_str(), 12, 4, 480,
+                                         hash.c_str(), true, nullptr, true, 1, first, last));
+    expect_refused([&] { daemon.call<W::SheetReply>("sheet", b); }, "are not a run of the scene's 20 frames");
+  }
+  EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png"));
+}
+
 TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";

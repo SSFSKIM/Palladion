@@ -9,6 +9,8 @@
 //   2. It receives each committed position, in order, on its stream's thread (commit). The loop calls commit only after
 //      the position's commit check passed under the job's lock (S7): the position is committed from then, and commit's
 //      return is its I/O done (the position is delivered).
+//      On a surface sink the position's surface is the consumer's by then: its frame completed, the loop judged it and
+//      gave it (gpu.h, Surface::give). A surface given and never committed comes back by the loop's released().
 //   3. It proves a consumer's release before reporting it (the wake): on VideoToolbox, the session's pool handing that
 //      IOSurface out again; on NVENC, the encoder having returned that frame's bitstream and unmapped its input (N2-3:
 //      the layer never calls Surface::released(); the sink does, on the consumer's evidence).
@@ -32,6 +34,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -80,6 +83,9 @@ class Sink {
   // (2) Whether it takes a run of equal frames as one commit with a count. A sink with a ring always does.
   virtual bool takesCounts() const { return ring() != 0; }
   virtual std::shared_ptr<gpu::Surface> surface(std::uint32_t index) = 0;
+  // (1) The picture its consumer reads in each surface; 0 x 0: not said. A job of another size fails by name before it
+  // renders: a plane's bytes alone don't tell two widths apart whose padded rows are equally long.
+  virtual std::array<std::uint32_t, 2> pictureSize() const { return {0, 0}; }
   // (1, 3) Called, from any thread, once the consumer's release of a surface is proved; short and non-blocking.
   virtual void onRelease(std::function<void(std::uint32_t index)> wake) = 0;
   // (2) One committed position, in order, on the stream's thread. Its return is the I/O done (delivered).

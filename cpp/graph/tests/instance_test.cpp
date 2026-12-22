@@ -6672,15 +6672,22 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
   }
 }
 
-// ---- A chain taken on a later retry -----------------------------------------------------------------------------
+// ---- A chain open only on a later retry -------------------------------------------------------------------------
 
 /// X -> A -> B, all with ids (t.ids_offset, t.ids_shared, t.ids_offset), ids roots on A and B; t.ids_* judged, each
 /// reporting after its outputs, so each ends a segment. The resolver answers Read for A's shared product on the first
-/// two attempts and Keep on the third, so A and B do not fuse until then (t.fuse.ids_shared_offset, with ids). Each of
-/// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
-/// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
-/// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
-TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+/// two attempts and Keep on the third, so a fresh instance would fuse A and B then (t.fuse.ids_shared_offset, with
+/// ids). Each of the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them
+/// before B), and the first retry, whose B reads A's ids, no longer reads X's. The second retry makes A's main product
+/// by A's own work and B's by B's: B ran on its own before, and a retry takes no match over such a node (another form
+/// could want other bytes in the stream regions B left). It reads A's carried ids, so nothing writes them or X's again.
+///
+/// With `under`, B is read only by a shared product under a judged picture (B -> t.tint_shared -> t.pool), which the
+/// resolver answers Read twice and then Keep, and A is kept: the first two attempts make A and B for their ids alone, by
+/// shadow productions, so no attempt lowered them and the second retry takes the match. Its ids fragment writes A's ids,
+/// though they are carried, from X's, which the first retry, reading A's, did not hold: the unit makes them again for that
+/// alone (ids_demand).
+void check_late_match(bool under) {
   constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
   ExecOptions o;
   o.fused_ids = true;
@@ -6716,8 +6723,10 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   const NodeRef x = b.add("t.ids_offset", amount(0.25f), {{Input::of(fill)}});
   const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(x)}});
   const NodeRef bn = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
-  b.picture(bn);
-  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bn)}}));
+  NodeRef last = bn;
+  if (under) last = b.add("t.pool", seed(1), {{Input::of(b.add("t.tint_shared", tint(0.7f), {{Input::of(bn)}}))}});
+  b.picture(last);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(last)}}));
   b.root(RootKind::Ids, a);
   b.root(RootKind::Ids, bn);
   const Graph g = built(b.build());
@@ -6740,9 +6749,10 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   ASSERT_TRUE(chain) << "the plan has no match of t.fuse.ids_shared_offset with ids";
   const std::uint32_t ids_x = *p.plan->nodes[*nx].ids, ids_a = *p.plan->nodes[*na].ids;
 
-  int phase = 0;  // 0: publish A; 1, 2: read it; 3: keep it
+  int phase = 0;  // 0: publish the product asked first (A's, or `under` the tint's); 1, 2: read it; 3: keep it
   FixedResolver res(w.td->device(), Answer::Keep);
-  res.by = [&](const ProductRequest&) { return phase == 0 ? Answer::Publish : phase < 3 ? Answer::Read : Answer::Keep; };
+  const std::string kept = under ? "t.rgba16@" + std::to_string(*na) : std::string();
+  res.by = [&](const ProductRequest& q) { return q.label == kept ? Answer::Keep : phase == 0 ? Answer::Publish : phase < 3 ? Answer::Read : Answer::Keep; };
   const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   Runner run(*w.td);
   std::string e;
@@ -6780,10 +6790,10 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
       std::cout << " " << in.works[wk].implementation << (in.works[wk].shadow ? "(shadow)" : "") << (in.works[wk].ids ? "+ids" : "");
     std::cout << " ]";
     if (attempt < 2) {
-      EXPECT_TRUE(in.chains.empty()) << "A is read: no chain";
+      EXPECT_TRUE(in.chains.empty()) << "A is read, or neither A nor B is lowered: no chain";
       const JudgedSegment* at = nullptr;
       for (const JudgedSegment& j : u.judged)
-        if (in.works[j.work].node == *nb && !in.works[j.work].shadow) at = &j;
+        if (in.works[j.work].node == *nb && in.works[j.work].shadow == under) at = &j;
       ASSERT_TRUE(at) << in.print();
       if (attempt == 0) {
         // A's ids, written by its shadow production, end a segment before B's.
@@ -6807,13 +6817,21 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
       made.push_back(retry(in, out, ctx));
       continue;
     }
-    // The second retry: A kept, so A and B fuse; the fused form writes A's ids again from X's, which X writes.
-    ASSERT_EQ(in.chains.size(), 1u) << in.print();
+    // The second retry: A kept. Its match with B is open to a fresh instance, and to this one where neither was lowered.
+    EXPECT_EQ(in.chains.size(), under) << in.print();
     EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
-    bool x_ids = false;
+    EXPECT_EQ(has(u, ids_x), under) << "read by the fused form, or by nothing\n" << in.print();
+    std::vector<std::string> made_by;
     for (std::uint32_t wk : u.works)
-      if (in.works[wk].node == *nx) x_ids = in.works[wk].ids;
-    EXPECT_TRUE(x_ids) << "X's work writes its ids\n" << in.print();
+      if (in.works[wk].node == *na || in.works[wk].node == *nb)
+        made_by.push_back(in.works[wk].implementation + (in.works[wk].ids ? "+ids" : ""));
+    EXPECT_EQ(made_by, under ? (std::vector<std::string>{"t.fuse.ids_shared_offset+ids"})
+                             : (std::vector<std::string>{"t.ids_shared", "t.ids_offset+ids"})) << in.print();
+    {
+      const Instantiated f = instantiate(ctx);
+      ASSERT_TRUE(f.instance) << f.error;
+      EXPECT_EQ(f.instance->chains.size(), 1u) << "open to a fresh instance";
+    }
     run.before = nullptr;
     const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
     ASSERT_EQ(out.size(), 1u) << e;
@@ -6823,6 +6841,9 @@ TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWrit
   std::cout << "\n";
   run.release();
 }
+
+TEST(FusedRetry, AChainOpenOnlyOnALaterRetryIsNotTakenAndTheCarriedIdsAreRead) { check_late_match(false); }
+TEST(FusedRetry, AChainOverNodesNoAttemptLoweredHoldsTheIdsItReadsThroughACarriedLink) { check_late_match(true); }
 
 }  // namespace
 }  // namespace palladion::graph

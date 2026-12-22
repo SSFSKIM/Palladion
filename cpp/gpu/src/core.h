@@ -5,9 +5,11 @@
 #pragma once
 
 #include "derive.h"
+#include "palladion/gpu/export.h"
 #include "watchdog.h"
 
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <functional>
 #include <optional>
@@ -34,23 +36,30 @@ inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? 
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
 // device. Only the reclaim step frees them (core.cpp).
 namespace framepool {
-// A chunk of at most this size is made at its exact size (256-byte aligned); a larger one is rounded up to one of
-// kSizesPerDoubling sizes per doubling, at most 12.5% over, so that frames whose estimates differ slightly take the
-// same chunks and a steady loop makes none.
-inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
+// A chunk's size is one of few, so that frames whose parts differ take the same chunks and a steady loop makes none. Up
+// to this size an admission's chunk is a power of two, from kAlign: a small part follows its frame's content and may
+// change size every frame, over several doublings, and the bytes at stake are few. Above, one of kSizesPerDoubling
+// sizes per doubling, at most 12.5% over.
+inline constexpr uint64_t kSmall = uint64_t(1) << 20;
 inline constexpr uint64_t kSizesPerDoubling = 8;
-// At an idle point the reclaim step trims each pool (a root's idle chunks; idle staging and kept ranges) to this many
-// bytes, the most recently used staying.
+// Once the device has been idle for DeviceOptions::reclaimIdleMs, the reclaim step trims to this many bytes each root's
+// idle chunks, the most recently used staying, and the idle staging and kept ranges together.
 inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
-// The size of the chunk a part of `bytes` takes, saturating at UINT64_MAX.
-inline uint64_t chunkSize(uint64_t bytes) {
+// The size class of a chunk made as a frame places a slot or a stream region, saturating at UINT64_MAX: up to kSmall
+// the bytes themselves, 256-byte aligned, since a growth reserves its bytes and no rounding of them.
+inline uint64_t placedSize(uint64_t bytes) {
     const uint64_t b = alignUpSat(bytes);
-    if (b <= kExactUpTo) return b;
+    if (b <= kSmall) return b;
     uint64_t top = uint64_t(1) << 63;
     while (!(b & top)) top >>= 1;
     const uint64_t step = top / kSizesPerDoubling;
     if (b > UINT64_MAX - (step - 1)) return UINT64_MAX;
     return (b + step - 1) / step * step;
+}
+// The size of the chunk a reservation's part of `bytes` takes, likewise.
+inline uint64_t chunkSize(uint64_t bytes) {
+    const uint64_t b = placedSize(bytes);
+    return b && b <= kSmall ? std::bit_ceil(b) : b;
 }
 }  // namespace framepool
 
@@ -823,6 +832,7 @@ struct PassOpen {
     // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
     // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
     SlotView src, dst;
+    std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
 };
@@ -925,6 +935,10 @@ public:
     // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
+    // Surfaces for another API (export.h): whether MemKind::Surface buffers are made exportable, and one's memory as a
+    // new file descriptor (fd -1: refused by the driver, or no such memory).
+    virtual ExportFacts exportFacts() const { return {}; }
+    virtual ExportedPlane exportMemory(const Allocation&) { return {}; }
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
     // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
     // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
@@ -1171,8 +1185,12 @@ public:
 
 // The device's core, for its backend and for tests.
 Core& coreOf(Device&);
-// The device's backend, for the battery's hooks.
+// The device's backend, for the battery's hooks and export.cpp.
 BackendImpl& backendOf(Device&);
+// A surface's plane from its device's backend (export.h, exportFd).
+ExportedPlane exportPlane(Surface&, size_t plane);
+// The answer that nothing will ever serve (Refusal::never), for a refusal made before the core is asked.
+Refusal neverRefusal();
 // Testing: `a` freed as the reclaim step frees a retired allocation (the backend asked, and the release counted by the
 // core for a backend that does not count its own), with no lock of the layer's held. The serial the backend answered
 // (0: freed), and `a` replaced by what the core keeps to ask again (none once freed). For an allocation the test made
