@@ -9,6 +9,7 @@ the usage status unless it is given the script it means, `run(scene, script=...)
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
+                     [--at SECONDS]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -24,13 +25,17 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        with --strict any other fails the run
     <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
+    <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
                        <stem>.mkv, lossless (FFV1, FLAC); and <stem>.mp4.json (or .mkv.json)
                        listing each frame's render key
     <stem>.vtt         its captions (--encode), from the narration's words; <stem>.mkv.vtt for the .mkv
-    report.json        each job's result, diagnostics, timings, and the client's report lines
+    report.json        each job's result, diagnostics, timings, and the client's report lines;
+                       `builder`: whether the script ran in a fresh Python or in the spare one
+                       `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
+                       import, or from the spare taking it, to `palladion.run`
 
 The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
@@ -89,6 +94,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -98,6 +104,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import NoReturn
 
@@ -105,6 +112,7 @@ import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch
+from palladion.core import invocation
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.ir.builder import report as wire_writer
@@ -120,18 +128,29 @@ __all__ = ["run", "Runner", "main_flags", "exit_on_diagnostic", "EXIT_OK", "EXIT
            "EXIT_UNBOUND"]
 
 
+@functools.cache
 def _schema_id() -> str:
     return hashlib.sha256(SCHEMA.read_bytes()).hexdigest()
 
 
-_SCHEMA = None
+@functools.cache
+def _schema():
+    return parse_schema(SCHEMA.read_text())
 
 
 def _check(buf: bytes, root: str) -> None:
-    global _SCHEMA
-    if _SCHEMA is None:
-        _SCHEMA = parse_schema(SCHEMA.read_text())
-    verify(buf, root, _SCHEMA)
+    verify(buf, root, _schema())
+
+
+def preload() -> tuple[str, ...]:
+    """Reads now what every run reads from the source tree beside its modules, for the spare
+    process (spare.py), and picks the wire writer: the paths read, a directory's among them where a
+    run reads all it holds."""
+    from palladion.ir import _VERSION_FILE, builder, diagnostics
+
+    _schema_id(), _schema(), diagnostics.registry(), builder.builder()
+    codes = diagnostics.DEFAULT_DIR
+    return tuple(map(str, (SCHEMA, _VERSION_FILE, codes, *codes.glob("*.toml"))))
 
 
 class FlagError(ValueError):
@@ -174,6 +193,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--rehearse", action="store_true",
                    help="play unbound narration as silence with estimated word times, before buying it "
                         "(default --out <stem>.rehearsal.out)")
+    p.add_argument("--at", type=_seconds, default=None, metavar="SECONDS",
+                   help="the frame shown at this time, written first (<stem>.frame.png)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -185,6 +206,21 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
+
+
+def _seconds(text: str) -> Fraction:
+    try:
+        at = Fraction(text)
+    except (ValueError, ZeroDivisionError):
+        at = Fraction(-1)
+    if at < 0:
+        raise argparse.ArgumentTypeError(f"takes a non-negative number of seconds, got {text!r}")
+    return at
+
+
+def _frame_at(at: Fraction, frames: int, rate: Fraction) -> int:
+    """The frame on screen `at` seconds in, exactly (0.1 s at 60 fps is frame 6); the last from the end on."""
+    return min(int(at * rate), frames - 1)
 
 
 def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple[argparse.Namespace, Path, Path]:
@@ -520,6 +556,40 @@ class Runner:
             "readbacks": r.Readbacks(), "cache_readback_bytes": r.CacheReadbackBytes(), "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+              cache: bool = True) -> bool:
+        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+        built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
+        rate = Fraction(*built["rate"])
+        index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
+        if at > end:
+            print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
+                  file=sys.stderr)
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
+        st = self._settings(b, preset, size)
+        J.FrameRequestStart(b)
+        J.FrameRequestAddJobsSchema(b, sid)
+        J.FrameRequestAddPackage(b, pkg)
+        J.FrameRequestAddPackageHash(b, ph)
+        J.FrameRequestAddSettings(b, st)
+        J.FrameRequestAddFrame(b, index)
+        J.FrameRequestAddOut(b, o)
+        J.FrameRequestAddCache(b, cache)
+        b.Finish(J.FrameRequestEnd(b))
+        payload, dt = self._job("frame", bytes(b.Output()), (), "FrameReply")
+        r = J.FrameReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("frame", dt, oc, {
+            "out": (r.Out() or b"").decode(), "at": float(at), "frame": index, "size": [r.Width(), r.Height()],
+            "source": (r.Source() or b"").decode(), "render_key": (r.RenderKey() or b"").decode(),
+            "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
+        ok = bool(oc and oc.Ok()) and r.BackendErrors() == 0
+        if ok:  # said now: the run may go on to longer work
+            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
+        return ok
 
     def master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
                cache: bool = True, cache_write: bool = False) -> bool:
@@ -1035,7 +1105,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs))
-    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "cache": cache})
+    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "cache": cache,
+                          "builder": invocation.builder()})
     status = EXIT_OK
     from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
 
@@ -1089,6 +1160,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
+            if flags.at is not None and not runner.frame(package, out / f"{stem}.frame.png", flags.preset, size,
+                                                         flags.at, cache=cache):
+                status = EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path, strict=flags.strict):
                 status = EXIT_ERROR

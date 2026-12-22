@@ -1,0 +1,296 @@
+"""`palladion preview`: a script run in the spare builder process does what `python3 scene.py`
+does, and is given to the spare only when that holds (runner/spare.py, cpp/daemon/cli/src/preview.h)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from palladion.client import default_daemon
+
+PALLADION = default_daemon().with_name("palladion")
+SDK = Path(__file__).resolve().parents[3]  # python/
+pytestmark = pytest.mark.skipif(not default_daemon().exists() or not PALLADION.exists() or not shutil.which("python3"),
+                                reason="no palladiond and palladion built, or no python3 on PATH")
+
+BASE = "import palladion\nfrom palladion import *\n"
+RUN = "\nif __name__ == '__main__':\n    palladion.run(build())\n"
+DOT = BASE + ("def build():\n    s = Scene(fps=30)\n    s.add(Dot(key='a'))\n    s.timeline = Wait(.5)\n    return s\n") + RUN
+SCRIPTS = {
+    "scene": DOT,
+    "helper": BASE + "from helper import R\ndef build():\n    s = Scene(fps=30)\n    s.add(Dot(radius=R, key='a'))\n"
+              "    s.timeline = Wait(.5)\n    return s\n" + RUN,
+    "random": BASE + "import random, numpy as np\ndef build():\n    s = Scene(fps=30)\n    random.seed(3)\n"
+              "    rng = np.random.default_rng(4)\n    for i in range(5):\n"
+              "        s.add(Dot(key=f'd{i}').move_to((random.random(), float(rng.random()), 0)))\n"
+              "    s.timeline = Wait(.5)\n    return s\n" + RUN,
+    "measured": BASE + "def build():\n    s = Scene(fps=30)\n    t = MathTex('a^2', key='t')\n    print(round(t.width, 3))\n"
+                "    s.add(t)\n    s.timeline = Wait(.5)\n    return s\n" + RUN,
+    "bad_tex": BASE + "def build():\n    s = Scene(fps=30)\n    s.add(MathTex(r'\\frac{a', key='t'))\n"
+               "    s.timeline = Wait(.5)\n    return s\n" + RUN,
+    "diagnostic": BASE + "s = Scene(fps=30)\nx = ValueTracker(0.)\ns.add(x)\n"
+                  "s.timeline = x.animate(run_time=1.).set_value(2.)\nfloat(x.value + palladion.expr.time())\n",
+    "name_error": BASE + "def build():\n    return Scen(fps=30)\n" + RUN,
+    "chained": "try:\n    1 / 0\nexcept ZeroDivisionError as e:\n    raise ValueError('two') from e\n",
+    "syntax": BASE + "def build(:\n    pass\n",
+    "forgot_an_import": "import palladion\nprint(palladion.run.__name__)\npalladion.chart.BarChart\n",
+    "forgot_the_runner": "import palladion\npalladion.runner\n",
+    "imports_a_part": "import palladion.chart\nprint(palladion.chart.BarChart.__name__, palladion.chart.bars.__name__)\n"
+                      "from palladion.runner import EXIT_OK\nimport palladion.client.client as c\n"
+                      "print(c.Client is palladion.client.Client, palladion.runner.EXIT_OK == EXIT_OK)\n",
+    "modules": "import sys\nprint(sorted(m for m in sys.modules if m.startswith('palladion')))\nimport palladion\n"
+               "print(sorted(m for m in sys.modules if m.startswith('palladion')))\n"
+               "print(palladion.__spec__.origin, palladion.__spec__.loader.__class__.__name__, sorted(vars(palladion)))\n"
+               "import palladion.narration\nprint(sorted(m for m in sys.modules if m.startswith('palladion')))\n",
+    "own_hook": "import sys, traceback\ndef hook(kind, error, tb):\n    print('mine', traceback.extract_tb(tb))\n"
+                "sys.excepthook = hook\nimport palladion\nraise RuntimeError('x')\n",
+    "exit_text": BASE + "import sys\nprint('hello')\nsys.exit('no')\n",
+    "exit_3": BASE + "import atexit, sys\natexit.register(print, 'last')\nsys.exit(3)\n",
+    "exits_at_once": BASE + "import os\nprint('x', flush=True)\nos._exit(7)\n",
+    "killed": BASE + "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n",
+    "interrupted": BASE + "import os, signal\nos.kill(os.getpid(), signal.SIGINT)\n",
+    "process": BASE + "import os, resource, sys\nprint(sys.argv, os.getcwd(), __file__, __name__, __spec__, sys.path)\n"
+               "print(sorted(globals().keys() & {'__builtins__', '__annotations__', '__doc__', '__file__', '__loader__',"
+               " '__cached__', '__package__'}), type(__loader__).__name__, sys.orig_argv, sys.executable, sys.prefix)\n"
+               "print(sorted(os.environ.items() - {('SHLVL', os.environ.get('SHLVL'))}), sys.flags, sys._xoptions)\n"
+               "print(sys.stdin.read(), sys.stdout.encoding, sys.stdout.line_buffering, sys.stderr.line_buffering)\n"
+               "print(resource.getrlimit(resource.RLIMIT_NOFILE), os.umask(0), os.nice(0), sorted(os.listdir('/dev/fd'))[:3])\n",
+}
+
+
+class Bench:
+    def __init__(self, tmp_path: Path):
+        self.dir = tmp_path
+        self.runtime = Path(tempfile.mkdtemp(prefix="pldrt-preview-", dir="/tmp"))  # short: it holds sockets
+        self.env = {**os.environ, "PALLADION_RUNTIME_DIR": str(self.runtime), "PALLADION_CACHE_DIR": str(tmp_path / "cache"),
+                    "PYTHONPATH": f"{SDK}:{SDK / 'palladion_materializer' / 'src'}", "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def script(self, name: str, text: str) -> Path:
+        d = self.dir / name
+        d.mkdir(exist_ok=True)
+        (d / "scene.py").write_text(text)
+        (d / "helper.py").write_text("R = .3\n")
+        return d / "scene.py"
+
+    def run(self, *command, cwd=None, env=None, text="in"):
+        p = subprocess.run([str(c) for c in command], cwd=cwd, env=env or self.env, input=text, capture_output=True,
+                           text=True, timeout=60)
+        said = re.sub(r"palladion: (measure provider: )?started palladiond.*\n", "", p.stderr)
+        return p.returncode, p.stdout, said
+
+    def preview(self, script, *flags, **kw):
+        return self.run(PALLADION, "preview", script, "--no-sheet", *flags, **kw)
+
+    def log(self) -> str:
+        return "".join(p.read_text() for p in self.runtime.glob("spare-*.log"))
+
+    def runs(self) -> int:
+        """How many scripts the keeper that is up now has given to a spare."""
+        return self.log().count("\nrun ") + self.log().startswith("run ")
+
+    def spare_ready(self) -> None:
+        """A daemon and a keeper with a spare: until a preview runs in one."""
+        script = self.script("warm", DOT)
+        for _ in range(40):
+            code, _, said = self.preview(script)
+            assert code == 0, said + self.log()
+            if json.loads((script.parent / "scene.out/report.json").read_text())["builder"]["process"] == "spare":
+                return
+            time.sleep(.25)
+        pytest.fail(f"no spare came up: {self.log()}")
+
+    def close(self) -> None:
+        self.run(PALLADION, "daemon", "stop")
+        end = time.monotonic() + 10
+        while list(self.runtime.glob("spare-*.sock")) and time.monotonic() < end:
+            time.sleep(.05)
+        left = list(self.runtime.glob("spare-*.sock"))
+        shutil.rmtree(self.runtime, ignore_errors=True)
+        assert not left, "the keeper outlived its daemon"
+
+
+@pytest.fixture(scope="module")
+def bench(tmp_path_factory):
+    b = Bench(tmp_path_factory.mktemp("preview"))
+    try:
+        b.spare_ready()
+        yield b
+    finally:
+        b.close()
+
+
+def package(script: Path) -> str | None:
+    """The hash of the package a run left, which is removed with everything else it left."""
+    out, found = script.with_name("scene.out"), None
+    if (out / "report.json").exists():
+        jobs = json.loads((out / "report.json").read_text())["jobs"]
+        found = next((j.get("package_hash") for j in jobs if j["job"] == "build"), None)
+    shutil.rmtree(out, ignore_errors=True)
+    return found
+
+
+@pytest.mark.parametrize("name", SCRIPTS)
+def test_the_spare_runs_a_script_as_a_fresh_python_does(bench, name):
+    script = bench.script(name, SCRIPTS[name])
+    fresh = (*bench.run("python3", script, "--preset", "preview", cwd=script.parent), package(script))
+    before = bench.runs()
+    spare = (*bench.preview(script, "--preset", "preview", cwd=script.parent), package(script))
+    assert spare == fresh
+    assert bench.runs() == before + 1, bench.log()
+
+
+@pytest.mark.parametrize("spelled", ["scene.py", "./scene.py", "../process/scene.py", "link.py"])
+def test_the_script_is_named_as_the_caller_named_it(bench, spelled):
+    script = bench.script("process", SCRIPTS["process"])
+    link = script.with_name("link.py")
+    if not link.is_symlink():
+        link.symlink_to("../helper/scene.py")
+        bench.script("helper", SCRIPTS["process"])
+    before = bench.runs()
+    assert bench.preview(spelled, cwd=script.parent) == bench.run("python3", spelled, cwd=script.parent)
+    assert bench.runs() == before + 1
+
+
+def test_a_script_that_puts_another_sdk_first_gets_that_one(bench, tmp_path):
+    other = tmp_path / "other" / "python"
+    other.parent.mkdir()
+    shutil.copytree(SDK, other, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    (tmp_path / "other" / "cpp").symlink_to(SDK.parent / "cpp")
+    script = bench.script("other_sdk", f"import sys\nsys.path.insert(0, {str(other)!r})\n" + SCRIPTS["modules"] + DOT)
+    env = {**bench.env, "PALLADION_DAEMON": str(default_daemon())}
+    fresh = (*bench.run("python3", script, env=env), package(script))
+    before = bench.runs()
+    code, out, err = bench.preview(script, env=env)
+    report = json.loads((script.parent / "scene.out/report.json").read_text())
+    assert (code, out, err, package(script)) == fresh and code == 0
+    assert str(other) in out and bench.runs() == before + 1 and report["builder"]["process"] == "fresh"
+
+
+def test_a_module_beside_the_script_that_the_spare_has_from_elsewhere_makes_the_run_fresh(bench):
+    script = bench.script("shadow", "import json\nprint(json.MINE)\n")
+    script.with_name("json.py").write_text("MINE = 1\n")
+    before = bench.runs()
+    assert bench.preview(script) == (0, "1\n", "")
+    assert bench.runs() == before
+
+
+def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
+    script = bench.script("sleeps", "import os, sys, time\nprint(os.getpid(), flush=True)\ntime.sleep(60)\n")
+    for kill, status in ((signal.SIGTERM, -signal.SIGTERM), (signal.SIGINT, -signal.SIGINT), (signal.SIGKILL, -signal.SIGKILL)):
+        before = bench.runs()
+        p = subprocess.Popen([str(PALLADION), "preview", str(script)], env=bench.env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        pid = int(p.stdout.readline())
+        assert pid != p.pid and bench.runs() == before + 1
+        p.send_signal(kill)
+        said = p.communicate(timeout=20)[1]
+        assert p.returncode == status and ("KeyboardInterrupt" in said) == (kill == signal.SIGINT)
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(.02)
+        else:
+            pytest.fail("the run outlived its caller")
+
+
+def test_at_writes_that_frame_before_the_sheet(bench):
+    script = bench.script("at", DOT)
+    code, _, said = bench.run(PALLADION, "preview", script, "--at", "0.2")
+    if "no vulkan device" in said and not os.environ.get("PALLADION_REQUIRE_GPU"):
+        pytest.skip("no GPU on this host")
+    out = script.with_name("scene.out")
+    report = json.loads((out / "report.json").read_text())
+    assert code == 0 and [j["job"] for j in report["jobs"]] == ["build", "frame", "sheet"], said
+    assert report["jobs"][1]["frame"] == 6 and f"palladion: frame 6 (0.2 s): {out / 'scene.frame.png'}" in said
+    assert (out / "scene.frame.png").read_bytes()[:4] == b"\x89PNG" and (out / "scene.sheet.png").exists()
+
+
+def test_two_at_once_one_of_them_fresh(bench):
+    scripts = [bench.script(f"pair{i}", DOT) for i in range(2)]
+    ps = [subprocess.Popen([str(PALLADION), "preview", str(s), "--no-sheet"], env=bench.env, stderr=subprocess.PIPE) for s in scripts]
+    assert [p.wait(60) for p in ps] == [0, 0]
+    for p in ps:
+        p.stderr.close()
+    assert package(scripts[0]) == package(scripts[1]) is not None
+
+
+def test_another_start_up_environment_or_a_changed_sdk_file_is_a_fresh_run_and_a_new_keeper(tmp_path):
+    """On a copy of the SDK, which the test may change."""
+    b = Bench(tmp_path)
+    copy = tmp_path / "sdk" / "python"
+    shutil.copytree(SDK, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    (tmp_path / "sdk" / "cpp").symlink_to(SDK.parent / "cpp")
+    b.env.update(PYTHONPATH=f"{copy}:{copy / 'palladion_materializer' / 'src'}", PALLADION_DAEMON=str(default_daemon()))
+    try:
+        time.sleep(.2)  # the copy is older than the load
+        b.spare_ready()
+        script = b.script("scene", DOT)
+
+        def process():
+            code, _, err = b.preview(script)
+            assert code == 0, err
+            return json.loads((script.parent / "scene.out/report.json").read_text())["builder"]["process"]
+
+        assert process() == "spare"
+        b.env["PYTHONHASHSEED"] = "0"
+        assert process() == "fresh"
+        b.spare_ready()
+        chart = copy / "palladion" / "chart" / "bars.py"
+        chart.write_text(chart.read_text() + "\n")
+        assert process() == "fresh"
+        time.sleep(.2)
+        b.spare_ready()
+    finally:
+        b.close()
+
+
+def test_what_the_load_reads_is_what_the_keeper_watches(tmp_path):
+    """Every file the load opens is stamped (or is a module's compiled form), and every environment
+    variable it reads is one that callers must share (`read_at_start` in preview.cpp)."""
+    source = (SDK.parent / "cpp/daemon/cli/src/preview.cpp").read_text()
+    prefixes = tuple(re.findall(r'"([^"]*)"', source.split("kPrefixes[] = {")[1].split("};")[0]))
+    boot = "".join(re.findall(r'^    "(.*)"', source.split("kBoot =")[1].split(";\n\n")[0], re.M))
+    probe = f"""
+import fcntl, os, socket, sys, json
+opened, read = set(), set()
+here, there = (socket.socket(fileno=fcntl.fcntl(s, fcntl.F_DUPFD, 9)) for s in socket.socketpair())
+os.dup2(there.fileno(), 3); there.close()
+class Env(type(os.environ)):
+    def __getitem__(self, key):
+        if not isinstance(key, str): raise TypeError(key)
+        read.add(key); return super().__getitem__(key)
+os.environ.__class__ = Env
+sys.addaudithook(lambda e, a: opened.add(str(a[0])) if e == 'open' and isinstance(a[0], str) else None)
+pid = os.getpid()
+import threading
+def hear():
+    text = b''
+    while not text.endswith(b'ready\\n'): text += here.recv(1 << 16)
+    json.dump([text.decode(), sorted(opened), sorted(read)], open({str(tmp_path / 'heard')!r}, 'w'))
+    here.close()  # the spare ends
+threading.Thread(target=hear).start()
+exec({boot!r})
+"""
+    env = {k: v for k, v in os.environ.items()} | {"PYTHONPATH": f"{SDK}:{SDK / 'palladion_materializer' / 'src'}"}
+    p = subprocess.run([sys.executable, "-c", probe], env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0 and not p.stderr, p.stderr
+    text, opened, read = json.loads((tmp_path / "heard").read_text())
+    lines = text.splitlines()
+    files = {line.split(" ", 5)[5] for line in lines if line.startswith("file ")}
+    assert len(files) > 200 and "name numpy" in lines and lines[-1] == "ready"
+    mine = {f for f in opened if f.startswith(str(SDK.parent)) and "__pycache__" not in f}
+    assert mine <= files
+    assert [v for v in read if not (v + "=").startswith(prefixes)] == []

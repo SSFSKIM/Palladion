@@ -113,6 +113,8 @@ bool peer(int fd, int& pid, uid_t& uid) {
 #endif
 }
 
+}  // namespace
+
 fs::path self_path() {
 #ifdef __APPLE__
   char buf[4096];
@@ -124,6 +126,8 @@ fs::path self_path() {
   return fs::read_symlink("/proc/self/exe", ec);
 #endif
 }
+
+namespace {
 
 std::vector<std::uint8_t> message(const std::function<flatbuffers::Offset<wire::Message>(flatbuffers::FlatBufferBuilder&)>& make) {
   flatbuffers::FlatBufferBuilder fbb;
