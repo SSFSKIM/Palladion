@@ -42,12 +42,17 @@ class Formulas {
  private:
   friend class FormulaTable;
   static constexpr std::uint32_t kNone = 0xffffffffu;
+  /// Instants asked alone that the interpreter answers before a program is written down for the next:
+  /// about what writing it costs, so a preview or a seek pays for none of it, and a caller that goes on
+  /// asking one instant at a time pays at most twice.
+  static constexpr std::uint32_t kAlone = 8;
 
   struct Group {
     std::vector<std::uint32_t> steps;    // its formulas, in the order of evaluation
     std::vector<std::uint32_t> prelude;  // the steps its inputs are read from, dependencies first
     std::vector<std::uint32_t> inputs;   // the reads it takes as inputs; input 0 is time, input k + 1 inputs[k]
     mutable std::once_flag once;
+    mutable std::atomic<std::uint32_t> alone{0};  // instants asked alone of it before it was made
     mutable std::atomic<bool> made{false};
     mutable FormulaProgram program;
     mutable std::vector<std::uint32_t> formula;  // per step, its formula in `program`, or kNone (refused: too long)
@@ -77,11 +82,12 @@ class FormulaTable {
 
   /// Uses `f` (null: none) from here on.
   void use(std::shared_ptr<const Formulas> f);
+  bool used() const { return f_ != nullptr; }
   /// The instants asked next, in the order they will be. What the table holds stays while it is of use.
   void expect(std::span<const std::int64_t> times);
 
   /// Step `s`'s value at `t`, a property's components written to `out`; false where the table does not
-  /// give it: no formula, or an instant asked alone of a program nobody made.
+  /// give it: no formula, or one of the first instants asked alone of a program nobody made (kAlone).
   bool property(std::uint32_t s, std::int64_t t, Vec4& out);
   /// The same for a path's points, or null: the path (the table's: a holder keeps it as it is) and its box.
   const std::shared_ptr<EvaluatedPath>* path(std::uint32_t s, std::int64_t t, Bounds& box);
@@ -94,6 +100,7 @@ class FormulaTable {
   static constexpr std::size_t kLanes = lanes::kLanes;
   struct Values {  // of one group
     std::uint64_t window = 0;  // the window they are of
+    std::uint64_t left = 0;    // the window whose instant was left to the interpreter
     std::vector<std::uint32_t> at;  // per formula: its rows in `rows` (a path's box)
     Rows rows;
     std::vector<std::shared_ptr<EvaluatedPath>> paths;  // kLanes a formula

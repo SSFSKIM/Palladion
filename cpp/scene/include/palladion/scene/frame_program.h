@@ -190,6 +190,14 @@ class OpenedScene {
   /// that keeps meshes on the device can load before its first frame.
   std::vector<ir::Hash> meshes() const;
 
+  /// The programs the scene's formulas are written out as (WorkerOptions::formulas), for measurement:
+  /// it makes every one of them. `nodes`: what the interpreter visits to give each formula once.
+  struct FormulaCounts {
+    std::size_t programs = 0, formulas = 0, refused = 0, nodes = 0, ops = 0, runs = 0, bytes = 0;
+    double index_ms = 0, make_ms = 0;
+  };
+  FormulaCounts formula_counts() const;
+
   /// The resident realizations' counters (D7, D8's counts).
   SlotCounts slot_counts() const;
   /// Empties every resident slot (the control of D7; NA2's forced eviction): later frames realize

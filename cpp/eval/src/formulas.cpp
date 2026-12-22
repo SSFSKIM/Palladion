@@ -198,8 +198,12 @@ bool FormulaTable::find(std::uint32_t s, std::int64_t t, Found& out) {
   const Formulas::Group& g = *f_->groups_[at.group];
   Values& v = values_[at.group];
   if (v.window != window_id_) {
-    // An instant alone does not pay for writing a program down: the interpreter gives it.
-    if (window_.size() == 1 && !g.made.load(std::memory_order_acquire)) return false;
+    if (v.left == window_id_) return false;
+    if (window_.size() == 1 && !g.made.load(std::memory_order_acquire) &&
+        g.alone.fetch_add(1, std::memory_order_relaxed) < Formulas::kAlone) {
+      v.left = window_id_;
+      return false;
+    }
     f_->make(g);
     evaluate(g, v);
     v.window = window_id_;
@@ -255,6 +259,10 @@ void FormulaTable::evaluate(const Formulas::Group& g, Values& v) {
 
   const FormulaProgram& program = g.program;
   if (v.at.empty()) {
+    // Programs change where the film moves on to another scene: what the last one's hold (their paths,
+    // above all) goes, so a table is as large as what a stretch of the film needs.
+    for (Values& other : values_)
+      if (!other.at.empty() && other.window + 1 < window_id_) other = Values{};
     v.at.resize(program.formulas());
     std::uint32_t rows = 0;
     std::size_t longest = 0;

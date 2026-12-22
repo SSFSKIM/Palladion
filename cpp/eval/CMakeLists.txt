@@ -26,6 +26,7 @@ pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
           tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp tests/expr_line_test.cpp
+          tests/formula_program_test.cpp
   DEPS pld_eval_testing)
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), and frame descriptors (frame_of, K9.c), on packages

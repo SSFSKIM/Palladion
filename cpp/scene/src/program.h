@@ -425,6 +425,7 @@ struct OpenedScene::Impl {
   OpenCounts counts;
 
   /// The scene's formulas (eval::Formulas), made when a worker first asks for several instants.
+  mutable std::atomic<std::uint32_t> alone{0};  // frames of one instant described before that
   mutable std::once_flag formulas_once;
   mutable std::shared_ptr<const eval::Formulas> formulas_made;
   const std::shared_ptr<const eval::Formulas>& formulas() const;
