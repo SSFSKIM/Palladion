@@ -61,5 +61,5 @@ add_test(NAME pld_render_frame_gpu_test_no_device
 # judged in process, frames written for the gate's cross-host comparison (ci/jobs.d/k6.toml).
 add_executable(pld-frame-closedform tools/pld_frame_closedform.cpp)
 target_compile_options(pld-frame-closedform PRIVATE -Wall -Wextra)
-target_link_libraries(pld-frame-closedform PRIVATE pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference)
+target_link_libraries(pld-frame-closedform PRIVATE pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_closedform_c9 pld_reference)
 set_target_properties(pld-frame-closedform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

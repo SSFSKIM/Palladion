@@ -54,6 +54,10 @@ ir::Hash Scene::quad_mesh(const PixelRect& r, double z) {
   m.positions = {xl, yb, -z, xr, yb, -z, xr, yt, -z, xl, yt, -z};  // counter-clockwise seen from +Z
   m.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
   m.indices = {0, 1, 2, 0, 2, 3};
+  return mesh(m);
+}
+
+ir::Hash Scene::mesh(const S::MeshDataT& m) {
   Bytes bytes = pack(m);
   ir::Hash h = ir::blake3(bytes);
   meshes_.emplace(h, std::move(bytes));
@@ -85,12 +89,17 @@ std::uint32_t Scene::draw(const ir::Hash& mesh, std::uint32_t entity, S::Radiome
 }
 
 void Scene::overlay_rect(std::uint32_t step, const PixelRect& r, const Rgb& srgb, double alpha, std::uint32_t entity) {
+  overlay_polygon(step, {{r.x0, r.y1}, {r.x1, r.y1}, {r.x1, r.y0}, {r.x0, r.y0}}, srgb, alpha, entity);
+}
+
+void Scene::overlay_polygon(std::uint32_t step, const std::vector<std::array<double, 2>>& pixels, const Rgb& srgb, double alpha,
+                            std::uint32_t entity) {
   // Kept as stored (float32 frame units: origin at the centre, +Y up), so steps that serialize
   // equal compare equal and collapse.
-  const double cx = width_ / 2.0, cy = height_ / 2.0;
   auto f = [](double v) { return double(float(v)); };
-  overlay_.at(step).push_back(
-      {{f(r.x0 - cx), f(cy - r.y1), f(r.x1 - cx), f(cy - r.y0)}, {f(srgb[0]), f(srgb[1]), f(srgb[2])}, f(alpha), entity});
+  Polygon2D p{{}, {f(srgb[0]), f(srgb[1]), f(srgb[2])}, f(alpha), entity};
+  for (const auto& [x, y] : pixels) p.points.push_back({float(x - width_ / 2.0), float(height_ / 2.0 - y)});
+  overlay_.at(step).push_back(std::move(p));
 }
 
 void Scene::finish(Built& b, const std::string& view_transform, std::uint32_t samples_3d) {
@@ -106,14 +115,15 @@ void Scene::finish(Built& b, const std::string& view_transform, std::uint32_t sa
   snap_.overlay = std::make_unique<S::OverlaySectionT>();
   for (size_t k = 0; k < (same ? 1 : overlay_.size()); ++k) {
     auto step = std::make_unique<S::OverlayStepT>();
-    for (const Rect2D& o : overlay_[k]) {
+    for (const Polygon2D& o : overlay_[k]) {
       auto d = std::make_unique<S::Draw2DT>();
       d->entity = o.entity;
       S::InlinePathT path;
-      const float x0 = float(o.r.x0), yb = float(o.r.y0), x1 = float(o.r.x1), yt = float(o.r.y1);  // frame units
-      path.verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo), std::uint8_t(S::PathVerb::LineTo),
-                    std::uint8_t(S::PathVerb::LineTo), std::uint8_t(S::PathVerb::Close)};
-      path.points = {S::Vec2f(x0, yb), S::Vec2f(x1, yb), S::Vec2f(x1, yt), S::Vec2f(x0, yt)};
+      for (const auto& [x, y] : o.points) {
+        path.verbs.push_back(std::uint8_t(path.points.empty() ? S::PathVerb::MoveTo : S::PathVerb::LineTo));
+        path.points.push_back(S::Vec2f(x, y));
+      }
+      path.verbs.push_back(std::uint8_t(S::PathVerb::Close));
       d->geometry.Set(std::move(path));
       const float id[6] = {1, 0, 0, 1, 0, 0};
       d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(id));

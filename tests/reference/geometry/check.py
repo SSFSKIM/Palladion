@@ -354,30 +354,30 @@ def fixed(a, runner):
 def search(a, runner):
     lo, _, hi = a.seeds.partition('-')
     seeds = range(int(lo), int(hi or lo) + 1)
-    families = a.families.split(',') if a.families else list(cases.FAMILIES)
-    results, reduced = [], {}
-    for family in families:
+    results = []
+    for family in a.families.split(',') if a.families else list(cases.FAMILIES):
+        mine = []
         for i in range(0, len(seeds), BATCH):
             batch = [cases.case(f'{family}:{s}') for s in seeds[i:i + BATCH]]
-            for case in batch:  # one package, one background
+            for case in batch:  # one package has one background
                 case['background'] = batch[0]['background']
-            for case, r in zip(batch, runner.results(batch)):
-                results.append(r)
-                if r['pass']:
-                    continue
-                print(line(r), flush=True)
-                if reduced.get(family, 0) < a.reduce:
-                    reduced[family] = reduced.get(family, 0) + 1
-                    small = reduce(runner, case)
-                    path = a.out / f'{case["id"].replace(":", "-")}.json'
-                    path.write_text(json.dumps({**small, 'id': case['id']}) + '\n')
-                    show_one(runner, small, path.with_suffix('.png'))
-        mine = [r for r in results if r['case'].startswith(family + ':')]
-        worst = {n: (max if n != 'PSNR' else min)(r['checks'][n]['value'] for r in mine) for n in mine[0]['checks']}
-        top = sorted(mine, key=lambda r: -r['worst'])[:3]
-        print(f'{family:17} {len(mine):5} cases, {sum(not r["pass"] for r in mine)} failed; worst '
-              + ', '.join(f'{n} {v}' for n, v in worst.items()) + '; look at '
-              + ', '.join(f'{r["case"]} ({r["worst"]})' for r in top), flush=True)
+            mine += zip(batch, runner.results(batch))
+        mine.sort(key=lambda m: -m[1]['worst'])
+        failed = [(c, r) for c, r in mine if not r['pass']]
+        for k, (case, r) in enumerate(failed):
+            if k < 20:
+                print(line(r))
+            if k < a.reduce:
+                small = {**reduce(runner, case), 'id': case['id']}
+                path = a.out / f'{case["id"].replace(":", "-")}.json'
+                path.write_text(json.dumps(small) + '\n')
+                show_one(runner, small, path.with_suffix('.png'))
+        names = list(mine[0][1]['checks'])
+        worst = {n: (min if n == 'PSNR' else max)(r['checks'][n]['value'] for _, r in mine) for n in names}
+        print(f'{family}: {len(mine)} cases, {len(failed)} failed ('
+              + ', '.join(f'{n} {sum(not r["checks"][n]["pass"] for _, r in mine)}, worst {worst[n]}' for n in names)
+              + '); look at ' + ', '.join(f'{r["case"]} ({r["worst"]})' for _, r in mine[:3]), flush=True)
+        results += [r for _, r in mine]
     return results
 
 
