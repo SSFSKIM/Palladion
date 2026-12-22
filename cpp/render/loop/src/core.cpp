@@ -181,6 +181,7 @@ const char* name(Mutation m) {
     case Mutation::CreationUnreported: return "creation-unreported";
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
+    case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
@@ -4937,17 +4938,18 @@ Core::Head Core::head(std::uint32_t stream) const {
   const Stream& st = streams_.at(stream);
   const Attempt* a = st.head < st.positions.size() ? attempt(st.positions[st.head].current) : nullptr;
   if (!a || a->death != Death::None) return {st.head};
-  return {st.head, a->phase, std::uint32_t(a->rounds.size())};
+  return {st.head, a->phase};
 }
 
-// Read from what is there: the first position is judged (its round is clean, or its retry's instance stands, whose sizes
-// are learned) or committed, or a later one has begun (so the window was open).
+// Read from what is there: the first position's last round is clean (each retry before it may have met one more size
+// nobody had learned) or committed, or a later one has begun (so the window was open).
 bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   if (!config_.firstAlone || config_.mutation == Mutation::WindowOpensAtOnce) return true;
   if (st.head) return true;
   const Attempt* a = attempt(st.positions[0].current);
   const Phase opens = config_.mutation == Mutation::WindowOpensAtSubmit ? Phase::Submitted : Phase::Final;
-  if (a && a->death == Death::None && (a->phase >= opens || a->rounds.size() > 1)) return true;
+  if (a && a->death == Death::None &&
+      (a->phase >= opens || (config_.mutation == Mutation::WindowOpensAtRetry && a->rounds.size() > 1))) return true;
   for (std::uint32_t p = 1; p < end; ++p)
     if (const Position& later = st.positions[p]; later.describing || later.described) return true;
   return false;

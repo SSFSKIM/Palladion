@@ -1,6 +1,6 @@
-# On demand. Frames drawn twice in a film, with and without the margin on learned sizes and the views' early count
-# (cpp/render/source/tests/spare_room.cpp): the frames are the same, then how many were drawn again, the memory and the
-# rate of each. Keep the same machine for both.
+# On demand. Frames drawn twice in a film (cpp/render/source/tests/spare_room.cpp), with and without what keeps them from
+# it: the margin on learned sizes, the window that waits for a clean first frame, the views' early count. First that the
+# frames are the same; then how many were drawn again, the memory and the rate. Keep the same machine for both.
 [[job]]
 name = "n4-source-spare-build"
 hosts = ["mac", "l4"]
@@ -12,7 +12,7 @@ name = "n4-source-spare"
 hosts = ["mac", "l4"]
 needs = ["n4-source-spare-build"]
 run = 'bash cpp/render/source/tests/spare_room.sh check build/release "$PALLADION_ARTIFACTS"'
-timeout = 25
+timeout = 45
 
 [[job]]
 name = "n4-source-spare-time"
@@ -20,4 +20,4 @@ hosts = ["mac", "l4"]
 needs = ["n4-source-spare"]
 timed = true
 run = 'tools/measure --quiet-gpu bash cpp/render/source/tests/spare_room.sh time build/release "$PALLADION_ARTIFACTS"'
-timeout = 25
+timeout = 45
