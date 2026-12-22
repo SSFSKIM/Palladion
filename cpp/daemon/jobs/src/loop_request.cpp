@@ -123,7 +123,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   const std::string named = preset_name(settings_);
   try {
     return source::make_preset(named, registry, *g.device, [&](schema::PresetT& p) {
-      if (w && h) p.settings->output_width = w, p.settings->output_height = h;
+      std::uint32_t &width = p.settings->output_width, &height = p.settings->output_height;
+      if (w && h) width = w, height = h;
+      if (const std::uint32_t most = g.device->facts().limits.maxTextureExtent; !width || !height || width > most || height > most)
+        throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
+                                 "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
     });
   } catch (const std::runtime_error& e) {
     throw JobError("preset " + named + ": " + e.what());

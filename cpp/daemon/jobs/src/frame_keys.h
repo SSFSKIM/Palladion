@@ -14,7 +14,8 @@
 
 namespace palladion::daemon::jobs::detail {
 
-// The package's scene. The last few stay open: a video's plan and its chunks, and the pictures of one package, open it once.
+// The package's scene. On the frame loop's path the last two stay open, each with its package's bytes: a video's plan and
+// its chunks, and the pictures of one package, open it once. The present renderer has no other use for it.
 // Throws JobError for one that cannot be opened.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames&);
 
