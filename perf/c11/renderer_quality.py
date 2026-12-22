@@ -8,8 +8,9 @@ import json
 from math import log10, sqrt
 import os
 from pathlib import Path
+import re
 import shutil
-from statistics import mean
+from statistics import mean, median
 import subprocess
 import tempfile
 
@@ -142,6 +143,21 @@ def hold(name, directory, h=1080):
     return dict(first=first, frames=length, luma={
         p: [round(float(((picture[:w*h]-exact).astype("f8")**2).mean()), 6) for picture in
             decoded(directory/f"{name}-{h}-{p}.mp4", first, suite.SHOTS[name][4], w, h, 40)] for p in PASSES})
+
+
+def likeness(name, directory):
+    """The new renderer's file of a shot that has no exact picture against today's: PSNR of every decoded frame's planes."""
+    out = {}
+    for h in HEIGHTS:
+        today, new = (directory/f"{name}-{h}-{p}.mp4" for p in PASSES)
+        log = directory/f"{name}-{h}.psnr"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", new, "-i", today, "-lavfi", f"psnr=stats_file={log}", "-f", "null", "-"], check=True)
+        rows = [dict(re.findall(r"psnr_([yuv]):(\S+)", line)) for line in log.read_text().splitlines()]
+        require(len(rows) == suite.SHOTS[name][3], f"{name}: not every frame was compared")
+        luma, chroma = [float(r["y"]) for r in rows], [min(float(r["u"]), float(r["v"])) for r in rows]
+        out[h] = dict(luma_least=min(luma), at=luma.index(min(luma)), luma_median=median(luma), chroma_least=min(chroma),
+                      bytes={p: f.stat().st_size for p, f in zip(PASSES, (today, new))})
+    return out
 
 
 def study(directory, files, jobs):
