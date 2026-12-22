@@ -156,7 +156,7 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
       s.start = clock + from * frame;
       s.from = (from - at->start()) * frame;
       // The track may run past the picture by an AAC packet or two: cut with it, over 5 ms so that it does not click.
-      s.duration = c->duration() - s.from - (at->end() - to) * frame;
+      s.duration = std::min(std::int64_t(c->duration()) - s.from, (to - from) * frame);
       if (s.duration <= 0) continue;
       s.fadeOut = media::kFlicksPerSecond / 200;
       s.fadeIn = s.from ? s.fadeOut : 0;
