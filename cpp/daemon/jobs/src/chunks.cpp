@@ -211,7 +211,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
   const Drawn drawn = path_of({q, "chunk_encode", *pkg, r.settings(), sink_kind, r.bits()}, r.renderer(), r.cache_write());
   // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
   const auto refused = [&](const std::string& why, bool bits = false) {
-    d.add(ir::code(bits ? "TEN_BITS_REFUSED" : "FRAME_LOOP_REFUSED"), why);
+    d.add(bits ? ir::code("TEN_BITS_REFUSED") : ir::code("FRAME_LOOP_REFUSED"), why);
     const auto oc = outcome(fbb, false, d);
     const auto text = fbb.CreateString(why);
     W::ChunkEncodeReplyBuilder b(fbb);
