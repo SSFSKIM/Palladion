@@ -132,7 +132,7 @@ def _built(out: Path) -> Built | None:
         speech = [((c.Key() or b"").decode(), baked.Solved(c.Interval()).Start()) for c in clips]
         shape = size.X(), size.Y()
     return Built(Path(job["package"]), job["package_hash"], job["frames"], Fraction(*job["rate"]), shape, speech, job,
-                 report.get("blob_root"))
+                 job.get("blob_root"))
 
 
 def frame_of(seconds, rate: Fraction) -> int:

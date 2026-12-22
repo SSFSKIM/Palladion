@@ -587,6 +587,8 @@ class Runner:
             self.package_hash = r.PackageHash().decode()
             extra = {"package": r.Package().decode(), "package_hash": self.package_hash,
                      "ir_hash": r.IrHash().decode(), "frames": r.Frames(), "rate": [r.RateNum(), r.RateDen()]}
+            if self.client.roots.blobs is not None:
+                extra["blob_root"] = str(self.client.roots.blobs)  # where a film's sheet finds the package's blobs
         extra["typeset_calls"] = r.TypesetCalls()
         extra["stages"] = [[r.Stages(i).Name().decode(), round(r.Stages(i).Seconds(), 6)] for i in range(r.StagesLength())]
         extra["write_seconds"] = round(r.WriteSeconds(), 6)
@@ -1460,8 +1462,6 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                                                                flags.at, cache=cache):
                 status = EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
-            if runner.client.roots.blobs is not None:
-                runner.report["blob_root"] = str(runner.client.roots.blobs)  # where a film's sheet finds them too
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
                                              strict=flags.strict):
                 status = EXIT_ERROR
