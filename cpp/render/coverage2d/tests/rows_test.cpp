@@ -147,7 +147,7 @@ TEST(CoverageRows, KnowAStrokesReachAndADrawsShape) {
   const auto nothing = draw({});
   // A sharp corner that points up, its spike some 40 px above the path; caps on a slanted line; a wide round one.
   const auto spike = line({{-6, -40}, {0, 0}, {6, -40}}, {12, LineJoin::Miter, LineCap::Butt, 20});
-  const auto square = line({{-20, -20}, {-6, -5.7f}}, {34, LineJoin::Round, LineCap::Square, 4});
+  const auto square = line({{-20, -23.3f}, {-6, -9}}, {34, LineJoin::Round, LineCap::Square, 4});
   const auto round = line({{-20, -6}, {20, -6}}, {60, LineJoin::Round, LineCap::Round, 4});
   all_named(nothing, draw({spike}), "a spike");
   all_named(nothing, draw({square}), "square caps");
