@@ -34,7 +34,7 @@ for c in FLAT:
     facts[c] = P.MathTex(rf"f({c}) = {f(c):g}\text{{, {words}}}", font_size=40, color=color)
 page.area("facts").place(P.Flex(*facts.values(), direction="column", gap=.4))
 
-scene.add(title, ax, curve, x, walker)
+scene.add(title, ax, curve, walker)
 for c in FLAT:
     walk = x.animate.set_value(c)
     scene.play(walk, P.FadeIn(marks[c], facts[c]).at(walk.end))
@@ -84,7 +84,6 @@ INDEX = {"vacuum": (1, "#ffd166"), "water": (1.33, "#5cb8ff")}      # how much s
 scene = P.Scene(fps=30)
 page = P.Grid(width=13, height=5, columns=(2.4, "1fr"), areas=[f"{name}Name {name}" for name in INDEX])
 run = P.ValueTracker(0)                                               # how far light has gone in a vacuum
-scene.add(run)
 for name, (n, color) in INDEX.items():
     area = page.area(name)
     strip = area.place(P.Rectangle(width=area.width, height=.6, color=color), align=P.LEFT)
@@ -153,7 +152,7 @@ Rewrite either sentence and every action moves with its word. Watch the scene wi
 - **A phrase said twice.** `voice.cue("the area", 2)` is the second place. In a loop over cases the cue comes from the case: `voice.cue(f"{n} people")`.
 - **What may share an object.** Two actions on one object must follow one another, in one `Sequential` or by `.at(first.end)`. Actions on different objects may overlap.
 - **Which equation is on screen.** `TransformMatchingTex(a, b)` and `Transform(a, b)` keep `a`, now looking like `b`: rewrite and fade `a`. `ReplacementTransform(a, b)` leaves `b`.
-- **After a play**, a plain read such as `next_to(area)` answers where the plays so far left the object, so later parts can be made and placed between plays.
+- **After a play**, a plain read such as `dot.get_center()` or `note.next_to(dot)` answers where the plays so far left the object, so later parts can be made and placed between plays.
 
 ## Name each curve beside itself
 
@@ -175,9 +174,9 @@ names = P.CurveLabels({curves[k]: P.MathTex(f"k={k}", font_size=36, color=color)
                       within=ax)
 left = P.DecimalNumber(100 * X.exp(-5 * u.value), num_decimal_places=0, value_range=(0, 100), unit=r"\%", font_size=60,
                        color=RATES[5])
-count = page.area("count").place(P.VGroup(P.Text("left", font_size=40), left).arrange(P.RIGHT), align=P.RIGHT)
+count = page.area("count").place(P.Readout("left ", left), align=P.RIGHT)
 
-scene.add(ax, u, *curves.values(), count)
+scene.add(ax, *curves.values(), count)
 scene.play(u.animate(run_time=2, rate_func=P.linear).set_value(1))
 scene.play(P.FadeIn(names))
 scene.wait(1)
@@ -284,7 +283,7 @@ spoke = P.Line(hub, rim.live.get_center())
 ground = P.Line(6.5 * P.LEFT, 6.5 * P.RIGHT).shift(RADIUS * P.DOWN)
 trail = P.TracedPath(rim, stroke_color="#ffbe68", stroke_width=4)
 
-scene.add(angle, ground, wheel, spoke, trail, rim)
+scene.add(ground, wheel, spoke, trail, rim)
 roll = angle.animate(run_time=4, rate_func=P.linear).set_value(TURNS * P.TAU)
 scene.play(roll)
 scene.wait(1)
@@ -308,13 +307,13 @@ rule = P.Underline(words)                       # under the text as it broke
 ```
 
 - An item is shown, morphed and animated by itself (`P.FadeIn(words)`, `P.Add(words)` in a play). It cannot be given to `scene.add` alone.
-- **The others stay where they are** when an item grows. Leave room in `gap`, or open it in the same play: `scene.play(rule.animate.scale(1.5), card.animate.layout(gap=.8))`. After an item is morphed, `card` still moves, sizes and fades whole, but takes no new `layout`, so play that first.
+- **The others stay where they are** when an item grows. Leave room in `gap`, or open it in the same play: `scene.play(words.animate.scale(1.5), card.animate.layout(gap=.8))`. After an item is morphed, `card` still moves, sizes and fades whole, but takes no new `layout`, so play that first.
 - A `VGroup` given to a `Flex` is a list of items. To keep some things together, put them in a `Flex` of their own.
 - Two forms of one thing may share a cell of a `Grid` (`grid.layout(a, area="x")`, and the same for `b`), so that the cell has room for both.
 
 ## Values that change
 
-- **At every frame:** `x.value` in a constructor, `P.interpolate(a, b, x.value)`, `dot.live.get_center()`, `label.always.next_to(dot)`. Shapes, arcs, polygons, colours and opacities take such values; Python's `if`, `max` and `math.sin` do not: use `X.where`, `X.maximum` and `X.sin` from `palladion.expr` (`from palladion import expr as X`).
+- **At every frame:** the `.value` of a `ValueTracker` (which need not be added to the scene) in a constructor, `P.interpolate(a, b, x.value)`, `dot.live.get_center()`, `label.always.next_to(dot)`. Shapes, arcs, polygons, colours and opacities take such values; Python's `if`, `max` and `math.sin` do not: use `X.where`, `X.maximum` and `X.sin` from `palladion.expr` (`from palladion import expr as X`).
 - **Once, at a moment:** a second tracker set at that moment. `saved.animate(run_time=0).set_value(x.value).at(fade.end)` keeps what `x` was when the fade finished.
 - **As the script stands:** a plain `dot.get_center()`. Where the answer would change on screen the build refuses it and names the live form.
 
@@ -369,7 +368,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | **Values** | |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
-| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker |
+| add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`: without it the updater does not run |
 | tell the time | `X.time()`, seconds from the scene's start |
 
 There is no picture from a file or an array yet, no gradient fill and no magnifier.
