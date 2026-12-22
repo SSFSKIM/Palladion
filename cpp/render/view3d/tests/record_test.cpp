@@ -430,8 +430,18 @@ TEST(View3dRecord, ParallelTailIsOptInWithinTheSamePreset) {
       EXPECT_EQ(before->key, after->key);
       ASSERT_EQ(before->runnable.size(), 1u);
       ASSERT_EQ(after->runnable.size(), 1u);
-      EXPECT_EQ(before->runnable.front().second, std::vector<std::string>{id});
-      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{id, std::string(id) + ".parallel32"}));
+      const std::string opaque = std::string(id) + ".opaque";
+      EXPECT_EQ(before->runnable.front().second, (std::vector<std::string>{opaque, id}));
+      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, std::string(id) + ".parallel32"}));
+      const auto* lean = base->implementation("engine.view3d", opaque);
+      ASSERT_TRUE(lean && lean->exec.fits && lean->exec.judge);
+      // A sample pool overrun grows only its own record count.
+      std::array<U, 6> data{16, 16, 32};
+      const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
+      const auto verdict = lean->exec.judge(0, words);
+      ASSERT_EQ(verdict.count, 1u);
+      EXPECT_EQ(verdict.overflows[0].capacity, 0u);
+      EXPECT_EQ(verdict.overflows[0].demand, 3u);
     }
   }
 }
@@ -648,7 +658,11 @@ TEST(View3dRecord, CrowdsFallBackToRectanglesOrUnderAMovingCameraToTheWholeFrame
     cam.ortho_height = 4;
     cam.near = 1;
     cam.far = 9;
-    if (orbit) view.steps.assign(3, view.steps[0]), view.steps[2].view_from_world[12] = .01f;
+    if (orbit) {
+      const auto held = cam;  // assign must not be given an element of the vector it fills
+      view.steps.assign(3, held);
+      view.steps[2].view_from_world[12] = .01f;
+    }
     scene::DescriptionBuilder b;
     b.view(view);
     scene::Draw3 draw;

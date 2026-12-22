@@ -1134,7 +1134,7 @@ TEST(SinkLoop, HoldRefusedWithoutALoanEndsTheJob) {
 // kept, and the core counts its chunk (S4), until the commit. Trust waits on the submissions made before it was asked:
 // the last one in flight is held back until the core has been seen to count such a hold.
 TEST(SinkLoop, AHoldKeptAtFinalIsCounted) {
-  Rig r(true, 0, 0, {}, {}, /*pool=*/true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.narrowStart = false; }, {}, /*pool=*/true);
   r.seedEach(4);
   r.estimateNs = 1000;  // several submissions in flight at once
   std::atomic<std::uint64_t> charged{0};
@@ -1307,14 +1307,16 @@ std::uint64_t poolFrameBytes(bool overflow, std::uint32_t scale) {
   return std::max(fp.bytes, fp.idleBytes);
 }
 TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
-  constexpr std::uint32_t kScale = 64;
+  // The grown part is over 1 MiB, where the pool rounds a cold frame's parts by little: made again cold at what it
+  // learned, position 0's frame still fits the budget its growth needed.
+  constexpr std::uint32_t kScale = 320;
   const std::uint64_t one = poolFrameBytes(false, kScale), grown = poolFrameBytes(true, kScale);
   ASSERT_GT(one, 0u);
   ASSERT_GE(grown, 2 * one) << "the retry's growth is too small to need position 1's room";
   gpu::DeviceOptions d;
   // Two first tries fit; position 0's grown retry fits only once position 1's frame and held chunk have gone.
   d.budgets.frame = grown;
-  Rig r(true, 0, 0, {}, d, true);
+  Rig r(true, 0, 0, [](EngineOptions& o) { o.narrowStart = false; }, d, true);
   std::atomic<bool> forced{false};
   r.gpu->scale = kScale;
   r.gpu->overflow = [&](const SubmittedSegment& s, bool peek) {
