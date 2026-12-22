@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <deque>
 #include <map>
@@ -28,6 +29,10 @@ using reuse::Tuning;
 // Small: every subset, state, member and form multiplies, and what is compared is a pointwise chain's words.
 constexpr std::uint32_t kSide = 64;
 const CheckFrame kFrame{kSide, kSide};
+
+double ms_since(std::chrono::steady_clock::time_point t) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
 
 /// A bench over `w` whose preset is `preview` at the arms' size.
 Bench bench_of(const ReuseWorld& w) {
@@ -187,15 +192,16 @@ void two_splits(const Bench& bench, std::vector<std::vector<std::uint8_t>>* capt
 
 // ---- Other frames ----------------------------------------------------------------------------------------------------
 
-/// The scene's frame `f`: its place "src" and the same place at the frames within kWindowReach, under g.window.
-BuildResult window_frame(const RegistrySnapshot& r, std::int64_t f) {
+/// The scene's frame `f`: its place "src" and the same place at the frames within kWindowReach, under g.window. Of the
+/// frame `changed`, if any, the picture is another.
+BuildResult window_frame(const RegistrySnapshot& r, std::int64_t f, std::int64_t changed = -1) {
   const SceneFrames scene{0, kWindowFrames};
   GraphBuilder b(r);
   std::map<std::int64_t, NodeRef> made;
   const std::function<NodeRef(std::int64_t)> place = [&](std::int64_t g) {
     if (const auto it = made.find(g); it != made.end()) return it->second;
     const std::int32_t at = std::int32_t(g - f);
-    const NodeRef src = b.add("g.source", {Value::u32(100 + std::uint32_t(g))}, {}, {}, at);
+    const NodeRef src = b.add("g.source", {Value::u32((g == changed ? 200 : 100) + std::uint32_t(g))}, {}, {}, at);
     return made[g] = b.add("g.src.shared", {Value::f32s(link_params("g.mad.h16", 70 + std::uint32_t(g)))}, {{Input::of(src)}}, "src", at);
   };
   const NodeRef host = place(f);
@@ -216,19 +222,25 @@ std::set<std::int64_t> window_of(std::int64_t f) {
 struct Scene {
   Graphs graphs;
   std::vector<Subject> frames;
+  const RegistrySnapshot* registry = nullptr;
   std::vector<std::vector<std::uint8_t>> alone;  // each frame rendered with nothing stored
   std::vector<ir::Hash> frame_keys;
   std::map<std::pair<std::int64_t, std::string>, ir::Hash> product_keys;  // (frame, place), however it was reached
   std::uint32_t productions = 0, reads = 0;
 };
 
-/// `order` over a store of its own; `in_flight`: every frame recorded, then submitted, before any is delivered.
+/// `order` over a store of its own, each frame's graph built again; `in_flight`: every frame recorded, then submitted, before any is delivered.
 void run_shard(const Bench& bench, Scene& scene, const std::string& name, const std::vector<std::int64_t>& order,
                bool in_flight, std::vector<std::vector<std::uint8_t>>* captures) {
   SCOPED_TRACE(name);
   gpu::Device& d = *bench.device;
   LocalResolver store(d, d.derivedBudget());
   reuse::Gate gate;
+  std::vector<Subject> built;
+  for (const std::int64_t f : order) {
+    built.push_back(scene.graphs.add("frame " + std::to_string(f), window_frame(*scene.registry, f)));
+    ASSERT_TRUE(built.back().graph);
+  }
   std::deque<Flight> flights;
   struct Open {
     reuse::Gate& g;
@@ -236,8 +248,8 @@ void run_shard(const Bench& bench, Scene& scene, const std::string& name, const 
   } open{gate};
   if (in_flight) {
     // Everything has its room and is recorded before the gate closes: nothing behind it asks for memory.
-    for (const std::int64_t f : order) {
-      Flight& x = flights.emplace_back(bench, scene.frames[std::size_t(f)], store);
+    for (const Subject& s : built) {
+      Flight& x = flights.emplace_back(bench, s, store);
       ASSERT_TRUE(x.instantiate() && x.takeRoom() && x.recordUnits()) << x.error();
     }
     for (Flight& x : flights) ASSERT_TRUE(x.submit(bench.submit_waits ? nullptr : &gate)) << x.error();
@@ -245,8 +257,8 @@ void run_shard(const Bench& bench, Scene& scene, const std::string& name, const 
     for (Flight& x : flights) ASSERT_TRUE(x.land()) << x.error();
     EXPECT_FALSE(gate.expired()) << "the gate held the frames past its bound and opened by itself";
   } else {
-    for (const std::int64_t f : order) {
-      Flight& x = flights.emplace_back(bench, scene.frames[std::size_t(f)], store);
+    for (const Subject& s : built) {
+      Flight& x = flights.emplace_back(bench, s, store);
       ASSERT_TRUE(x.run()) << x.error();
     }
   }
@@ -283,7 +295,7 @@ void run_shard(const Bench& bench, Scene& scene, const std::string& name, const 
         EXPECT_EQ(r.at_record, gpu::ProductState::Producing) << at;
         EXPECT_EQ(r.at_submit, bench.submit_waits ? gpu::ProductState::Complete : gpu::ProductState::Producing) << at;
       }
-    EXPECT_TRUE(frame_key(*scene.frames[std::size_t(f)].graph) == scene.frame_keys[std::size_t(f)]) << at;
+    EXPECT_TRUE(frame_key(*built[i].graph) == scene.frame_keys[std::size_t(f)]) << at << ": built again, it has another key";
     keep(captures, x.picture());
     if (bench.kernels) EXPECT_EQ(words_apart(scene.alone[std::size_t(f)], x.picture()), 0u) << at << ": other bytes than rendered alone";
   }
@@ -295,6 +307,7 @@ void run_shard(const Bench& bench, Scene& scene, const std::string& name, const 
 }  // namespace
 
 void reuse_arm(const Exec& base, bool submit_waits, std::vector<std::vector<std::uint8_t>>* captures) {
+  const auto begun = std::chrono::steady_clock::now();
   std::string error;
   const ReuseWorld w = reuse_world(base, submit_waits, &error);
   ASSERT_TRUE(w.bench.pipelines) << error;
@@ -312,31 +325,49 @@ void reuse_arm(const Exec& base, bool submit_waits, std::vector<std::vector<std:
   reuse::Compared c = reuse::compare_forms(bench, cases);
   for (const std::string& f : c.failures) ADD_FAILURE() << f;
   for (const std::string& l : c.lines) std::printf("graph-check reuse %s\n", l.c_str());
-  std::printf("graph-check reuse: %u frames over %zu fused forms; products read %u, published %u, kept %u\n", c.frames,
-              cases.size(), c.read, c.published, c.kept);
   if (captures) captures->insert(captures->end(), c.pictures.begin(), c.pictures.end());
   fit_side(bench, captures);
   two_splits(bench, captures);
+  std::printf("graph-check reuse: %u frames over %zu fused forms; products read %u, published %u, kept %u; the arm %.0f ms\n",
+              c.frames, cases.size(), c.read, c.published, c.kept, ms_since(begun));
 }
 
 void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vector<std::uint8_t>>* captures) {
+  const auto begun = std::chrono::steady_clock::now();
   std::string error;
   const ReuseWorld w = reuse_world(base, submit_waits, &error);
   ASSERT_TRUE(w.bench.pipelines) << error;
   const Bench bench = bench_of(w);
   gpu::Device& d = *bench.device;
   Scene scene;
+  scene.registry = w.registry.get();
+  // Every frame rendered alone, and again with each neighbour in turn another picture: the host is the same, so only the
+  // neighbour can move the frame's key and its picture, and each of them does.
+  const auto alone = [&](const Subject& s, std::size_t window) -> std::vector<std::uint8_t> {
+    LocalResolver none(d, d.derivedBudget());
+    none.policy = [](const ProductRequest&) { return Answer::Keep; };
+    Flight x(bench, s, none);
+    EXPECT_TRUE(x.run()) << x.error();
+    EXPECT_EQ(x.count(Answer::Keep), window) << s.name;
+    keep(captures, x.picture());
+    return x.picture();
+  };
   for (std::int64_t f = 0; f < kWindowFrames; ++f) {
     scene.frames.push_back(scene.graphs.add("frame " + std::to_string(f), window_frame(*w.registry, f)));
     ASSERT_TRUE(scene.frames.back().graph);
     scene.frame_keys.push_back(frame_key(*scene.frames.back().graph));
-    LocalResolver none(d, d.derivedBudget());
-    none.policy = [](const ProductRequest&) { return Answer::Keep; };
-    Flight alone(bench, scene.frames.back(), none);
-    ASSERT_TRUE(alone.run()) << alone.error();
-    EXPECT_EQ(alone.count(Answer::Keep), window_of(f).size());
-    scene.alone.push_back(alone.picture());
-    keep(captures, alone.picture());
+    scene.alone.push_back(alone(scene.frames.back(), window_of(f).size()));
+    ASSERT_FALSE(scene.alone.back().empty());
+    std::set<ir::Hash> keys{scene.frame_keys.back()};
+    for (const std::int64_t g : window_of(f)) {
+      if (g == f) continue;
+      const std::string name = "frame " + std::to_string(f) + " with another frame " + std::to_string(g);
+      const Subject s = scene.graphs.add(name, window_frame(*w.registry, f, g));
+      ASSERT_TRUE(s.graph);
+      EXPECT_TRUE(keys.insert(frame_key(*s.graph)).second) << name << ": a neighbour's change left the key as it was";
+      const std::vector<std::uint8_t> other = alone(s, window_of(f).size());
+      if (bench.kernels) EXPECT_GT(words_apart(scene.alone.back(), other), 0u) << name << ": the picture does not hold that neighbour";
+    }
     for (std::int64_t g = 0; g < f; ++g) {
       EXPECT_FALSE(scene.frame_keys[std::size_t(g)] == scene.frame_keys.back()) << "frames " << g << " and " << f;
       if (bench.kernels) EXPECT_GT(words_apart(scene.alone[std::size_t(g)], scene.alone.back()), 0u) << "frames " << g << " and " << f;
@@ -370,8 +401,9 @@ void other_frames_arm(const Exec& base, bool submit_waits, std::vector<std::vect
       EXPECT_GT(words_apart(scene.alone[3], f.picture()), 0u) << "another frame's product in a neighbour's place left the picture as it was";
   }
   std::printf("graph-check other frames: %u frames, window %d, in order with all in flight%s, shuffled, and in two shards "
-              "at each of %u boundaries: products made %u, read %u\n", kWindowFrames, kWindowReach,
-              submit_waits ? " (delivered as submitted: submit waits here)" : "", kWindowFrames - 1, scene.productions, scene.reads);
+              "at each of %u boundaries: products made %u, read %u; the arm %.0f ms\n", kWindowFrames, kWindowReach,
+              submit_waits ? " (delivered as submitted: submit waits here)" : "", kWindowFrames - 1, scene.productions, scene.reads,
+              ms_since(begun));
 }
 
 }  // namespace palladion::graph::check

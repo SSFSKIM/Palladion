@@ -112,7 +112,8 @@ class Gate {
 /// The wait for room of a request made while a Gate is closed (Flight::recordUnits's `within`).
 inline constexpr std::chrono::milliseconds kBehindTheGate{2'000};
 
-/// The members picked, by kind; a kind it does not name takes its first runnable one.
+/// The members picked, by kind; a kind it does not name takes its first runnable one. A flight whose instance settles a
+/// kind on another member than its pick, or lowers another, fails by name.
 using Picks = std::map<std::string, std::string>;
 
 /// What the resolver was asked for a product and answered, in the order asked.
@@ -132,6 +133,7 @@ struct Answered {
 /// A product one unit reads and another recording, or another unit, produces.
 struct BoundRead {
   std::uint32_t unit = 0, product = 0;
+  std::weak_ptr<gpu::Product> held;  // the one its slot is bound to, whatever the resolver was told
   gpu::ProductState at_record = gpu::ProductState::Empty;  // when the unit was recorded
   gpu::ProductState at_submit = gpu::ProductState::Empty;  // just after the frame was submitted
 };

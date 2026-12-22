@@ -46,8 +46,9 @@ TEST_P(Trace, ReuseEqualsRenderingAgain) {
 TEST_P(Trace, OtherFrames) {
   std::vector<std::vector<std::uint8_t>> captures;
   other_frames_arm(ex_, false, &captures);
-  // Six frames alone, in order, shuffled, and in the two shards of each of five boundaries.
-  EXPECT_EQ(captures.size(), 8u * 6);
+  // Six frames alone, in order, shuffled, and in the two shards of each of five boundaries; and with each neighbour in
+  // turn another picture, of which the six windows hold 2, 3, 4, 4, 3 and 2.
+  EXPECT_EQ(captures.size(), 8u * 6 + 18);
 }
 
 // The comparison, given less than it needs, says so by name.

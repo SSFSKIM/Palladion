@@ -140,6 +140,17 @@ bool Flight::instantiate() {
   if (!made_.instance) return fail("not instantiated: " + made_.error);
   if (!pick_->missing.empty()) return fail("the pick " + pick_->missing + " cannot run here or does not fit");
   const Instance& I = *made_.instance;
+  // The picks took: every work of a kind they name settled on that member, and lowers it where no form stands in.
+  for (const Unit& u : I.units)
+    for (const std::uint32_t w : u.works)
+      for (const std::uint32_t v : I.works[w].links) {
+        const auto it = picks_.find(plan_->nodes[v].shape.kind);
+        if (it == picks_.end()) continue;
+        const std::string& member = plan_->nodes[v].members[I.picks[v]];
+        const std::string& lowered = I.works[w].chain < 0 ? I.works[w].implementation : member;
+        if (!I.settled[v].picked || member != it->second || lowered != it->second)
+          return fail("it settled " + it->first + " on " + member + " and lowers " + lowered + ", not the pick " + it->second);
+      }
   answered_ = std::move(log_->seen);
   for (Answered& a : answered_) {
     a.product = ~0u;
@@ -202,7 +213,8 @@ bool Flight::recordUnits(std::chrono::milliseconds within) {
       const gpu::SlotDecl& d = u.graph.slots[s];
       if (d.own != gpu::Ownership::SharedDerived || d.produced || !u.bindings.slots[s].product) continue;
       if (seen.insert(u.slots[s].index).second)
-        reads_.push_back({ui, u.slots[s].index, u.bindings.slots[s].product->state(), gpu::ProductState::Empty});
+        reads_.push_back({ui, u.slots[s].index, u.bindings.slots[s].product, u.bindings.slots[s].product->state(),
+                          gpu::ProductState::Empty});
     }
     if (u.kind == Unit::Kind::Frame)
       for (const Root& root : plan_->roots) {
@@ -261,7 +273,8 @@ bool Flight::submit(Gate* gate) {
       if (!r->refusal().empty()) why += (why.empty() ? "" : "; ") + r->refusal();
     return fail("the frame was not submitted: " + why);
   }
-  for (BoundRead& b : reads_) b.at_submit = I.answers[b.product].product->state();
+  for (BoundRead& b : reads_)
+    if (const auto held = b.held.lock()) b.at_submit = held->state();
   return true;
 }
 
@@ -468,6 +481,10 @@ class Comparison {
     return [k](const ProductRequest& r) { return k.count(r.key) ? Answer::Publish : Answer::Keep; };
   }
 
+  static bool one(const std::weak_ptr<gpu::Product>& a, const std::weak_ptr<gpu::Product>& b) {
+    const std::shared_ptr<gpu::Product> x = a.lock();
+    return x && x == b.lock();
+  }
   void failed(const std::string& what) { out_.failures.push_back(c_.form + ": " + what); }
   void failed(const std::string& where, const std::string& what) { failed(c_.frame.name + ", " + where + ": " + what); }
   bool expect(const Flight& f, const std::string& where, bool held, const std::string& what) {
@@ -514,9 +531,10 @@ class Comparison {
       if (!mine) continue;
       const auto b = std::find_if(f.reads().begin(), f.reads().end(), [&](const BoundRead& x) { return x.product == q; });
       expect(f, where, b != f.reads().end(), "bound " + label(f, q) + " to no reader");
-      if (b != f.reads().end())
-        expect(f, where, b->at_record == gpu::ProductState::Producing,
-               "found " + label(f, q) + " " + text(b->at_record) + " when its reader was recorded, not being produced");
+      if (b == f.reads().end()) continue;
+      expect(f, where, one(b->held, a->held), "bound another product than it published for " + label(f, q));
+      expect(f, where, b->at_record == gpu::ProductState::Producing,
+             "found " + label(f, q) + " " + text(b->at_record) + " when its reader was recorded, not being produced");
     }
   }
 
@@ -538,10 +556,9 @@ class Comparison {
         continue;
       ++read;
       const Answered* w = from.of(q);
-      const std::shared_ptr<gpu::Product> mine = a->held.lock(), theirs = w ? w->held.lock() : nullptr;
-      expect(f, where, mine && mine == theirs, "was not bound to the product the earlier frame published for " + label(f, q));
       const auto b = std::find_if(f.reads().begin(), f.reads().end(), [&](const BoundRead& x) { return x.product == q; });
       if (!expect(f, where, b != f.reads().end(), "bound " + label(f, q) + " to no reader")) continue;
+      expect(f, where, w && one(b->held, w->held), "was not bound to the product the earlier frame published for " + label(f, q));
       expect(f, where, b->at_record == want && b->at_submit == want,
              "found " + label(f, q) + " " + text(b->at_record) + " when recorded and " + text(b->at_submit) +
                  " when submitted, not " + text(want));

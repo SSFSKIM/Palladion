@@ -42,10 +42,11 @@ ReuseWorld reuse_world(const Exec& base, bool submit_waits, std::string* error);
 void reuse_arm(const Exec& base, bool submit_waits = false, std::vector<std::vector<std::uint8_t>>* captures = nullptr);
 
 /// Other frames: a scene of kWindowFrames whose every frame reads its place at the two frames either side, rendered in
-/// order with all of them in flight, shuffled, and as two shards split at every boundary with a store each. Each frame
-/// has the same bytes, the same frame key and the same product key per (frame, place) however it was reached; each
-/// store holds one production of every frame its shard's windows reach, the scene's first and last frames (whose
-/// windows are partly absent) included.
+/// order with all of them in flight, shuffled, and as two shards split at every boundary with a store each, its graph
+/// built again each time. Each frame has the same bytes, the same frame key and the same product key per (frame, place)
+/// however it was reached, and another key and other bytes when any one neighbour is another picture; each store holds
+/// one production of every frame its shard's windows reach, the scene's first and last frames (whose windows are partly
+/// absent) included.
 void other_frames_arm(const Exec& base, bool submit_waits = false,
                       std::vector<std::vector<std::uint8_t>>* captures = nullptr);
 inline constexpr std::uint32_t kWindowFrames = 6;

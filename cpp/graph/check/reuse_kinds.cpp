@@ -251,12 +251,17 @@ void register_reuse(Registry& r) {
     };
     i.exec.record = [t = threads(rsh::reuse(), "csWindow")](RecordContext& c) {
       if (c.pipelines.empty()) return;
+      // One binding for each neighbour the graph has and none for one outside the scene: anything else records nothing,
+      // and the layer refuses the recording.
+      const std::vector<Input>& frames = c.nodes[0]->inputs[1];
+      if (c.uses.size() != frames.size() + 2) return;
+      for (std::size_t k = 0; k < frames.size(); ++k)
+        if (c.uses[k + 2].size() != std::size_t(frames[k].present)) return;
       gpu::PassEncoder* p = c.open();
       if (!p) return;
       WindowPush push{{c.width, c.height}, 0, 0, p->handle(c.uses[1][0]), {}, p->handle(c.uses[0][0])};
-      const std::vector<Input>& frames = c.nodes[0]->inputs[1];
-      for (std::size_t k = 0; k < frames.size() && k + 2 < c.uses.size(); ++k) {
-        if (c.uses[k + 2].empty()) continue;  // absent: outside the scene
+      for (std::size_t k = 0; k < frames.size(); ++k) {
+        if (!frames[k].present) continue;
         const std::int32_t o = frames[k].offset;
         const std::uint32_t at = std::uint32_t(o < 0 ? o + 2 : o + 1);
         push.present |= 1u << at;
