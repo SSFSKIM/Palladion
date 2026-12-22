@@ -180,8 +180,12 @@ public:
     // Testing: the system says it is this short of memory, as Metal's backend hears it (Core::systemMemory).
     void systemMemory(detail::SystemMemory);
     // Testing: the system lets this process hold `bytes` of device memory (none: it does not say, the default), as
-    // Vulkan's backend reads it (BackendImpl::memoryBudget); what the process holds is liveBytes().
+    // Vulkan's backend reads it (BackendImpl::memoryBudget). What the process holds of it is budgetedBytes(): of the
+    // live allocations all but the staging, stream and readback memory, which is the host's as on a discrete GPU. `then`
+    // runs once, on the thread of the next reading, between the reading and its use.
     void memoryBudget(std::optional<uint64_t> bytes);
+    uint64_t budgetedBytes() const;
+    void onMemoryBudgetRead(std::function<void()> then);
     uint64_t liveBytes() const;
     // Testing a caller's exceptional exit: the device's allocation after `allocations` more succeed throws
     // std::bad_alloc instead of answering (~0: never; the default), once.

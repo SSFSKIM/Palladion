@@ -1007,10 +1007,12 @@ public:
     // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
     // each change until shutdown. Called once, as the core is ready for it.
     virtual void watchSystemMemory() {}
-    // What the system now lets this process hold of the device's memory, and what the process holds (this device and
-    // everything else in it), where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
+    // What the system now lets this process hold of the heap the GPU's own memory comes from, what the process holds of
+    // it (this device and everything else in it), and which kinds of the layer's memory are of that heap (one bit a
+    // MemKind), where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
     struct MemoryBudget {
         uint64_t budget = 0, used = 0;
+        uint32_t kinds = 0;
     };
     virtual std::optional<MemoryBudget> memoryBudget() { return std::nullopt; }
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
