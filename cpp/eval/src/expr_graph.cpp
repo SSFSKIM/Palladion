@@ -13,14 +13,6 @@
 
 namespace palladion::eval {
 
-std::vector<std::uint32_t> ExprNode::operands() const {
-  if (!args.empty()) return args;
-  std::vector<std::uint32_t> out;
-  for (std::uint32_t o : {a, b, c})
-    if (o != kNone) out.push_back(o);
-  return out;
-}
-
 // ------------------------------------------------------------------ marks
 
 namespace {

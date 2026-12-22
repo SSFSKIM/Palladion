@@ -27,8 +27,29 @@ struct ExprNode {
   std::uint32_t resource = kNone;     // Sampled: its SampledFunction's resource index
 
   /// The operands in order: a, b, c (those set), or `args`.
-  std::vector<std::uint32_t> operands() const;
+  class Operands;
+  Operands operands() const;
 };
+
+class ExprNode::Operands {
+ public:
+  explicit Operands(const ExprNode& n) : args_(n.args.data()), size_(std::uint32_t(n.args.size())) {
+    if (size_ == 0)
+      for (std::uint32_t o : {n.a, n.b, n.c})
+        if (o != kNone) own_[size_++] = o, args_ = nullptr;
+  }
+  const std::uint32_t* begin() const { return args_ ? args_ : own_; }
+  const std::uint32_t* end() const { return begin() + size_; }
+  std::size_t size() const { return size_; }
+  std::uint32_t operator[](std::size_t i) const { return begin()[i]; }
+  operator std::vector<std::uint32_t>() const { return {begin(), end()}; }
+
+ private:
+  const std::uint32_t* args_;
+  std::uint32_t size_;
+  std::uint32_t own_[3] = {};
+};
+inline ExprNode::Operands ExprNode::operands() const { return Operands(*this); }
 
 struct Graph {
   std::vector<ExprNode> nodes;
