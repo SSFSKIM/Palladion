@@ -52,9 +52,10 @@ objects that aren't on screen out of a frame.
   `squeeze`) and the other eight pay for them.
 - **The rest grew with the number of objects:** in the film of eight a
   frame still took 3.6 times its shot's.
-- **With *presence* about 0.09 ms a frame is left,** much the same in
-  every shot, so the cheapest show it most (`tangent_native`: 0.007 →
-  0.101 ms).
+- **With *presence* about 0.10 ms a frame is left** (0.07 to 0.18 by
+  shot), and it still grows with the film: 0.01 ms with two shots, 0.05
+  with four or eight, 0.10 with eleven. The cheapest shots show it most
+  (`tangent_native`: 0.007 → 0.101 ms).
 - **The new renderer joins none of the film's repeats:** it draws 20,271
   frames where 12,861 would do. A clock reader anywhere counts the whole
   film as changing. (`pld-source-runs` at `f4602ae1d`, software Vulkan,
@@ -113,9 +114,10 @@ film is timed at `28cb0639a`, the shots at `fd1774b39`, which differs
 only in Python under `perf/` and in documents. C7's branch, before #735
 (plan) and #693, #727 and #737 (compile).
 
-**An edit costs the film 11 times what it costs its shot**, though
-nearly the same frames are encoded again. At 1080p, median of the
-eleven edits:
+**At 1080p an edit costs the film about 10 times what it costs its shot**
+(median of the eleven, 5 to 24 times), though nearly the same frames are
+encoded again. The film adds 42 to 58 s to each, so the cheapest edits
+suffer most. Medians of the eleven edits:
 
 | Seconds | Film | Shot alone |
 |---|---:|---:|
@@ -161,5 +163,6 @@ tools/env python3 -B -m perf.c11.film check            # each also with --clock 
 tools/env python3 -B -m perf.c11.film cost "$NEW.json"
 tools/env python3 -B -m perf.c11.film hold
 # On a booked device:
-tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film sitting "$NEW_DIRECTORY" --size 1920x1080
+tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film sitting "$NEW_DIRECTORY" --size 1920x1080  # and 3840x2160
+tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film alone "$NEW_DIRECTORY" --size 1920x1080
 ```

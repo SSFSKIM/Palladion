@@ -69,7 +69,7 @@ def _beats(package):
 
 
 def shown(package, frames, jobs=1):
-    """What every frame shows, as chunks.cpp's describe_frames: its description's digest. A stretch to a process."""
+    """What every frame shows, by its description's digest: what the chunk plan keys frames by from #735 on. A stretch to a process."""
     edges = sorted({frames*i//(4*jobs) for i in range(4*jobs + 1)})
     def stretch(at):
         out = subprocess.run([SCENE, "keys", package, "--frames", f"{at[0]}:{at[1]}"], capture_output=True, text=True, check=True).stdout
