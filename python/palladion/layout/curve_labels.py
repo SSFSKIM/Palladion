@@ -634,7 +634,9 @@ def _move(compiler, item) -> tuple:
 
 def _gone(compiler, label, item) -> bool:
     """Whether the label, every part of it, has left the screen by the end of `item`, for good."""
-    return all(_part_gone(compiler, part, item) for part in pieces(label) or [label])
+    parts = [p for whole in pieces(label) or [label] for p in (
+        whole.submobjects if getattr(whole, "KEEPS_ROOM", False) else [whole])]
+    return all(_part_gone(compiler, part, item) for part in parts)
 
 
 def _part_gone(compiler, label, item) -> bool:

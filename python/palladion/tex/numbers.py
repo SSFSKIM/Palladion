@@ -89,6 +89,7 @@ from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
+from palladion.mobject.membership import owner_of
 from palladion.mobject.tracker import ValueTracker
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
@@ -494,6 +495,11 @@ class DecimalNumber(SingleStringMathTex):
 
     def _unplaceable(self, container: str) -> NotImplementedError:
         """The refusal of a following number as a layout item of `container` (named)."""
+        if getattr(owner_of(self), "KEEPS_ROOM", False):
+            return NotImplementedError(
+                f"a Readout whose number changes cannot be an item of {container}: the build lays items out before it "
+                "knows any value. Put the line in an area of the page, `page.area(\"note\").place(line)`, or stack it "
+                "with what it goes with, `VGroup(first, line).arrange(DOWN)`")
         return NotImplementedError(
             f"{type(self).__name__} following {self._describe()}: it follows a value, so its ink changes with the "
             f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
@@ -677,8 +683,8 @@ class DecimalNumber(SingleStringMathTex):
         """Sets a following number so that at every value its left edge is at x = 0 and its digits
         stand on y = 0 of its own coordinates. Gives the box (left, bottom, right, top) there of
         everything its `value_range` lets it show, each digit as wide as the widest, and how wide
-        what it shows now is by that measure: an expression that changes with the count of its
-        digits and not with which they are."""
+        what it shows is by that measure: now, an expression that changes with the count of its
+        digits and not with which they are, and at the least."""
         follow = self._follow
         follow.anchor, follow.edge = (0.0, 0.0), (-1.0, None, 0.0)
         if self._glyphs is not None:  # placed already by the edge it kept
@@ -691,8 +697,10 @@ class DecimalNumber(SingleStringMathTex):
         largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
         buff, gap = self._buffs()
         start = self._start_value(self.get_value())
+        low, high = self.value_range
+        ends = [low, high, min(max(low, 0.0), high), *(() if start is None else (start,))]
         shown = [lay_out(NUMBERS, v, fmt, largest, buff=buff, unit_gap=gap, anchor=(0.0, 0.0), edge=follow.edge).box
-                 for v in (*self.value_range, *(() if start is None else (start,)))]
+                 for v in ends]
         l, r, b, t = (np.array(side, dtype=float) for side in zip(*shown, strict=True))
         wide = {role: float(np.nan_to_num([boxes[g][0] for g in glyphs]).max()) for role, glyphs in (  # NaN: never shown
             ("digit", "0123456789"), ("sign", "+-"), ("mark", "<>"), ("separator", ","), ("point", "."), ("dots", ["dots"]),
@@ -700,7 +708,7 @@ class DecimalNumber(SingleStringMathTex):
         wide["unit"] += gap
         now = sum((EXPRESSIONS.sel(p.shown, wide[p.role] + buff, 0.0) for p in follow.layout.placed), -buff)
         follow.read = True  # of its registers, which a rebuild would replace
-        return (float(l.min()), float(b.min()), float(r.max()), float(t.max())), now
+        return (float(l.min()), float(b.min()), float(r.max()), float(t.max())), now, float(r.min())
 
     def _describe(self) -> str:
         return repr(self.number)

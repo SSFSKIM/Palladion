@@ -109,3 +109,117 @@ def test_a_group_that_follows_what_is_drawn_is_told_of_the_readout():
     n = P.DecimalNumber(square.live.get_width(), value_range=(0, 9))
     with pytest.raises(ValueError, match=r"P.Readout\("):
         P.Area(-6, -3, 0, 3).place(P.VGroup(P.Text("side"), n).arrange(P.RIGHT))
+
+
+def held(way, line):
+    """The line alone, in a group, in a row, or in a group with something larger."""
+    if way == "alone":
+        return line
+    if way == "row":
+        return P.VGroup(line, P.Text("tail", font_size=30)).arrange(P.RIGHT)
+    return P.VGroup(P.Square(.5), P.VGroup(line, P.Text("under", font_size=30)).arrange(P.DOWN, aligned_edge=P.LEFT)).arrange(P.UP)
+
+
+@pytest.mark.parametrize("way", ["alone", "row", "nested"])
+@pytest.mark.parametrize("edit", [None, "words", "number", "added"])
+def test_every_form_of_a_place_lands_alike_and_stands_still(way, edit, pld_ir, tmp_path):  # noqa: F811
+    """Its box is one box: placed by the plain form, `.always`, `.animate`, or after a play that
+    changed the value, it stands in one place, and what is placed by it does too, at any value."""
+    def run(form):
+        v = P.ValueTracker(3.)
+        line = P.Readout("go ", number(v.value, 0, 100000), " m,", number(-v.value, -100000, 0), " km")
+        if edit in ("words", "number"):
+            line[0 if edit == "words" else 1].scale(1.6)
+        elif edit:
+            line.add(P.Dot(line.get_corner(P.UR) + np.array([.3, .4, 0])))
+        line[0].node.key = "words"
+        mob, s = held(way, line), P.Scene(fps=10)
+        s.add(v)
+        if form == "plain":
+            mob.to_edge(P.RIGHT)
+        elif form == "always":
+            mob.always.to_edge(P.RIGHT)
+        beside = P.Dot(key="always")
+        beside.always.next_to(line, P.RIGHT)
+        s.add(mob, beside, P.Dot(line.live.get_corner(P.UR), key="live"))
+        if form == "plain":
+            s.add(P.Dot(key="placed").next_to(line, P.RIGHT))
+        if form == "after":
+            s.play(v.animate(run_time=.3).set_value(70000.))
+        if form in ("animate", "after"):
+            s.play(mob.animate(run_time=.3).to_edge(P.RIGHT))
+        if form == "after":
+            s.play(v.animate(run_time=.3).set_value(3.))
+        s.play(v.animate(run_time=1, rate_func=P.linear).set_value(100000.))
+        mark = P.Dot((0, 3, 0), key="animate")
+        s.play(P.Add(mark))
+        s.play(mark.animate(run_time=.2).next_to(line, P.RIGHT))
+        ev = _run(s, tmp_path, pld_ir)
+        last = len(ev.frames) - 1
+        words = np.array([[float.fromhex(q) for q in ev.node("words", f)["world"][12:14]] for f in range(last - 12, last + 1)])
+        marks = [np.array([ev.points(k, f)[:, :2].mean(axis=0) for f in range(last - 12, last + 1)]) for k in ("always", "live")]
+        for places in (words, *marks):
+            assert np.ptp(places, axis=0).max() < 1e-4, form
+        for k in ("animate", *(["placed"] if form == "plain" else [])):
+            np.testing.assert_allclose(ev.points(k, last)[:, :2].mean(axis=0), marks[0][-1], atol=1e-4, err_msg=k)
+        return np.concatenate([words[-1], *(m[-1] for m in marks)])
+
+    plain = run("plain")
+    for form in ("always", "animate", "after"):
+        np.testing.assert_allclose(run(form), plain, atol=1e-4, err_msg=form)
+
+
+def test_its_room_is_that_of_the_parts_as_they_are_now():
+    def line():
+        return P.Readout("a ", number(P.ValueTracker(3.).value, 0, 1000), " m")
+
+    made = np.array(read(line()))
+    larger = line()
+    larger.add(P.Square(6))
+    np.testing.assert_allclose(read(larger), (-3, -3, 3, 3), atol=1e-6)
+    words = line()
+    words[0].scale(4)
+    assert read(words)[0] < made[0] - .1 and read(words)[3] > made[3] + .1
+    unit = line()
+    unit[2].scale(4)
+    assert read(unit)[2] > made[2] + .1
+    digits = line()
+    digits[1].scale(3)
+    assert read(digits)[2] > made[2] + .1
+
+
+def test_a_live_number_added_to_a_line_that_is_made_is_named():
+    line = P.Readout("a ", number(P.ValueTracker(3.).value, 0, 100))
+    line.add(number(P.ValueTracker(3.).value, 0, 100))
+    with pytest.raises(ValueError, match="give the line all its numbers as it is made"):
+        line.get_left()
+
+
+def test_a_flex_names_the_readout_it_cannot_lay_out():
+    line = P.Readout("a ", number(P.ValueTracker(3.).value, 0, 100))
+    with pytest.raises((ValueError, NotImplementedError), match="Readout"):
+        P.Flex(line, P.Text("x"), direction="column").base_slots()
+
+
+def test_a_line_with_no_live_number_is_copied_with_its_room():
+    line = P.Readout("a ", P.Integer(3), " m")
+    twin = line.copy().shift(P.UP)
+    np.testing.assert_allclose(np.array(read(twin)) - read(line), (0, 1, 0, 1), atol=1e-6)
+
+
+@pytest.mark.parametrize("change", [
+    lambda line: P.FadeTransform(line, P.Text("other")), lambda line: P.ReplacementTransform(line, P.Text("other")),
+    lambda line: P.Rotate(line, .3), lambda line: P.Indicate(line), lambda line: P.FadeOut(line),
+    lambda line: line.animate.set_opacity(.5), lambda line: line.animate.set_color(P.RED)])
+@pytest.mark.parametrize("enter", [P.FadeIn, P.Write, P.Create])
+def test_the_room_draws_nothing_and_holds_up_no_animation(enter, change, pld_ir, tmp_path):  # noqa: F811
+    v = P.ValueTracker(3.)  # a number that follows a value is shown by a fade, wherever it stands
+    line = P.Readout("a ", number(v.value if enter is P.FadeIn else 3., 0, 1000), " m")
+    line._room.node.key = "room"
+    s = P.Scene(fps=10)
+    s.add(v)
+    s.play(enter(line, run_time=.3))
+    s.play(change(line), v.animate.set_value(900.))
+    ev = _run(s, tmp_path, pld_ir)
+    shown = [ev.node("room", f)["visible"] for f in range(len(ev.frames))]
+    assert not any(float.fromhex(v) if isinstance(v, str) else v for v in shown)

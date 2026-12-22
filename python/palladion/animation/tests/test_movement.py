@@ -192,11 +192,40 @@ def test_a_move_along_a_plot_stays_on_it_at_an_even_pace(sampled, moves, pld_ir,
     assert steps.max() / steps.min() < 1.01
 
 
-def test_a_move_along_a_plot_that_changes_says_what_to_write() -> None:
-    ax, k = palladion.Axes(x_range=(0, 4), y_range=(0, 8)), palladion.ValueTracker(1.)
-    dot, curve = palladion.Dot(), ax.plot(lambda x: k.value * x)
-    scene = Scene(fps=30)
-    scene.add(ax, k, dot, curve)
-    scene.play(palladion.MoveAlongPath(dot, curve))
-    with pytest.raises(NotImplementedError, match=r"at .*test_movement.py:\d+ along .*follows a value.*ax.i2gp\(x.value, curve\)"):
-        scene.to_wire()
+@pytest.mark.parametrize("axes", [True, False])
+@pytest.mark.parametrize("drawn", ["before", "after"])
+def test_a_move_along_a_plot_that_changes_says_what_to_write(axes, drawn, pld_ir, tmp_path) -> None:
+    """The form it names, taken from the message, stays on the curve while the curve changes and
+    moves, written before the plays or after one."""
+    import re
+
+    import numpy as np
+
+    P = palladion
+    k, x, u = P.ValueTracker(1.), P.ValueTracker(0.), P.ValueTracker(0.)
+    ax = P.Axes(x_range=(0, 4), y_range=(0, 8), x_length=4, y_length=4)
+    curve = ax.plot(lambda t: k.value * t) if axes else P.ParametricFunction(lambda t: (t, k.value * t / 2, 0), t_range=(0, 4))
+    plot, dot = P.VGroup(ax, curve), P.Dot()
+    s = Scene(fps=10)
+    s.add(ax, k, x, u, dot, curve)
+    s.play(P.MoveAlongPath(dot, curve))
+    with pytest.raises(NotImplementedError, match=r"at .*test_movement.py:\d+ along .*follows a value") as said:
+        s.to_wire()
+    form = re.search(r"dot = (P\.Dot\(.*?\))`", str(said.value))[1]
+
+    k, x, u = P.ValueTracker(1.), P.ValueTracker(0.), P.ValueTracker(0.)
+    ax = P.Axes(x_range=(0, 4), y_range=(0, 8), x_length=4, y_length=4)
+    curve = ax.plot(lambda t: k.value * t) if axes else P.ParametricFunction(lambda t: (t, k.value * t / 2, 0), t_range=(0, 4))
+    plot, s = P.VGroup(ax, curve), Scene(fps=10)
+    s.add(k, x, u, ax)
+    here = dict(P=P, ax=ax, curve=curve, x=x, u=u)
+    dot = eval(form, here) if drawn == "before" else None
+    s.play(P.Create(curve))
+    dot = dot or eval(form, here)
+    dot.node.key = "dot"
+    s.play(P.Add(dot))
+    s.play(k.animate.set_value(2.), x.animate.set_value(3.), u.animate.set_value(.75), plot.animate.shift((1, 1, 0)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    start = np.array([-2., -2.]) if axes else np.zeros(2)
+    at = np.asarray(ev.points("dot", len(ev.frames) - 1))[:, :2].mean(axis=0)
+    np.testing.assert_allclose(at, start + [3 + 1, 3 + 1], atol=1e-6)

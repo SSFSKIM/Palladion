@@ -457,9 +457,12 @@ Omit `samples=3` and the formula gives **y = .25**. Use `ax.i2gc(x.value, g)`
 for the data coordinates, `ax.i2gp(x.value, g)` for a point on the plot’s axes.
 These read the captured graph; rebinding a name in the original Python function
 does not change the curve. A plain input query uses the axes at the script
-line. A transform applied to the graph alone is not part of that conversion.
+line, and after a play it also holds the other values the graph is drawn from
+where the play left them: only the input you pass goes on moving. A transform
+applied to the graph alone is not part of that conversion.
 
-For a marker that moves with the whole plot, use the live view:
+For a marker that stays on the curve while the plot moves, zooms or changes
+its formula, use the live view, which is right at any line of the script:
 
 ```python
 plot = P.VGroup(ax, g)
