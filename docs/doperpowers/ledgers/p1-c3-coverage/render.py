@@ -30,7 +30,7 @@ BUILDERS = {"C3", "C2", "C5", "C3+C5", "C2+C5", "C2+C4", "-"}
 
 # The general Palladion mechanisms a `general` entry may name, with what each is.
 MECHANISMS = {
-    "expr": "traced expressions: a property, a control point or a plotted function is an expression over trackers, time, runtime inputs and other nodes' values, evaluated by the engine; no Python runs per frame (root I2)",
+    "expr": "traced expressions: a property, a control point or a plotted function is an expression over trackers, time and other nodes' values, evaluated by the engine; no Python runs per frame (root I2)",
     "bake": "build-time bake: a Python function that cannot be traced is sampled once at build into a resource of the package (root I2, closure)",
     "tween": "property tweens: `mob.animate.<method>(...)`, a leaf of the timeline that takes a node from its value at that time to the state the method describes",
     "timeline": "the timeline: a tree of sequential and parallel groups anchored to narration cues, whose leaves are animations with Manim's default run times (root I1, I3)",

@@ -39,15 +39,15 @@ def _chain(h) -> list:
 
 def _affine_of(handle, rewrite: str) -> tuple[np.ndarray, np.ndarray]:
     """The affine from `handle`'s own coordinates to the scene's (identity when unowned),
-    as numbers; a transform that is singular or reached by time or a runtime input is
-    refused, naming `rewrite`."""
+    as numbers; a transform that is singular or reached by time is refused, naming
+    `rewrite`."""
     got = scene_affine(handle)
     if got is None:
         return _I, _O
     A, b = got
     if any(is_expr(v) for v in [*np.asarray(A, dtype=object).reshape(-1), *b]):
-        raise ValueError(f"{handle!r} is drawn under an owner whose transform varies (time or a runtime input), so "
-                         f"what is built from it has no one place: {rewrite}")
+        raise ValueError(f"{handle!r} is drawn under an owner whose transform varies with time, so what is "
+                         f"built from it has no one place: {rewrite}")
     A, b = np.asarray(A, dtype=float), np.asarray([float(v) for v in b])
     sv = np.linalg.svd(A, compute_uv=False)  # relative to its own scale: a tiny uniform scale is invertible
     if sv[-1] <= 1e-12 * sv[0]:
