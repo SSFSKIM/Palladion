@@ -39,6 +39,7 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
+  bool stale = false;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source)
       : CompositeFrame(d, s, [&](size_t i, Region& out) {
@@ -93,7 +94,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
       e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
-      const U x = U(draw.model[c.nodes[0]->params[2].u][12]);
+      const bool stale = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).stale;
+      const U x = U(draw.model[c.nodes[0]->params[2].u][12]) | U(stale) << 31;
       emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
                     e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
@@ -122,6 +124,7 @@ struct Runner {
   gpu::Device& device;
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+  bool stale = false;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
@@ -137,6 +140,7 @@ struct Runner {
     s.output_height = height;
     s.view_transform = std::move(view);
     Inputs data(d, s, local, shrink, source);
+    data.stale = stale;
     EXPECT_EQ(data.local(), local && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -323,6 +327,24 @@ TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
                                        OverlaySource::Tier0, true));
     EXPECT_NE(oracle.picture.back(), wrong.picture.back());
   }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A granted view may leave `edge` unwritten outside what the fold reads. If the fold ever read there, the
+// word must cost a wrong pixel at worst, never an address: an index past the store reads as no edge.
+TEST(RegionsGpu, AStaleEdgeIndexNeverBecomesAnAddress) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup(runner));
+  const auto scene = scene_for(8, true, true, 42);
+  Output clean, stale;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, clean));
+  runner.stale = true;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, stale));
+  EXPECT_EQ(clean.ids, stale.ids);
+  EXPECT_EQ(std::memcmp(clean.picture.data(), stale.picture.data(), width * height * 16), 0);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

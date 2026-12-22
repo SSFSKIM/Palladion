@@ -301,7 +301,8 @@ Sizes sizes(const SizeContext& c, bool apple) {
     s.error = "transparency list exceeded its walk limit";
     return s;
   }
-  if (!pixels || pixels > UINT32_MAX / 2 || !fits(nodes, 8) || !fits(edges, 16)) {
+  // The resolve packs its dispatch's origin into 16 bits a side.
+  if (!pixels || c.width > 65535 || c.height > 65535 || pixels > UINT32_MAX / 2 || !fits(nodes, 8) || !fits(edges, 16)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
@@ -425,8 +426,8 @@ void record(RecordContext& c, bool requested) {
   const bool build = c.template_index == Build;
   const bool opaque = c.template_index == Opaque;
   // Only graph can certify the reader set, including retry carries and
-  // publication. The scissor leaves the viewport and clears whole; every
-  // exterior pixel thus resolves to defined background with no list.
+  // publication. The scissor leaves the viewport and clears whole: an
+  // exterior pixel has no list, so only the resolve could write it.
   const auto& r = c.needed;
   const bool empty = !r.width || !r.height;
   const bool restricted = r.width != c.width || r.height != c.height;
@@ -448,6 +449,7 @@ void record(RecordContext& c, bool requested) {
     e->end();
     return;
   }
+  auto* counts = regions::CounterScope::current();
   if (c.template_index == Resolve || c.template_index == Tail) {
     const auto& y = c.uses[8];
     const bool deep = c.template_index == Tail;
@@ -470,11 +472,26 @@ void record(RecordContext& c, bool requested) {
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
     else {
-      const U x = (c.width + 7) / 8, y = U(c.chunk.end - c.chunk.begin), limit = group_limit(c.sizes);
-      const bool limited = x > limit || y > limit;
-      if (limited) push.width = U(c.chunk.end);  // the entry reads width from the step
+      // Only what is needed of this chunk; what lies outside a grant stays unwritten, and the build
+      // left it no list, so no ticket or edge record either. A chunk with nothing needed still
+      // dispatches one group: the number of dispatches is part of the pass's cost.
+      const auto& need = c.needed;
+      U x0 = need.x / 8, x1 = (need.x + need.width + 7) / 8;
+      U y0 = std::max(need.y, U(c.chunk.begin)), y1 = std::min(need.y + need.height, U(c.chunk.end));
+      const bool none = !need.width || y0 >= y1;
+      if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
+      const U limit = group_limit(c.sizes);
+      const bool limited = (c.width + 7) / 8 > limit || c.chunk.end - c.chunk.begin > limit;
+      if (limited) {  // whole rows; the entry reads width from the step
+        push.first_row = y0;
+        push.width = y1;
+        x0 = 0, x1 = (c.width + 7) / 8;
+      } else {
+        push.first_row = x0 << 16 | y0;
+      }
+      if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       e->dispatch(c.pipelines[limited ? LimitedResolve : ResolveLists], &push, sizeof push,
-                  std::min(x, limit), std::min(y, limit));
+                  std::min(x1 - x0, limit), std::min(y1 - y0, limit));
     }
     e->end();
     return;
@@ -490,7 +507,6 @@ void record(RecordContext& c, bool requested) {
     push.nodes = addr(9);
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
-  auto* counts = regions::CounterScope::current();
   if (counts && opaque) {
     counts->view_raster_pixels += Bytes(r.width) * r.height;
     counts->restricted_views += restricted;

@@ -179,7 +179,6 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
         if (name == "opaque") {
           stage = Opaque;
           auto& work = meter.work(step);
-          work.resolve += A(w.width) * w.height;
           if (meter.proxy != Proxy::Empty) {
             work.raster += meter.proxy == Proxy::Pixel ? 1 : A(site.needed.width) * site.needed.height;
             for (const auto& c : w.sizes.counts) {
@@ -189,7 +188,13 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
           }
         } else if (name == "clear heads" || name == "initialize pools") stage = ClearInit;
         else if (name == "build") stage = Build;
-        else if (name == "resolve") stage = Shallow;
+        else if (name == "resolve") {
+          stage = Shallow;
+          // Proxies restrict the raster only. A cut resolve is one site per chunk.
+          const auto& n = site.needed;
+          const U y0 = std::max(n.y, U(site.chunk.begin)), y1 = std::min(n.y + n.height, U(site.chunk.end));
+          if (y1 > y0) meter.work(step).resolve += A((n.x + n.width + 7) / 8 - n.x / 8) * 8 * (y1 - y0);
+        }
         else if (name == "tail args" || name == "tail") stage = TailArgsAndSort;
         else if (name == "report") stage = Report;
         else FAIL() << name;

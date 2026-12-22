@@ -104,11 +104,11 @@ enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
 enum Flag : U {
   HasView = 1, HasOverlay = 2, Ids = 4, Local = 8, First = 16, Last = 32, Empty = 64, Compact = 128
 };
-constexpr U kViewShift = 8;
+constexpr U kViewShift = 8, kStepShift = 16;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
 struct Push {
   Address runs, tables, tiles, samples, overlay, ids;
-  U width, height, count, flags;
+  U width, height, records, flags;
   Rect rect;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
@@ -233,8 +233,7 @@ void record(RecordContext& c) {
   p.width = c.width;
   p.height = c.height;
   p.rect = rect;
-  p.count = f.steps();
-  p.flags = f.view() << kViewShift;
+  p.flags = f.view() << kViewShift | f.steps() << kStepShift;
   if (!k) p.flags |= First;
   if (last) p.flags |= Last;
   if (!f.active()) p.flags |= Empty;
@@ -245,6 +244,8 @@ void record(RecordContext& c) {
     p.s = handle(S);
     p.edge = handle(Edge);
     p.samples = addr(Store);
+    const auto& store = c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[Store][0]];
+    p.records = U(std::min<Address>(UINT32_MAX, c.graph.slots[store.slot].bytes / 64));
   }
   if (!c.uses[Overlay].empty()) {
     p.flags |= HasOverlay;
@@ -294,7 +295,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (s.view_transform == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (s.view_transform == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
-  if (view_ > (UINT32_MAX >> kViewShift)) throw std::invalid_argument("view index exceeds the composite push field");
+  if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
     const auto scene_draw = [](const scene::Draw3& draw) {
       return draw.domain == schema::RadiometricDomain::SceneReferred;

@@ -483,6 +483,7 @@ struct Cycle {
   bool restrict_views = false;
   bool poison = false, shrink = false;
   bool region_pair = false;
+  U fill = 0;  // InstanceContext::lifetime_fill
   breakdown::Meter* view_profile = nullptr;
   tail_control::Trial tail = tail_control::Trial::Off;
   tail_control::Audit* audit = nullptr;
@@ -1032,6 +1033,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
+  ctx.lifetime_fill = cycle.fill;
   tail_control::Pick pick;
   if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
   if (cycle.meter) {
@@ -1052,8 +1054,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.view_profile) {
     auto& meter = *cycle.view_profile;
     ASSERT_NO_FATAL_FAILURE(breakdown::bracket(*inst.instance, d, meter));
-    meter.outer.fold = meter.outer.resolve;
-    meter.middle.fold = view.local() ? A(view.active()) * 64 * (steps - 2) : meter.middle.resolve;
+    meter.outer.fold = 2 * A(pixels);
+    meter.middle.fold = (steps - 2) * (view.local() ? A(view.active()) * 64 : A(pixels));
   }
   const auto& need = inst.instance->units.front().reservation;
   if (cycle.capacity_only || cycle.compare_policy) {
@@ -1419,6 +1421,17 @@ void check_regions(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(whole.work.restricted_views, 0u);
   ASSERT_EQ(restricted.work.restricted_views, steps - 2);
   ASSERT_LT(restricted.work.view_raster_pixels, whole.work.view_raster_pixels);
+  // The resolve visits what the scissor admits: the grant is already whole tiles.
+  ASSERT_EQ(whole.work.view_resolve_pixels, count * steps);
+  ASSERT_EQ(restricted.work.view_resolve_pixels, restricted.work.view_raster_pixels);
+  // A resolve cut into chunks, some wholly outside the grant, with what it leaves unwritten filled.
+  Result cut;
+  c.fill = 1;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, cut,
+                                    Fold::Swept, Arithmetic::Pinned, true, false, c));
+  c.fill = 0;
+  ASSERT_EQ(cut.work.view_resolve_pixels, restricted.work.view_resolve_pixels);
+  if (!trace) ASSERT_NO_FATAL_FAILURE(exact(whole, cut));
   Result retry;
   c.fail = 3;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, retry,
@@ -2003,7 +2016,8 @@ void breakdown_round(U frame_number, bool camera, U round, bool timed, auto run,
     const auto& o = meter.outer;
     const auto& m = meter.middle;
     ASSERT_EQ(o.resolve, 2 * A(f.width) * f.height);
-    ASSERT_EQ(m.resolve, (steps - 2) * A(f.width) * f.height);
+    ASSERT_EQ(o.resolve + m.resolve, f.work.view_resolve_pixels);
+    ASSERT_EQ(m.resolve < (steps - 2) * A(f.width) * f.height, arm == Restricted);
     ASSERT_EQ(f.work.view_triangles, o.opaque + o.transparent + m.opaque + m.transparent);
     ASSERT_EQ(f.work.view_raster_pixels, o.raster + m.raster);
     ASSERT_EQ(f.work.view_triangles == 0, arm == Empty);
