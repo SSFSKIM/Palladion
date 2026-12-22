@@ -266,7 +266,7 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   const auto shared = std::make_shared<SceneWorkers>(scene);
   ASSERT_EQ(shared->formulas->surfaces().size(), 2u);
   for (const auto& s : shared->formulas->surfaces()) EXPECT_EQ(s.error + s.tape_error, "");
-  // Eight steps, one view a fold: as private as without surfaces, the views still share one view's storage.
+  // Eight steps, one view a fold: the views still take turns with one view's storage, as without surfaces.
   graph::Registry r;
   graph::register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -313,6 +313,7 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   ctx.pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
   graph::LocalResolver resolver(*device, device->derivedBudget());
+  resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
   ctx.resolver = &resolver;
   const auto made = graph::instantiate(ctx);
   ASSERT_TRUE(made.instance) << made.error;
