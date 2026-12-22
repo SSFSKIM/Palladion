@@ -557,11 +557,12 @@ not cover the jumps.
 dropped its core clock to 210 of 2,040 MHz between isolated passes. Any
 timing here made of separate submissions needs held clocks.
 
-**Light frames in the spike may have this fault.** It submits each frame
-20 times back to back and drops the first ten. That is about 39 ms of work
-before the illustration samples, but only about 3 ms for `W-math` at 1080p,
-and less for an empty frame. Repeat the empty-tile and `W-math` rows with
-clocks held before relying on them.
+**The spike's own light rows do not show this fault.** They were timed with
+natural clocks, but each frame was sent 20 times without a gap. Sending eight
+copies a submission, so eight times the warm-up, gave the same times: 0.334
+and 0.329 ms for `W-math` at 1080p, 0.677 and 0.674 at 4K, 0.087 and 0.083
+for an empty 1080p frame. The rate with frames sent continuously agrees
+(2,847 a second). At 210 MHz they would be several times longer.
 
 **How: a tile list, not a fill.**
 
