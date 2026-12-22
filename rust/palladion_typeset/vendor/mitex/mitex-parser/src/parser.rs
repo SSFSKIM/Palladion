@@ -584,6 +584,16 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
         }
     }
 
+    /// Palladion: whether the next token is a command that takes the list before it (`\over`)
+    fn at_infix_command(&self) -> bool {
+        self.peek() == Some(Token::CommandName(CommandName::Generic))
+            && self
+                .lexer
+                .peek_text()
+                .and_then(|text| self.spec.get_cmd(text.strip_prefix('\\')?))
+                .is_some_and(|cmd| matches!(cmd.args, ArgShape::InfixGreedy))
+    }
+
     /// Item parsers
     /// Parse a command
     fn command(&mut self) -> bool {
@@ -921,7 +931,15 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
 
         if has_script {
             self.trivia();
-            self.content(false);
+            // Palladion: `x^\over` has no script. The command would take the whole list as its
+            // left side while this component is still open inside it.
+            if self.at_infix_command() {
+                self.builder.start_node(TokenError.into());
+                self.eat();
+                self.builder.finish_node();
+            } else {
+                self.content(false);
+            }
         }
 
         self.builder.finish_node();

@@ -775,10 +775,14 @@ impl<'a> MacroEngine<'a> {
         let name = if matches!(c, DeclareCmdOrEnv::NewEnvironment { .. }) {
             ctx.peek_word_opt(BraceKind::Curly)?.1
         } else {
-            ctx.peek_cmd_name_opt(BraceKind::Curly)?
-                .1
-                .strip_prefix('\\')
-                .unwrap()
+            // Palladion: the one command-name token whose text has no backslash is a whole
+            // `\begin{matrix}` or `\end{matrix}`, whose text is the environment's name
+            let name = ctx.peek_cmd_name_opt(BraceKind::Curly)?.1;
+            let Some(name) = name.strip_prefix('\\') else {
+                ctx.push_outer((Token::Error, "\\begin or \\end as the name \\newcommand defines"));
+                return None;
+            };
+            name
         };
 
         #[derive(Clone, Copy, PartialEq)]

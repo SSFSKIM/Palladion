@@ -1618,6 +1618,19 @@ fn malformed_known_commands_are_conversion_errors() {
     for tex in [r"\label", r"\includegraphics", r"\begin{}x\end{}"] {
         assert!(matches!(status(tex), Err(ref e) if e.kind == ErrorKind::Convert), "{tex}: {:?}", status(tex));
     }
+    // found by tests/fuzz: these panicked, and the message named nothing the author wrote
+    for (tex, named) in [
+        (r"\newcommand{\end{matrix}}{y} z", r"\end as the name"),
+        (r"\renewcommand{\begin{matrix}}{y} z", r"\begin or"),
+        (r"x^\over", r"\over"),
+        (r"^ \over y", r"\over"),
+        (r"\_^\atop", r"\atop"),
+    ] {
+        let e = status(tex).err().unwrap_or_else(|| panic!("{tex} was set"));
+        assert_eq!(e.kind, ErrorKind::Convert, "{tex}: {}", e.message);
+        assert!(e.message.replace(r"\\", r"\").contains(named), "{tex}: {}", e.message);
+    }
+    assert!(status(r"x^{a \over b}").is_ok() && status(r"x^2 \over y").is_ok());
     // tolerated: a color command with nothing to color draws nothing, as LaTeX does
     for tex in [r"\color", r"\textcolor"] {
         assert!(matches!(status(tex), Ok(Output::Content(ref c)) if c.items.is_empty()), "{tex}: {:?}", status(tex));

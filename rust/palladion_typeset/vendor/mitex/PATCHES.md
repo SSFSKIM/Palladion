@@ -42,6 +42,12 @@ written here (upstream's inherit workspace keys). What changed, and why:
   restored nothing: after `D_\mathbf{AB}` the `^{2}` found no nucleus and was set on an
   empty one after the subscript, where TeX sets both scripts on `D`. The last item is read
   before it is cleared.
+- **mitex-lexer: `\newcommand{\end{matrix}}{y}`** panicked: `\begin{…}` and `\end{…}` are one
+  command-name token whose text is the environment's name, without the backslash the definition's
+  name was unwrapped for. It is now an error token that says what stands in the name's place.
+- **mitex-parser: a script whose first token is an infix command** (`x^\over`) panicked in rowan:
+  `\over` wrapped the whole list while the script's node was open inside it. The command is now
+  an error node there, so the message names it. In braces (`x^{a \over b}`) it is what it was.
 - **mitex-spec: no rkyv.** The zero-copy archive format (`stream.rs`) is not used here;
   the specification is read from JSON (`../../mitex-specs/default-spec.json`).
 - **mitex-glob:** upstream's reference copy of the glob matcher (`src/origin`) is
