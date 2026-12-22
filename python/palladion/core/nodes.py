@@ -22,7 +22,7 @@ import re
 import weakref
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 import numpy as np
@@ -330,12 +330,14 @@ class Node:
 
         return lambda memo: deepcopy(owner, memo).node
 
-    def copy(self) -> Node:
+    def copy(self, *, keep_clip: Callable[[Clip], bool] | None = None) -> Node:
         """A new, detached node of the same class (Manim's `mob.copy()`): every authored
         property base and what the node owns (path verbs and points, a typeset request, a
         mesh) copied, containers and arrays new and Exprs shared; its children copied the
         same way, in order. A copy is a new entity: it has no key (every node of it has
-        `key=None`), no parent and no clips, and its site is where `copy()` was called.
+        `key=None`), no parent and by default no clips. Its site is where `copy()` was called.
+        For a capture in the same scene, `keep_clip` selects clips to copy throughout
+        the subtree. They keep their intervals and reads but have new clip records.
         Nodes it only names (a Morph's source and target) are shared, not copied, and a
         base that reads another node still reads that node.
 
@@ -355,6 +357,8 @@ class Node:
                 if k not in ("parent", "children", "_clips"):
                     setattr(c, k, _copied_value(v))
             c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
+            if keep_clip is not None:
+                c._clips = [replace(clip) for clip in n._clips if keep_clip(clip)]
             if parent is None:
                 out = c
             else:

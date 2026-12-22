@@ -483,3 +483,16 @@ def test_a_scene_writes_the_same_bytes_twice() -> None:
     s.add(P.VGroup(dot, trail))
     s.play(dot.animate.shift(P.UP))
     assert s.to_wire() == s.to_wire()
+
+
+def test_the_trace_keeps_the_moved_binding_after_the_clip(film):
+    s = P.Scene(fps=FPS)
+    t = P.ValueTracker(0.)
+    d = P.Dot((t.value, 0., 0.), key="dot")
+    s.add(t, P.TracedPath(d), d)
+    s.play(t.animate(rate_func=P.linear).set_value(1))
+    s.play(d.animate(rate_func=P.linear).shift(P.UP))
+    s.play(t.animate(rate_func=P.linear).set_value(2))
+    f = film(s)
+    under(f)
+    np.testing.assert_allclose(f.end(90), [2., 1.], atol=1e-9)

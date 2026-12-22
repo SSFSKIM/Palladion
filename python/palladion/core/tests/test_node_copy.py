@@ -148,3 +148,15 @@ def test_stdlib_deepcopy_of_a_bare_node_keeps_its_graph_and_keys() -> None:
     assert copied is not child and parent is not root
     assert copied.parent is parent and parent.children == [copied]
     assert (copied.key, parent.key) == ("child", "root")
+
+
+def test_a_capture_keeps_selected_clips_without_sharing_mutable_records() -> None:
+    scene, node = Scene(), Path(*SQUARE)
+    early, cut = scene.beat(1), scene.beat(0)
+    first = node.tween("scale", to=2., during=early)
+    node.tween("scale", to=3., during=cut)
+    copy = Group(node).copy(keep_clip=lambda clip: clip.interval is not cut)
+    held, = copy.children[0].clips()
+    assert held.interval is early and held.end == first.end
+    held.release = True
+    assert not first.release

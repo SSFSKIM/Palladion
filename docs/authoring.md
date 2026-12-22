@@ -268,6 +268,23 @@ A chart in `Flex` or `Grid` keeps its fixed routes during vertex animations: lay
 
 A live number can itself move: `clock = P.DecimalNumber(P.expr.time(), value_range=(0, 4))`, then `scene.add(clock)` and `scene.play(clock.animate.shift(P.RIGHT))`. To place a marker **once** at the end of that move, use `scene.play(marker.animate(run_time=0).next_to(clock, P.UP))` with a marker already in the scene. To keep it **following**, use `scene.play(P.Add(P.Dot(clock.live.get_center() + P.DOWN)))`. A plain `clock.get_center()` after the move cannot give you a frozen copy of a changing number.
 
+### Move a live object
+
+A shift, scale, stretch or turn stays in effect. The tracker keeps moving the object in its new place, even while the animation plays. For example:
+
+```python
+x = P.ValueTracker(1)
+dot = P.Dot((x.value, 0, 0))
+scene.add(x, dot)
+scene.play(dot.animate.shift(P.UP))
+scene.play(P.Rotate(dot, P.PI / 2, about_point=P.ORIGIN))
+scene.play(x.animate.set_value(3))  # from (-1, 1) to (-1, 3)
+```
+
+Scale or turn a single object about its own centre and the centre travels with it. A group uses one pivot, taken when the play starts. An attachment such as `label.always.next_to(dot)` already follows the dot: a group shift that includes both moves it once. For an accent that comes back, use `P.Indicate(dot)` or `dot.animate(rate_func=P.there_and_back).shift(P.UP)`.
+
+To **replace** a live position, use `dot.animate.move_to(point)`. The dot stays at the destination instead of returning to the tracker. `set_x` replaces just x; `put_start_and_end_on` sets the ends of a line. Move a group with `move_to` and its members keep their individual bindings. Omit `suspend_mobject_updating` for these rules: an explicit hold (`True`) gives the binding back at the cut, and `False` lets the binding take precedence over a position change.
+
 ## Follow a plot by its input
 
 Use the graph itself when the question is “what is drawn at this x?”:

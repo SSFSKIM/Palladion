@@ -149,8 +149,14 @@ def _path_arc(path_arc, axis) -> float | None:
 
 
 class AnimationBuilder(Animation):
-    """`mob.animate`: records Manim's methods as one change of `mob`'s family."""
+    """`mob.animate`: records the methods as one change of `mob`'s family.
 
+    On the native timeline, shift, turn, stretch and scale map a live place,
+    even after the play. To replace it instead, use `mob.animate.move_to(point)`
+    (or `set_x` for x alone). An explicit hold resumes the binding at the cut.
+    """
+
+    _mapped_props = ("translation", "angle", "rotation", "scale")
     _path_arc = None  # Manim's `path_arc`, signed about OUT; None for the straight path (`_path_arc`)
 
     def __init__(self, mobject):
@@ -638,6 +644,7 @@ class AnimationBuilder(Animation):
         # box is local. A shift, endpoint edit or fixed pivot in the same
         # chain makes the resulting translation a position in its own right.
         self._local_placements = set()
+        self._moved = {}
         ordered = self.__dict__.get("_order", [])
         count = len(ordered)
         out: list[Change] = []
@@ -651,6 +658,9 @@ class AnimationBuilder(Animation):
                                           "without a lag_ratio, or stagger animations of its own members")
             index = next((i for i, m in enumerate(ordered) if m is h), 0)
             out.extend(v._changes(self, index, count))
+            if v._ops:
+                self._moved[id(h.node)] = not v.__dict__.get("_fixed_pivot") and any(
+                    op[0] == "affine" for op in v._ops)
             if v._ops and not v.__dict__.get("_fixed_pivot") and all(op[0] == "affine" for op in v._ops):
                 self._local_placements.add(id(h.node))
             if v._paint:

@@ -51,6 +51,7 @@ from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, 
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import late_cues
+from . import mapped
 from . import owners
 from . import solve
 from . import trails
@@ -211,6 +212,7 @@ _DEFAULT_CLOCK_REMEDY = 'Use the default clock: drop frame_clock="manim"'
 
 
 class _Write(Enum):
+    MAP = auto()       # hold the map, not a sample of its input
     SKIP = auto()      # binding alone
     PERSIST = auto()   # retain the result after the clip
     OVERRIDE = auto()  # take over until release
@@ -253,6 +255,7 @@ class Compiler(PresenceMixin):
         self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self._group_conflict = None
+        self.maps = mapped.Maps()
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
@@ -723,6 +726,7 @@ class Compiler(PresenceMixin):
 
         constant_points.check(self)  # the live reads of points served as constant geometry (V3)
         self._settle_forms()
+        self.maps.apply(self)  # after inspecting authored poses, before presence and trails
         self._check_conditioning()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
@@ -2472,10 +2476,14 @@ class Compiler(PresenceMixin):
             return _Write.PERSIST
         if self._manim_clock():
             return self._historical_write(node, prop, interval)
+        writers = by or (item,)
+        maps = by is not None and len(writers) == 1 and mapped.maps(writers[0], prop)
         if id(interval) in self.brief:
-            return _Write.SKIP
+            return _Write.MAP if maps else _Write.SKIP
         if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE
+        if maps:
+            return _Write.MAP
 
         def intent(writer):
             if by is not None and prop == "translation" and writer._local_translation(node):
@@ -3261,7 +3269,7 @@ class Compiler(PresenceMixin):
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
-        if c.tween is not None and not relative:
+        if c.tween is not None and not relative and mode is not _Write.MAP:
             start, end, rate = c.tween
             if clock is not None:
                 rate = _rate_on(clock, rate)
@@ -3277,18 +3285,27 @@ class Compiler(PresenceMixin):
 
         alpha = clock.alpha if clock is not None else (lambda p: p)
 
+        delta = None
+
         def fn(p, *cur):
+            nonlocal delta
             out = tuple(c.value(alpha(p), cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
             if relative:
-                out = tuple(b + (v - start) for b, v, start in zip(node.base(c.prop), out, cur, strict=True))
+                delta = tuple(v - start for v, start in zip(out, cur, strict=True))
+                out = tuple(b + d for b, d in zip(node.base(c.prop), delta, strict=True))
             if len(out) != n:
                 raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
                                  f"{len(out)}")
             return out
 
-        self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+        if mode is _Write.MAP:
+            self.maps.record(self, c, interval, fn)
+        else:
+            clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+            if relative:
+                self.maps.offsets.append((node, clip, delta))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def _moves_during(self, node: Node, item: Item, *, span=None) -> bool:
@@ -4454,11 +4471,10 @@ def _clusters(xs: list, linked) -> list[list]:
 
 
 def resumes_binding(node: Node, prop: str, *, historical: bool) -> bool:
-    """Whether this channel returns to its authored binding at the cut.
+    """Whether this channel has a binding for the writer to respect.
 
-    A live write may be skipped, overridden, or offset. None of those modes
-    persists. Native tracker assignments instead take over from their driver;
-    releasing would erase an instant assignment entirely.
+    A native transform maps it; a temporary override releases it. Native
+    tracker assignments instead take over from their driver.
     """
     if prop == "z_index" or (prop == "value" and not historical):
         return False
