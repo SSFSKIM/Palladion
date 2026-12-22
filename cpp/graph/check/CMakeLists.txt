@@ -49,7 +49,7 @@ pld_graph_test(pld_graph_memory_test SOURCES memory_test.cpp DEPS pld_graph_chec
 # graph-check's frame pool (frame_pool.h): the helper every graph-check and graph-cost device starts from, on the
 # trace device (no GPU).
 pld_graph_test(pld_graph_frame_pool_test SOURCES frame_pool_test.cpp DEPS pld_graph pld_gpu_testkit)
-# The wait for room (frame_admit.h) on the trace device: a held frame, idle buildup, a Never, a voided timed sample,
+# The wait for room (frame_admit.h) on the trace device: a held frame, idle buildup, a Never, a timed sample that waited,
 # a LoansEnd redo, a frame without loans, a contract violation, an outstanding wait, a starved wait, and a unit's
 # stream region (graph::prepare) that waits, and that meets its frame's loan.
 pld_graph_test(pld_graph_frame_admit_test SOURCES frame_admit_test.cpp DEPS pld_graph pld_graph_calibrate pld_gpu_trace)

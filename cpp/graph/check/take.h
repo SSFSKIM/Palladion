@@ -1,15 +1,14 @@
 // One timed sample, taken whole (C12 N3): every timed figure graph-check, graph-cost and calibrate-filter keep comes
-// through take(), which is the one place a sample is accepted, voided or failed.
+// through take(), which is the one place a sample is accepted or failed. It runs the sample once and never again: a
+// second run could hide what the first one found.
 //
 // A take's function runs the sample and answers a Measured: the measurement, or a named error, every check of the
 // measurement's validity made inside it (timestamps answered and increasing, a positive interval, the bytes it wrote,
 // the hand-over its brackets gave), so nothing that is no measurement leaves it. It also says how many rounds its
-// frames waited for room (frame_admit.h): a measurement that spans a wait is no measurement of the work.
-//  - an error is returned at once, whether or not the sample waited: a retake would hide it behind a later success;
-//  - a measurement that waited is void and the sample is re-taken, at most kRetakes times;
-//  - past the bound, the take fails by name.
+// frames waited for room (frame_admit.h): a measurement that spans a wait is no measurement of the work, and is a
+// named error too. The function's own error comes first.
 // No sentinel (a -1, a 0) stands for a failure: a Taken holds a value exactly when it holds no error, and a caller
-// appends to a vector, commits a hand-over or prints a figure only from an accepted value.
+// appends to a vector, commits a hand-over or prints a figure only from that value.
 #pragma once
 #include <chrono>
 #include <cstdint>
@@ -22,8 +21,6 @@
 
 namespace palladion::graph::check {
 
-inline constexpr std::uint32_t kRetakes = 3;
-
 // A take's answer: a measurement, or why there is none.
 template <class M>
 struct Measured {
@@ -33,40 +30,25 @@ struct Measured {
   static Measured failed(std::string why) { return {std::nullopt, std::move(why)}; }
 };
 
-// A sample's result: the accepted measurement, or the error that ended it; and how many takes were voided.
+// What take() answers: a Measured that no wait for room spans.
 template <class M>
-struct Taken {
-  std::optional<M> value;  // set exactly when `error` is empty
-  std::string error;
-  std::uint32_t voided = 0;
-};
+using Taken = Measured<M>;
 
-// Takes the sample `what` (its name, in the error of a take with neither value nor error, and in the bound's): `fn`
-// runs it once and sets the rounds it waited.
+// Takes the sample `what` (its name, in the errors made here): `fn` runs it and sets the rounds it waited.
 template <class M>
-Taken<M> take(const std::string& what, const std::function<Measured<M>(std::uint64_t& waits)>& fn,
-              std::uint32_t retakes = kRetakes) {
-  Taken<M> out;
-  for (std::uint32_t i = 0; i <= retakes; ++i) {
-    std::uint64_t waits = 0;
-    Measured<M> m = fn(waits);
-    if (!m.value || !m.error.empty()) {
-      out.error = !m.error.empty() ? std::move(m.error) : what + ": the take gave neither a measurement nor an error";
-      return out;
-    }
-    if (!waits) {
-      out.value = std::move(m.value);
-      return out;
-    }
-    ++out.voided;
-  }
-  out.error = what + ": every one of its " + std::to_string(retakes + 1) +
-              " takes waited for room (the bound of " + std::to_string(retakes) + " retakes ran out)";
-  return out;
+Taken<M> take(const std::string& what, const std::function<Measured<M>(std::uint64_t& waits)>& fn) {
+  std::uint64_t waits = 0;
+  Measured<M> m = fn(waits);
+  if (!m.error.empty()) return Taken<M>::failed(std::move(m.error));
+  if (!m.value) return Taken<M>::failed(what + ": the take gave neither a measurement nor an error");
+  if (waits)
+    return Taken<M>::failed(what + ": its frames waited " + std::to_string(waits) +
+                            " round(s) for room, and a sample that waited is no measurement");
+  return m;
 }
 
-// A wall time that cannot be re-taken (a cold first run: a retake would be warm), judged where it ran: a figure only
-// from a run that neither failed nor waited for room, else why there is none. No later run stands in for it.
+// A cold first run's wall time, judged where it ran: a figure only from a run that neither failed nor waited for room,
+// else why there is none, which fails nothing. No later run stands in for it: it would be warm.
 struct ColdSample {
   std::optional<double> ms;
   std::string unavailable;  // set exactly when `ms` is not: "waited for room", or "failed: " and the run's error

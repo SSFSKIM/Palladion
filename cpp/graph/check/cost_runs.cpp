@@ -98,8 +98,7 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
         for (Lowering& l : ls) {
           const check::Run r = run_of(ch, "cost.runs." + ch.name + "." + l.name, w, h, l.tuning);
           // One timed sample (take.h): its span (gpu_span_ns) includes the next unit's admission, so one that waited for
-          // room is void and re-taken; one that failed, or ran no segment, or left one without a GPU interval, fails
-          // by name at once and enters no figure.
+          // room fails by name, as one that failed, or ran no segment, or left one without a GPU interval does.
           const Taken<Outcome> taken = take<Outcome>(r.name, [&](std::uint64_t& waits) {
             Outcome o = execute(&l == &ls[0] ? reference : ex, r);
             waits = o.room_waits;
@@ -110,9 +109,6 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
                                                " submitted segment(s) without a GPU interval");
             return Measured<Outcome>::ok(std::move(o));
           });
-          if (taken.voided)
-            std::printf("graph-cost runs %s: %u timed sample(s) voided (its frames waited for room), re-taken\n",
-                        r.name.c_str(), taken.voided);
           ASSERT_TRUE(taken.value) << taken.error;
           Outcome out = *taken.value;
           if (&l == &ls[0]) {

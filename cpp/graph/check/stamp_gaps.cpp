@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <memory>
 
 #include "palladion/graph/check/dispatch_timing.h"
 #include "take.h"
@@ -79,17 +78,13 @@ struct Arm {
     }
   }
 
-  /// An attempt's stamps, counted into the arm's sequence whether its take is accepted or not: a discarded execution
-  /// still asked the device for them. Returns where the attempt's own stamps began.
-  std::uint64_t consume(const std::vector<std::uint32_t>& stamps) {
-    const std::uint64_t base = stamps_before;
+  /// Counts an execution's stamps into the arm's sequence, once its lines are printed.
+  void count(const std::vector<std::uint32_t>& stamps) {
     for (std::uint32_t n : stamps) stamps_before += n;
-    return base;
   }
 
   /// One execution of a chain bracketed per dispatch, as one take (take.h): every check of its brackets and structure is
-  /// made inside it, its rows and submission feedback stay with the attempt, and one whose frames waited for room is
-  /// void and re-taken; only an accepted attempt's figures are printed.
+  /// made inside it, and only an accepted one's figures are printed.
   void each(const ChunkKernels& k, const ChunkRun& c, const std::string& chain, std::uint32_t repeat) {
     const std::string head = "chain=" + chain + " repeat=" + std::to_string(repeat) + " warmup=" + (repeat < kTimingWarmups ? "1" : "0");
     std::string e;
@@ -101,21 +96,15 @@ struct Arm {
       std::int64_t chunk = -1;
       std::uint32_t segment = 0, open = 0;
     };
-    struct Attempt {
-      std::unique_ptr<Submissions> subs = std::make_unique<Submissions>();
+    Submissions subs;
+    std::vector<std::uint32_t> stamps;
+    const Taken<std::vector<Row>> taken = take<std::vector<Row>>(head, [&](std::uint64_t& waits) {
       std::vector<Row> rows;
-      std::vector<std::uint32_t> stamps;
-      std::uint64_t base = 0;  // the arm's stamp sequence where this attempt's stamps began
-      std::uint64_t room_waits = 0;
-    };
-    Taken<Attempt> taken = take<Attempt>("stampgaps " + head, [&](std::uint64_t& waits) {
-      Attempt x;
       std::string error;
-      const Exec ex = hooked(k.exec, commit_times, x.subs.get());
       r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
         const Unit& u = I.units[ui];
         const std::vector<StampSite> sites = stamp_sites(u);
-        x.stamps = segment_stamps(u);
+        stamps = segment_stamps(u);
         const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
         if (!t.error.empty() && error.empty()) error = t.error;
         if (error.empty()) error = unanswered_error(t, r.name);  // every interval is printed: each is required
@@ -133,31 +122,24 @@ struct Arm {
           } else if (error.empty()) {
             error = head + " " + dt.label + ": no opening stamp of its own";
           }
-          x.rows.push_back(std::move(row));
+          rows.push_back(std::move(row));
         }
       };
-      x.base = stamps_before;
-      const Outcome o = execute(ex, r);
-      consume(x.stamps);  // a discarded attempt still consumed its stamps
-      waits = x.room_waits = o.room_waits;
+      const Outcome o = execute(hooked(k.exec, commit_times, &subs), r);
+      waits = o.room_waits;
       if (!o.error.empty()) error = o.error;
       else if (const std::string st = chunk_structure(o, c); !st.empty() && error.empty()) error = st;
-      else if (x.stamps.size() != 1 && error.empty())
-        error = "one recording, one submission, so positions count from 0; it made " + std::to_string(x.stamps.size());
-      if (!error.empty()) return Measured<Attempt>::failed(head + ": " + error);
-      return Measured<Attempt>::ok(std::move(x));
+      else if (stamps.size() != 1 && error.empty())
+        error = "one recording, one submission, so positions count from 0; it made " + std::to_string(stamps.size());
+      if (!error.empty()) return Measured<std::vector<Row>>::failed(head + ": " + error);
+      return Measured<std::vector<Row>>::ok(std::move(rows));
     });
     if (!taken.value) {
       ADD_FAILURE() << "stampgaps " << taken.error;
       return;
     }
-    if (taken.voided)
-      std::printf("stampgaps %s: %u attempt(s) voided (their frames waited for room), re-taken\n", head.c_str(),
-                  taken.voided);
-    const Attempt& a = *taken.value;
-    const Submissions& subs = *a.subs;
-    for (std::size_t i = 0; i < a.rows.size(); ++i) {
-      const Row& x = a.rows[i];
+    for (std::size_t i = 0; i < taken.value->size(); ++i) {
+      const Row& x = (*taken.value)[i];
       CommitGap g;
       if (x.segment < subs.times.size()) {
         if (!subs.times[x.segment].empty() && std::size_t(x.open) + 1 >= subs.times[x.segment].size())
@@ -166,49 +148,39 @@ struct Arm {
         g = commit_gap(subs.times[x.segment], x.open);
       }
       std::uint64_t rec_stamp = x.open;
-      for (std::uint32_t s = 0; s < x.segment && s < a.stamps.size(); ++s) rec_stamp += a.stamps[s];
+      for (std::uint32_t s = 0; s < x.segment && s < stamps.size(); ++s) rec_stamp += stamps[s];
       const unsigned long long serial = x.segment < subs.serials.size() ? (unsigned long long)subs.serials[x.segment] : 0ull;
       std::printf("stampgaps %s index=%zu serial=%llu commit=%u rec_stamp=%llu kind=%s chunk=%s submission=%u stamp=%u "
-                  "stamp_seq=%llu bracket_ns=%s idle_ns=%s commit_ns=%s validation=%s room_waits=%llu\n",
+                  "stamp_seq=%llu bracket_ns=%s idle_ns=%s commit_ns=%s validation=%s\n",
                   head.c_str(), i, serial, x.open + 1, (unsigned long long)rec_stamp, x.kind.c_str(),
                   x.chunk >= 0 ? std::to_string(x.chunk).c_str() : "na", x.segment, x.open,
-                  (unsigned long long)(a.base + rec_stamp), opt(x.t.measured_ns).c_str(), opt(g.idle_ns).c_str(),
-                  opt(g.commit_ns).c_str(), validation.c_str(), (unsigned long long)a.room_waits);
+                  (unsigned long long)(stamps_before + rec_stamp), opt(x.t.measured_ns).c_str(), opt(g.idle_ns).c_str(),
+                  opt(g.commit_ns).c_str(), validation.c_str());
     }
-    submissions(head, a.stamps, subs);
+    submissions(head, stamps, subs);
+    count(stamps);
   }
 
   /// One execution of the stamp-free chain: K chunks in one bracket, as one take (take.h): time_chunks validates its
-  /// bracket and structure inside it, one whose frames waited for room is void and re-taken, and only an accepted
-  /// attempt's figures are printed or returned (the probe's median is made of them). Returns the bracket.
+  /// bracket and structure inside it, and only an accepted one's figures are printed or returned (the probe's median is
+  /// made of them). Returns the bracket.
   std::optional<std::uint64_t> once(const ChunkKernels& k, const ChunkRun& c, const std::string& chain, std::uint32_t repeat,
                                     bool print) {
     const std::string head = "chain=" + chain + " repeat=" + std::to_string(repeat) + " warmup=" + (repeat < kTimingWarmups ? "1" : "0");
-    struct Attempt {
-      std::unique_ptr<Submissions> subs = std::make_unique<Submissions>();
-      ChunkTiming t;
-      std::uint64_t base = 0;
-    };
-    Taken<Attempt> taken = take<Attempt>("stampgaps " + head, [&](std::uint64_t& waits) {
-      Attempt x;
-      ChunkKernels h = k;
-      h.exec = hooked(k.exec, commit_times, x.subs.get());
-      x.base = stamps_before;
-      x.t = time_chunks(h, c, "stampgaps." + chain);
-      consume(x.t.stamps);  // a discarded attempt still consumed its stamps
-      waits = x.t.outcome.room_waits;
-      if (!x.t.error.empty()) return Measured<Attempt>::failed(head + ": " + x.t.error);
-      return Measured<Attempt>::ok(std::move(x));
+    Submissions subs;
+    ChunkKernels h = k;
+    h.exec = hooked(k.exec, commit_times, &subs);
+    const Taken<ChunkTiming> taken = take<ChunkTiming>(head, [&](std::uint64_t& waits) {
+      ChunkTiming t = time_chunks(h, c, "stampgaps." + chain);
+      waits = t.outcome.room_waits;
+      if (!t.error.empty()) return Measured<ChunkTiming>::failed(head + ": " + t.error);
+      return Measured<ChunkTiming>::ok(std::move(t));
     });
     if (!taken.value) {
       ADD_FAILURE() << "stampgaps " << taken.error;
       return std::nullopt;
     }
-    if (taken.voided)
-      std::printf("stampgaps %s: %u attempt(s) voided (their frames waited for room), re-taken\n", head.c_str(),
-                  taken.voided);
-    const ChunkTiming& t = taken.value->t;
-    const Submissions& subs = *taken.value->subs;
+    const ChunkTiming& t = *taken.value;
     CommitGap g;
     if (t.segment < subs.times.size()) g = commit_gap(subs.times[t.segment], t.open_stamp);
     std::uint64_t rec_stamp = t.open_stamp;
@@ -218,13 +190,13 @@ struct Arm {
       char per[32] = "na";
       if (t.bracket_ns) std::snprintf(per, sizeof per, "%.1f", double(*t.bracket_ns) / c.chunks);
       std::printf("stampgaps %s index=na serial=%llu commit=%u rec_stamp=%llu chunks=%u submission=%u stamp=%u stamp_seq=%llu "
-                  "bracket_ns=%s per_chunk_ns=%s idle_ns=%s commit_ns=%s validation=%s room_waits=%llu\n",
+                  "bracket_ns=%s per_chunk_ns=%s idle_ns=%s commit_ns=%s validation=%s\n",
                   head.c_str(), serial, t.open_stamp + 1, (unsigned long long)rec_stamp, c.chunks, t.segment, t.open_stamp,
-                  (unsigned long long)(taken.value->base + rec_stamp),
-                  opt(t.bracket_ns).c_str(), per, opt(g.idle_ns).c_str(), opt(g.commit_ns).c_str(), validation.c_str(),
-                  (unsigned long long)t.outcome.room_waits);
+                  (unsigned long long)(stamps_before + rec_stamp),
+                  opt(t.bracket_ns).c_str(), per, opt(g.idle_ns).c_str(), opt(g.commit_ns).c_str(), validation.c_str());
       submissions(head, t.stamps, subs);
     }
+    count(t.stamps);
     return t.bracket_ns;
   }
 };

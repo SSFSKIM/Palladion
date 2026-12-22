@@ -439,8 +439,8 @@ TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
 }
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
 // a list) fail the arm; here the trace device refuses every stamp. Each chain's (b) take fails inside itself by the
-// count rule, naming its run and how many (so no wait could void it into a clean retake); each chain's (a) runs fail by
-// the shared validator's name (run_times, take.h); nothing else fails.
+// count rule, naming its run and how many; each chain's (a) runs fail by the shared validator's name (run_times,
+// take.h); nothing else fails.
 TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
   ::testing::TestPartResultArray failures;
@@ -617,6 +617,29 @@ TEST_P(Trace, PreflightProbeFailsByNameOnUnreadStamps) {
   EXPECT_EQ(log.find("submission-pair segments=2"), std::string::npos) << "a submission pair ran after the failure";
 }
 
+// A warm-up execution that is no measurement (here its stamps are not answered; one whose frames waited for room is the
+// same to it) fails the arm once, by name, and no point is measured on a device that was not warmed.
+TEST_P(Trace, AFailedWarmupFailsTheCalibrationByName) {
+  CalibrateFilterConfig cfg;
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1};
+  cfg.split.clear();
+  td_->timestampChecks(false, true);
+  ::testing::TestPartResultArray failures;
+  CalibrateFilterResult r;
+  {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    r = calibrate_filter_arm(ex_, cfg);
+  }
+  td_->timestampChecks(false, false);
+  ASSERT_EQ(failures.size(), 1);
+  const std::string failure = failures.GetTestPartResult(0).message();
+  EXPECT_NE(failure.find("calibrate-filter: the warm-up failed: "), std::string::npos) << failure;
+  EXPECT_NE(failure.find("a timestamp was not answered"), std::string::npos) << failure;
+  EXPECT_TRUE(r.points.empty());
+}
+
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1, 2};
@@ -647,7 +670,7 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended with "), std::string::npos) << bounded.substr(0, 2000);
   EXPECT_NE(bounded.find(" ms of the budget used, past the 0 ms bound) after 1 rounds, budget used "), std::string::npos)
       << bounded.substr(0, 2000);
-  EXPECT_NE(bounded.find("including waits and retakes (not a timing;"), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find("including waits for room (not a timing;"), std::string::npos) << bounded.substr(0, 2000);
   ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
   for (const SweepPoint& p : r.points) {
     EXPECT_EQ(p.refusal, "") << p.shape;

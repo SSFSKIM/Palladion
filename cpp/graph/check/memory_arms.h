@@ -119,7 +119,7 @@ struct Ran {
   /// Its bracket refused by the shared validator (take.h, readBracket: a stamp missing or pending, the pair reversed or
   /// zero-length), by name; `ns` is then left at -1.
   std::string interval_error;
-  std::uint64_t waits = 0;  // the rounds its admission and record waited for room: a timed sample that waited is void
+  std::uint64_t waits = 0;  // the rounds its admission and record waited for room: a timed sample that waited fails (take.h)
 };
 /// A timed take of a form's run (take.h, memory_cost): the run, or why it is no sample: its own error, its bracket
 /// refused (by the validator's name), no timestamps (no positive interval), or, given the first round's `digest`, other

@@ -159,7 +159,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   };
   const auto pairs = [&] {
     for (bool separate : {true, false}) {
-      // One take (take.h): an arm whose frames waited for room is void and re-taken; a failed one fails by name.
+      // One take (take.h): a failed arm, or one whose frames waited for room, fails by name.
       const Taken<SubmissionArm> taken =
           take<SubmissionArm>("calibrate-filter submission-pair", [&](std::uint64_t& waits) {
             std::string e;
@@ -172,9 +172,6 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         ADD_FAILURE() << taken.error;
         return;
       }
-      if (taken.voided)
-        note(fmt_line("calibrate-filter submission-pair: %u arm(s) voided (their frames waited for room), re-taken",
-                      taken.voided));
       const SubmissionArm& arm = *taken.value;
       note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
                     "handover_sum_ns=%.0f empty_sum_ns=%.0f work_sum_ns=%.0f (reported, never fitted)",
@@ -186,20 +183,16 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   const std::function<bool(const RunTime&)> select =[](const RunTime& r) { return r.implementation == "g.run.filter"; };
   // One execution of a run (its K chunks bracketed once, beside the empty pair), as measure_point calls it.
   enum class Arm { Sweep, Cold, Preflight };
-  // `idle_ms`: the idle each attempt sleeps before its workload runs (the cold point's), so a retake of a take that
-  // waited for room, which the waited attempt has warmed, is cold again.
-  const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name, Arm arm = Arm::Sweep,
-                            std::uint32_t idle_ms = 0) -> std::function<RunExecution()> {
+  const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name,
+                            Arm arm = Arm::Sweep) -> std::function<RunExecution()> {
     // One execution is one take (take.h): every check of its figures is made inside it (the hook's stamps and
-    // commits, its dispatches, the outcome and its structure), and one whose frames waited for room is void and
-    // re-taken. Its hand-over is kept with the take and committed only once the take is accepted, so no voided or
-    // failed execution's figure reaches a median.
+    // commits, its dispatches, the outcome and its structure), and one whose frames waited for room is an error too. Its
+    // hand-over is the take's value, so no failed execution's reaches the median that is printed after a failure too.
     struct Execution {
       RunExecution x;
       std::optional<std::uint64_t> handover;
     };
-    const auto once = [&, k, c, name, arm, idle_ms](std::uint64_t& waits) -> Measured<Execution> {
-      if (idle_ms) std::this_thread::sleep_for(std::chrono::milliseconds(idle_ms));
+    const auto once = [&, k, c, name, arm](std::uint64_t& waits) -> Measured<Execution> {
       Execution ex;
       RunExecution& x = ex.x;
       std::string e;
@@ -243,7 +236,6 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     };
     return [&, once, name]() {
       const Taken<Execution> t = take<Execution>(name, once);
-      if (t.voided) note(fmt_line("%s: %u execution(s) voided (their frames waited for room), re-taken", name.c_str(), t.voided));
       RunExecution x;
       if (!t.value) {
         x.error = t.error;
@@ -295,8 +287,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     }
     const ChunkKernels* k = heavy ? kernels_for(radius, heavy->chunks) : nullptr;
     if (k) {
-      // The warm-up's budget used so far: the wall time since it began, every round's waits for room and retakes
-      // included. A bound on the loop, printed as the budget used; never a timing of the work.
+      // The warm-up's budget used so far: the wall time since it began, every round's waits for room included.
+      // A bound on the loop, printed as the budget used; never a timing of the work.
       const auto start = std::chrono::steady_clock::now();
       const auto budget_used_ms = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -320,8 +312,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         if (!w.median_ps) {
           note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u refusal=%s", shape.c_str(), heavy->chunks, rounds,
                         w.refusal.c_str()));
-          why = " (round " + std::to_string(rounds) + " was refused)";
-          break;
+          // A sweep after it would run on a device that was not warmed. The ceiling's refusal has failed the arm already.
+          if (ceiling.empty()) ADD_FAILURE() << "calibrate-filter: the warm-up failed: " << w.refusal << "; nothing is measured";
+          return out;
         }
         note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f budget_used_ms=%.0f", shape.c_str(),
                       heavy->chunks, rounds, double(*w.median_ps) / 1000.0, at));
@@ -335,7 +328,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         }
         last = w.median_ps;
       } while (!settled);
-      note(fmt_line("calibrate-filter warmup %s%s after %u rounds, budget used %.0f ms including waits and retakes (not a "
+      note(fmt_line("calibrate-filter warmup %s%s after %u rounds, budget used %.0f ms including waits for room (not a "
                     "timing; two successive medians within %.0f%%, bounded at %u ms)",
                     settled ? "settled" : "not settled", why.c_str(), rounds, budget_used_ms(), kWarmupAgreement * 100,
                     cfg.warmup_ms));
@@ -350,9 +343,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     const std::string shape = split_name(w, h, radius);
     const ChunkKernels* kk = h % k == 0 ? kernels_for(radius, k) : nullptr;
     if (kk) {
-      // Every attempt of the cold take sleeps its idle first (once_for's idle_ms): a retake after a wait is cold too.
       const std::uint32_t idle = out.measured ? cfg.cold_idle_ms : 0;
-      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"), Arm::Cold, idle)();
+      std::this_thread::sleep_for(std::chrono::milliseconds(idle));
+      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"), Arm::Cold)();
       std::string refusal = x.error;
       std::size_t brackets = 0;
       std::optional<std::uint64_t> first;
@@ -382,9 +375,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     // Standalone, including recording and release: no CPU timing call separates the paired submits.
     std::vector<std::uint64_t> costs;
     std::string error;
-    // Each wall sample is one take (take.h): one whose filler waited for room is void and re-taken, so no waited
-    // sample reaches the median; a failed one (an error, no wall time) fails by name at once.
-    std::uint32_t voided_walls = 0;
+    // Each wall sample is one take (take.h): a failed one (an error, no wall time, a filler that waited for room) fails
+    // by name.
     for (std::size_t i = 0; i < kTimingRepeats && error.empty(); ++i) {
       const Taken<std::uint64_t> w =
           take<std::uint64_t>("calibrate-filter preflight filler wall", [&](std::uint64_t& waits) {
@@ -394,13 +386,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
             if (!ns) return Measured<std::uint64_t>::failed("calibrate-filter preflight filler wall: no wall time");
             return Measured<std::uint64_t>::ok(ns);
           });
-      voided_walls += w.voided;
       if (w.value) costs.push_back(*w.value);
       else error = w.error;
     }
-    if (voided_walls)
-      note(fmt_line("calibrate-filter preflight: %u filler wall sample(s) voided (the filler waited for room), re-taken",
-                    voided_walls));
     if (!error.empty()) {
       ADD_FAILURE() << error;
       return out;

@@ -15,7 +15,7 @@ The rule (e4, 2026-12-20): every timed figure the harness under `cpp/graph/check
 
 | Figure | Where | What it is |
 |---|---|---|
-| The calibrate-filter warm-up's `budget_used_ms` | `calibrate_filter.cpp:301`, printed and persisted at `:326` and `:340` | The wall time since the warm-up began, with every round's waits for room and retakes included. It bounds the loop (`:311`, `:318`). It is printed as the budget used and labelled "not a timing". No fit or verdict reads it. |
+| The calibrate-filter warm-up's `budget_used_ms` | `calibrate_filter.cpp:301`, printed and persisted at `:326` and `:340` | The wall time since the warm-up began, with every round's waits for room included. It bounds the loop (`:311`, `:318`). It is printed as the budget used and labelled "not a timing". No fit or verdict reads it. |
 
 ## Diagnostics: elapsed room-handling time, labelled, printed (e4's ruling, 2026-12-20)
 
@@ -30,9 +30,7 @@ These are durations of the harness's own room handling, not of work. `RoomWait::
 
 The trace device never waits for room in these paths, and its timestamps always increase, so only a GPU sitting can show the following. No fake wait goes into the trace device.
 
-- **stampgaps emitting from a voided attempt.** `Arm::once` and `Arm::each` void a take whose frames waited (`stamp_gaps.cpp:199`, `:142`). The mutant `stampgaps-voided-emits` stays green on CPU. Only a GPU run that actually waits for room reaches it.
-- **run_arms: waited and unanswered together.** The per-dispatch executions (`run_arms.cpp:574`) apply the count rule inside every take, in every configuration. The oracle applies it only on a timestamp-capable device with validation off (`run_arms.cpp:341`, `:348`). An attempt that both waited and lost a stamp therefore fails inside its take there. The CPU test reaches the lost-stamp half alone, with refused stamps and no wait. The combination needs a GPU run that waits.
-- **The oracle with validation on** (`GraphCheck.Runs`). Its intervals are not judged, so the count rule is off (`run_arms.cpp:341`). An oracle attempt that waited and also lost a stamp is voided and retaken; the accepted attempt's unanswered dispatches are reported as "not timed". This is by design, not a regression.
+- **The oracle with validation on** (`GraphCheck.Runs`). Its intervals are not judged, so the count rule is off (`run_arms.cpp`, `required`), and unanswered dispatches are reported as "not timed". This is by design, not a regression.
 - **A zero on a work bracket.** A work bracket's zero-length reading is a named error (`take.h`, `BracketKind::Work`), and an empty bracket's zero is accepted. The trace device never answers two equal stamps, so a misclassified call site would show only on hardware that does.
 
 ## Build: pld_loop_engine
@@ -48,21 +46,26 @@ The compared errors are the same files, lines and messages at base 8c9fcaa5c and
 - `:933:43`: no member named `roomEpoch` in `palladion::gpu::ResidentRange`;
 - `:968:47`: no member named `roomEpoch` in `palladion::gpu::Staged`.
 
-## Open items
+## No retakes (closes the open item)
 
-Logged on #2: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7897240994
+`take()` runs a sample once. A sample whose frames waited for room fails its arm by name. Before, it was voided and taken again, at most three times, and a check that failed in the voided attempt could be hidden behind a clean retake (logged on #2: https://github.com/SSFSKIM/Palladion/issues/2#issuecomment-7897240994).
 
-- Concealment (a per-attempt check that a voided attempt can hide, such as one run only after acceptance) is decided at the GPU sitting, on data.
-- The data: how often takes void, per arm, from the room-wait diagnostics the sitting prints.
-- **If voids are rare:** a timed sample that waited fails its arm by name. That ends the concealment class at little cost.
-- **If voids are frequent:** one mechanism, an attempt-scoped check collector. A check that fails inside any attempt, voided or not, fails the arm; no more moving checks site by site.
+The rule was to decide on data: how often a take voids, from the room-wait diagnostics.
+
+| Machine | Job, at `0d4f33411` | Devices opened | Room waits | Voided takes |
+|---|---|---|---|---|
+| L4 | `graph-cost`, run 1 | 41 | 0 | 0 |
+| L4 | `graph-cost`, run 2 | 41 | 0 | 0 |
+| mini | `graph-cost` | PENDING | PENDING | PENDING |
+
+Two samples have no figure when they waited, and fail nothing, because both are only reported: salt's cold first run (`ColdSample`) and calibrate-filter's cold point (its line says "refused" and why). A failed warm-up round of calibrate-filter now fails the arm: with no retake, one wait there would leave the sweep on a device that was not warmed.
 
 ## Moved into takes by this branch (for the record)
 
-- **Creation and library walls, as creation takes** (`cost.cpp`, `take_creation`). These admit no frame, so their waits are 0, and they are never re-taken:
+- **Creation and library walls, as creation takes** (`cost.cpp`, `take_creation`). These admit no frame, so their waits are 0:
   - the `Pipelines::warm` walls of the class, cache and cold-cache arms, and the warm-again wall;
   - the pool wall;
   - the text-to-library and library-from-data walls (Apple only).
-- **stampgaps executions:** `Arm::each` and `Arm::once` in `stamp_gaps.cpp`, the control probe's median included. Rows and submission feedback stay with each attempt. A discarded attempt's stamps still count in `stamp_seq`.
-- **Timestamp arm, `run_arms.cpp`:** the per-dispatch and run executions, and the oracle. A lost stamp fails the attempt inside its take by the count rule (`unanswered_error`), so a wait cannot void it into a clean retake.
+- **stampgaps executions:** `Arm::each` and `Arm::once` in `stamp_gaps.cpp`, the control probe's median included.
+- **Timestamp arm, `run_arms.cpp`:** the per-dispatch and run executions, and the oracle. A lost stamp fails the attempt inside its take by the count rule (`unanswered_error`).
 - **calibrate-filter:** every execution, the submission pairs, the filler walls and the cold point. salt's first run is a `ColdSample`.

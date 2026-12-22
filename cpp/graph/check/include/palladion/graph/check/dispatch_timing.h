@@ -109,7 +109,7 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
 
 /// The count rule read where the sample is taken: empty when every bracketed dispatch of `t` was answered, else
 /// "<name>: the device did not answer N of M brackets; lower the dispatch count". A caller whose intervals are required
-/// fails its take with it (take.h), so a sample that lost a stamp is never voided by a wait and then retaken clean.
+/// fails its take with it (take.h).
 std::string unanswered_error(const DispatchTimes& t, std::string_view name);
 
 // ---- Case (f)'s judgement: repeats of one job, each dispatch judged on its median -------------------------------

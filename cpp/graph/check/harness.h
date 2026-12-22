@@ -165,7 +165,7 @@ struct Outcome {
   std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   /// The rounds its admissions and placements waited for room, LoansEnd redos included (frame_admit.h): a timed figure
-  /// that spans one (gpu_span_ns) is void when this is nonzero.
+  /// that spans one (gpu_span_ns) is no measurement when this is nonzero (take.h).
   std::uint64_t room_waits = 0;
   std::vector<RunFigure> runs;    // every unit's runs, in unit order
   std::uint32_t time_cuts = 0;    // every unit's passes the time rule cuts (a PassCut whose most is below its extent)

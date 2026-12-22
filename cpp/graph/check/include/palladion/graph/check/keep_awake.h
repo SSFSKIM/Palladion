@@ -38,7 +38,7 @@ struct SubmissionArm {
   /// Sums over the same tiny segments, by bracket: set only when every one of the six brackets passed the shared
   /// validator (take.h, stampInterval); an invalid one is the arm's named error instead.
   AwakeSample sums;
-  std::uint64_t waits = 0;    // the rounds its frames' admissions and records waited for room: nonzero voids it
+  std::uint64_t waits = 0;    // the rounds its frames' admissions and records waited for room: nonzero fails its take
 };
 
 class KeepAwake {
@@ -50,12 +50,12 @@ class KeepAwake {
   /// Returns its serial, zero on failure. The caller owns the measured frame, recording and pipelines; `held` names
   /// what it holds in the frame root while the filler is admitted and recorded (the measured frame).
   /// `waits`, when set, gains the rounds the filler's admission and record waited for room (a timed figure that spans
-  /// them is void: take.h).
+  /// them is no measurement: take.h).
   gpu::Serial execute(std::span<const gpu::SegmentRef> measured, HeldOthers held, std::string& error,
                       std::uint64_t* waits = nullptr) const;
 
   /// The same filler alone: wall time including admission, recording, submission, wait and release.
-  /// `waits` as execute's: a sample whose filler waited is void.
+  /// `waits` as execute's: a sample whose filler waited fails its take.
   std::uint64_t filler_wall_ns(std::string& error, std::uint64_t* waits = nullptr) const;
   std::uint32_t rounds() const { return rounds_; }
 
