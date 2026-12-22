@@ -28,7 +28,16 @@ bool named_class(gpu::DeviceClass c);
 /// The built-in presets keep the present path's four names and settings ("preview", "master-1080p", "master-4k",
 /// "shared"; cpp/rhi's builtinPreset, which a test compares with these). Their lines are the registry's, except
 /// "shared"'s, which pins each kind to one group with a member on every class (the first whose members need nothing,
-/// else the first), on every class's line.
+/// else the first), on every class's line; and except the line of kExprSurface, whose group the preset's own evaluator
+/// names (expr_group), whatever line the registry holds for it. "shared" keeps its rule there, and has to arrive at the
+/// group its setting names, or it does not resolve.
+/// The kind whose groups are the expression evaluators, "tape" and "kernel": they differ in bytes, so a preset's
+/// `expr_evaluator` and its line both say what is drawn, and must say the same. This library names the kind and does
+/// not register it; where no package does, no preset has a line for it.
+inline constexpr std::string_view kExprSurface = "engine.expr_surface";
+/// The group of kExprSurface an evaluator is; "" for a value the schema does not name.
+std::string_view expr_group(schema::ExprEvaluator e);
+
 std::vector<std::string> builtin_preset_names();
 std::optional<schema::PresetT> builtin_preset(std::string_view name, const RegistrySnapshot& registry);
 
@@ -49,7 +58,8 @@ struct ResolvedPreset {
 /// The one way a ClassPreset that did not come from resolve_preset enters (read back from a store, a file or the wire):
 /// it verifies the buffer (root ClassPreset) and refuses, by name, an enum value or union member the schema does not
 /// list (with its path), a table without settings, a device class that is
-/// `unset` or that the layer does not name, an implementation with an empty node or group, and implementations that are
+/// `unset` or that the layer does not name, an implementation with an empty node or group, a group of kExprSurface other
+/// than the settings' evaluator's, and implementations that are
 /// not sorted by node or hold a node twice, so that one resolved preset has one encoding and one key. On success the
 /// table, its buffer packed afresh from the table (never the caller's bytes) and its key, as resolve_preset gives them,
 /// with two differences only resolution can fill: no runnable members, and the tuning as stored, which may be absent
@@ -62,7 +72,8 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
 /// need, never looking at a later entry of the line. It fails too, with the reason in `error`, when the settings are
 /// missing, a line's class is `unset` or names no class of the layer, a kind has no line for the class, a (kind, class)
 /// has two lines, a line names a kind or group the registry
-/// does not hold, `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
+/// does not hold, the group kExprSurface resolves to is not the settings' evaluator's (expr_group; by group, never by
+/// member), `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
 /// takes the preset's value, else the default the facts and `device_class` give. On apple_tile it fails too when
 /// `dispatch_ns` is 0 (no bound) or above its ceiling there, 25 ms (registry.h, kDispatchNsCeiling).
 std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const RegistrySnapshot& registry,
