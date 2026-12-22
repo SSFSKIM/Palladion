@@ -89,6 +89,26 @@ def test_both_points_of_a_secant_are_named(tmp_path, pld_ir):  # noqa: F811
         assert np.any(np.abs(p - q) >= (m + n) / 2)
 
 
+@pytest.mark.parametrize("low, high, last", [(-1.6, 3, -.9), (-1.6, 2.6, -.9), (-3, 3, 1)])
+def test_at_the_edges_of_the_plot_a_label_stands_a_little_farther_off(low, high, last, tmp_path, pld_ir):  # noqa: F811
+    """Its curve and its tangent leave little room beside a point at the edge."""
+    f = lambda v: 1.5 * P.expr.sin(1.7 * v) + .3 * v
+    ax = P.Axes(x_range=(low, high), y_range=P.data_range(f, over=(low, high), margin=.12), within=P.Area(-6.5, -3.5, 6.5, 2.5),
+                numbers=True)
+    curve, x = ax.plot(f), P.ValueTracker(low)
+    dot = P.Dot(ax.i2gp(x.value, curve), key="dot")
+    tangent = ax.get_tangent_line(x.value, curve, length=3)
+    names = P.CurveLabels({dot: P.MathTex("P(x)", key="P(x)")}, within=ax)
+    s = scene_of(x, ax, curve, tangent, dot, names, *corners(names[dot]))
+    s.play(x.animate.set_value(high))
+    s.play(x.animate.set_value(last))
+    ev = _run(s, tmp_path, pld_ir)
+    track, own = follow(ev, "dot", "P(x)", len(ev.frames)), points(ax, lambda v: number(f, v), low, high)
+    for frame in (0, 30, len(ev.frames) - 1):
+        at, size, spot = track[frame]
+        assert .05 < far(at, size, spot[None]) < .8 and far(at, size, own) > .03
+
+
 def test_only_where_it_rests_while_its_label_shows_counts(tmp_path, pld_ir):  # noqa: F811
     """It starts in a corner where no label has room; the label comes on when it has left."""
     def film(early):
@@ -105,7 +125,7 @@ def test_only_where_it_rests_while_its_label_shows_counts(tmp_path, pld_ir):  # 
         return s
 
     film(False).to_wire()
-    with pytest.raises(ValueError, match="no clear place for the label 'a name' beside the point"):
+    with pytest.raises(ValueError, match="no clear place for the label 'a name' beside the point .* where the value it follows is -3: in its"):
         film(True).to_wire()
 
 

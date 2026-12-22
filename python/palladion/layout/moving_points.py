@@ -23,7 +23,7 @@ from palladion.core import Tracker
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.values import fold
 
-from .beside import CLOSER, OPEN, SPACING, Mark, NoPlace, Point, _around, _clear, _Places, to_curve, to_mark
+from .beside import CLOSER, FAR, OPEN, SPACING, Mark, NoPlace, Point, _around, _clear, _Places, to_curve, to_mark
 from .ink import Reads, Unread, _base
 
 GRID = 65           # values looked at along the way of one
@@ -197,10 +197,10 @@ def _clear_at_rest(plan, k: int, at_rest) -> tuple[_Places, np.ndarray]:
     """Offsets of label `k` from its point to try, and what each costs at each rest, `(rests, offsets)`:
     infinite where it is not clear there."""
     half, wish = np.array(plan.sizes[k]) / 2, plan.wishes[k]
-    for share, nearer in CLOSER[:3]:
+    for level, (share, nearer) in enumerate(CLOSER):
         buff = plan.buff * share
         point = Point("", [np.zeros((1, 2))], at_rest[0].curves[k].reach)
-        tries = _around(point, half, buff)
+        tries = _around(point, half, buff, [plan.buff * f for f in FAR] if level == len(CLOSER) - 1 else ())
         tries = tries.keep(np.arange(len(tries.at)) % 2 == 0)
         own = to_curve(tries.at, half, point)
         tries.at = tries.at + tries.out * (buff + tries.extra - own)[:, None]  # a corner comes nearer
@@ -214,11 +214,13 @@ def _clear_at_rest(plan, k: int, at_rest) -> tuple[_Places, np.ndarray]:
             left, near, found = _clear(here, k, i.curves, half, i.room, [*i.marks, *i.placed], buff, nearer)
             if not len(left.at):
                 blocks = [(name, c) for name, c in found.most_common() if c]
+                at = ", ".join(f"{v:.4g}" for v in i.values)
+                when = f"where the value it follows is {at}" if len(i.values) == 1 else f"where the values are {at}"
                 break
             costs[n, left.along.astype(int)] = left.cost + 1. - np.minimum(near, OPEN) / OPEN + 2. * left.extra
         if blocks is None:
             return tries, costs
-    raise NoPlace(k, blocks)
+    raise NoPlace(k, blocks, when=when)
 
 
 def _one_offset(plan, k: int, tries: _Places, costs, at_rest) -> None:

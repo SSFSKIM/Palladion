@@ -441,7 +441,7 @@ class _Plan:
         point = _is_point(self.curves[e.which])
         asked = " and ".join(([] if wish.at is None else [f"at={wish.at!r}"])
                              + ([] if wish.side is None else [f"side={_SIDES[wish.side]}"]))
-        said = f"no clear place for {label} beside {curve}" + (f" with {asked}" if asked else "")
+        said = f"no clear place for {label} beside {curve}" + (f" with {asked}" if asked else "") + (e.when and " " + e.when)
         if brief:
             return said
         names = [n or f"the edge of {self._where()}" for n, _ in e.blocks[:3]]

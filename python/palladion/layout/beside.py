@@ -68,11 +68,12 @@ class Mark:
 
 class NoPlace(Exception):
     """No clear place for label `which`. `blocks` counts, by name, what is in the way at the places
-    tried, most often first; `alone` says whether it has places and only the other labels take them."""
+    tried, most often first; `alone` says whether it has places and only the other labels take them;
+    `when`, for a point that moves, where it is then."""
 
-    def __init__(self, which: int, blocks: list, alone: bool = False):
+    def __init__(self, which: int, blocks: list, alone: bool = False, when: str = ""):
         super().__init__(which)
-        self.which, self.blocks, self.alone = which, blocks, alone
+        self.which, self.blocks, self.alone, self.when = which, blocks, alone, when
 
 
 # -- lines as points -----------------------------------------------------------------------
@@ -287,17 +288,22 @@ def _places(line: _Line, half, off: float) -> _Places:
 _WAYS = .06, .05, 0., .07, .12, .13, .04, .1
 
 
-def _around(point: Point, half, buff: float) -> _Places:
-    """Every place to try around a point: a box straight over it, beside it, at a corner of it or between."""
+FAR = 3.8, 5.2  # at the last of `CLOSER`, for a point: how many times the whole `buff` farther off to look too
+
+
+def _around(point: Point, half, buff: float, far=()) -> _Places:
+    """Every place to try around a point: a box straight over it, beside it, at a corner of it or between,
+    `buff` off and a little more, and `far` past `buff` too."""
     turn = np.arange(48) / 48
     out = np.column_stack([np.cos(2 * np.pi * turn), np.sin(2 * np.pi * turn)])
     cost = np.interp(turn * 8, np.arange(9), (*_WAYS, _WAYS[0])) + .16 * np.abs(turn * 8 - np.round(turn * 8))
     off = point.reach + buff
-    n, extra = len(turn), np.repeat((0., .5 * buff, 1.2 * buff, 2.5 * buff), len(turn))
-    out, cost = np.tile(out, (4, 1)), np.tile(cost, 4)
-    beside = np.tile(point.at, (4 * n, 1))
-    return _Places(beside + out * (np.abs(out) @ half + off + extra)[:, None], beside, out, np.zeros(4 * n),
-                   np.zeros(4 * n), extra, cost)
+    extra = np.repeat((0., .5 * buff, 1.2 * buff, 2.5 * buff, *far), len(turn))
+    n = len(extra) // len(turn)
+    out, cost = np.tile(out, (n, 1)), np.tile(cost, n)
+    beside = np.tile(point.at, (len(extra), 1))
+    return _Places(beside + out * (np.abs(out) @ half + off + extra)[:, None], beside, out, np.zeros(len(extra)),
+                   np.zeros(len(extra)), extra, cost)
 
 
 @dataclass
@@ -391,7 +397,7 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
         """The clear places of label `i`, closer to its curve than before where it has none."""
         while True:
             share, nearer = CLOSER[levels[i]]
-            got, blocks = one(i, buff * share, nearer)
+            got, blocks = one(i, buff * share, nearer, [buff * f for f in FAR] if levels[i] == len(CLOSER) - 1 else ())
             if len(got[0].at):
                 clear[i] = got
                 return
@@ -399,10 +405,10 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
                 raise NoPlace(i, blocks)
             levels[i] += 1
 
-    def one(i, buff, nearer):
+    def one(i, buff, nearer, far):
         line, half, wish = lines[i], halves[i], wishes[i]
         spot = isinstance(curves[i], Point)
-        places = _around(curves[i], half, buff) if spot else _places(line, half, curves[i].reach + buff)
+        places = _around(curves[i], half, buff, far) if spot else _places(line, half, curves[i].reach + buff)
         ok = np.ones(len(places.at), dtype=bool)
         if wish.side is not None:
             ok &= places.out @ np.asarray(wish.side, dtype=float)[:2] > .5
