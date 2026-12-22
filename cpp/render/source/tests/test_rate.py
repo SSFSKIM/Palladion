@@ -161,6 +161,10 @@ class RateTest(unittest.TestCase):
         self.assertEqual(stats["first_ms"], 100)
         self.assertAlmostEqual(stats["fps"], 96 / 2.05)
         self.assertEqual(stats["steady_fps"], 100)
+        # A window of 16 delivers its first frames in a burst, once the slowest of them is done.
+        burst = [160_000_000 + i for i in range(16)]
+        stats = rate.metrics(dict(row, delivered_ns=burst + [170_000_000 + i * 10_000_000 for i in range(80)]))
+        self.assertAlmostEqual(stats["steady_fps"], 100)
         self.assertEqual(stats["cpu_ms_per_frame"], 20)
         self.assertNotIn("gpu_ms_per_frame", stats)
         with self.assertRaises(ValueError):
