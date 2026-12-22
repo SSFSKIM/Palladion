@@ -207,8 +207,10 @@ It starts once the overlay node is on main, in a slot from the L4's queue, on
 an L4 nobody else is using. It runs the spike's existing binary and no G
 code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
 
-- **Files:** `W-illus-flat` (the ten timed frames) and `W-illus-flat-paint`
-  (frame 1), then `S-60k` (frames 0 and 4) if time is left; 1080p and 4K.
+- **Files:** `W-illus-flat` (the ten timed frames), frame 173 of the real
+  illustration video, `W-illus-flat-paint` (frame 1), then `S-60k` (frames 0
+  and 4) if time is left; 1080p and 4K. Where the test file and the real
+  frame rank the phases differently, the real frame decides.
 - **Arms:** setup only, then one more phase at a time up to the whole pass,
   twice, the second time in reverse. The complexity marks and the segment
   walk are also taken out alone. A cycle profile gives a second view of A,
@@ -229,7 +231,7 @@ code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
 From this branch's worktree:
 
     tools/on palladion-l4 --commit "$(git rev-parse HEAD)" 'mkdir -p ~/.local/share/n5-g-phase-run'
-    scp -3 palladion-cpu:.local/share/n5-g-phase-run/tier0n-g2 palladion-l4:.local/share/n5-g-phase-run/
+    scp -3 'palladion-cpu:.local/share/n5-g-phase-run/{tier0n-g2,real-173-*.pdl}' palladion-l4:.local/share/n5-g-phase-run/
     tools/on palladion-l4 --no-sync 'd=$HOME/.local/share/n5-g-phase-run; tools/measure docs/doperpowers/ledgers/2026-12-22-n5/g-phase-run.sh $d/tier0n-g2 $HOME/.local/share/tier0n/data $d/rows.jsonl'
 
 The binary (SHA-256 starts `1b9c86e10c38e8a4`) was built at `4ee8ea30d`; the
