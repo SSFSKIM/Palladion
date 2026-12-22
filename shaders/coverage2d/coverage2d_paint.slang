@@ -19,6 +19,9 @@ struct Drawn {
     bool replaces() { return (PAINTS == 0 || mode == BLEND_NORMAL) && color.w == kOne; }
 };
 
+// Is the mean of blends the blend of the means (paint.h)? Under any other a tile's pixels are complex from one edge on.
+bool linearBlend(uint mode) { return PAINTS == 0 || mode == BLEND_NORMAL || mode == BLEND_SCREEN || mode == BLEND_MULTIPLY; }
+
 #if PAINTS
 static const uint BLEND_SCALE = 8u;  // no draw's: the colour below times the alpha (a mask)
 static const int64_t kPeriod = int64_t(1) << 30;  // t = 1

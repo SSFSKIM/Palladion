@@ -37,6 +37,9 @@ groupshared uint sOrd[G2_MAX_ENT];
 #if PAINTS && !BATCHED
 groupshared uint sTop;  // one past the last edged entry
 #endif
+#if PAINTS
+groupshared uint sSampled;  // one past the last entry whose blend is not linear
+#endif
 groupshared uint sCut, sHard, sItems, sSlots, sFront, sBack, sEdgedCount, sSolid, sTake;
 groupshared uint4 sEnt[ENTRIES];    // its draw's words, segment count, first segment, edged ordinal
 groupshared int sBackdrop[ENTRIES];
@@ -223,6 +226,9 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 #if PAINTS && !BATCHED
   if (lid == 0u) sTop = 0u;
 #endif
+#if PAINTS
+  if (lid == 0u) sSampled = 0u;
+#endif
   for (uint i=lid; i<n; i+=256u) sKey[i] = gWork[at(R_ENT,G2_ENT_WORDS,first+i,0u)];
   GroupMemoryBarrierWithGroupSync();
   for (uint i=lid; i<n; i+=256u) {  // draws are distinct within a tile
@@ -236,14 +242,19 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 #if PAINTS && !BATCHED
     if (!solid) InterlockedMax(sTop,rank+1u);
 #endif
+#if PAINTS
+    if (!linearBlend(PAINT_BLEND(whatOf(k*G2_DRAW_WORDS)))) InterlockedMax(sSampled,rank+1u);
+#endif
   }
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut, entries = n-cut;
 #if PAINTS
   const uint lowest = at(R_ENT,G2_ENT_WORDS,first+sOrd[cut],0u);
   const bool allOpaque = opaqueTile(gWork[lowest],gWork[at(R_PT,G2_PT_WORDS,gWork[lowest+1u],0u)] == 0u);
+  const uint many = sSampled > cut ? 1u : 2u;  // edges that make a pixel complex
 #else
   const bool allOpaque = false;
+  const uint many = 2u;
 #endif
 #if PAINTS && !BATCHED
   if (sTop <= cut) {  // nothing but draws that cover it: each pixel by itself
@@ -462,7 +473,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       continue;
     }
 #endif
-    const bool complex = touching >= 2u;
+    const bool complex = touching >= many;
     const uint shown = start <= from ? ~0u : (start-from < 32u ? ~0u<<(start-from) : 0u);
     visible &= shown;
     covered &= shown;
@@ -615,7 +626,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (from < entries) GroupMemoryBarrierWithGroupSync();
 #endif
   }
-  uint4 y5 = packY5(touching >= 2u ? fragments.mean() : colour,keep);
+  uint4 y5 = packY5(touching >= many ? fragments.mean() : colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
     y5.x ^= 1u;
