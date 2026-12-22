@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 
 #include "ink.h"
 #include "sweep.h"
@@ -28,6 +29,7 @@ std::uint64_t mix(std::uint64_t h, double v) {
 // What a node looks like at an instant, 0 when it is not drawn: equal values are one picture of it.
 std::uint64_t look(const eval::EvaluatedNode& n) {
   if (n.geometry.kind == K::None || !n.visible || !eval::opacity_shows(n.opacity)) return 0;
+  if (n.geometry.kind == K::Trail && !n.geometry.last) return 0;  // nothing traced yet
   const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel;
   const double width = eval::stroke_width(n);
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
@@ -49,12 +51,28 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   return h | 1;
 }
 
-Box box_of(const eval::EvaluatedNode& n) {
-  Box b;
-  b.add(n.bounds.min[0], n.bounds.min[1]);
-  b.add(n.bounds.max[0], n.bounds.max[1]);
-  return b;
-}
+// What a surface's points are computed from beside its own parameters: the time, and the reads its
+// graph takes. One per thread, each graph walked once.
+class Inputs {
+ public:
+  explicit Inputs(const eval::SceneEvaluator& evaluator) : evaluator_(evaluator) {}
+  std::uint64_t mixed(std::uint64_t h, const eval::EvaluatedNode& n, const eval::EvaluatedScene& s) {
+    const auto [it, fresh] = leaves_.try_emplace(n.geometry.resource);
+    if (fresh)
+      if (const auto bytes = evaluator_.resource(n.geometry.resource))
+        for (const S::ExprNode* x : *flatbuffers::GetRoot<S::ExprGraph>(bytes->data())->nodes()) {
+          if (x->op() == S::ExprOp::Time) it->second.push_back(kTime);
+          if (x->op() == S::ExprOp::Read) it->second.push_back(x->index());
+        }
+    for (std::uint32_t leaf : it->second) h = mix(h, leaf == kTime ? eval::FrameGrid::seconds(s.time) : s.reads[leaf]);
+    return h;
+  }
+
+ private:
+  static constexpr std::uint32_t kTime = 0xFFFFFFFF;
+  const eval::SceneEvaluator& evaluator_;
+  std::map<ir::Hash, std::vector<std::uint32_t>> leaves_;
+};
 
 }  // namespace
 
@@ -73,38 +91,54 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   }
 
   const eval::FrameGrid& grid = evaluator.grid();
-  const std::int64_t step = sample_step(grid);
-  const std::size_t samples = std::size_t((frames + step - 1) / step);
-  // The last frame of sample k's tenth of a second is not looked at, so a rest is known to hold
-  // from its first sample to its last, and its last sample is the frame taken.
+  const Instants instants(grid, frames);
+  // The last frame is looked at too, after the instants where none of them falls on it.
+  const std::size_t tenths = instants.count(), samples = tenths + (instants.frame(tenths - 1) != frames - 1);
+  auto frame_of = [&](std::size_t k) { return k < tenths ? instants.frame(k) : frames - 1; };
+  // The frames between two samples are not looked at, so a rest is known to hold from its first
+  // sample to its last, and its last sample is the frame taken.
   std::vector<std::vector<std::uint64_t>> looks(samples);
-  in_parallel(samples, [] { return 0; }, [&](std::size_t k, int) {
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(std::int64_t(k) * step));
+  struct Own {
+    Ink ink;
+    Inputs inputs;
+  };
+  in_parallel(samples, [&] { return Own{Ink(evaluator, *c), Inputs(evaluator)}; }, [&](std::size_t k, Own& own) {
+    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(frame_of(k)));
     std::vector<std::uint64_t>& out = looks[k];
     out.resize(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {
+      if (nodes[i]->kind_type() == S::NodeKind::Light && !s.nodes[i].visible) {  // an unlit lamp, whatever it does
+        seen_from = mix(seen_from, std::uint64_t(0));
+        continue;
+      }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
       for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
-    std::vector<std::uint32_t> under;  // flat nodes painted so far
+    std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
     for (std::uint32_t i : paint_order(children, roots, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
       std::uint64_t h = look(x);
       if (!h) continue;
       if (!flat(x)) {
+        if (x.geometry.kind == K::Kernel) h = own.inputs.mixed(h, x, s);
         out[i] = mix(h, seen_from) | 1;
         continue;
       }
       out[i] = h;
-      if (x.bounds.empty()) continue;
-      const Box b = box_of(x);
+      const Box b = own.ink.box(s, i);
+      if (b.empty()) continue;
       // An opaque fill over an element: from here it is another picture, or none.
-      if (x.opacity * x[P::FillOpacity][0] >= 0.8 && b.width() > 0 && b.height() > 0)
-        for (std::uint32_t u : under)
-          if (out[u] && b.holds(box_of(s.nodes[u]))) out[u] = 0;
-      under.push_back(i);
+      if (x.opacity * x[P::FillOpacity][0] >= 0.8 && b.width() > 0 && b.height() > 0) {
+        std::optional<Outline> cover;
+        for (const auto& [u, box] : under) {
+          if (!out[u] || !b.holds(box)) continue;
+          if (!cover) cover = own.ink.outline(s, i);
+          if (hides(*cover, own.ink.outline(s, u))) out[u] = 0;
+        }
+      }
+      under.emplace_back(i, b);
     }
   });
 
@@ -112,7 +146,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   struct Rest {
     std::size_t first, last;
   };
-  const std::size_t least = std::max<std::size_t>(1, std::size_t(std::llround(options.rest / kSample)));
+  const std::size_t least = instants.in(options.rest);
   std::vector<Rest> rests;
   std::vector<char> changed(samples);  // since the sample before
   for (std::uint32_t i = 0; i < n; ++i)
@@ -120,7 +154,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
       std::size_t end = k + 1;
       while (end < samples && looks[end][i] == looks[k][i]) ++end;
       if (end < samples) changed[end] = 1;
-      if (looks[k][i] && end - k >= least) rests.push_back({k, end - 1});
+      if (looks[k][i] && std::min(end, tenths) - std::min(k, tenths) >= least) rests.push_back({k, end - 1});
       k = end;
     }
   std::sort(rests.begin(), rests.end(), [](const Rest& a, const Rest& b) { return a.last < b.last; });
@@ -131,7 +165,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   if (taken.empty() || taken.back() != samples - 1) taken.push_back(samples - 1);
 
   // Between two frames taken, the changing part, looked at every `gap` seconds.
-  const std::size_t gap = std::max<std::size_t>(1, std::size_t(std::llround(options.gap / kSample)));
+  const std::size_t gap = instants.in(options.gap);
   std::vector<std::int64_t> out;
   std::size_t from = 0;
   for (std::size_t t : taken) {
@@ -139,12 +173,10 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
     for (std::size_t k = from + 1; k <= t; ++k)
       if (changed[k]) moving.push_back(k);
     const std::size_t parts = moving.size() / gap + 1;
-    for (std::size_t p = 1; p < parts; ++p) out.push_back(std::int64_t(moving[moving.size() * p / parts]) * step);
-    out.push_back(std::int64_t(t) * step);
+    for (std::size_t p = 1; p < parts; ++p) out.push_back(frame_of(moving[moving.size() * p / parts]));
+    out.push_back(frame_of(t));
     from = t;
   }
-  out.back() = frames - 1;
-  out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
 }
 

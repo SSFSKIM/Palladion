@@ -2,7 +2,8 @@
 
 Builds each `scene.py` of examples/ and perf/c11/library with `--rehearse --lint` (no device, no
 audio) and holds what lint says to corpus.toml, both ways: a finding not listed there fails, and so
-does a listed one no scene gives. Any error-level finding fails, listed or not.
+does a listed one no scene gives, one entry to a finding. Any error-level finding fails, listed
+or not, and on a full run so does an entry whose scene is gone.
 
     python3 cpp/daemon/lint/tests/corpus.py [--out DIR] [--jobs N] [SCENE_DIR ...]
 
@@ -36,7 +37,29 @@ def run(scene: str, scratch: Path) -> dict:
     jobs = {j["job"]: j for j in json.loads((out / "report.json").read_text())["jobs"]}
     n, d = jobs["build"]["rate"]
     return {**row, "seconds": round(jobs["build"]["frames"] * d / n, 2), "build_s": jobs["build"]["job_seconds"],
-            "lint_s": jobs["lint"]["job_seconds"], "findings": json.loads(lint.read_text())["diagnostics"]}
+            "lint_s": jobs["lint"]["job_seconds"],
+            # Lint's own: what the builder warned of (`source`) is judged by its own tests.
+            "findings": [f for f in json.loads(lint.read_text())["diagnostics"]
+                         if "source" not in f or f["severity"] == "error"]}
+
+
+def judge(rows: list[dict], listed: list[dict]) -> list[str]:
+    """What is wrong with the scenes' `rows` beside the entries `listed`: each finding a script does
+    not accept answers for one entry, and each entry for one finding."""
+    bad: list[str] = []
+    left = list(listed)
+    for r in rows:
+        if "failed" in r:
+            bad.append(f"{r['scene']}: exit {r['status']}\n{r['failed']}")
+        for f in r.get("findings", ()):
+            if "accepted" in f:
+                continue
+            hit = next((k for k in left if (k["scene"], k["code"]) == (r["scene"], f["code"]) and k["says"] in f["message"]), None)
+            if hit:
+                left.remove(hit)
+            if f["severity"] == "error" or not hit:
+                bad.append(f"{r['scene']}: not listed: {f['severity']} {f['code']} {f.get('file')}:{f.get('line')}: {f['message']}")
+    return bad + [f"{k['scene']}: listed and not given: {k['code']} {k['says']!r}" for k in left]
 
 
 def main() -> int:
@@ -48,21 +71,11 @@ def main() -> int:
     found = sorted(str(s.parent.relative_to(ROOT)) for d in ("examples", "perf/c11/library")
                    for s in (ROOT / d).glob("*/scene.py"))
     scenes = [str(Path(s)) for s in a.scenes] or found
-    listed = [f for f in tomllib.loads(LISTED.read_text())["finding"] if f["scene"] in scenes]
+    # A run over all of them holds the whole list, an entry whose scene is gone included.
+    listed = [f for f in tomllib.loads(LISTED.read_text())["finding"] if not a.scenes or f["scene"] in scenes]
     with tempfile.TemporaryDirectory(prefix="lint-corpus-") as scratch, ThreadPoolExecutor(a.jobs) as pool:
         rows = list(pool.map(lambda s: run(s, Path(scratch)), scenes))
-    bad: list[str] = []
-    met: set[int] = set()
-    for r in rows:
-        if "failed" in r:
-            bad.append(f"{r['scene']}: exit {r['status']}\n{r['failed']}")
-        for f in r.get("findings", ()):
-            hit = [i for i, k in enumerate(listed)
-                   if (k["scene"], k["code"]) == (r["scene"], f["code"]) and k["says"] in f["message"]]
-            met.update(hit)
-            if f["severity"] == "error" or not (hit or "accepted" in f):
-                bad.append(f"{r['scene']}: not listed: {f['severity']} {f['code']} {f.get('file')}:{f.get('line')}: {f['message']}")
-    bad += [f"{k['scene']}: listed and not given: {k['code']} {k['says']!r}" for i, k in enumerate(listed) if i not in met]
+    bad = judge(rows, listed)
     ran = [r for r in rows if "failed" not in r]
     print(f"{len(ran)} of {len(rows)} scenes, {sum(r['seconds'] for r in ran):.0f} s of film: "
           f"{sum(len(r['findings']) for r in ran)} findings, {len(listed)} listed; lint took "

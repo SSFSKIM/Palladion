@@ -85,6 +85,29 @@ std::uint32_t shape(et::Package& p, double x, double y, double w, double h, doub
   return n;
 }
 
+// A w by h rectangle with a hole of hw by hh in its middle, wound the other way.
+std::uint32_t ring(et::Package& p, std::uint32_t parent, double w, double h, double hw, double hh) {
+  const std::uint32_t n = p.path(parent, et::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close,
+                                                        V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                       {-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2,
+                                                        -hw / 2, -hh / 2, -hw / 2, hh / 2, hw / 2, hh / 2, hw / 2, -hh / 2}));
+  paint(p, n, 1, 0);
+  return n;
+}
+
+// Something of the scene reads `node`.
+std::uint32_t read(et::Package& p, std::uint32_t node, S::ReadChannel channel) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  p.pkg->composition->reads.push_back(std::move(r));
+  return std::uint32_t(p.pkg->composition->reads.size() - 1);
+}
+
+void line_of(et::Package& p, std::uint32_t node, std::uint32_t at) {
+  p.pkg->composition->nodes[node]->provenance = et::at_line(at);
+}
+
 ir::Diagnostics lint_of(et::Package& p) {
   ir::Diagnostics d;
   auto built = et::build(p);
@@ -155,6 +178,58 @@ TEST(Lint, TextsThatTouchCrossOrHandOverAreNotPrintedOverEachOther) {
   }
 }
 
+TEST(Lint, TwoTextsThatSwapPlacesInTheOrderAreOneContact) {
+  et::Package p;  // 1.6 s together, each on top for half of it
+  const std::uint32_t a = text(p, 0, 0), b = text(p, 0.6, 0.1);
+  const std::uint32_t before = p.frames(48), after = p.frames(48);
+  p.t().root = p.seq({before, after});
+  p.tween(a, P::ZIndex, after, constant({1}), constant({1}));
+  line_of(p, b, 77);
+  const ir::Diagnostics d = lint_of(p);
+  ASSERT_EQ(codes(d), "TEXT_OVERLAP") << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 77u) << "told of the one that came onto the other first";
+}
+
+TEST(Lint, ATextInTheCounterOfAnOTouchesNoInk) {
+  et::Package p;
+  const std::uint32_t o = p.group();
+  p.pkg->composition->nodes[o]->type_name = "Text";
+  ring(p, o, 3, 3, 2.4, 2.4);
+  line(p, -0.8, -0.8, 0.8, -0.8);
+  text(p, 0, 0, 1);
+  EXPECT_EQ(codes(held(p)), "");
+  text(p, 1.35, 0, 1);  // on the O's side
+  EXPECT_EQ(codes(held(p)), "TEXT_OVERLAP");
+  et::Package through;  // the counter is all of the O's middle, and the line leaves it
+  const std::uint32_t round = through.group();
+  through.pkg->composition->nodes[round]->type_name = "Text";
+  line(through, -3, 0, 0, 0);
+  ring(through, round, 3, 3, 2.4, 2.4);
+  EXPECT_EQ(codes(held(through)), "TEXT_STRUCK");
+}
+
+TEST(Lint, AContactNobodySeesIsNotReported) {
+  {
+    et::Package p;  // they meet past the edge, which is told of by itself
+    text(p, 6.4, 0), text(p, 8.1, 0);
+    EXPECT_EQ(codes(held(p)), "TEXT_PAST_FRAME OFF_FRAME");
+  }
+  {
+    et::Package p;  // a card laid over all of it later, and one over a part of it
+    line(p, -3, 0, 3, 0);
+    text(p, 0, 0), text(p, 0.6, 0.1);
+    shape(p, 0, 0, 7, 2);
+    EXPECT_EQ(codes(held(p)), "");
+  }
+  {
+    et::Package p;  // the card is between the two texts
+    text(p, 0, 0);
+    shape(p, 0, 0, 7, 2);
+    text(p, 0.6, 0.1);
+    EXPECT_EQ(codes(held(p)), "");
+  }
+}
+
 TEST(Lint, ACrossingThatComesBackCountsAllItsPasses) {
   et::Package p;  // a label swept over another four times, 0.4 s or so each: judged unreadable by eye
   text(p, 0, 0, 2);
@@ -178,6 +253,64 @@ TEST(Lint, ALineThroughAText) {
   const ir::Diagnostics d = held(p);
   ASSERT_EQ(codes(d), "TEXT_STRUCK") << et::messages(d);
   EXPECT_NE(d.items()[0].message.find("Line"), std::string::npos) << d.items()[0].message;
+}
+
+TEST(Lint, TwoLinesOfOneSourceLineAreTwoFindings) {
+  et::Package p;  // a helper draws both: accepting one must leave the other
+  line_of(p, line(p, -3, -1, 3, 1), 77), line_of(p, line(p, -3, 1, 3, -1), 77);
+  text(p, 0, 0);
+  EXPECT_EQ(codes(held(p)), "TEXT_STRUCK TEXT_STRUCK");
+}
+
+TEST(Lint, ABackingWithAHoleHidesNothingInIt) {
+  et::Package p;
+  line(p, -3, 0, 3, 0);
+  ring(p, 0, 5, 3, 4, 2);
+  text(p, 0, 0);
+  EXPECT_EQ(codes(held(p)), "TEXT_STRUCK");
+}
+
+TEST(Lint, AThickLineBesideTheLettersMiddleStillCoversThem) {
+  auto drawn = [](double width) {
+    et::Package p;
+    text(p, 0, 0);
+    const std::uint32_t l = p.path(0, et::path_data({V::MoveTo, V::LineTo}, {-3, 0.3, 3, 0.3}));
+    p.base(l, P::FillOpacity, constant({0}));
+    p.base(l, P::StrokeOpacity, constant({1}));
+    p.base(l, P::StrokeWidth, constant({width}));
+    return codes(held(p));
+  };
+  EXPECT_EQ(drawn(0.6), "TEXT_STRUCK");
+  EXPECT_EQ(drawn(0.1), "");  // a rule above the text
+}
+
+// A dot stepped along y = 0 from x = -3, 0.05 a frame, and the trail it leaves.
+std::uint32_t trail(et::Package& p, std::uint32_t over) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t dot = p.add(std::move(k), 0, "Tracker");
+  p.base(dot, P::Value, constant({-3, 0}));
+  p.step(dot, P::Value, over, {(p.b.param(1) + p.b.constant(0.05)).id, (p.b.param(2) * 1.0).id});
+  S::StepTrailT st;
+  st.track = std::uint32_t(p.pkg->composition->tracks.size() - 1);
+  S::Path2DT path;
+  path.source.Set(std::move(st));
+  S::NodeKindUnion t;
+  t.Set(std::move(path));
+  const std::uint32_t n = p.add(std::move(t), 0, "TracedPath");
+  paint(p, n, 0, 1);
+  return n;
+}
+
+TEST(Lint, ATrailStrikesWhatItHasReached) {
+  for (const auto& [length, says] : {std::pair{180, "TEXT_STRUCK"}, std::pair{75, ""}}) {
+    et::Package p;  // at the text's first letter after 42 frames
+    const std::uint32_t go = p.frames(length);
+    p.t().root = p.seq({go});
+    trail(p, go);
+    text(p, 0, 0);
+    EXPECT_EQ(codes(lint_of(p)), says) << length << " frames";
+  }
 }
 
 TEST(Lint, AStrikeOutABackingAndAFrameAreMeant) {
@@ -243,6 +376,15 @@ TEST(Lint, AShapePaintedOverSomeLetters) {
   EXPECT_EQ(codes(held(under)), "");
 }
 
+TEST(Lint, AShapePaintedOverPartOfOneLetter) {
+  for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, ""}, std::pair{0.63, ""}}) {
+    et::Package p;  // the letter is 0.3 wide, the shape 1: over less than half of it, more, all, a graze
+    text(p, 0, 0, 1);
+    shape(p, x, 0, 1, 1);
+    EXPECT_EQ(codes(held(p)), says) << x;
+  }
+}
+
 TEST(Lint, AnAxisAndItsOwnNumeralsAndAPlanesGridAreMeant) {
   et::Package p;
   const std::uint32_t axes = p.group();
@@ -271,6 +413,20 @@ TEST(Lint, TextPastTheFramesEdge) {
   et::Package clear;  // 0.04 inside, five pixels: near, not cut
   text(clear, 6.17, 0);
   EXPECT_EQ(codes(held(clear)), "");
+}
+
+TEST(Lint, ALettersStrokeCountsAtTheEdge) {
+  for (const auto& [opacity, says] : {std::pair{1.0, "TEXT_PAST_FRAME"}, std::pair{0.0, ""}}) {
+    et::Package p;  // the outline ends 0.04 inside, its stroke 0.06 past the edge
+    const std::uint32_t t = p.group();
+    p.pkg->composition->nodes[t]->type_name = "Text";
+    p.base(t, P::Translation, constant({6.57, 0, 0}));
+    const std::uint32_t g = p.path(t, box(1, 1));
+    p.base(g, P::FillOpacity, constant({1}));
+    p.base(g, P::StrokeOpacity, constant({opacity}));
+    p.base(g, P::StrokeWidth, constant({0.2}));
+    EXPECT_EQ(codes(held(p)), says) << opacity;
+  }
 }
 
 TEST(Lint, TextThatSlidesInIsNotPastTheEdge) {
@@ -325,6 +481,39 @@ TEST(Lint, HiddenThroughoutIsNeverShown) {
   EXPECT_EQ(codes(held(anchor)), "");
 }
 
+TEST(Lint, OnlyAStrokeThatShowsReachesTheFrame) {
+  for (const auto& [opacity, says] : {std::pair{1.0, ""}, std::pair{0.0, "OFF_FRAME"}}) {
+    et::Package p;  // 0.39 outside, with a stroke 0.5 wide on each side of its outline
+    const std::uint32_t n = p.path(0, box(1, 1));
+    p.base(n, P::Translation, constant({-8, 0, 0}));
+    p.base(n, P::FillOpacity, constant({1}));
+    p.base(n, P::StrokeOpacity, constant({opacity}));
+    p.base(n, P::StrokeWidth, constant({1}));
+    EXPECT_EQ(codes(held(p)), says) << opacity;
+  }
+}
+
+TEST(Lint, WhatIsReadIsExcusedWhenHiddenAndNotWhenDrawnOffTheFrame) {
+  et::Package off;
+  read(off, text(off, 30, 0), S::ReadChannel::Property);
+  EXPECT_EQ(codes(held(off)), "OFF_FRAME");
+  // A box is made of all that is in the node; a value or a place is the node's alone.
+  for (const auto& [channel, says] : {std::pair{S::ReadChannel::Property, "NEVER_SHOWN"}, std::pair{S::ReadChannel::World, "NEVER_SHOWN"},
+                                      std::pair{S::ReadChannel::AnchorBox, ""}, std::pair{S::ReadChannel::PointsBox, ""}}) {
+    et::Package p;
+    const std::uint32_t group = p.group();
+    p.base(group, P::Opacity, constant({0}));
+    paint(p, p.path(group, box(1, 1)), 1, 0);
+    read(p, group, channel);
+    EXPECT_EQ(codes(held(p)), says) << int(channel);
+  }
+  et::Package number;  // a live number is a group of digits, read by the group
+  const std::uint32_t n = text(number, 0, 0);
+  number.base(n, P::Opacity, constant({0}));
+  read(number, n, S::ReadChannel::World);
+  EXPECT_EQ(codes(held(number)), "");
+}
+
 // ---------------------------------------------------------------- the settled frames
 
 std::vector<std::int64_t> settled(et::Package& p) {
@@ -376,6 +565,70 @@ TEST(Moments, WhatAPanelCoversIsSeenBeforeIt) {
   p.t().root = p.seq({before, after});
   p.base(panel, P::Visible, constant({0}));
   p.tween(panel, P::Visible, after, constant({1}), constant({1}));
+  EXPECT_EQ(settled(p), (std::vector<std::int64_t>{114, 239}));
+}
+
+TEST(Moments, WhatAPanelsHoleShowsIsNotCovered) {
+  et::Package p;
+  text(p, 0, 0);
+  const std::uint32_t panel = ring(p, 0, 6, 4, 3, 2);
+  const std::uint32_t before = p.frames(120), after = p.frames(120);
+  p.t().root = p.seq({before, after});
+  p.base(panel, P::Visible, constant({0}));
+  p.tween(panel, P::Visible, after, constant({1}), constant({1}));
+  EXPECT_EQ(settled(p), (std::vector<std::int64_t>{239}));
+}
+
+TEST(Moments, ASecondIsASecondAtAnyRate) {
+  for (const auto& [num, den, second] : {std::tuple{25, 1, 25}, std::tuple{24, 1, 24}, std::tuple{30000, 1001, 30}, std::tuple{8, 1, 8}})
+    for (int from = 0; from < 5; ++from) {
+      et::Package p(num, den);
+      const std::uint32_t n = shape(p, 0, 0, 1, 1);
+      const std::uint32_t before = p.frames(1 + from), shown = p.frames(second), after = p.frames(100);
+      p.t().root = p.seq({before, shown, after});
+      p.base(n, P::Visible, constant({0}));
+      p.tween(n, P::Visible, shown, constant({1}), constant({1}));
+      p.tween(n, P::Visible, after, constant({0}), constant({0}));
+      const std::vector<std::int64_t> f = settled(p);
+      EXPECT_TRUE(!f.empty() && f[0] >= 1 + from && f[0] < 1 + from + second) << num << "/" << den << " from " << from;
+    }
+}
+
+TEST(Moments, WhatLeavesJustBeforeTheEndIsSeen) {
+  et::Package p;  // gone for the last three frames, after the last tenth looked at
+  const std::uint32_t n = shape(p, 0, 0, 1, 1);
+  const std::uint32_t shown = p.frames(237), gone = p.frames(3);
+  p.t().root = p.seq({shown, gone});
+  p.tween(n, P::Visible, gone, constant({0}), constant({0}));
+  EXPECT_EQ(settled(p), (std::vector<std::int64_t>{234, 239}));
+}
+
+TEST(Moments, ASurfaceMovesWithWhatItsPointsAreComputedFrom) {
+  for (const bool timed : {true, false}) {
+    et::Package p;
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
+    p.base(tracker, P::Value, constant({0, 0}));
+    auto z = timed ? p.b.time() : p.b.read(read(p, tracker, S::ReadChannel::Property));
+    if (!timed) p.pkg->composition->reads[0]->property = P::Value;
+    p.camera();
+    p.surface(0, p.b.param(0), p.b.param(1), z);
+    const std::uint32_t go = p.frames(10 * kSecond);
+    p.t().root = p.seq({go});
+    p.tween(tracker, P::Value, go, constant({0, 0}), constant({5, 0}));
+    EXPECT_EQ(settled(p).size(), 3u) << timed;
+  }
+}
+
+TEST(Moments, ALampThatGoesOutChangesWhatItLights) {
+  et::Package p;
+  p.camera();
+  p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0));
+  const std::uint32_t lamp = p.light();
+  const std::uint32_t lit = p.frames(120), dark = p.frames(120);
+  p.t().root = p.seq({lit, dark});
+  p.tween(lamp, P::Visible, dark, constant({0}), constant({0}));
   EXPECT_EQ(settled(p), (std::vector<std::int64_t>{114, 239}));
 }
 

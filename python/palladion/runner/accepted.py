@@ -30,17 +30,18 @@ import tokenize
 from dataclasses import dataclass
 from pathlib import Path
 
-_MARK = re.compile(r"#\s*lint:\s*ok\b\s*(?P<code>[A-Za-z0-9_]*)(?:\[(?P<which>[^\]]*)\])?[\s:,-]*(?P<why>.*)$")
+_MARK = re.compile(r"#\s*lint:\s*ok\b\s*(?P<code>[A-Za-z0-9_]*)(?:\[(?P<which>[^\]]*)(?P<closed>\])?)?[\s:,-]*(?P<why>.*)$")
 
 
 @dataclass
 class _Comment:
-    file: str  # as findings name it
+    file: Path  # resolved
     line: int
     code: str
     which: str | None  # words of the message, "*" for every finding, None for the only one
     why: str
     lines: range  # the findings it speaks of
+    named: bool = True  # `[...]`, where given, is closed and holds words
     used: bool = False
 
 
@@ -58,7 +59,7 @@ def _statement(tree: ast.AST, line: int) -> range:
     return best
 
 
-def comments(source: str, file: str) -> list[_Comment]:
+def comments(source: str, file: Path) -> list[_Comment]:
     """Every acceptance comment of a source text. A text Python cannot read has none."""
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
@@ -75,37 +76,52 @@ def comments(source: str, file: str) -> list[_Comment]:
         if line in alone:  # on its own: of the first line below that is no comment
             while line in alone:
                 line += 1
-        out.append(_Comment(file, t.start[0], m["code"], m["which"], m["why"].strip(), _statement(tree, line)))
+        out.append(_Comment(file, t.start[0], m["code"], m["which"], m["why"].strip(), _statement(tree, line),
+                            m["which"] is None or bool(m["closed"] and m["which"].strip())))
     return out
 
 
-def _sources(script: Path, named) -> dict[str, Path]:
-    """The files whose comments count, by the name findings give them: the script, the modules it
-    imported from its own directory, and any other file a finding names that is there to read."""
-    from palladion.generation.lock import relpath
+def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], list[Path]]:
+    """The file each finding is in, and the files whose comments count: the script, the modules it
+    imported from its own directory, and any other file a finding is in.
 
-    here = script.resolve().parent
-    files = {script.resolve()}
-    for module in list(sys.modules.values()):
-        f = getattr(module, "__file__", None)
-        if isinstance(f, str) and f.endswith(".py") and here in (p := Path(f).resolve()).parents:
-            files.add(p)
-    out = {relpath(str(f)): f for f in files}
-    for name in named:
-        if name and name not in out and (p := Path(name)).suffix == ".py" and p.is_file():
-            out[name] = p
-    return out
+    A name alone does not say which file. The package names one from its repository's root
+    (`_site_path`), so the script or a module is asked whether that is its name; the builder names
+    one from the working directory, or whole."""
+    from palladion.core.scene import _site_path
+
+    script = script.resolve()
+    modules = [getattr(m, "__file__", None) for m in list(sys.modules.values())]
+    loaded = dict.fromkeys([script, *(Path(f).resolve() for f in modules if isinstance(f, str) and f.endswith(".py"))])
+
+    def locate(name: str | None, builder: bool) -> Path | None:
+        if not name:
+            return None
+        if not builder:
+            last = Path(name).name.casefold()
+            for f in loaded:
+                if f.name.casefold() == last and _site_path(str(f)) == name:
+                    return f
+        p = Path(name)
+        return p.resolve() if p.suffix == ".py" and p.is_file() else None
+
+    found = {key: locate(*key) for key in {(d.get("file"), d.get("source") == "builder") for d in diagnostics}}
+    where = [found[d.get("file"), d.get("source") == "builder"] for d in diagnostics]
+    own = [f for f in loaded if f == script or script.parent in f.parents]
+    return where, list(dict.fromkeys([*own, *(f for f in where if f)]))
 
 
 def accept(diagnostics: list[dict], script: Path) -> list[dict]:
     """`diagnostics` with the accepted ones marked, and a warning for each comment that accepts
     nothing. A finding is changed only by the mark."""
+    from palladion.core.scene import _site_path
     from palladion.ir.diagnostics import registry
 
+    where, sources = _files(diagnostics, script)
     marks: list[_Comment] = []
-    for name, path in _sources(script, {d.get("file") for d in diagnostics}).items():
+    for path in sources:
         try:
-            marks += comments(path.read_text(encoding="utf-8"), name)
+            marks += comments(path.read_text(encoding="utf-8"), path)
         except (OSError, UnicodeDecodeError):
             continue
     codes = registry()
@@ -115,6 +131,8 @@ def accept(diagnostics: list[dict], script: Path) -> list[dict]:
             return f"`# lint: ok {m.code}` names no diagnostic code" if m.code else "`# lint: ok` names no code"
         if codes[m.code].severity != "warning":
             return f"{m.code} is an error, which a comment does not accept"
+        if not m.named:
+            return f"`# lint: ok {m.code}[` names no finding: write words of its message and close the bracket, `{m.code}[words]`"
         return None if m.why else f"`# lint: ok {m.code}` gives no reason"
 
     accepted: dict[int, str] = {}
@@ -123,7 +141,7 @@ def accept(diagnostics: list[dict], script: Path) -> list[dict]:
         if id(m) in problems:
             continue
         hits = [i for i, d in enumerate(diagnostics) if d.get("severity") == "warning" and d["code"] == m.code
-                and d.get("file") == m.file and d.get("line") in m.lines
+                and where[i] == m.file and d.get("line") in m.lines
                 and (m.which in (None, "*") or m.which in d["message"])]
         if len(hits) > 1 and m.which != "*":
             problems[id(m)] = (f"`# lint: ok {m.code}` could mean {len(hits)} findings here: name one by words of its "
@@ -135,7 +153,7 @@ def accept(diagnostics: list[dict], script: Path) -> list[dict]:
 
     def about(m: _Comment, code: str, message: str) -> dict:
         return {"code": code, "severity": codes[code].severity, "message": message, "fix": codes[code].fix,
-                "file": m.file, "line": m.line, "source": "script"}
+                "file": _site_path(str(m.file)), "line": m.line, "source": "script"}
 
     for m in marks:
         if id(m) in problems:
