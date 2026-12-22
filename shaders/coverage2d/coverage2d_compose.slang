@@ -30,7 +30,8 @@ struct Compose {
     uint edged;      // the edged list's first word: its tiles are the records' last
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
-    uint base;       // 1 + the row that the draws lie on; 0: on nothing
+    uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
+                     // this says and are made once, the highest bit is that they do
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -75,12 +76,12 @@ void storeId(uint2 at, uint entity) {
 uint placeOf(uint tile) { return 256u * tile; }
 // Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
 bool opaqueTile(uint* record) {
-    return PAINTS != 0 && (g.base != 0u || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
+    return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
 }
 void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bool opaque) {
     if (opaque) ((uint2*)(g.pixels + placeOf(tile)))[q] = y5.xy;
     else g.pixels[placeOf(tile) + q] = y5;
-    if (IDS) storeId(p, entity);
+    if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
 
 struct Row {
@@ -95,9 +96,10 @@ Row rowOf(uint entry) {
     return Row(at[0], at[1]);
 }
 Drawn drawnAt(Row row, uint2 pixel) { return drawn(g.paints, row.color, row.keep(), row.what(), pixel); }
+bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
 uint4 baseColor() {
-    if (PAINTS == 0 || g.base == 0u) return uint4(0u);
-    return rowOf(g.base - 1u).color;
+    if (!based()) return uint4(0u);
+    return rowOf((g.base & 0x7FFFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -106,7 +108,7 @@ struct Points {
     float4 keep;
     uint entity;
     [mutating] void reset() {
-        keep = float4(PAINTS != 0 && g.base != 0u ? 0.0f : 1.0f);
+        keep = float4(based() ? 0.0f : 1.0f);
         entity = 0u;
     }
     [mutating] void cover(uint bits, float k, Row row) {
@@ -166,7 +168,7 @@ struct Flat {
 Flat flatAt(uint i) {
     if (i < g.empties) {
         const uint4 base = baseColor();
-        return Flat(g.tiles[i], any(base != 0u) || (PAINTS != 0 && g.base != 0u) ? packY5(base, float4(0.0f)) : uint4(0u), 0u);
+        return Flat(g.tiles[i], based() ? packY5(base, float4(0.0f)) : uint4(0u), 0u);
     }
     let pair = g.tiles + g.list + 2u * (i - g.empties);
     let value = g.tiles + g.values + 5u * pair[1];
@@ -235,6 +237,11 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             if (hit == 0u) continue;
             let row = rowOf(entry);
             const Drawn d = drawnAt(row, p);
+#if PAINTS
+            const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
+            c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+            at.cover(v >> 17, d.keep, row);
+#else
             if (hit == 1u) {
                 c = blend(d.mode, c, d.color);
                 at.cover(15u, d.keep, row);
@@ -242,10 +249,11 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
                 const uint v = w.record[hit];
                 c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
                 at.cover(v >> 17, d.keep, row);
-#ifdef COVERAGE2D_FOUND
-                ++read;
-#endif
             }
+#endif
+#ifdef COVERAGE2D_FOUND
+            if (hit != 1u) ++read;
+#endif
         }
         if (inside(p)) store<IDS>(tile, q, p, packY5(c, at.keep), at.entity, opaqueTile(w.record));
     }
@@ -321,12 +329,18 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             if (hit == 0u) continue;
             let row = rowOf(entry);
             const Drawn d = drawnAt(row, p);
+#if PAINTS
+            const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
+            {
+                f.apply(m, d);
+#else
             if (hit == 1u) {
                 f.applyAll(d);
                 at.cover(15u, d.keep, row);
             } else {
                 const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
                 f.apply(m, d);
+#endif
                 uint bits = 0u;
                 [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
                     const uint s = (g.points >> (8u * k)) & 0xFFu;
@@ -334,7 +348,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
                 }
                 at.cover(bits, d.keep, row);
 #ifdef COVERAGE2D_FOUND
-                here += 2u;
+                here += hit == 1u ? 0u : 2u;
 #endif
             }
         }

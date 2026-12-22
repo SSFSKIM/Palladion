@@ -591,6 +591,18 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const Drawn d = drawn(gDraws,sColor[s],sKeep[s],0u,p);
 #endif
       uint points = 15u;
+#if PAINTS
+      uint2 mask = uint2(0xffffffffu,0xffffffffu);
+      uint v = 65536u;
+      if (((visible>>s)&1u) != 0u) {
+        if (complex) mask = uint2(sSlotA[at],sSlotB[at]);
+        else v = sSlotA[at];
+        ++at;
+        points = complex ? pointsOf(mask) : v>>17;
+      }
+      if (complex) fragments.apply(mask,d);
+      else colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
+#else
       if (((visible>>s)&1u) == 0u) {
         if (complex) fragments.applyAll(d);
         else colour = blend(d.mode,colour,d.color);
@@ -604,6 +616,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
         points = v>>17;
       }
+#endif
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
       const float f = d.keep;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,

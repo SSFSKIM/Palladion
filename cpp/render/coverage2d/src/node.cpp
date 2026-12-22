@@ -30,7 +30,7 @@ static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found
               layout::g::offset::base == offsetof(ComposePush, base) &&
               layout::g::offset::ids == offsetof(ComposePush, ids));
 
-constexpr uint32_t kPipelines = 6;  // of a module
+constexpr uint32_t kPipelines = 6, kPaintPipelines = 4;  // of either module: the second's draw ids or not as they are told
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -161,7 +161,7 @@ uint32_t point_samples() {
 void record_prefill(RecordContext& c, const Options& o) {
   if (gpu::PassEncoder* e = c.open()) {
     const PrefillPush q{c.width, c.height, o.prefill_pattern, 0, e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[2 * kPipelines], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->dispatch(c.pipelines[kPipelines + kPaintPipelines], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   }
 }
@@ -185,7 +185,7 @@ void record_records(RecordContext& c, const Options& o) {
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
   p.points = point_samples();
-  p.base = l.base;
+  p.base = l.base | uint32_t(ids && !l.plain) << 31;
   // The chunk's part of [at, at + all): tiles `first` on of a list. No place
   // is written twice, so nothing waits between the dispatches.
   const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1) {
@@ -196,7 +196,7 @@ void record_records(RecordContext& c, const Options& o) {
     const uint32_t rows = (groups - 1) / 65535 + 1;  // as few, and as full, as they can be
     p.columns = (groups - 1) / rows + 1;
     if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
-    e->dispatch(c.pipelines[pipeline + (l.plain ? 0 : kPipelines)], &p, sizeof p, p.columns, rows);
+    e->dispatch(c.pipelines[l.plain ? pipeline : kPipelines + (pipeline < 2 ? pipeline : pipeline / 2 + 1)], &p, sizeof p, p.columns, rows);
   };
   const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, tiles = flat + l.edged.count;
   dispatch("records", 0, l.flat.first, 0, tiles, 64);
@@ -220,10 +220,11 @@ void register_coverage2d(Registry& r, const Options& o) {
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   const auto paints = o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
   i.exec.modules = {module, paints};
-  for (const auto& m : {module, paints})
-    for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
-                          "coverage_complex_ids"})
-      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, e, "coverage2d." + std::string(e) + (m == paints ? ".paint" : "")});
+  for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
+                        "coverage_complex_ids"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
+  for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
   if (o.prefill) {
     i.exec.modules.push_back(o.prefill);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});
