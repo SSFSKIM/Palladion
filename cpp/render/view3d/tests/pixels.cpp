@@ -1923,6 +1923,77 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
   }
 }
 
+// One colour-checked forecast for all the resident-picture arms. The
+// live capture storage is released before measuring a single interval.
+struct ColourAnchor {
+  LocalCapacityTable hints;
+  CapacityId pool;
+  std::array<decltype(Result::accepted), 2> reports;
+  std::vector<U> ids;
+  regions::Rect r;
+  double fraction = 0;
+
+  LocalCapacityTable for_member(const std::string& implementation) const {
+    LocalCapacityTable table;
+    auto src = pool;
+    for (auto role : {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"}) {
+      src.role = role;
+      if (auto n = hints.get(src)) table.learn({pool.kind, implementation, role, pool.preset}, *n);
+    }
+    return table;
+  }
+
+  void take(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<const scene::FrameDescription>& desc,
+            const ResourceFn& resources, TestStore& cache, ShapeCache& shapes, Fold fold, Cycle c) {
+    const bool camera = fold == Fold::Adaptive;
+    auto capture = c;
+    capture.capture_large = true;
+    capture.history = &hints;
+    std::array<A, 6> previous{};
+    capture.previous = &previous;
+    Result seed, regional;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, seed,
+                                      fold, Arithmetic::Pinned, false, false, capture));
+    ASSERT_GT(hints.size(), 0u);
+    auto capacities = hints;
+    capture.history = &capacities;
+    capture.previous = nullptr;
+    capture.restrict_views = true;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, regional,
+                                      fold, Arithmetic::Pinned, false, false, capture));
+    ASSERT_EQ(regional.attempts, 1u);
+    ASSERT_EQ(regional.fitted, (1u << steps) - 1);
+    ASSERT_EQ(regional.middle, seed.middle);
+    if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(seed));
+    // Trace stamps colour by attempt number; the cold seed can retry.
+    if (trace && seed.attempts != regional.attempts) {
+      ASSERT_EQ(seed.entity, regional.entity);
+    } else {
+      ASSERT_NO_FATAL_FAILURE(exact(seed, regional));
+    }
+    if (camera || trace) {
+      ASSERT_EQ(seed.accepted, regional.accepted);
+    } else {
+      ASSERT_EQ(seed.accepted.front(), regional.accepted.front());
+      ASSERT_EQ(seed.accepted.back(), regional.accepted.back());
+      bool saved_nodes = false;
+      for (U k = 1; k + 1 < steps; ++k) {
+        SCOPED_TRACE(k);
+        ASSERT_GT(regional.accepted[k][0], 0u);
+        ASSERT_LE(regional.accepted[k][0], seed.accepted[k][0]);
+        saved_nodes |= regional.accepted[k][0] < seed.accepted[k][0];
+      }
+      ASSERT_TRUE(saved_nodes) << "no fragment reduction in the six middle views";
+    }
+    r = seed.middle;
+    fraction = double(r.x1 - r.x0) * (r.y1 - r.y0) / (double(seed.width) * seed.height);
+    ASSERT_EQ(fraction == 1., camera);
+    reports = {seed.accepted, regional.accepted};
+    pool = seed.node_pool;
+    ids = std::move(seed.entity);
+  }
+};
+
 // Anchor both arms to colour-checked demand on this device. Only the
 // subsequent pairs use CapacityViews' roots (no colour readback). Alternate
 // order and require one submission with the same whole-frame forecast.
@@ -1941,59 +2012,11 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     auto desc = scene::describe_snapshot(snapshot(workload, shot, 317 + i), diagnostics);
     ASSERT_TRUE(desc);
     ASSERT_EQ(desc->view->steps.size(), camera ? steps : 1u);
-    LocalCapacityTable hints;
     Cycle c{.enabled = true, .position = i, .horizon = feedback_lag, .compare_policy = true,
             .candidate = true, .early_test = true, .region_pair = true};
-    std::array<decltype(Result::accepted), 2> reports;
-    std::vector<U> ids;
-    regions::Rect r;
-    double fraction;
-    {
-      auto capture = c;
-      capture.capture_large = true;
-      capture.history = &hints;
-      std::array<A, 6> previous{};
-      capture.previous = &previous;
-      Result seed, regional;
-      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, seed,
-                                        fold, Arithmetic::Pinned, false, false, capture));
-      ASSERT_GT(hints.size(), 0u);
-      auto capacities = hints;
-      capture.history = &capacities;
-      capture.previous = nullptr;
-      capture.restrict_views = true;
-      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, regional,
-                                        fold, Arithmetic::Pinned, false, false, capture));
-      ASSERT_EQ(regional.attempts, 1u);
-      ASSERT_EQ(regional.fitted, (1u << steps) - 1);
-      ASSERT_EQ(regional.middle, seed.middle);
-      if (!trace) ASSERT_NO_FATAL_FAILURE(check_w3d_capture(seed));
-      // Trace stamps colour by attempt number; the cold seed can retry.
-      if (trace && seed.attempts != regional.attempts) {
-        ASSERT_EQ(seed.entity, regional.entity);
-      } else {
-        ASSERT_NO_FATAL_FAILURE(exact(seed, regional));
-      }
-      if (camera || trace) {
-        ASSERT_EQ(seed.accepted, regional.accepted);
-      } else {
-        ASSERT_EQ(seed.accepted.front(), regional.accepted.front());
-        ASSERT_EQ(seed.accepted.back(), regional.accepted.back());
-        bool saved_nodes = false;
-        for (U k = 1; k + 1 < steps; ++k) {
-          SCOPED_TRACE(k);
-          ASSERT_GT(regional.accepted[k][0], 0u);
-          ASSERT_LE(regional.accepted[k][0], seed.accepted[k][0]);
-          saved_nodes |= regional.accepted[k][0] < seed.accepted[k][0];
-        }
-        ASSERT_TRUE(saved_nodes) << "no fragment reduction in the six middle views";
-      }
-      r = seed.middle;
-      fraction = double(r.x1 - r.x0) * (r.y1 - r.y0) / (double(seed.width) * seed.height);
-      ASSERT_EQ(fraction == 1., camera);
-      reports = {seed.accepted, regional.accepted};
-      ids = std::move(seed.entity);
-    }  // Release both 4K colour captures before the pairs.
+    ColourAnchor anchor;
+    ASSERT_NO_FATAL_FAILURE(anchor.take(d, trace, desc, resources, cache, shapes, fold, c));
+    const auto& [hints, pool, reports, ids, r, fraction] = anchor;
     c.capacity_only = true;
     std::array<double, samples> whole{}, selected{}, saved{};
     for (U pair = 0; pair < (timed ? samples : 2u); ++pair) {
@@ -2124,7 +2147,12 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     ir::Diagnostics diag;
     const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, 317 + pos), diag);
     ASSERT_TRUE(desc);
-    std::array<LocalCapacityTable, 4> history;
+    ColourAnchor anchor;
+    ASSERT_NO_FATAL_FAILURE(anchor.take(d, trace, desc, resources, cache, shapes, Fold::Swept,
+        {.enabled = true, .position = pos, .horizon = feedback_lag, .compare_policy = true,
+         .candidate = true, .early_test = true, .region_pair = true}));
+    const auto parallel = anchor.for_member(anchor.pool.implementation + ".parallel32");
+    ASSERT_EQ(parallel.size(), anchor.hints.size());
     // Each half gets four order-balanced pairs; never scale one half to the frame.
     constexpr U warm = 2, whole = 8, per_half = 4, bracketed = 2 * per_half;
     static_assert(steps == 2 * tail_control::Meter::views);
@@ -2144,9 +2172,11 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         auto& r = runs[arm];
         auto& meter = meters[arm % 2];
         if (lap >= warm + whole + per_half) meter.first_step = meter.views;
-        Cycle cycle{.enabled = true, .history = &history[arm], .position = pos, .capacity_only = true,
+        auto capacities = (arm & 1) ? parallel : anchor.hints;
+        Cycle cycle{.enabled = true, .history = &capacities, .position = pos, .capacity_only = true,
                     .compare_policy = true, .candidate = true, .early_test = true,
-                    .restrict_views = regional, .tail = (arm & 1) ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
+                    .restrict_views = regional, .region_pair = true,
+                    .tail = (arm & 1) ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
                     .meter = split ? &meter : nullptr};
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r, Fold::Swept,
                                           Arithmetic::Pinned, false, false, cycle));
@@ -2154,7 +2184,11 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_GT(r.demand[2], 0u);
         ASSERT_EQ(r.work.restricted_views, regional ? (steps - 2) * r.attempts : 0u);
         ASSERT_EQ(r.work.view_raster_pixels < A(r.width) * r.height * r.views, regional);
-        if (lap >= warm) ASSERT_EQ(r.attempts, 1u);
+        ASSERT_EQ(r.attempts, 1u) << "all arms must fit the common colour forecast";
+        ASSERT_EQ(r.entity, anchor.ids);
+        ASSERT_EQ(r.middle, anchor.r);
+        ASSERT_EQ(r.accepted, anchor.reports[regional]);
+        ASSERT_EQ(r.node_pool.preset, anchor.pool.preset);
         if (split) {
           ASSERT_EQ(meter.stamps, 10 * meter.views);
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
@@ -2167,19 +2201,12 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       }
       const auto& a = runs[0];
       const auto& b = runs[1];
-      ASSERT_EQ(a.node_pool.preset, b.node_pool.preset);
-      ASSERT_EQ(a.accepted, b.accepted);
-      ASSERT_EQ(a.entity, b.entity);
-      ASSERT_EQ(a.charge, b.charge);
-      ASSERT_EQ(a.pages, b.pages);
-      ASSERT_EQ(a.work.view_raster_pixels, b.work.view_raster_pixels);
-      if (!split) {
-        ASSERT_EQ(runs[2].accepted, runs[3].accepted);
-        ASSERT_EQ(runs[2].entity, runs[3].entity);
-        ASSERT_EQ(a.entity, runs[2].entity);
-        ASSERT_EQ(a.accepted.front(), runs[2].accepted.front());
-        ASSERT_EQ(a.accepted.back(), runs[2].accepted.back());
+      for (U arm = 1; arm < (split ? 2u : 4u); ++arm) {
+        ASSERT_EQ(a.initial_bytes, runs[arm].initial_bytes);
+        ASSERT_EQ(a.charge, runs[arm].charge);
+        ASSERT_EQ(a.pages, runs[arm].pages);
       }
+      ASSERT_EQ(a.work.view_raster_pixels, b.work.view_raster_pixels);
       if (trace) continue;
       const auto total = [](const Result& r) { return r.gpu.first + r.gpu.retry; };
       if (!split) {
