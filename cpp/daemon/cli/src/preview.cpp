@@ -321,7 +321,7 @@ class Keeper {
     a.sa_flags = SA_RESTART | SA_NOCLDSTOP;
     ::sigaction(SIGCHLD, &a, nullptr);
     sigset_t none;  // the first caller may have blocked it
-    ::sigemptyset(&none);
+    sigemptyset(&none);
     ::sigprocmask(SIG_SETMASK, &none, nullptr);
     start_spare();
     while (!done()) step(p[0]);
@@ -645,7 +645,7 @@ std::string signal_state() {
   for (int n = 1; n < NSIG; ++n) {
     struct sigaction a {};
     if (n != SIGPIPE && ::sigaction(n, nullptr, &a) == 0 && a.sa_handler == SIG_IGN) ignored.push_back(n);
-    if (::sigismember(&mask, n) == 1) blocked.push_back(n);
+    if (sigismember(&mask, n) == 1) blocked.push_back(n);
   }
   return spaced(ignored) + ";" + spaced(blocked);
 }
