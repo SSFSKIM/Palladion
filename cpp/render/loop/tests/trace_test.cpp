@@ -80,11 +80,17 @@ struct EngineTestPeer {
     {
       std::lock_guard cl(e.coreM_);
       std::lock_guard l(e.eM_);
-      o.products.emplace_back(static_cast<gpu::Product*>(nullptr), [first = std::move(first)](gpu::Product*) { first(); });
+      std::vector<std::shared_ptr<gpu::Product>> store;
       for (const auto& [which, p] : e.products_) {
-        o.products.push_back(p.product);
+        store.push_back(p.product);
         if (taken) e.core_.evictProduct(which.first, which.second);
       }
+      // One entry holds them all: the order in which a vector destroys its elements is the library's.
+      o.products.emplace_back(static_cast<gpu::Product*>(nullptr),
+                              [first = std::move(first), store = std::move(store)](gpu::Product*) mutable {
+                                first();
+                                store.clear();
+                              });
       if (taken) e.products_.clear();
       e.dropping_ += o.size();
       std::lock_guard pl(e.pM_);
