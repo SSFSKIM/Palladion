@@ -52,7 +52,7 @@ uint64_t OutlineKey::hash() const {
 
 double camera_step(double k) {
   int e;
-  const double m = std::frexp(k * (1 - kCameraSlack), &e);  // exact; m in [1/2, 1)
+  const double m = std::frexp(k, &e);  // exact; m in [1/2, 1)
   if (m == .5) return std::ldexp(1., e - 1);
   constexpr double kRootHalf = 0x1.6a09e667f3bcdp-1;
   return m <= kRootHalf ? std::ldexp(kRootHalf, e) : std::ldexp(1., e);
@@ -145,34 +145,38 @@ struct OutlineStore::Table {
     }
   }
   // The entry now in the table under e's key: e, or one that was first.
-  // Null when full. The table holds a reference to what it takes.
+  // Null when there is no room, which marks the table full. The table holds
+  // a reference to what it takes. Room is reserved before anything shows.
   const Entry* insert(const Entry* e) {
-    if (count.fetch_add(1, std::memory_order_relaxed) >= mask / 4 * 3 || full()) {
+    const size_t size = e->bytes();
+    auto give_back = [&] {
       count.fetch_sub(1, std::memory_order_relaxed);
+      bytes.fetch_sub(size, std::memory_order_relaxed);
+    };
+    // A quarter of the slots stay free, so that probes end soon.
+    const bool slot = count.fetch_add(1, std::memory_order_relaxed) < mask / 4 * 3;
+    if (bytes.fetch_add(size, std::memory_order_relaxed) + size > limit || !slot) {
+      give_back();
+      full.store(true, std::memory_order_relaxed);
       return nullptr;
     }
     e->tables.fetch_add(1, std::memory_order_relaxed);
     for (size_t i = e->hash & mask;; i = (i + 1) & mask) {
       const Entry* there = nullptr;
-      if (slots[i].compare_exchange_strong(there, e, std::memory_order_acq_rel, std::memory_order_acquire)) {
-        bytes.fetch_add(e->bytes(), std::memory_order_relaxed);
+      if (slots[i].compare_exchange_strong(there, e, std::memory_order_acq_rel, std::memory_order_acquire))
         return e;
-      }
       if (there->hash == e->hash && there->key == e->key) {
         e->tables.fetch_sub(1, std::memory_order_relaxed);
-        count.fetch_sub(1, std::memory_order_relaxed);
+        give_back();
         return there;
       }
     }
-  }
-  // By bytes, or by slots, a quarter of which stay free so that probes end soon.
-  bool full() const {
-    return bytes.load(std::memory_order_relaxed) >= limit || count.load(std::memory_order_relaxed) > mask / 4 * 3;
   }
 
   std::unique_ptr<std::atomic<const Entry*>[]> slots;
   size_t mask, limit;
   std::atomic<size_t> count{0}, bytes{0};
+  std::atomic<bool> full{false};
 };
 
 struct OutlineStore::Impl {
@@ -182,7 +186,7 @@ struct OutlineStore::Impl {
   std::atomic<uint64_t> built{0};
 };
 
-OutlineStore::OutlineStore(size_t bytes) : impl_(std::make_unique<Impl>()) {
+OutlineStore::OutlineStore(size_t bytes) : impl_(std::make_shared<Impl>()) {
   impl_->half = bytes / 2;
   // An entry is a few hundred bytes at least, so the bytes run out first.
   impl_->slots = std::bit_ceil(std::max<size_t>(bytes / 512, 64));
@@ -192,10 +196,10 @@ OutlineStore::~OutlineStore() = default;
 
 OutlineStore::Reader OutlineStore::read() {
   Reader r;
-  r.store_ = impl_.get();
+  r.store_ = impl_;
   std::shared_ptr<Table> dropped;  // freed after the lock
   std::lock_guard hold(impl_->lock);
-  if (impl_->now->full())
+  if (impl_->now->full)
     dropped = std::exchange(impl_->before,
                             std::exchange(impl_->now, std::make_shared<Table>(impl_->slots, impl_->half)));
   r.now_ = impl_->now;

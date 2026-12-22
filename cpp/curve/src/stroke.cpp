@@ -735,9 +735,10 @@ void closed_subpaths(std::span<const uint8_t> verbs, std::span<const std::array<
 namespace {
 
 // The stroke of `path` with every subpath that `closes` joined: a Close is added where it has none,
-// and a last point that is `near` its first becomes it exactly.
+// and a last point that is `near` its first becomes it exactly, with the last curve's control points
+// as near. `apart_only`: a last point already on its first leaves those control points alone.
 template <class Near>
-Path stroke_closing(const Path& path, const std::vector<SubpathClosure>& subpaths, Near&& near,
+Path stroke_closing(const Path& path, const std::vector<SubpathClosure>& subpaths, Near&& near, bool apart_only,
                     const StrokeStyle& style, float tolerance) {
   const std::vector<Verb>& verbs = path.verbs();
   const std::vector<Point>& from = path.points();
@@ -748,7 +749,8 @@ Path stroke_closing(const Path& path, const std::vector<SubpathClosure>& subpath
   std::vector<Closing> closings;
   for (const SubpathClosure& c : subpaths) {
     if (!c.closes) continue;
-    const bool snap = !(from[c.last] == from[c.first]) && near(from[c.last], from[c.first]);
+    const bool met = from[c.last] == from[c.first];
+    const bool snap = !(met && (apart_only || c.controls == 0)) && near(from[c.last], from[c.first]);
     if (c.has_close && !snap) continue;  // already as it would be made
     closings.push_back({c, snap});
   }
@@ -798,7 +800,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
     return std::nearbyint(double(a.x) * 256) == std::nearbyint(double(b.x) * 256) &&
            std::nearbyint(double(a.y) * 256) == std::nearbyint(double(b.y) * 256);
   };
-  return stroke_closing(device, stroker_closures(local, to_scene), one_step, style, tolerance);
+  return stroke_closing(device, stroker_closures(local, to_scene), one_step, true, style, tolerance);
 }
 
 Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float closing, const StrokeStyle& style,
@@ -814,7 +816,7 @@ Path stroke_outline(const Path& path, std::span<const uint32_t> closed, float cl
   auto near = [&](Point a, Point b) {
     return std::fabs(double(a.x) - double(b.x)) <= closing && std::fabs(double(a.y) - double(b.y)) <= closing;
   };
-  return stroke_closing(path, subpaths, near, style, tolerance);
+  return stroke_closing(path, subpaths, near, false, style, tolerance);
 }
 
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance) {

@@ -1,6 +1,7 @@
 // What P costs on real videos, and how much of it lies in tiles the
 // frame before already holds. "check" compares both frames of every pair
 // with F and reports no time. "cost" requires a booked, locked, quiet host.
+// "loop" is cost on one scene without its guard: for direction, not a result.
 #include "cpu_quiet.h"
 
 #include <sstream>
@@ -30,7 +31,7 @@ constexpr Pair kPairs[] = {
     {"recap_native", 899, "p90"},         {"projectile_native", 1474, "median"}, {"projectile_native", 2628, "p90"},
     {"illustration", 173, "median"}};
 
-void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream& out) {
+void measure(const std::string& dir, const Pair& pair, int laps, bool guarded, std::ostream& out) {
   ir::Diagnostics diag;
   const auto opened = scene::OpenedScene::open_file(dir + "/" + pair.scene + ".pldn", diag);
   require(opened != nullptr, "cannot open the package");
@@ -39,7 +40,8 @@ void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream&
   const auto before = worker.describe(pair.frame - 1, 1, diag), now = worker.describe(pair.frame, 1, diag);
   require(before && now && !diag.has_errors() && now->overlay.size() == 1, "cannot describe the frames");
 
-  t0::ThreadPool pool(timed ? int(std::thread::hardware_concurrency()) : 4);
+  const bool timed = laps > 0;
+  t0::ThreadPool pool(guarded ? int(std::thread::hardware_concurrency()) : 4);
   Model oracle(pool);
   // As in a run of frames, the frame before has left its strokes' outlines
   // behind; `fresh` has no store and expands every stroke.
@@ -89,12 +91,11 @@ void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream&
           << " busy=" << busy_tiles << " same_key=" << same << " whole_frame_same=" << whole << '\n';
 
   Guard guard;
-  if (timed) guard.begin();
-  for (int lap = 0; lap < (timed ? 15 : 1); ++lap) {  // check runs the same code, and reports no time
+  if (guarded) guard.begin();
+  for (int lap = 0; lap < std::max(laps, 1); ++lap) {  // check runs the same code, and reports no time
     // The worker, and the store if it has one, come from the frame before.
     auto build = [&](Keys keys, bool keep, CpuProfile* profile, auto&& read) {
-      CpuExecutor kept(1, std::make_shared<OutlineStore>());
-      CpuExecutor& by = keep ? kept : fresh;
+      CpuExecutor by(1, keep ? std::make_shared<OutlineStore>() : nullptr);
       CpuFrame last(before, kWidth, kHeight, resources, .05f, keys);
       last.sizes(0, by);
       CpuFrame frame(now, kWidth, kHeight, resources, .05f, keys);
@@ -129,17 +130,20 @@ void measure(const std::string& dir, const Pair& pair, bool timed, std::ostream&
             << " tiles_ns=" << p.tiles_ns << " pack_ns=" << p.pack_ns << " key_replay_ns=" << p.key_replay_ns
             << " tile_sum_ns=" << all << " same_key_tile_ns=" << hit << '\n';
   }
-  if (timed) guard.check();
+  if (guarded) guard.check();
 }
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 3, "usage: check|cost PACKAGES");
-  const bool timed = std::string(argv[1]) == "cost";
-  require(timed || std::string(argv[1]) == "check", "unknown mode");
+  const std::string mode = argc > 2 ? argv[1] : "";
+  const bool timed = mode == "cost", loop = mode == "loop";
+  require((argc == 3 && (timed || mode == "check")) || (argc == 5 && loop),
+          "usage: check|cost PACKAGES, or loop PACKAGES SCENE LAPS");
   std::ostringstream report;  // nothing is printed from a refused run
   if (timed) report << "load_start=" << preflight() << '\n';
-  for (const auto& pair : kPairs) measure(argv[2], pair, timed, report);
+  for (const auto& pair : kPairs)
+    if (!loop || std::string(argv[3]) == pair.scene)
+      measure(argv[2], pair, timed ? 15 : loop ? std::max(std::atoi(argv[4]), 1) : 0, timed, report);
   if (timed) report << "load_end=" << load() << '\n';
   std::cout << report.str();
 } catch (const std::exception& e) {

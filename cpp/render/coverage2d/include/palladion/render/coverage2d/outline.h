@@ -11,9 +11,8 @@
 //    the map left over is the camera's. Flattening tolerance and closing
 //    distance (1/256 px) are divided by the smallest power of sqrt 2 not
 //    below k.
-//  * k is read as the stroke scale. "Uniform", "equals k" and "not below"
-//    all allow kCameraSlack relative: a rotation's 1 + 1e-16 must not
-//    choose the next step, and the outline with it, in every other frame.
+//  * k is read as the stroke scale, which a turning camera leaves alone;
+//    the matrix, a product, need only match it within kCameraSlack.
 //  * The closed bits are the frame's: Manim's test reads scene units,
 //    translation included (curve::closed_subpaths).
 //
@@ -58,16 +57,16 @@ void plan_stroke(const scene::Draw2& draw, const std::optional<scene::OverlayHea
 // Lines only, non-zero rule; `hash` is left empty. Throws as curve::stroke.
 scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path);
 
-// The smallest power of sqrt 2 not below k (> 0, finite) less the slack,
-// by comparison with one constant, so that every machine picks the same.
+// The smallest power of sqrt 2 not below k (> 0, finite), by comparison
+// with one constant, so that every machine picks the same.
 double camera_step(double k);
 
 // Outlines kept across frames, shared by every worker of a render: named by
 // content alone, so it does not matter who built one. A lookup takes no
-// lock. Bounded: the store fills one table and, at half of `bytes`, starts
-// another and drops the one before last; what is still found moves along.
-// A frame being built holds the tables it began with, so for that long up
-// to `bytes` more can live. Two workers that miss at the same moment both
+// lock. Bounded: once a table has no room (half of `bytes`), the next step
+// starts another and drops the one before last; what is still found moves
+// along. A step being built holds the tables it began with, so for that
+// long up to `bytes` more can live. Two workers that miss at the same moment both
 // build, and one result is kept.
 class OutlineStore {
  public:
@@ -99,7 +98,7 @@ class OutlineStore {
 
    private:
     friend class OutlineStore;
-    Impl* store_ = nullptr;
+    std::shared_ptr<Impl> store_;
     std::shared_ptr<Table> now_, before_;
   };
   Reader read();
@@ -107,7 +106,7 @@ class OutlineStore {
   uint64_t built() const;  // outlines built, those not kept included
 
  private:
-  std::unique_ptr<Impl> impl_;
+  std::shared_ptr<Impl> impl_;
 };
 
 }  // namespace palladion::render::coverage2d

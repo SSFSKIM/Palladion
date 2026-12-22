@@ -26,6 +26,7 @@ inline scene::Path32 local_path(const scene::GeometryRef& g, const CpuResources&
   if (g.path) return *g.path;
   const auto* d = flatbuffers::GetRoot<schema::PathData>(resources(g.hash).data());
   scene::Path32 out;
+  if (!d->verbs() || !d->points()) return out;
   out.verbs.assign(d->verbs()->begin(), d->verbs()->end());
   for (uint32_t i = 0; i + 1 < d->points()->size(); i += 2)
     out.points.push_back({float(d->points()->Get(i)), float(d->points()->Get(i + 1))});

@@ -889,6 +889,13 @@ TEST(StrokeOutline, EndsMeetByTheirDistanceNotByWhereTheGridLies) {
   p.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({step * 2, 32}, {step, 0}, {step, step});
   q.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({step * 2, 32}, {0, 0}, {0, 0}).close();
   EXPECT_TRUE(same(out(p, yes, step), plain(q, st)));
+  // Also when the end is on the start already, with the subpath's own Close or without.
+  Path met;
+  met.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({step * 2, 32}, {step, 0}, {0, 0});
+  EXPECT_TRUE(same(out(met, yes, step), plain(q, st)));
+  EXPECT_FALSE(same(out(met, no, step), plain(q, st)));
+  met.close();
+  EXPECT_TRUE(same(out(met, yes, step), plain(q, st)));
   EXPECT_THROW(stroke_outline(p, {}, step, st, 1e-3f), std::invalid_argument);
 }
 

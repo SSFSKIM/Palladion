@@ -37,10 +37,9 @@ void measure(const std::string& file, int stride, int w, int h, int threads) {
   size_t frames = 0, strokes = 0, compared = 0, frames_differ = 0, pixels = 0, worst_frame_pixels = 0;
   size_t over_one = 0;  // pixels more than one code apart
   int worst = 0, worst_frame = -1;
-  for (int64_t i = 0;; ++i) {
-    ir::Diagnostics end;
-    auto f = worker.describe(i, 1, end);
-    if (!f) break;
+  for (int64_t i = 0, end = std::max<int64_t>(opened->duration(), 1); i < end; ++i) {
+    auto f = worker.describe(i, 1, diag);
+    require(f && !diag.has_errors(), "cannot describe a frame");
     if (last && last->overlay[0]->hash == f->overlay[0]->hash) continue;
     last = f;
     CpuFrame a(f, w, h, resources), b(f, w, h, resources);
@@ -69,8 +68,7 @@ void measure(const std::string& file, int stride, int w, int h, int threads) {
     pixels += here;
     worst_frame_pixels = std::max(worst_frame_pixels, here);
   }
-  require(frames > 0, "no frames");
-  std::cout << "scene=" << file << " changed_frames=" << frames << " strokes=" << strokes << " outlines_built=" << store->built()
+  std::cout << "scene=" << file << " frames=" << opened->duration() << " changed_frames=" << frames << " strokes=" << strokes << " outlines_built=" << store->built()
             << " store_bytes=" << store->bytes() << " kept_equals_fresh=1 compared=" << compared
             << " frames_differ=" << frames_differ << " pixels_differ=" << pixels << " of=" << compared * size_t(w) * size_t(h)
             << " most_in_a_frame=" << worst_frame_pixels << " over_one_code=" << over_one << " largest_code=" << worst

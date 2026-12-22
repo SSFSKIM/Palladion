@@ -54,13 +54,12 @@ TEST(StrokeOutline, CameraStepIsTheNextPowerOfRootTwo) {
       SCOPED_TRACE(at);
       EXPECT_EQ(camera_step(at), at);
       EXPECT_EQ(camera_step(at * (1 - 1e-5)), at);          // just below
-      EXPECT_EQ(camera_step(at * (1 + 0x1p-21)), at);       // a matrix product's error above it
-      EXPECT_EQ(camera_step(std::nextafter(at, 1e99)), at);
-      EXPECT_NEAR(camera_step(at * (1 + 1e-5)), at * root, at * 1e-15);  // just above
+      EXPECT_EQ(camera_step(std::nextafter(at, 0)), at);
+      EXPECT_NEAR(camera_step(std::nextafter(at, 1e99)), at * root, at * 1e-15);  // just above
     }
   }
   for (double k = 1e-3; k < 1e3; k *= 1.0137) {
-    EXPECT_GE(camera_step(k), k * (1 - kCameraSlack));
+    EXPECT_GE(camera_step(k), k);
     EXPECT_LT(camera_step(k), k * root);
   }
 }
@@ -120,7 +119,7 @@ TEST(StrokeOutline, OtherCamerasStayInTheOutline) {
   // A product's rounding is not another camera.
   auto noisy = camera(1.5, .4);
   noisy.transform[0] *= 1 + 0x1p-40;
-  noisy.stroke_scale *= 1 - 0x1p-41;
+  noisy.transform[3] *= 1 - 0x1p-41;
   EXPECT_TRUE(plan(in_view(), noisy).key == plan(in_view(), camera(1.5)).key);
 }
 
@@ -212,7 +211,7 @@ TEST(OutlineStore, StaysWithinItsBytesAndCarriesWhatIsStillUsed) {
     const auto got = reader.get(p.key, *d.geometry.path);
     EXPECT_TRUE(got.built);
     EXPECT_TRUE(same(*got.outline, build_outline(p.key, *d.geometry.path)));
-    EXPECT_LE(store.bytes(), kBytes + 2 * 8192);  // an entry over in each table
+    EXPECT_LE(store.bytes(), kBytes);
   }
   // One outline larger than a table is drawn and not kept.
   OutlineStore tiny(256);
@@ -223,6 +222,21 @@ TEST(OutlineStore, StaysWithinItsBytesAndCarriesWhatIsStillUsed) {
     EXPECT_TRUE(same(*got.outline, build_outline(steady_plan.key, *steady.geometry.path)));
   }
   EXPECT_EQ(tiny.bytes(), 0u);
+}
+
+// Short lines run out of slots before bytes; the store must still move on.
+TEST(OutlineStore, ATableOutOfSlotsIsReplaced) {
+  OutlineStore store(32 << 10);
+  auto d = in_view();
+  d.stroke->cap = schema::LineCap::Butt;
+  d.geometry = GeometryRef::generated(make_path32({0, 1}, {{0, 0}, {1, 0}}));
+  for (int i = 0; i < 300; ++i) {
+    d.width_in_view = .05 + 1e-4 * i;
+    const auto p = plan(d, camera(1));
+    // Refused by a full table, the second try may build; the third may not.
+    for (int again = 0; again < 2; ++again) store.read().get(p.key, *d.geometry.path);
+    EXPECT_FALSE(store.read().get(p.key, *d.geometry.path).built) << i;
+  }
 }
 
 TEST(OutlineStore, ManyWorkersOneStore) {
@@ -248,6 +262,7 @@ TEST(OutlineStore, ManyWorkersOneStore) {
             const int k = (i * 7 + t + frame) % kKeys;
             const auto got = reader.get(plans[k].key, *draws[k].geometry.path);
             wrong += !same(*got.outline, fresh[k]);
+            wrong += bytes < store.bytes() / 2;  // room is reserved for a moment before it is given back
           }
         }
       });
