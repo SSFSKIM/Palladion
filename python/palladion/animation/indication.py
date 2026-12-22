@@ -146,6 +146,7 @@ class Indicate(Recorded):
     `scale` makes (`_arrow.py`)."""
 
     _translation_offset = True
+    _mapped_props = ("scale",)
 
     color = ScoreValue()
 
@@ -321,6 +322,7 @@ class Wiggle(ManimAnimation):
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
 
+    _mapped_props = ("translation", "angle", "scale")
     scale_about_point = ScoreValue(vector=True)
     rotate_about_point = ScoreValue(vector=True)
 
@@ -354,6 +356,7 @@ class Wiggle(ManimAnimation):
         centre = made["centre"]
         q = centre if self.scale_about_point is None else self.scale_about_point
         out = []
+        self._moved = {id(node) for node, *_ in made["units"]}
         for node, i, n, frame in made["units"]:
             out.extend(self._node_changes(node, i, n, q, centre, frame))
         return out

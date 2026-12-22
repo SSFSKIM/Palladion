@@ -247,7 +247,7 @@ class _Mark:
                 return True
             for prop in ("translation", "rotation", "angle", "scale", "geometry", "trim_start", "trim_end",
                          "dash_offset"):
-                if hasattr(type(n), prop) and n.clips(prop):
+                if hasattr(type(n), prop) and (n.clips(prop) or compiler.writers(n, prop)):
                     if not compiler.recorded(n, prop) or not all(map(_returns, compiler.writers(n, prop))):
                         return True
         return any(_replaced(compiler, e.owner) for v in self.live if is_expr(v) for e in X.leaves(v)

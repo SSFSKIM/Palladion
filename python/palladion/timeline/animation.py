@@ -461,6 +461,8 @@ class Animation(Item):
     # A placement effect (e.g. the compensating translation of a scale about the
     # centre) can travel with a follower instead of replacing its trajectory.
     _translation_offset = False
+    # A native edit holds its map on these channels, not their values.
+    _mapped_props = ()
 
     def _local_translation(self, node) -> bool:
         """Whether this writer supplies a displacement from the subject's own pose."""

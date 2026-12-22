@@ -2,8 +2,8 @@
 
 Lower the same views as the clip writer. Evaluate all persistent channels
 against one start, then publish them together. A capture with no number
-here is *unknown*, never a live expression in a snapshot. Authored live
-bindings and local geometry survive because released channels aren't written.
+here is *unknown*, never a live expression in a snapshot. A map changes the
+binding itself; a released channel leaves it alone.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
-TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+from .mapped import TRANSFORM, expression, maps
+
 _UNKNOWN = plain_reads._NotNumbers
 
 
@@ -134,6 +135,34 @@ class Cut:
             start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x for i, x in enumerate(start))
         return change.value(1., start)
 
+    def _map(self, h, change, item):
+        """Resolve captures at this cut, but keep the map's input live."""
+        from palladion.mobject.values import fold
+
+        base = _components(self.state.state(h).node.base(change.prop))
+        mark = self.state.unknown.get(id(h))
+        missing = mark.fields.get(change.prop, ()) if mark else ()
+
+        def substitute(e):
+            if e.op == X.Op.Param:
+                if e.index - 1 in missing:
+                    raise _UNKNOWN
+                return base[e.index - 1]
+
+        def value(p, *cur):
+            return change.value(p, cur)
+
+        for v in expression(change, item, value, 1.):
+            try:
+                v, = X.replace_leaves((v,), self._capture)
+                if v.has_time:
+                    v, = self.state.resolve_controls((v,), self.writing)
+                if v.has_time:
+                    raise _UNKNOWN
+                yield fold(X.replace_leaves((v,), substitute)[0])
+            except _UNKNOWN:
+                yield None
+
     def _writes(self):
         from palladion.animation.movement import MoveAlongPath
 
@@ -166,9 +195,11 @@ class Cut:
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
         historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
-            if resumes_binding(change.node, change.prop, historical=historical):
-                continue
             h = self.handles[id(change.node)]
+            if resumes_binding(change.node, change.prop, historical=historical):
+                if not historical and maps(item, change.prop) and not item._expression_hold_roots():
+                    yield h, change.prop, tuple(self._map(h, change, item)), False
+                continue
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):

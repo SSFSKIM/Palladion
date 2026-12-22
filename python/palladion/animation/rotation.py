@@ -33,6 +33,7 @@ class _Turn(Recorded):
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
     when that is None too). `staggered`: whether Manim's lag reaches the turn."""
 
+    _mapped_props = ("translation", "angle", "rotation")
     axis = ScoreValue(vector=True)
     about_point = ScoreValue(vector=True)
     about_edge = ScoreValue(vector=True)
@@ -80,6 +81,7 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
+        self._moved = {id(node) for node, *_ in made["nodes"]}
         for node, i, n, _ in made["nodes"]:  # at the scene's root (`tilts`: a member under an owner refuses)
             def phi(p, i=i, n=n):
                 return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta  # Rotating's own
