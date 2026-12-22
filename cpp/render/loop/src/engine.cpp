@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "palladion/graph/key.h"
+#include "palladion/render/coverage2d/cpu.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/strips.h"
@@ -37,6 +38,7 @@ struct Builders {
   tier0::ThreadPool self{1};
   tier0::StripBuilder strips{self};
   view3d::ShapeCache shapes;
+  coverage2d::CpuExecutor coverage;  // one thread of its own too; a job's stores come with its frames
 };
 Builders& builders() {
   thread_local Builders b;
@@ -1878,7 +1880,7 @@ namespace {
 // The source's description of a position, never null: what it throws, and a null return, become a refusal.
 std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
   Builders& own = builders();
-  const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: a source prepares a frame's data in its context
+  const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: a source prepares a frame's data in its context
   std::string why;
   try {
     if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
@@ -1989,7 +1991,7 @@ void Engine::execPool(const Effect& e) {
       bool ok = inst && frame;
       if (ok) {
         Builders& own = builders();
-        const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: around prepare, which runs the unit's CPU work
+        const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
         ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
       } else {
         err = "no instance or frame";
@@ -2176,7 +2178,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
-    const regions::WorkerScope scope(&own.strips, &own.shapes);  // S12: around instantiate and retry, which run sizes
+    const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around instantiate and retry, which run sizes
     if (retry) {
       if (!prev) {
         d.text = "a retry with no earlier instance";
