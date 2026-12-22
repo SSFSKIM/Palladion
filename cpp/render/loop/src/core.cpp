@@ -45,6 +45,7 @@ const char* name(Mutation m) {
     case Mutation::ColdOnPassOpen: return "cold-on-pass-open";
     case Mutation::BothWait: return "both-wait";
     case Mutation::DisplacedPlacementWaits: return "displaced-placement-waits";
+    case Mutation::AgeEndsWithReplay: return "age-ends-with-replay";
     case Mutation::ReAgeReplays: return "re-age-replays";
     case Mutation::DoubleCountPlacement: return "double-count-placement";
     case Mutation::PassingLimitFinal: return "passing-limit-final";
@@ -2353,10 +2354,11 @@ bool Core::unwindReclaimDue() const {
   return false;
 }
 
-// A replay owns the turn until service or end. A wake alone is not service.
+// A replay owns the turn until service or end. A wake alone is not service. Its position's age outlives the turn: it ends
+// where the whole round is recorded, and a replay that ends before (its own loans end, an edit passes it) leaves it.
 void Core::served(AttemptId id) {
   if (readmitting_ == id) {
-    if (const Attempt* a = attempt(id)) {
+    if (const Attempt* a = attempt(id); a && config_.mutation == Mutation::AgeEndsWithReplay) {
       Position& p = streams_[a->stream].positions[a->pos];
       if (p.bindWait != id) p.refused = 0;
     }

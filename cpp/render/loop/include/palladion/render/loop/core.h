@@ -126,6 +126,7 @@ enum class Mutation : std::uint8_t {
   BothWait,                  // overlap the winner's growth and placement                        -> two waits
   DisplacedPlacementWaits,   // a kept placement outlives its winner                             -> lead
   ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
+  AgeEndsWithReplay,         // a replay that ends unserved takes its position's age along         -> progress
   DoubleCountPlacement,     // add the refusing frame to its own whole request twice           -> progress
   PassingLimitFinal,        // treat the lowered, temporary child as a hard limit              -> progress
   SkipJointAdmission,       // rely on preflight after a sibling increased its charge          -> progress

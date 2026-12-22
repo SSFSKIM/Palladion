@@ -223,7 +223,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 
   VerifyResult r;
   r.mode = mode.name;
-  for (std::int64_t at = first; const OpenedScene::Run& run : opened->runs(first, last, mode.steps)) {
+  std::int64_t at = first;
+  for (const OpenedScene::Run& run : opened->runs(first, last, mode.steps)) {
     const std::int64_t end = at + run.length;
     bool same = run.first == at && run.length > 0 && end <= last;
     if (run.length > 1) same = same && opened->holds_between(at, end - 1, mode.steps);
@@ -232,6 +233,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.runs_differing += !same;
     at += run.length;
   }
+  r.runs_differing += at != std::max(first, last);
   auto add = [](MemoCounts& a, const MemoCounts& b) {
     a.made += b.made;
     a.hits += b.hits;

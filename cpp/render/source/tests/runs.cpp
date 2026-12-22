@@ -1,5 +1,6 @@
 // A 2D package drawn twice through the loop: every frame a position of its own, then runs of equal frames as one. The
-// bytes and the frame key of every frame have to be the same. Prints the positions, the frames and the time of each.
+// bytes and the frame key of every frame have to be the same. Prints the positions, the frames and the time of each, and
+// how many frames equal the one before, by their bytes, that no run covers: what the scene's proof leaves on the table.
 //   pld-source-runs PACKAGE WIDTH HEIGHT STEPS [FIRST COUNT]
 #include <chrono>
 #include <cstdio>
@@ -68,6 +69,7 @@ class Keyed final : public loop::Sink {
  public:
   Keyed(std::shared_ptr<loop::Sink> raw, std::vector<Frame>& out) : raw_(std::move(raw)), out_(out) {}
   U ring() const override { return raw_->ring(); }
+  bool readsBytes() const override { return raw_->readsBytes(); }
   loop::BytesLayout bytesLayout() const override { return raw_->bytesLayout(); }
   std::shared_ptr<gpu::Surface> surface(U index) override { return raw_->surface(index); }
   void onRelease(std::function<void(U)> wake) override { raw_->onRelease(std::move(wake)); }
@@ -124,6 +126,10 @@ std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const 
               source->positions(), count, s);
   return out;
 }
+U positions(const loop::EngineJob& base, const std::shared_ptr<source::SceneWorkers>& workers, std::int64_t first, U count) {
+  const auto runs = workers->scene->runs(first, first + count, base.preset->table.settings->shutter_steps);
+  return U(runs.size());
+}
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -147,9 +153,13 @@ int main(int argc, char** argv) try {
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   const auto frames = draw(*device, base, workers, first, count, width, height, source::Positions::Frames);
   const auto runs = draw(*device, base, workers, first, count, width, height, source::Positions::Runs);
-  U bytes = 0, keys = 0;
-  for (U k = 0; k < count; ++k) bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;
-  std::printf("%u frames: %u differ in bytes, %u in keys\n", count, bytes, keys);
+  U bytes = 0, keys = 0, same = 0;
+  for (U k = 0; k < count; ++k) {
+    bytes += frames[k].bytes != runs[k].bytes, keys += frames[k].key != runs[k].key;
+    same += k && frames[k].bytes == frames[k - 1].bytes;
+  }
+  std::printf("%u frames: %u differ in bytes, %u in keys; %u equal the one before, %u of them in no run\n", count, bytes, keys,
+              same, same - (count - positions(base, workers, first, count)));
   device->wait(device->mark());
   return bytes || keys;
 } catch (const std::exception& e) {
