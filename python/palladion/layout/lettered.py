@@ -47,7 +47,8 @@ def _source(container, text, giver: str) -> str:
     node = text.node
     scale = measure.uniform_scale(measure.measured_linear(node))
     if scale is None:
-        raise _refusal(text, giver, "it is turned or stretched: write its line ends in it (\\n) and leave its width out")
+        raise _refusal(text, giver, "it is turned or stretched: write its line ends in it (\\n) and leave its "
+                                    "width out")
     if any(letter_placed(c) for c in node.children if isinstance(c, Glyph)):
         raise _refusal(text, giver, "a letter of it was moved or sized before the timeline, which its lines are then "
                                     "not measured with: move that letter with `.animate`, or put the text in a "

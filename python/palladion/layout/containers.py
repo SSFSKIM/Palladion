@@ -37,11 +37,12 @@ centre from the finished layout), on the base and on `.animate` alike.
 
 **One object, one item** (C3 AD11). A collection with no node of its own is a list of
 items; one that is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace
-label) is laid out as one item, and so is a path with its parts (an arrow and its tip). The container makes a grouping owner over it (`_ItemGroup`:
-a plain `Group` node at the identity, named after the object's class and keyed by its key),
-and the build lays that node out as one item over its subtree. The author's view stays the
-object's: `submobjects`, indexing, iteration, `len`, `remove` and the family name the
-object, never the group; `layout(obj, ...)`, a pose naming it, `insert`, `reorder` and
+label) is laid out as one item, and so is a path with its parts (an arrow and its tip).
+The container makes a grouping owner over it (`_ItemGroup`: a plain `Group` node at the
+identity, named after the object's class and keyed by its key), and the build lays that
+node out as one item over its subtree. The author's view stays the object's:
+`submobjects`, indexing, iteration, `len`, `remove` and the family name the object, never
+the group; `layout(obj, ...)`, a pose naming it, `insert`, `reorder` and
 `sort` count it once, as one item. Its members are the group's: one added to the object
 later is laid out with it, one removed leaves it. What settlement places
 (`_placed_members`) lists the group in the object's place. A shift of the object, once it

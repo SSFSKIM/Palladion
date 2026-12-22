@@ -200,7 +200,8 @@ def test_an_item_turned_over_in_a_container_that_turns_is_refused(before) -> Non
     s.add(box)
     turn, over = box.animate.rotate(1.), P.Rotate(it, 1., axis=P.UP)
     s.timeline = P.Sequential(turn, over) if before else P.Parallel(over, turn)
-    with pytest.raises(NotImplementedError, match="Rotate.* turns .* out of the plane inside Flex.*Turn the item first"):
+    said = "Rotate.* turns .* out of the plane inside Flex.*Turn the item first"
+    with pytest.raises(NotImplementedError, match=said):
         s.to_wire()
 
 

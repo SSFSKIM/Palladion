@@ -79,7 +79,8 @@ def _framed(node, handle, what: str, turns: bool, tilts: bool) -> Frame:
     """The frame of `node` (`member_frame`, captured when the animation starts), where a
     direct form's map can be written there; refused as the kernel refuses a member's
     `.animate`, and beyond it where the compile cannot weigh the map yet (a turn out of
-    the plane, but of an item of upright containers) or this package cannot prove it keeps a member on an in-world card."""
+    the plane, but of an item of upright containers) or this package cannot prove it keeps
+    a member on an in-world card."""
     from palladion.mobject.embed import _card_above, _draws_flat
 
     read = member_frame(node, True, what, handle, turns=turns)

@@ -139,9 +139,10 @@ def check_items(container, name: str, call: str, also=()) -> None:
     for m in (*container.submobjects, *also):
         if _several(m):
             raise ValueError(
-                f"{call}: {m!r}, a member of {_members.label(container)}, has no node of its own, so each of its members is an item "
-                "of the container and an index or an order over the members is not one over the items: pass its "
-                "members to the container directly, or put them in a nested Flex or Grid, which is one item")
+                f"{call}: {m!r}, a member of {_members.label(container)}, has no node of its own, so each of "
+                "its members is an item of the container and an index or an order over the members is not one over the "
+                "items: pass its members to the container directly, or put them in a nested Flex or Grid, which is one "
+                "item")
 
 
 def _whole_collection(m) -> bool:
