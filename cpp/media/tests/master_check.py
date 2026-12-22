@@ -73,7 +73,7 @@ if __name__ == "__main__":
 LOOP = os.environ.get("PALLADION_FRAME_PATH") == "loop"  # the videos are the frame loop's (C12)
 
 
-def still(env: dict[str, str]) -> dict[str, str]:
+def pictures_env(env: dict[str, str]) -> dict[str, str]:
     """`env` for the commands that make pictures one by one: the present renderer's, the only one that has them so far."""
     return {k: v for k, v in env.items() if k != "PALLADION_FRAME_PATH"}
 

@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from master_check import BIN, FLICKS, LOOP, TAKES, out_of, still, tool, write_scene
+from master_check import BIN, FLICKS, LOOP, TAKES, out_of, pictures_env, tool, write_scene
 
 WINDOW = 120  # media::CutRule at 60 fps
 
@@ -181,7 +181,7 @@ def main() -> int:
         small = b.beats("small", [(2000, 130), (2001, 200), (2002, 9)])
         _, listing, _ = b.master(small, scratch / "small.mkv", "--sink", "readback", size="320x180")
         out_of([BIN / "palladion", "render", small, "--preset", a.preset, "--size", "320x180", "--no-cache", "--out",
-                scratch / "raw"], env=still(env))
+                scratch / "raw"], env=pictures_env(env))
         names = sorted((scratch / "raw/frames").glob("*.rgba"), key=lambda p: int(p.stem))
         raw = b"".join(p.read_bytes() for p in names)
         got = out_of([tool("ffmpeg"), "-v", "error", "-i", scratch / "small.mkv", "-map", "0:v:0", "-f", "rawvideo",
@@ -276,7 +276,7 @@ def main() -> int:
         measured.update(wall_seconds=time.perf_counter() - t0, whole=whole["encode"], failed=failed)
         (a.out / "chunk-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, still(env)):
+        for e in (env, pictures_env(env)):
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)

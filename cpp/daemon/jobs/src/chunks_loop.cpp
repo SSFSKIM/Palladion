@@ -209,6 +209,7 @@ class LoopChunks final : public ChunkPath {
     } catch (const std::runtime_error& e) {
 #ifdef PLD_LOOP_ENCODER
       g_.encoder.reset();  // one that failed takes no other stream
+      if (g_.host && !g_.host->opened().empty()) g_.host.reset();
 #endif
       tell_errors();
       const std::string why = e.what(), job = a_.job;

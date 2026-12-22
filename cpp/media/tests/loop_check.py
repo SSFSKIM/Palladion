@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from chunk_check import BEATS, Bench
+from chunk_check import Bench
 from master_check import BIN, ROOT, out_of, tool
 
 SOLID = '''

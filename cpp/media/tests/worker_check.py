@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from chunk_check import Bench, frame_md5
-from master_check import BIN, ROOT, out_of, still, write_scene
+from master_check import BIN, ROOT, out_of, pictures_env, write_scene
 
 MODULES = [str(ROOT / "python"), str(ROOT / "python/palladion_materializer/src")]
 
@@ -109,7 +109,8 @@ def main() -> int:
         def render(name: str, frames: str, *flags: str) -> dict[int, bytes]:
             out = scratch / "raw"
             shutil.rmtree(out, ignore_errors=True)
-            p = tool(name, "render", package, *look, "--out", out, *(["--frames", frames] if frames else []), *flags, env=still(at(name)))
+            p = tool(name, "render", package, *look, "--out", out, *(["--frames", frames] if frames else []), *flags,
+                     env=pictures_env(at(name)))
             if p.returncode:
                 sys.exit(f"palladion render exited {p.returncode}: {p.stderr[-3000:]}")
             return frames_of(out)
@@ -227,7 +228,7 @@ def main() -> int:
         (a.out / "worker-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
         for env in environments.values():
-            for e in (env, still(env)):
+            for e in (env, pictures_env(env)):
                 subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtimes, ignore_errors=True)
