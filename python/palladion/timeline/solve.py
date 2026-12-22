@@ -3,9 +3,11 @@ owner V3): `solved_frames(wire)` is the one seam. It gives each interval of the 
 timing table its solved start and end in frames, in the table's order, from the build's
 own `eval::solve_timing`, or raises the solve's diagnostic as the scene's refusal.
 
-Today `pld-ir solve <wire>` serves it, located as the SDK's other `pld-ir` callers locate
-it (PALLADION_PLD_IR, else this checkout's release build). A daemon job will serve the
-same seam later; the switch between the two is this function's alone.
+This checkout's release build serves it, inside this process where it holds the solve as a
+Python extension (`cpp/pysolve`), else by its `pld-ir solve <wire>`, which PALLADION_PLD_IR
+replaces: the same code, a few milliseconds of starting a program apart. The extension answers
+a scene whose timing is good; for any other, `pld-ir` says what is wrong. The switch between
+them is this function's alone.
 
 **Without a solver** (a test environment only: every real build has one, since the build
 itself is `pld-ir` or the daemon), the compile answers as before the solve was asked: the
@@ -17,16 +19,21 @@ there instead (`NoSolverAnswered`)."""
 
 from __future__ import annotations
 
+import functools
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
 import subprocess
+import sysconfig
 from dataclasses import dataclass
 from pathlib import Path
 
 from palladion.ir.diagnostics import DiagnosticError
 
 _ROOT = Path(__file__).resolve().parents[3]
+_NAME = "_palladion_solve"
 
 
 @dataclass(frozen=True)
@@ -100,6 +107,22 @@ def tool() -> str | None:
     return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
 
 
+@functools.cache
+def in_process():
+    """The release build's own solve as a module of this process (`cpp/pysolve`); None where the
+    build has none that loads."""
+    path = _ROOT / "build" / "release" / "python" / (_NAME + sysconfig.get_config_var("EXT_SUFFIX"))
+    if not path.is_file():
+        return None
+    loader = importlib.machinery.ExtensionFileLoader(_NAME, str(path))
+    try:
+        module = importlib.util.module_from_spec(importlib.util.spec_from_file_location(_NAME, path, loader=loader))
+        loader.exec_module(module)
+    except ImportError:  # another platform's, or half of a build: `pld-ir` answers
+        return None
+    return module
+
+
 def solved_frames(wire: bytes) -> SolvedFrames:
     """The solve of `wire`'s timing table (the module's docstring). Raises `SolveRefused`
     with the solve's first error, or `SolverMissing` where no solver is found."""
@@ -107,6 +130,9 @@ def solved_frames(wire: bytes) -> SolvedFrames:
     if exe is None:
         raise SolverMissing("the compile orders the events of a Parallel by the build's solve, and no pld-ir is "
                             "found: build the release preset, or set PALLADION_PLD_IR")
+    here = in_process() if not os.environ.get("PALLADION_PLD_IR") else None
+    if here is not None and (got := here.solve(wire)) is not None:
+        return SolvedFrames(*got)
     # The wire through a pipe: `pld-ir solve` reads its path as a stream (`ir::read_file`), so /dev/stdin serves, and
     # no file or directory is made per read.
     done = subprocess.run([exe, "solve", "/dev/stdin"], input=wire, capture_output=True)

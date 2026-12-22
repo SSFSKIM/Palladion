@@ -13,6 +13,7 @@ gate's way to know which one they ran).
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -40,8 +41,9 @@ class WireWriterUnavailable(RuntimeError):
     """$PALLADION_WIRE_WRITER asks for the compiled writer, and this tree has none that fits."""
 
 
-def _compiled(directory: Path):
-    """(the compiled module, "") or (None, why not)."""
+@functools.cache  # the spare process has it before its run (`runner.preload`)
+def _loaded(directory: Path):
+    """(the module the build made, "") or (None, why not)."""
     path = directory / (NAME + sysconfig.get_config_var("EXT_SUFFIX"))
     if not path.is_file():
         return None, f"no compiled writer at {path}: build the release preset to have one"
@@ -51,9 +53,16 @@ def _compiled(directory: Path):
         loader.exec_module(module)
     except ImportError as e:
         return None, f"the compiled writer at {path} does not load: {e}"
-    if module.schema_module != SCHEMA:
-        return None, f"the compiled writer at {path} was built from another schema_fb.py: build the release preset again"
     return module, ""
+
+
+def _compiled(directory: Path):
+    """(the compiled module, "") or (None, why not)."""
+    module, why = _loaded(directory)
+    if module is not None and module.schema_module != SCHEMA:
+        return None, (f"the compiled writer at {module.__file__} was built from another schema_fb.py: build the release "
+                      "preset again")
+    return module, why
 
 
 def _choose(directory: Path = DIRECTORY):

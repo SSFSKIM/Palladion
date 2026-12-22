@@ -182,13 +182,19 @@ def preload() -> tuple[str, ...]:
     """Reads now what every run reads from the source tree beside its modules, for the spare
     process (spare.py): the paths read, a directory's among them where a run reads all it holds.
     Nothing is decided here that a script can still change."""
+    from palladion.client import protocol
+    from palladion.client.verify import daemon_schema
     from palladion.expr import _NODES
     from palladion.ir import _VERSION_FILE, builder, diagnostics
+    from palladion.timeline.solve import in_process
 
-    _schema_id(), _schema(), diagnostics.registry()
-    compiled, _ = builder._compiled(builder.DIRECTORY)  # so that the run's own load of it is a short one
-    codes = diagnostics.DEFAULT_DIR
-    return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"), *([compiled.__file__] if compiled else []))))
+    _schema_id(), _schema(), diagnostics.registry(), protocol.protocol_id(), daemon_schema(protocol.SCHEMA_DIR)
+    _parser(True), _parser(False)
+    compiled, _ = builder._compiled(builder.DIRECTORY)
+    codes, wire = diagnostics.DEFAULT_DIR, protocol.SCHEMA_DIR
+    return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"),
+                           wire / "daemon.fbs", wire / "measure.fbs",
+                           *(m.__file__ for m in (compiled, in_process()) if m))))
 
 
 class FlagError(ValueError):
@@ -196,9 +202,16 @@ class FlagError(ValueError):
 
 
 class _Parser(argparse.ArgumentParser):
+    made = False  # whether its arguments are all added
+
     def __init__(self, *args, strict: bool, **kw):
         super().__init__(*args, **kw)
         self._strict = strict
+
+    def _get_formatter(self):
+        # Each argument added is tried on a formatter, which reads the terminal's size: the spare process, whose
+        # caller's terminal is not known yet, adds them.
+        return super()._get_formatter() if self.made else argparse.HelpFormatter(self.prog, width=80)
 
     def error(self, message: str) -> NoReturn:
         if self._strict:
@@ -211,8 +224,20 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     ends the process with the usage text and status, and `--help` prints the help and ends it;
     with `strict=False` either raises FlagError, whose message names the argument, and nothing
     is printed (no `--help` there: it would print and exit)."""
-    p = _Parser(prog=Path(sys.argv[0]).name, description="Build and render this scene.", strict=strict,
-                add_help=strict)
+    p = _parser(strict)
+    p.prog = os.path.basename(sys.argv[0])
+    flags = p.parse_args(argv)
+    try:
+        _size(flags.size)
+        _strip(flags.strip)
+    except ValueError as e:
+        p.error(str(e))  # the usage status, before anything is written
+    return flags
+
+
+@functools.cache
+def _parser(strict: bool) -> _Parser:
+    p = _Parser(description="Build and render this scene.", strict=strict, add_help=strict)
     for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
                        ("--dump", "the layout dump"), ("--sheet", "a contact sheet"),
                        ("--storyboard", "every picture the scene settles into, with its texts and actions"),
@@ -242,13 +267,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
                         "scene's speech differently from the store the scene used (default: the "
                         "scene's blob_store when it sets one, else C6's rule: $PALLADION_BLOB_ROOT, "
                         "else $PALLADION_HOME/blobs)")
-    flags = p.parse_args(argv)
-    try:
-        _size(flags.size)
-        _strip(flags.strip)
-    except ValueError as e:
-        p.error(str(e))  # the usage status, before anything is written
-    return flags
+    p.made = True
+    return p
 
 
 def _seconds(text: str) -> Fraction:
