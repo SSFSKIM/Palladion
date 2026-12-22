@@ -64,7 +64,9 @@ class Counted final : public loop::JobSource {
   void delivered(U pos) {
     std::lock_guard l(m_);
     const auto frame = frames_.extract(pos);
-    if (frame && frame.mapped()->producers.overlay) builds_ += frame.mapped()->producers.overlay->counters().strip_builds;
+    if (!frame || !frame.mapped()->producers.overlay) return;
+    for (const auto& step : frame.mapped()->description->overlay)  // one, as the program renders one shutter step
+      builds_ += step && frame.mapped()->producers.overlay->find(step->hash);
   }
   std::uint64_t builds() const { return builds_; }
 
