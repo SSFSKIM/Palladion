@@ -25,12 +25,21 @@
 // without anyone waiting on its client. With a parked job beside the worker, "no other
 // client's job can be running on its time" no longer holds for the parked job's client:
 // its deadline runs only while the daemon holds the turn (Y8).
+//
+// Whose turn it is (Turns). Jobs are admitted in arrival order, but one registered Patient::Yes,
+// a master's, gives way: it is admitted when no other waits and no client is in the middle
+// of an edit. An edit is several requests with its client's own work between them (each
+// measurement of a text, the build, the picture), so without the second half a master would
+// take a turn of seconds between any two of them. A client counts as in the middle of one
+// from the end of its job until it hangs up or has asked for nothing for `quiet`, and only
+// while another client that has asked for patient jobs is there.
 #pragma once
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -135,6 +144,13 @@ class SessionChannel final : public Session {
   SteadyClock::time_point progress_at_{};              // the last write progress while it was not
 };
 
+// How long a patient job is held up for the clients of the others.
+struct Turns {
+  std::chrono::milliseconds quiet{2000};   // since the last job of a client that is still there
+  std::chrono::milliseconds grace{150};    // since such a client hung up: one preview is several processes, one after another
+  std::chrono::milliseconds bound{10000};  // in all, whatever waits: then it is admitted, and may make room again
+};
+
 struct QueuedJob {
   std::uint64_t conn = 0;
   std::uint64_t request = 0;
@@ -144,6 +160,7 @@ struct QueuedJob {
   Bytes payload;
   std::vector<Bytes> resources;
   std::shared_ptr<SessionChannel> session;  // Calls::Yes jobs only
+  SteadyClock::time_point since{};          // when it was pushed
 };
 
 struct JobEvent {
@@ -160,13 +177,13 @@ class JobQueue {
  public:
   // `wake` tells the loop that events are waiting; it is called from the worker and from
   // session threads.
-  JobQueue(std::string build_id, std::function<void()> wake);
+  JobQueue(std::string build_id, std::function<void()> wake, Turns turns = {});
   ~JobQueue();
 
   // Loop thread.
-  std::uint32_t push(QueuedJob job);  // returns the number of jobs running or queued ahead
+  std::uint32_t push(QueuedJob job);  // returns the number of jobs running or queued ahead of it
   bool withdraw(std::uint64_t conn, std::uint64_t request);  // true: it was queued and never runs
-  void drop(std::uint64_t conn);      // a closed connection's queued jobs never run
+  void drop(std::uint64_t conn);      // a closed connection: its queued jobs never run, and it asks for nothing more
   void announced(bool run);           // the admitted job's Started is on its socket (run), or never will be
   void handed_off();                  // the worker job's Result is on its socket, or its client is gone
   std::deque<JobEvent> take_events();
@@ -184,6 +201,11 @@ class JobQueue {
  private:
   enum class State { Idle, Announcing, Running, HandingOff, Stopped };
   JobEvent run_job(QueuedJob& job);
+  // The queued job whose turn it is at `now`, or the end; then `again` is when a turn may come by time alone.
+  std::deque<QueuedJob>::iterator next_locked(SteadyClock::time_point now, std::optional<SteadyClock::time_point>& again);
+  Waiting waiting();
+  // The job no longer has the worker: from now its client is in the middle of an edit, unless it is a master's.
+  void left_locked(std::uint64_t conn);
   // The running job will not return in time (JobRequest::hung): answered for it, once, and the
   // queue stops. Its own result, should it return after all, is dropped.
   void hung(std::uint64_t conn, std::uint64_t request, std::string message);
@@ -192,9 +214,17 @@ class JobQueue {
 
   const std::string build_id_;
   const std::function<void()> wake_;
+  const Turns turns_;
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<QueuedJob> queue_;
+  // The connections that have asked for a job and are still there.
+  struct Client {
+    bool patient = false;                 // it has asked for a patient job: a master
+    SteadyClock::time_point holds_until{};  // it is in the middle of an edit until then, unless it asks again
+  };
+  std::map<std::uint64_t, Client> clients_;
+  SteadyClock::time_point grace_until_{};
   std::deque<JobEvent> events_;
   State state_ = State::Idle;
   bool stop_ = false;

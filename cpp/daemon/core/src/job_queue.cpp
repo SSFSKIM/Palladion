@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdio>
+#include <functional>
 #include <random>
 #include <stdexcept>
 
@@ -28,6 +30,8 @@ std::string seconds(SteadyClock::duration d) {
   std::snprintf(buf, sizeof buf, "%.3f", std::chrono::duration<double>(d).count());
   return buf;
 }
+
+bool is_patient(const QueuedJob& job) { return job.job->patient == Patient::Yes; }
 
 }  // namespace
 
@@ -265,8 +269,8 @@ bool SessionChannel::holds_turn() const {
 
 // ------------------------------------------------------------------ the queue
 
-JobQueue::JobQueue(std::string build_id, std::function<void()> wake)
-    : build_id_(std::move(build_id)), wake_(std::move(wake)) {}
+JobQueue::JobQueue(std::string build_id, std::function<void()> wake, Turns turns)
+    : build_id_(std::move(build_id)), wake_(std::move(wake)), turns_(turns) {}
 
 JobQueue::~JobQueue() {
   // stop() joins every session thread before a clean exit, and any other exit is _Exit; a
@@ -280,7 +284,12 @@ std::uint32_t JobQueue::push(QueuedJob job) {
   std::uint32_t ahead = 0;
   {
     std::lock_guard lock(m_);
-    ahead = static_cast<std::uint32_t>(queue_.size() + (state_ != State::Idle && state_ != State::Stopped));
+    const bool patient = is_patient(job);
+    if (patient) clients_[job.conn].patient = true;
+    else clients_.try_emplace(job.conn);
+    ahead = static_cast<std::uint32_t>((patient ? std::ptrdiff_t(queue_.size()) : std::ranges::count_if(queue_, std::not_fn(is_patient))) +
+                                       (state_ != State::Idle && state_ != State::Stopped));
+    job.since = SteadyClock::now();
     queue_.push_back(std::move(job));
   }
   cv_.notify_all();
@@ -297,8 +306,44 @@ bool JobQueue::withdraw(std::uint64_t conn, std::uint64_t request) {
 }
 
 void JobQueue::drop(std::uint64_t conn) {
+  {
+    std::lock_guard lock(m_);
+    std::erase_if(queue_, [&](const QueuedJob& j) { return j.conn == conn; });
+    const auto it = clients_.find(conn);
+    if (it == clients_.end()) return;
+    const auto now = SteadyClock::now();
+    if (it->second.holds_until > now) grace_until_ = now + turns_.grace;
+    clients_.erase(it);
+  }
+  cv_.notify_all();  // a patient job may have waited for it
+}
+
+std::deque<QueuedJob>::iterator JobQueue::next_locked(SteadyClock::time_point now,
+                                                      std::optional<SteadyClock::time_point>& again) {
+  const auto patient = std::ranges::find_if(queue_, is_patient);
+  const auto edit = std::ranges::find_if_not(queue_, is_patient);
+  if (patient == queue_.end()) return edit;
+  const auto due = patient->since + turns_.bound;
+  if (now >= due) return patient;
+  if (edit != queue_.end()) return edit;
+  auto held = grace_until_;
+  for (const auto& [conn, client] : clients_) held = std::max(held, client.holds_until);
+  if (now >= held) return patient;
+  again = std::min(held, due);
+  return queue_.end();
+}
+
+Waiting JobQueue::waiting() {
   std::lock_guard lock(m_);
-  std::erase_if(queue_, [&](const QueuedJob& j) { return j.conn == conn; });
+  if (queue_.empty()) return Waiting::Nobody;
+  return std::ranges::all_of(queue_, is_patient) ? Waiting::PatientJob : Waiting::Edit;
+}
+
+void JobQueue::left_locked(std::uint64_t conn) {
+  const auto it = clients_.find(conn);
+  if (it == clients_.end() || it->second.patient) return;  // it has hung up, or is a master
+  if (std::ranges::any_of(clients_, [](const auto& c) { return c.second.patient; }))
+    it->second.holds_until = SteadyClock::now() + turns_.quiet;
 }
 
 void JobQueue::announced(bool run) {
@@ -366,10 +411,7 @@ JobEvent JobQueue::run_job(QueuedJob& job) {
   done.conn = job.conn;
   done.request = job.request;
   const std::function<void(std::string)> report = [&](std::string why) { hung(job.conn, job.request, std::move(why)); };
-  const std::function<bool()> waiting = [&] {
-    std::lock_guard lock(m_);
-    return !queue_.empty();
-  };
+  const std::function<Waiting()> waiting = [this] { return this->waiting(); };
   try {
     const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get(), &report, &waiting};
     done.reply = job.job->run(request);
@@ -414,12 +456,13 @@ void JobQueue::run_session(QueuedJob job) {
     worker_session_done_ = false;
     ++live_sessions_;
   }
-  job.session->on_first_call([this, parked] {
+  job.session->on_first_call([this, parked, conn = job.conn] {
     {
       std::lock_guard lock(m_);
       *parked = true;
       worker_session_parked_ = true;
       ++parked_;
+      left_locked(conn);
     }
     cv_.notify_all();
   });
@@ -433,6 +476,7 @@ void JobQueue::run_session(QueuedJob job) {
       std::lock_guard done_lock(m_);
       --live_sessions_;
       *done = true;
+      left_locked(event.conn);
       if (*parked) {
         --parked_;
         event.parked = true;
@@ -455,14 +499,21 @@ void JobQueue::work() {
     QueuedJob job;
     {
       std::unique_lock lock(m_);
-      cv_.wait(lock, [&] { return stop_ || (state_ == State::Idle && !queue_.empty()); });
-      if (stop_) {
-        state_ = State::Stopped;
-        return;
+      auto next = queue_.end();
+      for (;;) {
+        if (stop_) {
+          state_ = State::Stopped;
+          return;
+        }
+        std::optional<SteadyClock::time_point> again;
+        next = state_ == State::Idle ? next_locked(SteadyClock::now(), again) : queue_.end();
+        if (next != queue_.end()) break;
+        if (again) cv_.wait_until(lock, *again);
+        else cv_.wait(lock);
       }
       join_finished_locked();
-      job = std::move(queue_.front());
-      queue_.pop_front();
+      job = std::move(*next);
+      queue_.erase(next);
       state_ = State::Announcing;
       JobEvent started;
       started.started = true;
@@ -488,6 +539,7 @@ void JobQueue::work() {
     const bool shutdown = done.status == wire::JobStatus::Ok && done.reply.shutdown;
     {
       std::lock_guard lock(m_);
+      left_locked(done.conn);
       if (!hung_) events_.push_back(std::move(done));
       state_ = shutdown ? State::Stopped : State::HandingOff;
       if (shutdown) stop_ = true;

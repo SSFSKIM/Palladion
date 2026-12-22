@@ -2,7 +2,8 @@
 //
 // A job is a name, a verifier for its payload, and a function. The daemon verifies a
 // Submit's payload with the job's verifier before queuing it, runs jobs one at a time
-// on its worker thread in arrival order, and sends the function's reply (or its
+// on its worker thread in arrival order (one registered Patient::Yes, a master's, gives
+// way to the others), and sends the function's reply (or its
 // failure) back to the client that submitted it. A job reads and writes only through
 // the roots its request carries: the daemon holds no project state between jobs, so
 // clients from different worktrees can share it (FD14). A job registered Calls::Yes (the
@@ -56,6 +57,10 @@ struct Roots {
 
 class Session;
 
+// Who waits for the worker while a job runs: a job that does not give way (an edit's, as a rule), or
+// only others that do.
+enum class Waiting { Nobody, PatientJob, Edit };
+
 struct JobRequest {
   std::string_view job;
   const Roots& roots;
@@ -67,9 +72,9 @@ struct JobRequest {
   // bound: the client gets status Failed with the message, and the daemon exits with the job
   // still running. Its other clients find it gone and start it again, as after a shutdown.
   const std::function<void(std::string)>* hung = nullptr;
-  // Whether another job waits for the worker. A long job that can stop between two pieces of
-  // its work, and be asked for the rest, looks here to let an edit's job through.
-  const std::function<bool()>* waiting = nullptr;
+  // Who waits for the worker now. A long job that can stop between two pieces of its work, and be
+  // asked for the rest, looks here to let another through.
+  const std::function<Waiting()>* waiting = nullptr;
 };
 
 struct JobReply {
@@ -97,6 +102,12 @@ enum class Replay : bool { No, Yes };
 // returns. It must hold nothing another job needs when it calls: no device, renderer or
 // frame state, no lock another job waits on.
 enum class Calls : bool { No, Yes };
+
+// Whether a job gives way to the jobs that do not. For the parts of a long piece of work nobody watches,
+// a master's: an author who edits meanwhile sees a picture without waiting for the master. A patient job
+// starts when no other waits and no client is between two requests of an edit, or when it has waited for
+// 10 s (Turns, job_queue.h).
+enum class Patient : bool { No, Yes };
 
 // One read query of a call: its index within the call and what it reads, (read, state):
 // `read` in the job's own encoding, `state` a tag of the job's closed set. The daemon
@@ -159,16 +170,19 @@ class JobRegistry {
     PayloadVerifier verify;
     JobFunction run;
     Calls calls = Calls::No;
+    Patient patient = Patient::No;
   };
 
   // Registers a job; throws std::logic_error if the name is taken or empty.
-  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls = Calls::No);
+  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls = Calls::No,
+           Patient patient = Patient::No);
 
   // A job whose payload is a FlatBuffer with root table T (no file identifier).
   template <class T>
-  void add_flatbuffer(std::string name, Replay replay, JobFunction run, Calls calls = Calls::No) {
+  void add_flatbuffer(std::string name, Replay replay, JobFunction run, Calls calls = Calls::No,
+                      Patient patient = Patient::No) {
     add(std::move(name), replay, [](std::span<const std::uint8_t> p) { return ipc::verify_root<T>(p); },
-        std::move(run), calls);
+        std::move(run), calls, patient);
   }
 
   const Job* find(std::string_view name) const;
@@ -183,7 +197,7 @@ class JobRegistry {
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
 // The daemon's own jobs: `measure` (measure.h) and `shutdown`; with `test_jobs`, also
-// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hang`,
+// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.patient`, `test.hang`,
 // `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 

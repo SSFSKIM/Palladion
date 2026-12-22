@@ -519,6 +519,40 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
     assert len(typeset_entries(b_roots)) == 3
 
 
+def test_a_master_waits_while_an_author_edits_and_goes_on_after(rt):
+    # The rule itself is tests/job_queue_test.cpp's; here the connections are real ones, which hang up.
+    master, first, second = (rt.client(rt.roots(n)) for n in ("m", "a", "b"))
+    log = rt.dir / "chunks"
+    over = threading.Event()
+
+    def make_the_film():
+        while not over.is_set():
+            master.call("test.patient", str(log).encode(), deadline=WAIT)
+
+    def chunks() -> int:
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    tm, failed = in_thread(make_the_film)
+    wait_for(lambda: chunks() == 1, "the master's first chunk to start")
+    for edit in (first, second):  # one edit is several requests, with the author's own work between them
+        before, asked = chunks(), []
+        for n in range(4):
+            asked.append(time.monotonic())
+            assert edit.call("test.echo", b"%d" % n, deadline=WAIT).payload == b"%d" % n
+            time.sleep(0.05)
+        after = chunks()
+        # (A machine so busy that this client was away for the time a quiet one is waited for shows nothing.)
+        if max(b - a for a, b in zip(asked, [*asked[1:], time.monotonic()])) < 1.5:
+            assert after == before, "a chunk started in the middle of an edit"
+        edit.close()
+        wait_for(lambda: chunks() > after, "the next chunk to start once the author's client has gone")
+    over.set()
+    log.with_name(log.name + ".release").touch()
+    tm.join(WAIT)
+    assert not tm.is_alive() and not [e for e in failed if e is not None]
+    assert not kills(master.events + first.events + second.events)
+
+
 def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt):
     holder, a, b = rt.client(rt.roots("h")), rt.client(rt.roots("a")), rt.client(rt.roots("b"))
     b_roots = b.roots

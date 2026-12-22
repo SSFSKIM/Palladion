@@ -74,6 +74,16 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   registry.add("test.hold", Replay::Yes, any_payload, hold);
   registry.add("test.hold_once", Replay::No, any_payload, hold);
 
+  // A piece of a long work that gives way, as a master's chunk: adds a line to the file its payload names, then runs
+  // until another job waits or "<path>.release" exists.
+  registry.add("test.patient", Replay::Yes, any_payload, [](const JobRequest& q) {
+    const std::filesystem::path log(std::string(q.payload.begin(), q.payload.end()));
+    std::ofstream(log, std::ios::app).put('\n');
+    while ((*q.waiting)() == Waiting::Nobody && !std::filesystem::exists(log.native() + ".release"))
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return JobReply{};
+  }, Calls::No, Patient::Yes);
+
 #if defined(__APPLE__)
   // Reaches Metal's shader compiler service over XPC, as building a renderer does. A
   // process forked without exec cannot: its lookup fails ("Connection invalid").
