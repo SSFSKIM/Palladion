@@ -5,6 +5,8 @@
 #include <cmath>
 #include <deque>
 #include <numbers>
+#include <thread>
+#include <vector>
 
 namespace palladion::media {
 
@@ -50,24 +52,32 @@ std::vector<float> peaks(std::span<const float> s, uint32_t channels) {
     const size_t n = s.size() / channels;
     std::vector<float> out(n);
     std::vector<float> line(n + kTaps);
+    // Each sample's peak reads the samples around it and nothing else, so a long track is shared out.
+    const size_t shares = std::clamp<size_t>(n / kMixRate, 1, std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
     for (uint32_t c = 0; c < channels; ++c) {
         // Sample i sits at line[i + kTaps / 2 - 1], silence around the track.
         std::fill(line.begin(), line.end(), 0.0f);
         for (size_t i = 0; i < n; ++i) line[i + kTaps / 2 - 1] = s[i * channels + c];
-        for (size_t i = 0; i < n; ++i) {
-            const float* x = line.data() + i;
-            float m = std::fabs(x[kTaps / 2 - 1]);
-            for (const auto& h : phases()) {
-                // Eight sums side by side, which the compiler can keep in vector registers under strict arithmetic.
-                float acc[8] = {};
-                for (int k = 0; k < kTaps; k += 8)
-                    for (int j = 0; j < 8; ++j) acc[j] += x[k + j] * h[size_t(k + j)];
-                float y = 0;
-                for (float a : acc) y += a;
-                m = std::max(m, std::fabs(y));
+        const auto share = [&](size_t t) {
+            for (size_t i = n * t / shares; i < n * (t + 1) / shares; ++i) {
+                const float* x = line.data() + i;
+                float m = std::fabs(x[kTaps / 2 - 1]);
+                for (const auto& h : phases()) {
+                    // Eight sums side by side, which the compiler can keep in vector registers under strict arithmetic.
+                    float acc[8] = {};
+                    for (int k = 0; k < kTaps; k += 8)
+                        for (int j = 0; j < 8; ++j) acc[j] += x[k + j] * h[size_t(k + j)];
+                    float y = 0;
+                    for (float a : acc) y += a;
+                    m = std::max(m, std::fabs(y));
+                }
+                out[i] = std::max(out[i], m);
             }
-            out[i] = std::max(out[i], m);
-        }
+        };
+        std::vector<std::thread> threads;
+        for (size_t t = 1; t < shares; ++t) threads.emplace_back(share, t);
+        share(0);
+        for (std::thread& t : threads) t.join();
     }
     return out;
 }
@@ -76,10 +86,11 @@ double lufs(double power) { return power > 0 ? -0.691 + 10 * std::log10(power) :
 
 }  // namespace
 
-Loudness measure(std::span<const float> s, uint32_t channels) {
+Loudness measure(std::span<const float> s, uint32_t channels, bool truePeak) {
     Loudness r;
     const size_t n = s.size() / channels;
-    for (float p : peaks(s, channels)) r.truePeak = std::max(r.truePeak, double(p));
+    if (truePeak)
+        for (float p : peaks(s, channels)) r.truePeak = std::max(r.truePeak, double(p));
     // Blocks of 400 ms, one every 100 ms, from sums over 100 ms.
     constexpr size_t kHop = kMixRate / 10;
     std::vector<double> hops(n / kHop);

@@ -85,9 +85,12 @@ def recover(c, original):
     # Script reads can already depend on the order two words gave actions on
     # the same object. Keep that handoff even if one word has to move.
     if c.s._script is not None:
-        for (a, b), (before, after) in c.s._script.word_order.items():
+        for (a, b), (before, after, apart) in c.s._script.word_order.items():
             if a not in c.intervals or b not in c.intervals:
                 raise original
+            if apart:  # on one frame, the first would read what the second sets
+                c.core.constrain(getattr(c.intervals[a], apart), c.intervals[b].start, lo=T.Flicks(c.core.frame),
+                                 label=f"{_written(before)} a frame before {_written(after)}", site=after.site)
             c.core.constrain(c.intervals[a].end, c.intervals[b].start, lo=0,
                              label=f"{_written(before)} before {_written(after)}", site=after.site)
     try:
@@ -136,7 +139,7 @@ def _before(c, item, answer):
     indices = c._interval_indices()
     start = answer.intervals[indices[id(item)]][0]
     if c.s._script is not None:
-        for (a, b), (before, _) in c.s._script.word_order.items():
+        for (a, b), (before, *_) in c.s._script.word_order.items():
             if b == id(item) and answer.intervals[indices[a]][1] == start:
                 return before
     while True:

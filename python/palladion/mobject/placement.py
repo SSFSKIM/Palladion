@@ -587,6 +587,7 @@ class Placement:
 
     def center(self) -> Placement:
         self.shift(-self.get_center())
+        self._at_plot_point(None)
         return self
 
     def align_on_border(self, direction, buff=C.DEFAULT_MOBJECT_TO_EDGE_BUFFER) -> Placement:
@@ -597,6 +598,7 @@ class Placement:
         shift_val = target_point - point_to_align - buff * np.array(direction)
         shift_val = shift_val * abs(np.sign(direction))
         self.shift(shift_val)
+        self._off_plot_point(np.flatnonzero(direction))
         return self
 
     def to_corner(self, corner=C.DL, buff=C.DEFAULT_MOBJECT_TO_EDGE_BUFFER) -> Placement:
@@ -605,17 +607,52 @@ class Placement:
     def to_edge(self, edge=C.LEFT, buff=C.DEFAULT_MOBJECT_TO_EDGE_BUFFER) -> Placement:
         return self.align_on_border(edge, buff)
 
-    def _at_plot_point(self, target):
-        """Follow a live plot's edge fade on the same nodes as the placement."""
-        opacity = getattr(target, "_plot_opacity", None)
-        if opacity is not None:
-            from .handle import is_view
+    def _at_plot_point(self, target, mask=(1, 1, 1)):
+        """Placed at `target`: fades with it at the edge of a live plot, on the same nodes as the
+        placement, and no longer with what it stood at before. A played move ends at a place
+        that holds, so it only leaves the fade before it."""
+        from .handle import is_view
 
-            if is_view(self):
+        opacity = None if is_view(self) else getattr(target, "_plot_opacity", None)
+        if opacity is None:
+            if getattr(self, "_plot_opacity", None) is None:
                 return
-            self._plot_opacity = opacity
-            for m in self._carriers():
-                m.node.opacity = m.node.base("opacity") * opacity
+            if not (mask[0] and mask[1]):
+                return self._off_plot_point(np.flatnonzero(mask))
+        if getattr(self, "_plot_place", None) is None:
+            self._plot_place = object()  # names this handle's fade on its nodes
+        self._plot_opacity = opacity
+        for m in self._carriers():
+            m._fade_at(self._plot_place, opacity)
+
+    def _off_plot_point(self, dims) -> None:
+        """Placed at numbers along `dims`: the fade goes once nothing of the place is the plot's."""
+        if getattr(self, "_plot_opacity", None) is not None:
+            at = self.get_center()
+            if not any(is_expr(at[k]) for k in (0, 1) if k not in dims):  # else the rest of it is still
+                self._at_plot_point(None)
+
+    def _fade_at(self, place, opacity) -> None:
+        """This handle's node under the fade of each place it stands at: its own, a group's."""
+        from .handle import is_view
+
+        node, moving = self.node, is_view(self)
+        own, fades, drawn = getattr(self, "_plot_fades", None) or (None, {}, None)
+        now = node.base("opacity")
+        if not fades or not moving and now is not drawn and (is_expr(now) or is_expr(drawn) or now != drawn):
+            own, fades = now, {}  # its author's
+        fades = {k: v for k, v in fades.items() if k is not place} | ({} if opacity is None else {place: opacity})
+        drawn = own
+        for v in fades.values():
+            drawn = drawn * v
+        if moving:
+            self._values["opacity"] = fold(drawn),
+            builder = self._vs.builder  # the node's opacity follows the plot: what holds after is the change of it
+            builder._mapped_props = (*type(builder)._mapped_props, "opacity")
+        else:
+            node.opacity = drawn
+            drawn = node.base("opacity")
+        self._plot_fades = own, fades, drawn
 
     def next_to(self, mobject_or_point, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER,
                 aligned_edge=C.ORIGIN, submobject_to_align=None, index_of_submobject_to_align=None,
@@ -642,7 +679,7 @@ class Placement:
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
         self.shift(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
-        self._at_plot_point(mobject_or_point)
+        self._at_plot_point(mobject_or_point, coor_mask)
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
@@ -684,6 +721,8 @@ class Placement:
         shift_vect = [0.0, 0.0, 0.0]
         shift_vect[dim] = fold(value - curr)
         self.shift(point(shift_vect))
+        if not is_expr(value):
+            self._off_plot_point([dim])
         return self
 
     def set_x(self, x, direction=C.ORIGIN) -> Placement:
@@ -711,7 +750,7 @@ class Placement:
         with _own_reads_against(target):
             point_to_align = self.get_critical_point(aligned_edge)
         self.shift((target - point_to_align) * np.asarray(coor_mask))
-        self._at_plot_point(point_or_mobject)
+        self._at_plot_point(point_or_mobject, coor_mask)
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
@@ -724,6 +763,7 @@ class Placement:
         else:
             self.rescale_to_fit(mobject.length_over_dim(dim_to_match), dim_to_match, stretch=False)
         self.shift(mobject.get_center() - self.get_center())
+        self._at_plot_point(mobject)
         return self
 
     def surround(self, mobject, dim_to_match: int = 0, stretch: bool = False, buff=C.MED_SMALL_BUFF) -> Placement:

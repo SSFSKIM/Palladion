@@ -53,5 +53,11 @@ class CompositeFrame {
 // only to private recyclable producers with this fold as sole reader.
 enum class ViewReads { Whole, ActiveTiles };
 void register_composite(graph::Registry&, ViewReads = ViewReads::Whole);
+// After register_composite: a second member of its identity group, motion.composite.views8, which adds up to eight
+// steps in each pass. Each pass holds its steps' views at once, where the first member reads one after another and so
+// lets them share storage. It writes no running sums where the shutter has at most eight steps, and that is most of
+// the first member's time. The first member stays the group's default; a graph::Chooser picks this one.
+inline constexpr U kViewsPerPass = 8;
+void register_composite_views(graph::Registry&, ViewReads = ViewReads::Whole);
 
 }  // namespace palladion::render::regions

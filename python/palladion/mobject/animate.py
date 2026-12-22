@@ -643,8 +643,9 @@ class AnimationBuilder(Animation):
         # Intent survives lowering: a scale or turn about the subject's own
         # box is local. A shift, endpoint edit or fixed pivot in the same
         # chain makes the resulting translation a position in its own right.
+        from palladion.timeline.animation import moved
+
         self._local_placements = set()
-        self._moved = {}
         ordered = self.__dict__.get("_order", [])
         count = len(ordered)
         out: list[Change] = []
@@ -658,9 +659,6 @@ class AnimationBuilder(Animation):
                                           "without a lag_ratio, or stagger animations of its own members")
             index = next((i for i, m in enumerate(ordered) if m is h), 0)
             out.extend(v._changes(self, index, count))
-            if v._ops:
-                self._moved[id(h.node)] = not v.__dict__.get("_fixed_pivot") and any(
-                    op[0] == "affine" for op in v._ops)
             if v._ops and not v.__dict__.get("_fixed_pivot") and all(op[0] == "affine" for op in v._ops):
                 self._local_placements.add(id(h.node))
             if v._paint:
@@ -674,6 +672,7 @@ class AnimationBuilder(Animation):
                 if n is not own:
                     out.extend(c for c in v._paint_changes(self, index, count, n)
                                if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
+        self._moved = moved(out)
         return out
 
     def _chain_order(self) -> list:
@@ -1293,6 +1292,14 @@ class _View:
         """The line's start and end when the animation starts, through the class's own
         `get_start` and `get_end` (an arrow's tip-aware ones), the only reads of the
         points the chain answers."""
+        real = self._real
+        if any(is_expr(c) for c in getattr(real.node, "points", ())):
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {real!r}, whose own ends are expressions: its "
+                                      "shape is drawn from what they read, which the edit cannot take over. Animate "
+                                      "what the ends "
+                                      "follow (a tracker, or two dots: `P.Line(a.live.get_center(), "
+                                      "b.live.get_center())`), or draw the line between fixed ends and give only its "
+                                      "place a driver, `P.Line(a, b).shift((x.value, 0, 0))`")
         vs = self._vs
         vs.reading_ends = True
         try:

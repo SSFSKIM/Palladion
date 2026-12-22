@@ -127,7 +127,9 @@ def test_a_wiggle_with_an_explicit_pivot_returns_to_the_live_point(pivot, pld_ir
     ev = Evaluated(pld_ir, moving_dot(lambda d: Wiggle(d, run_time=1, **{pivot: (0, 0, 0)})), tmp_path)
     for k in (1, 14, 29, 30):
         x, y, _ = ev.prop("dot", "translation", k)
-        assert (x*x + y*y)**.5 == pytest.approx(k / 15 * ev.prop("dot", "scale", k)[0])
+        # Its own centre stays on the tracker as it grows; a fixed point does not travel with it.
+        grown = ev.prop("dot", "scale", k)[0] if pivot == "scale_about_point" else 1
+        assert (x*x + y*y)**.5 == pytest.approx(k / 15 * grown)
     assert ev.prop("dot", "translation", 30) == pytest.approx([2, 0, 0])
 
 

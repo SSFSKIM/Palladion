@@ -20,7 +20,7 @@ pub struct Crossings(Vec<Piece>);
 
 struct Piece {
     curve: CubicBez, // rising in y
-    up: i32,
+    adds: i32, // to the winding right of it: a loop of positive area winds once
     line: bool,
     x: (f64, f64),
 }
@@ -40,13 +40,13 @@ impl Crossings {
                 piece.p0 = if from == 0.0 { c.p0 } else { c.eval(from) };
                 piece.p3 = if t == 1.0 { c.p3 } else { c.eval(t) };
                 from = t;
-                let up = if piece.p3.y >= piece.p0.y { 1 } else { -1 };
-                if up < 0 {
+                let adds = if piece.p3.y >= piece.p0.y { -1 } else { 1 };
+                if adds > 0 {
                     piece = CubicBez::new(piece.p3, piece.p2, piece.p1, piece.p0);
                 }
                 let xs = [piece.p0.x, piece.p1.x, piece.p2.x, piece.p3.x];
                 let x = (xs.into_iter().fold(f64::MAX, f64::min), xs.into_iter().fold(f64::MIN, f64::max));
-                pieces.push(Piece { curve: piece, up, line: matches!(seg, PathSeg::Line(_)), x });
+                pieces.push(Piece { curve: piece, adds, line: matches!(seg, PathSeg::Line(_)), x });
             }
         }
         Crossings(pieces)
@@ -55,7 +55,7 @@ impl Crossings {
     /// The winding number at `q`, however near an edge is.
     pub fn count(&self, q: Point) -> i32 {
         let crossed = |p: &&Piece| p.curve.p0.y <= q.y && q.y < p.curve.p3.y && p.x.0 < q.x;
-        self.0.iter().filter(crossed).filter(|p| p.x.1 < q.x || p.left_of(q)).map(|p| p.up).sum()
+        self.0.iter().filter(crossed).filter(|p| p.x.1 < q.x || p.left_of(q)).map(|p| p.adds).sum()
     }
 
     /// The winding number at `q`, or nothing when an edge is too near to say.
@@ -68,14 +68,14 @@ impl Crossings {
             }
             let crosses = c.p0.y <= q.y && q.y < c.p3.y;
             if q.x > p.x.1 + CLEAR {
-                winding += if crosses { p.up } else { 0 };
+                winding += if crosses { p.adds } else { 0 };
                 continue;
             }
             if p.near(q) {
                 return None;
             }
             if crosses && p.left_of(q) {
-                winding += p.up;
+                winding += p.adds;
             }
         }
         Some(winding)
@@ -155,7 +155,7 @@ fn level(c: &CubicBez) -> Vec<f64> {
 fn beside<'a>(paths: impl Iterator<Item = &'a BezPath>) -> Vec<Point> {
     let edges: Vec<PathSeg> = paths.flat_map(|p| p.segments()).collect();
     let take = edges.len().min(POINTS / 2);
-    let each = (POINTS / 2).div_ceil(take.max(1));
+    let each = POINTS / 2 / take.max(1) | 1; // odd, so that the middle is one
     let mut out = Vec::with_capacity(2 * take * each);
     for i in 0..take {
         let c = edges[i * edges.len() / take].to_cubic();
@@ -204,6 +204,8 @@ mod tests {
         assert!(holds(&crossings, &paths, &common, both));
         assert!(!holds(&crossings, &paths, &BezPath::new(), both));
         assert!(!holds(&crossings, &paths, &square(0.0, 0.0), both));
+        let bars = [Rect::new(0.0, 0.45, 1.0, 0.55).to_path(1.0), Rect::new(0.45, 0.0, 0.55, 1.0).to_path(1.0)];
+        assert!(!holds(&bars.each_ref().map(Crossings::of), &bars, &BezPath::new(), both));
     }
 
     #[test]
