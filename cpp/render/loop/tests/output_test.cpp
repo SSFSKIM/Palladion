@@ -28,6 +28,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_loop_shaders.h"
@@ -63,8 +64,10 @@ struct World {
   std::unique_ptr<gpu::trace::TraceDevice> td;
   std::shared_ptr<const graph::RegistrySnapshot> snapshot;
   std::shared_ptr<const graph::Pipelines> pipelines;
-  explicit World(gpu::DeviceClass c) : cls(c) {
+  explicit World(gpu::DeviceClass c, const std::function<void(graph::Registry&)>& registered = [](graph::Registry& r) {
     test::world(r, fixture);
+  }) : cls(c) {
+    registered(r);
     td = gpu::trace::TraceDevice::create(c);
     snapshot = r.freeze();
     std::string e;
@@ -72,11 +75,11 @@ struct World {
     EXPECT_TRUE(pipelines) << e;
   }
   // "preview" at the extent, with `dispatch_ns` when given (0: the class's default).
-  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0) const {
+  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1) const {
     std::vector<std::pair<std::string, std::uint64_t>> tuning;
     if (dispatch_ns) tuning.push_back({"dispatch_ns", dispatch_ns});
     std::string e;
-    auto p = graph::test::preset_for(r, cls, tuning, 1, width, height, &e);
+    auto p = graph::test::preset_for(r, cls, tuning, steps, width, height, &e);
     EXPECT_TRUE(p) << e;
     return p;
   }
@@ -671,16 +674,15 @@ struct EngineRun {
   U given = 0, released = 0;
 };
 
-EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
-                     const MakeSurface& make = {}) {
-  World w(cls);
-  auto p = w.preset(65, 33);
+EngineRun run_engine(const World& w, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
+                     const MakeSurface& make = {}, U width = 65, U height = 33, Class of = Class::Master) {
+  auto p = w.preset(width, height);
   EngineRun out;
   if (!p) return out;
-  Planned pl = plan_of(w, *p, kinds, 65, 33);
+  Planned pl = plan_of(w, *p, kinds, width, height);
   EXPECT_TRUE(pl.plan) << pl.error;
   if (!pl.plan) return out;
-  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, 65, 33, tokens, make);
+  auto sink = std::make_shared<SurfaceSink>(*w.td, ring, width, height, tokens, make);
   Gpu gpu(*w.td);
   {
     EngineOptions o;
@@ -688,6 +690,7 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
     Engine engine(w.td->device(), o);
     EngineJob job;
     job.spec.id = 1;
+    job.spec.cls = of;
     job.spec.streams.resize(1);
     job.spec.streams[0].positions = positions;
     job.source = std::make_shared<Source>(pl.graph, std::make_shared<const graph::Canonical>(std::move(pl.canonical)), pl.plan);
@@ -712,7 +715,7 @@ EngineRun run_engine(gpu::DeviceClass cls, const std::set<OutputKind>& kinds, U 
 TEST(OutputKinds, EngineBindsTheAttemptsSurface) {
   for (gpu::DeviceClass cls : kClasses) {
     SCOPED_TRACE(gpu::className(cls));
-    const EngineRun r = run_engine(cls, {OutputKind::Surface, OutputKind::Nv12}, 2, false, 6);
+    const EngineRun r = run_engine(World(cls), {OutputKind::Surface, OutputKind::Nv12}, 2, false, 6);
     EXPECT_EQ(r.failure, Failure::None) << r.text;
     ASSERT_EQ(r.committed.size(), 6u);
     for (U i = 0; i < 6; ++i) EXPECT_EQ(r.committed[i], i);
@@ -725,7 +728,7 @@ TEST(OutputKinds, EngineBindsTheAttemptsSurface) {
 
 // A ring of tokens (a sink that hands out no surface) under a surface root: the instance is refused by name, never run.
 TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
-  const EngineRun r = run_engine(gpu::DeviceClass::VulkanCore, {OutputKind::Surface}, 2, true, 2);
+  const EngineRun r = run_engine(World(gpu::DeviceClass::VulkanCore), {OutputKind::Surface}, 2, true, 2);
   EXPECT_NE(r.failure, Failure::None);
   EXPECT_NE(r.text.find("has no surface to bind"), std::string::npos) << r.text;
   EXPECT_TRUE(r.committed.empty());
@@ -764,10 +767,91 @@ TEST(OutputKinds, SurfaceThatDoesNotFitFailsByName) {
   };
   for (const auto& c : cases) {
     SCOPED_TRACE(c.name);
-    const EngineRun r = run_engine(gpu::DeviceClass::VulkanCore, {OutputKind::Surface}, 2, false, 2, c.make);
+    const EngineRun r = run_engine(World(gpu::DeviceClass::VulkanCore), {OutputKind::Surface}, 2, false, 2, c.make);
     EXPECT_NE(r.failure, Failure::None);
     EXPECT_NE(r.text.find(c.why), std::string::npos) << r.text;
     EXPECT_TRUE(r.committed.empty());
+  }
+}
+
+// ---- The composite and an output kind in one pass (fused_outputs.h) -------------------------------------------------
+
+// Production's composite, output kinds and fused forms, counting how often each one's record callback runs.
+struct FusedWorld {
+  struct Counts {
+    std::atomic<U> composite{0}, output{0}, fused{0};
+  };
+  std::shared_ptr<Counts> counts = std::make_shared<Counts>();
+  World w;
+  explicit FusedWorld(gpu::DeviceClass cls) : w(cls, [counts = counts](graph::Registry& r) {
+    graph::register_today_kinds(r);
+    graph::register_engine_forms(r);
+    graph::register_graph_tuning(r);
+    graph::Registry production = r;
+    regions::register_composite(production);
+    std::string e;
+    for (const char* form : {regions::kOverlay, regions::kPicture, regions::kPicking}) ASSERT_TRUE(r.add_form(*production.form(form), &e)) << e;
+    register_output_forms(r);
+    const auto counted = [](graph::Executable& x, std::atomic<U>& n) {
+      x.record = [record = x.record, &n](graph::RecordContext& c) { ++n, record(c); };
+    };
+    const auto add = [&](graph::Implementation i, std::atomic<U>& n) {
+      counted(i.exec, n);
+      ASSERT_TRUE(r.add_implementation(i, &e)) << e;
+      for (auto c : i.classes) ASSERT_TRUE(r.prefer(i.kind, c, {i.id}, &e)) << e;
+    };
+    add(*production.implementation("engine.composite", "motion.composite"), counts->composite);
+    for (OutputKind k : kKinds) {
+      add(output_implementation_of(k), counts->output);
+      graph::FusedForm f = fused_output_of(k);
+      counted(f.exec, counts->fused);
+      ASSERT_TRUE(r.add_fused(std::move(f), &e)) << e;
+    }
+  }) {}
+};
+
+// What the graph takes a form for: one step and one reader of the picture. The rest is the chain's.
+TEST(FusedOutputs, OneStepWithOneReaderIsAChain) {
+  for (gpu::DeviceClass cls : kClasses) {
+    const FusedWorld f(cls);
+    const auto chains = [&](const std::set<OutputKind>& kinds, U steps, bool cache = false) {
+      const auto p = f.w.preset(64, 64, 0, steps);
+      const Planned pl = plan_of(f.w, *p, kinds, 64, 64, cache);
+      EXPECT_TRUE(pl.plan) << pl.error;
+      std::vector<std::string> ids;
+      if (pl.plan) for (const auto& c : pl.plan->chains) ids.push_back(c.id);
+      return ids;
+    };
+    for (OutputKind k : kKinds) {
+      EXPECT_EQ(chains({k}, 1), std::vector<std::string>{fused_output(k)});
+      EXPECT_TRUE(chains({k}, 8).empty());
+    }
+    EXPECT_TRUE(chains({OutputKind::Rgba8, OutputKind::Nv12}, 1).empty());
+  }
+}
+
+// Through the loop's engine: a frame runs the form, and neither the composite nor the output kind.
+TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
+  for (gpu::DeviceClass cls : kClasses)
+    for (OutputKind k : kKinds)
+      for (Class of : {Class::Master, Class::Edit}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + " " + fused_output(k) + (of == Class::Edit ? " edit" : " master"));
+        const FusedWorld f(cls);
+        const EngineRun r = run_engine(f.w, {k}, 2, false, 3, {}, 64, 64, of);
+        EXPECT_EQ(r.failure, Failure::None) << r.text;
+        EXPECT_EQ(r.committed.size(), 3u);
+        EXPECT_GE(f.counts->fused, 3u);
+        EXPECT_EQ(f.counts->composite, 0u);
+        EXPECT_EQ(f.counts->output, 0u);
+      }
+}
+
+TEST(FusedOutputs, DeclaredCostsLower) {
+  for (gpu::DeviceClass cls : kClasses) {
+    const FusedWorld f(cls);
+    std::vector<std::string> refused = graph::check_declared_costs(*f.w.snapshot, cls);
+    std::erase_if(refused, [](const std::string& s) { return s.find("loop.fused.") == std::string::npos; });
+    EXPECT_TRUE(refused.empty()) << refused.front();
   }
 }
 

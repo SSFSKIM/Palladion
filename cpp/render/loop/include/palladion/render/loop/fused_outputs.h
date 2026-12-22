@@ -1,0 +1,55 @@
+// The composite of a one-step exposure and an output kind in one pass (C12 N4, the frame loop plan
+// docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md, "The fused composite-to-output form"): a graph::FusedForm
+// for each output kind. Each texel is composed where the kind codes it, so the picture's 16 bytes a texel are neither
+// stored nor read back, and the composing runs while the product's bytes go out. The bytes are the unfused chain's.
+//
+// The graph takes a form where the exposure has one step and nothing else reads the picture; otherwise the chain runs.
+// A form writes no ids: where a frame asks for the composite's, the composite runs beside it for them alone.
+#pragma once
+#include <cstdint>
+
+#include "palladion/graph/exec.h"
+#include "palladion/graph/registry.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/loop/outputs.h"
+
+namespace palladion::render::loop {
+
+/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.surface".
+const char* fused_output(graph::OutputKind k);
+
+/// The form of one kind, on both classes.
+graph::FusedForm fused_output_of(graph::OutputKind k);
+
+/// The forms of every kind. After regions::register_composite, its other members (every member of a group that a form
+/// replaces is checked when the form is registered) and register_output_kinds.
+void register_fused_outputs(graph::Registry& r);
+
+/// The work count of the texels one pass composes and codes, a texel counted as often as it is composed.
+inline constexpr char kComposedCount[] = "composed";
+graph::Cost fused_output_cost(graph::OutputKind k, gpu::DeviceClass c);
+
+namespace abi {
+/// Two 16-bit halves in a word: an extent, or a chunk's first unit and count.
+constexpr std::uint32_t halves(std::uint32_t low, std::uint32_t high) { return low | high << 16; }
+inline constexpr std::uint32_t kMostHalf = 0xffff;
+struct alignas(16) FusedBytes {
+  std::uint64_t bytes, tables, samples, overlay;
+  Rows rows;
+  std::uint32_t extent, chunk, stride, flags, records, pad;
+  std::uint64_t ow, s, edge;
+};
+struct alignas(16) FusedPlanes {
+  std::uint64_t tables, samples;
+  Rows rows;
+  std::uint64_t overlay;
+  std::uint32_t extent, chunk, flags, records;
+  std::uint64_t ow, s, edge, luma, chroma;
+};
+inline constexpr std::uint32_t kFusedRgba8Group[2] = {8, 8};
+inline constexpr std::uint32_t kFusedBlocksGroup[2] = {8, 4};
+inline constexpr std::uint32_t kFusedWordsGroup[2] = {64, 1};
+inline constexpr std::uint32_t kFusedPlanesGroup[2] = {8, 8};
+}  // namespace abi
+
+}  // namespace palladion::render::loop

@@ -58,6 +58,9 @@ Extent even_extent(std::uint32_t width, std::uint32_t height);
 /// The bytes of each kind's Readback product for a picture of this extent (whole 4-byte records).
 std::uint64_t rgba8_bytes(std::uint32_t width, std::uint32_t height);
 std::uint64_t nv12_bytes(std::uint32_t width, std::uint32_t height);
+/// The threads for one row pair of a word kernel of NV12 (nv12Word) of an even width: its luma words (width / 2), then the most CbCr
+/// words a pair owns (a CbCr row of an even width starts at a word boundary or two bytes into one).
+constexpr std::uint64_t nv12_threads(std::uint32_t width) { return width / 2 + (width + 3) / 4; }
 
 /// The matrix's rows in codes, as the present Converter's rows() makes them from kVideoTags (BT.709, limited range):
 /// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255. The loop cannot include
@@ -93,6 +96,8 @@ struct alignas(16) Planes {
   std::uint32_t width, height, src_width, src_height, pair0, pairs, pad0, pad1;
   std::uint64_t picture, luma, chroma;
 };
+/// video_rows() as the blocks hold them.
+Rows video_rows_block();
 /// The threads of one group of each kernel (x, y).
 inline constexpr std::uint32_t kRgba8Group[2] = {8, 8};
 inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32 and csPack32
