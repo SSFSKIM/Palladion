@@ -480,7 +480,7 @@ class Engine {
   std::condition_variable dropped_;  // on eM_: one more is
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
-  std::unique_ptr<Capacities> capacities_;
+  std::shared_ptr<Capacities> capacities_;
   std::atomic<std::uint64_t> attributed_{0};
 
   std::thread scheduler_;

@@ -482,6 +482,8 @@ Judgement judge_samples(U, std::span<const std::span<const std::byte>> words) {
     j.exceeded("invalid opaque sample report", 0, 1);
   else if (r.samples.overflowed(gpu::BumpForm::Guarded))
     j.overflowed(0, r.samples.demand(gpu::BumpForm::Guarded) / 16);
+  else
+    j.needed(0, r.samples.demand(gpu::BumpForm::Guarded) / 16);
   return j;
 }
 
@@ -497,16 +499,21 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   }
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
+  else j.needed(0, r.nodes.demand(form) / 8);
   // A partial list can introduce or remove sample differences in either
   // counting mode. Its edge demand is not a lower bound for a retry.
   if (!r.nodes.overflowed(form) && r.samples.overflowed(form))
     j.overflowed(1, r.samples.demand(form) / 16);
+  else if (!r.nodes.overflowed(form)) j.needed(1, r.samples.demand(form) / 16);
   // Only a request-counting raster knows the final classes on an
   // incomplete fill. A granted-only fill can misclassify any pixel.
   if (!requested && r.nodes.overflowed(form)) return j;
   for (U i = 0; i < 4; ++i) {
     const auto& q = r.queues[i];
-    if (!q.overflowed(form)) continue;
+    if (!q.overflowed(form)) {
+      j.needed(2 + i, q.demand(form) / 2);
+      continue;
+    }
     // At zero grant the guarded counter still counts every requested
     // word. Only an Apple queue deferred for the target can grow from zero.
     const bool can_grow = q.capacity || (apple && tail::rates(apple).groups_within(PoolLimits::ceiling_ps(apple), i));

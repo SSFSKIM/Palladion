@@ -220,22 +220,41 @@ struct Engine::Inbox {
 
 // ---- State --------------------------------------------------------------------------------------------------------
 
-// The capacity table the loop owns (L6; the cold route's interim: demands written into it, `capacities` on), read and
-// learned from pool threads.
+// The capacity table the loop owns (L6; the cold route's interim: demands written into it, `capacities` on): the most
+// that a frame of this job, or of the last three that used the capacity, needed. A heavy scene's sizes would otherwise
+// be every later scene's, since a capacity's id names no package. Read and learned from pool threads, and from the hooks
+// of a recording, which may outlive the engine.
 class Engine::Capacities final : public graph::CapacityTable {
  public:
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     std::lock_guard l(m_);
-    return t_.get(id);
+    const auto it = t_.find(id);
+    if (it == t_.end()) return std::nullopt;
+    const std::uint64_t most = std::ranges::max(it->second.needed);
+    return most ? std::optional(most) : std::nullopt;  // none needed yet: a first frame's guess
   }
   void learn(const graph::CapacityId& id, std::uint64_t demand) override {
     std::lock_guard l(m_);
-    t_.learn(id, demand);
+    Needs& n = t_[id];
+    n.needed[0] = std::max(n.needed[0], demand);
+    n.asked = true;
+  }
+  void jobEnded() {
+    std::lock_guard l(m_);
+    for (auto& [id, n] : t_)
+      if (std::exchange(n.asked, false)) {
+        std::ranges::shift_right(n.needed, 1);
+        n.needed[0] = 0;
+      }
   }
 
  private:
+  struct Needs {
+    std::array<std::uint64_t, 4> needed{};  // by job, this one first
+    bool asked = false;                     // a frame of this job said what it needed
+  };
   mutable std::mutex m_;
-  graph::LocalCapacityTable t_;
+  std::map<graph::CapacityId, Needs> t_;
 };
 
 // The loop's table as one instantiation first read it, with `spare` percent more on what it holds. The table itself keeps
@@ -677,7 +696,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
       core_(configFor(device, options_)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
-      capacities_(std::make_unique<Capacities>()),
+      capacities_(std::make_shared<Capacities>()),
       estimates_(core_.config().tq) {
   inbox_->start = start_;
   if (probe) return;
@@ -1372,6 +1391,7 @@ void Engine::schedulerLoop() {
       if (e.kind == Event::Kind::Finished) {  // a job is done by no other event
         std::lock_guard el(eM_);
         const JobId job = streams_[e.stream]->job;
+        if (core_.jobDone(job)) capacities_->jobEnded();
         editDone = core_.jobDone(job) && jobs_.at(job)->job.spec.cls == Class::Edit;
       }
     }
@@ -2861,7 +2881,7 @@ void Engine::doRecord(const Effect& e) {
   // one event. They reach the engine only through the inbox, and the track only while the engine holds it.
   gpu::Recording* raw = rec.get();
   std::weak_ptr<UnitTrack> wt = t;
-  rec->onSegment([in = inbox_, wt, raw, refuse = options_.refuseHold](gpu::SegmentEvent& ev) {
+  rec->onSegment([in = inbox_, wt, raw, sizes = capacities_, refuse = options_.refuseHold](gpu::SegmentEvent& ev) {
     auto tr = wt.lock();
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
@@ -2870,6 +2890,8 @@ void Engine::doRecord(const Effect& e) {
     std::string holdRefused;
     if (c.outcome == gpu::Outcome::Completed) {
       so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
+      for (std::size_t k = 0; k < so.verdict.needed; ++k)
+        sizes->learn(tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {
