@@ -3,10 +3,10 @@
 // rhi::Device may stand beside it with memory of its own (render_job.h, gpu()).
 //
 // The engine stays from one request to the next, with the meshes it loaded, its products and the buffer sizes it learned,
-// and so do the pipelines, the strokes' outlines, the encoder's host and its last session. While a job runs, nothing but the engine allocates on
-// the device: what a sink needs is made before its job is added, and where the device has no room for that, the engine
-// lets go of all that nobody reads (LoopRequest::let_go). An engine that nobody asks does the same
-// after a while (loop_request.cpp, rest).
+// and so do the pipelines, the strokes' outlines, the encoders' host and the last video's encoders. While a job runs,
+// nothing but the engine allocates on the device: what a sink needs is made before its job is added, and where the device
+// has no room for that, the engine lets go of all that nobody reads (LoopRequest::let_go). It does the same after a while
+// in which nobody asked, and then the encoders go too (loop_request.cpp, rest).
 #pragma once
 #include <array>
 #include <atomic>
@@ -93,8 +93,9 @@ class LoopRequest {
   Making make();
   // The daemon's engine, made at the first request that draws.
   render::loop::Engine& engine();
-  // Has the engine give the device back what nobody reads. No job may be running.
-  void let_go();
+  // Has the engine give the device back what nobody reads. No job may be running. False where no request had left anything
+  // since it last did.
+  bool let_go();
   // A stream's window in the engine: this machine's.
   static std::uint32_t window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
@@ -131,8 +132,8 @@ class Running {
   render::loop::JobId add(render::loop::EngineJob job);
   void wait();    // until the last job has ended
   void settle();  // and until nothing of it is left: ends the daemon where that does not come
-  // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the loop cannot make, or never has
-  // the memory for, and nothing failed (loop::Engine::faults).
+  // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
+  // loop cannot make, or never has the memory for, and nothing failed (loop::Engine::faults).
   void refuse_failure(render::loop::JobId = 0) const;
   render::loop::Engine& engine;
 

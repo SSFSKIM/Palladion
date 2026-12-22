@@ -104,9 +104,11 @@ class LoopChunks final : public ChunkPath {
       } catch (const LoopRefusal& e) {
         ended();
         if (errors()) by_.refuse(e);  // something did fail
-        // It may be the daemon's own other renderer that holds the memory.
-        if (again || whole || !drop_present_renderers()) throw LoopRefusal(by_.in_job(e), e.of_bits);
-        std::fprintf(stderr, "palladiond: the frame loop tries again without what the present renderer kept: %s\n", e.what());
+        // It may be the daemon's own that holds the memory: its other renderer, or what earlier requests left in the engine.
+        bool freed = false;
+        if (!again && !whole) freed = drop_present_renderers(), freed |= by_.let_go();
+        if (!freed) throw LoopRefusal(by_.in_job(e), e.of_bits);
+        std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         for (ChunkFile& f : order.files) f.sources.clear();
       } catch (const std::runtime_error& e) {
         ended();
@@ -158,7 +160,8 @@ class LoopChunks final : public ChunkPath {
     bool refused = false;
     for (auto& e : g_.encoders)
       if (e && !e->refused().empty()) refused = true, e.reset();
-    if (refused && !g_.host->opened().empty()) g_.host = media::createLoopEncoderHost(*g_.device, why);
+    if (refused && !g_.host->opened().empty()) g_.host.reset();
+    if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, why);  // or a draw that failed left none
     if (!g_.host) return false;
     const media::LoopEncoderOptions o = session();
     // Room for two rings by name, for two encoders or for one that takes another's place: the default is a share of what

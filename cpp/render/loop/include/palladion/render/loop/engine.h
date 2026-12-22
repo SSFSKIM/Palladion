@@ -311,7 +311,10 @@ class Engine {
   struct StreamRt;
 
   struct Inbox;
+  class LettingGo;
   void post(Event e);
+  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
   std::uint64_t now() const;
   void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
@@ -343,8 +346,11 @@ class Engine {
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
+  struct Chosen {
+    std::function<void()> undo;  // under eM_: set where memory cost it views, which its shape then keeps
+  };
   graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
-                                    std::uint64_t estimate);
+                                    std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
   // chunks it is made of.
   bool fitsAFrame(const graph::Instance& frame, JobId job) const;

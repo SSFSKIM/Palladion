@@ -51,6 +51,13 @@ std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache
 #endif
 }
 
+// The last video's encoders, with their rings of surfaces.
+void drop_encoders([[maybe_unused]] LoopGpu& g) {
+#ifdef PLD_LOOP_ENCODER
+  for (auto& encoder : g.encoders) encoder.reset();
+#endif
+}
+
 // Has the engine and the device give back what nothing needs. False where a job does not let go of what it holds.
 bool empty(LoopGpu& g) {
   if (g.engine) {
@@ -85,6 +92,7 @@ void rest(LoopGpu& g) {
       next = kIdle - since;
       continue;
     }
+    drop_encoders(g);
     if (!empty(g)) continue;
     g.last_request = {};
     std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
@@ -340,8 +348,9 @@ loop::Engine& LoopRequest::engine() {
   return *g.engine;
 }
 
-void LoopRequest::let_go() {
+bool LoopRequest::let_go() {
   if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+  return std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
 }
 
 LoopRequest::~LoopRequest() {
@@ -389,9 +398,7 @@ void drop_loop_memory() {
   LoopGpu& g = loop_state();
   const std::lock_guard l(g.requests);
   if (g.last_request == std::chrono::steady_clock::time_point{}) return;
-#ifdef PLD_LOOP_ENCODER
-  for (auto& encoder : g.encoders) encoder.reset();  // and its ring of surfaces
-#endif
+  drop_encoders(g);
   if (empty(g)) g.last_request = {};
 }
 

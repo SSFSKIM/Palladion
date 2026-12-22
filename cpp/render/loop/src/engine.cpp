@@ -150,9 +150,19 @@ struct Engine::Inbox {
   std::map<gpu::Serial, std::vector<Event>> early;
   bool closed = false;
   std::atomic<std::int64_t> callbacks{0};  // layer callbacks registered that run exactly once, not yet run
+  std::uint32_t lettingGo = 0;             // under m: LettingGo's now
+  std::condition_variable letGo;
+  std::atomic<std::int64_t> postTakesUs{0}, letGoTakesUs{0};  // testing (Engine::slowThreads)
   std::uint32_t stepping = 0;              // under m: an event taken and its step's effects not yet dispatched
   std::chrono::steady_clock::time_point start;
 
+  void posted() {  // under no lock of the inbox's
+    cv.notify_one();
+    holdUp(postTakesUs);
+  }
+  static void holdUp(const std::atomic<std::int64_t>& us) {
+    if (const std::int64_t n = us.load(std::memory_order_relaxed)) std::this_thread::sleep_for(std::chrono::microseconds(n));
+  }
   std::uint64_t now() const {
     return std::uint64_t(
                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()) +
@@ -174,7 +184,7 @@ struct Engine::Inbox {
         if (placement.due) queueRoom(answer.req);
       }
     }
-    cv.notify_one();
+    posted();
   }
   // A layer event of submission `serial`: held until the core has heard of the submission. Its final completion is the
   // last of its events (the layer delivers every hook of a submission before its onComplete).
@@ -191,7 +201,7 @@ struct Engine::Inbox {
       q.push_back(std::move(e));
       if (last) announced.erase(serial);
     }
-    cv.notify_one();
+    posted();
   }
   void announce(gpu::Serial serial, Event submitted) {
     if (!submitted.ns) submitted.ns = now();
@@ -209,7 +219,7 @@ struct Engine::Inbox {
         early.erase(it);
       }
     }
-    cv.notify_one();
+    posted();
   }
   bool inFlight() {  // a submission the core has heard of, its last completion not yet posted
     std::lock_guard l(m);
@@ -219,6 +229,31 @@ struct Engine::Inbox {
     std::lock_guard l(m);
     return q.empty() && early.empty() && stepping == 0;
   }
+};
+
+// Held by a pool task that posts an event while it still has a handle of the attempt's instance: from that event on the
+// core may count the attempt gone, and a product the instance names stays pinned until the thread is done. Nobody hears of
+// that, so an eviction waits for it (evictProducts). Made before the handle, so that it goes after it; begun just before
+// the post. A recording's hooks need none: their submission's last event comes after them, on the same thread.
+class Engine::LettingGo {
+ public:
+  explicit LettingGo(std::shared_ptr<Inbox> in) : in_(std::move(in)) {}
+  ~LettingGo() {
+    if (!begun_) return;
+    std::lock_guard l(in_->m);
+    if (!--in_->lettingGo) in_->letGo.notify_all();
+  }
+  LettingGo(const LettingGo&) = delete;
+  LettingGo& operator=(const LettingGo&) = delete;
+  void begin() {
+    if (std::exchange(begun_, true)) return;
+    std::lock_guard l(in_->m);
+    ++in_->lettingGo;
+  }
+
+ private:
+  const std::shared_ptr<Inbox> in_;
+  bool begun_ = false;
 };
 
 // ---- State --------------------------------------------------------------------------------------------------------
@@ -278,41 +313,45 @@ class Engine::Capacities final : public graph::CapacityTable {
   std::map<graph::CapacityId, Needs> t_;
 };
 
-// How large a learned size is asked for. A frame that its size would keep from being made or admitted is asked for at the
-// next: another request's frames say nothing certain about this one's.
-enum class Sized : std::uint8_t {
-  Spare,    // what the table holds, and some more (EngineOptions::capacityMargin)
-  Learned,  // what it holds
-  Own,      // what this request's own frames needed, or else a first frame's guess
+// How much of what the table holds a position asks for (FixedCapacities).
+struct Sized {
+  bool own = false;   // only what frames of its own request needed, or else a first frame's guess
+  bool bare = false;  // nothing to spare (EngineOptions::capacityMargin)
 };
 
-// The loop's table as one instantiation first read it, at one such size. The table itself keeps what frames demanded, so
-// the spare does not grow from one frame to the next.
+// The loop's table as one instantiation reads it: with `spare` percent more than it holds, and with what earlier requests'
+// frames needed beside this one's own. Neither says for certain what this frame needs, so one that its sizes would keep from
+// being made or admitted is made again with less of either. A capacity is read once, though another frame may teach the
+// table a new size meanwhile. The table keeps what frames demanded, so the spare does not grow from frame to frame.
 class Engine::FixedCapacities final : public graph::CapacityTable {
  public:
   FixedCapacities(Capacities& of, std::uint32_t spare, Sized at) : of_(of), spare_(spare), at_(at) {}
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
     if (it == read_.end()) {
-      const auto own = of_.own(id), all = at_ == Sized::Own ? own : of_.get(id);
+      const auto own = of_.own(id), all = at_.own ? own : of_.get(id);
       older_ |= all != own;
       it = read_.emplace(id, all).first;
     }
     if (!it->second) return std::nullopt;
     const std::uint64_t needed = *it->second;
-    if (at_ != Sized::Spare) return needed;
-    const std::uint64_t more = needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100;
+    const std::uint64_t more = at_.bare ? 0 : needed / 100 * spare_ + (needed % 100 * spare_ + 99) / 100;
     if (!more || needed >= graph::kUnmeetableDemand - more) return needed;  // the mark of a demand nothing meets stays it
     spared_ = true;
     return needed + more;
   }
   void learn(const graph::CapacityId& id, std::uint64_t demand) override { of_.learn(id, demand); }
   Sized at() const { return at_; }
-  bool may_shrink() const { return spared_ || older_; }  // whether the next size would have said less of anything read
+  bool older() const { return older_; }  // whether an earlier request made anything that was read larger
+  bool may_shrink() const { return spared_ || older_; }
   void shrink() {
-    at_ = spared_ ? Sized::Learned : Sized::Own;
-    if (at_ == Sized::Own) older_ = false, read_.clear();
-    spared_ = false;
+    if (spared_) at_.bare = true, spared_ = false;
+    else use_own();
+  }
+  void use_own() {
+    at_ = {.own = true, .bare = false};
+    older_ = spared_ = false;
+    read_.clear();
   }
 
  private:
@@ -447,11 +486,12 @@ struct Engine::JobRt {
   struct Picks {
     std::map<Key, bool> keep;
     bool all = false;  // publish everything that fits the store, whatever was chosen
-    Sized sized = Sized::Spare;
+    Sized sized;
     std::uint32_t views = 0;  // of its last instance (Views::views)
     std::vector<Key> wants;
   };
   std::map<std::pair<std::uint32_t, std::uint32_t>, Picks> picks;
+  bool ownSizes = false;  // under eM_: an earlier request's sizes kept a frame of it from being made, or from its views
   KeptAsks keptAsks;  // under eM_
   // Under eM_, by the plan's hash: how many steps' views the composite holds at once in this shape of frame. It only
   // ever goes down.
@@ -1007,7 +1047,8 @@ bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) c
 }
 
 graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
-                                          std::uint64_t estimate) {
+                                          std::uint64_t estimate, Chosen& chosen) {
+  chosen = {};
   if (!severalSteps(ctx)) return graph::instantiate(ctx);
   ViewsChooser* chooser = nullptr;
   Resolver* resolver = nullptr;
@@ -1026,6 +1067,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
     const auto& views = jobs_.at(e.job)->views;
     if (const auto it = views.find(shape); it != views.end()) at = it->second;
   }
+  const JobRt::Views was = at;
   const auto make = [&](std::uint32_t limit) {
     chooser->restart(limit);
     resolver->restart(e.req);
@@ -1046,6 +1088,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   const bool timedBefore = at.timed;
   bool timed = false;
   graph::Instantiated made = make(before ? before : ViewsChooser::kMost);
+  const std::uint32_t most = chooser->picked;
   // A walk that failed, or was refused a product, says nothing of what a frame needs: its answer stands.
   while (made.instance && !resolver->walk.error) {
     std::uint64_t need = 0, readback = 0, ns = 0;
@@ -1080,8 +1123,14 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
   at.leave = false;
   std::lock_guard l(eM_);
   JobRt& j = *jobs_.at(e.job);
-  j.picks[{e.stream, e.pos}].views = chooser->picked;
+  std::uint32_t& used = j.picks[{e.stream, e.pos}].views;
   JobRt::Views& kept = j.views[shape];
+  if (chooser->picked < most)
+    chosen.undo = [&j, &kept, was, where = std::pair{e.stream, e.pos}, usedBefore = used, now = at.views] {
+      if (const auto it = j.picks.find(where); it != j.picks.end()) it->second.views = usedBefore;  // or it is committed by now
+      if (kept.views == now) kept = was;  // or another position has left these since
+    };
+  used = chooser->picked;
   // Another position of this shape may have left these views meanwhile, found that they are to be left, or timed them.
   if (at.views == kept.views) {
     kept.timed |= at.timed;
@@ -1313,6 +1362,9 @@ void Engine::failJob(JobId job, Failure f, const std::string& text) {
 std::uint64_t Engine::now() const { return inbox_->now(); }
 
 void Engine::post(Event e) { inbox_->post(std::move(e)); }
+void Engine::slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo) {
+  inbox_->postTakesUs = post.count(), inbox_->letGoTakesUs = letGo.count();
+}
 
 // ---- Threads --------------------------------------------------------------------------------------------------------
 
@@ -1860,6 +1912,10 @@ void Engine::letGoIdle() {
 }
 
 void Engine::evictProducts() {
+  {
+    std::unique_lock l(inbox_->m);
+    inbox_->letGo.wait(l, [&] { return !inbox_->lettingGo; });
+  }
   reclaim();  // drop gone instances and passed generations before checking what is still pinned
   settleOver();
   Over over;
@@ -2324,6 +2380,7 @@ void Engine::execPool(const Effect& e) {
         p.refusal = Refusal::BeforeRecord;
         p.text = err;
       }
+      ctx = {}, inst.reset(), keep.reset(), frame.reset();  // the last access, as an instantiation's answer is
       post(p);
       return;
     }
@@ -2557,11 +2614,13 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   resolver->restart(e.req);
   resolver->made.clear();
   // Every walk below reads a capacity at one value, though another frame may teach it a new one in between.
-  Sized sized = Sized::Own;
+  Sized sized;
   {
     std::lock_guard l(eM_);
-    Sized& of = jobs_.at(e.job)->picks[{e.stream, e.pos}].sized;
-    if (e.lastAsk) of = Sized::Own;  // a refusal of this one ends the job
+    JobRt& j = *jobs_.at(e.job);
+    Sized& of = j.picks[{e.stream, e.pos}].sized;
+    of.own |= j.ownSizes;
+    if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
   FixedCapacities fixed(*capacities_, options_.capacityMargin, sized);
@@ -2574,16 +2633,22 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
       d.text = "a retry with no earlier instance";
       return {};
     }
-    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate); };
+    Chosen chosen;
+    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate, chosen); };
     make();
-    // Made again smaller where a learned size may be what kept it from being made or admitted. Not when a product was
-    // refused: that answer stands.
-    while (fixed.may_shrink() && !resolver->walk.error && !(made.instance && fitsAFrame(*made.instance, e.job))) {
+    // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier request's what
+    // cost it views a pass. Not when a product was refused: that answer stands.
+    while (!resolver->walk.error) {
+      const bool fits = made.instance && fitsAFrame(*made.instance, e.job);
+      if (fits ? !(chosen.undo && fixed.older()) : !fixed.may_shrink()) break;
       made = {};  // its handles go before the next walk asks
-      fixed.shrink();
+      fits ? fixed.use_own() : fixed.shrink();
       {
         std::lock_guard l(eM_);
-        jobs_.at(e.job)->picks[{e.stream, e.pos}].sized = fixed.at();
+        JobRt& j = *jobs_.at(e.job);
+        j.picks[{e.stream, e.pos}].sized = fixed.at();
+        j.ownSizes |= fixed.at().own;
+        if (chosen.undo) chosen.undo();
       }
       resolver->restart(e.req);
       make();
@@ -2746,6 +2811,7 @@ void Engine::doRecord(const Effect& e) {
     post(r);
     return;
   }
+  LettingGo tail(inbox_);
   std::shared_ptr<const graph::Instance> inst;
   std::shared_ptr<gpu::Frame> frame;
   graph::InstanceContext ctx;
@@ -2775,6 +2841,7 @@ void Engine::doRecord(const Effect& e) {
   }
   if (!inst || !frame || e.unit >= inst->units.size()) {
     r.refusal = Refusal::Skipped;
+    tail.begin();
     post(r);
     return;
   }
@@ -2968,6 +3035,7 @@ void Engine::doRecord(const Effect& e) {
   if (placementWait) registerPlacement(e.req, placementWait);
   // The handoff, under the track's lock: Recorded, then what the hooks made before it, then direct posting. A hook of a
   // submission the core grants after Recorded waits on the lock, so none of its events can overtake the handoff.
+  tail.begin();  // the track has the instance too, and its lock is let go of last
   {
     std::lock_guard l(t->m);
     post(r);
@@ -2975,6 +3043,7 @@ void Engine::doRecord(const Effect& e) {
     t->held.clear();
     t->recordedPosted = true;
   }
+  Inbox::holdUp(inbox_->letGoTakesUs);
 }
 
 // Retain the refusal's own marks before publishing Recorded or Instantiated. With no new ticket, check those same
@@ -3045,6 +3114,7 @@ void Engine::doSubmit(const Effect& e) {
     }
   }
   if (s.refusal == Refusal::Skipped) {
+    tracks.clear();  // before every post here: the last access to an instance
     post(s);
     return;
   }
@@ -3094,6 +3164,7 @@ void Engine::doSubmit(const Effect& e) {
     }
     s.refusal = dev_.errorCount() != before ? Refusal::Counted : Refusal::Skipped;  // it carried nothing: copies stay
     s.text = refs.empty() ? "" : refs.front().recording->refusal();
+    tracks.clear();
     post(s);
     return;
   }
@@ -3113,6 +3184,7 @@ void Engine::doSubmit(const Effect& e) {
     tm.submitNs = submitNs;
     for (const auto& t : tracks) tm.units.push_back(t->key);
   }
+  tracks.clear();
   s.serial = serial;
   s.value = before;
   s.copies.swap(queuedCopies_);

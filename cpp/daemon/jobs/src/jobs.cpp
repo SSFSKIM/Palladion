@@ -156,7 +156,8 @@ std::string preset_name(const W::RenderSettings* s) {
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 
-// A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is refused from the request alone,
+// A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
+// refused from the request alone,
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.
@@ -1012,7 +1013,6 @@ JobReply frame_job(const JobRequest& q) {
       pictures({.q = q, .job = "frame", .package = *pkg, .settings = r.settings(), .laps = &laps});
   const PictureMaker& maker = path->maker();
   path->ready(d);
-  std::vector<std::uint8_t> png;
   ir::Hash frame_key, render_key;
   std::string source;
   bool tier1 = false;
@@ -1020,15 +1020,18 @@ JobReply frame_job(const JobRequest& q) {
   path->draw(frames, {.cache = r.cache()}, [&](const Picture& f) {
     const Pixels px = f.pixels();
     laps("picture");
-    png = encode_png(px.rgba8, px.width, px.height, 4, &path->threads());
+    const std::vector<std::uint8_t> png = encode_png(px.rgba8, px.width, px.height, 4, &path->threads());
     laps("PNG");
+    // The picture is what the job is asked for, so it is written before the frame's cache entry, which takes longer to
+    // compress than to draw; the reply still waits for the entry. After a backend error nothing is written, and draw()
+    // refuses the job.
+    if (!path->errors()) write(out, png);
+    laps("file");
     frame_key = f.frame_key;
     render_key = f.render_key;
     source = source_name(f.source, f.repeats);
     tier1 = f.has_3d;
   }, d);
-  write(out, png);
-  laps("file");
   std::fprintf(stderr, "palladiond: frame %lld in %.1f ms: %s\n", static_cast<long long>(r.frame()), 1e3 * seconds_since(job_start),
                laps.text().c_str());
   const auto oc = outcome(fbb, true, d);
