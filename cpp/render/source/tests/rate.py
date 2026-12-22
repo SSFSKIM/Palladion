@@ -99,6 +99,9 @@ def cpu_by_thread(row):
     # The copy runs on the loop's stream thread, and in today's renderer on the job's own.
     own = [(t["name"], t["ran_ns"] - (copy if t["id"] == row["copy_thread"] else 0)) for t in row["threads"]]
     named = any(name == "scheduler" for name, _ in own)
+    if named and all(t["id"] != row["copy_thread"] for t in row["threads"]):
+        # The job's stream thread ended before the threads were listed. It lived for this stream alone.
+        own.append(("stream", row["copy_thread_cpu_ns"] - copy))
     name, ran = max(own, key=lambda t: t[1])
     result = dict(busiest=dict(thread=name, ms_per_frame=ran / n), copy_ms_per_frame=copy / n,
                   all_ms_per_frame=sum(t for _, t in own) / n)
@@ -467,6 +470,8 @@ def main():
         for arm in ["legacy", *(["plain"] if plain or not args.regions else [])]:
             with Clocks() as clocks:
                 row = launch(arm, "passes", width, height, steps)
+            # Plain is drawn here with the first run's settings, which need not be a timed arm's; the pixels are.
+            match(dict(refs.get(arm, refs[arms[1]]), slots=row["slots"], workers=row["workers"]), row)
             by_node = data["nodes"][arm] = nodes(row)
             data["node_clocks"][arm] = clock = clocks.over(row)
             print(f"{arm}, GPU ms by node (median frame), clocks {json.dumps(clock)}: " +

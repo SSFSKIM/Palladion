@@ -49,6 +49,10 @@ class RateTest(unittest.TestCase):
                          dict(scheduler=.3, pool=.3, pool_busiest=.2, stream=.05, gpu_layer_busiest=.05))
         self.assertAlmostEqual(cpu["copy_ms_per_frame"], .7)
         self.assertAlmostEqual(cpu["all_ms_per_frame"], .71)
+        # The stream's thread may have ended before the threads were listed.
+        gone = dict(loop, copy_thread=9, copy_thread_cpu_ns=110_000_000, threads=[t for t in loop["threads"] if t["id"] != 4])
+        self.assertEqual(rate.cpu_by_thread(gone)["busiest"], dict(thread="stream", ms_per_frame=.4))
+        self.assertAlmostEqual(rate.cpu_by_thread(gone)["stream"], .4)
         # Today's renderer names nothing, and copies on the job's own thread.
         today = rate.cpu_by_thread(dict(count=100, copy_cpu_ns=70_000_000, copy_thread=0, threads=threads(job=170, helper=180)))
         self.assertEqual(today["busiest"], dict(thread="helper", ms_per_frame=1.8))

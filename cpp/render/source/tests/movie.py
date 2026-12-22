@@ -1,6 +1,7 @@
 """Whole 2D videos, from starting Python to a closed, encoded file. See video.md."""
 import argparse
 from contextlib import contextmanager
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -44,9 +45,10 @@ def match(reference, got):
 
 
 def engine_load(samples, start, end):
-    """Mean of nvidia-smi's utilisation inside the encode job. Each reading looks back up to a second."""
+    """Mean of nvidia-smi's utilisation inside the encode job. Each reading looks back up to a second. Nothing
+    with more than one GPU, since nothing says which one renders."""
     inside = [s for s in samples if start <= s[0] <= end]
-    if len(inside) < 5:
+    if len(inside) < 5 or len({s[3] for s in samples}) != 1:
         return None
     return dict(samples=len(inside), gpu_percent=mean(s[1] for s in inside), encoder_percent=mean(s[2] for s in inside))
 
@@ -57,13 +59,19 @@ def engine_samples(enabled):
     if not enabled:
         yield samples
         return
-    proc = subprocess.Popen(["nvidia-smi", "--query-gpu=utilization.gpu,utilization.encoder",
+    proc = subprocess.Popen(["nvidia-smi", "--query-gpu=timestamp,utilization.gpu,utilization.encoder,index",
                              "--format=csv,noheader,nounits", "-lms", "100"], stdout=subprocess.PIPE, text=True)
+
+    epoch = time.time() - time.monotonic()  # its timestamps are the wall clock's, and its lines may arrive late
 
     def read():
         for line in proc.stdout:
-            gpu, encoder = line.split(",")
-            samples.append((time.monotonic(), int(gpu), int(encoder)))
+            try:
+                stamp, gpu, encoder, index = (field.strip() for field in line.split(","))
+                at = datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S.%f").timestamp() - epoch
+                samples.append((at, int(gpu), int(encoder), index))
+            except ValueError:
+                continue  # a cut line
 
     reader = threading.Thread(target=read)
     reader.start()
@@ -76,7 +84,8 @@ def engine_samples(enabled):
 
 
 def daemon_cpu(runtime):
-    """The private daemon's whole life so far: total CPU, and each live thread's time on and queued for one."""
+    """The private daemon's whole life so far: total CPU, and its live threads' time on and queued for one, by name.
+    `busiest_ran_ns` is one thread's: many share a name."""
     log, = runtime.glob("palladiond-*.sock.log")
     pid, = re.findall(r"palladiond\[(\d+)\]: serving build ", log.read_text(errors="replace"))
     proc = Path("/proc") / pid
@@ -89,9 +98,10 @@ def daemon_cpu(runtime):
             ran, queued, _ = map(int, (task / "schedstat").read_text().split())
         except (FileNotFoundError, ProcessLookupError):
             continue  # ended meanwhile; still in the total
-        seen = threads.setdefault(name, dict(count=0, ran_ns=0, queued_ns=0))
+        seen = threads.setdefault(name, dict(count=0, ran_ns=0, queued_ns=0, busiest_ran_ns=0))
         seen["count"] += 1
         seen["ran_ns"] += ran
+        seen["busiest_ran_ns"] = max(seen["busiest_ran_ns"], ran)
         seen["queued_ns"] += queued
     return total, threads
 

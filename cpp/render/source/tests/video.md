@@ -92,5 +92,5 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/movie.py build/movi
   Check `profile_to_timed` first: far from 1 means the sampling changed the run.
 
 What limits a file: a busy encoder with a raw rate well above it is the encoder. A busy
-GPU is the GPU. Neither busy, with one daemon thread on a CPU for most of the wall time,
-is that thread.
+GPU is the GPU. Neither busy, with one daemon thread on a CPU for most of the wall time
+(`busiest_ran_ns`, not `ran_ns`, which adds up every thread of that name), is that thread.
