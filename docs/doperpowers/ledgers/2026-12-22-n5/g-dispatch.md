@@ -57,9 +57,8 @@ tile, and it is *edged* if one of its segments meets the tile.
 On the file where nothing is opaque (`-paint`, frame 1) the hidden shares
 are zero, so occlusion can't help there.
 
-**Most of what P6 evaluates is visible.** Skipping hidden edge pixels could
-save at most about 0.4–0.8 ms at 1080p and 0.4–1.1 ms at 4K. That assumes
-time follows the entry or the edge-pixel share, which is not measured.
+**Most of what P6 evaluates is visible.** What skipping hidden
+edge pixels can save is in [the expected result](#expected-result).
 One-solid tiles are common but hold almost no segments: the cut has already
 taken them.
 
@@ -111,10 +110,8 @@ The weighted row compares with one subgroup per edge pixel, without rounding.
   about 20% / 17% of all slots. It needs a prefix sum over the segments,
   and the corner corrections of segments left of the tile need their rows.
 
-**No phase has a time of its own yet, so the order below is provisional.**
-The spike can already switch phases off (`--knob` 1, 2, 4, 8, 0x1000) and
-has a cycle profile per phase. One short L4 run of that existing binary on
-`W-illus-flat` and `-paint` should settle the order before P6 is written.
+**No phase has a time of its own on the L4 yet, so the order below is
+provisional** until [G's first run](#gs-first-run).
 
 1. **Skip hidden edge pixels** (25% / 17% above), one subgroup each. Find
    each pixel's last fully covering opaque draw first. This is exact: such
@@ -129,6 +126,90 @@ has a cycle profile per phase. One short L4 run of that existing binary on
 4. **Tiles showing only solids,** one evaluation each. They hold no coverage
    work, and are 8% of tiles in the counted illustration video and at most
    0.01% in the three maths ones.
+
+### Expected result
+
+**Plan on about 3.3 ms at 1080p and 6.7 ms at 4K for `W-illus-flat`, against
+3.87 / 7.51 in the spike. The ceiling of items 1–3 is 2.7 / 5.8 ms.** That
+is 15% / 11% less time, and 30% / 23% less at the very best.
+
+| Share of P6 removed at most, 1080p / 4K | `W-illus-flat` | `-paint` |
+|---|---|---|
+| Skip hidden edge pixels: 25% / 17% of B2 | 10% / 6% | 0 |
+| Phase A by reached rows | 20% / 17% | 19% / 15% |
+| One edge-pixel queue per tile | 6% / 5% | 5% / 4% |
+| Whole frame at that ceiling | 2.7 / 5.8 ms | 4.2 / 9.5 ms |
+| **Whole frame planned on, half of that** | **3.3 / 6.7 ms** | **4.7 / 10.5 ms** |
+
+Assumptions, none of them measured on the L4:
+
+- Every slot of P6 costs the same time, so a share of slots is a share of
+  time. If B2's slots are dearer than A's, item 1 gains and item 2 loses.
+- The three savings add up. They overlap in part, since a skipped pixel also
+  leaves the queue.
+- Half of a ceiling is a guess at what survives the prefix sum, the second
+  pass over a tile's entries and lanes that were busy with other tiles.
+- The passes before P6 stay at 0.70 / 1.41 ms.
+- Nothing is charged for what G.2 adds to the spike: half rounding, the
+  pinned transfer, clears and checked sizes. Those can use up the gain.
+
+### If the segment walk or the sampling holds most of P6
+
+**Fewer samples are already ruled out.** 64 samples stay (findings §22.2,
+2026-12-12): 32 cost accuracy, and on Metal skipping every sample test took
+only 4–13% off the frame. There the cost of an edge pixel was fetching and
+walking its segments. The L4 may differ; the first run tests it.
+
+**A cheaper form for the same pixels has many to work on.** Share of sampled
+edge pixels, by the segments that meet them, 1080p / 4K:
+
+| | `W-illus-flat` | `-paint` | `S-60k` | `W-math` |
+|---|---|---|---|---|
+| **One segment, straight through** | **69% / 72%** | 73% / 77% | 49% / 71% | 43% / 53% |
+| Two | 20% / 18% | 18% / 16% | 50% / 29% | 45% / 41% |
+| Three or more | 12% / 10% | 9% / 7% | 1% / 0% | 12% / 6% |
+| Mask all ones or all zeros | 7% / 7% | 7% / 8% | 59% / 70% | 22% / 24% |
+
+- **Pack more of these pixels into a subgroup.** Today each takes 32 lanes at
+  two samples a lane. A pixel with one segment has one fetch and one corner
+  test, so eight samples a lane would put four such pixels in one subgroup.
+  The tests are the same, so the bytes are too. If the tests themselves are
+  nearly free, as on Metal, this removes at most about half of B2's slots,
+  or 20% of P6's. If they are the cost, it removes little.
+- **Edges that lie on the pixel's border** give a uniform mask. On the stress
+  file that is most of them. Testing for it first is exact and cheap, but
+  illustration has few.
+
+### G's first run
+
+It starts once the overlay node is on main, in a slot from the L4's queue, on
+an L4 nobody else is using. It runs the spike's existing binary and no G
+code. [`g-phase-run.sh`](g-phase-run.sh) holds the arms:
+
+- **Files:** `W-illus-flat` (the ten timed frames) and `W-illus-flat-paint`
+  (frame 1), then `S-60k` (frames 0 and 4) if time is left; 1080p and 4K.
+- **Arms:** setup only, then one more phase at a time up to the whole pass,
+  twice, the second time in reverse. The complexity marks and the segment
+  walk are also taken out alone. A cycle profile gives a second view of A,
+  B1 and B2.
+- **What it cannot do:** take phase A or the composite out alone. B2 needs
+  A's lists. For those only the chain and the profile exist.
+- **Reading it:** where the chain and the profile disagree on which phase is
+  larger, the order stays open. Pixels of switched-off arms are wrong on
+  purpose. The arms with everything on must first repeat 3.16 / 6.10 ms for
+  `W-illus-flat`'s P6 within 5%, or the run is void.
+
+From this branch's worktree:
+
+    tools/on palladion-l4 --commit "$(git rev-parse HEAD)" 'mkdir -p ~/.local/share/n5-g-phase-run'
+    scp -3 palladion-cpu:.local/share/n5-g-phase-run/tier0n-g2 palladion-l4:.local/share/n5-g-phase-run/
+    tools/on palladion-l4 --no-sync 'd=$HOME/.local/share/n5-g-phase-run; tools/measure docs/doperpowers/ledgers/2026-12-22-n5/g-phase-run.sh $d/tier0n-g2 $HOME/.local/share/tier0n/data $d/rows.jsonl'
+
+The binary (SHA-256 starts `1b9c86e10c38e8a4`) was built at `4ee8ea30d`; the
+code is that of `5bbf22547`, which adds only findings and rows. If it is
+gone, build target `tier0n-g2` there on palladion-cpu. The run should take a
+few minutes; allow 15. Not run yet: the script has only been checked with a
+stand-in binary, and the L4's data directory has not been looked at.
 
 **Order and memory of a shared queue.** Paint order is kept by compositing
 from a small table, never from the queue. Work goes in batches of entries in
