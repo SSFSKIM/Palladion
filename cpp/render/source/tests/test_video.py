@@ -59,6 +59,29 @@ class VideoTest(unittest.TestCase):
             with self.subTest(row=row, change=change), self.assertRaisesRegex(ValueError, why):
                 video.check_references(dict(refs, **{row: dict(refs[row], **change)}), "p", 40)
 
+    def test_the_new_core_may_differ_from_today_but_not_from_itself(self):
+        def core(**changes):
+            return verified("core", arm="core", drawn=100, reused=0, hash="other", **changes)
+        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8)}
+        video.check_core(refs, "p")
+        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p")  # on lavapipe there is no other renderer
+        for change, why in ((dict(hash="late"), "settings"), (dict(count=99), "video"), (dict(package="old"), "video"),
+                            (dict(adapter="cpu"), "video"), (dict(drawn=99), "left out")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
+                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p")
+
+    def test_loop_cpu_is_split_by_kind_and_by_quarter(self):
+        # The scheduler spends 1 ms on a new frame, .1 on a held one and .5 on a repeat.
+        cost = [1_000_000] * 10 + [100_000] * 60 + [500_000] * 30
+        clock = [sum(cost[:i + 1]) for i in range(100)]
+        row = dict(timed("draw"), arm="core", cpu_at_delivery_ns=dict(scheduler=clock, stream=[]))
+        result = video.metrics(row, KINDS)
+        self.assertEqual({k: round(v, 6) for k, v in result["loop_cpu_by_kind"]["scheduler"].items()},
+                         dict(new=1, held=.1, repeat=.5))
+        self.assertEqual(list(result["loop_cpu_by_kind"]), ["scheduler"])
+        self.assertAlmostEqual(result["loop_cpu_by_quarter"]["scheduler"][1], .1)
+        self.assertAlmostEqual(result["loop_cpu_by_quarter"]["scheduler"][3], .5)
+
     def test_a_timed_run_matches_its_own_validated_row(self):
         ref = verified("reuse")
         video.match(ref, timed("reuse"))

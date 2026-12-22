@@ -26,6 +26,7 @@
 
 #include "palladion/media/sink.h"
 #include "palladion/render/delegate/delegate.h"
+#include "pixels.h"
 #include "rate.h"
 #include "resources.h"
 
@@ -134,7 +135,7 @@ enum class Held { Drawn, Reused };
 
 Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
              std::span<const std::int64_t> frames, rate::Capture& capture, bool profile, media::VideoFormat format,
-             Held held) {
+             Held held, rate::Pixels* pixels = nullptr) {
   auto& device = delegate.device();
   const auto& settings = *delegate.preset().table.settings;
   media::RawSinkOptions options;
@@ -146,7 +147,7 @@ Stats stream(dl::RenderDelegate& delegate, const dl::PackageFrames& package,
   std::size_t delivered = 0;
   bool valid = true;
   options.deliver = [&](std::uint64_t position, std::span<const std::uint8_t> bytes) {
-    if (!capture.deliver(position, bytes)) valid = false;  // RawSink's callback returns void.
+    if (!capture.deliver(position, bytes) || (pixels && !pixels->frame(bytes))) valid = false;  // RawSink's callback returns void.
     ++delivered;
   };
   std::string error;
@@ -242,14 +243,16 @@ int main(int argc, char** argv) try {
   const std::string mode = argc >= 9 ? argv[8] : "";
   // A row makes this a whole-video run: any frame rate, a start at frame
   // zero, and a small ring of host frames instead of all of them.
-  const std::string row = argc == 10 ? argv[9] : "";
-  if ((argc != 8 && argc != 9 && argc != 10) ||
+  const std::string row = argc >= 10 ? argv[9] : "";
+  if (argc < 8 || argc > 11 || (argc == 11 && mode != "verify") ||
       (argc >= 9 && mode != "verify" && mode != "rate" && mode != "profile") ||
-      (argc == 10 && row != "draw" && row != "reuse")) {
+      (argc >= 10 && row != "draw" && row != "reuse")) {
     std::cerr << "usage: " << argv[0]
-              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile [draw|reuse]]\n";
+              << " PACKAGE_PATH NEW_OUTPUT_PATH FIRST_FRAME COUNT WIDTH HEIGHT SHUTTER_STEPS [verify|rate|profile [draw|reuse [write:FD]]]\n";
     return 2;
   }
+  std::optional<rate::Pixels> pixels;  // a whole video's, for the new core's program to compare
+  if (argc == 11) pixels.emplace(argv[10]);
   constexpr std::uint32_t warm = 6, ring = 16;
   const std::int64_t first = number(argv[3], "FIRST_FRAME", true);
   if (!mode.empty() && row.empty() && first < warm) throw std::runtime_error("need six preceding warm frames");
@@ -343,7 +346,7 @@ int main(int argc, char** argv) try {
 #ifndef __APPLE__
       if (!rate::driver_memory().allocations) throw std::runtime_error("driver allocations are not being counted");
 #endif
-      stats = stream(delegate, *package, frames, *capture, opts.profile, format, held);
+      stats = stream(delegate, *package, frames, *capture, opts.profile, format, held, pixels ? &*pixels : nullptr);
     }
   }
   // Drain feedback after the renderer is gone; the callback also covers device teardown.

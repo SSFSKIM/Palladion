@@ -1,16 +1,15 @@
 # Whole 2D videos into memory (on demand only)
 
-How fast does today's renderer deliver a whole 2D video as raw RGBA8, and what limits
-it? This is not the speed of a finished file: Python, start-up and the encoder are
-outside it, and `movie.py` below measures those. The new core joins as a
-second arm once its overlay node is on `main`.
+How fast do today's renderer and the new core deliver a whole 2D video as raw RGBA8, and
+what limits them? This is not the speed of a finished file: Python, start-up and the encoder are
+outside it, and `movie.py` below measures those.
 
 The shots are C11's, whole: `linearity_native` (maths with long holds), `recap_native`
 (mostly text), `projectile_native` (busy) and `illustration`. One shutter step, as in
 every shipped preset. No daemon and no frame cache during a render.
 
 ```sh
-cmake --build --preset release --target pld-source-legacy palladion palladiond pld-ir \
+cmake --build --preset release --target pld-source-legacy pld-source-2d palladion palladiond pld-ir \
   ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
 # Correctness alone, on a native GPU:
 python3 -u cpp/render/source/tests/video.py build/video-check --verify-only
@@ -18,8 +17,10 @@ python3 -u cpp/render/source/tests/video.py build/video-check --verify-only
 tools/measure --quiet-gpu python3 -u cpp/render/source/tests/video.py build/video
 ```
 
-Today's renderer refuses lavapipe, which has no 4x integer colour targets, so there is no
-check without a GPU. The output directory must not exist. `--frames N` cuts every shot short and marks the
+Today's renderer refuses lavapipe, which has no 4x integer colour targets, so without a
+GPU only the new core can be checked: `--cpu`, with a small `--size`, runs its rows alone.
+Its rates mean nothing, but its own threads' CPU time (not `gpu layer`, where lavapipe
+draws) says what the loop costs on that machine. The output directory must not exist. `--frames N` cuts every shot short and marks the
 report `"whole": false`; use it to check the program, not to quote a rate.
 
 ## Rows
@@ -27,9 +28,16 @@ report `"whole": false`; use it to check the program, not to quote a rate.
 - **`draw`** draws every frame.
 - **`reuse`** applies the renderer's own rule: a frame equal to the one before it is not
   drawn, and the earlier picture is copied out again.
+- **`core-POOLxWINDOW`** is the new core: its scene, loop and 2D nodes, with that many pool
+  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). It has no rule for
+  a held frame yet. Such a frame's overlay is still in the product store, so it is
+  composited and written out again but not prepared or drawn. `drawn` is therefore every
+  frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
+  leaves nothing behind: its products carry other keys.
 
-Both deliver every frame. `drawn` and `delivered` are always reported apart, because a
-video of long holds otherwise measures the rule and not the renderer.
+All deliver every frame, and all copy it once into the program's memory. `drawn` and
+`delivered` are always reported apart, because a video of long holds otherwise measures the
+rule and not the renderer.
 
 `by_kind` splits the time between deliveries by the frame that ended each interval:
 `new`, `held` (equal to the frame before) or `repeat` (equal to an older frame, which
@@ -39,12 +47,18 @@ first frame is start-up and is in no kind.
 
 ## What makes a sample valid
 
-A validated run of each row comes first. The two rows must give the same bytes for every
+A validated run of each row comes first. `draw` and `reuse` must give the same bytes for every
 frame, and `reuse` must draw exactly as many frames as the package's frame keys have runs.
 A timed run keeps only the last 16 frames, since a whole video would take up to 100 GB at
 4K. It must match its own row's validated run in those frames, in 512 words sampled from
 every frame, and in its draw count. Damage that misses both the samples and the last 16
 frames would pass a timed run, but not the validated one.
+
+The new core's validated run is compared with `draw` pixel by pixel while both render: today's
+program writes its frames into a pipe. `difference` has the frames and pixels that differ,
+the largest channel difference, and how many pixels differ by at least 2, 5 and 17. It is a
+report and fails nothing: the new 2D nodes need not match today's bytes. The core's rows
+must match each other's bytes, whatever their settings.
 
 ## Reading the numbers
 
@@ -52,7 +66,7 @@ frames would pass a timed run, but not the validated one.
 - Driver allocations and frees are counted after that, over the whole process, by a
   definition of the two Vulkan calls that stands in front of the loader's (Linux only).
 - Medians come with their range over six blocks. The leading shot rotates and the row
-  order alternates.
+  order is balanced.
 - `cpu_by_thread` is in every run, timed ones included: the busiest thread's CPU time per
   delivered frame, with the copy into the program's memory taken out and given beside it
   ([rate.md](rate.md#which-thread)). Under 0.33 ms is what 3,000 frames a second needs.
@@ -63,6 +77,11 @@ frames would pass a timed run, but not the validated one.
   counted at the timed copies' mean; `copies_timed` says how many were. The device keeps
   timestamps for 256 submissions, so timing every copy of a long stretch would push out
   those of the frames drawn behind it.
+- `loop_cpu_by_kind`, from the profile, is what a new, a held and a repeated frame cost the
+  scheduler, the pool and the stream's thread: their clocks, read at every delivery and
+  split like `by_kind`. The frames in flight blur each change of kind by a window, so read it
+  from a small window or a video of long holds. `loop_cpu_by_quarter` is the same over each
+  quarter of the video, where a cost that grows with the job's length shows.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
 
