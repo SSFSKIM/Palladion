@@ -33,8 +33,8 @@ Built, not on `main`:
 
 Open, in this order:
 
-- [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). It freezes after `graph-cost` on the mini.
-- [ ] `M3` part 2: the reuse and other-frames arms on the GPUs (#717, in the forty-fifth landing, after its run on the mini; the comparison is a library, `pld_graph_reuse_check`, that `N4` and `N5` run on their own forms); `graph-check` on `linux` follows as a row of its own ("Smaller open rows"). After `C`, and on `main` before `N5`'s first fused form over a 3D view: with #656 the frame loop decides frame by frame whether a product is read, published or kept, and until these arms exist only whole-video hashes on two scenes check that the choice changes no picture.
+- [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). For the forty-seventh landing, on the forty-sixth's tree. Measured on the L4 alone, where no sample waited for room; the first timed run on the mini shows whether one does there.
+- [ ] `M3` part 2: the reuse and other-frames arms on the GPUs (#717, in the forty-fifth landing: passed on the L4, its Metal run is in that landing's checks; the comparison is a library, `pld_graph_reuse_check`, that `N4` and `N5` run on their own forms); `graph-check` on `linux` follows as a row of its own ("Smaller open rows"). After `C`, and on `main` before `N5`'s first fused form over a 3D view: with #656 the frame loop decides frame by frame whether a product is read, published or kept, and until these arms exist only whole-video hashes on two scenes check that the choice changes no picture.
 - [ ] A unit may write several products: the first part of "Publishing inside the frame's unit", and what `D` builds on.
 - [ ] `D`, kept entries ("Kept entries"): its measurement, then the rest. The form is accepted; no code yet. Its second user is the blurred pictures of `C2`'s paint and effects design, so it no longer waits for `N5`'s child `R`.
 - [ ] The rest of "Publishing inside the frame's unit", whose tests use part 2's comparison.
