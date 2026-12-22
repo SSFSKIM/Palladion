@@ -156,7 +156,7 @@ Frame count(const std::shared_ptr<const scene::FrameDescription>& desc, int w, i
   return f;
 }
 
-void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr<Frame>,17>& ring) {
+void report(int pos, bool held, int width, const Frame& f, const std::array<std::shared_ptr<Frame>,17>& ring) {
   const auto& last = ring[(pos+16) % 17];
   const size_t n = f.draws.size(), prev = last ? last->draws.size() : 0;
   const size_t keep = last ? &f == last.get() ? n : retained(last->draws, f.draws) : 0;
@@ -170,6 +170,7 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
             << ',' << f.raw << ',' << f.live;
   for (int lag : lags) {
     size_t changed = 0, erased = 0;
+    uint64_t bands = 0;
     size_t lists = 0, list_work = 0, input_work = 0, byte_work = 0, geometry_work = 0;
     bool allgeo = pos >= lag;
     size_t same = 0, exact = 0, solids = 0, geo = 0;
@@ -180,6 +181,8 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
         if (&tile != prior.tiles[i].get() && tile.bytes != prior.tiles[i]->bytes) {
           ++changed;
           erased += tile.colors.empty();
+          // Four rows of 16px tiles per 64px coding band, including the clipped last band.
+          bands |= uint64_t{1} << (i / (width / 16) / 4);
         }
         if (tile.colors.empty() && !prior.tiles[i]->colors.empty()) allgeo = false;
         if (tile.colors.empty()) continue;  // empty wins before the reuse test
@@ -203,7 +206,8 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
       }
     }
     std::cout << ',' << geo << ',' << same << ',' << exact << ',' << solids
-              << ',' << lists << ',' << list_work << ',' << geometry_work << ',' << input_work << ',' << byte_work << ',' << allgeo << ',' << changed << ',' << erased;
+              << ',' << lists << ',' << list_work << ',' << geometry_work << ',' << input_work << ',' << byte_work
+              << ',' << allgeo << ',' << changed << ',' << erased << ',' << bands;
   }
   std::cout << '\n';
 }
@@ -225,7 +229,8 @@ int main(int argc, char** argv) try {
   ir::Hash digest{};
   std::cout << "frame,held,draws,prev,keep,tiles,empty,solid,visible,vprev,vkeep,gonly,vgonly,raw,live";
   for (int lag : lags) std::cout << ",geo" << lag << ",input" << lag << ",bytes" << lag << ",solidbytes" << lag
-      << ",list" << lag << ",listwork" << lag << ",geowork" << lag << ",inputwork" << lag << ",bytework" << lag << ",allgeo" << lag << ",changed" << lag << ",erased" << lag;
+      << ",list" << lag << ",listwork" << lag << ",geowork" << lag << ",inputwork" << lag << ",bytework" << lag
+      << ",allgeo" << lag << ",changed" << lag << ",erased" << lag << ",bands" << lag;
   std::cout << '\n';
   for (int i = 0; i < frames; ++i) {
     std::string key;
@@ -239,7 +244,7 @@ int main(int argc, char** argv) try {
     if (held && desc->digest == digest) f = last;
     else f = std::make_shared<Frame>(count(desc, width, width * 9 / 16, exec, resources, last.get(),
                                           i == 0 || i == 1 || i == 17 || i == frames-1));
-    report(i, held, *f, ring);
+    report(i, held, width, *f, ring);
     previous = key;
     digest = desc->digest;
   }
