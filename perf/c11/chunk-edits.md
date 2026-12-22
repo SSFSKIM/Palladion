@@ -5,9 +5,8 @@ are found again right after it: 6,110 of 36,312 frames are encoded
 again, and none of them is new. With fixed cuts it would be 33,912.
 
 **An ordinary edit costs 1.23 times its new frames.** 17,139 of 35,913
-frames are new and 21,163 are encoded. Most of the surplus is in edits
-that touch many short moments. A few changed frames in every chunk
-encode the whole video.
+frames are new and 21,163 are encoded. One edit makes 1,182 of the
+4,024 extra frames: a halo that returns nine times, a few frames each.
 
 `palladion master` keeps a finished video in chunks and encodes only
 the ones whose frames changed (C7, `cpp/media/include/palladion/media/chunks.h`).
