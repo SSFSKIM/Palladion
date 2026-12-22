@@ -157,7 +157,7 @@ class Registry : public RegistryContent {
   /// component no record size, or is in stream memory. A surface form's components are the surface's planes, in order: a
   /// texture, or linear bytes.
   bool add_form(Form f, std::string* error = nullptr);
-  /// A fused form: refused when its id is empty or taken, its chain has fewer than two links, a link names a kind not
+  /// A fused form: refused when its id is empty or taken, it both writes ids and is without them, its chain has fewer than two links, a link names a kind not
   /// registered, or a group with no member and names none (ChainLink::member), it runs on no class, a link after the
   /// first names a port its kind has not or a port reading other frames (same-frame lists need one step or an explicit reduction), a link's `absent` names a
   /// port its kind has not, the port it reads the chain on or one that cannot be absent, it declares a pipeline from

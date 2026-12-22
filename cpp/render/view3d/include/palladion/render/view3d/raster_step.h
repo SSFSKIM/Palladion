@@ -1,0 +1,33 @@
+// The opaque raster of one step of a view, for a fused form whose first link is engine.view3d's opaque member and whose
+// own kernel reads the four samples of a pixel: the member's raster pass, over the same records and meshes and through
+// the same shaders, without the draw numbers and the depth that only the member's resolve reads. Clearing the colour to
+// the step's background says what the draw numbers did, where nothing is drawn.
+#pragma once
+#include <string>
+#include <vector>
+
+#include "palladion/graph/exec.h"
+#include "palladion/render/view3d/view.h"
+
+namespace palladion::render::view3d::raster_step {
+
+/// The form's own first slots, and the index of the raster among them: RGBA16Float at 4x, RGB the colour as halves,
+/// alpha 1 where it is radiance and 0 where it is display-linear, the background included.
+std::vector<graph::SlotTemplate> slots(gpu::DeviceClass);
+inline constexpr std::uint32_t kSlots = 4, kColor = 2;
+/// The pass that draws it, and its pipeline.
+graph::PassTemplate pass(gpu::DeviceClass);
+gpu::RenderPipelineDesc pipeline(std::string label);
+
+/// Each context is the form's own, its first node the view's.
+///
+/// Whether the frame is one the member takes: nothing translucent and no glyph. Recorded in `misfit` where it is not.
+bool fits(const graph::FitContext&);
+/// The work counts of `pass`, on a frame that fits.
+std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::uint32_t height);
+/// The bytes of the slots, or why this frame's view cannot be drawn. No counts.
+graph::Sizes sizes(const graph::SizeContext&);
+void upload(const graph::CpuContext&);
+void record(graph::RecordContext&, gpu::Pipeline* pipeline);
+
+}  // namespace palladion::render::view3d::raster_step

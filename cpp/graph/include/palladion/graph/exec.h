@@ -890,12 +890,12 @@ struct ChainLink {
   std::string member = {};
   bool operator==(const ChainLink&) const = default;
 };
-///
-/// Its bits are the chain's because no module on either side contracts (the noContract mark). A module without the mark
-/// is admitted where the form and the member a link names both run it: the same code, compared by its content and never
-/// by its name, from the same entry points. That work is not fused, only its product is read by another kernel, and
-/// what the driver made of it stands. The state around it may differ (a target less), so the form's own byte test
-/// against the chain covers it on each device.
+/// A fused form's bits are the chain's, because no module on either side contracts (the noContract mark). A module
+/// without the mark is admitted where the form and the member a link names both run it: the same code, compared by its
+/// content and never by its name, from the same entry points. That work is not fused, only its product is read by
+/// another kernel. A driver may still compile it otherwise for other render state around it (a target less), and
+/// Vulkan promises no equal positions across pipelines but for outputs marked Invariant: so the claim rests on the
+/// form's byte test against the chain, which a gate job runs on each driver.
 struct FusedForm {
   std::string id;
   std::vector<ChainLink> chain;  // two or more
@@ -903,6 +903,7 @@ struct FusedForm {
   bool ids = false;  // writes the ids port of each link that has one, when it is demanded
   /// Matches only where the ids of no link are demanded. For a form without `ids` whose first links do much of a frame's
   /// work: their ids would be made beside it by running that work again (instance.h), where the chain does it once.
+  /// Not with `ids`.
   bool without_ids = false;
   Executable exec;
   /// Nonzero: an ordered reduction, not a chain. Two declarations (producer, consumer);

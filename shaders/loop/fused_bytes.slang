@@ -16,7 +16,7 @@ struct FusedBytesPush {
     uint flags;
     uint records;
     uint pad;
-    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Backdrop> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
 };

@@ -291,6 +291,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   if (f.id.empty()) return fail(error, "a fused form with an empty id");
   const std::string who = "fused form '" + f.id + "'";
   if (fused_.count(f.id)) return fail(error, who + " is registered already");
+  if (f.ids && f.without_ids) return fail(error, who + " writes ids (ids) and matches only where none are demanded (without_ids)");
   if (f.chain.size() < 2) return fail(error, who + " has a chain of fewer than two links");
   if (f.reduction_steps && (f.reduction_steps < 2 || f.chain.size() != 2))
     return fail(error, who + ": a reduction needs a producer, a consumer and at least two steps");

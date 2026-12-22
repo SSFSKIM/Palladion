@@ -17,9 +17,10 @@
 //     is read at an offset; otherwise Local. A Shared product is materialised when the answer is to read it or to
 //     produce and publish it; where the answer is to produce and keep it, it is elided when a match the instance takes
 //     covers it, and is otherwise a frame-local slot of the host's recording. A Local product is elided exactly when a
-//     match the instance takes covers it. A demand for ids changes none of this: a node's ids are made in the host
-//     frame's own recording, by the production that writes its main product there, or else by one more production of
-//     the node whose main product goes unused (instance.h).
+//     match the instance takes covers it. A demand for ids changes none of this, but for a fused form that says it is
+//     without ids (FusedForm::without_ids), which such a frame does not take; the chain gives the same bytes. A node's
+//     ids are made in the host frame's own recording, by the production that writes its main product there, or else by
+//     one more production of the node whose main product goes unused (instance.h).
 //
 // Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
 // elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the

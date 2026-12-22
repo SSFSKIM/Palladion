@@ -723,6 +723,16 @@ TEST(AbsentInputs, AFlatFormMatchesOnlyTheFrameWithNoView) {
   }
 }
 
+TEST(AbsentInputs, AFormThatWritesIdsIsNotWithoutThem) {
+  World w(true);
+  FusedForm f = reading("t.flat", flat_chain({0}), nothing);
+  ASSERT_TRUE(f.ids);
+  f.without_ids = true;
+  std::string e;
+  EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
+  EXPECT_NE(e.find("without_ids"), std::string::npos) << e;
+}
+
 // A form that says so is matched only where no link's ids are asked for: made beside it, they would run its first
 // links' work a second time.
 TEST(AbsentInputs, AFormWithoutIdsIsNoMatchWhereALinksIdsAreDemanded) {

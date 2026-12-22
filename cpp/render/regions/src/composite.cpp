@@ -471,6 +471,12 @@ std::vector<UseTemplate> uses(U slot) {
   return out;
 }
 
+std::vector<UseTemplate> raster_uses(U slot, SlotRef raster, U link) {
+  return {{SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute},
+          {raster, gpu::Access::Read, gpu::kStageCompute},
+          {SlotRef::input(1, 0, SlotRef::kAll, Port::Main, link), gpu::Access::Read, gpu::kStageCompute}};
+}
+
 Sizes sizes(const SizeContext& c) {
   const auto* frame = static_cast<const CompositeFrame*>(c.frame);
   Sizes s;
@@ -499,6 +505,20 @@ Inputs inputs(const RecordContext& c, const gpu::PassEncoder& e) {
     p.samples = e.address(c.uses[Store][0]);
     p.records = store_records(c, Store);
   }
+  if (!c.uses[Overlay].empty()) {
+    p.flags |= HasOverlay;
+    p.overlay = e.address(c.uses[Overlay][0]);
+  }
+  return p;
+}
+
+Inputs raster_inputs(const RecordContext& c, const gpu::PassEncoder& e) {
+  enum : U { Tables, Raster, Overlay };
+  static_assert(Overlay + 1 == kRasterUses);
+  Inputs p;
+  p.tables = e.address(c.uses[Tables][0]);
+  p.flags = static_cast<const CompositeFrame*>(c.frame)->view() << kViewShift | HasView;
+  p.ow = e.handle(c.uses[Raster][0]);
   if (!c.uses[Overlay].empty()) {
     p.flags |= HasOverlay;
     p.overlay = e.address(c.uses[Overlay][0]);

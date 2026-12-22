@@ -8,7 +8,7 @@ struct FusedPlanesPush {
     uint chunk;
     uint flags;
     uint records;
-    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Backdrop> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
     DescriptorHandle<RWTexture2D<float>> luma;

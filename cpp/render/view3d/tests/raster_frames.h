@@ -1,0 +1,333 @@
+// One frame of a small scene through the graph, from the description to an output kind's bytes, for the tests of the
+// forms that read a view's raster (raster_outputs.h). The view, the composite and the output kinds are the production
+// ones; the overlay is a fixture kernel whose records take every branch of the composite's arithmetic.
+#pragma once
+#include <flatbuffers/flatbuffers.h>
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <set>
+
+#include "output_planes.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+#include "palladion/render/loop/fused_outputs.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/counters.h"
+#include "palladion/render/view3d/raster_outputs.h"
+#include "scratch.h"
+#include "store.h"
+
+namespace palladion::render::view3d::raster_test {
+
+using namespace graph;
+using loop::FusedOutput;
+using U = std::uint32_t;
+using A = std::uint64_t;
+constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
+
+struct OverlayPush {
+  A records;
+  U width, height;
+};
+static_assert(sizeof(OverlayPush) == loop::check::push::check::gOverlay::size);
+
+inline void register_overlay(Registry& r) {
+  Implementation i;
+  i.kind = "engine.overlay2d";
+  i.id = "check.csOverlay";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {regions::kOverlay, kIds, {}};
+  const auto m = loop::check::check();
+  i.exec.modules = {m};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{m, "csOverlay", i.id}};
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    Fragment f;
+    PassTemplate p;
+    p.name = "overlay";
+    p.cost = loop::test::fixture_cost(pc);
+    p.uses = {{SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
+    if (nodes.front().ids) p.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  i.exec.record = [](RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const OverlayPush p{e->address(c.uses[0][0]), c.width, c.height};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  std::string why;
+  ASSERT_TRUE(r.add_implementation(i, &why)) << why;
+  for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
+}
+
+/// The production registry of an engine, with engine.out.surface's two planes or its linear one, each written to
+/// Readback memory. `raster`: with the forms under test.
+inline std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool raster = true) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  register_view3d(r);
+  regions::register_composite(r);
+  regions::register_composite_views(r);
+  loop::register_output_forms(r);
+  loop::test::register_readback_forms(r);
+  register_overlay(r);
+  std::string why;
+  const auto add = [&](const Implementation& i) {
+    EXPECT_TRUE(r.add_implementation(i, &why)) << why;
+    for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
+  };
+  const Implementation surface = linear ? loop::test::linear_check() : loop::test::planes_check();
+  add(loop::output_implementation_of(OutputKind::Rgba8));
+  add(loop::output_implementation_of(OutputKind::Nv12));
+  add(surface);
+  for (FusedOutput o : {FusedOutput::Rgba8, FusedOutput::Nv12, linear ? FusedOutput::Linear : FusedOutput::Planes}) {
+    const auto form = [&](FusedForm f, U link, U passes) {
+      if (kind_of(o) == OutputKind::Surface) f.chain.back().group = surface.id;
+      if (o == FusedOutput::Planes) f.exec = loop::test::captured(std::move(f.exec), f.id, link, passes);
+      EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
+    };
+    FusedForm two = loop::fused_output(o);
+    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+    form(std::move(two), 1, 1);
+    for (auto cls : kClasses)
+      if (raster) form(raster_output(o, cls), 2, 2);
+  }
+  auto snapshot = r.freeze(&why);
+  EXPECT_TRUE(snapshot) << why;
+  return snapshot;
+}
+
+/// The scene's meshes, by hash: a cube of 24 vertices with its faces' normals, a fan of slivers that leaves most
+/// pixels it touches an edge, and hills of 28,800 triangles, several to a pixel at the test's extents.
+struct Meshes {
+  std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
+  ir::Hash cube, fan, hills;
+  Meshes() {
+    std::vector<double> p, n;
+    std::vector<U> at;
+    for (int axis = 0; axis < 3; ++axis)
+      for (const double side : {-1., 1.}) {
+        const U first = U(p.size() / 3);
+        for (const auto& [a, b] : {std::pair{-1., -1.}, {1., -1.}, {1., 1.}, {-1., 1.}}) {
+          double v[3];
+          v[axis] = side;
+          v[(axis + 1) % 3] = a * side;
+          v[(axis + 2) % 3] = b;
+          for (int k = 0; k < 3; ++k) p.push_back(v[k]), n.push_back(k == axis ? side : 0);
+        }
+        for (U k : {0, 1, 2, 0, 2, 3}) at.push_back(first + k);
+      }
+    cube = add(p, n, at);
+    p.clear(), at.clear();
+    for (U k = 0; k < 40; ++k) {
+      const double a = k * .157, w = .035;
+      for (double x : {0., 0., 0., std::cos(a), std::sin(a), 0., std::cos(a + w), std::sin(a + w), 0.}) p.push_back(x);
+      for (U i = 0; i < 3; ++i) at.push_back(3 * k + i);
+    }
+    fan = add(p, {}, at);
+    p.clear(), at.clear();
+    constexpr U side = 121;
+    for (U y = 0; y < side; ++y)
+      for (U x = 0; x < side; ++x) {
+        const double u = x / 60. - 1, v = y / 60. - 1;
+        for (double q : {u, v, .12 * std::sin(17 * u) * std::cos(13 * v) + .02 * std::sin(91 * u * v)}) p.push_back(q);
+        const U i = y * side + x;
+        if (x + 1 < side && y + 1 < side)
+          for (U q : {i, i + 1, i + side + 1, i, i + side + 1, i + side}) at.push_back(q);
+      }
+    hills = add(p, {}, at);
+  }
+  std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
+
+ private:
+  ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    const auto h = ir::blake3(b);
+    bytes[h].assign(b.begin(), b.end());
+    return h;
+  }
+};
+
+struct Scene {
+  bool overlay = false, translucent = false, empty = false, hills = false;
+  float camera = 0;  // where the camera is on its way
+  U steps = 1;
+};
+
+/// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
+/// no half holds exactly.
+inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Scene& scene, U width, U height) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = {.13f, .27f, .41f};
+  v.frame_size = {8.f * float(width) / float(height), 8.f};
+  for (U k = 0; k < scene.steps; ++k)
+    v.steps.push_back({{std::cos(scene.camera), 0, std::sin(scene.camera), 0, 0, 1, 0, 0, -std::sin(scene.camera), 0,
+                        std::cos(scene.camera), 0, .01f * float(k) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+  b.view(v);
+  b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
+  b.environment({.05f, .06f, .08f});
+  const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
+                       float mirror = 1, bool translucent = false) {
+    scene::Draw3 d;
+    const float c = std::cos(turn) * size, s = std::sin(turn) * size;
+    d.mesh = mesh;
+    d.model = {{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
+    d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
+    d.material = {colour, lit ? .3f : 0.f, .45f, {}};
+    d.double_sided = mesh == meshes.fan;
+    d.translucent = translucent;
+    d.entity = U(1 + x * 7 + 50);
+    b.draw3(d);
+  };
+  if (!scene.empty) {
+    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {.8f, .3f, .2f, 1});
+    put(meshes.cube, 1.1f, -.6f, -.7f, 1.4f, 1.1f, true, {.2f, .7f, .4f, 1}, -1);
+    put(meshes.fan, 0, 0, 1.2f, 3.1f, .2f, false, {.95f, .85f, .1f, 1});
+    put(meshes.fan, .3f, .2f, .9f, 2.7f, .5f, true, {.4f, .5f, .9f, 1});
+    put(meshes.cube, 4.6f, 1.9f, .2f, 1.1f, .8f, false, {.15f, .35f, .75f, 1});
+  }
+  if (scene.hills) put(meshes.hills, .2f, -.3f, -1, 4.4f, .15f, true, {.7f, .65f, .5f, 1});
+  if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
+  if (scene.overlay)
+    for (U k = 0; k < scene.steps; ++k) b.overlay_step({scene::Draw2{}});
+  return b.finish();
+}
+
+/// What a frame is asked for beside its description.
+struct Ask {
+  FusedOutput form = FusedOutput::Rgba8;
+  U width = 128, height = 72, steps = 1;
+  A dispatch_ns = 0;
+  bool fused = true;  // off: every link by itself
+  bool ids = false;
+  const char* transform = "AgX";
+  std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
+};
+
+/// Holds everything an instance points into.
+struct Frame {
+  std::optional<ResolvedPreset> preset;
+  BuildResult built;
+  Canonical canon;
+  Lowered lowered;
+  std::shared_ptr<const regions::FrameContext> data;
+  std::unique_ptr<LocalResolver> resolver;
+  LocalCapacityTable capacities;
+  InstanceContext ctx;
+  Instantiated inst;
+
+  std::multiset<std::string> ran() const {
+    std::multiset<std::string> out;
+    for (const Unit& u : inst.instance->units) {
+      std::set<U> works;
+      for (const PassSite& s : u.passes)
+        if (s.kind == PassSite::Kind::Work && works.insert(s.work).second) out.insert(inst.instance->works[s.work].implementation);
+    }
+    return out;
+  }
+};
+
+inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, const std::shared_ptr<const Pipelines>& pl,
+                              const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, TestStore& store,
+                              const Ask& ask, Frame& f) {
+  auto p = builtin_preset("preview", *reg);
+  ASSERT_TRUE(p);
+  p->settings->output_width = ask.width;
+  p->settings->output_height = ask.height;
+  p->settings->shutter_steps = ask.steps;
+  p->settings->samples_3d = 4;
+  p->settings->view_transform = ask.transform;
+  const auto tune = [&](const char* name, A value) {
+    std::erase_if(p->tuning->entries, [&](const auto& e) { return e->name == name; });
+    auto t = std::make_unique<schema::TuningEntryT>();
+    t->name = name;
+    t->value = value;
+    p->tuning->entries.push_back(std::move(t));
+  };
+  if (ask.dispatch_ns) tune("dispatch_ns", ask.dispatch_ns);
+  tune("unfused", !ask.fused);
+  std::string why;
+  f.preset = resolve_preset(*p, *reg, d.deviceClass(), d.facts(), &why);
+  ASSERT_TRUE(f.preset) << why;
+  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids});
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
+  f.canon = canonical(*f.built.graph);
+  f.lowered = lower(f.canon.shape, *f.preset, *reg);
+  ASSERT_TRUE(f.lowered.plan) << f.lowered.error;
+  const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+  regions::Producers producers;
+  producers.view = std::make_shared<const FrameData>(desc, *p->settings, resources, store);
+  f.data = std::make_shared<const regions::FrameContext>(desc, *p->settings, resources, producers);
+  f.resolver = std::make_unique<LocalResolver>(d, d.derivedBudget());
+  f.resolver->policy = ask.store;
+  // Every pixel may be an edge: the stored view needs no second attempt.
+  const std::string view = view_implementation(d.deviceClass(), CountLinks::Granted);
+  for (const std::string& member : {view, view + ".opaque"})
+    f.capacities.learn({"engine.view3d", member, "edges", f.preset->key}, A(ask.width) * ask.height);
+  f.ctx.graph = &*f.built.graph;
+  f.ctx.canonical = &f.canon;
+  f.ctx.plan = f.lowered.plan.get();
+  f.ctx.registry = reg;
+  f.ctx.preset = &*f.preset;
+  f.ctx.resolver = f.resolver.get();
+  f.ctx.capacities = &f.capacities;
+  f.ctx.pipelines = pl;
+  f.ctx.device = &d;
+  f.ctx.frame = f.data->context();
+  f.ctx.count_dispatches = true;
+  f.inst = instantiate(f.ctx);
+  ASSERT_TRUE(f.inst.instance) << f.inst.error;
+}
+
+/// Records and submits every unit; `out` gets the last Readback slot that a pass of the output kind or its form wrote.
+inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
+                regions::ProducerCounts* counts = nullptr) {
+  const regions::CounterScope scope(counts);
+  std::string why;
+  for (U n = 0; n < f.inst.instance->units.size(); ++n) {
+    const Unit& unit = f.inst.instance->units[n];
+    auto a = testing::serial_admit(d, unit.reservation);
+    ASSERT_TRUE(a.frame) << a.what;
+    ASSERT_TRUE(prepare(*f.inst.instance, n, *a.frame, f.ctx, &why)) << why;
+    auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+    ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
+    ASSERT_TRUE(record(*f.inst.instance, n, *rec, d, f.ctx, &why)) << why;
+    bool again = false;
+    rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
+      if (trace) return;
+      for (const auto& j : unit.judged)
+        if (j.segment == event.segment()) again |= judge(*f.inst.instance, n, event.segment(), *raw).retry;
+      for (U i = 0; i < unit.slots.size(); ++i) {
+        if (unit.graph.slots[i].memory != gpu::Memory::Readback || unit.slots[i].role != SlotSite::Role::Product) continue;
+        const auto bytes = raw->readback(i);
+        if (!bytes.empty()) out.assign(reinterpret_cast<const std::uint8_t*>(bytes.data()), reinterpret_cast<const std::uint8_t*>(bytes.data()) + bytes.size());
+      }
+    });
+    std::vector<gpu::SegmentRef> segs;
+    for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
+    const auto serial = d.submit(segs);
+    ASSERT_NE(serial, 0u) << rec->refusal();
+    if (trace) trace->completeAll();
+    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
+    a.frame->release();
+    d.reclaim();
+  }
+}
+
+}  // namespace palladion::render::view3d::raster_test

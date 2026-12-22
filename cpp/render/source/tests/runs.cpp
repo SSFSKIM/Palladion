@@ -20,6 +20,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
 
@@ -44,6 +45,7 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
   overlay2d::register_overlay2d(registry);
   loop::register_output_kinds(registry);
   loop::register_fused_outputs(registry);
+  view3d::register_raster_outputs(registry);
   job.registry = registry.freeze();
   auto preset = graph::builtin_preset("preview", *job.registry).value();
   preset.settings->output_width = width;
