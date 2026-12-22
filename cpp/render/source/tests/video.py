@@ -103,7 +103,7 @@ def default_settings():
     """The first run's, a window of 16, the loop's planned default (twice a pool that leaves three CPUs) and beyond."""
     cpus = os.cpu_count() or 4
     planned = 2 * max(2, cpus - 3)
-    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS) for window in sorted({16, planned, 32}))]
+    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS, rate.AHEAD) for window in sorted({16, planned, 32}))]
 
 
 def nodes(row, kind):
@@ -142,7 +142,7 @@ def metrics(row, kind):
         result["loop_cpu_by_kind"] = {thread: {k: v["ms_per_frame"] for k, v in by_kind(ns, kind).items()}
                                       for thread, ns in at.items() if ns}
         result["loop_cpu_by_quarter"] = {thread: quarters(ns) for thread, ns in at.items() if ns}
-    result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms",
+    result.update({k: row[k] for k in ("live_frames", "frame_bytes_at_submission", "store_bytes_at_submission", "queue_ms", "ahead",
                                       "gpu_gap_ns", "frame_gpu_ns", "estimated_unit_ns", "frame_budget_bytes")
                    if k in row})
     if row["mode"] == "profile" and row["arm"] == "legacy":
@@ -207,7 +207,7 @@ def main():
     parser.add_argument("--frames", type=int, help="only the first frames of each shot: a check, not a video")
     parser.add_argument("--blocks", type=int, default=6, help="at least this many, rounded up to balance the rows")
     parser.add_argument("--verify-only", action="store_true", help="no rate or profile runs")
-    parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS]",
+    parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
     parser.add_argument("--functions", nargs="+", choices=list(FUNCTIONS), default=["core"],

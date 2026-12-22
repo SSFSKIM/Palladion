@@ -234,7 +234,7 @@ class Facts {
     // is made again, so an attempt keeps its last.
     options.heldSlotOf = [this](const graph::Unit& unit, std::uint32_t chosen) {
       std::lock_guard l(m_);
-      shown_[std::this_thread::get_id()] = Output{unit.recycling.views, unit.recycling.declined, needed(unit)};
+      shown_[std::this_thread::get_id()] = Output{unit.recycling.views, folds(unit), unit.recycling.declined, needed(unit)};
       return chosen;
     };
     options.onOutputSlots = [this](loop::AttemptId att, std::uint32_t round, const auto&) {
@@ -270,7 +270,7 @@ class Facts {
   std::uint64_t peakFrame() const { return frame_; }
   std::string json(std::uint32_t count, std::uint64_t alone) const {
     std::size_t fewest = SIZE_MAX, most = 0;
-    std::uint32_t leastViews = UINT32_MAX, mostViews = 0;
+    std::uint32_t leastViews = UINT32_MAX, mostViews = 0, leastFolds = UINT32_MAX, mostFolds = 0;
     std::string declined;
     std::map<std::string, std::uint64_t> verdicts;
     for (const auto& [pos, attempts] : units_) {
@@ -279,13 +279,14 @@ class Facts {
       const auto output = outputs_.find(att);
       if (output == outputs_.end()) throw std::runtime_error("a delivered frame's output unit was not observed");
       leastViews = std::min(leastViews, output->second.views), mostViews = std::max(mostViews, output->second.views);
+      leastFolds = std::min(leastFolds, output->second.folds), mostFolds = std::max(mostFolds, output->second.folds);
       if (declined.empty()) declined = output->second.declined;
       for (const auto& [verdict, n] : output->second.needed) verdicts[verdict] += n;
     }
     if (units_.size() != count) throw std::runtime_error("a delivered frame was not observed");
     std::ostringstream o;
     o << ",\"units\":[" << fewest << ',' << most << "],\"recycled_views\":[" << leastViews << ',' << mostViews
-      << "],\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
+      << "],\"fold_passes\":[" << leastFolds << ',' << mostFolds << "],\"recycling_declined\":" << std::quoted(declined) << ",\"needed\":{";
     const char* comma = "";
     for (const auto& [verdict, n] : verdicts) o << std::exchange(comma, ",") << std::quoted(verdict) << ':' << n;
     o << "},\"live_frames\":{\"peak\":" << live_ << ",\"mean\":" << double(liveSum_) / double(submissions_)
@@ -304,8 +305,17 @@ class Facts {
       for (const auto& in : unit.needed) ++verdicts[name(in.verdict)];
     return verdicts;
   }
+  // The passes in which the composite adds up the shutter steps' views: one a step, or one for several steps. A pass
+  // cut into row bands counts once.
+  static std::uint32_t folds(const graph::Unit& unit) {
+    std::set<std::string> found;
+    for (const auto& label : unit.labels.passes)
+      if (const auto at = label.find("compose."); at != std::string::npos)
+        found.insert(label.substr(at, label.find_first_not_of("0123456789", at + 8) - at));
+    return std::uint32_t(found.size());
+  }
   struct Output {
-    std::uint32_t views = 0;
+    std::uint32_t views = 0, folds = 0;
     std::string declined;
     std::map<std::string, std::uint64_t> needed;
   };
@@ -357,7 +367,7 @@ class EngineThreads {
 inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr<const scene::OpenedScene>& scene,
                 std::uint32_t first, const media::VideoFormat& format, const std::filesystem::path& output,
                 std::string_view asked, std::string_view arm, std::uint32_t pool,
-                std::uint32_t window, std::uint32_t queueMs) {
+                std::uint32_t window, std::uint32_t queueMs, std::uint32_t ahead) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string_view mode = passes ? "profile" : asked;
   // Twice what a job holds at once, so that no measured frame is the first to ask for its memory.
@@ -390,6 +400,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
+  options.mastersAhead = ahead;
   std::optional<Facts> facts;
   if (mode == "verify" || mode == "profile") facts.emplace(device, options);
   std::optional<GpuTimes> gpu;
@@ -402,7 +413,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   LoopThreads names;
   Used used;
   loop::Engine engine(device, options);
-  names.engine_made(options.poolThreads);
+  names.engine_made(engine.poolThreads());
   if (facts) facts->attach(engine);
   auto submit = [&](std::uint32_t id, std::uint32_t start, std::uint32_t n, Capture& capture, std::uint32_t inFlight) {
     loop::EngineJob job = base;
@@ -468,7 +479,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   submit(2, first, count, measured, window);
   const auto after = counts();
   if (after.loadPauses) throw std::runtime_error("load guard interrupted measurement");
-  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs);
+  std::string extra = used.json() + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead);
   if (facts) extra += facts->json(count, alone);
   if (gpu) gpu->finish(), extra += gpu->json();
   if (nodes) extra += nodes->json(count);
@@ -478,7 +489,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     o << ",\"engine_cpu_ns\":[" << cpuAt[0] << ',' << cpuAt[1] << ',' << cpuAt[2] << ',' << cpuAt[3] << ']';
     extra += o.str();
   }
-  measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, options.poolThreads,
+  measured.write(output, mode, arm, scene->package_hash().hex(), device.facts().adapter, window, engine.poolThreads(),
                  gpu ? gpu->busy() : 0, after.retries - before.retries, extra);
 }
 
