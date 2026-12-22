@@ -928,9 +928,9 @@ class Pipelines {
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
   /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
   /// take a good part of a second over each. Where the host has no more threads to give, fewer make them all. The set is
-  /// the one a single thread makes. A refusal still names the first in the registry's order; none after it is started,
-  /// but those under way are finished, so the device may have counted more than one incident. What a creation throws
-  /// comes out of this call.
+  /// the one a single thread makes. A refusal still names the first in the registry's order; once it is seen no more are
+  /// started, but those under way are finished, so the device may have counted more than one incident. What a creation
+  /// throws comes out of this call.
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
                                                const Pipelines* base = nullptr, std::string* error = nullptr,
                                                std::uint32_t threads = 1);

@@ -1,6 +1,7 @@
 // How long the frame loop's pipelines take to make on a device. Once in a process, since a driver remembers them within
-// one, and with a cache of the driver's that is empty where the first time ever is asked for
-// (__GL_SHADER_DISK_CACHE_PATH on NVIDIA's).
+// one, and with a cache of the driver's that is empty where the first time ever is asked for: NVIDIA's is where
+// __GL_SHADER_DISK_CACHE_PATH says, Apple's for this program is the folder org.palladion.source-warm in
+// `getconf DARWIN_USER_CACHE_DIR`.
 //   pld-source-warm each | THREADS
 // each: one after another, the time of each, the slowest first. THREADS: all of them as the daemon makes them, on that
 // many. On the device that $PALLADION_GPU_ADAPTER names, or the default one.

@@ -82,13 +82,34 @@ LoopGpu& loop_gpu() {
   return g;
 }
 
+// Into the log: what the backend reported since it had counted `before` errors.
+void tell_errors(const gpu::Device& device, std::uint64_t before) {
+  int told = 0;
+  for (const gpu::Incident& i : device.errors(before).incidents)
+    if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
+}
+
+// Starts the pipelines, or starts them again where that failed: the driver's reason is in the log, since the request
+// that meets the failure may count its errors from after it.
 void warm(LoopGpu& g) {
+  if (g.pipelines.valid() && g.pipelines.wait_for(0s) == std::future_status::ready) try {
+      g.pipelines.get();
+    } catch (const std::exception&) {
+      g.pipelines = {};
+    }
   if (g.pipelines.valid()) return;
   g.pipelines = std::async(std::launch::async, [&g] {
     const auto start = std::chrono::steady_clock::now();
-    auto made = source::warm_pipelines(*g.registry, *g.device);
-    std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", made->size(), seconds_since(start));
-    return made;
+    const std::uint64_t before = g.device->errorCount();
+    try {
+      auto made = source::warm_pipelines(*g.registry, *g.device);
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", made->size(), seconds_since(start));
+      tell_errors(*g.device, before);
+      return made;
+    } catch (...) {
+      tell_errors(*g.device, before);
+      throw;
+    }
   });
 }
 
@@ -225,7 +246,7 @@ class LoopChunks final : public ChunkPath {
       g_.encoder.reset();  // one that failed takes no other stream
       if (g_.host && !g_.host->opened().empty()) g_.host.reset();
 #endif
-      tell_errors();
+      tell_errors(*g_.device, errors_);
       const std::string why = e.what(), job = a_.job;
       throw JobError(why.starts_with(job) ? why : job + ": " + why);
     }
@@ -254,11 +275,6 @@ class LoopChunks final : public ChunkPath {
     return media::streamSettings(o);
   }
 
-  void tell_errors() const {
-    int told = 0;
-    for (const gpu::Incident& i : g_.device->errors(errors_).incidents)
-      if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
-  }
   void refuse_on_errors() const {
     if (const std::uint32_t n = errors())
       throw JobError(std::string(a_.job) + ": the GPU backend reported " + std::to_string(n) +
@@ -290,12 +306,7 @@ class LoopChunks final : public ChunkPath {
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
     refuse_expression_surfaces(*a_.package.container().package());
     warm(g_);
-    try {
-      g_.pipelines.get();
-    } catch (...) {
-      g_.pipelines = {};  // the next request tries again
-      throw;
-    }
+    g_.pipelines.get();  // throws what the compile threw
     Making out;
     out.store = std::make_shared<source::PreloadedStore>(*g_.device);
     try {
