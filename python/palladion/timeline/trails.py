@@ -14,19 +14,25 @@ faded out and back in has the whole path.
 transform at that frame. So a group that moves carries the line drawn so far, and the next piece
 lands under the point.
 
-**The first sample.** A step clip's samples begin one frame after it starts. The first one drawn
-is therefore the point at the start (the tracker's own value there), in place of the point one
-frame later. A closed orbit then closes, and one vertex is lost.
+**The first sample.** A step clip's samples begin one frame after it starts, so the clip starts one
+frame before the trail does: its first sample is the point as the trail's first frame shows it. A
+trail there from frame 0 has no frame before. Its first sample is still the point at frame 0, taken
+at frame 1 in place of the point there, so a closed orbit closes and the line is seen from frame 2.
 
-**Cuts.** An instant change (`run_time=0`) of what the point reads lifts the pen. The trail is
-split there: a clip's last sample is taken before the changes at its end, and the next one starts
-after them, so neither piece holds the jump.
+**Cuts.** The pen is lifted where the point, or the trail's own place, may be put elsewhere at once:
+at an instant change (`run_time=0`), at the start of an animation that does not begin at the value
+it finds (`MoveAlongPath`), and at the end of one that gives the value back. The trail is split
+there: a clip's last sample is taken before the changes at its end, and the next one's first after
+them. Whether an animation begins where it finds the value is asked of its expression, for any
+values of what it reads (`_carries_on`); one that may not is split, and the two lines have round
+ends there, which draw the join the two would have had.
 
 **Boxes.** The engine joins the samples after every step is baked, so a step cannot wait for a
-trail's box. A group scaled about its centre needs just that: the trail's transform comes from the
-group's box, and the next sample from the transform. Two trackers step the box beside the
-samples, and every box read over a trail is written from them (`bind_boxes`): the upright box, in
-the trail's own axes, of all it has traced."""
+line's box. A group scaled about its centre needs just that: the trail's transform comes from the
+group's box, and the next sample from the transform. So two trackers step a box beside the samples,
+and each box read that a step waits for is written from them (`bind_boxes`): the upright box, in the
+trail's own axes, of all it has traced, or of the point alone for a line that dissolves. Every other
+read has the engine's own box of the line drawn. Before there is a line, both are the point."""
 
 from __future__ import annotations
 
@@ -52,8 +58,8 @@ class TraceNode(N.Path):
 
     components: tuple = ()
 
-    # what the compile puts under it, None outside a compile
-    samples = low = high = None
+    # what the compile puts under it, None outside a compile: the trackers of its box, and of its point
+    low = high = place = None
 
 
 class TraceRefused(DiagnosticError, NotImplementedError):
@@ -95,9 +101,12 @@ def emit(compiler) -> None:
     keyed = any(u.key is not None for u in ups)
     # After every other step of the frame, so a point is read where this frame shows it; and the
     # boxes before the samples, since a group's change reads the box where it starts.
-    box = N.Updater(key=(_FAR, 0) if keyed else None)
-    for k, h in enumerate(trails, 1):
-        _Tracing(compiler, h, box, N.Updater(key=(_FAR, k) if keyed else None)).write()
+    def updater(k):
+        return N.Updater(key=(_FAR, k) if keyed else None)
+
+    box, updaters, last = updater(0), [updater(k) for k in range(1, len(trails) + 1)], updater(len(trails) + 1)
+    for h, own in zip(trails, updaters):
+        _Tracing(compiler, h, box, own, last).write()
 
 
 def _tree(n) -> list:
@@ -115,8 +124,8 @@ def _on_scene(compiler, node) -> bool:
 class _Tracing:
     """One trail's intervals and clips."""
 
-    def __init__(self, compiler, handle, box, updater):
-        self.c, self.handle, self.box, self.updater = compiler, handle, box, updater
+    def __init__(self, compiler, handle, box, updater, last):
+        self.c, self.handle, self.box, self.updater, self.last = compiler, handle, box, updater, last
         self.node, self.site = handle.node, handle.node.site
         self.solved = compiler._frames(need=False)  # None: no solver, and a build has been refused
 
@@ -128,13 +137,15 @@ class _Tracing:
         reads = _reads(self.node.components)
         for r in reads:
             self.c._enroll(r.node)
-        points = [start, *self._cuts(reads, first, last), end]
-        low, high = self._tracker("TracedLow"), self._tracker("TracedHigh")
-        low.value, high.value = (_FAR, _FAR), (-_FAR, -_FAR)
-        self.node.add(low, high)
-        self.node.low, self.node.high, self.node.samples = low, high, None
+        cuts, sharp = self._cuts([*reads, *_reads(_world(self.node, (0, 12)))], first, last)
+        points = [start, *cuts, end]
+        low, high, place = self._tracker("TracedLow"), self._tracker("TracedHigh"), self._tracker("TracedPlace")
+        low.value, high.value, place.value = (_FAR, _FAR), (-_FAR, -_FAR), self.node.components
+        self.node.add(low, high, place)
+        self.node.low, self.node.high, self.node.place = low, high, place
         for k in range(len(points) - 1):
-            self._piece(points[k], points[k + 1], None if k == len(points) - 2 else end)
+            self._piece(points[k], points[k + 1], None if k == len(points) - 2 else end, k > 0 or first != 0,
+                        sharp)
 
     # -- when ---------------------------------------------------------------------------
     def _span(self):
@@ -199,18 +210,23 @@ class _Tracing:
                 return (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at
         return None
 
-    def _cuts(self, reads, first, last) -> list:
-        """The instants strictly inside the trace at which something the point reads is changed at once."""
+    def _cuts(self, reads, first, last) -> tuple:
+        """The instants strictly inside the trace at which something `reads` answer may be put
+        elsewhere at once, and whether each is an instant change (so no line goes on through it)."""
         if self.solved is None:
-            return []
-        found = {}
+            return [], True
+        found, sharp = {}, True
         for clip in _reached(self.c, reads)[0]:
-            if clip.interval.max != 0:
-                continue
             frames = self.c._interval_frames(clip.interval, self.solved)
-            if frames is not None and first < frames[0] < last:
-                found.setdefault(frames[0], (clip.interval.start, 0))
-        return [found[f] for f in sorted(found)]
+            if frames is None:
+                continue
+            iv, at_once = clip.interval, clip.interval.max == 0
+            for anchor, frame, cut in ((iv.start, frames[0], at_once or not _carries_on(clip, 0.0)),
+                                       (iv.end, frames[1], clip.release and not _carries_on(clip, 1.0))):
+                if cut and first < frame < last:
+                    found.setdefault(frame, (anchor, 0))
+                    sharp = sharp and at_once
+        return [found[f] for f in sorted(found)], sharp
 
     def _during(self, a, b):
         core = self.c.core
@@ -225,44 +241,54 @@ class _Tracing:
         t.site = self.site  # its provenance is the trail's, whichever line asked for the wire
         return t
 
-    def _piece(self, a, b, rest) -> None:
+    def _piece(self, a, b, rest, early: bool, sharp: bool) -> None:
         """The stretch from `a` to `b`. `rest`: where the trace ends, for a stretch before a
-        cut, so that a trail that dissolves goes on dissolving it."""
-        node, during = self.node, self._during(a, b)
+        cut, so that a trail that dissolves goes on dissolving it. `early`: there is a frame
+        before `a`, where its clip can start. `sharp`: no line goes on through a cut."""
+        node, core = self.node, self.c.core
+        during = self._during((a[0], T.Flicks(int(a[1]) - int(core.frame))), b) if early else self._during(a, b)
         holder = self._tracker("TracedPoint")
         there, x, y = _local(node, *node.components)
         holder.value = (x, y)
-        sound = X.logical_not(abs(_det(_world(node, (0, 1, 4, 5), captured=True))) < _FLAT)
 
-        def sample(s, before):
-            at_start = X.logical_and(s.elapsed < 1.5 * s.dt, sound)
-            keep = X.logical_or(at_start, X.logical_not(there))
-            return tuple(X.where(keep, p, q) for p, q in zip(before, (x, y)))
-
-        def step(tracker, fn, updater):
+        def step(tracker, fn, updater, during=during):
             self.c._exprs(tracker.step("value", fn, during=during, updater=updater, site=self.site))
 
-        step(holder, lambda s: sample(s, s.value), self.updater)
+        if early:
+            step(holder, lambda s: tuple(X.where(there, p, q) for p, q in zip((x, y), s.value)), self.updater)
+        else:
+            # The point as frame 0 shows it. A read that waits for a step later in the order is
+            # taken a frame back, as that frame shows it: `seen` names such a step, and is the point.
+            wait, seen = self._tracker("TracedWait"), self._tracker("TracedSeen")
+            step(wait, lambda s: tuple(s.value), self.last)
+            late = wait.read("value", 0) > _FAR
+            seen.value = tuple(X.where(late, 0.0, X.where(there, v, _FAR)) for v in (x, y))
+            node.add(wait, seen)
+            step(holder, lambda s: tuple(
+                X.where(X.logical_and(s.elapsed < 1.5 * s.dt, seen.read("value", 0) < _FAR / 2),
+                        seen.read("value", i), X.where(there, p, q))
+                for i, (p, q) in enumerate(zip((x, y), s.value))), self.updater)
+        keep = self._keep()
         # The box takes the last sample, which stands later in the order and so is read a frame
         # back, and this frame's point. Where a change that reads this box starts, that point is
         # read a frame back too, and the next frame's last sample makes it good.
         last = (holder.read("value", 0), holder.read("value", 1))
+        inside = self._during(a, b)
         for tracker, pick in ((node.low, X.minimum), (node.high, X.maximum)):
             step(tracker, lambda s, pick=pick: tuple(
-                pick(pick(p, q), r) for p, q, r in zip(s.value, sample(s, last), last)), self.box)
-        keep = self._keep()
+                X.where(there, p, q) if keep else pick(pick(v, X.where(there, p, q)), q)
+                for v, p, q in zip(s.value, (x, y), last)), self.box, inside)
         if keep and rest is not None:
-            holder.step("value", lambda s: tuple(s.value), during=self._during(b, rest), updater=self.updater,
-                        site=self.site)
-        line = N.StepTrail(holder, holder, keep=keep, join="round", type_name="TracedLine")
-        line.cap = node.cap
+            step(holder, lambda s: tuple(s.value), self.updater, self._during(b, rest))
+        line = N.StepTrail(holder, holder, keep=keep, join="round", cap="round", type_name="TracedLine")
+        if sharp:
+            line.cap = node.cap
         line.site = self.site
         for prop in _PAINT:  # the trail's own paint, as it changes
             n = getattr(type(node), prop).components
             v = tuple(node.read(prop, i) for i in range(n)) if node.clips(prop) else node.base(prop)
             setattr(line, prop, v[0] if isinstance(v, tuple) and n == 1 else v)
         node.add(line)
-        node.samples = node.samples or holder
 
     def _keep(self) -> int:
         from palladion.plot.trail import dissipation_keep
@@ -280,12 +306,42 @@ def _reads(exprs) -> list:
     return _read_targets([e for e in exprs if isinstance(e, X.Expr)])
 
 
+def _carries_on(clip, p: float) -> bool:
+    """Whether `clip`, at progress `p`, has the value it found, whatever that is and whatever
+    else it reads: its expression tried on arbitrary numbers."""
+    if clip.kind == "step":
+        return True
+    if clip.kind == "tween":
+        return p == 0.0 and (clip.additive or clip.start is N.FROM_CURRENT)
+    if clip.kind != "progress":
+        return False
+    rng = np.random.default_rng(7)
+    for _ in range(3):
+        given = {}
+
+        def number(e):
+            if e.op == ExprOp.Param and e.index == 0:
+                return p
+            if e.op in (ExprOp.Param, ExprOp.Read, ExprOp.Time):
+                return given.setdefault(id(e), float(rng.uniform(0.5, 2.0)))
+            return None
+
+        found = [given.setdefault(id(X.param(i + 1)), float(rng.uniform(0.5, 2.0))) for i in range(len(clip.expr))]
+        try:
+            got = [X._evaluate(e) for e in X.replace_leaves(clip.expr, number)]
+        except (TypeError, ValueError, ArithmeticError):
+            return False
+        if not np.allclose(got, found, rtol=0, atol=1e-7):
+            return False
+    return True
+
+
 def _reached(compiler, reads, captured: bool = False) -> tuple:
-    """`(clips, morphs)`: the clips the values of `reads` come from, each once, through every value
-    they read live (those a change captures at its start too, with `captured`), and the morphs
-    whose box they take."""
-    out, morphs, seen, stack = {}, {}, set(), list(reads)
-    lens = compiler.__dict__.get("lens")
+    """`(clips, morphs, seen)`: the clips the values of `reads` come from, each once, through
+    every value they read live (those a change captures at its start too, with `captured`), the
+    morphs whose box they take, and every read met, by its key."""
+    out, morphs, seen, stack, met = {}, {}, set(), list(reads), set()
+    lens = compiler.__dict__.get("lens") if compiler is not None else None
 
     def take(node, props) -> None:
         names = node.property_names().values()
@@ -306,6 +362,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
         r = stack.pop()
         if r.captured and not captured:
             continue
+        met.add(r._key())
         if r.channel == "property":
             take(r.node, (r.node.property_names().get(r.property),))
             continue
@@ -320,7 +377,7 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
                         morphs[id(m)] = m
                     take(m, _TRANSFORM + _SHAPE)
                     stack.extend(_reads([*_exprs_of(m, "points"), *_exprs_of(m, "components")]))
-    return list(out.values()), list(morphs.values())
+    return list(out.values()), list(morphs.values()), met
 
 
 def _exprs_of(node, name) -> tuple:
@@ -391,11 +448,11 @@ def _play_of(compiler, morph):
 
 # -- the box ------------------------------------------------------------------------------------
 def bind_boxes(root) -> None:
-    """Writes every box read over a trail from the trackers its tracing steps. Last of all the
-    writers: a read's frame (the camera's) and its node (a transform's) are settled by then."""
+    """Settles every box read over a trail (the module's docstring). Last of all the writers: a
+    read's frame (the camera's) and its node (a transform's) are settled by then."""
     from .view import _replace_reads
 
-    trails = [n for n in _tree(root) if isinstance(n, TraceNode)]
+    trails = [n for n in _tree(root) if isinstance(n, TraceNode) and n.low is not None]
     if not trails:
         return
     for t in trails:
@@ -408,12 +465,18 @@ def bind_boxes(root) -> None:
         while n is not None:
             over[id(n)] = n
             n = n.parent
+    steps = [e for n in _tree(root) for c in n.clips() if c.kind == "step" for e in c.expr]
+    waits = _reached(None, _reads(steps), captured=True)[2]
 
     def leaf(e):
         r = e.owner
         if e.op != ExprOp.Read or r.channel not in _BOXES or id(r.node) not in over:
             return None
-        return _edge(r, r.node, over)
+        if r._key() in waits:
+            return _edge(r, r.node, over)
+        if isinstance(r.node, TraceNode) and r.component % 3 < 2:  # nothing drawn yet: the point
+            return X.where(_traced(r.node, r.captured), e, _at(r.node.place, r.component % 3, r.captured))
+        return None
 
     _replace_reads(root, leaf)
 
@@ -498,30 +561,27 @@ def _drawn(node) -> bool:
     return any(_drawn(c) for c in node.children)
 
 
+def _at(tracker, i: int, captured: bool):
+    return X.read(N.ReadTarget(tracker, "property", PropertyId.Value, i, captured))
+
+
+def _traced(node, captured: bool):
+    return _at(node.low, 0, captured) < _FAR / 2
+
+
 def _trail_edge(r, node):
-    """One edge of a trail's box: of what it has traced, or, before that, for a live read
-    the point itself and for a captured one nothing (a group's own members decide)."""
+    """One edge of a trail's box from its trackers: of what it has traced, or, before that,
+    of the point."""
     low, axis = r.component < 3, r.component % 3
     if node.low is None:  # never traced
         return X.const(_FAR if low else -_FAR)
-
-    def value(tracker, i):
-        return X.read(N.ReadTarget(tracker, "property", PropertyId.Value, i, r.captured))
-
-    traced = value(node.low, 0) < _FAR / 2
-    empty = X.const(_FAR if low else -_FAR)
     if axis == 2:
-        z, = _world(node, (14,), r.frame, r.captured)
-        return X.where(traced, z, empty) if r.captured else z
+        return _world(node, (14,), r.frame, r.captured)[0]
     p, q, t = _world(node, (axis, 4 + axis, 12 + axis), r.frame, r.captured)
-    if r.captured:
-        los, his = ([value(k, i) for i in (0, 1)] for k in (node.low, node.high))
-    else:
-        los, his = ([X.where(traced, value(k, i), value(node.samples, i)) for i in (0, 1)]
-                    for k in (node.low, node.high))
+    lo, hi = ([_at(k, i, r.captured) for i in (0, 1)] for k in (node.low, node.high))
     pick = X.minimum if low else X.maximum
-    edge = pick(p * los[0], p * his[0]) + pick(q * los[1], q * his[1]) + t
-    return X.where(traced, edge, empty) if r.captured else edge
+    edge = pick(p * lo[0], p * hi[0]) + pick(q * lo[1], q * hi[1]) + t
+    return X.where(_traced(node, r.captured), edge, _at(node.place, axis, r.captured))
 
 
 __all__ = ["TraceNode", "TraceRefused", "bind_boxes", "emit", "refuse"]

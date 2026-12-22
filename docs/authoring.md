@@ -128,7 +128,7 @@ Now move the point outside the rim, and roll twice as fast: `RADIUS, REACH, TURN
 - **When.** It starts where it comes on the scene: `scene.play(P.FadeIn(trail))` later, and the path starts there. `trail.until(roll.end)` stops the drawing and keeps the line, while the dot goes on. `dissipating_time=.5` keeps only the last half second, for a comet's tail.
 - **Of what.** An object (its centre), or a point that follows the scene: `rim.live.get_top()`, `ax.live.i2gp(x.value, g.live)`. A plain `rim.get_center()` is one place, and is refused.
 - **On what.** In a group, `P.VGroup(ax, curve, dot, trail)`, moving, scaling or fading the group carries the line, and the next part lands under the dot. On the scene, the line stays where the dot was.
-- **Jumps.** A move with `run_time=0` lifts the pen. No line joins the two places.
+- **Jumps.** A move with `run_time=0` lifts the pen. No line joins the two places. The same for a `MoveAlongPath` that begins somewhere else.
 
 There is one vertex a frame, so a circle run in half a second shows its corners at 30 fps: raise `fps`. The line cannot be undrawn (`Uncreate`) or morphed; fade it out.
 

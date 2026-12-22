@@ -88,10 +88,15 @@ class TracedPath(VMobject):
     far, and the line goes on under the point.
 
     **Jumps.** A change made at once (`run_time=0`) lifts the pen: no line joins the two places.
-    Manim draws a straight one.
+    Manim draws a straight one. The same where an animation begins somewhere else, as
+    `MoveAlongPath` does for a dot that is not at the path's start.
 
     There is one point a frame, joined by straight segments, so a circle run in a few frames
-    shows corners: raise the scene's `fps`, or draw the circle itself.
+    shows corners: raise the scene's `fps`, or draw the circle itself. A trail there from the
+    scene's first frame is seen from its third.
+
+    **Its box** (`.live`, `next_to(trail)`) is that of the line drawn. A group that turns or grows
+    about its own centre counts a line that dissolves as its point alone.
 
     The line has no points in Python. Read its box with `.live`; fade it, restyle it, move
     it. `Uncreate`, a morph (`Transform`) and a warp of it are refused, naming what to write."""

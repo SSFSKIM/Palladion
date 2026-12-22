@@ -148,7 +148,7 @@ def test_it_traces_from_where_it_comes_on_and_goes_on_while_faded_out(film) -> N
     s.play(dot.animate(run_time=0.5).shift(P.UP))
     s.play(P.FadeIn(trail, run_time=0.2))
     f = film(s)
-    assert not any(f.pieces(i) for i in (0, 10, 15))
+    assert not any(f.pieces(i) for i in (0, 10, 14))
     np.testing.assert_allclose(f.pieces(20)[0][0], (2, 1), atol=1e-9)
     assert not f.pieces(45)
     under(f, range(17, 36))
@@ -266,6 +266,54 @@ def test_its_paint_changes_as_any_stroke(film) -> None:
     assert paint(0) == [0.06, 0.5] and paint(29)[0] < 0.021
 
 
+def test_a_line_begins_and_goes_on_where_the_frames_show_the_point(film) -> None:
+    for wait in (0, 0.5):  # the path begins elsewhere: at frame 0, and with a line already there
+        s, dot, trail = start()
+        s.add(trail, dot)
+        if wait:
+            s.wait(wait)
+        s.play(P.MoveAlongPath(dot, P.Circle(1), rate_func=P.linear))
+        f = film(s)
+        under(f)
+        np.testing.assert_allclose(np.hypot(*f.pieces(len(f.frames) - 1)[-1].T), 1, atol=1e-3)
+
+
+def test_a_motion_that_carries_on_does_not_part_the_line(film) -> None:
+    s, dot, trail = start()
+    s.add(trail, dot)
+    s.play(dot.animate(run_time=0.3).shift(P.UP))
+    s.play(P.Rotate(dot, 1.0, about_point=P.ORIGIN, run_time=0.3))
+    s.play(P.Indicate(dot, run_time=0.3))
+    s.play(dot.animate(run_time=0.3).move_to(P.LEFT))
+    assert len(film(s).lines) == 1
+
+
+def test_moving_the_line_aside_at_once_lifts_the_pen(film) -> None:
+    s, dot, trail = start()
+    s.add(dot, trail)
+    s.play(dot.animate(run_time=0.5, rate_func=P.linear).shift(P.RIGHT))
+    s.play(trail.animate(run_time=0).shift(P.UP))
+    s.play(dot.animate(run_time=0.5, rate_func=P.linear).shift(P.RIGHT))
+    before, after = film(s).pieces(30)
+    np.testing.assert_allclose(before[:, 1], 1, atol=1e-9)
+    np.testing.assert_allclose(after[:, 1], 0, atol=1e-9)
+
+
+@pytest.mark.parametrize("intro", [lambda t: P.GrowFromCenter(t), lambda t: P.FadeIn(t, scale=0.5),
+                                   lambda t: P.FadeIn(t, shift=P.UP)])
+def test_a_trail_brought_on_by_itself_stays_at_a_dot_that_rests(film, intro) -> None:
+    for wait in (0, 0.5):
+        s, dot, trail = start()
+        s.add(dot)
+        if wait:
+            s.wait(wait)
+        s.play(intro(trail))
+        s.wait(0.2)
+        f = film(s)
+        last = f.pieces(len(f.frames) - 1)[0]
+        assert np.ptp(last, axis=0)[0] < 1e-6 and abs(last[-1] - (2, 0)).max() < 1e-6
+
+
 # -- what reads the line --------------------------------------------------------------------------------
 
 
@@ -279,6 +327,39 @@ def test_a_label_can_follow_its_box(film) -> None:
     f = film(s)
     np.testing.assert_allclose([f.place(i, "label") - f.place(0, "label") for i in (15, 30)], [(0, 1), (1, 1)],
                                atol=1e-6)
+
+
+def test_its_box_is_that_of_the_line_drawn(film) -> None:
+    def label(build, **kw):
+        s, dot, trail = start((0.0, 0.0), **kw)
+        mark = P.Dot(key="mark")
+        s.add(dot, trail, mark)
+        build(s, dot, trail, mark)
+        f = film(s)
+        return f, f.place(len(f.frames) - 1, "mark")
+
+    # placed before there is a line: at the point
+    _, at = label(lambda s, d, t, m: s.play(m.animate.next_to(t, P.UP, buff=0.42)))
+    np.testing.assert_allclose(at, (0, 0.5), atol=1e-6)
+
+    # a line that dissolves: what is left of it
+    def follow(s, dot, trail, mark):
+        s.play(dot.animate(rate_func=P.linear).shift(4 * P.RIGHT))
+        s.wait(0.5)
+        s.play(mark.animate.move_to(trail))
+
+    _, at = label(follow, dissipating_time=0.2)
+    np.testing.assert_allclose(at, (4, 0), atol=1e-6)
+
+    # one turned in its group: its own extent, not a turned box's
+    def turned(s, dot, trail, mark):
+        s.play(dot.animate(run_time=0.5).shift(P.RIGHT + P.UP))
+        s.play(P.Rotate(P.VGroup(dot, trail), P.PI / 4, about_point=P.ORIGIN))
+        s.play(mark.animate.move_to(trail))
+
+    f, at = label(turned)
+    line = f.pieces(len(f.frames) - 1)[0]
+    np.testing.assert_allclose(at, (line.min(0) + line.max(0)) / 2, atol=1e-6)
 
 
 def test_python_has_no_points_or_place_of_a_line_that_grows() -> None:
