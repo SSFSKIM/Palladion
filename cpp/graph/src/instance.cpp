@@ -72,6 +72,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
     return a == Answer::Read ? Answer::Publish : a;
   };
   if (r.fresh) return {Answer::Keep, nullptr, {}};
+  const bool own = !own_unit || own_unit(r);
   bool again = false;  // held and to be produced again: published whatever the policy
   if (auto it = store_.find(r.key); it != store_.end()) {
     Held& h = it->second;
@@ -81,7 +82,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
       case gpu::ProductState::Empty:
         if (same_components(*h.product, r.components)) {
           h.split = r.split;
-          return {Answer::Publish, h.product, {}};
+          return {Answer::Publish, h.product, {}, own};
         }
         again = true;
         break;
@@ -94,7 +95,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
   auto p = device_->product(*budget_, r.components, r.label);
   if (p->state() == gpu::ProductState::Refused) return {Answer::Keep, nullptr, {}};
   store_[r.key] = {p, r.split};
-  return {Answer::Publish, p, {}};
+  return {Answer::Publish, p, {}, own};
 }
 
 ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit) {
@@ -1395,7 +1396,8 @@ class Build {
         if (std::string e = ensure(v); !e.empty()) return e;
         if (std::string e = ask(q); !e.empty()) return e;
         const ProductAnswer& a = I_.answers[q];
-        if (a.asked && a.answer == Answer::Publish && queued.insert(q).second) todo.push_back({q, {q}});
+        if (a.hosted && unit != kFrameUnit) return cannot_host(q, unit);
+        if (a.asked && a.answer == Answer::Publish && !a.hosted && queued.insert(q).second) todo.push_back({q, {q}});
         if (read_here(q, unit) || carried_in(unit, q) || seen[v]) continue;
         seen[v] = 1;
         reached_[v] = 1;
@@ -1407,6 +1409,18 @@ class Build {
       }
     }
     return {};
+  }
+
+  /// Why the frame's unit cannot write the product `q` the resolver gave no unit of its own (Resolution::own_unit), which
+  /// the walk came to in unit `unit`: the resolver's answer out of contract, so untyped.
+  std::string cannot_host(std::uint32_t q, std::uint32_t unit) const {
+    const auto product = [&](std::uint32_t p) {
+      return "product " + std::to_string(p) + " of " + who(ctx_.plan->products[p].node);
+    };
+    const std::string head = product(q) + ": the resolver published it with no unit of its own, and ";
+    if (carry_ && carry_->frame_done)
+      return head + "the frame's unit, which would write it, completed in an earlier attempt";
+    return head + "the unit of " + product(unit) + " reads it, which comes before the frame's unit that would write it";
   }
 
   /// The picture's product as a start of the frame's unit. Not in a retry where a match an earlier attempt took elides
@@ -1453,6 +1467,7 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
+    a.hosted = r.answer == Answer::Publish && !r.own_unit;
     // adopt types a stored form that differs from this frame's (a Defect); a reply out of the resolver's contract (a
     // split that does not describe its product, a product to publish into other than the request's) is untyped.
     if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
@@ -1601,7 +1616,7 @@ class Build {
   bool read_here(std::uint32_t q, std::uint32_t unit_id) const {
     const ProductAnswer& a = I_.answers[q];
     if (!a.asked) return false;
-    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != q);
+    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != (a.hosted ? kFrameUnit : q));
   }
 
   /// The main works a unit holds: from its starts, every producer whose product is neither read here, published by
@@ -1747,7 +1762,8 @@ class Build {
     };
     std::vector<Want> wants;
     for (std::uint32_t q = 0; q < P.products.size(); ++q)
-      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish) wants.push_back({q, {P.products[q].node}});
+      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish && !I_.answers[q].hosted)
+        wants.push_back({q, {P.products[q].node}});
     if (!carry_ || !carry_->frame_done) {
       Want f{kFrameUnit, {}};
       const auto root = [&](std::optional<std::uint32_t> q) {
@@ -1763,7 +1779,13 @@ class Build {
     for (const Want& want : wants) {
       Unit u;
       u.kind = want.id == kFrameUnit ? Unit::Kind::Frame : Unit::Kind::Producer;
-      if (want.id != kFrameUnit) u.product = want.id;
+      if (want.id != kFrameUnit) {
+        u.product = want.id;
+        u.products = {want.id};
+      } else {
+        for (std::uint32_t q = 0; q < I_.answers.size(); ++q)
+          if (I_.answers[q].hosted) u.products.push_back(q);
+      }
       if (carry_)
         if (auto it = carry_->continues.find(want.id); it != carry_->continues.end()) {
           u.continues = it->second;
@@ -1791,7 +1813,7 @@ class Build {
           refusal_ = Refusal{Refusal::Kind::Defect, I_.works[u.passes[read_at].work].node, u.passes[read_at].tmpl};
         return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
       }
-      if (u.product) I_.answers[*u.product].unit = std::uint32_t(I_.units.size());
+      for (std::uint32_t q : u.products) I_.answers[q].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
     return {};
@@ -1860,11 +1882,12 @@ class Build {
           k += std::max<std::size_t>(1, W.links.front() == v ? W.links.size() : 1);
           continue;
         }
-        // It continues the stage before it when it reads that stage's main product from this unit's own slot.
+        // It continues the stage before it when it reads that stage's main product from this unit's own slot: not a
+        // published one's, hosted here or not.
         if (!stages.empty()) {
           const std::uint32_t q = *P.nodes[run.nodes[k - 1]].main;
           const bool joined = I_.works[stages.back()].node == run.nodes[k - 1] && !read_here(q, unit_id) &&
-                              !carried_in(unit_id, q) && !elided_[q];
+                              !carried_in(unit_id, q) && !elided_[q] && !I_.answers[q].hosted;
           if (!joined) flush();
         }
         stages.push_back(w);
@@ -2047,7 +2070,7 @@ class Build {
       }
     } else if (ans.asked && ans.answer != Answer::Keep) {
       d.own = gpu::Ownership::SharedDerived;
-      d.produced = ans.answer == Answer::Publish && a.id == q;
+      d.produced = ans.answer == Answer::Publish && !read_here(q, a.id);
       b.product = ans.product;
       b.component = k;
     } else if (form->surface) {
@@ -2280,7 +2303,8 @@ class Build {
       std::vector<std::tuple<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t, std::uint32_t>> keys;  // key, port, element
       for (const auto& [r, p, e] : readers)
         if (const std::uint32_t x = holder(r); x != kNone) keys.push_back({{x, r, p}, p, e});
-      if (keys.empty()) keys.push_back({{kNone, kNone, q}, 0, 0});
+      // A hosted one is declined alone, as in a unit of its own: its reader's group holds the products kept here.
+      if (keys.empty() || ans.hosted) keys = {{{kNone, kNone, q}, 0, 0}};
       for (const auto& [key, port, element] : keys) {
         auto it = at.find(key);
         if (it == at.end()) {
@@ -3162,7 +3186,7 @@ class Build {
     }
 
     // Segments: after the last write of each judged point's readbacks; in a Producer unit, none after its product's
-    // last write; in any unit, none after a Readback root's last write.
+    // last write; in any unit, none after a Readback root's last write; and in a unit that hosts products, one alone.
     const std::size_t m = seq.size();
     std::vector<std::int64_t> last_write(a.slots.size(), -1);
     for (std::size_t k = 0; k < m; ++k)
@@ -3229,13 +3253,17 @@ class Build {
       for (std::size_t i = b; i < run_end[start]; ++i) out += (out.empty() ? "" : ", ") + seq[i].label;
       return out;
     };
+    // The frame's unit that hosts products is one segment, so one verdict carries every demand of its works. With one per
+    // judged point, the first overflow would be rejected with everything after it, whose judges' demands no one then
+    // reads: hosted views whose demands rise would take a retry each, and the loop allows few.
+    const bool hosts = u.kind == Unit::Kind::Frame && !u.products.empty();
     for (std::uint32_t w : u.works) {
       const Work& work = I_.works[w];
       const Fragment& f = *work.fragment;
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
-        if (seg_bound && at >= *seg_bound) continue;
+        if (hosts || (seg_bound && at >= *seg_bound)) continue;
         std::size_t start = std::size_t(at + 1);
         // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
         // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
@@ -3363,7 +3391,10 @@ class Build {
                       "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
                           std::to_string(caps.size()) + " capacities, past the " +
                           std::to_string(kMaxCapacitiesPerSegment) +
-                          " a verdict holds without allocating (kMaxCapacitiesPerSegment)");
+                          " a verdict holds without allocating (kMaxCapacitiesPerSegment)" +
+                          (hosts ? "; the unit hosts products, so it is one segment (Resolution::own_unit), where units of "
+                                   "their own would each have a verdict"
+                                 : ""));
     }
     // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
     // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later
@@ -3550,7 +3581,8 @@ class Build {
         u.reservation.surfaces.push_back(u.bindings.slots[s].surface);
       if (d.own == gpu::Ownership::SharedDerived && !d.produced)
         for (std::uint32_t v = 0; v < I_.units.size(); ++v)
-          if (I_.units[v].product && I_.answers[*I_.units[v].product].product == u.bindings.slots[s].product &&
+          if (std::any_of(I_.units[v].products.begin(), I_.units[v].products.end(),
+                          [&](std::uint32_t q) { return I_.answers[q].product == u.bindings.slots[s].product; }) &&
               std::find(u.after.begin(), u.after.end(), v) == u.after.end())
             u.after.push_back(v);
     }
@@ -3652,8 +3684,8 @@ class Build {
       const std::vector<std::uint32_t>& links = I_.works[x].links;
       if (!I_.works[x].shadow && std::find(links.begin(), links.end(), pp.node) != links.end()) from = x;
     }
-    if (from == kNone) {
-      const ProductAnswer& ans = I_.answers[in.product];
+    const ProductAnswer& ans = I_.answers[in.product];
+    if (from == kNone || ans.hosted) {
       return decline(Verdict::ProducedElsewhere,
                      carried_in(unit_id, in.product) ? std::string("a retry carries it")
                      : ans.asked && ans.answer != Answer::Keep
@@ -4587,14 +4619,7 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     }
   }
   if (v.broken_fit) v.count = 0;  // what a frame with a wrong promise demanded is not learned
-  if (v.retry)
-    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
-      const gpu::SlotDecl& d = u.graph.slots[s];
-      if (d.own == gpu::Ownership::SharedDerived && d.produced && u.slots[s].last_segment >= std::int32_t(segment)) {
-        v.reject = true;
-        break;
-      }
-    }
+  v.reject = v.retry && !u.products.empty();  // their last writes lie in the unit's last segment, this one or a later
   return v;
 }
 
@@ -4832,6 +4857,10 @@ std::string Instance::print() const {
     const Unit& u = units[ui];
     const gpu::PassGraph& g = u.graph;
     o += "unit " + std::to_string(ui) + (u.kind == Unit::Kind::Frame ? " frame" : " producer of product " + std::to_string(*u.product));
+    if (u.kind == Unit::Kind::Frame && !u.products.empty()) {
+      o += " hosts products";
+      for (std::uint32_t q : u.products) o += " " + std::to_string(q);
+    }
     if (u.continues) o += " continues " + std::to_string(*u.continues);
     if (!u.after.empty()) {
       o += " after";

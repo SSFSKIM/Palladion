@@ -39,8 +39,12 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
 TEST_P(Trace, ReuseEqualsRenderingAgain) {
   std::vector<std::vector<std::uint8_t>> captures;
   reuse_arm(ex_, false, &captures);
-  EXPECT_GT(captures.size(), 60u);
-  for (const auto& c : captures) EXPECT_EQ(c.size(), 64u * 64 * 16);
+  // The last twelve are hosted_ids' three frames, the picture and three planes of ids each.
+  ASSERT_GT(captures.size(), 100u);
+  for (std::size_t k = 0; k < captures.size(); ++k) {
+    const std::size_t from_end = captures.size() - k;
+    EXPECT_EQ(captures[k].size(), from_end > 12 || from_end % 4 == 0 ? 64u * 64 * 16 : 64u * 64 * 4) << k;
+  }
 }
 
 TEST_P(Trace, OtherFrames) {
