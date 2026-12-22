@@ -42,7 +42,7 @@ from palladion import expr as X
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.ir.schema_fb import ExprOp, PropertyId
+from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
 
 _FAR = 1e30  # the box of a trail with no samples: beyond any point, so a group's min and max pass it by
 _FLAT = 1e-30  # a determinant below this has no inverse: the trail is scaled to nothing
@@ -527,12 +527,15 @@ def _whole_edge(r, node):
 _MOST = 64  # a path whose outline has more corners keeps the box of what it shows
 
 
+_POINTS = {PathVerb.MoveTo: 1, PathVerb.LineTo: 1, PathVerb.QuadTo: 2, PathVerb.CubicTo: 3, PathVerb.Close: 0}
+
+
 def _corners(node, anchors: bool) -> list:
     """The points a path's box comes from, in its own coordinates: all of them (its `anchors`
     alone: where its curves end), less those inside their convex hull where they are numbers."""
     points = [(node.points[i], node.points[i + 1]) for i in range(0, len(node.points), 2)]
     if anchors:
-        ends = np.cumsum([N.ExprPath._CONSUMES[int(v)] for v in node.verbs]) - 1
+        ends = np.cumsum([_POINTS[int(v)] for v in node.verbs]) - 1
         points = [points[i] for i in dict.fromkeys(ends.tolist())]
     if isinstance(node, N.ExprPath):
         return points
