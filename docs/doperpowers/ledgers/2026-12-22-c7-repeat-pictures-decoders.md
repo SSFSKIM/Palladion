@@ -1,7 +1,7 @@
 # Repeat pictures in real decoders and tools: findings
 
-**Status, 2026-12-22 03:05Z: complete except for the rest of Safari's engine and Firefox** (what they have shown so far is in
-the table). The strip sample at the end is a separate result.
+**Status, closed 2026-12-22 03:55Z.** The owner ended the player, phone and site checks here. HEVC repeats go on by default
+once built, and AV1 stays off. What was not run is listed under "What stays untested".
 
 The question: equal frames in a run are coded once, and pictures built after the encoder repeat them (HEVC skip pictures,
 AV1 re-shown frames; design section 4.9, spike D). Do real players, decoders and tools handle such files as they handle a
@@ -10,15 +10,16 @@ normal encode? This is evidence, not product code.
 ## Recommendation: build it for HEVC; leave AV1 off for now
 
 - **HEVC: build it, with the limits the design already has.** I and P pictures only, one active reference picture, a key
-  frame at each chunk start. No decoder, player, edit or transcode treated a repeat file differently from its control. Runs
-  of 660 repeats inside one group of pictures work, so no maximum run length and no periodic real picture is needed. With
-  120-frame chunks a run never passes 119 anyway.
+  frame at each chunk start. Every decoder, player, edit, transcode and the one real upload gave the right pictures at the
+  right times, as for the control. The one open difference is that headless Firefox dropped more frames in some runs (Finding
+  2). Runs of 660 repeats inside one group of pictures work, so no maximum run length and no periodic real picture is
+  needed. With 120-frame chunks a run never passes 119 anyway.
 - **AV1: do not switch it on yet.** Every decoder shows the right pictures in the right order, but NVIDIA's own stream parser
   gives re-shown frames wrong timestamps, from a hold of one repeat upwards (Finding 1). We cannot see which decoder a video
-  site uses. Until an upload test clears it, encode every frame of an AV1 master. A route worth trying is a coded inter
+  site uses, and only the HEVC pair was uploaded. So encode every frame of an AV1 master. A route worth trying is a coded inter
   frame in which every block is skipped, the AV1 counterpart of the HEVC picture. It would be a new frame each time and not
   a second showing of an old one. It was not built.
-- **Still unknown, above all:** hardware decoders in real phones, and what a video site's ingest does.
+- **Still unknown, above all:** hardware decoders in real phones.
 
 ## What was tested
 
@@ -48,9 +49,12 @@ chunk, each repeat also equals the frame it repeats.
 | **Chrome**, WebCodecs | 158.0.8127.108, headless | HEVC hardware only; AV1 software only on this Mac | HEVC, AV1 | Exact, 15 of 15 | Same |
 | Chrome, `<video>` seeks | " | " | HEVC, AV1 | Every seek right, 15 of 15 files | Same |
 | Chrome, `<video>` playback | " | " | HEVC, AV1 | Pictures in order, each within one frame of its callback's time, at most 6 dropped | Same, at most 3 dropped |
-| **Firefox**, `<video>` | 162.0.2, headless | HEVC hardware; AV1 not determined | HEVC, AV1 | **Partly run.** VideoToolbox `mixed`: 114 of 114 seeks right, playback in order; SVT `mixed`: playback in order | Same |
-| Firefox, WebCodecs | " | " | AV1 (HEVC unsupported there) | **Partly run.** NVENC `long1gop`: 721 frames, right pictures and times | Not finished |
-| **Safari's engine** (system WebKit, no visible window) | macOS 27.2.1 | HEVC; AV1 unsupported on this chip | HEVC | **Partly run.** VideoToolbox `mixed`: WebCodecs exact after the engine's fixed limited-to-full range step; playback in order; 113 of 114 seeks, twice (see below) | Exact; in order; 113 of 114 |
+| **Firefox**, `<video>` seeks | 162.0.2, headless | HEVC hardware; AV1 not determined | HEVC, AV1 | Every seek right, 12 of 12 files (710 seeks) | Same |
+| Firefox, `<video>` playback | " | " | HEVC, AV1 | Pictures in order. In the full pass each was within one frame of its callback's time; in 5 of 12 extra runs some were further off. **More dropped frames in some HEVC runs** (Finding 2) | Same pattern, 3 of 12 extra runs; fewer drops |
+| Firefox, WebCodecs | " | software preferred | AV1 (HEVC unsupported there) | Right pictures and times, 5 of 5; it returns RGB, so not compared bit for bit | Same |
+| **Safari's engine** (system WebKit, no visible window), WebCodecs | macOS 27.2.1 | HEVC; AV1 unsupported on this chip | HEVC | Exact after the engine's fixed limited-to-full range step, 7 of 7 | Exact, 3 of 4. NVENC `mixed` stalled in the page twice; the frames it returned had the right pictures and times |
+| Safari's engine, `<video>` playback | " | " | HEVC | In order, every picture at its time, 7 of 7 (a hidden page gets few callbacks: 33 to 226 a run) | Same, 4 of 4 |
+| Safari's engine, `<video>` seeks | " | " | HEVC | With the longer wait, 374 of 374 right (NVENC `mixed` twice, VideoToolbox `mixed`, part of x265 `mixed`) | 104 of 104 right (NVENC `mixed`; its last 10 were not run) |
 | **NVDEC**, ffmpeg's parser | driver 615.71.10, L4 | hardware | HEVC, AV1 | Exact, 15 of 15 | Same |
 | **NVDEC**, NVIDIA's parser | " | hardware | HEVC | Exact, 9 of 9 | Same |
 | NVDEC, NVIDIA's parser | " | hardware | AV1 | Pictures exact, **timestamps wrong, 6 of 6** (Finding 1) | Exact |
@@ -66,9 +70,9 @@ chunk, each repeat also equals the frame it repeats.
 **Seeks** went to the middle, first and last frame of every run, the frame after it, and backwards out of it (114 places in
 `mixed`, 20 in the long files). Cuts by stream copy started and ended inside runs, on the first and on the last frame.
 
-**The wrong seek in Safari's engine** is one picture in 114 per pass, at a different place each time, and the control has it
-too: the page read the previous picture just after the seek. The page now waits longer; that version has not finished,
-because the machine's load was 100 to 190.
+**The wrong seek in Safari's engine was the test page's.** At first about one seek in 114 returned the previous picture, at a
+different place each pass, in the control as well. The page read the picture too soon. With 350 ms more before reading there
+was none in 478 seeks.
 
 ## Finding 1: NVIDIA's AV1 parser gives re-shown frames wrong timestamps
 
@@ -87,6 +91,18 @@ because the machine's load was 100 to 190.
   maximum run length or a real picture every N frames does not help, since one repeat already fails; only coded frames do.
 - HEVC skip pictures are new pictures and are not affected.
 
+## Finding 2 (open): headless Firefox dropped more frames in some HEVC repeat runs
+
+- **What was seen.** Over 19 playbacks of HEVC repeat files, 6 dropped 16 to 91 frames and 13 dropped 0 to 3. Over 19
+  playbacks of their controls, the most was 7. The drops come in bursts, in moving stretches and in holds. AV1 does not show
+  it: there two controls dropped 18 and 60, and the repeat files at most 11.
+- **What it is not.** The pictures decoded are right, and so was every seek. Chrome, which uses the same hardware decoder
+  through macOS, dropped at most 1 frame in any HEVC file, repeat or control.
+- **What is not known.** The cause. The machine was heavily loaded by other work, and each repeat file was played just before
+  its control, so load or order may explain it. In first trials, not counted above, a control dropped 192 frames and a repeat
+  file 19. The checks were stopped before this was settled. A run on a quiet machine
+  with the order alternated would settle it.
+
 ## Structure over the long run
 
 `structure.py` and `av1struct.py`, on the NVENC, VideoToolbox and x265 files and on the AV1 `mixed` and `long1gop` files:
@@ -101,24 +117,43 @@ because the machine's load was 100 to 190.
   against 300 allowed.
 - HM 20.0 is a decoder, not a conformance checker, and no commercial analyser was available.
 
+## A real upload (HEVC)
+
+One pair was uploaded to YouTube, unlisted, with the owner's consent: `nvhevc-mixed` and its control. The upload and the
+comparison were done by another session. In the 1080p60 AV1, 1080p60 H.264 and 720p60 H.264 versions that came back, both
+clips have all 480 frames, each matching its source picture, and the two behave identically frame for frame.
+
+Both came back at 59.84 frames a second with frames 31 to 299 one frame late. That is a fault of how the pair was remuxed,
+not of repeats. `-use_editlist 0` alone leaves the AAC encoder's 1,024 samples of delay in the file, and ffmpeg makes room for
+them by stretching the first video frame by 21.3 ms: the track became 8.0214 s long.
+
+**A file without an edit list must also drop the AAC delay packet.** From a file muxed with ffmpeg's defaults:
+
+    ffmpeg -i IN.mp4 -c copy -bsf:a "noise=drop='lt(pts,0)'" -use_editlist 0 -movflags +faststart OUT.mp4
+
+| Measured on `nvhevc-mixed` | Default (edit list) | `-use_editlist 0` only | With the delay packet dropped |
+|---|---|---|---|
+| Video track, audio track | 8.0000 s, 8.0000 s | 8.0214 s, 8.0213 s | 8.0000 s, 8.0000 s |
+| First video frame | at 0, 16.7 ms long | at 0, 38.0 ms long | at 0, 16.7 ms long |
+| Sound against the source, decoded by ffmpeg and by Chrome | within 0.02 of a sample | 1,024 samples late | within 0.02 of a sample |
+
+The lag was also measured with a click track put through the same command (0.01 of a sample). One cost: the first 10 ms of
+sound fade in, because the dropped packet held half of that first block. A master that starts with silence loses nothing.
+The corrected form was not uploaded.
+
 ## What stays untested
 
-- **Hardware decoders in real phones and televisions.** The emulator has none. This is the largest gap.
-- A real upload. Hardware AV1 decoding on Apple chips (M3 and later), and Intel's, AMD's and Windows' decoders.
+- **Hardware decoders in real phones and televisions.** The emulator has none. This is the largest gap. A clip for judging a
+  phone by eye was made and checked in Chrome; no result from a phone is recorded here.
+- An AV1 repeat file on a video site, and any site other than YouTube.
+- Hardware AV1 decoding on Apple chips (M3 and later), and Intel's, AMD's and Windows' decoders.
 - The Safari application itself: its engine ran here in a process without a visible window. iOS Safari.
+- In Safari's engine: seeks in the rest of x265 `mixed`, and longer-wait seeks in the long files and the other controls. An
+  earlier pass over VideoToolbox `long1gop` had 20 of 20 right.
+- Firefox's dropped frames on a quiet machine (Finding 2).
 - CapCut, the only video editor found installed: it needs the visible desktop and the owner's account, and it can sync to a
   service. AVFoundation stands in for editors on macOS. Premiere, Resolve and Final Cut are not installed.
 - 4K, 10-bit and H.264 repeats (spike D covered 4K in ffmpeg, HM and VideoToolbox).
-
-## The file for a real upload test
-
-**`nvhevc-mixed.rep.mp4`**, with its control `nvhevc-mixed.ctl.mp4`: NVENC HEVC, 8 s, with every kind of hold, runs over key
-frames, joined chunks and sound. It would show three things these checks cannot: whether the site's ingest accepts the
-file, whether its unknown decoder and its own cutting into segments keep all 480 frames in time, and whether its result looks
-like the control's. The frame number in the picture makes that readable from the returned video. YouTube asks for no edit
-list, so the pair to upload is remuxed with `-use_editlist 0` (`nvhevc-mixed.rep.upload.mp4` and its control: the same
-decoded pictures, 480 frames, both streams from time 0). If AV1 matters, the
-second file is `nvav1-mixed.rep.mp4`, because of Finding 1. Whether to upload is the owner's decision.
 
 ## The writer, and how to run it
 
@@ -221,4 +256,6 @@ the source streams, without the splice. The sample is not in the repository.
 | AVFoundation, trim re-encoded | 20 frames, 36.8 dB against the source |
 | ffmpeg, cut and re-encoded (x264, CRF 14) | 30 frames, 44.4 dB against the expected pictures |
 | ffmpeg transcodes to H.264, VP9 and AV1, 720 and 360 lines | 90 frames each; quality against the expected pictures from 0.2 dB below to 1.0 dB above that of transcoding those pictures directly |
-| Chrome, Firefox, Safari's engine | Open |
+| Chrome (hardware), WebCodecs | 90 of 90 exact, every timestamp right; seeks match the expected pictures |
+| Safari's engine, WebCodecs | 90 of 90 exact after its range step, every timestamp right |
+| Firefox and Safari's engine, `<video>` | Frames 0, 15, 45 and 89 pixel-identical to a lossless copy of the expected pictures shown by the same browser |
