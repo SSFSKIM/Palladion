@@ -85,7 +85,11 @@ struct Draw {
   uint32_t original, path;  // its path's first word
   LastMap map;
   uint32_t flags;
-  Paint paint;
+  // A solid's colour, premultiplied; or the bits of a gradient's words.
+  struct {
+    std::array<float, 4> color;
+    uint32_t entity;
+  } paint;
 };
 static_assert(sizeof(Draw) == 4 * G2_DRAW_WORDS && offsetof(Draw, flags) == 40);
 struct Push {
@@ -107,6 +111,8 @@ struct Bounds {
 };
 struct Upload {
   std::vector<Draw> draws;
+  std::vector<uint32_t> gradients;  // the paint table after them
+  bool plain = true;                // Paints::plain
   std::vector<Path> paths;  // those a draw names, by offset
   uint32_t path_words = 0;
   Bounds bounds;

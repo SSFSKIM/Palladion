@@ -9,13 +9,13 @@
 // each tile also writes what its loops did, which a test compares with the
 // counts the passes were priced by. COVERAGE2D_FAULT_* are the harness's
 // controls (CMakeLists.txt): one bounded fault each, that has to be seen.
-#include "coverage2d_arith.slang"
+#include "coverage2d_paint.slang"
 #include "overlay_record.slang"
 
 struct Compose {
     uint* tiles;
     uint* words;
-    uint* paints;    // six words each: colour (4), keep = 1 - alpha, entity
+    uint* paints;    // the paint table
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together
     uint4* records;  // the overlay's: one a tile
     uint* found;     // the check build: eight words a tile
@@ -30,6 +30,7 @@ struct Compose {
     uint edged;      // the edged list's first word: its tiles are the records' last
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
+    uint base;       // 1 + the row that the draws lie on; 0: on nothing
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -77,18 +78,14 @@ void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity) {
     if (IDS) storeId(p, entity);
 }
 
-struct Paint {
-    uint4 color;
-    float keep;
-    uint entity;
-};
-Paint paintOf(uint entry) {
-    let p = g.paints + 6u * (entry & 0x3FFFFFFFu);
-    Paint r;
-    r.color = uint4(p[0], p[1], p[2], p[3]);
-    r.keep = asfloat(p[4]);
-    r.entity = p[5];
-    return r;
+uint* rowOf(uint entry) { return g.paints + PAINT_WORDS * (entry & 0x3FFFFFFFu); }
+Drawn drawnAt(uint* row, uint2 pixel) {
+    return drawn(g.paints, uint4(row[0], row[1], row[2], row[3]), asfloat(row[PAINT_KEEP]), PAINTS != 0 ? row[PAINT_WHAT] : 0u, pixel);
+}
+uint4 baseColor() {
+    if (PAINTS == 0 || g.base == 0u) return uint4(0u);
+    let row = rowOf(g.base - 1u);
+    return uint4(row[0], row[1], row[2], row[3]);
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -97,17 +94,17 @@ struct Points {
     float4 keep;
     uint entity;
     [mutating] void reset() {
-        keep = float4(1.0f, 1.0f, 1.0f, 1.0f);
+        keep = float4(PAINTS != 0 && g.base != 0u ? 0.0f : 1.0f);
         entity = 0u;
     }
-    [mutating] void cover(uint bits, Paint p) {
+    [mutating] void cover(uint bits, float k, uint* row) {
         if ((bits & 1u) != 0u) {
-            keep.x *= p.keep;
-            entity = p.entity;
+            keep.x *= k;
+            entity = row[PAINT_ENTITY];
         }
-        if ((bits & 2u) != 0u) keep.y *= p.keep;
-        if ((bits & 4u) != 0u) keep.z *= p.keep;
-        if ((bits & 8u) != 0u) keep.w *= p.keep;
+        if ((bits & 2u) != 0u) keep.y *= k;
+        if ((bits & 4u) != 0u) keep.z *= k;
+        if ((bits & 8u) != 0u) keep.w *= k;
     }
 };
 
@@ -155,7 +152,10 @@ struct Flat {
 };
 // Of the empty list and the flat one after it.
 Flat flatAt(uint i) {
-    if (i < g.empties) return Flat(g.tiles[i], uint4(0u, 0u, 0u, 0u), 0u);
+    if (i < g.empties) {
+        const uint4 base = baseColor();
+        return Flat(g.tiles[i], any(base != 0u) || (PAINTS != 0 && g.base != 0u) ? packY5(base, float4(0.0f)) : uint4(0u), 0u);
+    }
     let pair = g.tiles + g.list + 2u * (i - g.empties);
     let value = g.tiles + g.values + 5u * pair[1];
     return Flat(pair[0], uint4(value[0], value[1], value[2], value[3]), value[4]);
@@ -210,7 +210,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
     uint read = 0u, trips = 0u;
 #endif
     if (mine && (kCheck || inside(p))) {
-        uint4 c = uint4(0u, 0u, 0u, 0u);
+        uint4 c = baseColor();
         Points at;
         at.reset();
         for (uint j = 0u; j < w.entries; ++j) {
@@ -220,14 +220,15 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
-            const Paint paint = paintOf(entry);
+            let row = rowOf(entry);
+            const Drawn d = drawnAt(row, p);
             if (hit == 1u) {
-                c = over(c, paint.color);
-                at.cover(15u, paint);
+                c = blend(d.mode, c, d.color);
+                at.cover(15u, d.keep, row);
             } else {
                 const uint v = w.record[hit];
-                c = over(c, scaled(paint.color, v & 0x1FFFFu));
-                at.cover(v >> 17, paint);
+                c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+                at.cover(v >> 17, d.keep, row);
 #ifdef COVERAGE2D_FOUND
                 ++read;
 #endif
@@ -291,7 +292,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
         Walk w = Walk(pair[1], q);
         Fragments f;
-        f.reset();
+        f.reset(baseColor());
         Points at;
         at.reset();
 #ifdef COVERAGE2D_FOUND
@@ -305,19 +306,20 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint entry = w.record[w.first + j];
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
-            const Paint paint = paintOf(entry);
+            let row = rowOf(entry);
+            const Drawn d = drawnAt(row, p);
             if (hit == 1u) {
-                f.applyAll(paint.color);
-                at.cover(15u, paint);
+                f.applyAll(d);
+                at.cover(15u, d.keep, row);
             } else {
                 const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
-                f.apply(m, paint.color);
+                f.apply(m, d);
                 uint bits = 0u;
                 [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
                     const uint s = (g.points >> (8u * k)) & 0xFFu;
                     bits |= (((s >= 32u ? m.y : m.x) >> (s & 31u)) & 1u) << k;
                 }
-                at.cover(bits, paint);
+                at.cover(bits, d.keep, row);
 #ifdef COVERAGE2D_FOUND
                 here += 2u;
 #endif

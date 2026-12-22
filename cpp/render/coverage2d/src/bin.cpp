@@ -756,6 +756,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (fresh) it->second = resource_path(resources,hash);
     return &it->second;
   };
+  std::vector<PlacedGradient> gradients;
+  if (s.base) {
+    std::ranges::copy(base_colour(*s.base),u.constants.begin()+C_BASE);
+    u.plain = false;
+  }
   U index = 0;
   shown.reserve(s.draws.size());
   paths.reserve(s.draws.size());
@@ -767,11 +772,9 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     const auto* d = s.draws[at];
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
-    auto color = d->color;
-    for (float v : {color[0],color[1],color[2],color[3],d->opacity})
-      if (!(v>=0 && v<=1)) throw std::invalid_argument("coverage2d: invalid bin paint");
-    float a = color[3]*d->opacity;
-    if (a == 0) continue;
+    const Paint paint = paint_of(*d,d->gradient ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{},width,height,gradients);
+    if (d->color[3]*d->opacity == 0) continue;
+    u.plain = u.plain && paint.plain();
     const auto& ref = d->geometry;
     const scene::Path32* src = ref.path.get();
     if (ref.kind != scene::GeometryRef::Kind::Resource && !src) throw std::invalid_argument("coverage2d: missing bin path");
@@ -794,8 +797,9 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     }
     for (auto* v : {&map.a,&map.b,&map.c,&map.d,&map.about.x,&map.about.y,&map.at.x,&map.at.y})
       *v = flush_denormal(*v);
-    U flags = U(!d->stroke && d->fill_rule == schema::FillRule::EvenOdd) | (U(a==1)<<1);
-    shown.push_back({original,it->second,map,flags,{{color[0]*a,color[1]*a,color[2]*a,a},d->entity}});
+    U flags = U(!d->stroke && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | paint.what<<8;
+    shown.push_back({original,it->second,map,flags,{paint.color,paint.entity}});
+    if (flags&G2_GRADIENT) shown.back().paint.color[0] = std::bit_cast<float>(paint.gradient);
   }
 
   if (kept) kept->find(paths);
@@ -837,6 +841,15 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     d.path = offset;
     u.draws.push_back(d);
     summary.draw(d,*p.words);
+  }
+  if (!gradients.empty()) {
+    auto table = paint_table(gradients,u.draws.size()*G2_DRAW_WORDS);
+    for (Draw& d : u.draws) if (d.flags&G2_GRADIENT) {
+      const Paint p{{0,0,0,d.paint.color[3]},d.paint.entity,d.flags>>8,std::bit_cast<U>(d.paint.color[0])};
+      const auto row = paint_row(p,gradients,table);
+      for (size_t k=0; k<4; ++k) d.paint.color[k] = std::bit_cast<float>(row[k]);
+    }
+    u.gradients = std::move(table.words);
   }
   summary.finish();
   return u;

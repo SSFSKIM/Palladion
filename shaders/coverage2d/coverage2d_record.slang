@@ -13,8 +13,8 @@ struct Flat {
 // order of P5's scatter; paint order is that of their draws.
 Flat flatOf(uint tile) {
   const uint at0 = gWork[at(R_TOFF,1u,tile,0u)], n = gWork[at(R_TCNT,1u,tile,0u)]&0xffffu, ents = at(R_ENT,G2_ENT_WORDS,0u,0u);
-  uint4 colour = uint4(0u);
-  float keep = 1.0f;
+  uint4 colour = baseColor();
+  float keep = baseKeep();
   Flat r;
   r.entity = 0u;
   if (n != 0u) {
@@ -29,8 +29,9 @@ Flat flatOf(uint tile) {
       [ForceUnroll] for (uint i=0u; i<G2_MAX_FLAT; ++i) if (draws[i] >= next) d = min(d,draws[i]);
       next = d+1u;
       const uint db = d*G2_DRAW_WORDS;
-      colour = over(colour,fixedColor(db));
-      keep *= 1.0f-asfloat(gDraws[db+14u]);
+      const Drawn one = drawn(gDraws,fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),uint2(0u));
+      colour = blend(one.mode,colour,one.color);
+      keep *= one.keep;
       r.entity = gDraws[db+15u];
     }
   }
@@ -49,8 +50,14 @@ bool covered(uint tile, out uint4 y5) {
     else if ((gDraws[d*G2_DRAW_WORDS+10u]&2u) != 0u) solid = max(solid,d+1u);
   }
   if (edge > solid) return false;
-  uint4 colour = uint4(0u);
-  float keep = 1.0f;
+#if PAINTS
+  for (uint i=0u; i<n; ++i) {
+    const uint d = gWork[ents+G2_ENT_WORDS*i];
+    if (d+1u >= solid && graded(d*G2_DRAW_WORDS)) return false;  // its pixels differ
+  }
+#endif
+  uint4 colour = baseColor();
+  float keep = baseKeep();
   // From that opaque one on, or from the first; each the least not yet done.
   for (uint from = solid == 0u ? 0u : solid-1u;;) {
     uint next = ~0u;
@@ -60,8 +67,9 @@ bool covered(uint tile, out uint4 y5) {
     }
     if (next == ~0u) break;
     const uint db = next*G2_DRAW_WORDS;
-    colour = over(colour,fixedColor(db));
-    keep *= 1.0f-asfloat(gDraws[db+14u]);
+    const Drawn one = drawn(gDraws,fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),uint2(0u));
+    colour = blend(one.mode,colour,one.color);
+    keep *= one.keep;
     from = next+1u;
   }
   y5 = packY5(colour,float4(keep));

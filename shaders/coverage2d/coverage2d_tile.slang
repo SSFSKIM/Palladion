@@ -37,8 +37,11 @@ groupshared uint sOrd[G2_MAX_ENT];
 groupshared uint sCut, sHard, sItems, sSlots, sFront, sBack, sEdgedCount, sSolid, sTake;
 groupshared uint4 sEnt[ENTRIES];    // its draw's words, segment count, first segment, edged ordinal
 groupshared int sBackdrop[ENTRIES];
-groupshared uint4 sColor[ENTRIES];
+groupshared uint4 sColor[ENTRIES];  // or a gradient's words
 groupshared float sKeep[ENTRIES];   // 1 - alpha
+#if PAINTS
+groupshared uint sWhat[ENTRIES];
+#endif
 groupshared uint sEdge[EDGED];      // edged ordinal -> entry | even/odd << 8 | opaque << 9
 groupshared uint sBase[EDGED];
 groupshared uint sPrefix[EDGED+1];  // segments before
@@ -242,13 +245,13 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
 #endif
   uint start = 0u, touching = 0u;  // this pixel's first shown entry and its edged ones, over all batches
-  float4 keep = float4(1.0f);
+  float4 keep = float4(baseKeep());
   uint entity = 0u;
   bool edges = false;
-  uint4 colour = uint4(0u);
+  uint4 colour = baseColor();
   Fragments fragments;
 #if BATCHED
-  fragments.reset();
+  fragments.reset(colour);
   while (from < entries)
 #endif
   {
@@ -262,7 +265,10 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const uint db = gWork[e]*G2_DRAW_WORDS, pt = at(R_PT,G2_PT_WORDS,gWork[e+1u],0u);
       sEnt[lid] = uint4(db,gWork[pt],gWork[pt+3u],0u);
       sBackdrop[lid] = int(gWork[pt+2u]);
-      sColor[lid] = fixedColor(db);
+      sColor[lid] = paintWords(db);
+#if PAINTS
+      sWhat[lid] = whatOf(db);
+#endif
       sKeep[lid] = 1.0f-asfloat(gDraws[db+14u]);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -543,28 +549,32 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 
     // ------------------------------------------------ in paint order
 #if !BATCHED
-    if (complex) fragments.reset();
+    if (complex) fragments.reset(colour);
 #endif
     uint at = slot;
     for (uint b=visible|covered; b!=0u; b&=b-1u) {
       const uint s = firstbitlow(b);
-      const uint4 c = sColor[s];
+#if PAINTS
+      const Drawn d = drawn(gDraws,sColor[s],sKeep[s],sWhat[s],p);
+#else
+      const Drawn d = drawn(gDraws,sColor[s],sKeep[s],0u,p);
+#endif
       uint points = 15u;
       if (((visible>>s)&1u) == 0u) {
-        if (complex) fragments.applyAll(c);
-        else colour = over(colour,c);
+        if (complex) fragments.applyAll(d);
+        else colour = blend(d.mode,colour,d.color);
       } else if (complex) {
         const uint2 mask = uint2(sSlotA[at],sSlotB[at]);
         ++at;
-        fragments.apply(mask,c);
+        fragments.apply(mask,d);
         points = pointsOf(mask);
       } else {
         const uint v = sSlotA[at++];
-        colour = over(colour,scaled(c,v&0x1ffffu));
+        colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
         points = v>>17;
       }
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
-      const float f = sKeep[s];
+      const float f = d.keep;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,
                      (points&4u) != 0u ? f : 1.0f,(points&8u) != 0u ? f : 1.0f);
     }

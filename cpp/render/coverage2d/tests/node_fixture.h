@@ -448,7 +448,7 @@ inline Pixels finished(const NodeFrame& f) {
     const CpuStep& drawn = *f.data->find(step->hash)->drawn;
     for (uint32_t t = 0, n = uint32_t(tiles); t < n; ++t) {
       uint32_t* to = p.records.data() + 4 * (tiles * k + t);
-      if (drawn.view().index[t].length && drawn.counts()[t].edged) {
+      if (!one_value(drawn, t)) {
         to[0] = regions::kOverlayStored, to[1] = 256 * t;
       } else {
         const uint32_t across = (p.width + 15) / 16;

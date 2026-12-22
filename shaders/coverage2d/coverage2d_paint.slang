@@ -1,0 +1,342 @@
+// N5: what a draw paints a pixel with, and how that meets what lies below; the same bits as coverage2d's paint.cpp,
+// whose words these are. `table` is the paint table (paint_layout.h).
+//
+// The one fetch of a draw's colour is `drawn`. The kernels are built twice: for steps of solid, normal draws alone, as
+// they were, and with PAINTS for every other step.
+#pragma once
+#include "coverage2d_arith.slang"
+#include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/paint_layout.h"
+
+#ifndef PAINTS
+#define PAINTS 0
+#endif
+
+// A draw at a pixel.
+struct Drawn {
+    uint4 color;
+    float keep;  // what it lets through of a 3D sample it covers
+    uint mode;   // BLEND_*
+    bool replaces() { return (PAINTS == 0 || mode == BLEND_NORMAL) && color.w == kOne; }
+};
+
+#if PAINTS
+static const int64_t kPeriod = int64_t(1) << 30;  // t = 1
+
+int64_t word64(uint* p) { return int64_t(uint64_t(p[0]) | (uint64_t(p[1]) << 32)); }
+
+// floor(sqrt(v)), v < 2^63. The device's own root is an estimate, whose error the exact remainder takes away; two
+// compares settle the last unit.
+uint isqrt(uint64_t v) {
+    if (v == 0ul) return 0u;
+    uint64_t r = uint64_t(uint(min(sqrt(float(v)), 4294967040.0f)));
+    r = max(r, 1ul);
+    // One step takes an error e to e^2 / 2r and the rounding of a quotient below 2^11.
+    const float rest = float(int64_t(v) - int64_t(r * r));
+    r = uint64_t(int64_t(r) + int64_t(rest / (2.0f * float(r))));
+    [ForceUnroll] for (uint k = 0u; k < 2u; ++k) if (r * r > v) --r;
+    [ForceUnroll] for (uint k = 0u; k < 2u; ++k) if ((r + 1ul) * (r + 1ul) <= v) ++r;
+    return uint(r);
+}
+
+struct List {
+    uint* w;
+    uint n;
+    uint spread;
+
+    uint* entry(uint i) { return w + LIST_HEADER + i * ENTRY_WORDS; }
+    uint place(uint i) { return entry(i)[ENTRY_PLACE]; }
+    uint4 color(uint i) {
+        uint* x = entry(i);
+        return uint4(x[ENTRY_COLOR], x[ENTRY_COLOR + 1], x[ENTRY_COLOR + 2], x[ENTRY_COLOR + 3]);
+    }
+    uint find(uint q) {
+        uint lo = 0u, hi = n - 1u;
+        while (lo < hi) {
+            const uint mid = (lo + hi + 1u) >> 1;
+            if (place(mid) <= q) lo = mid;
+            else hi = mid - 1u;
+        }
+        return lo;
+    }
+    uint4 at(uint i, uint q) {
+        const uint per = entry(i)[ENTRY_PER];
+        const uint f = uint((uint64_t((q - place(i)) << (per >> 26)) * uint64_t(per & 0x3FFFFFFu)) >> 32);
+        const uint4 a = color(i), b = color(min(i + 1u, n - 1u));
+        return mulFixed4(a, kOne - f) + mulFixed4(b, f);
+    }
+    uint64_t whole(uint i, uint k) {
+        return uint64_t(word64(w + LIST_HEADER + n * ENTRY_WORDS + i * ENTRY_SUM_WORDS + 2u * k));
+    }
+    void add(inout uint64_t to[4], uint q0, uint q1) {
+        const uint i = find(q0), j = find(q1);
+        const uint4 a = at(i, q0), b = at(j, q1);
+        if (i == j) {
+            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) to[k] += uint64_t(a[k] + b[k]) * uint64_t(q1 - q0);
+            return;
+        }
+        const uint4 c = color(i + 1u), d = color(j);
+        const uint64_t first = uint64_t(place(i + 1u) - q0), last = uint64_t(q1 - place(j));
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+            to[k] += uint64_t(a[k] + c[k]) * first + (whole(j, k) - whole(i + 1u, k)) + uint64_t(d[k] + b[k]) * last;
+    }
+    void add(inout uint64_t to[4], int64_t period, uint f0, uint f1) {
+        const bool back = spread == SPREAD_REFLECT && (period & 1l) != 0l;
+        add(to, back ? uint(kPeriod) - f1 : f0, back ? uint(kPeriod) - f0 : f1);
+    }
+    uint4 mean(int64_t t, uint64_t extent) {
+        const int64_t a = t - int64_t(extent >> 1), b = a + int64_t(extent);
+        uint64_t s[4] = { 0ul, 0ul, 0ul, 0ul };
+        uint4 r;
+        if (spread == SPREAD_PAD) {
+            const int64_t lo = clamp(a, 0l, kPeriod), hi = clamp(b, 0l, kPeriod);
+            const uint shift = (extent >> 36) != 0ul ? 8u : 0u;
+            const uint64_t before = uint64_t(max(min(b, 0l) - a, 0l)) >> shift, after = uint64_t(max(b - max(a, kPeriod), 0l)) >> shift;
+            const uint64_t inner = uint64_t(hi - lo), in_ = inner >> shift, all_ = before + in_ + after;
+            uint4 c = uint4(0u);
+            if (in_ != 0ul) {
+                add(s, uint(lo), uint(hi));
+                [ForceUnroll] for (uint k = 0u; k < 4u; ++k) c[k] = uint((s[k] + inner) / (2ul * inner));
+            }
+            const uint4 first = color(0u), last = color(n - 1u);
+            [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+                r[k] = uint((uint64_t(first[k]) * before + uint64_t(c[k]) * in_ + uint64_t(last[k]) * after + (all_ >> 1)) / all_);
+            return r;
+        }
+        if ((extent >> 34) != 0ul) return uint4(w[LIST_MEAN], w[LIST_MEAN + 1], w[LIST_MEAN + 2], w[LIST_MEAN + 3]);
+        const int64_t p0 = a >> 30, p1 = b >> 30;
+        const uint f0 = uint(a & (kPeriod - 1l)), f1 = uint(b & (kPeriod - 1l));
+        if (p0 == p1) add(s, p0, f0, f1);
+        else {
+            add(s, p0, f0, uint(kPeriod));
+            add(s, p1, 0u, f1);
+            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) s[k] += uint64_t(p1 - p0 - 1l) * whole(n - 1u, k);
+        }
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) r[k] = uint((s[k] + extent) / (2ul * extent));
+        return r;
+    }
+};
+
+struct Place {
+    uint* w;
+    int64_t form(uint at, uint guard, int64_t2 p) {
+        return (word64(w + at) * p.x + word64(w + at + 2u) * p.y + word64(w + at + 4u) + (int64_t(1) << (guard - 1u))) >> guard;
+    }
+    bool coordinate(bool radial, int64_t2 p, out int64_t t) {
+        const uint flags = w[PLACE_FLAGS];
+        t = form(PLACE_L, flags & 255u, p);
+        if (!radial) return true;
+        const int64_t u = form(PLACE_U, 16u, p), v = form(PLACE_V, 16u, p);
+        const int64_t square = (flags & PLACE_OUTSIDE) != 0u ? u * u - v * v : u * u + v * v;
+        if (square < 0l) return false;
+        const int64_t root = int64_t(isqrt(uint64_t(square))) << ((flags >> 8) & 255u);
+        t += (flags & PLACE_MINUS) != 0u ? -root : root;
+        if ((flags & (PLACE_BELOW | PLACE_ABOVE)) == 0u) return true;
+        const int64_t limit = word64(w + PLACE_LIMIT);
+        return !(((flags & PLACE_BELOW) != 0u && t > limit) || ((flags & PLACE_ABOVE) != 0u && t < limit));
+    }
+    uint64_t across(int64_t2 p, int64_t2 d, int64_t t) {
+        int64_t a, b;
+        const bool has = coordinate(true, p + d, a), had = coordinate(true, p - d, b);
+        const int64_t r = has && had ? a - b : has ? 2l * (a - t) : had ? 2l * (t - b) : 0l;
+        return uint64_t(r < 0l ? -r : r);
+    }
+    uint64_t extent(int64_t2 p, int64_t t) {
+        const int64_t e = word64(w + PLACE_EXTENT);
+        if (e != 0l) return uint64_t(e);
+        uint64_t dx = across(p, int64_t2(1l, 0l), t), dy = across(p, int64_t2(0l, 1l), t);
+        const uint64_t most = max(dx, dy);
+        const uint high = uint(most >> 31);  // t changes by less than 2^43 over a pixel
+        const uint shift = high == 0u ? 0u : firstbithigh(high) + 1u;
+        dx >>= shift;
+        dy >>= shift;
+        return max(uint64_t(isqrt(dx * dx + dy * dy)) << shift, 1ul);
+    }
+};
+
+uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
+    const Place place = { table + v.x };
+    const List list = { table + v.y, v.z, PAINT_SPREAD(what) };
+    const int64_t2 p = int64_t2(2u * pixel + 1u);
+    int64_t t;
+    if (!place.coordinate((what & 15u) == PAINT_RADIAL, p, t)) return uint4(0u);
+    const int64_t reach = word64(place.w + PLACE_REACH);
+    const bool every = reach > int64_t(list.w[LIST_FINE]);
+    // The entries on either side; past an end of `pad` that end alone.
+    uint i, next;
+    uint q = 0u;
+    int64_t left, right;
+    const bool before = list.spread == SPREAD_PAD && t < 0l, after = list.spread == SPREAD_PAD && t >= kPeriod;
+    if (before) {
+        i = next = 0u;
+    } else if (after) {
+        i = next = list.n - 1u;
+        q = uint(kPeriod);
+    } else {
+        q = uint(t & (list.spread == SPREAD_REFLECT ? 2l * kPeriod - 1l : kPeriod - 1l));
+        if (q > uint(kPeriod)) q = 2u * uint(kPeriod) - q;
+        i = list.find(q);
+        next = min(i + 1u, list.n - 1u);
+    }
+    left = every ? 0l : int64_t(list.entry(i)[ENTRY_LEFT]);
+    right = every ? 0l : int64_t(list.entry(next)[ENTRY_RIGHT]);
+    left += after ? t - kPeriod : int64_t(q - list.place(i));
+    right += before ? -t : int64_t(list.place(next) - q);
+    if ((!before && left < reach) || (!after && right < reach)) return list.mean(t, place.extent(p, t));
+    return before ? list.color(0u) : list.at(i, q);
+}
+
+uint4 blend(uint mode, uint4 d, uint4 s) {
+    if (mode == BLEND_NORMAL) return over(d, s);
+    if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
+    const uint as_ = s.w, ab = d.w, both = mulFixed(as_, ab);
+    uint4 r;
+    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
+        const uint cs = s[k], cb = d[k], in_ = min(cb, ab), own = min(cs, as_);
+        const uint a = mulFixed(cs, ab), b = mulFixed(cb, as_);
+        uint t = 0u;
+        switch (mode) {
+            case BLEND_SCREEN: t = a + b - min(mulFixed(cs, cb), b); break;
+            case BLEND_MULTIPLY: t = mulFixed(cs, cb); break;
+            case BLEND_DARKEN: t = min(a, b); break;
+            case BLEND_LIGHTEN: t = max(a, b); break;
+            case BLEND_OVERLAY: t = 2u * in_ <= ab ? 2u * mulFixed(own, in_) : both - min(2u * mulFixed(ab - in_, as_ - own), both); break;
+            default: {
+                if (ab == 0u) break;
+                const uint x = ab == kOne ? in_ : uint(((uint64_t(in_) << 24) + uint64_t(ab / 2u)) / uint64_t(ab));
+                const uint ax = mulFixed(as_, x);
+                if (2u * own <= as_) t = ax - min(mulFixed(as_ - 2u * own, mulFixed(x, kOne - x)), ax);
+                else {
+                    const uint xx = mulFixed(x, x);
+                    const uint up = x <= kOne / 4u ? 16u * mulFixed(x, xx) + 4u * x - min(12u * xx, 4u * x) : isqrt(uint64_t(x) << 24);
+                    t = ax + mulFixed(2u * own - as_, up - min(up, x));
+                }
+                t = mulFixed(t, ab);
+            }
+        }
+        r[k] = min(t + mulFixed(cs, kOne - ab) + mulFixed(cb, kOne - as_), kOne);
+    }
+    r.w = as_ + mulFixed(kOne - as_, ab);
+    return r;
+}
+
+// `v` and `what`: the draw's own words of its row; `keep` holds for a solid, normal draw.
+Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
+    Drawn r;
+    r.color = v;
+    r.keep = keep;
+    r.mode = PAINT_BLEND(what);
+    if ((what & 15u) != PAINT_SOLID) r.color = mulFixed4(gradientAt(table, v, what, pixel), v.w);
+    if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
+    return r;
+}
+#else
+uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
+Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
+    const Drawn r = { v, keep, BLEND_NORMAL };
+    return r;
+}
+#endif
+
+// A complex pixel: 64 samples in at most six fragments. Loops over the
+// fragments are unrolled and a chosen one is written through a compare, so
+// they stay in registers.
+static const uint kFragments = 6u;
+struct Fragments {
+    uint2 mask[kFragments];
+    uint4 color[kFragments];
+
+    [mutating] void reset(uint4 base) {
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+            mask[f] = uint2(0u, 0u);
+            color[f] = uint4(0u, 0u, 0u, 0u);
+        }
+        mask[0] = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
+        color[0] = base;
+    }
+
+    [mutating] void opaque(uint2 m, uint4 c) {
+        int same = -1, free = -1;
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+            mask[f] &= ~m;
+            const bool used = any2(mask[f]);
+            if (used && same < 0 && all(color[f] == c)) same = int(f);
+            if (!used && free < 0) free = int(f);
+        }
+        const bool fresh = same < 0;
+        int g = fresh ? free : same;
+        if (g < 0) {
+            uint best = 0xFFFFFFFFu;
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+                const uint d = distanceFixed(color[f], c);
+                if (d < best) {
+                    best = d;
+                    g = int(f);
+                }
+            }
+            const uint n = bitsOf(m);
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+                if (int(f) == g) {
+                    color[f] = meanFixed(color[f], bitsOf(mask[f]), c, n);
+                    mask[f] |= m;
+                }
+            return;
+        }
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+            if (int(f) == g) {
+                if (fresh) color[f] = c;
+                mask[f] |= m;
+            }
+    }
+
+    [mutating] void translucent(uint2 m, Drawn d) {
+        uint taken = 0u;
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
+            if (any2(mask[f])) taken |= 1u << f;
+        const uint before = taken;
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
+            const uint2 inside = mask[f] & m, outside = mask[f] & ~m;
+            if (((before >> f) & 1u) == 0u || !any2(inside)) continue;
+            const uint4 blended = blend(d.mode, color[f], d.color);
+            if (!any2(outside)) {
+                color[f] = blended;
+                continue;
+            }
+            const uint spare = ~taken & ((1u << kFragments) - 1u);
+            if (spare != 0u) {
+                const uint g = firstbitlow(spare);
+                taken |= 1u << g;
+                [ForceUnroll] for (uint k = 0u; k < kFragments; ++k)
+                    if (k == g) {
+                        mask[k] = inside;
+                        color[k] = blended;
+                    }
+                mask[f] = outside;
+            } else {
+                color[f] = meanFixed(color[f], bitsOf(outside), blended, bitsOf(inside));
+            }
+        }
+    }
+
+    [mutating] void apply(uint2 m, Drawn d) {
+        if (!any2(m)) return;
+        if (d.replaces()) opaque(m, d.color);
+        else translucent(m, d);
+    }
+
+    // Every sample.
+    [mutating] void applyAll(Drawn d) {
+        if (d.replaces()) {
+            [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) mask[f] = uint2(0u, 0u);
+            mask[0] = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
+            color[0] = d.color;
+            return;
+        }
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) color[f] = blend(d.mode, color[f], d.color);
+    }
+
+    uint4 mean() {
+        uint4 sum = uint4(0u, 0u, 0u, 0u);
+        [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) sum += bitsOf(mask[f]) * color[f];
+        return (sum + 32u) >> 6;
+    }
+};
