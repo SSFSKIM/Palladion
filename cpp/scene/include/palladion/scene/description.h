@@ -291,7 +291,8 @@ class DescriptionBuilder {
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0);
   /// The next shutter step's overlay, in resolved paint order, with its header.
-  void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt);
+  void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
+                    std::optional<Vec3> base = std::nullopt);
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -321,6 +322,12 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> d
 /// list that holds still).
 std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
                                                std::optional<OverlayHeader> header);
+
+/// Whether the frame's steps lie on a base (OverlayStep::base).
+bool needs_base(const FrameDescription& d);
+
+/// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
+std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

@@ -73,3 +73,21 @@ def test_bleed_is_judged_inside_the_union_as_pld_compare_does():
         cand = ref.copy()
         cand[row, 100, :3] = 251 / 255
         assert check.judge(case, ref, ref[..., 0], cand, none)['checks']['bleed']['value'] == bleed
+
+
+def test_a_hole_inside_a_stroked_curve_fails():
+    """Its reference has straight edges all through the inside, which excuse nothing there."""
+    d = cases.draw([{'p': [100, 100], 'segs': [[200, 60, 300, 140, 400, 100]], 'closed': False}],
+                   stroke={'width': 40, 'cap': 'butt', 'join': 'miter', 'miter': 4})
+    edges = check.outline(check.own_pdl(d))
+    cov = np.zeros((cases.H, cases.W))
+    cov[84:116, 110:390] = 1
+    ref = np.repeat(cov[..., None], 4, axis=2)
+    lines = check.near(edges[1], check.CURVE_BAND_PX) & check.shrink(cov > 0)
+    y, x = np.argwhere(lines)[0]
+    cand = ref.copy()
+    cand[y, x, :3] -= 4 / 255
+    case = {'id': 'hole', 'family': 'curve-stroke', 'judge': 'coverage', 'draws': [d]}
+    assert check.judge(case, ref, cov, ref, edges)['checks']['inside and outside']['pass']
+    verdict = check.judge(case, ref, cov, cand, edges)['checks']['inside and outside']
+    assert not verdict['pass'] and verdict['at'] == [x, y]

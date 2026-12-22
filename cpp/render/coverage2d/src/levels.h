@@ -1,16 +1,16 @@
 // A pixel's walk with levels (groups.h), in integers: what the reference and
 // the replay of a record share, and what the kernels have to reproduce.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
 #include "palladion/render/coverage2d/groups.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/render/tier0/fixed.h"
-
-#include "blend.h"
 
 namespace palladion::render::coverage2d {
 namespace t0 = palladion::render::tier0;
@@ -30,13 +30,19 @@ inline uint32_t luminance(const C4& c) {  // the weights add up to one
   return t0::mul_fixed(c[0], 13933u << 8) + t0::mul_fixed(c[1], 46871u << 8) + t0::mul_fixed(c[2], 4732u << 8);
 }
 
+inline C4 put(uint32_t mode, const C4& below, const C4& c) {
+  C4 r = blend(mode, below, c);
+  for (uint32_t& v : r) v = std::min(v, t0::kFixedOne);
+  return r;
+}
+
 // A complex pixel's fragments: production's resolve (resolve.cpp), integer throughout.
 struct Frags {
   uint64_t fm[kFragments];
   C4 fc[kFragments];
-  void reset() {
-    for (int f = 0; f < kFragments; ++f) fm[f] = 0, fc[f] = {0, 0, 0, 0};
-    fm[0] = ~0ull;
+  void reset(const C4& base) {
+    for (int f = 0; f < kFragments; ++f) fm[f] = 0, fc[f] = kClear;
+    fm[0] = ~0ull, fc[0] = base;
   }
   void opaque(uint64_t M, const C4& c) {
     int same = -1, free_slot = -1;
@@ -91,10 +97,10 @@ struct Frags {
       }
     }
   }
-  void apply(uint64_t M, const C4& c, BlendMode mode = BlendMode::Normal) {
+  void apply(uint64_t M, const C4& c, uint32_t mode) {
     if (!M) return;
-    if (mode == BlendMode::Normal && c[3] == t0::kFixedOne) return opaque(M, c);
-    each(M, [&](const C4& below) { return blend_fixed(mode, below, c); });
+    if (replaces(mode, c)) return opaque(M, c);
+    each(M, [&](const C4& below) { return put(mode, below, c); });
   }
   C4 mean() const {
     uint64_t acc[4] = {0, 0, 0, 0};
@@ -106,23 +112,24 @@ struct Frags {
   }
 };
 
+// A draw at a pixel.
 struct WalkPaint {
-  C4 fixed;
-  float alpha;
-  uint32_t entity;
-  uint32_t level = kNoGroup;       // the innermost isolated group around the draw
-  uint32_t handed = kNoGroup;      // the outermost that handed itself over
-  BlendMode blend = BlendMode::Normal;
+  C4 color;
+  float keep;
+  uint32_t blend, entity;
+  uint32_t level = kNoGroup;   // the innermost isolated group around the draw
+  uint32_t handed = kNoGroup;  // the outermost that handed itself over
 };
 
 class PixelWalk {
  public:
   PixelWalk(const GroupTable* groups, const std::array<uint8_t, 4>& points) : groups_(groups), points_(points) {}
 
-  void start(bool complex) {
+  void start(bool complex, const std::optional<C4>& base) {
     complex_ = complex;
     levels_.clear();
-    push();
+    push(base.value_or(kClear));
+    if (base) levels_[0].keep = {};
     masks_ = 0;
     entity = 0;
   }
@@ -130,23 +137,23 @@ class PixelWalk {
   // for a complex one.
   void area(const WalkPaint& p, uint32_t cov, unsigned bits) {
     Level& at = levels_.back();
-    BlendMode mode = p.blend;
+    uint32_t mode = p.blend;
     if (cov) {
-      const C4 c = handed(scale(p.fixed, cov), p.level, p.handed, mode);
-      at.simple = blend_fixed(mode, at.simple, c);
+      const C4 c = handed(scale(p.color, cov), p.level, p.handed, mode);
+      at.simple = put(mode, at.simple, c);
     }
     points(p, bits);
   }
   void samples(const WalkPaint& p, uint64_t mask) {
-    BlendMode mode = p.blend;
-    const C4 c = handed(p.fixed, p.level, p.handed, mode);
+    uint32_t mode = p.blend;
+    const C4 c = handed(p.color, p.level, p.handed, mode);
     levels_.back().fr.apply(mask, c, mode);
     unsigned bits = 0;
     for (int j = 0; j < 4; ++j) bits |= unsigned((mask >> points_[size_t(j)]) & 1) << j;
     points(p, bits);
   }
-  void begin() { push(); }
-  void mask() { push(), ++masks_; }
+  void begin() { push(kClear); }
+  void mask() { push(kClear), ++masks_; }
   void end(uint32_t g, uint32_t to) {
     const Group& group = groups_->groups[g];
     std::array<float, 4> let{1, 1, 1, 1};
@@ -178,7 +185,7 @@ class PixelWalk {
       }
     }
     Level& below = levels_[levels_.size() - 2 - masked];
-    BlendMode mode = group.blend;
+    uint32_t mode = group.blend;
     const uint32_t last = to == kNoGroup ? g : to;
     const auto shown = [](const C4& c) { return (c[0] | c[1] | c[2] | c[3]) != 0; };
     if (complex_) {
@@ -190,7 +197,7 @@ class PixelWalk {
       mode = groups_->groups[last].blend;
     } else {
       const C4 c = handed(top.simple, g, last, mode);
-      if (shown(c)) below.simple = blend_fixed(mode, below.simple, c);
+      if (shown(c)) below.simple = put(mode, below.simple, c);
     }
     for (size_t j = 0; j < 4; ++j) {
       float hidden = 1.f - top.keep[j];
@@ -213,13 +220,13 @@ class PixelWalk {
     Frags fr;
     std::array<float, 4> keep;
   };
-  void push() {
+  void push(const C4& base) {
     Level& l = levels_.emplace_back();
-    l.simple = {}, l.keep = {1, 1, 1, 1};
-    if (complex_) l.fr.reset();
+    l.simple = base, l.keep = {1, 1, 1, 1};
+    if (complex_) l.fr.reset(base);
   }
   // Through the groups from `from` out to `to`, whose blend mode it takes.
-  C4 handed(C4 c, uint32_t from, uint32_t to, BlendMode& mode) const {
+  C4 handed(C4 c, uint32_t from, uint32_t to, uint32_t& mode) const {
     if (to == kNoGroup) return c;
     for (uint32_t g = from;; g = groups_->up[g]) {
       if (g == kNoGroup) throw std::invalid_argument("coverage2d: handed over by no group around it");
@@ -229,8 +236,8 @@ class PixelWalk {
     mode = groups_->groups[to].blend;
     return c;
   }
-  void hide(float& keep, float hidden, uint32_t from, uint32_t to, BlendMode mode) const {
-    if (!covers(mode)) return;
+  void hide(float& keep, float hidden, uint32_t from, uint32_t to, uint32_t mode) const {
+    if (mode == BLEND_PLUS) return;  // it covers nothing
     for (uint32_t g = from;; g = groups_->up[g]) {
       hidden *= groups_->groups[g].opacity;
       if (g == to) break;
@@ -242,8 +249,8 @@ class PixelWalk {
     Level& at = levels_.back();
     for (size_t j = 0; j < 4; ++j) {
       if (!((bits >> j) & 1)) continue;
-      if (p.handed != kNoGroup) hide(at.keep[j], 1.f - (1.f - p.alpha), p.level, p.handed, groups_->groups[p.handed].blend);
-      else if (covers(p.blend)) at.keep[j] *= 1.f - p.alpha;
+      if (p.handed != kNoGroup) hide(at.keep[j], 1.f - p.keep, p.level, p.handed, groups_->groups[p.handed].blend);
+      else at.keep[j] *= p.keep;
     }
   }
 

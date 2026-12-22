@@ -316,6 +316,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   const uint cut = sCut;
+  const bool allOpaque = opaqueTile(sDraw[cut],sCnt[cut] == 0u);
   // complexity: two different edged entries meeting a pixel make it complex
   if (sEdged >= 2u) {
     const uint total = sSegPre[n];
@@ -333,16 +334,16 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
 
   const bool complex = sCx[lid]!=0u;
-  uint4 sc=uint4(0u);
+  uint4 sc=baseColor();
   Fragments fr;
-  if (complex) fr.reset();
-  float4 tr = float4(1.0f);
+  if (complex) fr.reset(sc);
+  float4 tr = float4(baseKeep());
   uint entity=0u, buf=0u;
   bool touched=false;
   for (uint s=cut; s<n; ++s) {
     const uint db=sDraw[s]*G2_DRAW_WORDS, flags=gDraws[db+10u], rule=flags&1u;
-    const uint4 fx = fixedColor(db);
-    const float om = 1.0f-asfloat(gDraws[db+14u]);
+    const Drawn one = drawn(gDraws,paintWords(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),p);
+    const float om = one.keep;
     const uint cnt=sCnt[s];
     uint cov = 65536u, bits = 15u;
     uint2 M = uint2(0xffffffffu, 0xffffffffu);
@@ -426,9 +427,9 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       buf ^= 1u;
     }
     if (complex) {
-      if (mask) fr.apply(M,fx);
-      else if (cov!=0u) fr.applyAll(fx);
-    } else if (cov!=0u) sc=over(sc,scaled(fx,cov));
+      if (mask) fr.apply(M,one);
+      else if (cov!=0u) fr.applyAll(one);
+    } else if (cov!=0u) sc=blend(one.mode,sc,scaled(one.color,cov));
     if ((bits&1u)!=0u) {
       entity=gDraws[db+15u];
       tr.x*=om;
@@ -442,5 +443,5 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (g.fault==1u) return;
     y5.x ^= 1u;
   }
-  writePixel(t,lid,p,y5,entity);
+  writePixel(t,lid,p,y5,entity,allOpaque);
 }

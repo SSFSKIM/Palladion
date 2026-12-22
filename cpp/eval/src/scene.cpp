@@ -369,6 +369,7 @@ class Preparer {
 
   bool node(std::uint32_t i);
   bool geometry(std::uint32_t i);
+  void paints(std::uint32_t i);
   bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
@@ -526,6 +527,7 @@ bool Preparer::run() {
   bool ok = true;
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
   if (!ok) return false;
+  for (std::uint32_t i = 0; i < count; ++i) paints(i);
   if (baked && baked->layout()) {
     for (const S::LayoutBox* box : *baked->layout()) {
       if (box->node() >= count) return invalid("a layout box names a node out of range");
@@ -602,6 +604,7 @@ bool Preparer::run() {
   for (std::size_t s = 0; s < graph->order.size(); ++s) {
     const EvalStep& step = graph->order[s];
     if (step.kind == EvalStep::Kind::Property && !e_.active[std::size_t(step.property)]) continue;
+    if (step.kind == EvalStep::Kind::Gradient && !e_.nodes[step.node].uses_paint()) continue;
     e_.order_of[s] = std::int32_t(e_.order.size());
     e_.order.push_back(step);
   }
@@ -646,6 +649,11 @@ bool Preparer::run() {
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
       if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+      for (const auto& use : {p.fill_paint, p.stroke_paint})
+        if (use) {
+          e_.snapshot_nodes.push_back(use->node);
+          e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
+        }
     }
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
@@ -668,6 +676,8 @@ bool Preparer::node(std::uint32_t i) {
   else
     e_.roots.push_back(i);
   p.kind = n.kind_type();
+  p.blend = n.blend();
+  e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
   p.track.fill(-1);
 
   // Base values; every property unset by the node holds its unset value.
@@ -701,6 +711,10 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
     case S::NodeKind::Tracker:  // no geometry: one property, Value (C3 AD6)
+    case S::NodeKind::GradientStop:  // definitions: values that their users read (package.fbs)
+    case S::NodeKind::StopList:
+    case S::NodeKind::LinearGradient:
+    case S::NodeKind::RadialGradient:
       return true;
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
@@ -721,6 +735,31 @@ bool Preparer::node(std::uint32_t i) {
                              " is reserved for a later phase",
                          std::int32_t(i));
   }
+}
+
+/// The gradients node i uses, once every node is there (validate.cpp check_paints holds what a use may name).
+void Preparer::paints(std::uint32_t i) {
+  const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
+  if (!path) return;
+  const auto of = [&](const S::PaintUse* use) -> std::shared_ptr<const NodePrep::PaintPrep> {
+    if (!use) return nullptr;
+    const S::Node& def = *comp_->nodes()->Get(use->node());
+    auto out = std::make_shared<NodePrep::PaintPrep>();
+    out->node = use->node();
+    out->box = use->unit() == S::PaintUnit::Box;
+    if (const auto* m = use->place()) std::copy_n(m->m()->data(), 6, out->place.begin());
+    const auto take = [&](const auto& g) {
+      out->spread = g.spread();
+      out->interpolation = g.interpolation();
+      out->premultiplied = g.premultiplied();
+      if (g.stops() < e_.nodes.size()) out->stops = e_.nodes[g.stops()].children;
+    };
+    if (const auto* g = def.kind_as_LinearGradient()) take(*g);
+    if (const auto* g = def.kind_as_RadialGradient()) take(*g), out->radial = true;
+    return out;
+  };
+  e_.nodes[i].fill_paint = of(path->fill_paint());
+  e_.nodes[i].stroke_paint = of(path->stroke_paint());
 }
 
 Bounds path_data_bounds(const S::PathData& data) {
@@ -1906,6 +1945,133 @@ void SceneEvaluator::Impl::base_value(std::uint32_t node, S::PropertyId property
   base_value_of(*this, node, property, t, scene.node(node), scene.reads, out);
 }
 
+namespace {
+
+void extend(std::array<double, 4>& b, double x, double y) {
+  b[0] = std::min(b[0], x), b[1] = std::min(b[1], y), b[2] = std::max(b[2], x), b[3] = std::max(b[3], y);
+}
+
+/// The box of a path's curves themselves, not of their control points.
+template <class Verbs, class Points>
+std::array<double, 4> tight_box(const Verbs& verbs, std::size_t count, const Points& xy, std::size_t values) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::array<double, 4> box{inf, inf, -inf, -inf};
+  std::array<double, 2> at{};
+  std::size_t next = 0;
+  for (std::size_t v = 0; v < count; ++v) {
+    std::size_t take = 0;
+    switch (S::PathVerb(verbs[v])) {
+      case S::PathVerb::MoveTo:
+      case S::PathVerb::LineTo: take = 1; break;
+      case S::PathVerb::QuadTo: take = 2; break;
+      case S::PathVerb::CubicTo: take = 3; break;
+      case S::PathVerb::Close: break;
+    }
+    if (take == 0) continue;
+    if (next + 2 * take > values) break;
+    std::array<std::array<double, 2>, 4> p{at};
+    for (std::size_t k = 0; k < take; ++k) p[k + 1] = {double(xy[next + 2 * k]), double(xy[next + 2 * k + 1])};
+    next += 2 * take;
+    at = p[take];
+    extend(box, at[0], at[1]);
+    if (take == 1) continue;
+    for (int k = 0; k < 2; ++k) {  // where the curve turns back along an axis
+      const auto value = [&](double t) {
+        const double u = 1 - t;
+        return take == 2 ? u * u * p[0][k] + 2 * u * t * p[1][k] + t * t * p[2][k]
+                         : u * u * u * p[0][k] + 3 * u * u * t * p[1][k] + 3 * u * t * t * p[2][k] + t * t * t * p[3][k];
+      };
+      const auto turn = [&](double t) {
+        if (!(t > 0 && t < 1)) return;
+        const double x = value(t);
+        box[k] = std::min(box[k], x), box[2 + k] = std::max(box[2 + k], x);
+      };
+      if (take == 2) {
+        turn((p[0][k] - p[1][k]) / (p[0][k] - 2 * p[1][k] + p[2][k]));
+        continue;
+      }
+      const double a = -p[0][k] + 3 * p[1][k] - 3 * p[2][k] + p[3][k], b = 2 * (p[0][k] - 2 * p[1][k] + p[2][k]),
+                   c = p[1][k] - p[0][k];  // a t^2 + b t + c, a third of the derivative
+      const double d = b * b - 4 * a * c;
+      if (d < 0) continue;
+      const double q = -0.5 * (b + std::copysign(std::sqrt(d), b));
+      if (a != 0) turn(q / a);
+      if (q != 0) turn(c / q);
+    }
+  }
+  return box;
+}
+
+/// A node's box as PaintUnit::Box takes it: its geometry as it stands, before trim and dash.
+std::array<double, 4> tight_box(const NodePrep& p, const EvaluatedNode& n) {
+  if (n.geometry.path)
+    return tight_box(n.geometry.path->verbs, n.geometry.path->verbs.size(), n.geometry.path->points,
+                     n.geometry.path->points.size());
+  if (n.geometry.kind == NodeGeometry::Kind::PathResource)
+    if (const S::PathData* data = p.path_data_at(n); data && data->verbs() && data->points())
+      return tight_box(*data->verbs(), data->verbs()->size(), *data->points(), data->points()->size());
+  const Bounds& b = n.geometry.kind == NodeGeometry::Kind::Trail ? p.local_bounds : Bounds{};
+  return {b.min[0], b.min[1], b.max[0], b.max[1]};
+}
+
+double unit_value(double v) { return v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v; }  // a NaN stays one, and is refused
+
+EvaluatedGradient gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene) {
+  using K = EvaluatedGradient::Kind;
+  EvaluatedGradient g;
+  if (use.stops.empty()) return g;
+  g.place = use.place;
+  if (use.box) {
+    const auto& b = user.paint_box;
+    const double w = b[2] - b[0], h = b[3] - b[1];
+    if (!(w > 0 && h > 0)) return g;
+    for (std::size_t k = 0; k < 6; k += 2) g.place[k] *= w, g.place[k + 1] *= h;
+    g.place[4] += b[0], g.place[5] += b[1];
+  }
+  if (g.place[0] * g.place[3] - g.place[1] * g.place[2] == 0) return g;  // it has no inverse: no colour is anywhere
+  double last = 0;
+  for (std::uint32_t s : use.stops) {
+    const EvaluatedNode& stop = scene.node(s);
+    const auto& c = stop[S::PropertyId::FillColor];
+    last = std::max(last, unit_value(stop[S::PropertyId::StopOffset][0]));
+    g.stops.push_back({last, {c[0], c[1], c[2], unit_value(stop[S::PropertyId::Opacity][0])}});
+  }
+  const EvaluatedNode& def = scene.node(use.node);
+  const auto &from = def[S::PropertyId::GradientFrom], &to = def[S::PropertyId::GradientTo];
+  g.from = {from[0], from[1], use.radial ? std::max(from[2], 0.0) : 0};
+  g.to = {to[0], to[1], use.radial ? std::max(to[2], 0.0) : 0};
+  g.spread = use.spread;
+  g.interpolation = use.interpolation;
+  g.premultiplied = use.premultiplied;
+  // One colour at every point: SVG 2's three cases, and stops that agree, except where circles beside one another
+  // leave points that none of them reaches. Two circles that are one, with a radius, reach no point: nothing is painted.
+  const bool plain = g.stops.size() == 1 || (use.radial ? g.to[2] == 0 : g.from == g.to);
+  if (!plain && use.radial && g.from == g.to) {
+    g.stops.clear();
+    return g;
+  }
+  const bool nested = std::hypot(g.to[0] - g.from[0], g.to[1] - g.from[1]) <= std::fabs(g.to[2] - g.from[2]);
+  const bool agree = std::all_of(g.stops.begin(), g.stops.end(),
+                                 [&](const EvaluatedGradient::Stop& s) { return s.color == g.stops[0].color; });
+  if (plain || (agree && (!use.radial || nested))) {
+    g.kind = K::Solid;
+    g.color = g.stops.back().color;
+    g.stops.clear();
+  } else {
+    g.kind = use.radial ? K::Radial : K::Linear;
+  }
+  return g;
+}
+
+std::shared_ptr<const NodePaints> node_paints(const NodePrep& p, const EvaluatedNode& n, const StepScene& scene) {
+  auto out = std::make_shared<NodePaints>();
+  if (p.fill_paint) out->fill = gradient_of(*p.fill_paint, n, scene);
+  if (p.stroke_paint) out->stroke = gradient_of(*p.stroke_paint, n, scene);
+  return out;
+}
+
+}  // namespace
+
 void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::int64_t t,
                                     const Activation& activation) const {
   const EvalStep& step = order[s];
@@ -1951,6 +2117,9 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     case EvalStep::Kind::Geometry:
       run_geometry(scene, std::uint32_t(i), t, activation, true);
       break;
+    case EvalStep::Kind::Gradient:
+      n.paints = node_paints(p, n, scene);
+      break;
   }
   if (!masked.empty() && masked[i]) {
     // It reaches a Spring or a Morph without its bake (EvaluatorOptions::defer_missing_bakes):
@@ -1983,6 +2152,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       n.geometry = {};
       n.bounds = Bounds{};
       n.local_bounds = Bounds{};  // a shutter step's copy may hold an earlier step's item's
+      if (p.in_paint_box()) n.paint_box = tight_box(p, n);
       return;
     }
     const NodePrep::ChoiceItem& item = p.choice_items[*k];
@@ -2138,6 +2308,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       warped = true;
     }
   }
+  if (p.in_paint_box()) n.paint_box = tight_box(p, n);
   if (ops && p.ops.any) {  // C3 V2: trim and dash, before bounds are taken
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       // A resource (a Path2D's, a Glyph's outline): itself, by its hash, where the operations

@@ -32,6 +32,23 @@
 #                  and is given no --as (used by CI, which never reaches over ssh)
 #   ci             the GitHub-hosted runner image whose job `premerge (<host>)` runs
 #                  this host's premerge jobs; the workflow is generated from it
+#   ci_advisory    as `ci`, for a check that reports and that nothing requires: the image whose
+#                  jobs run this host's lanes, in a workflow of its own
+#                  (.github/workflows/<host>.yml) with no job judging them together. tools/land
+#                  never reads it, and a gate run given no --host leaves the role out
+#   ci_pull_requests  with ci_advisory: the head branches, as one glob with one `*`, whose pull
+#                  requests run the lanes. On any other pull request they are skipped, which
+#                  takes no runner. Without it, every pull request runs them
+#   ci_advisory_lanes  with ci_advisory: its ci_lanes, under a name a gate from before advisory
+#                  roles passes over. That gate, which tools/land may run from an older checkout,
+#                  refuses `ci_lanes` on a role without `ci`
+#   ci_job_timeouts  with ci_advisory: jobs' limits in minutes in a run of this role alone, as its
+#                  hosted runner's are, in place of their `timeout`
+#   ci_test_timeouts  ctest tests' time bounds on the hosted runner only, in seconds, in place
+#                  of the build's (cmake/Palladion.cmake, $PALLADION_TEST_TIMEOUTS)
+#   ci_setup       a script (ci/<name>.sh) the hosted runner runs before the bootstrap, for
+#                  what its image lacks. What it installs under
+#                  ~/.local/share/palladion-ci-setup is cached
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on their own machine; the
 #                  description says which machine
@@ -110,6 +127,29 @@
 description = "Apple Silicon with Metal: the mini"
 machine = "mini"
 status = "premerge (mac)"
+
+# GitHub's hosted Apple Silicon runner: 3 M1 cores, 7 GB, and macOS 27 in the image named for its
+# Xcode. An account runs at most 5 hosted macOS jobs at once, so the lanes are two: each builds and
+# tests on one runner. The two take about 2 runner-hours from warm caches, so they run on the landing
+# pull requests, on main, and on any branch by hand (`gh workflow run mac-hosted --ref <branch>`), and
+# not on every pull request, at whose rate 5 runners fall behind. Its virtual GPU is no substitute for the mini's, so it runs no gpu test. It
+# has TeX (ci_setup), which the mini has not.
+[host.mac-hosted]
+description = "Apple Silicon without a GPU: GitHub's hosted macOS runner, an advisory check"
+gpu = false
+ci_advisory = "xcode-27"
+ci_pull_requests = "c1/*-landing"
+ci_setup = "ci/hosted-mac.sh"
+# On its 3 cores the release build's corpus test took 544 s and then passed the default 600; the
+# sanitize build's default is 1800 already.
+ci_test_timeouts = { pld_scene_corpus_test = 1800 }
+ci_env = { PALLADION_REDUCED_CORPUS = "1", PALLADION_REQUIRE_TEX = "1" }
+# 50 minutes each there: the default 60 leaves no room for a test that hangs up to its bound
+ci_job_timeouts = { unit = 90, unit-sanitize = 90 }
+ci_advisory_lanes = [
+  { name = "release" },
+  { name = "sanitize", jobs = ["build-sanitize", "unit-sanitize"] },
+]
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"

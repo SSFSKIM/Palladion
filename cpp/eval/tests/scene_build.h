@@ -110,6 +110,50 @@ struct Package : Scene {
     k.Set(S::GroupT{});
     return add(std::move(k), parent, "Group", embedding, domain);
   }
+  // -- gradients (package.fbs LinearGradient)
+  struct Stop {
+    double offset;
+    std::array<double, 3> color;
+    double alpha = 1;
+  };
+  /// A StopList under `parent` with these stops, its GradientStop children, which follow it in node order.
+  std::uint32_t stop_list(const std::vector<Stop>& stops, std::uint32_t parent = 0) {
+    S::NodeKindUnion k;
+    k.Set(S::StopListT{});
+    const std::uint32_t list = add(std::move(k), parent, "StopList");
+    for (const Stop& s : stops) {
+      S::NodeKindUnion g;
+      g.Set(S::GradientStopT{});
+      const std::uint32_t i = add(std::move(g), list, "GradientStop");
+      base(i, S::PropertyId::Opacity, constant({s.alpha}));
+      base(i, S::PropertyId::FillColor, constant({s.color[0], s.color[1], s.color[2]}));
+      base(i, S::PropertyId::StopOffset, constant({s.offset}));
+    }
+    return list;
+  }
+  /// A LinearGradientT or RadialGradientT of `stops` between these ends (x, y, radius).
+  template <class T>
+  std::uint32_t gradient(std::uint32_t stops, std::array<double, 3> from, std::array<double, 3> to,
+                         S::Spread spread = S::Spread::Pad, std::uint32_t parent = 0) {
+    T g;
+    g.stops = stops;
+    g.spread = spread;
+    S::NodeKindUnion k;
+    k.Set(std::move(g));
+    const std::uint32_t i = add(std::move(k), parent, "Gradient");
+    base(i, S::PropertyId::GradientFrom, constant({from[0], from[1], from[2]}));
+    base(i, S::PropertyId::GradientTo, constant({to[0], to[1], to[2]}));
+    return i;
+  }
+  void paint_with(std::uint32_t node, bool fill, std::uint32_t gradient, S::PaintUnit unit = S::PaintUnit::User,
+                  std::optional<std::array<double, 6>> place = std::nullopt) {
+    auto use = std::make_unique<S::PaintUseT>();
+    use->node = gradient;
+    use->unit = unit;
+    if (place) use->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(*place));
+    S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
+    (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
+  }
   std::uint32_t path(std::uint32_t parent, std::vector<std::uint8_t> data, S::FillRule rule = S::FillRule::NonZero,
                      S::Embedding embedding = S::Embedding::Inherit) {
     S::PathResourceT r;

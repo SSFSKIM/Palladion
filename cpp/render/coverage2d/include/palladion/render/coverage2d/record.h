@@ -8,6 +8,8 @@
 #include <span>
 #include <vector>
 
+#include "palladion/render/coverage2d/paint.h"
+
 namespace palladion::render::coverage2d {
 
 constexpr uint32_t kVersion = 2;
@@ -84,26 +86,21 @@ struct Masks {
 // One shutter step. Each word holds a low, high pair of binary16 values:
 // premultiplied encoded R,G; B,A; exact point alphas 0,1 and 2,3.
 using Y5 = std::array<uint32_t, 4>;
-struct Paint {
-  std::array<float, 4> color;
-  uint32_t entity;
-};
 struct Overlay {
   std::vector<Y5> pixels;
   std::vector<uint32_t> entity;
 };
-// All 256 pixels of a tile with no edged entry.
+// All 256 pixels of a tile with no edged entry and no gradient. The entries may
+// hold levels.
 struct FlatValue {
   Y5 y5;
   uint32_t entity;
   bool operator==(const FlatValue&) const = default;
 };
 static_assert(sizeof(FlatValue) == 20);
-struct GroupTable;
-FlatValue composite_solids(Record entries, std::span<const Paint> paints, Record extensions = {},
-                           const GroupTable* groups = nullptr);
+FlatValue composite_solids(Record entries, const Paints& paints, Record extensions = {});
 
 // Coverage and paints must describe the same frame (rebase before replay).
-Overlay replay(Coverage coverage, std::span<const Paint> paints, const GroupTable* groups = nullptr);
+Overlay replay(Coverage coverage, const Paints& paints);
 
 }  // namespace palladion::render::coverage2d

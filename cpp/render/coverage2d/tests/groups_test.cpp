@@ -3,12 +3,7 @@
 // groups by itself, in binary64.
 #include <gtest/gtest.h>
 
-#include <array>
-#include <bit>
-#include <cmath>
-#include <map>
-#include <random>
-#include <set>
+#include <string>
 
 #include "groups_fixture.h"
 
@@ -24,7 +19,7 @@ TEST(Coverage2dGroups, ATableNamesEveryDrawsGroups) {
   EXPECT_EQ(t.parent, (std::vector<uint32_t>{n, 0, 0, 2}));
   EXPECT_EQ(t.up, (std::vector<uint32_t>{n, 0, 0, 2}));
   EXPECT_EQ(t.of_draw, (std::vector<uint32_t>{n, 0, 1, 1, 1, 2, 3, 3, n}));
-  EXPECT_EQ(t.level_of, (std::vector<uint32_t>{n, 0, 0, 0, 0, 2, 3, 3, n}));
+  EXPECT_EQ(t.level, (std::vector<uint32_t>{n, 0, 0, 0, 0, 2, 3, 3, n}));
   EXPECT_TRUE(t.is_clip(2));
   EXPECT_FALSE(t.is_clip(1));
 }
@@ -83,7 +78,7 @@ TEST(Coverage2dGroups, AMultipliedShadeUnderAClipAcrossTiles) {
       s.draw(box(-9, -9, 80, 80), {.9f, .8f, .1f, 1});
       s.open({.clipped = true, .isolate = isolate, .opacity = opacity}, body);
       s.draw(box(-9, -9, 80, 80), {.8f, .2f, .3f, 1});
-      s.draw(poly({{30, -9}, {80, -9}, {80, 80}, {22.6f, 80}}), {.5f, .5f, .9f, 1}, BlendMode::Multiply);
+      s.draw(poly({{30, -9}, {80, -9}, {80, 80}, {22.6f, 80}}), {.5f, .5f, .9f, 1}, BLEND_MULTIPLY);
       s.close();
       s.check();
       EXPECT_GT(s.complex, 40u);
@@ -160,13 +155,13 @@ TEST(Coverage2dGroups, FoldedRecords) {
   {
     Scene s(16, 16);  // what blends inside keeps its level, unless an opaque solid lies below it there
     s.draw(all, half);
-    s.open({.isolate = true}), s.draw(some, half), s.draw(all, half, BlendMode::Multiply), s.close();
-    s.open({.isolate = true}), s.draw(all, full), s.draw(all, half, BlendMode::Multiply), s.close();
+    s.open({.isolate = true}), s.draw(some, half), s.draw(all, half, BLEND_MULTIPLY), s.close();
+    s.open({.isolate = true}), s.draw(all, full), s.draw(all, half, BLEND_MULTIPLY), s.close();
     EXPECT_EQ(kinds(s), "3 4 ");
     s.check();
     Scene t(16, 16);
     t.draw(all, half);
-    t.open({.isolate = true}), t.draw(some, half), t.draw(all, half, BlendMode::Multiply), t.close();
+    t.open({.isolate = true}), t.draw(some, half), t.draw(all, half, BLEND_MULTIPLY), t.close();
     EXPECT_EQ(kinds(t), "0 b 1~ 2 e ");
     t.check();
   }
@@ -212,7 +207,7 @@ TEST(Coverage2dGroups, DeepNesting) {
   s.draw(box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
   for (int k = 0; k < 6; ++k) {
     const float a = float(k);
-    s.open({.blend = k == 3 ? BlendMode::Multiply : BlendMode::Normal, .opacity = .9f});
+    s.open({.blend = k == 3 ? BLEND_MULTIPLY : BLEND_NORMAL, .opacity = .9f});
     s.draw(poly({{2 + a, 3}, {38, 5 + a}, {21 - a, 37}}), {.9f, .1f * a, .3f, .8f});
   }
   for (int k = 0; k < 6; ++k) {

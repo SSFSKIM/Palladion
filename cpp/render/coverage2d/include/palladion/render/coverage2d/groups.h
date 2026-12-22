@@ -25,7 +25,10 @@
 //    1 - m (1 - prod) opacity; its mask's draws carry no entity.
 //  * SAMPLED tiles: a pixel is complex from one touching draw on, not two,
 //    where the folded list holds a luminance mask or a blend that is not
-//    linear in the colours it takes.
+//    linear in the colours it takes (linear_blend). A mean of what lies below
+//    or in a group is wrong for those: darken of a mean is no mean of darkens.
+//  * A level's result, like what lies on added light, may have a colour greater
+//    than its alpha; every channel saturates at one.
 //
 // Folding, in a tile, from the innermost group out:
 //  * a clip that misses the tile drops its group; one that covers it does
@@ -43,11 +46,9 @@
 #include <span>
 #include <vector>
 
-#include "palladion/ir/schema.h"
+#include "palladion/render/coverage2d/paint.h"
 
 namespace palladion::render::coverage2d {
-
-using schema::BlendMode;
 
 enum class MaskKind : uint8_t { None = 0, Alpha = 1, Luminance = 2 };
 
@@ -57,11 +58,11 @@ struct Group {
   MaskKind mask = MaskKind::None;
   bool clipped = false;  // draw `first` is the clip
   bool isolate = false;
-  BlendMode blend = BlendMode::Normal;
+  uint32_t blend = BLEND_NORMAL;
   float opacity = 1;
 
   bool isolated() const {
-    return isolate || opacity < 1 || blend != BlendMode::Normal || mask != MaskKind::None;
+    return isolate || opacity < 1 || blend != BLEND_NORMAL || mask != MaskKind::None;
   }
   uint32_t content_first() const { return first + clipped; }
   uint32_t content_last() const { return mask == MaskKind::None ? last : mask_first; }
@@ -77,18 +78,16 @@ struct GroupTable {
   std::vector<uint32_t> parent;    // by group: the innermost around it
   std::vector<uint32_t> up;        // by group: the innermost isolated one around it
   std::vector<uint32_t> of_draw;   // by draw: the innermost it lies in, a clip in its own
-  std::vector<uint32_t> level_of;  // by draw: the innermost isolated one
+  std::vector<uint32_t> level;     // by draw: the innermost isolated one
   std::vector<uint32_t> fixed;     // by group: the opacity in 2^-24
-  std::vector<BlendMode> blend;    // by draw
 
-  bool empty() const { return groups.empty() && blend.empty(); }
+  uint32_t group_of(uint32_t draw) const { return groups.empty() ? kNoGroup : of_draw[draw]; }
+  uint32_t level_of(uint32_t draw) const { return groups.empty() ? kNoGroup : level[draw]; }
   bool is_clip(uint32_t draw) const {
-    const uint32_t g = groups.empty() ? kNoGroup : of_draw[draw];
+    const uint32_t g = group_of(draw);
     return g != kNoGroup && groups[g].clipped && groups[g].first == draw;
   }
-  BlendMode blend_of(uint32_t draw) const { return blend.empty() ? BlendMode::Normal : blend[draw]; }
 };
-// `blend`: empty (all normal) or one per draw.
-GroupTable group_table(std::span<const Group> groups, uint32_t draws, std::span<const BlendMode> blend = {});
+GroupTable group_table(std::span<const Group> groups, uint32_t draws);
 
 }  // namespace palladion::render::coverage2d

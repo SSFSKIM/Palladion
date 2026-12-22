@@ -78,10 +78,20 @@ std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node
     return o;
   }
   const double width = eval::stroke_width(e);
+  // Its own colour, or what the gradient it uses comes to.
+  const auto paint = [&](S::PropertyId color, double opacity) -> std::string {
+    using K = eval::EvaluatedGradient::Kind;
+    const auto* use = !e.paints ? nullptr : color == S::PropertyId::FillColor ? &e.paints->fill : &e.paints->stroke;
+    if (!use || !*use) return rgba(e[color], opacity);
+    const eval::EvaluatedGradient& g = **use;
+    if (g.kind == K::None) return "null";
+    if (g.kind == K::Solid) return rgba(g.color, g.color[3] * opacity);
+    return std::string("{\"gradient\": \"") + (g.kind == K::Radial ? "radial" : "linear") + "\", \"opacity\": " + num(opacity) + "}";
+  };
   o += ", \"fill\": " + (eval::fill_shows(e[S::PropertyId::FillOpacity][0])
-                            ? rgba(e[S::PropertyId::FillColor], e[S::PropertyId::FillOpacity][0]) : "null");
+                            ? paint(S::PropertyId::FillColor, e[S::PropertyId::FillOpacity][0]) : "null");
   const bool stroke = eval::stroke_shows(width, e[S::PropertyId::StrokeOpacity][0]);
-  o += ", \"stroke\": " + (stroke ? rgba(e[S::PropertyId::StrokeColor], e[S::PropertyId::StrokeOpacity][0]) : "null");
+  o += ", \"stroke\": " + (stroke ? paint(S::PropertyId::StrokeColor, e[S::PropertyId::StrokeOpacity][0]) : "null");
   if (stroke) o += ", \"stroke_width\": " + num(width);
   return o;
 }

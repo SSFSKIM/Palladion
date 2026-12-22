@@ -142,6 +142,16 @@ bool finite_draws(std::span<const Draw2> draws) {
   constexpr double kReach = 0x1p64;
   const auto within = [](double x) { return std::fabs(x) <= kReach; };  // false for a NaN
   for (const Draw2& d : draws) {
+    if (d.gradient) {
+      const Gradient& g = *d.gradient;
+      for (const double x : g.place)
+        if (!std::isfinite(x)) return false;
+      for (const double x : {g.from[0], g.from[1], g.from_radius, g.to[0], g.to[1], g.to_radius})
+        if (!std::isfinite(x)) return false;
+      for (const GradientStop& s : g.stops->stops)
+        for (const float x : {s.place, s.color[0], s.color[1], s.color[2], s.color[3]})
+          if (!(x >= 0 && x <= 1)) return false;
+    }
     if (d.place == Place::InView) {
       if (!std::all_of(d.placement.begin(), d.placement.end(), within)) return false;
       if (d.stroke && !within(d.width_in_view)) return false;
@@ -229,6 +239,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   d->overlay = overlay();
   if (!unresolved_.empty()) return nullptr;
+  if (e_.blends && needs_base(*d))
+    for (auto& s : d->overlay) s = with_base(std::move(s), d->view->background);
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
@@ -694,11 +706,55 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
     const auto& c = n[P::StrokeColor];
     d.paint = PaintKind::Solid;
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a))};
+    d.blend = prep(i).blend;
     d.opacity = f32(clamp01(n.opacity));
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
     out.push_back(std::move(d));
   }
+}
+
+/// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
+/// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
+bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
+                     const std::array<double, 2>* q0) {
+  d.blend = prep(i).blend;
+  const std::optional<eval::EvaluatedGradient>* use =
+      n.paints ? (color == P::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
+  if (!use || !*use) {
+    const auto& c = n[color];
+    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), alpha};
+    return true;
+  }
+  using K = eval::EvaluatedGradient::Kind;
+  const eval::EvaluatedGradient& g = **use;
+  if (g.kind == K::None) return false;
+  if (g.kind == K::Solid) {  // its own alpha and the node's, multiplied as the snapshot's writer does
+    d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
+    return true;
+  }
+  std::vector<GradientStop> stops;
+  stops.reserve(g.stops.size());
+  for (const auto& s : g.stops)
+    stops.push_back({f32(s.place), {f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3])}});
+  auto list = make_stop_list(std::move(stops), g.interpolation, g.premultiplied);
+  if (stop_lists_.size() > 1024) stop_lists_.clear();
+  auto& kept = stop_lists_[list->hash];  // draws of one list hold one
+  if (auto held = kept.lock()) list = std::move(held);
+  else kept = list;
+  auto out = std::make_shared<Gradient>();
+  out->stops = std::move(list);
+  out->spread = g.spread;
+  out->place = g.place;
+  if (q0) out->place[4] -= (*q0)[0], out->place[5] -= (*q0)[1];
+  out->from = {g.from[0], g.from[1]};
+  out->to = {g.to[0], g.to[1]};
+  out->from_radius = g.from[2];
+  out->to_radius = g.to[2];
+  d.paint = g.kind == K::Radial ? PaintKind::Radial : PaintKind::Linear;
+  d.color = {0, 0, 0, alpha};
+  d.gradient = std::move(out);
+  return true;
 }
 
 template <class R>
@@ -847,27 +903,24 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
     m = affine2f(eval::affine2(transform(by_range ? Reader::W3 : Reader::Direct)));
     if (by_range) scene_map = affine2f(eval::affine2(*relative));  // production's, narrowed once: `map`'s bits
   }
-  auto make = [&](P color, float a) {
+  auto make = [&](P color, float a) -> std::optional<Draw2> {
     Draw2 d;
+    if (!painted(d, n, i, color, a, nullptr)) return std::nullopt;
     d.entity = prep(i).entity;
     d.geometry = *geom;
     d.place = place;
     d.transform = m;
     d.scene_map = scene_map;
     d.placement = placement;
-    const auto& c = n[color];
-    d.paint = PaintKind::Solid;
-    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), a};
     d.opacity = opacity;
     return d;
   };
-  if (fills) {
-    Draw2 d = make(P::FillColor, fill);
-    d.fill_rule = prep(i).fill_rule;
-    out.push_back(std::move(d));
+  if (auto d = fills ? make(P::FillColor, fill) : std::nullopt) {
+    d->fill_rule = prep(i).fill_rule;
+    out.push_back(std::move(*d));
   }
-  if (strokes) {
-    Draw2 d = make(P::StrokeColor, stroke);
+  if (auto made = strokes ? make(P::StrokeColor, stroke) : std::nullopt) {
+    Draw2& d = *made;
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     const bool in_view = place == Place::InView && !stroke_by_range;
     d.stroke = Stroke{in_view ? 0.0f : f32(stroke_width(r, stroke_by_range ? Reader::W3 : Reader::W7)), prep(i).join,
@@ -1079,14 +1132,12 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
     const std::optional<GeometryRef> geom = generated(std::move(draw.points));
     if (!geom) return;  // a Written part is never empty (decide_rebase)
     Draw2 r;
+    if (!painted(r, n, i, color, alpha, &draw.q0)) return;
     r.entity = prep(i).entity;
     r.geometry = *geom;
     r.place = Place::Own;
     r.transform = affine2f(eval::rebased_affine(in.world, draw.q0));
     r.scene_map = affine2f(eval::rebased_affine(to_scene, draw.q0));
-    const auto& c = n[color];
-    r.paint = PaintKind::Solid;
-    r.color = {f32(c[0]), f32(c[1]), f32(c[2]), alpha};
     r.opacity = opacity;
     if (is_fill) {
       r.fill_rule = prep(i).fill_rule;
