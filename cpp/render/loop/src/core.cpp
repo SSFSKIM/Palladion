@@ -131,7 +131,17 @@ const char* name(Mutation m) {
     case Mutation::CancelKillsCommitting: return "cancel-kills-committing";
     case Mutation::StopLeavesRefusedOpen: return "stop-leaves-refused-open";
     case Mutation::StopRefusalUnstamped: return "stop-refusal-unstamped";
+    case Mutation::HoldUncounted: return "hold-uncounted";
+    case Mutation::HoldAsReturning: return "hold-as-returning";
+    case Mutation::HoldForgottenAtCommit: return "hold-forgotten-at-commit";
+    case Mutation::HoldDropStale: return "hold-drop-stale";
+    case Mutation::HoldSummedPerHold: return "hold-summed-per-hold";
+    case Mutation::HoldMayBorrow: return "hold-may-borrow";
+    case Mutation::HoldNoSibling: return "hold-no-sibling";
     case Mutation::LostDeliveredOnStop: return "lost-delivered-on-stop";
+    case Mutation::GpuDoneOfDead: return "gpu-done-of-dead";
+    case Mutation::LastCauseWins: return "last-cause-wins";
+    case Mutation::CreationUnreported: return "creation-unreported";
   }
   return "?";
 }
@@ -156,6 +166,8 @@ const char* name(Failure f) {
     case Failure::DrainFailed: return "drain-failed";
     case Failure::Instantiation: return "instantiation";
     case Failure::Cancelled: return "cancelled";
+    case Failure::HoldRefused: return "hold-refused";
+    case Failure::Sink: return "sink";
   }
   return "?";
 }
@@ -230,6 +242,7 @@ const char* name(Cause c) {
     case Cause::RecordTooLarge: return "record-too-large";
     case Cause::HolderEnds: return "holder-ends";
     case Cause::LoansEnd: return "loans-end";
+    case Cause::HoldRefused: return "hold-refused";
 
     case Cause::Superseded: return "superseded";
   }
@@ -303,6 +316,8 @@ const char* name(Event::Kind k) {
     case Event::Kind::Reclaimed: return "reclaimed";
     case Event::Kind::LoadSampled: return "load-sampled";
     case Event::Kind::RangeRetired: return "range-retired";
+    case Event::Kind::Fail: return "fail";
+    case Event::Kind::HoldReleased: return "hold-released";
     case Event::Kind::Tick: return "tick";
   }
   return "?";
@@ -389,7 +404,7 @@ void Core::note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool d
 
 void Core::cause(const Attempt& a, Cause c) {
   AttemptRecord& r = attRecords_[a.id];
-  if (r.cause == Cause::None) r.cause = c;
+  if (r.cause == Cause::None || config_.mutation == Mutation::LastCauseWins) r.cause = c;
 }
 
 void Core::guard(Attempt& a, bool cancelled) {
@@ -422,9 +437,39 @@ void Core::readCount() {
   emit(e);
 }
 
+std::uint64_t Core::HoldRec::bytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [f, h] : frames) b += h.bytes;
+  return b;
+}
+
+std::uint64_t Core::HoldRec::childBytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [f, h] : frames)
+    if (h.child) b += h.bytes;
+  return b;
+}
+
 std::uint64_t Core::heldBytes() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_) b += f.bytes;
+  for (const auto& [id, h] : holds_) b += h.bytes();
+  return b;
+}
+
+std::uint64_t Core::childHeldBytes() const {
+  std::uint64_t b = 0;
+  for (const auto& [id, f] : frames_)
+    if (f.child) b += f.bytes;
+  for (const auto& [id, h] : holds_) b += h.childBytes();
+  return b;
+}
+
+std::uint64_t Core::childHeldBy(const Attempt& a) const {
+  std::uint64_t b = 0;
+  for (const auto& [id, f] : frames_)
+    if (f.att == a.id && f.child) b += f.bytes;
+  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.childBytes();
   return b;
 }
 
@@ -453,6 +498,7 @@ std::uint64_t Core::heldBy(const Attempt& a) const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_)
     if (f.att == a.id) b += f.bytes;
+  if (const auto it = holds_.find(a.id); it != holds_.end()) b += it->second.bytes();
   return b;
 }
 
@@ -461,7 +507,9 @@ bool Core::revocableAttempt(const Attempt& a) const {
   if (a.death != Death::None) return false;
   if (a.commitReq) return false;  // its commit is out: only its own answer decides
   if (a.phase == Phase::Eligible) return config_.mutation != Mutation::EligibleHeld;
-  if (a.phase == Phase::Final || a.phase >= Phase::Committing) return false;
+  // Its work is final and it waits for trust: what it keeps then is its output's hold, revocable as when Eligible.
+  if (a.phase == Phase::Final) return holds_.count(a.id) && config_.mutation != Mutation::EligibleHeld;
+  if (a.phase >= Phase::Committing) return false;
   // Its submitted work drains first. A retry round whose earlier rounds are final holds only what it took before its
   // own first submit (the holdings table: an admitted frame and unsubmitted recordings are revocable, only what a
   // submitted recording uses drains), so it is revocable like a first round.
@@ -739,6 +787,28 @@ void Core::abandonClaims(Attempt& a) {
     for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
 }
 
+void Core::discardHold(Attempt& a) {
+  const auto h = holds_.find(a.id);
+  if (!a.holdsOutput && (h == holds_.end() || h->second.discarding)) return;
+  Effect e;
+  e.kind = Effect::Kind::DiscardHold;
+  e.stream = a.stream;
+  e.att = a.id;
+  emit(e);
+  a.holdsOutput = false;
+  if (h != holds_.end()) h->second.discarding = true;
+}
+
+// Independent of the winner: a commit out ends with its sink's I/O, and a discard with its own effect.
+bool Core::holdReturning() const {
+  for (const auto& [id, h] : holds_) {
+    if (config_.mutation == Mutation::HoldAsReturning) return true;
+    const Attempt* a = attempt(id);
+    if (h.discarding || !a || a->death != Death::None || a->commitReq || a->phase >= Phase::Committing) return true;
+  }
+  return false;
+}
+
 void Core::releaseFrames(Attempt& a) {
   if (a.leases > 0 && config_.mutation != Mutation::ReleaseBeforeLease) return;
   for (auto& [id, f] : frames_) {
@@ -788,14 +858,7 @@ void Core::kill(Attempt& a, Death d) {
   }
   releaseFrames(a);
   returnSurfaceIfIdle(a);  // now, unless a submit in flight or an outstanding serial may still write it
-  if (a.holdsOutput && !a.commitReq) {
-    Effect e;
-    e.kind = Effect::Kind::DiscardHold;
-    e.stream = a.stream;
-    e.att = a.id;
-    emit(e);
-    a.holdsOutput = false;
-  }
+  if (!a.commitReq) discardHold(a);
   // Ranges it was making and that carry no copy yet go; pins go.
   for (auto& [rid, r] : ranges_) {
     if (r.maker != a.id) continue;
@@ -887,7 +950,7 @@ void Core::maybeGone(Attempt& a) {
       if (!f.releasing) releaseFrames(a);
       return;
     }
-  if (a.surface >= 0 || a.holdsOutput) return;
+  if (a.surface >= 0 || a.holdsOutput || holds_.count(a.id)) return;
   for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
   Position& p = streams_[a.stream].positions[a.pos];
   if (p.returning == a.id) p.returning = 0;
@@ -975,15 +1038,8 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
   // Under the edit reserve a master winner's frames are on the master class's child: its wait is covered only if the
   // child can also return `need` (from master frames), besides the frame budget.
   const bool child = config_.reserveForm != ReserveForm::None && effClass(w) == Class::Master;
-  const auto onChild = [&](const Attempt& a) {
-    std::uint64_t b = 0;
-    for (const auto& [id, f] : frames_)
-      if (f.att == a.id && f.child) b += f.bytes;
-    return b;
-  };
-  std::uint64_t childHeld = 0;
-  for (const auto& [id, f] : frames_)
-    if (f.child) childHeld += f.bytes;
+  const auto onChild = [&](const Attempt& a) { return childHeldBy(a); };
+  const std::uint64_t childHeld = childHeldBytes();
   const std::uint64_t held = heldBytes();
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
   // The child's room after `back` of its charge returns: a lowered limit can sit below its charge, and returns pay that
@@ -999,7 +1055,8 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     if (id == w.id) continue;
     const std::uint64_t b = heldBy(a);
     if (!b) continue;
-    if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Eligible) || !revocableAttempt(a)) {
+    if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Final && a.phase != Phase::Eligible) ||
+        !revocableAttempt(a)) {
       draining += b;  // submitted work completes; dead attempts release; partly submitted work returns with it
       drainingC += onChild(a);
       continue;
@@ -1190,6 +1247,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Released:
     case Event::Kind::SerialFinal:
     case Event::Kind::RecordingDone: reclaimDue_ = true; break;
+    case Event::Kind::HoldReleased: reclaimDue_ |= config_.mutation != Mutation::HoldDropStale; break;
     default: break;
   }
   // A prior answer still in the inbox can retire a lease or pin, change a charge,
@@ -1198,7 +1256,8 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   // The kept refusal's own onDone merely closes that recording: the frame,
   // pin set and ticket all stay put (an actual retirement is counted below).
   if (e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick && e.kind != Event::Kind::LoadSampled &&
-      !(e.kind == Event::Kind::RecordingDone && e.att == winnerAttempt() && deviceWait()))
+      !(e.kind == Event::Kind::RecordingDone && e.att == winnerAttempt() && deviceWait()) &&
+      !(e.kind == Event::Kind::HoldReleased && config_.mutation == Mutation::HoldDropStale))
     ++returnsEpoch_;
   if (config_.log) {
     LogLine l{processed_, e.ns, e.kind, e.job, e.stream, e.pos, e.att, e.req};
@@ -1247,10 +1306,14 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
       break;
     case Event::Kind::LoadSampled: onLoad(e); break;
     case Event::Kind::Tick: break;  // the pump's reserve step reads the new time
+    case Event::Kind::Fail: onFail(e); break;
+    case Event::Kind::HoldReleased: onHoldReleased(e); break;
   }
   // A frame-less effect can finish a return too. Recheck a parked Device judgement on its answer.
   if ((!bindPending_.empty() || productWaiters_) && e.kind != Event::Kind::Reclaimed && e.kind != Event::Kind::Tick &&
-      e.kind != Event::Kind::LoadSampled && deviceWait()) reclaimDue_ = true;
+      e.kind != Event::Kind::LoadSampled &&
+      !(e.kind == Event::Kind::HoldReleased && config_.mutation == Mutation::HoldDropStale) && deviceWait())
+    reclaimDue_ = true;
   if (charged && config_.mutation != Mutation::ForecastCharges)
     if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(chargedBefore, e.reserved);
   for (const auto& [st, ps] : bindPending_)
@@ -1260,6 +1323,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     // has one: a bind wait does not end on its own attempt's returns).
     switch (e.kind) {
       case Event::Kind::Released: bindWake(releasedOwner); break;
+      case Event::Kind::HoldReleased: bindWake(e.att); break;
       case Event::Kind::SerialFinal: bindWake(0); break;
       case Event::Kind::Reclaimed: if (e.flag) bindWake(0, true); break;
       default: break;
@@ -1287,6 +1351,17 @@ void Core::onAddJob(const Event& e) {
     streams_.push_back(std::move(st));
   }
   jobs_[e.spec.id] = std::move(j);
+}
+
+// The engine's own failure by name (S2's hold, S7's sinks). A hold refused for good on an attempt already dead (being
+// discarded or stopped) needs nothing: that attempt would never commit.
+void Core::onFail(const Event& e) {
+  if (e.att) {
+    const Attempt* a = attempt(e.att);
+    if (!a || a->death != Death::None) return;
+  }
+  auto it = jobs_.find(e.job);
+  if (it != jobs_.end()) stopJob(it->second, Failure(e.value), e.text);
 }
 
 void Core::onCancel(const Event& e) {
@@ -1496,9 +1571,14 @@ void Core::onAdmitted(const Event& e) {
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
   if (e.answer == Answer::Granted) {
-    frames_[e.frame] = FrameRec{pd.att, e.value, false, false, 0};
-    if (a && pd.round < a->rounds.size() && pd.unit < a->rounds[pd.round].units.size())
-      frames_[e.frame].child = a->rounds[pd.round].units[pd.unit].onChild;
+    FrameRec& fr = frames_[e.frame];
+    fr = FrameRec{};
+    fr.att = pd.att;
+    fr.bytes = e.value;
+    if (a && pd.round < a->rounds.size() && pd.unit < a->rounds[pd.round].units.size()) {
+      fr.child = a->rounds[pd.round].units[pd.unit].onChild;
+      fr.noLoan = a->rounds[pd.round].units[pd.unit].noLoanAsked;
+    }
     if (!a || a->death != Death::None || pd.round + 1 != a->rounds.size()) {
       // Admitted for an attempt that died meanwhile: give it back.
       frames_[e.frame].releasing = true;
@@ -1644,6 +1724,7 @@ void Core::onReclaimed(const Event& e) {
     Position& p = streams_[it->first].positions[it->second];
     bool back = p.unwindWait;
     for (const auto& [id, f] : frames_) back &= f.att != p.bindWait;
+    back &= !holds_.count(p.bindWait);
     if (!back) {  // its frames are not all back yet: the reclaim it waits for comes after them
       ++it;
       continue;
@@ -1712,7 +1793,8 @@ bool Core::revokeDeviceHolders(Attempt& w) {
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     Attempt* a = attempt(*it);
     if (!a || a == &w || !revocableAttempt(*a)) continue;
-    bool holds = needsInstance(a->id) && (!a->claims.empty() || !a->reads.empty() || !a->ownReads.empty());
+    bool holds = holds_.count(a->id) != 0;
+    holds |= needsInstance(a->id) && (!a->claims.empty() || !a->reads.empty() || !a->ownReads.empty());
     for (const auto& [rid, r] : ranges_)
       if (r.maker == a->id && (r.state == Range::State::Allocated || r.state == Range::State::Staging ||
                                r.state == Range::State::Staged)) holds = true;
@@ -1745,7 +1827,10 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
   // return independently. A frame outside this set (even one draining) still can.
   for (const auto& [id, f] : frames_)
     if (f.att != w.id || f.releasing) return;
-  const bool joint = frames_.size() > (creation ? 0u : 1u);
+  if (holdReturning()) return;  // a kept hold on its way back; one that is not is revoked below
+  // What it keeps for its output out of a frame its retry no longer needs is a sibling holding too.
+  const bool ownHold = holds_.count(w.id) && config_.mutation != Mutation::HoldNoSibling;
+  const bool joint = frames_.size() > (creation ? 0u : 1u) || ownHold;
   if (config_.mutation == Mutation::ReturnOwnHoldings && (joint || room.pinnedProducts)) return;
   if (config_.mutation == Mutation::BareDeviceWait) return;
   if (revokeDeviceHolders(w)) {
@@ -1789,13 +1874,16 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
   }
-  const std::uint64_t siblings = heldBy(w) - (creation ? 0 : frameCharged(u->frame));
-  const std::string reported = config_.reportedBudget
-      ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
+  const std::uint64_t kept = holdCharged(w.id);
+  const std::uint64_t siblings = heldBy(w) - kept - (creation ? 0 : frameCharged(u->frame));
+  const std::string reported = creation && config_.mutation == Mutation::CreationUnreported ? std::string("(left out)")
+      : config_.reportedBudget ? std::to_string(config_.reportedBudget) + " bytes (as the device reported it at open)"
       : "not reported by the device";
   std::string why = (creation ? "a product creation of " : "a placement of ") +
       std::to_string(creation ? w.productRequest : u->requestBytes) +
-      " bytes with " + std::to_string(siblings) + " sibling frame bytes for position " + std::to_string(w.pos) +
+      " bytes with " + std::to_string(siblings) + " sibling frame bytes" +
+      (kept ? " and " + std::to_string(kept) + " bytes of its output's kept readback holds" : "") + " for position " +
+      std::to_string(w.pos) +
       " of job " + std::to_string(w.job) + " cannot fit with its permanent holdings (the device's reported budget: " +
       reported + ", residents " + std::to_string(residents) + " bytes, pinned products " +
       std::to_string(room.pinnedProducts) + " bytes; the layer cannot judge these holdings permanent)";
@@ -2020,9 +2108,7 @@ bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
   if (free < (same ? std::max(own, *wn) : own + *wn)) return false;
   if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
     // Both on the master class's child: its room must cover both there too (a winner off it needs none there).
-    std::uint64_t childHeld = askedC;
-    for (const auto& [id, f] : frames_)
-      if (f.child) childHeld += f.bytes;
+    const std::uint64_t childHeld = askedC + childHeldBytes();
     const Attempt* w = attempt(winnerAttempt());
     const std::uint64_t wc = w && effClass(*w) == Class::Master ? *wn : 0;
     const std::uint64_t room = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
@@ -2047,6 +2133,7 @@ bool Core::unwindReclaimDue() const {
     if (!pos.unwindWait) continue;
     bool back = true;
     for (const auto& [id, f] : frames_) back &= f.att != pos.bindWait;
+    back &= !holds_.count(pos.bindWait);
     if (back) return true;
   }
   return false;
@@ -2102,9 +2189,9 @@ bool Core::winnerRoomWait() const {
 // sibling can still change the requirement: give it a fresh admission before declaring failure.
 bool Core::coldWithoutLoans(const Attempt& w) const {
   if (!config_.noLoanAdmission || !w.cold || w.rounds.size() != 1) return false;
-  const auto& exact = streams_[w.stream].positions[w.pos].noLoanUnits;
+  const Position& p = streams_[w.stream].positions[w.pos];
   for (const Unit& u : w.rounds.back().units)
-    if (u.admitted && !exact.contains(unitRole(u))) return false;
+    if (u.admitted && !noLoanRole(p, unitRole(u))) return false;
   return true;
 }
 
@@ -2162,21 +2249,25 @@ void Core::poolFallback() {
     return;
   for (const auto& [id, f] : frames_)
     if (f.releasing) return;  // a return is under way
+  if (holdReturning()) return;
   Attempt* w = attempt(winnerAttempt());
   std::vector<AttemptId> victims;
   for (const auto& [id, a] : attempts_)
     if (id != w->id && revocableAttempt(a) && heldBy(a) > 0) victims.push_back(id);
   if (victims.empty()) {
-    // Only when every frame held is the winner's own (none of a dead attempt still to return).
+    // Only when every frame and kept hold is the winner's own (none of a dead attempt still to return).
     bool own = heldBy(*w) > 0;
     for (const auto& [id, f] : frames_) own &= f.att == w->id;
+    const bool ownHold = holds_.count(w->id) != 0;
+    own &= holds_.size() == std::size_t(ownHold);
+    if (config_.mutation == Mutation::HoldNoSibling) own &= !ownHold;
     if (!own || w->rounds.empty()) return;
     // The layer decides the lone case. Device waits need the matching post-reclaim
     // sample in judgeDevice, not an unconditional unwind of their siblings.
     for (const Unit& u : w->rounds.back().units) {
       if (u.wait == Unit::Wait::Room && jointLimit(*w, u, true)) return;
       if (u.wait == Unit::Wait::Placement &&
-          (frames_.size() == 1 || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
+          ((frames_.size() == 1 && !ownHold) || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
     }
     selfUnwind(*w);
     return;
@@ -2645,6 +2736,9 @@ void Core::onRecorded(const Event& e) {
               o && o->stream == wh->first &&
               (config_.mutation == Mutation::LostOnOwnStream || (o->id != a->id && o->pos <= wh->second)))
             holds = true;
+        for (const auto& [id, h] : holds_)
+          if (const Attempt* o = attempt(id); o && o->stream == wh->first && o->id != a->id && o->pos <= wh->second)
+            holds = true;
         bool growthWaits = false;
         // The winner's asks the layer may already have placed (not room for the waiter), on the root and, for a unit on
         // the master class's child, on the child too; and what the winner holds on each.
@@ -2675,9 +2769,7 @@ void Core::onRecorded(const Event& e) {
           const std::uint64_t rootRoom = config_.frameLimit > held ? config_.frameLimit - held : 0;
           std::uint64_t childRoom = rootRoom;
           if (onChild) {
-            std::uint64_t childHeld = askedC;
-            for (const auto& [fid, f] : frames_)
-              if (f.child) childHeld += f.bytes;
+            const std::uint64_t childHeld = askedC + childHeldBytes();
             childRoom = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
           }
           const bool byChild = onChild && childRoom < rootRoom;  // the budget whose room bounds it
@@ -2861,6 +2953,7 @@ void Core::onSegmentDone(const Event& e) {
   u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.publishes);
   u.reject |= e.reject;
   u.demand = std::max(u.demand, e.demand);
+  if (e.holdRefused) u.holdRefused = e.text.empty() ? "a readback hold was refused" : e.text;
   if (e.errors) readCount();
   if (config_.mutation == Mutation::TrustFromHook && u.spec.publishes && e.outcome == Outcome::Completed &&
       !e.retry && u.segsDone == u.spec.segments)
@@ -2950,7 +3043,8 @@ void Core::onSerialFinal(const Event& e) {
     if (!a) continue;
     a->outstanding.erase(e.serial);
     liveDown(a->job);
-    if (a->death == Death::None) prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
+    if (a->death == Death::None || config_.mutation == Mutation::GpuDoneOfDead)
+      prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
     if (a->death != Death::None) returnSurfaceIfIdle(*a);  // finished in a serial, never given
     if (a->death != Death::None) {
       maybeGone(*a);
@@ -3006,6 +3100,27 @@ void Core::judge(Attempt& a) {
     failJob(jobs_.at(a.job), Failure::Incident, "a counted error reached its submission");
     return;
   }
+  // A readback hold refused in the hook (S4): a room condition, never a count toward the retry bound. Its chunk was lent
+  // beyond the frame's charge, and a warm retry would keep that chunk, so the position goes cold once, with the unit
+  // admitted without a loan until the position commits. Refused in an attempt admitted without one, the job ends.
+  if (!failed)
+    for (const Unit& u : r.units) {
+      if (u.holdRefused.empty()) continue;
+      const auto fit = frames_.find(u.frame);
+      if (fit == frames_.end() || fit->second.noLoan) {
+        failJob(jobs_.at(a.job), Failure::HoldRefused,
+                "a readback hold was refused in an attempt admitted without loans: " + u.holdRefused);
+        return;
+      }
+      if (config_.mutation != Mutation::HoldMayBorrow)
+        streams_[a.stream].positions[a.pos].holdNoLoan.insert(unitRole(u));
+      for (std::uint32_t i = 0; i < r.units.size(); ++i)
+        if (r.units[i].demand) a.demands[i] = std::max(a.demands[i], r.units[i].demand);
+      askTrust(a, std::uint32_t(a.rounds.size() - 1));  // its clean producers stand
+      cause(a, Cause::HoldRefused);
+      unwindCold(a);
+      return;
+    }
   if (retry || reject) {
     if (++a.retries > config_.retryLimit) {
       failJob(jobs_.at(a.job), Failure::RetryLimit, "a frame retried past its bound");
@@ -3325,6 +3440,8 @@ void Core::onCommitted(const Event& e) {
       tally_.job(a->job, &JobCounts::cancelsLostToCommit);
     }
     p.committed = true;
+    p.holdNoLoan.clear();
+    if (config_.mutation == Mutation::HoldForgottenAtCommit) holds_.erase(pd.att);
     bindPending_.erase({pd.stream, pos});
     PositionRecord& pr = posRecords_[positionKey(st.job, st.index, pos)];
     pr.end = End::Committed;
@@ -3376,14 +3493,7 @@ void Core::onCommitted(const Event& e) {
   if (a->death != Death::None || e.commit != CommitResult::Gate) {
     // It lost: what it held for the commit goes now.
     if (a->death == Death::None) kill(*a, Death::Superseded);
-    if (a->holdsOutput) {
-      Effect d;
-      d.kind = Effect::Kind::DiscardHold;
-      d.stream = a->stream;
-      d.att = a->id;
-      emit(d);
-      a->holdsOutput = false;
-    }
+    discardHold(*a);
     if (a->surface >= 0) {
       Effect r;
       r.kind = Effect::Kind::ReturnSurface;
@@ -3446,8 +3556,28 @@ void Core::onReleased(const Event& e) {
   auto fit = frames_.find(e.frame);
   if (fit == frames_.end()) return;
   const AttemptId owner = fit->second.att;
+  const bool child = fit->second.child;
   frames_.erase(fit);
-  if (Attempt* a = attempt(owner)) maybeGone(*a);
+  Attempt* a = attempt(owner);
+  // The chunks its output's holds keep outlive the frame: from here they are counted as the attempt's, where the
+  // frame's own figure counted them until now (S4), and until their drop is reported (HoldReleased).
+  if (a && e.value && config_.mutation != Mutation::HoldUncounted) {
+    HoldRec& h = holds_[owner];
+    h.frames[e.frame] = HoldRec::Of{e.value, child};
+    if (a->death != Death::None && !a->commitReq) {  // it died before its frame was back
+      h.discarding = false;
+      discardHold(*a);
+    }
+  }
+  if (a) maybeGone(*a);
+}
+
+void Core::onHoldReleased(const Event& e) {
+  if (auto it = holds_.find(e.att); it != holds_.end()) {
+    it->second.frames.erase(e.frame);
+    if (it->second.frames.empty()) holds_.erase(it);
+  }
+  if (Attempt* a = attempt(e.att)) maybeGone(*a);
 }
 
 void Core::onRevoke(const Event& e) {
@@ -3953,7 +4083,8 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       u.onChild = x.flag;
-      x.noLoan = lp.noLoanUnits.count(unitRole(u)) > 0 && config_.mutation != Mutation::ClaimExactReplay;
+      x.noLoan = noLoanRole(lp, unitRole(u)) && config_.mutation != Mutation::ClaimExactReplay;
+      u.noLoanAsked = x.noLoan;
       if (x.noLoan) {
         tally_.add(&CoreCounters::noLoanAdmits);
         tally_.job(a.job, &JobCounts::noLoanAdmits);
@@ -4805,7 +4936,7 @@ bool Core::quiescent() const {
     if (!j.finished) return false;
   // Every request answered (trust marks, room waiters, allocations, flushes) and every submission final: nothing the
   // layer or a sink can still call back about.
-  if (!pending_.empty()) return false;
+  if (!pending_.empty() || !holds_.empty()) return false;
   if (ledger_.backlog || !ledger_.grants.empty()) return false;  // credit or debt not yet returned
   for (const auto& [s, sub] : submissions_)
     if (!sub.final) return false;
@@ -4831,6 +4962,10 @@ std::string Core::describe() const {
             std::to_string(int(u.wait)) + (u.recorded ? " rec" : "") + (u.submitted ? " sub" : "") + "]");
     add("\n");
   }
+  for (const auto& [id, h] : holds_)
+    for (const auto& [f, of] : h.frames)
+      add("  hold of att " + std::to_string(id) + " from frame " + std::to_string(f) + " " + std::to_string(of.bytes) +
+          (of.child ? " child" : "") + (h.discarding ? " discarding" : "") + "\n");
   return o;
 }
 
@@ -4890,6 +5025,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
       if (p.exactReplay) h(0x105a0000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
+      for (std::uint64_t r : p.holdNoLoan) h(r ^ 0x105b0000ull);
     }
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);
@@ -4931,6 +5067,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
           u.preparing << 12 | u.recording << 13 | u.recorded << 14 | u.recLive << 15 | u.submitting << 16 |
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |
           u.trusted << 23 | std::uint64_t(u.growDone ? 1 + *u.growDone : 0) << 24 | std::uint64_t(u.outcome) << 28);
+        if (!u.holdRefused.empty()) h(0x105e0000ull);
+        if (u.noLoanAsked && !u.admitted) h(0x105f0000ull);  // from the admission on, its frame's (above)
         h(u.serial);
         h(u.segsDone);
         h(u.errors);
@@ -4976,6 +5114,15 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(f.att);
     h(f.bytes);
     h(f.releasing | std::uint64_t(f.recordings) << 2 | std::uint64_t(f.child) << 40);
+    if (f.noLoan) h(0x105c0000ull);
+  }
+  for (const auto& [id, x] : holds_) {
+    h(id ^ 0x105d0000ull);
+    h(x.discarding | x.frames.size() << 1);
+    for (const auto& [f, of] : x.frames) {
+      h(f);
+      h(of.bytes << 1 | of.child);
+    }
   }
   for (const auto& [r, p] : pending_) {
     h(r);

@@ -63,6 +63,12 @@ std::uint64_t hk(const Core::PositionKey& k) {
          std::uint64_t(std::get<0>(k) >> 24) << 24;  // a job id's top byte, which the shift drops
 }
 constexpr std::uint64_t kNone = ~std::uint64_t(0);
+// Whether an event carries a tag the core reads: a count read, or a commit check that got as far as reading the count
+// (Done, Gate). A Stale or Stopped answer's tag is never set nor read: its 0 is no clock value, and must not order one.
+bool readsTag(const Event& e) {
+  return e.kind == Event::Kind::CountRead ||
+         (e.kind == Event::Kind::Committed && (e.commit == CommitResult::Done || e.commit == CommitResult::Gate));
+}
 }  // namespace
 
 World::World(const WorldConfig& config) : cfg(config) {
@@ -182,6 +188,8 @@ std::uint64_t World::held3() const {
   for (const Part& c : freeing) b += c.second;
   for (const auto& [id, f] : frames)
     for (const Part& c : f.phys) b += c.second;
+  for (const auto& [key, h] : outHolds)
+    if (h.finished) b += h.charge();
   return b;
 }
 
@@ -250,7 +258,7 @@ void World::openNeed(const NeedKey& k, JobId job, std::vector<Part> parts, std::
 // two at least, and nothing else can give room: no free started, no idle chunk (the pool or the pressure step would
 // use it), no readback hold. One root's pool is the only scope the model has, so every refusal links them.
 bool World::closesStall(FrameId refused) const {
-  if (!freeing.empty() || !idle3.empty() || pendingDevice) return false;
+  if (!freeing.empty() || !idle3.empty() || pendingDevice || !outHolds.empty()) return false;
   std::uint32_t holders = 0;
   for (const auto& [id, f] : frames) {
     if (f.released || (f.phys.empty() && !f.bytes)) continue;
@@ -553,6 +561,12 @@ void World::releaseFrame(FrameId id) {
   Event r;
   r.kind = Event::Kind::Released;
   r.frame = id;
+  for (auto& [key, h] : outHolds)
+    if (key.second == id) {
+      h.announced = true;
+      r.att = key.first;
+      r.value = announcedCharge(h);
+    }
   post(r);
   if (it != frames.end() && !it->second.liveRecs) finishFrame(id);
 }
@@ -564,9 +578,81 @@ void World::finishFrame(FrameId f) {
   if (it->second.master) moved(MasterChild, &it->second.position);
   moved(Device, &it->second.position);
   frameUsed -= it->second.bytes;
+  for (auto& [key, h] : outHolds)
+    if (key.second == f) {  // the held chunks stay charged, for themselves
+      frameUsed += h.charge();
+      if (cfg.pooled)
+        for (auto c = h.chunks.rbegin(); c != h.chunks.rend(); ++c)
+          it->second.phys.erase(it->second.phys.begin() + c->first);
+      h.finished = true;
+    }
   for (const Part& c : it->second.phys) idle3.push_back(c);  // the third form: its chunks, most recently used last
   frames.erase(it);
   memoryReturned();
+}
+
+// The readback holds of an output's hook (gpu.h, Recording::holdReadback): each chunk is charged whole while it is held.
+bool World::holdOutputs(const Rec& r, Frame& f) {
+  for (const auto& [at, charged] : r.outputs) {
+    const Part chunk = cfg.pooled ? f.phys.at(at) : Part{2, charged};
+    const std::uint64_t rest = f.topped >> at & 1 ? 0 : chunk.second - charged;
+    bool growWaiting = false;
+    for (const auto& [id, o] : frames) growWaiting |= bool(o.growReq);
+    if (cfg.refuseHolds || (rest && (growWaiting || !credit3(rest, f.master)))) {
+      ++witness_.holdRefusals;
+      if (f.noLoan) ++witness_.unlentHoldRefusals;
+      return false;
+    }
+    f.topped |= std::uint64_t(1) << at;
+    f.bytes += rest;
+    frameUsed += rest;
+    if (rest) ++witness_.holdTopUps;
+    OutHold& h = outHolds[{r.att, r.frame}];
+    h.position = f.position;
+    h.master = f.master;
+    h.chunks[at] = chunk;
+    ++h.holds;
+  }
+  return true;
+}
+
+// What the engine tells the core with Released (Engine::chargeOf): each chunk's charge once.
+std::uint64_t World::announcedCharge(const OutHold& h) const {
+  return h.charge() * (cfg.core.mutation == Mutation::HoldSummedPerHold ? h.holds : 1);
+}
+
+// The holds' drop: a real return once their frame has finished (gpu.h, ReadbackHold), reported to the core after it.
+bool World::keepsOutput(AttemptId att) const {
+  const auto it = outHolds.lower_bound({att, 0});
+  return it != outHolds.end() && it->first.first == att;
+}
+
+void World::dropHolds(AttemptId att, std::optional<FrameId> of) {
+  for (auto it = outHolds.lower_bound({att, 0}); it != outHolds.end() && it->first.first == att;) {
+    const FrameId frame = it->first.second;
+    if (of && frame != *of) {
+      ++it;
+      continue;
+    }
+    const OutHold h = std::move(it->second);
+    it = outHolds.erase(it);
+    if (h.finished) {
+      moved(FrameRoot, &h.position);
+      if (h.master) moved(MasterChild, &h.position);
+      moved(Device, &h.position);
+      frameUsed -= h.charge();
+      if (cfg.pooled)
+        for (const auto& [at, c] : h.chunks) idle3.push_back(c);
+      memoryReturned();
+    }
+    if (!h.announced) continue;
+    Event r;
+    r.kind = Event::Kind::HoldReleased;
+    r.att = att;
+    r.frame = frame;
+    r.value = announcedCharge(h);
+    post(r);
+  }
 }
 
 void World::memoryReturned() {
@@ -659,6 +745,8 @@ std::uint64_t World::masterUsed() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames)
     if (f.master) b += f.bytes;
+  for (const auto& [key, h] : outHolds)
+    if (h.master && h.finished) b += h.charge();
   return b;
 }
 
@@ -1082,8 +1170,9 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       a.answer = Answer::Wait;
       if (cfg.pooled)
         openNeed({2, {}, e.frame}, 0, {{partsOf(e.att, e.unit, e.value).front().first, e.value}}, e.value, f.master);
-      // The circle: every frame holding memory waits to grow; the youngest's growth is refused for good.
-      bool all = true;
+      // The circle: every frame holding memory waits to grow; the youngest's growth is refused for good. A readback hold
+      // is another holder, whose drop gives room.
+      bool all = outHolds.empty();
       FrameId youngest = 0;
       std::uint64_t yo = 0;
       for (const auto& [id, fr] : frames) {
@@ -1666,7 +1755,7 @@ void World::execPool(Core& core, const Effect& e) {
         }
         post(r);
         // A view has no recovery cohort. E6 calls a live frame's Device ticket if only that frame remains.
-        const bool nothingBack = frames.size() == 1 && !residentUsed && !pendingDevice && idle3.empty() &&
+        const bool nothingBack = frames.size() == 1 && outHolds.empty() && !residentUsed && !pendingDevice && idle3.empty() &&
                                  freeing.empty() && (!cfg.productBytes || products.empty());
         if (r.flag && ((recovery && !r.passOpen) || (r.passOpen && nothingBack))) {
           Event wake;
@@ -1748,8 +1837,10 @@ void World::execPool(Core& core, const Effect& e) {
         placementRefusal(Refusal::Bind, Obstacle::Device, fr.bytes);
         break;
       }
-      if (e.unit < inst.plans.size() && inst.plans[e.unit].bindCharge && !carried) {
-        const std::uint64_t extra = inst.plans[e.unit].bindCharge;
+      const std::uint64_t extra = e.unit >= inst.plans.size() ? 0
+                                  : carried                  ? inst.plans[e.unit].carryCharge
+                                                             : inst.plans[e.unit].bindCharge;
+      if (extra) {
         // allocBlock: refused when the pool has no room for the new chunk, when its frame's child cannot pay for it,
         // or while a growth waits on its chain (every frame's chain shares the root).
         bool growthWaits = false;
@@ -1797,7 +1888,7 @@ void World::execPool(Core& core, const Effect& e) {
           fr.deviceEntered = false;  // a fresh make was served before the pass's refusal
           ++witness_.makeOnRetry;
         }
-        if (fr.deviceEntered && !residentUsed && !pendingDevice && frames.size() == 1 &&
+        if (fr.deviceEntered && !residentUsed && !pendingDevice && frames.size() == 1 && outHolds.empty() &&
             idle3.empty() && freeing.empty() && (!cfg.productBytes || products.empty())) {
           ++witness_.layerNever;
           r.text = "the pass's memory was refused for good";
@@ -1819,6 +1910,9 @@ void World::execPool(Core& core, const Effect& e) {
       rec.demand = e.unit < inst.plans.size() ? inst.plans[e.unit].demand : 0;
       rec.holdChunk = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdChunk : 0;
       rec.holdRemainder = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdRemainder : 0;
+      if (e.unit < inst.plans.size()) rec.outputs = inst.plans[e.unit].outputs;
+      // A round that makes the output again drops what an earlier one held of it (the engine, before its placement).
+      if (!rec.outputs.empty()) dropHolds(e.att, e.frame);
       if (carried && it->second.held) ++witness_.heldRecorded;
       rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
       rec.stream = e.stream;
@@ -1834,6 +1928,9 @@ void World::execPool(Core& core, const Effect& e) {
       }
       if (e.unit + 1 == inst.plans.size()) {
         rec.reads = inst.reads;
+        const auto& at = core.attemptRecords().at(e.att);
+        if (const auto& beside = positionPlan(at.job, at.pos).beside; !beside.empty())
+          std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(beside, g.first) > 0; });
         if (cfg.derivedLimit)
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state == Product::State::Empty)
@@ -2109,8 +2206,19 @@ void World::execStream(Core& core, const Effect& e) {
         }
         commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
         ++witness_.commits;
+        if (!positionPlan(e.job, e.pos).frame.outputs.empty() && !keepsOutput(e.att))
+          violation = "output: a commit with no readback hold of its output";
       }
       post(c);
+      if (c.commit == CommitResult::Done && keepsOutput(e.att)) {
+        // The sink's I/O, then the holds' drop and its answer: the stream's next act, after any other thread's.
+        for (auto& [key, h] : outHolds) h.inIo |= key.first == e.att;
+        Effect io = e;
+        io.kind = Effect::Kind::DiscardHold;
+        io.flag = true;
+        streamQ[e.stream].insert(streamQ[e.stream].begin(), io);
+        break;
+      }
       if (c.commit == CommitResult::Done) {
         Event d;
         d.kind = Event::Kind::Delivered;
@@ -2120,7 +2228,21 @@ void World::execStream(Core& core, const Effect& e) {
       }
       break;
     }
-    case Effect::Kind::DiscardHold: holdsDiscarded.insert(e.att); break;
+    case Effect::Kind::DiscardHold: {
+      if (!e.flag) {
+        holdsDiscarded.insert(e.att);
+        if (keepsOutput(e.att)) ++witness_.holdsDiscarded;
+        dropHolds(e.att);
+        break;
+      }
+      dropHolds(e.att);  // the end of a commit's I/O (above)
+      Event d;
+      d.kind = Event::Kind::Delivered;
+      d.att = e.att;
+      d.req = e.req;
+      post(d);
+      break;
+    }
     case Effect::Kind::Drain: {
       std::uint32_t si = 0;
       Consumer consumer = Consumer::Eager;
@@ -2220,6 +2342,11 @@ void World::deliver(Core& core) {
         }
       if (auto fit = frames.find(r.frame); fit != frames.end()) {
         d.frame = r.frame;
+        if (o == Outcome::Completed && last && !r.overflow && !fit->second.released && !r.outputs.empty())
+          if (!holdOutputs(r, fit->second)) {
+            d.holdRefused = true;
+            d.text = "position " + std::to_string(std::get<2>(fit->second.position)) + ": a hold (ReadsInHook)";
+          }
         d.reserved = fit->second.bytes;  // the engine's re-read at the completion
       }
       if (o == Outcome::Completed && last && r.overflow) {
@@ -2326,6 +2453,8 @@ void World::finalize(Core& core) {
 }
 
 void World::apply(Core& core, const Action& a) {
+  const RecordsBefore before = recordsBefore(core);
+  std::optional<std::uint64_t> eventNs;  // a core step's event time: the record's clock
   ++steps;
   lastCoreStep = a.kind == Action::Kind::CoreStep;
   doneWindow = 0;  // a submission's onDone is the moment right after its outcome
@@ -2334,6 +2463,7 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::CoreStep: {
       Event e = events.front();
       events.pop_front();
+      eventNs = e.ns;
       const bool deadBefore = core.attemptDead(e.att);
       const bool committedBefore = core.phase(e.att) == Phase::Committed;
       const JobId jobBefore = e.att ? core.jobOf(e.att) : 0;
@@ -2357,7 +2487,28 @@ void World::apply(Core& core, const Action& a) {
           if (badEnd.empty()) break;  // any one actual impossible need proves the numeric case
         }
       }
+      std::vector<AttemptId> atFinal;
+      for (const auto& [key, h] : outHolds)
+        if (core.phase(key.first) == Phase::Final && core.holdCharged(key.first)) atFinal.push_back(key.first);
       core.step(e, out);
+      for (AttemptId att : atFinal) witness_.revokedAtFinal += core.attemptRecords().at(att).cause == Cause::Revoked;
+      // The core counts a kept hold's chunks at what the layer keeps charged for them, each once, from its frame's
+      // Released on (the mutant that leaves them out is caught by what it costs).
+      if (((e.kind == Event::Kind::Released && e.value) || e.kind == Event::Kind::HoldReleased) &&
+          cfg.core.mutation != Mutation::HoldUncounted && violation.empty()) {
+        // Of the frames whose Released it has handled, and whose holds' drop it has not.
+        const auto handled = [&](FrameId f) {
+          return std::ranges::none_of(events, [&](const Event& q) { return q.kind == Event::Kind::Released && q.frame == f; });
+        };
+        std::uint64_t kept = 0;
+        for (const auto& [key, h] : outHolds)
+          if (key.first == e.att && h.announced && handled(key.second)) kept += h.charge();
+        for (const Event& q : events)
+          if (q.kind == Event::Kind::HoldReleased && q.att == e.att && handled(q.frame)) kept += q.value;
+        if (core.holdCharged(e.att) != kept)
+          violation = "charge: the core counts the holds attempt " + std::to_string(e.att) + " keeps at " +
+                      std::to_string(core.holdCharged(e.att)) + ", and the layer charges " + std::to_string(kept);
+      }
       for (Req q : e.detached) {
         tickets.erase(q);
         asked.erase(q);
@@ -2448,7 +2599,6 @@ void World::apply(Core& core, const Action& a) {
                         ", does not end Delivered when its delivery is taken";
       if (e.kind == Event::Kind::Committed && e.commit != CommitResult::Done && !deadBefore && jobBefore &&
           core.failure(jobBefore) != Failure::None) {
-        refusedAtStop.insert(e.att);
         if (std::string v = refusedEnd(core, e.att); !v.empty() && violation.empty()) violation = v;
       }
       if (e.kind == Event::Kind::Committed && e.commit == CommitResult::Gate && cancelTaken.count(e.att) && !deadBefore &&
@@ -2722,6 +2872,7 @@ void World::apply(Core& core, const Action& a) {
         for (const Effect::Entry& en : e.entries)
           if (core.attemptDead(en.att)) ++witness_.revokedAfterGrant;
   }
+  if (violation.empty()) violation = recordStep(core, before, eventNs);
   const Core::Counters& c = counters(core);
   witness_.takeovers = std::max(witness_.takeovers, c.takeovers);
   witness_.runnableWaits = std::max(witness_.runnableWaits, c.runnableWaits);
@@ -2833,6 +2984,24 @@ std::string World::coverCheck(const Core& core) const {
       parked += c;
     }
   }
+  // A readback hold an attempt keeps for its output (S4): a holding while its attempt is Final or Eligible, a return
+  // under way once its commit is out or it is dead.
+  std::uint64_t parkedHolds = 0;
+  for (const auto& [id, a] : core.attemptRecords()) {
+    const std::uint64_t c = core.holdCharged(id);
+    if (!c) continue;
+    const bool onChild = cfg.core.reserveForm != ReserveForm::None && jobPlan(a.job).spec.cls == Class::Master;
+    held += c;
+    if (onChild) heldC += c;
+    if (id == w) continue;
+    if (core.attemptDead(id) || (core.phase(id) != Phase::Final && core.phase(id) != Phase::Eligible)) {
+      flight += c;
+      if (onChild) flightC += c;
+    } else {
+      parked += c;
+      if (onChild) parkedHolds += c;
+    }
+  }
   if (!parked) return {};
   const std::uint64_t limit = cfg.core.frameLimit, limitC = masterLim();
   const std::uint64_t free = limit > held ? limit - held : 0;
@@ -2842,7 +3011,7 @@ std::string World::coverCheck(const Core& core) const {
     std::uint64_t b = 0;
     for (const auto& [id, f] : frames)
       if (const std::uint64_t c = core.frameCharged(id); c && f.master && f.att != w && !inFlight(f.att)) b += c;
-    return b;
+    return b + parkedHolds;
   }();
   const auto roomC = [&](std::uint64_t back) {
     const std::uint64_t left = heldC > back ? heldC - back : 0;
@@ -2995,7 +3164,7 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
     if (!freeing.empty() && (cfg.core.reclaimThread || probe(false))) return true;
     if (!judging && !freeing.empty())
       for (const Event& e : events)
-        if (e.kind == Event::Kind::Released ||
+        if (e.kind == Event::Kind::Released || e.kind == Event::Kind::HoldReleased ||
             (e.kind == Event::Kind::SerialFinal && e.serial && !subs.at(e.serial - 1).atts.contains(winner)))
           return true;  // a posted return still gates the reclaim of retired chunks
     if (scope == MasterChild && cfg.core.reserveForm == ReserveForm::WhileLive && masterLim() < cfg.core.frameLimit)
@@ -3009,6 +3178,14 @@ bool World::enabled(const Core& core, const Ticket& t, bool judging) const {
       if (f.att == winner || (scope == MasterChild && !f.master)) continue;
       const auto p = core.phase(f.att);
       if (judging || f.released || core.attemptDead(f.att) || p == Phase::Submitted || p == Phase::Final) return true;
+    }
+    // A kept hold returns by itself once its commit is out or its attempt is dead; before, only a revocation returns it.
+    for (const auto& [key, h] : outHolds) {
+      const AttemptId id = key.first;
+      if (id == winner || (scope == MasterChild && !h.master)) continue;
+      if (judging || h.inIo || core.attemptDead(id) || core.phase(id) == Phase::Committing) return true;
+      for (const Event& e : events)  // the core has not heard that its frame went and left it
+        if (e.kind == Event::Kind::Released && e.att == id) return true;
     }
     if (scope != Device) return false;
   }
@@ -3137,6 +3314,12 @@ std::string World::finalError(const Core& core, const Ticket& t) const {
     if (f.att != t.att || id == t.frame || f.released) continue;
     root += f.bytes;
     if (f.master) child += f.bytes;
+  }
+  for (const auto& [key, h] : outHolds) {
+    if (key.first != t.att || key.second == t.frame) continue;
+    if (const auto f = frames.find(key.second); f != frames.end() && !f->second.released) continue;  // in its frame's
+    root += h.charge();
+    if (h.master) child += h.charge();
   }
   if (root <= cfg.core.frameLimit &&
       !(t.child && cfg.core.reserveForm == ReserveForm::Standing &&
@@ -3271,7 +3454,7 @@ std::string World::checkFinal(const Core& core) const {
         if (core.committed(j, s) != jp.spec.streams[s].positions)
           return "progress: job " + std::to_string(j) + " finished without every position committed";
         // The record: each position delivered by the attempt that committed it, its GPU completion, its commit check
-        // and its sink's completion three timestamps in that order.
+        // and its sink's completion all recorded (their order is judged as each is written: recordStep).
         for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
           const auto it = core.positionRecords().find(Core::positionKey(j, s, p));
           if (it == core.positionRecords().end()) return "record: a committed position has no record";
@@ -3282,44 +3465,32 @@ std::string World::checkFinal(const Core& core) const {
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
                    " is recorded as committed by an attempt of job " +
                    std::to_string(core.attemptRecords().at(r.by).job) + " (position keys collided)";
-          if (!r.gpuDoneNs || r.gpuDoneNs > r.commitNs || r.commitNs > r.sinkDoneNs)
+          if (!r.gpuDoneNs || !r.commitNs || !r.sinkDoneNs)
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
-                   ": its GPU completion, commit and sink completion are out of order (" + std::to_string(r.gpuDoneNs) +
-                   ", " + std::to_string(r.commitNs) + ", " + std::to_string(r.sinkDoneNs) + ")";
+                   ": its GPU completion, commit and sink completion are not all recorded (" +
+                   std::to_string(r.gpuDoneNs) + ", " + std::to_string(r.commitNs) + ", " +
+                   std::to_string(r.sinkDoneNs) + ")";
         }
         }
         break;
       case Failure::Incident:
         if (!injected) return "progress: a job failed by an incident no world injected";
         break;
-      case Failure::Impossible:
+      case Failure::Impossible:  // its judgement's text and its attempts are judged where it fails (deviceFinality)
         if (!cfg.impossibleAllowed) return "progress: a job failed as impossible: " + core.failureText(j);
-        if (cfg.deviceLimit && (cfg.passOpen == WorldConfig::PassOpen::None || !jp.positions.front().ranges.empty())) {
-          const std::string why = core.failureText(j);
-          if (why.find("device") == std::string::npos || why.find("resident") == std::string::npos ||
-              why.find("pinned product") == std::string::npos)
-            return "device finality: missing holdings in the owner's judgement: " + why;
-          const auto& report = cfg.core.reportedBudget;
-          const auto budget = report ? std::to_string(report) + " bytes (as the device reported it at open)"
-                                     : "not reported by the device";
-          if (why.find(budget) == std::string::npos) return "device finality: missing device report: " + why;
-          std::size_t cold = 0;
-          const auto failed = core.committed(j, 0);
-          for (const auto& [id, a] : core.attemptRecords()) cold += a.job == j && a.pos == failed && a.cold;
-          if (cold != 1) return "device finality: the position did not have exactly one cold attempt";
-          if (cfg.jobs.size() > 1 && why.find("job 1") == std::string::npos)
-            return "device finality: missing owner of published ranges: " + why;
-        }
         break;
       case Failure::DrainFailed:
         if (!cfg.drainFailAllowed) return "progress: a drain failed whose consumer releases";
+        break;
+      case Failure::HoldRefused:
+        if (!cfg.refuseHolds) return "progress: a job failed by a hold's refusal: " + core.failureText(j);
         break;
       case Failure::Cancelled: break;
       default: return std::string("progress: a job failed by ") + name(f) + ": " + core.failureText(j);
     }
     // A stopped job at quiescence: each attempt that won a commit delivered its position (Delivered: every event has
-    // run), with no cause and no death; each live attempt whose commit was refused at the stop carries its first cause
-    // and abandoned its position (refusedEnd); every position no commit won is abandoned.
+    // run), with no cause and no death; every position no commit won is abandoned. (A live attempt whose commit was
+    // refused at the stop is judged in that step, refusedEnd: what it reads is final from then on, recordStep.)
     if (f != Failure::None) {
       for (std::uint32_t s = 0; s < jp.spec.streams.size(); ++s)
         for (std::uint32_t p = 0; p < jp.spec.streams[s].positions; ++p) {
@@ -3340,12 +3511,10 @@ std::string World::checkFinal(const Core& core) const {
             return which + " was never committed and does not end abandoned";
           }
         }
-      for (AttemptId att : refusedAtStop)
-        if (core.attemptRecords().count(att) && core.attemptRecords().at(att).job == j)
-          if (std::string v = refusedEnd(core, att); !v.empty()) return v;
     }
   }
   if (!frames.empty()) return "no leak: a frame was never released";
+  if (!outHolds.empty()) return "no leak: a readback hold was never dropped";
   for (const auto& ss : surfaces)
     for (const Surface& s : ss)
       if (s.state == Surface::State::Bound || s.state == Surface::State::Finished)
@@ -3361,6 +3530,106 @@ std::string World::checkFinal(const Core& core) const {
   for (const Rec& r : recs)
     if (!r.doneSent && r.state != Rec::State::Refused) return "no leak: a recording never ended";
   return {};
+}
+
+// ---- The record's checks ----------------------------------------------------------------------------------------
+//
+// The core's record (its position and attempt records, a failed job's text) is left out of Core::digest: its decisions
+// read it in two places only (digestRecord). The checks read it, and the exploration judges checkFinal once per digested final state and expands the
+// descendants of a merged state once, so a check that read a record value an earlier step wrote would judge whichever
+// of two merged paths came first. Each check reads only what the digest keeps of the record (digestRecord, a compact
+// projection) and what the action under judgement wrote (recordStep, against the record as the action found it).
+
+World::RecordsBefore World::recordsBefore(const Core& core) const {
+  RecordsBefore b;
+  for (const auto& [k, r] : core.positionRecords())
+    b.positions.emplace(k, Stamps{r.gpuDoneNs, r.commitNs, r.sinkDoneNs});
+  b.attempts.assign(core.attemptRecords().begin(), core.attemptRecords().end());
+  for (const JobPlan& jp : cfg.jobs) b.failures.push_back(core.failure(jp.spec.id));
+  return b;
+}
+
+std::string World::recordStep(const Core& core, const RecordsBefore& before, std::optional<std::uint64_t> eventNs) const {
+  // A position's three timestamps: each written from the event of the core step that writes it (the record's clock:
+  // events are taken in the order they were posted, so a later write is never earlier), the GPU completion before the
+  // commit and the commit before the sink's completion. Which of them are present is digested; their order is judged
+  // here, as each is written.
+  for (const auto& [k, r] : core.positionRecords()) {
+    const auto bi = before.positions.find(k);
+    const Stamps p = bi == before.positions.end() ? Stamps{} : bi->second;
+    const bool gpu = r.gpuDoneNs != p.gpuDoneNs, commit = r.commitNs != p.commitNs, sink = r.sinkDoneNs != p.sinkDoneNs;
+    if (!gpu && !commit && !sink) continue;
+    const std::string which = "record: position " + std::to_string(std::get<2>(k)) + " of job " +
+                              std::to_string(std::get<0>(k)) + ": its GPU completion, commit and sink completion ";
+    const std::string at = " (" + std::to_string(r.gpuDoneNs) + ", " + std::to_string(r.commitNs) + ", " +
+                           std::to_string(r.sinkDoneNs) + ")";
+    if ((gpu && r.gpuDoneNs != eventNs) || (commit && r.commitNs != eventNs) || (sink && r.sinkDoneNs != eventNs))
+      return which + "are not stamped with their step's event time" + at;
+    if ((gpu && (p.commitNs || p.sinkDoneNs)) || (commit && (!r.gpuDoneNs || p.sinkDoneNs)) ||
+        (sink && (!r.gpuDoneNs || !r.commitNs)))
+      return which + "are out of order" + at;
+  }
+  // An attempt's record: who it is never changes, and its first cause, once stamped, is final. The cancel check and a
+  // refusal at the stop (refusedEnd) judge a cause where it is stamped and rely on this from then on.
+  for (const auto& [id, b] : before.attempts) {
+    const auto it = core.attemptRecords().find(id);
+    if (it == core.attemptRecords().end()) return "record: attempt " + std::to_string(id) + " lost its record";
+    const AttemptRecord& r = it->second;
+    if (r.job != b.job || r.stream != b.stream || r.pos != b.pos || r.cold != b.cold)
+      return "record: attempt " + std::to_string(id) + "'s record changed its position or its mode";
+    if (b.cause != Cause::None && r.cause != b.cause)
+      return "cause: attempt " + std::to_string(id) + ", recorded " + name(b.cause) + ", is restamped " + name(r.cause) +
+             " (a first cause is final)";
+  }
+  // A job failed as impossible: its judgement's text is the step's (a failed job's text is not digested).
+  for (std::size_t i = 0; i < cfg.jobs.size(); ++i)
+    if (before.failures[i] == Failure::None && core.failure(cfg.jobs[i].spec.id) == Failure::Impossible)
+      if (std::string v = deviceFinality(core, cfg.jobs[i]); !v.empty()) return v;
+  return {};
+}
+
+// The owner's judgement of a job failed as impossible under device pressure, in the step that fails it: it names the
+// holdings and the device's report, and its position had exactly one cold attempt.
+std::string World::deviceFinality(const Core& core, const JobPlan& jp) const {
+  if (!cfg.impossibleAllowed || !cfg.deviceLimit ||
+      (cfg.passOpen != WorldConfig::PassOpen::None && jp.positions.front().ranges.empty()))
+    return {};
+  const JobId j = jp.spec.id;
+  const std::string why = core.failureText(j);
+  if (why.find("device") == std::string::npos || why.find("resident") == std::string::npos ||
+      why.find("pinned product") == std::string::npos)
+    return "device finality: missing holdings in the owner's judgement: " + why;
+  const auto& report = cfg.core.reportedBudget;
+  const auto budget =
+      report ? std::to_string(report) + " bytes (as the device reported it at open)" : "not reported by the device";
+  if (why.find(budget) == std::string::npos) return "device finality: missing device report: " + why;
+  std::size_t cold = 0;
+  const auto failed = core.committed(j, 0);
+  for (const auto& [id, a] : core.attemptRecords()) cold += a.job == j && a.pos == failed && a.cold;
+  if (cold != 1) return "device finality: the position did not have exactly one cold attempt";
+  if (cfg.jobs.size() > 1 && why.find("job 1") == std::string::npos)
+    return "device finality: missing owner of published ranges: " + why;
+  return {};
+}
+
+// What the checks read of the record after the step that wrote it. Per position record: its end, the attempt that
+// committed it and which of its timestamps are present (their values are judged as each is written, recordStep). Per
+// attempt record: who it is (its position and mode) and its cause. That is every attempt ever admitted, gone ones too:
+// the progress bound and device finality count a position's attempts, the core reads whether a position had one (a
+// re-admission is cold) and a published range's maker's job (the owner's judgement), and the world reads the job of a
+// recording's attempt; digesting only the attempts not gone would save 0.19% of the model's states and leave each
+// of those reads to an argument. And the cancels taken of attempts not gone (a gone one's cause is final, recordStep).
+void World::digestRecord(std::vector<std::uint64_t>& w, const Core& core) const {
+  w.push_back(0x5e00);
+  for (const auto& [k, r] : core.positionRecords())
+    w.insert(w.end(), {hk(k) ^ 0x5e02000000000000ull,
+                       std::uint64_t(r.end) | std::uint64_t(r.gpuDoneNs != 0) << 4 | std::uint64_t(r.commitNs != 0) << 5 |
+                           std::uint64_t(r.sinkDoneNs != 0) << 6 | std::uint64_t(r.by) << 8});
+  for (const auto& [id, a] : core.attemptRecords())
+    w.insert(w.end(), {id ^ 0x5e03000000000000ull, hk(pk(a.job, a.stream, a.pos)),
+                       std::uint64_t(a.cold) | std::uint64_t(a.cause) << 1});
+  for (AttemptId a : cancelTaken)
+    if (core.phase(a) != Phase::Gone) w.push_back(a ^ 0x5e04000000000000ull);
 }
 
 static void digestEffect(const Effect& e, std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt) {
@@ -3394,12 +3663,13 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   // An event's tag (the processed count when it read the error count) matters only by its order against the core's
   // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
   // A job's lastLive is read only against attributedTag_, which only ever takes a tag's value; tags are the queued
-  // events' or sampled later from the clock (processed). A lastLive below all of those reads below every value it will
-  // ever meet: it is hashed as none (0), as a job that was never live is, or a new job's 0 would rank apart from it.
+  // events' (those the core reads: readsTag) or sampled later from the clock (processed). A lastLive below all of those
+  // reads below every value it will ever meet: it is hashed as none (0), as a job that was never live is, or a new
+  // job's 0 would rank apart from it.
   std::vector<std::uint64_t> clocks = core.attributionMarks();
   std::uint64_t floor = std::min(clocks[0], core.processed());
   for (const Event& e : events)
-    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) floor = std::min(floor, e.tag);
+    if (readsTag(e)) floor = std::min(floor, e.tag);
   for (std::size_t i = 1; i < clocks.size(); ++i)
     if (clocks[i] < floor) clocks[i] = 0;
   std::vector<std::uint64_t> marks = clocks;
@@ -3407,7 +3677,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   // tag taken now then compares equal, not greater. Its rank, not its value.
   marks.push_back(core.processed());
   for (const Event& e : events)
-    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) marks.push_back(e.tag);
+    if (readsTag(e)) marks.push_back(e.tag);
   std::sort(marks.begin(), marks.end());
   marks.erase(std::unique(marks.begin(), marks.end()), marks.end());
   const auto rank = [&](std::uint64_t t) {
@@ -3418,7 +3688,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   auto ev = [&](const Event& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
                 std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
-                std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26);
+                std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26 | std::uint64_t(e.holdRefused) << 27);
     R(e.req);
     w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
     w.push_back(e.serial);
@@ -3444,7 +3714,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
     for (Req c : e.copies) R(c);
     for (Req q : e.detached) w.push_back(0x7793), R(q);
-    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) w.push_back(rank(e.tag) ^ 0x4400000000ull);
+    if (readsTag(e)) w.push_back(rank(e.tag) ^ 0x4400000000ull);
     for (const IncidentNote& n : e.incidents) {
       w.insert(w.end(), {0x6666, n.recording, std::uint64_t(n.pendingNext)});
       for (Serial s : n.serials) w.push_back(s);
@@ -3488,11 +3758,18 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                                     std::uint64_t(f.returnsUsed) << 8), f.liveRecs,
                        f.growBytes, f.held});
     if (f.noLoan) w.push_back(0x5a1b000000000000ull);
+    if (f.topped) w.push_back(0x5a21000000000000ull ^ f.topped);
     R(f.growReq);
     R(f.placement);
     if (f.passOpens) w.push_back(0x5a1a000000000000ull | f.passOpens);
     if (f.refused) w.push_back(0x5a16000000000000ull | std::uint64_t(f.deviceEntered) |
                                 std::uint64_t(f.waiting) << 1);
+  }
+  for (const auto& [key, h] : outHolds) {
+    w.insert(w.end(), {0x5a22000000000000ull ^ key.first, key.second, hk(h.position),
+                       std::uint64_t(h.master | h.announced << 1 | h.inIo << 2 | h.finished << 3) |
+                           std::uint64_t(h.holds) << 8});
+    for (const auto& [at, c] : h.chunks) w.insert(w.end(), {at, c.first, c.second});
   }
   w.push_back(nextFrame);
   w.push_back(frameUsed);
@@ -3615,6 +3892,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (Serial s : n.serials) w.push_back(s);
   }
   for (Serial s : doneFaulted) w.push_back(s ^ 0x5500000000ull);
+  digestRecord(w, core);
 }
 
 // S6's bound, from above: master work is granted only onto an empty backlog or within T_q of it (no backfill). The
@@ -3663,6 +3941,9 @@ std::string World::describe(const Core& core) const {
   for (const auto& [id, f] : frames)
     o << "frame " << id << " att " << f.att << " bytes " << f.bytes << (f.released ? " released" : "") << " recs "
       << f.liveRecs << (f.growReq ? " growing" : "") << "\n";
+  for (const auto& [key, h] : outHolds)
+    o << "hold att " << key.first << " frame " << key.second << (h.finished ? " (finished)" : "") << " charge " << h.charge() << (h.announced ? " announced" : "")
+      << (h.inIo ? " in I/O" : "") << "\n";
   if (cfg.pooled) {
     const auto parts = [&](const std::vector<Part>& v) {
       for (const Part& c : v) o << " " << int(c.first) << ":" << c.second;
@@ -3794,9 +4075,14 @@ std::string rankDetail(const Core& ca, const World& wa, const Core& cb, const Wo
     for (std::uint64_t x : c.attributionMarks()) m << " " << x;
     m << " processed " << c.processed() << " tags";
     for (const Event& e : w.events)
-      if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) m << " " << e.tag;
+      if (readsTag(e)) m << " " << e.tag;
     m << " events";
-    for (const Event& e : w.events) m << " " << name(e.kind);
+    for (const Event& e : w.events) {
+      m << " " << name(e.kind);
+      if (e.kind == Event::Kind::Committed)
+        m << (e.commit == CommitResult::Done ? "/done" : e.commit == CommitResult::Gate ? "/gate" :
+              e.commit == CommitResult::Stale ? "/stale" : "/stopped");
+    }
     return m.str();
   };
   o << "first: " << clocks(ca, wa) << "\nlater: " << clocks(cb, wb) << "\n";

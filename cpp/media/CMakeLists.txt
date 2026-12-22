@@ -1,11 +1,18 @@
 # cpp/media/ — owner K7 (C1 FD2, FD12; contract Y11): FrameSink and its sinks. The hardware sink calls VideoToolbox on
 # macOS and NVENC through CUDA on Linux (both loaded from the system: the OS frameworks, the NVIDIA driver); the
 # software encoders and the MP4 container are the pinned ffmpeg binary run as a child process.
-set(_media_sources src/video.cpp src/process.cpp src/convert.cpp src/readback.cpp src/mux.cpp src/sink.cpp)
+#
+# The split (the frame loop plan's R7, granted with conditions by the Phase 1 writer on 2026-12-14): the file and process
+# half is pld_media_io, which links no RHI and no GPU layer; pld_media links it publicly, so its consumers see what they
+# saw before. The frame loop's sinks (pld_loop_sinks, below) link pld_media_io and never pld_media.
+pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp)
+target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+set(_media_sources src/convert.cpp src/readback.cpp src/sink.cpp)
 if(APPLE)
   list(APPEND _media_sources src/vt_sink.mm)
 endif()
-pld_library(pld_media SOURCES ${_media_sources} PUBLIC_DEPS pld_rhi DEPS pld_shaders_media)
+pld_library(pld_media SOURCES ${_media_sources} PUBLIC_DEPS pld_rhi pld_media_io DEPS pld_shaders_media)
 target_compile_options(pld_media PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 if(APPLE)
   set_source_files_properties(src/vt_sink.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -43,3 +50,9 @@ add_executable(pld-media-bench tools/pld_media_bench.cpp tests/sequence.cpp)
 target_include_directories(pld-media-bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_options(pld-media-bench PRIVATE -Wall -Wextra)
 target_link_libraries(pld-media-bench PRIVATE pld_media pld_media_test_shaders)
+
+# The frame loop's readback sinks (C12 N4, the frame loop plan's sink section and M1): the raw and the ffmpeg (FFV1)
+# sinks ported onto the loop's sink interface (palladion/render/loop/sink.h), taking each committed position's bytes
+# through the layer's readback hold. pld_media_io and the loop's core only: no RHI, no pld_media.
+pld_library(pld_loop_sinks SOURCES src/loop_sinks.cpp PUBLIC_DEPS pld_media_io pld_loop)
+target_compile_options(pld_loop_sinks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
