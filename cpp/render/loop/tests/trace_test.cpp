@@ -2568,9 +2568,9 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
 }
 
-// A store that one frame fills, and an edit that needs it for another. What the frame before held is over and not
-// destroyed yet: queued, with the only thread on its way to the edit's ask, which destroys it itself; or being destroyed
-// by another thread, when the edit waits and the scheduler answers for its room only after that.
+// A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
+// only thread on its way to the edit's ask, which destroys it itself; or being destroyed by another thread, when the
+// edit waits and the scheduler answers for its room only after that.
 TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
   constexpr std::uint32_t kSteps = 4;
   const auto oneFrame = [&] {
@@ -2591,26 +2591,31 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
   device.budgets.derived = oneFrame;
   {
     SCOPED_TRACE("queued");
-    std::atomic<std::size_t> queued{0};
-    EngineJob edit;
-    ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true, o.poolThreads = 1; });
-    w.onWalk = [&](std::uint32_t) { queued = std::max(queued.load(), EngineTestPeer::overQueued(*w.r.engine)); };
-    const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
-    edit = jobAt(w.r, 2, Class::Edit, 64, 1, 1, sink);
-    edit.source = std::make_shared<HookedSource>(
-        std::make_shared<ShotSource>(w.r, *edit.preset, kSteps, 1, named("b"), named("b")), 0,
-        [&] { EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::overQueued(*w.r.engine) != 0; })); });
-    w.add(1, Class::Master, kSteps, 1, 1, named("a"), named("a"), 64, [&](const Output&) { w.r.engine->add(edit); });
-    ASSERT_TRUE(w.r.engine->wait(1, 30s));
-    w.delivered(2, *sink, 1);
-    EXPECT_GT(queued, 0u);
+    gpu::DeviceOptions two = device;
+    two.budgets.derived = 2 * oneFrame;
+    ShotRig w(false, two, [](EngineOptions& o) { o.publishAll = true, o.narrowStart = false, o.poolThreads = 1; });
+    const auto first = w.add(1, Class::Master, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    // The edit's first position is being made, and its second waits for the thread, when what is over is queued.
+    std::size_t queued = 0;
+    w.onWalk = [&](std::uint32_t pos) {
+      if (pos == 0) {
+        EXPECT_TRUE(within(10s, [&] { return EngineTestPeer::queued(*w.r.engine).first != 0; }));
+        EngineTestPeer::queueOver(*w.r.engine, [] {});
+      } else {
+        queued = EngineTestPeer::overQueued(*w.r.engine);  // after its asks
+      }
+    };
+    const auto sink = w.add(2, Class::Edit, kSteps, 2, 2, kMoving, kMoving);
+    w.delivered(2, *sink, 2);
+    EXPECT_EQ(queued, 0u);
     EXPECT_EQ(waits(w), 0u);
   }
-  {
+  for (const bool all : {true, false}) {  // ... whether or not the edit could keep what the store has no room for
     SCOPED_TRACE("being destroyed");
     std::atomic<bool> going{false}, go{false};
-    ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true; });
-    const auto first = w.add(1, Class::Master, kSteps, 1, 1, named("a"), named("a"));
+    ShotRig w(false, device, [&](EngineOptions& o) { o.publishAll = all; });
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
     w.delivered(1, *first, 1);
     EngineTestPeer::queueOver(*w.r.engine, [&] {
       going = true;

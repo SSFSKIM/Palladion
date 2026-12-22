@@ -308,11 +308,6 @@ struct Engine::AttRt {
   std::set<FrameId> noLoan;  // of those, the ones admitted without a loan
 };
 
-Engine::Over::Over() = default;
-Engine::Over::~Over() = default;
-Engine::Over::Over(Over&&) noexcept = default;
-Engine::Over& Engine::Over::operator=(Over&&) noexcept = default;
-
 // A job let go of (reapJob) leaves its JobRt, empty but for its lock and marks: a late effect can still name it.
 struct Engine::JobRt {
   EngineJob job;
@@ -506,6 +501,11 @@ class Engine::Resolver final : public graph::Resolver {
   Engine& e_;
   AttemptId att_;
 };
+
+Engine::Over::Over() = default;
+Engine::Over::~Over() = default;
+Engine::Over::Over(Over&&) noexcept = default;
+Engine::Over& Engine::Over::operator=(Over&&) noexcept = default;
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
 
