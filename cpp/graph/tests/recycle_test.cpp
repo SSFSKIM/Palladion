@@ -78,6 +78,9 @@ struct Options {
   Reads reads;               // the composites' (rv.fold, rv.fold.acc, rv.fold2) Executable::input_region
   std::shared_ptr<std::vector<Seen>> seen;  // each record call of an rv.view (recorded on one thread)
   bool fuse = false;         // registers rv.fuse, a fused form of the fold and the rv.post after it
+  std::uint32_t fuse_batch = 0;  // rv.fuse reads this many views a pass (0: the generic form, one pass of them all)
+  Reads fuse_reads;          // the fused forms' own Executable::input_region
+  bool fuse_second = false;  // registers rv.fuse2: a view and the rv.fold2 that reads it as its second port
 };
 
 /// The reason a group declines with when L4's sort stalls on the recycling rule: two groups whose batches wait on each
@@ -325,7 +328,34 @@ void register_world(Registry& r, const Options& o) {
     add(r, std::move(i));
     line(r, id, {id});
   }
-  if (o.fuse) fused(r, "rv.fuse", {{"engine.composite", o.accumulate ? "rv.fold.acc" : "rv.fold"}, {"rv.post", "rv.post"}});
+  if (o.fuse)
+    fused(r, "rv.fuse", {{"engine.composite", o.accumulate ? "rv.fold.acc" : "rv.fold"}, {"rv.post", "rv.post"}}, true, nullptr,
+          false, false, [o](const std::string&, Executable& x) {
+            x.input_region = o.fuse_reads;
+            if (!o.fuse_batch) return;
+            x.plan = [batch = o.fuse_batch](std::span<const NodeShape> s, const PlanContext&) {
+              Fragment f;
+              f.slots = {bytes("acc")};
+              const std::uint32_t steps = std::uint32_t(s[0].inputs[0].size());
+              for (std::uint32_t e = 0; e < steps; e += batch) {
+                std::vector<UseTemplate> u;
+                for (std::uint32_t k = e; k < std::min(e + batch, steps); ++k)
+                  u.push_back(use(SlotRef::input(0, std::int32_t(k)), R, kC));
+                u.push_back(use(SlotRef::own(0), e ? RW : W, kC));
+                if (e + batch >= steps) u.push_back(use(SlotRef::output(Port::Main, SlotRef::kAll, 1), W, kC));
+                f.passes.push_back(pass("fused." + std::to_string(e / batch), gpu::PassKind::Compute, std::move(u)));
+              }
+              return f;
+            };
+            x.sizes = [](const SizeContext& c) {
+              Sizes z;
+              z.slots = {pixels_of(c) * 16};
+              return z;
+            };
+          });
+  if (o.fuse_second)
+    fused(r, "rv.fuse2", {{"engine.view3d", "rv.view"}, {"rv.fold2", "rv.fold2", 1}}, true, nullptr, false, false,
+          [o](const std::string&, Executable& x) { x.input_region = o.fuse_reads; });
 }
 
 /// What a frame of the world holds besides its views and fold: after the fold, `sep` (rv.sep) and then `posts` rv.post
@@ -368,7 +398,7 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
 
 /// Two groups of one reader: rv.fold2 over views [A0, A1] on its first port and [B0] on its second, every view of one
 /// descriptor (B0 differs from A0 by its scene section only).
-Graph frame2(const RegistrySnapshot& r) {
+Graph frame2(const RegistrySnapshot& r, bool one = false) {
   const auto section = [](const std::string& s) {
     return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
   };
@@ -378,7 +408,8 @@ Graph frame2(const RegistrySnapshot& r) {
   };
   const std::array<float, 2> size{64, 64};
   const Input a0 = view("scene3", 0), a1 = view("scene3", 1), b0 = view("scene3b", 0);
-  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)}, {{a0, a1}, {b0}});
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                            {one ? std::vector<Input>{a0} : std::vector<Input>{a0, a1}, {b0}});
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
   return built(b.build());
@@ -2844,6 +2875,89 @@ TEST(RecycleBatches, TheFillReachesEveryLifetimeInsideABatch) {
       ASSERT_FALSE(run.run(in, m->ctx, &e).empty()) << e;
       run.release();
     }
+}
+
+// A fused form over the fold that states what its own passes read of the views keeps the grant the fold alone has: it is
+// asked, not the member it stands in for, and its batches are its own passes'. One pass of all 8 views is one batch, for
+// the grant; two of 4 share storage too, and do so where every answer is the whole.
+TEST(RecycleFused, AFormThatStatesWhatItReadsKeepsTheFoldsGrant) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (std::uint32_t batch : {0u, 4u, 8u})
+      for (const bool parts : {true, false}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + " batch " + std::to_string(batch) + (parts ? "" : ", all whole"));
+        Options o;
+        o.fuse = true;
+        o.fuse_batch = batch;
+        o.fuse_reads = parts ? Reads(part_of) : Reads(whole_of);
+        o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t) -> std::optional<Region> {
+          ADD_FAILURE() << "the member a form stands in for is asked";
+          return std::nullopt;
+        };
+        Options so = o, alone = o;
+        so.declare = false;
+        alone.fuse = false;
+        alone.reads = o.fuse_reads;
+        RWorld w(cls, o), sw(cls, so), aw(cls, alone);
+        Shape sh;
+        sh.posts = 1;
+        const std::vector<std::pair<std::string, std::uint64_t>> tuning{{"band_bytes", 0}};
+        const auto m = make(w, sh, tuning), staged = make(sw, sh, tuning), fold = make(aw, sh, tuning);
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        ASSERT_TRUE(staged->in.instance) << staged->in.error;
+        ASSERT_TRUE(fold->in.instance) << fold->in.error;
+        const Instance& in = *m->in.instance;
+        const Unit& u = frame_unit(in);
+        const Unit& au = frame_unit(*fold->in.instance);
+        const std::uint32_t held = batch == 4 ? 4 : 8;
+        const bool recycled = held < 8 || parts;
+        EXPECT_EQ(u.recycling.views, recycled ? 8u : 0u) << u.recycling.declined;
+        EXPECT_EQ(u.recycling.largest, recycled ? held : 1u);
+        EXPECT_EQ(view_slots(u, *m->planned.plan).size(), 5 * held);
+        ASSERT_EQ(u.needed.size(), 8u);
+        ASSERT_EQ(au.needed.size(), 8u);
+        for (std::uint32_t e = 0; e < 8; ++e) {
+          EXPECT_GE(in.works[u.needed[e].reader].chain, 0) << "the fold is not fused";
+          EXPECT_EQ(u.needed[e].node, fold_node(*m->planned.plan, 8));
+          EXPECT_EQ(u.needed[e].element, e);
+          EXPECT_EQ(u.needed[e].region, au.needed[e].region);
+          EXPECT_EQ(u.needed[e].verdict, parts ? Verdict::Granted : recycled ? Verdict::AnsweredWhole : Verdict::NotRecycled);
+        }
+        sites_follow_the_data(in, *m->planned.plan, u);
+        EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+        Runner run(*w.td);
+        std::string e;
+        ASSERT_FALSE(run.run(in, m->ctx, &e).empty()) << e;
+        run.release();
+        Model a, b;
+        a.execute(in, std::uint32_t(in.units.size() - 1));
+        b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+        ASSERT_FALSE(a.result.empty());
+        EXPECT_TRUE(a.result == b.result);
+      }
+}
+
+// A form speaks for its first link's inputs alone: a view a later link reads is staged as under a form that states
+// nothing, and it is not asked for it.
+TEST(RecycleFused, AFormIsNotAskedForALaterLinksInputs) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.fold2 = o.fuse_second = true;
+    o.reads = part_of;
+    o.fuse_reads = [](const SizeContext&, std::uint32_t, std::uint32_t) -> std::optional<Region> {
+      ADD_FAILURE() << "asked for an input of a later link";
+      return Region{0, 0, 1, 1};
+    };
+    RWorld w(cls, o);
+    const auto m = make_of(w, frame2(*w.snap, true), 1, {});  // a list port joins a chain at one step alone
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    ASSERT_EQ(m->planned.plan->chains.size(), 1u);
+    EXPECT_EQ(u.recycling.views, 0u);
+    EXPECT_NE(u.recycling.declined.find("its reader is in fused form 'rv.fuse2'"), std::string::npos) << u.recycling.declined;
+    ASSERT_EQ(u.needed.size(), 1u);
+    EXPECT_EQ(u.needed[0].verdict, Verdict::NotRecycled) << u.needed[0].why;
+  }
 }
 
 // ---- Graphs that declare nothing ----------------------------------------------------------------------------------

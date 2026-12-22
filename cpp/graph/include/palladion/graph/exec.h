@@ -422,8 +422,8 @@ struct Fragment {
   ///   - nothing past the product's last read identifies its words, so no component of it holds a bump pool's header.
   /// The plan marks the product "recyclable" where a member of its node's group declares it, so the flag moves the
   /// hash of the plans that use it and of no other. Whether it applies is the instance's to decide, structurally: the
-  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several, and its
-  /// reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
+  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several (but a form
+  /// that states what its first link reads, input_region), and its reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
   bool recyclable = false;
   /// A regional fragment's row granularity (Executable::regional, L8): every rectangle its passes compute starts and ends
   /// on a multiple of this many rows, as a 4:2:0 output's chroma rows pair its luma rows. The lowering honours it at the
@@ -788,7 +788,9 @@ struct Executable {
   /// it may take, stays inside. Pure: a function of the node's values and the frame's immutable data, asked at most once
   /// per input, and only for one the lowering may grant (a product whose ids are not demanded, of a group nothing has
   /// declined; Unit::needed): once a unit's recycling and reuse are settled, or before, where the answer decides whether
-  /// a group read as one batch is recycled (Recycling). Read of an implementation only: a fused form is never asked.
+  /// a group read as one batch is recycled (Recycling). A fused form states it for itself, of its first
+  /// link's inputs (`port` and `element` are that link's); one that does not is needed whole, and never taken for the
+  /// member it stands in for, since the promise is about the form's own passes.
   std::function<std::optional<Region>(const SizeContext& reader, std::uint32_t port, std::uint32_t element)> input_region;
   /// Optional: whether it can run this frame within the device's dispatch limits. Asked while the node is first needed,
   /// before the resolver is asked for its product (so on a hit too) and before anything is sized, once per fragment the

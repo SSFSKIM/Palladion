@@ -567,7 +567,8 @@ struct StreamWrite {
 /// What a unit did with the main products its works declare recyclable (Fragment::recyclable). A group is the declared
 /// products one work reads through one list port, in element order (a shutter's views, read by its fold a few at a
 /// time). A group is recycled when every product in it is private with that one reader, written whole first by its own
-/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged.
+/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged. A fused form that
+/// states what its first link reads (Executable::input_region) is a reader as any there.
 ///
 /// Its products then go in batches, consecutive in element order: two neighbours are in one batch where a use of the
 /// first or of one before it waits, through the unit's dependencies, on the work of the second or of one after it (one

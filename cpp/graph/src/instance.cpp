@@ -2198,7 +2198,7 @@ class Build {
         if (P.products[*P.nodes[v].main].recyclable) declared.push_back({*P.nodes[v].main, w});
     }
     if (declared.empty()) return {};
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> at;  // (reader, port) -> group
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::size_t> at;  // (reader, its node, port) -> group
     for (const auto& [q, w] : declared) {
       const PlanProduct& pp = P.products[q];
       const Work& W = I_.works[w];
@@ -2234,7 +2234,7 @@ class Build {
       else if (!whole_pieces(q)) why = "it is in parts";
       else if (!ctx_.reuse_scratch) why = "reuse is off (InstanceContext::reuse_scratch), so no storage would be shared";
       else if (!here) why = "its reader is in another unit";
-      else if (I_.works[wr].chain >= 0) why = "its reader is in fused form '" + P.chains[std::size_t(I_.works[wr].chain)].id + "'";
+      else if (I_.works[wr].chain >= 0 && !asked_for(I_.works[wr], std::get<0>(readers.front()))) why = "its reader is in fused form '" + P.chains[std::size_t(I_.works[wr].chain)].id + "'";
       else if (!I_.works[wr].fragment->judged.empty())
         why = "its reader, implementation '" + I_.works[wr].implementation + "', is judged";
       else if (wrun && wrun->works.size() > 1)
@@ -2242,16 +2242,16 @@ class Build {
       else if (rrun && rrun->works.size() > 1)
         why = "its reader is a stage of a run of " + std::to_string(rrun->works.size()) +
               " stages, whose bands interleave its steps, so it cannot be emitted a step at a time";
-      std::vector<std::tuple<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t, std::uint32_t>> keys;  // key, port, element
+      std::vector<std::tuple<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t, std::uint32_t>> keys;  // key, port, element
       for (const auto& [r, p, e] : readers)
-        if (const std::uint32_t x = holder(r); x != kNone) keys.push_back({{x, p}, p, e});
-      if (keys.empty()) keys.push_back({{kNone, q}, 0, 0});
+        if (const std::uint32_t x = holder(r); x != kNone) keys.push_back({{x, r, p}, p, e});
+      if (keys.empty()) keys.push_back({{kNone, kNone, q}, 0, 0});
       for (const auto& [key, port, element] : keys) {
         auto it = at.find(key);
         if (it == at.end()) {
           it = at.emplace(key, rc.groups.size()).first;
           rc.groups.emplace_back();
-          rc.groups.back().reader = key.first;
+          rc.groups.back().reader = std::get<0>(key);
           rc.groups.back().port = port;
         }
         Recycle::Group& g = rc.groups[it->second];
@@ -3505,10 +3505,11 @@ class Build {
                            const std::map<std::uint32_t, std::pair<std::size_t, std::size_t>>& member,
                            const std::vector<std::uint32_t>& slot_of) {
     const Plan& P = *ctx_.plan;
-    // Whether link `v` of a work is run by an implementation that states what it reads: a fused form is never asked, so
-    // for one it is what the link's own pick would have stated, to say why nothing was granted.
+    // Whether link `v` of a work is run by an implementation that states what it reads. For a link of a fused form that
+    // states nothing of it, it is what the link's own pick would have stated, to say why nothing was granted.
     const auto states = [&](const Work& W, std::uint32_t v) {
-      if (W.chain < 0) return bool(W.exec->input_region);
+      if (asked_for(W, v)) return true;
+      if (W.chain < 0) return false;
       const Implementation* x = ctx_.registry->implementation(P.nodes[v].shape.kind, P.nodes[v].members[I_.picks[v]]);
       return x && x->exec.input_region;
     };
@@ -3539,6 +3540,10 @@ class Build {
           if (const auto it = granted.find(site.work); it != granted.end()) site.needed = it->second;
     return {};
   }
+
+  /// Whether a work states what it reads of the inputs of node `v` (Executable::input_region): its own, or those of the
+  /// first link of a fused form.
+  static bool asked_for(const Work& W, std::uint32_t v) { return W.exec->input_region && v == W.links.front(); }
 
   /// What a group's reader states it reads of each of its products (Executable::input_region), asked once: none where it
   /// states nothing, and of a product whose ids are demanded, which is needed whole and not asked for.
