@@ -56,7 +56,7 @@
 //       Frames a second as threads rise, production beside N1, everything made before the clock;
 //       each worker's memo counts (threads_cmd, below).
 //   pld-scene describe <package> [--steps n] [--threads n] [--block k] [--frames a:b] [--laps n]
-//                      [--no-memo] [--no-formulas] [--digests <file>]
+//                      [--no-memo] [--no-formulas] [--counts] [--digests <file>]
 //       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
 //       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
 //       its digest and the hash of its snapshot's bytes (untimed). (describe_cmd, below)
@@ -68,6 +68,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -113,7 +114,7 @@ Args parse(int argc, char** argv) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
-                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas";
+                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" || s == "--counts";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -2082,6 +2083,12 @@ int describe_cmd(const Args& a) {
   const std::int64_t n = last - first;
   if (n <= 0) return 2;
   const std::string digests = a.get("--digests", "");
+  if (a.has("--counts")) {
+    const auto c = opened->formula_counts();
+    std::printf("{\"programs\": %zu, \"formulas\": %zu, \"refused\": %zu, \"nodes\": %zu, \"ops\": %zu, \"runs\": %zu, "
+                "\"bytes\": %zu, \"index_ms\": %.2f, \"make_ms\": %.2f}\n",
+                c.programs, c.formulas, c.refused, c.nodes, c.ops, c.runs, c.bytes, c.index_ms, c.make_ms);
+  }
   std::vector<std::string> lines(digests.empty() ? 0 : std::size_t(n));
   for (int lap = 0; lap < laps; ++lap) {
     std::vector<scene::Worker> workers;
@@ -2091,10 +2098,16 @@ int describe_cmd(const Args& a) {
     for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened, options);
     std::atomic<std::int64_t> next{first};
     std::atomic<std::uint64_t> refused{0};
-    std::vector<double> busy(lanes, 0);
+    std::vector<double> busy(lanes, 0), cpu(lanes, 0);
+    const auto cpu_ms = [] {
+      timespec t{};
+      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+      return double(t.tv_sec) * 1e3 + double(t.tv_nsec) / 1e6;
+    };
     const double wall = released_together(lanes, [&](std::uint32_t k) {
       using Clock = std::chrono::steady_clock;
       const auto t0 = Clock::now();
+      const double c0 = cpu_ms();
       std::vector<std::int64_t> asked;
       for (std::int64_t at; (at = next.fetch_add(block)) < last;) {
         asked.clear();
@@ -2111,6 +2124,7 @@ int describe_cmd(const Args& a) {
         }
       }
       busy[k] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+      cpu[k] = cpu_ms() - c0;
     });
     scene::WorkerCounts c;
     for (const scene::Worker& w : workers) {
@@ -2122,10 +2136,11 @@ int describe_cmd(const Args& a) {
     const double total = std::accumulate(busy.begin(), busy.end(), 0.0);
     const auto ms = [&](std::uint64_t ns) { return double(ns) / 1e6 / double(n); };
     std::printf("{\"threads\": %u, \"block\": %lld, \"steps\": %u, \"frames\": %lld, \"wall_ms\": %.1f, "
-                "\"frames_per_s\": %.1f, \"thread_ms_per_frame\": %.4f, \"advance_ms\": %.4f, \"varies_ms\": %.4f, "
+                "\"frames_per_s\": %.1f, \"thread_ms_per_frame\": %.4f, \"cpu_ms_per_frame\": %.4f, \"state_mb\": %.2f, \"advance_ms\": %.4f, \"varies_ms\": %.4f, "
                 "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
                 "\"records_kept\": %.1f, \"refused\": %llu}\n",
                 lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
+                std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n), double(workers[0].state_bytes()) / 1e6,
                 ms(c.advance_ns), ms(c.varies_ns), ms(c.overlay_ns), ms(c.overlay_hash_ns),
                 double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
                 static_cast<unsigned long long>(refused.load()));

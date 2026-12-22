@@ -52,6 +52,7 @@ void one_input(const std::string& name, const Built& b, const char* memo) {
     for (std::uint32_t steps : {1u, 8u}) {
       VerifyMode m{name + "-cap" + std::to_string(cap), steps, VerifyMode::Order::InOrder};
       m.memo_cap = cap;
+      m.formulas = false;  // an ExprPath's points come from the formulas' table and ask no memo
       const auto r = verify(b.file, m, 0, o->duration(), d);
       ASSERT_TRUE(r) << messages(d);
       EXPECT_TRUE(clean(*r));

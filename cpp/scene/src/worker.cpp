@@ -300,11 +300,18 @@ struct Worker::State {
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
 
-  /// Tells the table the instants asked next. A list of one is no help: the table is left as it was.
+  /// Tells the table the instants asked next. The scene's first frames asked one instant at a time do not
+  /// pay for finding its formulas.
   void expect(std::vector<std::int64_t> times) {
     expected = std::move(times);
-    if (!formulas || expected.size() < 2) return;
-    table.use(o.formulas());
+    if (!formulas || expected.empty()) return;
+    if (!table.used()) {
+      if (expected.size() < 2 && o.alone.load(std::memory_order_relaxed) < 8) {
+        o.alone.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      table.use(o.formulas());
+    }
     table.expect(expected);
   }
 
@@ -673,7 +680,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     std::vector<detail::Kept*> kept;
     if (s.kept.size() < m) s.kept.resize(m);
     for (std::size_t k = 0; k < m; ++k) kept.push_back(varies ? &s.kept_at(k) : &s.none);
-    if (m > 1 && std::find(s.expected.begin(), s.expected.end(), times[0]) == s.expected.end())
+    if (std::find(s.expected.begin(), s.expected.end(), times[0]) == s.expected.end())
       s.expect({times.begin(), times.begin() + std::ptrdiff_t(m)});
     s.plan(std::span<const std::int64_t>(times).first(m));
     std::vector<EvaluatedScene> full;  // under the self-check: each step's full evaluation

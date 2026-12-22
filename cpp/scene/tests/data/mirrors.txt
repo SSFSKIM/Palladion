@@ -12,6 +12,8 @@ point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
-run_geometry	20bc6d8a5b1b8a93bc52a777ca70c5d1
-run_step's geometry case	8105eb7c642fff417379df8211d33115
+# spike/describe-batch, for N1's side to read: both take an ExprPath's points and their box from the worker's
+# formula table where it holds them (formulas.h), the same bits; the step reads and writes what it did.
+run_geometry	890c8b4418a7be14e0cba87f7356a497
+run_step's geometry case	b169a013664c7b2f7df059f06888d398
 warp	4f932bc16783ca59422dd96c69fcdee8
