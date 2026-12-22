@@ -272,7 +272,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
     options.core.tq = std::uint64_t(queueMs) * 1'000'000;
     options.mastersAhead = ahead;
     rate::Timeline line(device);
-    if (rate::Timeline::wanted()) line.hook(options, 3);
+    if (rate::Timeline::wanted()) line.hook(options, 3 + rate::Timeline::part());
     rate::LoopThreads threads;
     loop::Engine engine(device, options);
     threads.engine_made(engine.poolThreads());
@@ -320,7 +320,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
         job.spec.streams.push_back({sources[i]->positions(), 0});
         job.source = sources[i];
         job.sinks.push_back(sinks[i]);
-        if (measured && rate::Timeline::wanted()) {
+        if (measured && rate::Timeline::wanted() && i == rate::Timeline::part()) {
           job.source = std::make_shared<rate::Timeline::Source>(line, sources[i]);
           job.sinks.back() = std::make_shared<rate::Timeline::Sink>(line, sinks[i]);
           line.mark("begin", 0);

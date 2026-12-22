@@ -14,6 +14,7 @@ class Timeline {
  public:
   explicit Timeline(gpu::Device& d) : device_(d) {}
   static bool wanted() { return std::getenv("N5_TIMELINE") != nullptr; }
+  static std::uint32_t part() { const char* p = std::getenv("N5_PART"); return p ? std::uint32_t(std::atoi(p)) : 0; }
   void hook(loop::EngineOptions& o, loop::JobId job) {
     o.onInstance = [this, job](loop::JobId j, std::uint32_t pos, bool, const graph::Instance&) { if (j == job) mark("instance", pos); };
     o.onSubmitted = [this, job](gpu::Serial s, const auto& segments) {
