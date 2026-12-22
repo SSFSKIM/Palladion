@@ -48,8 +48,8 @@ bin=$PWD/build/fuzz/tests/fuzz
 pids=()
 for t in "$@"; do
   d=$out/$t; mkdir -p "$d/corpus" "$d/found" "$d/log"
-  args=(-max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix="$d/found/" -max_len=65536)
-  [ "$t" = package ] && args+=(-max_len=1048576 -len_control=0 -timeout=25)
+  args=(-max_total_time="$seconds" -timeout=25 -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix="$d/found/" -max_len=65536)
+  [ "$t" = package ] && args+=(-max_len=1048576 -len_control=0)
   # Fork mode goes on past a find, so one shallow defect hides no other.
   args+=(-fork="$processes" -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1)
   (cd "$d/log" && nice -n 10 "$bin/pld_fuzz_$t" "${args[@]}" "$d/corpus" "$root/tests/fuzz/regressions/$t" > run.log 2>&1) & pids+=($!)
