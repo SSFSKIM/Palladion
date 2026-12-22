@@ -6919,6 +6919,248 @@ TEST(Room, APlacementsBatchBesideItsOwnBlockedLoanWaitsForTheBatchAndIsServed) {
     F->release();
 }
 
+// Reservation::noLoan holds for the frame's whole life (gpu.h): a chunk a placement needs is exact or fresh, never a
+// larger idle chunk lent. The pool at its bound: an idle 2 MiB stream chunk and the frame's own 1 MiB of scratch. A
+// stream region needs a new 512 KiB chunk. A frame admitted with loans is lent the 2 MiB chunk for it, and its next
+// region then meets its own blocked loan (LoansEnd). A frame admitted without loans schedules the batch that retires
+// the idle chunk instead and waits for it (a Bound ticket); once the reclaim step has freed it, both regions are
+// served from fresh chunks of their own size, and no LoansEnd is met.
+namespace {
+void placementBesideALargerIdleChunk(bool noLoan) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 2 * MiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    Reservation res;
+    res.scratch = 1 * MiB, res.noLoan = noLoan;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto F = ad.frame;
+    detail::resetInstruments();
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    if (!noLoan) {
+        ASSERT_FALSE(a.bytes.empty()) << "a frame admitted with loans was not lent the idle chunk";
+        EXPECT_GT(F->held(), F->reserved()) << "the region's chunk was not a loan";
+        EXPECT_EQ(detail::instruments().loansDeclined, 0u);
+        a = F->stream(2, 1 * MiB);
+        ASSERT_TRUE(a.bytes.empty());
+        EXPECT_EQ(a.refused.action(), Refusal::Action::LoansEnd) << "the control met no LoansEnd behind its own loan";
+        F->release();
+        return;
+    }
+    ASSERT_TRUE(a.bytes.empty()) << "a frame admitted without loans was served at the bound: lent?";
+    EXPECT_LE(F->held(), F->reserved());
+    ASSERT_TRUE(a.refused.waits()) << "the region did not wait for its batch";
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+    EXPECT_EQ(detail::poolView(f.d(), fb).idle.size(), 0u) << "the batch did not send the idle chunk to its free";
+    EXPECT_EQ(detail::instruments().loansDeclined, 1u) << "the loan it declined was not counted";
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    EXPECT_EQ(calls.load(), 0);
+    f.d().reclaim();  // the batch's free completes: no holder ended
+    EXPECT_EQ(calls.load(), 1) << "the region's waiter was not called when its batch's free completed";
+    a = F->stream(1, 512 * KiB);
+    ASSERT_FALSE(a.bytes.empty()) << "the region was not served after its batch";
+    EXPECT_LE(F->held(), F->reserved()) << "a frame admitted without loans holds a chunk larger than its charge";
+    a = F->stream(2, 1 * MiB);
+    EXPECT_NE(a.refused.action(), Refusal::Action::LoansEnd) << "a frame admitted without loans met LoansEnd";
+    EXPECT_FALSE(a.bytes.empty()) << "the second region was not served";
+    EXPECT_LE(F->held(), F->reserved());
+    F->release();
+}
+}  // namespace
+TEST(Room, AFrameAdmittedWithLoansIsLentAPlacementsChunkAndMeetsLoansEnd) { placementBesideALargerIdleChunk(false); }
+TEST(Room, AFrameAdmittedWithoutLoansBatchesForAPlacementsChunkAndNeverMeetsLoansEnd) {
+    placementBesideALargerIdleChunk(true);
+}
+
+// A readback hold on a chunk a no-loan frame took at record is never refused for the chunk's uncharged rest
+// (ReadsInHook): there is none. The pool at its bound with an idle 32 KiB readback chunk; the frame records a graph
+// with an 8 KiB readback slot it reserved no readback for. Admitted with loans it is lent the 32 KiB chunk, charged
+// 8 KiB, and with its budget lowered to what it holds, the hold is refused. Admitted without loans, its record waits
+// for the batch that retires the idle chunk; recorded again after the reclaim step, its chunk is its slot's size and
+// the hold is granted under the same lowered budget.
+namespace {
+void holdOnAChunkTakenAtRecord(bool noLoan) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 0, 32 * KiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    Reservation res;
+    res.scratch = 32 * KiB, res.noLoan = noLoan;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto frame = ad.frame;
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g);
+    if (noLoan) {
+        ASSERT_EQ(r->state(), RecordingState::Refused) << "a no-loan frame's readback chunk was served at the bound: lent?";
+        ASSERT_TRUE(r->refused().waits()) << r->refusal();
+        EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Bound);
+        std::atomic<int> calls{0};
+        ASSERT_TRUE(fb.whenRoom(r->refused().ticket(), [&] { ++calls; }));
+        r.reset();
+        f.d().reclaim();
+        EXPECT_EQ(calls.load(), 1) << "the record's waiter was not called when its batch's free completed";
+        r = f.record(frame, g);
+    }
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->held() > frame->reserved(), !noLoan);
+    fb.setLimit(40 * KiB);  // what the frame is charged: no room for a lent chunk's other 24 KiB
+    Refusal answer;
+    bool hookRan = false;
+    std::unique_ptr<ReadbackHold> hold;
+    r->onSegment([&](SegmentEvent&) {
+        hookRan = true;
+        Recording::ReadbackAnswer a = r->holdReadback(rb);
+        hold = std::move(a.hold), answer = a.refused;
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(hookRan);
+    if (noLoan) {
+        EXPECT_TRUE(hold) << "a hold on a no-loan frame's chunk was refused";
+        EXPECT_NE(answer.action(), Refusal::Action::ReadsInHook);
+    } else {
+        EXPECT_FALSE(hold);
+        EXPECT_EQ(answer.action(), Refusal::Action::ReadsInHook) << "the control's hold on its lent chunk was granted";
+    }
+    hold.reset();
+    r.reset();
+    frame->release();
+}
+}  // namespace
+TEST(Room, AHoldOnAChunkLentAtRecordIsRefusedForItsRest) { holdOnAChunkTakenAtRecord(false); }
+TEST(Room, AHoldOnANoLoanFramesChunkTakenAtRecordIsNeverRefusedForItsRest) { holdOnAChunkTakenAtRecord(true); }
+
+// The free a no-loan frame's placement waits for depends on no work of that frame's that is not yet submitted. The
+// frame has submitted a recording (serial `s`, still in flight), holds a second one it has not submitted, and asks a
+// region at the bound: its batch retires the idle chunk. With the device holding every free until `s` completes (as a
+// backend whose submitted work still names the memory answers), the reclaim step leaves the free started and the
+// region waits, not ended and not final. `s` completes, with nothing of the frame's submitted or ended since, and the
+// next step frees the chunk: the waiter is called and the region served. The unsubmitted recording then goes as usual.
+TEST(Room, ANoLoanFramesBatchWaitsOnlyForSubmittedWorkNeverItsOwnUnsubmitted) {
+    DeviceOptions o;
+    o.budgets.frame = 3 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 2 * MiB);
+        ASSERT_TRUE(x);
+        x->release();
+    }
+    Reservation res;
+    res.scratch = 1 * MiB, res.noLoan = true;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto F = ad.frame;
+    Builder b;
+    b.compute({{b.scratch(128 * KiB), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto first = f.record(F, g), second = f.record(F, g);
+    ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+    ASSERT_EQ(second->state(), RecordingState::Recording) << second->refusal();
+    const Serial s = f.submitAll(first);  // in flight
+    ASSERT_NE(s, 0u);
+    f.t->holdFrees(s);
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(a.bytes.empty());
+    ASSERT_TRUE(a.refused.waits()) << "the region did not wait for its batch";
+    EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+    std::atomic<int> calls{0};
+    ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+    f.d().reclaim();  // the free is asked and held behind `s`
+    EXPECT_GE(f.t->heldFrees(), 1u) << "the device did not hold the batch's free";
+    EXPECT_EQ(calls.load(), 0) << "the waiter was called before the free completed";
+    Frame::StreamAnswer again = F->stream(1, 512 * KiB);
+    ASSERT_TRUE(again.bytes.empty());
+    EXPECT_TRUE(again.refused.waits()) << "a region waiting on a started free was ended or answered final";
+    std::atomic<int> calls2{0};
+    if (again.refused.waits()) fb.whenRoom(again.refused.ticket(), [&] { ++calls2; });
+    ASSERT_TRUE(f.t->complete(s));  // the submitted work ends: nothing of the frame's was submitted or ended for it
+    f.d().reclaim();
+    EXPECT_GE(calls.load() + calls2.load(), 1) << "no waiter was called when the held free completed";
+    a = F->stream(1, 512 * KiB);
+    EXPECT_FALSE(a.bytes.empty()) << "the region was not served once the submitted work had ended";
+    EXPECT_LE(F->held(), F->reserved());
+    f.t->holdFrees(0);
+    EXPECT_NE(f.submitAll(second), 0u) << second->refusal();
+    f.t->completeAll();
+    first.reset(), second.reset();
+    F->release();
+}
+
+// The lowered-limit exception by name. A limit lowered below the pool stops new chunks, not the reuse of held ones:
+// a loan commits there because it makes nothing new, while a no-loan frame's fresh chunk does not fit until the pool
+// is back within its limit. The pool holds 8 MiB (the frame's 2 MiB of scratch, an idle 4 MiB stream chunk and a more
+// recent idle 2 MiB one) when its limit is lowered to 4.5 MiB: the lowering sends the 4 MiB chunk to its free (the
+// least recently used, enough to come within the limit) and keeps the 2 MiB one idle, in a pool that still holds 8 MiB
+// until the reclaim step runs. A 512 KiB region then: a frame admitted with loans is lent the idle 2 MiB chunk at
+// once. A frame admitted without loans waits on the free already started (it covers its chunk: no batch, the idle
+// chunk stays); after the reclaim step the pool is within its limit and the region is served from a fresh chunk. It
+// still finishes once the memory has returned, with no holder ended.
+namespace {
+void placementUnderALoweredLimit(bool noLoan) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    {
+        auto x = f.admit(0, 4 * MiB), y = f.admit(0, 2 * MiB);
+        ASSERT_TRUE(x && y);
+        x->release(), y->release();  // the 4 MiB chunk the least recently used
+    }
+    Reservation res;
+    res.scratch = 2 * MiB, res.noLoan = noLoan;
+    Admission ad = f.d().admit(fb, res);
+    ASSERT_TRUE(ad.frame) << ad.what;
+    auto F = ad.frame;
+    fb.setLimit(4 * MiB + 512 * KiB);
+    detail::PoolView v = detail::poolView(f.d(), fb);
+    ASSERT_EQ(v.idle.size(), 1u) << "the lowering was to keep the 2 MiB chunk idle";
+    ASSERT_GT(v.held, v.limit) << "the pool is not over its lowered limit";
+    ASSERT_EQ(v.retiring, 4 * MiB);
+    Frame::StreamAnswer a = F->stream(1, 512 * KiB);
+    if (!noLoan) {
+        EXPECT_FALSE(a.bytes.empty()) << "a loan that makes nothing new did not commit under the lowered limit";
+        EXPECT_GT(F->held(), F->reserved());
+    } else {
+        ASSERT_TRUE(a.bytes.empty()) << "a no-loan frame was served in a pool over its limit: lent?";
+        ASSERT_TRUE(a.refused.waits()) << "the region was ended or answered final under the lowered limit";
+        EXPECT_EQ(a.refused.obstacle(), RoomObstacle::Bound);
+        EXPECT_EQ(detail::poolView(f.d(), fb).idle.size(), 1u) << "a batch was scheduled though the started free covers it";
+        std::atomic<int> calls{0};
+        ASSERT_TRUE(fb.whenRoom(a.refused.ticket(), [&] { ++calls; }));
+        EXPECT_EQ(calls.load(), 0);
+        f.d().reclaim();  // the memory returns
+        EXPECT_EQ(calls.load(), 1) << "the waiter was not called when the pool came back within its limit";
+        v = detail::poolView(f.d(), fb);
+        EXPECT_LE(v.held, v.limit);
+        a = F->stream(1, 512 * KiB);
+        EXPECT_FALSE(a.bytes.empty()) << "the no-loan frame's region was not served once the memory had returned";
+        EXPECT_LE(F->held(), F->reserved());
+    }
+    F->release();
+}
+}  // namespace
+TEST(Room, UnderALoweredLimitALoanCommitsBecauseItMakesNothingNew) { placementUnderALoweredLimit(false); }
+TEST(Room, UnderALoweredLimitANoLoanFramesPlacementWaitsAndFinishesOnceMemoryReturns) {
+    placementUnderALoweredLimit(true);
+}
+
 // Form S's stall answer with three independent holders (the model's caller; gpu.h, "Stalls"): A, B and D each hold
 // 1 MiB under a child budget of 3 MiB, and each asks a stream region whose new chunk needs 512 KiB of credit the child
 // lacks. A and B are refused while D does not wait (no stall: a Wait each, registered). D's refusal closes the stall:

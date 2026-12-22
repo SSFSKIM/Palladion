@@ -528,8 +528,9 @@ public:
         // receive it (Release, "Stalls").
         AHolderEnds,
         // A placement: this frame's own loans are the obstacle; a redo admitted without loans (Reservation::noLoan)
-        // does not meet it. Answered at the pool's bound and its chain's credit, and where the standing refusal would
-        // answer Never; while a loan holds no block, the layer gives it back under the same lock instead.
+        // does not meet it, since no chunk is lent to such a frame at its admission or for any placement after it.
+        // Answered at the pool's bound and its chain's credit, and where the standing refusal would answer Never;
+        // while a loan holds no block, the layer gives it back under the same lock instead.
         LoansEnd,
     };
     Refusal() = default;
@@ -803,8 +804,9 @@ struct SurfaceAnswer {
 // under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit:
 // each part takes an exact idle chunk of its shape when there is one, else fresh memory, else (Reservation::noLoan
-// clear) the smallest larger idle chunk of its kind, lent. Commit when some combination fits, held + fresh <= L (the
-// fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
+// clear: for an admission, its own; for a placement's chunk, its frame's admission's) the smallest larger idle chunk
+// of its kind, lent. Commit when some combination fits: it makes nothing new (fresh == 0: exact matches and loans
+// only, which a pool over a lowered limit still serves) or held + fresh <= L (the fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
 // idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the
 // shortfall to their free, the least recently used first, and returns holding nothing. Else Wait.
 // A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
@@ -971,7 +973,14 @@ struct Reservation {
     // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent (its
     // batch's shortfall keeps the same rule: Release, "Room"). For a replay after an unwind a sibling's refusal caused:
     // a unit replayed first that borrowed the chunk its sibling's room needs would borrow it again. The pool keeps no
-    // state for it.
+    // state for it; the frame does. The rule holds for the frame's whole life: a chunk a later placement needs
+    // (record, Frame::stream) is exact or fresh too, so the frame never holds a chunk larger than its charge for it.
+    // It therefore never meets Refusal::Action::LoansEnd, and Recording::holdReadback is never refused for a chunk's
+    // uncharged rest (ReadsInHook). The cost: where a larger idle chunk would have been lent at the pool's bound, the
+    // placement's decision is the batch that retires idle chunks (the reclaim step frees them, with no holder to wait
+    // for) and a fresh make, or a wait on frees already started. With a limit lowered below the pool, where a loan
+    // would have made nothing new, it waits as any request with no chunk to borrow does, until the pool is back
+    // within its limit.
     bool noLoan = false;
     // A retry of a refused admission presents its refusal's lineage (Admission::refused.lineage()); empty: an arrival.
     Lineage retryOf = {};
