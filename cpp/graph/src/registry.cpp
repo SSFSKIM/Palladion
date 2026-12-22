@@ -356,6 +356,13 @@ std::vector<const TuningField*> RegistryContent::tuning_fields() const {
   return out;
 }
 
+std::uint64_t hard_dispatch_ns(gpu::DeviceClass c, const gpu::DeviceFacts& facts, std::span<const MeasuredCeiling> measured) {
+  if (c == gpu::DeviceClass::VulkanCore)
+    for (const MeasuredCeiling& m : measured)
+      if (m.adapter == facts.adapter) return m.ns;
+  return hard_dispatch_ns(c);
+}
+
 void register_graph_tuning(Registry& r) {
   const auto constant = [](std::uint64_t v) { return [v](const gpu::DeviceFacts&, gpu::DeviceClass) { return v; }; };
   r.add_tuning({"unfused", constant(0), {0, 1}});

@@ -661,7 +661,8 @@ struct Instance {
   /// Printed where nonzero.
   std::uint32_t over_bound_chunks = 0;
   /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
-  /// the class default where the tuning is absent); 0 where none is held. Not printed.
+  /// the class default where the tuning is absent), or its device's hard ceiling where that is smaller (held_dispatch_ns);
+  /// 0 where neither holds one. Not printed.
   std::uint64_t dispatch_bound_ps = 0;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)

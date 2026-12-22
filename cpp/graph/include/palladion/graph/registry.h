@@ -14,11 +14,13 @@
 // resolution reads (kind, id, classes, needs, identity group) and its executable half (exec.h: forms, the plan fragment,
 // sizes, record, judge, CPU work). One registered without an executable half resolves, and fails when it is lowered.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -196,6 +198,28 @@ constexpr std::uint64_t hard_dispatch_ns(gpu::DeviceClass c) {
     case gpu::DeviceClass::VulkanCore: return 0;
   }
   return 0;
+}
+
+/// A Vulkan device whose hard ceiling was measured: the adapter it is named by (DeviceFacts::adapter, exactly), the
+/// driver it was measured under (recorded, not matched: a driver update does not lift a safety limit) and the ceiling
+/// in ns, not 0.
+struct MeasuredCeiling {
+  std::string_view adapter, driver;
+  std::uint64_t ns = 0;
+};
+/// The measured Vulkan devices: none yet. An entry holds every kind on its device, so it lands only with its rows run
+/// under it (C12 N3's plan, item `C`).
+inline constexpr std::array<MeasuredCeiling, 0> kMeasuredVulkanCeilings{};
+/// The hard ceiling on a device: its class's figure, or on a Vulkan device `measured` names, that entry's; every other
+/// Vulkan device keeps none. A safety limit, so no tuning and no preset moves it. An instance reads it from its device's
+/// facts (one with no device, to inspect only, from its class); the one-argument form is for code with no device at
+/// hand, and is every device's answer while nothing is measured.
+std::uint64_t hard_dispatch_ns(gpu::DeviceClass c, const gpu::DeviceFacts& facts,
+                               std::span<const MeasuredCeiling> measured = kMeasuredVulkanCeilings);
+/// The bound an instance cuts its passes by: the smaller of dispatch_ns and the hard ceiling, of those that are not 0
+/// (0: neither holds one). So a device with a ceiling is cut within it though its preset sets no bound.
+constexpr std::uint64_t held_dispatch_ns(std::uint64_t dispatch_ns, std::uint64_t ceiling_ns) {
+  return !dispatch_ns ? ceiling_ns : !ceiling_ns ? dispatch_ns : dispatch_ns < ceiling_ns ? dispatch_ns : ceiling_ns;
 }
 
 }  // namespace palladion::graph

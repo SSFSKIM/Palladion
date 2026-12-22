@@ -598,7 +598,12 @@ class Build {
     // apple_tile always holds a bound (design 4.6).
     const std::uint64_t bound_ns =
         pc.tuning_value("dispatch_ns", cls_ == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0);
-    bound_ps_ = std::min<std::uint64_t>(bound_ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+    const std::uint64_t ceiling_ns = ctx_.device ? hard_dispatch_ns(cls_, ctx_.device->facts()) : hard_dispatch_ns(cls_);
+    const auto ps = [](std::uint64_t ns) {
+      return std::min<std::uint64_t>(ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+    };
+    ceiling_ps_ = ps(ceiling_ns);
+    bound_ps_ = ps(held_dispatch_ns(bound_ns, ceiling_ns));
     I_.dispatch_bound_ps = bound_ps_;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
@@ -830,13 +835,11 @@ class Build {
                                  ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
         // Above the hard ceiling no dispatch of the class may run: refused. Below it, one over-bound chunk per finest
         // unit, counted where emitted (Instance::over_bound_chunks).
-        const std::uint64_t ceiling_ps =
-            std::min<std::uint64_t>(hard_dispatch_ns(cls_), std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
-        if (finest.compute && ceiling_ps && finest.ps > ceiling_ps) {
+        if (finest.compute && ceiling_ps_ && finest.ps > ceiling_ps_) {
           if (!refusal_)
-            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), finest.ps, ceiling_ps};
+            refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), finest.ps, ceiling_ps_};
           return what + ", and above " + gpu::className(cls_) + "'s hard ceiling of " +
-                 std::to_string(ceiling_ps / 1000) +
+                 std::to_string(ceiling_ps_ / 1000) +
                  " ns (hard_dispatch_ns), which no dispatch there may pass: give the kind a finer cut axis (CutAxis)";
         }
         I_.reports.push_back("over-bound chunk: kind '" + ctx_.plan->nodes[w.node].shape.kind + "', node " +
@@ -3345,7 +3348,8 @@ class Build {
   Instance I_;
   gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;
   std::uint64_t lists_ = 1, limit_ = 0, dispatch_ = 0;
-  std::uint64_t bound_ps_ = 0;  // dispatch_ns, in picoseconds; 0: no bound
+  std::uint64_t bound_ps_ = 0;    // the bound the cut holds, in picoseconds (held_dispatch_ns); 0: no bound
+  std::uint64_t ceiling_ps_ = 0;  // the device's hard ceiling (hard_dispatch_ns); 0: none
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent

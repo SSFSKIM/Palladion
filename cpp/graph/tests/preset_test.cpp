@@ -511,6 +511,31 @@ TEST(AdmitClassPreset, HoldsAppleTileToTheDispatchBoundsRange) {
   EXPECT_TRUE(admit_class_preset(packed(*vulkan, with(0)), &e)) << e;
 }
 
+// The hard ceiling is its device's: a measured Vulkan adapter's own figure, whatever its driver, no other device's, and
+// today none is measured, so every device has its class's. The cut holds the smaller of it and dispatch_ns.
+TEST(HardCeiling, IsTheClassesFigureOrTheMeasuredAdapters) {
+  static_assert(kMeasuredVulkanCeilings.empty());
+  gpu::DeviceFacts l4;
+  l4.adapter = "Card A";
+  l4.driver = "2";
+  for (const std::string& adapter : {std::string("Card A"), std::string()}) {
+    gpu::DeviceFacts f;
+    f.adapter = adapter;
+    EXPECT_EQ(hard_dispatch_ns(kApple, f), 25'000'000u);
+    EXPECT_EQ(hard_dispatch_ns(kVulkan, f), 0u);
+  }
+  const std::vector<MeasuredCeiling> measured{{"Card B", "1", 40'000'000}, {"Card A", "1", 60'000'000}};
+  EXPECT_EQ(hard_dispatch_ns(kVulkan, l4, measured), 60'000'000u) << "another driver than it was measured under";
+  EXPECT_EQ(hard_dispatch_ns(kApple, l4, measured), 25'000'000u) << "a measured Vulkan device lifts no apple_tile limit";
+  l4.adapter = "Card A Ti";
+  EXPECT_EQ(hard_dispatch_ns(kVulkan, l4, measured), 0u);
+  EXPECT_EQ(held_dispatch_ns(0, 0), 0u);
+  EXPECT_EQ(held_dispatch_ns(8, 0), 8u);
+  EXPECT_EQ(held_dispatch_ns(0, 25), 25u) << "a preset with no bound is held to the ceiling";
+  EXPECT_EQ(held_dispatch_ns(8, 25), 8u);
+  EXPECT_EQ(held_dispatch_ns(30, 25), 25u);
+}
+
 // One tuning key, one entry: an imported table holding a key twice is refused by name, on any class. (On apple_tile,
 // dispatch_ns 8 ms then 0 would otherwise be admitted by its first entry and lowered by its smallest.)
 TEST(AdmitClassPreset, RefusesATuningKeyGivenTwice) {
