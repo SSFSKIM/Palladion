@@ -169,6 +169,7 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
             << ',' << (last && f.visible_geometry == last->visible_geometry)
             << ',' << f.raw << ',' << f.live;
   for (int lag : lags) {
+    size_t changed = 0, erased = 0;
     size_t lists = 0, list_work = 0, input_work = 0, byte_work = 0, geometry_work = 0;
     bool allgeo = pos >= lag;
     size_t same = 0, exact = 0, solids = 0, geo = 0;
@@ -176,6 +177,10 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
       const Frame& prior = *ring[(pos-lag) % 17];
       for (size_t i = 0; i < f.tiles.size(); ++i) {
         const auto& tile = *f.tiles[i];
+        if (&tile != prior.tiles[i].get() && tile.bytes != prior.tiles[i]->bytes) {
+          ++changed;
+          erased += tile.colors.empty();
+        }
         if (tile.colors.empty() && !prior.tiles[i]->colors.empty()) allgeo = false;
         if (tile.colors.empty()) continue;  // empty wins before the reuse test
         const auto& other = *prior.tiles[i];
@@ -198,7 +203,7 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
       }
     }
     std::cout << ',' << geo << ',' << same << ',' << exact << ',' << solids
-              << ',' << lists << ',' << list_work << ',' << geometry_work << ',' << input_work << ',' << byte_work << ',' << allgeo;
+              << ',' << lists << ',' << list_work << ',' << geometry_work << ',' << input_work << ',' << byte_work << ',' << allgeo << ',' << changed << ',' << erased;
   }
   std::cout << '\n';
 }
@@ -220,7 +225,7 @@ int main(int argc, char** argv) try {
   ir::Hash digest{};
   std::cout << "frame,held,draws,prev,keep,tiles,empty,solid,visible,vprev,vkeep,gonly,vgonly,raw,live";
   for (int lag : lags) std::cout << ",geo" << lag << ",input" << lag << ",bytes" << lag << ",solidbytes" << lag
-      << ",list" << lag << ",listwork" << lag << ",geowork" << lag << ",inputwork" << lag << ",bytework" << lag << ",allgeo" << lag;
+      << ",list" << lag << ",listwork" << lag << ",geowork" << lag << ",inputwork" << lag << ",bytework" << lag << ",allgeo" << lag << ",changed" << lag << ",erased" << lag;
   std::cout << '\n';
   for (int i = 0; i < frames; ++i) {
     std::string key;
