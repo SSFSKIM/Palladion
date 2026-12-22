@@ -1,0 +1,56 @@
+"""A classroom by daylight: the camera starts behind a chair and rises slowly over the rows.
+
+    python3 examples/classroom/scene.py --all --out <dir>
+
+The room is NovaZeeke's Japanese Classroom (CC BY 3.0; LICENSE.txt), 79 meshes and 104,000
+triangles, read from the converted geometry that perf/c11/library/classroom keeps.
+"""
+
+import gzip
+import json
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "python"), str(ROOT / "examples")]
+
+import palladion  # noqa: E402
+from palladion import Scene, Wait  # noqa: E402
+from palladion.core import Camera, Light, Surface  # noqa: E402
+from palladion.expr import cos, sin, time  # noqa: E402
+
+LENGTH = 10.0
+
+scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
+
+# ---------------------------------------------------------------- lamps: all of them, in one place
+sun = Light(kind="directional", key="sun")  # becomes a low sun through the windows, (-0.81, -0.39, 0.43), 0.8 degrees wide
+sun.rotation = (0.23, -0.48, 0.0, math.sqrt(1 - 0.23**2 - 0.48**2))
+sun.color, sun.illuminance = (1.0, 0.92, 0.79), 2.6
+ambient = Light(kind="environment", key="ambient")  # becomes the sky, and a warm fill darkened where things are close
+ambient.color, ambient.illuminance = (0.70, 0.84, 1.0), 0.52
+
+# ---------------------------------------------------------------- the room
+METAL = {"ChairStainlessBSDF", "ChairFrameBSDF", "WindowFrameBSDF"}
+for mesh in json.loads(gzip.decompress((ROOT / "perf/c11/library/classroom/geometry.json.gz").read_bytes())):
+    s = Surface(positions=mesh["positions"], indices=mesh["indices"], double_sided=True, key=mesh["name"])
+    s.base_color = mesh["color"]
+    s.metalness, s.roughness = (0.8, 0.32) if mesh["material"] in METAL else (0.0, 0.68)
+    scene.add(s)
+
+# ---------------------------------------------------------------- the camera: a third of the way to the blackboard, slowing to a stop
+p = time() / LENGTH
+u = 0.36 * p * p * (3 - 2 * p)
+v = 1 - u
+eye = Camera(key="camera")
+eye.vertical_fov = 2 * math.atan(math.tan(math.radians(30)) * 9 / 16)
+eye.translation = (-0.18 - 1.02 * v**5, -4.8 + 9.65 * u, 0.77 + 0.40 * u + 3 * u * v**3)
+turn, tilt = math.radians(-5) / 2, (math.pi / 2 - math.radians(11) * u) / 2  # looks up the aisle, a little down
+eye.rotation = (math.cos(turn) * sin(tilt), math.sin(turn) * sin(tilt), math.sin(turn) * cos(tilt), math.cos(turn) * cos(tilt))
+
+scene.add(sun, ambient, eye)
+scene.timeline = Wait(LENGTH, key="length")
+
+if __name__ == "__main__":
+    palladion.run(scene)
