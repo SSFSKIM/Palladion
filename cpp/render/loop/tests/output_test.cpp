@@ -604,7 +604,11 @@ class SurfaceSink final : public Sink {
     for (U i = 0; i < ring; ++i)
       surfaces_.push_back(tokens ? nullptr : make ? make(td, width, height) : encoder_surface(td, width, height));
   }
+  // A ring that outlives its jobs, as an encoder session's does.
+  explicit SurfaceSink(std::vector<std::shared_ptr<gpu::Surface>> ring) : hold_(1), surfaces_(std::move(ring)) {}
   std::uint32_t ring() const override { return U(surfaces_.size()); }
+  std::array<std::uint32_t, 2> pictureSize() const override { return size_; }
+  void reads(U width, U height) { size_ = {width, height}; }
   std::shared_ptr<gpu::Surface> surface(std::uint32_t i) override { return surfaces_.at(i); }
   void onRelease(std::function<void(std::uint32_t)> wake) override {
     std::lock_guard l(m_);
@@ -673,6 +677,7 @@ class SurfaceSink final : public Sink {
     return !gone.empty();
   }
   const U hold_;
+  std::array<std::uint32_t, 2> size_{0, 0};
   std::atomic<U> drains_{0};
   std::deque<U> held_;
   mutable std::mutex m_;
@@ -734,8 +739,8 @@ struct EngineRun {
 };
 
 EngineRun run_engine(const World& w, const std::set<OutputKind>& kinds, U ring, bool tokens, U positions,
-                     const MakeSurface& make = {}, U hold = 0, U cancel_after = 0, U width = 65, U height = 33,
-                     Class of = Class::Master) {
+                     const MakeSurface& make = {}, U hold = 0, U cancel_after = 0, Extent reads = {}, U width = 65,
+                     U height = 33, Class of = Class::Master) {
   auto p = w.preset(width, height);
   EngineRun out;
   if (!p) return out;
@@ -743,6 +748,7 @@ EngineRun run_engine(const World& w, const std::set<OutputKind>& kinds, U ring, 
   EXPECT_TRUE(pl.plan) << pl.error;
   if (!pl.plan) return out;
   auto sink = std::make_shared<SurfaceSink>(*w.td, ring, width, height, tokens, make, hold);
+  sink->reads(reads.width, reads.height);
   Gpu gpu(*w.td);
   {
     EngineOptions o;
@@ -828,6 +834,66 @@ TEST(OutputKinds, SurfaceRootWithoutASurfaceFailsByName) {
   EXPECT_NE(r.failure, Failure::None);
   EXPECT_NE(r.text.find("has no surface to bind"), std::string::npos) << r.text;
   EXPECT_TRUE(r.committed.empty());
+}
+
+// A ring that outlives its jobs: one job is cancelled and the next takes the ring over as soon as the first has ended,
+// while the first may still be letting go of attempts. What those return is theirs alone, never the next job's.
+TEST(OutputKinds, TheNextJobKeepsWhatItGaveOnACancelledJobsRing) {
+  for (gpu::DeviceClass cls : kClasses) {
+    SCOPED_TRACE(gpu::className(cls));
+    World w(cls);
+    auto p = w.preset(65, 33);
+    ASSERT_TRUE(p);
+    Planned pl = plan_of(w, *p, {OutputKind::Surface}, 65, 33);
+    ASSERT_TRUE(pl.plan) << pl.error;
+    const auto canonical = std::make_shared<const graph::Canonical>(std::move(pl.canonical));
+    std::vector<std::shared_ptr<gpu::Surface>> ring;
+    for (U i = 0; i < 4; ++i) ring.push_back(encoder_surface(*w.td, 65, 33));
+    Gpu gpu(*w.td);
+    EngineOptions o;
+    o.poolThreads = 3;
+    Engine engine(w.td->device(), o);
+    const auto add = [&](JobId id, U positions) {
+      auto sink = std::make_shared<SurfaceSink>(ring);
+      EngineJob job;
+      job.spec.id = id;
+      job.spec.streams.resize(1);
+      job.spec.streams[0].positions = positions;
+      job.source = std::make_shared<Source>(pl.graph, canonical, pl.plan);
+      job.registry = w.snapshot;
+      job.preset = std::make_shared<const graph::ResolvedPreset>(*p);
+      job.pipelines = w.pipelines;
+      job.sinks = {sink};
+      job.estimateNs = 1000;
+      engine.add(std::move(job));
+      return sink;
+    };
+    for (U round = 0; round < 40; ++round) {
+      auto first = add(2 * round + 1, 400);
+      while (first->committed().size() < round % 5) std::this_thread::sleep_for(20us);
+      engine.cancel(2 * round + 1);
+      ASSERT_TRUE(engine.wait(2 * round + 1, 20s));
+      first->drain();
+      auto second = add(2 * round + 2, 12);
+      ASSERT_TRUE(engine.wait(2 * round + 2, 20s));
+      EXPECT_EQ(engine.failure(2 * round + 2), Failure::None) << engine.failureText(2 * round + 2);
+      EXPECT_EQ(second->committed().size(), 12u);
+      EXPECT_EQ(second->given(), 12u) << "round " << round << ": a surface was taken back before its commit";
+      second->drain();
+    }
+    EXPECT_TRUE(engine.settle(20s));
+    for (const auto& s : ring) EXPECT_EQ(s->state(), gpu::SurfaceState::Free);
+  }
+}
+
+// Two widths whose padded rows are equally long have planes of the same size: only what the sink says tells them apart.
+TEST(OutputKinds, ASinkOfAnotherPictureSizeFailsByName) {
+  const EngineRun fits = run_engine(World(gpu::DeviceClass::VulkanCore), {OutputKind::Surface}, 2, false, 2, {}, 0, 0, {66, 34});
+  EXPECT_EQ(fits.failure, Failure::None) << fits.text;
+  const EngineRun wide = run_engine(World(gpu::DeviceClass::VulkanCore), {OutputKind::Surface}, 2, false, 2, {}, 0, 0, {128, 34});
+  EXPECT_NE(wide.failure, Failure::None);
+  EXPECT_NE(wide.text.find("the sink reads pictures of 128 x 34, and the job renders 66 x 34"), std::string::npos) << wide.text;
+  EXPECT_TRUE(wide.committed.empty());
 }
 
 // A surface sink whose frames would never write its surface: refused before anything renders, where a consumer would
@@ -964,7 +1030,7 @@ TEST(FusedOutputs, TheEnginesFramesTakeTheForm) {
       for (Class of : {Class::Master, Class::Edit}) {
         SCOPED_TRACE(std::string(gpu::className(cls)) + " " + name(form_of(k, cls)) + (of == Class::Edit ? " edit" : " master"));
         const FusedWorld f(cls);
-        const EngineRun r = run_engine(f.w, {k}, k == OutputKind::Surface ? 2 : 0, false, 3, {}, 0, 0, 64, 64, of);
+        const EngineRun r = run_engine(f.w, {k}, k == OutputKind::Surface ? 2 : 0, false, 3, {}, 0, 0, {}, 64, 64, of);
         EXPECT_EQ(r.failure, Failure::None) << r.text;
         EXPECT_EQ(r.committed.size(), 3u);
         EXPECT_GE(f.counts->fused, 3u);

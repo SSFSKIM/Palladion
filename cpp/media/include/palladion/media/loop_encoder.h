@@ -40,6 +40,8 @@ struct LoopEncoderOptions {
     uint32_t keyframeInterval = 0;
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1 (sink.h's HardwareSinkOptions, B18)
     uint32_t ring = 16;             // surfaces
+    // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
+    bool repeats = true;
 };
 
 class LoopEncoder {
@@ -55,7 +57,7 @@ std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOp
 struct LoopEncoderStats {
     uint64_t frames = 0;          // pictures written, repeats included
     uint64_t coded = 0;           // of them, the encoder's own
-    std::string repeatsRefused;   // why the session's streams allow no repeats: every frame was encoded instead
+    std::string repeatsRefused;   // why the writer takes none of this session's streams: every frame was encoded instead
     uint64_t bitstreamBytes = 0;
     uint64_t submitNs = 0;        // in commit(): handing pictures to the encoder
     uint64_t submitCpuNs = 0;     // of it, that thread on a CPU
@@ -75,7 +77,8 @@ struct LoopEncoderSinkOptions {
     std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
 };
 // The stream starts with a key frame and refers to nothing before it. Null, with the reason in *error, when the encoder
-// serves another sink, an earlier stream of it failed, or ffmpeg cannot be started.
+// serves another sink, NVENC itself failed in an earlier stream (the encoder is then to be made anew), or ffmpeg cannot be
+// started. A job that was stopped, or a file that could not be written, leaves the encoder usable.
 std::shared_ptr<LoopEncoderSink> createLoopEncoderSink(std::shared_ptr<LoopEncoder>, const LoopEncoderSinkOptions&,
                                                        std::string* error = nullptr);
 

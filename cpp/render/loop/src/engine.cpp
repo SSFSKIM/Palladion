@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <set>
 #if defined(__linux__)
 #include <sched.h>
 #endif
@@ -292,6 +293,7 @@ void postAfterRecorded(Track& t, In& in, gpu::Serial serial, Event e) {
 struct Engine::AttRt {
   JobId job = 0;
   std::uint32_t stream = 0, pos = 0;
+  std::int32_t surface = -1;                   // of its stream's ring
   std::shared_ptr<const Described> described;  // its frame context, held from the attempt's start (S11)
   graph::InstanceContext ctx;
   std::unique_ptr<Resolver> resolver;
@@ -339,6 +341,9 @@ struct Engine::StreamRt {
   std::uint32_t index = 0, local = 0;
   std::shared_ptr<Sink> sink;
   std::uint32_t given = 0;  // its thread's own: the frames the sink was given
+  // Under eM_: the ring's surfaces that attempts of this stream gave to the consumer and that are not committed yet. What
+  // comes back unused is released only if it is here: the ring may outlive the job and serve another by then.
+  std::set<std::uint32_t> gave;
   std::mutex m;
   std::condition_variable cv;
   std::deque<Effect> q;
@@ -979,7 +984,8 @@ void Engine::giveSurfaces(AttRt& a, FrameId frame) {
         writer = t->second.get();
         if (std::lock_guard l(t->second->m); writer->again || writer->frame != frame) return;
       }
-    if (writer) s->give();  // refused by the layer unless this frame finished it and completed
+    // Refused by the layer unless this frame finished it and completed.
+    if (writer && s->give() && a.surface >= 0) streams_[a.stream]->gave.insert(std::uint32_t(a.surface));
   }
 }
 
@@ -1892,7 +1898,11 @@ void Engine::execSched(const Effect& e) {
     case Effect::Kind::ReturnSurface: {
       // The ring's state is the core's. A surface given at its frame's release and never committed comes back here,
       // before the core can hand it to another attempt; one never given is refused by the layer and goes with its frame.
-      Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
+      std::shared_ptr<Sink> sink;
+      {
+        std::lock_guard l(eM_);  // add() may be growing streams_
+        if (e.stream < streams_.size() && streams_[e.stream]->gave.erase(std::uint32_t(e.value))) sink = streams_[e.stream]->sink;
+      }
       if (sink)
         if (const std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(e.value))) s->released();
       return;
@@ -2144,6 +2154,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         rt->job = e.job;
         rt->stream = e.stream;
         rt->pos = e.pos;
+        rt->surface = surface;
         rt->described = dit->second;
         rt->resolver = std::make_unique<Resolver>(*this, e.att);
         const Described& ds = *rt->described;
@@ -2173,6 +2184,11 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
             if (const graph::Form* form = surfaceRoot(ds, *j.job.registry, &surfaceWhy)) {
               const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
               surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
+              const auto [w, h] = sink->pictureSize();
+              const Extent ours = even_extent(st ? st->output_width : 0, st ? st->output_height : 0);
+              if (surfaceWhy.empty() && w && h && (w != ours.width || h != ours.height))
+                surfaceWhy = "the sink reads pictures of " + std::to_string(w) + " x " + std::to_string(h) +
+                             ", and the job renders " + std::to_string(ours.width) + " x " + std::to_string(ours.height);
               if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
             }
         if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
@@ -2865,7 +2881,12 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
-  if (c.commit == CommitResult::Done) kept = takeHolds(e.att);
+  if (c.commit == CommitResult::Done) {
+    kept = takeHolds(e.att);
+    // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
+    std::lock_guard l(eM_);
+    s.gave.erase(std::uint32_t(e.value));
+  }
   const std::uint32_t frames = source ? std::max(1u, source->frames(s.local, e.pos)) : 1;
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);

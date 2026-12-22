@@ -727,6 +727,28 @@ TEST_F(Encode, TheLoopsSinkRepeatsARunOfEqualFrames) {
     }
 }
 
+// With repeats off a run gives the file that its frames give one by one.
+TEST_F(Encode, TheLoopsSinkEncodesEveryFrameWithoutRepeats) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    const std::vector<uint32_t> counts{1, 3, 70, 1};
+    std::vector<uint8_t> each;
+    for (size_t i = 0; i < counts.size(); ++i)
+        for (uint32_t k = 0; k < counts[i]; ++k)
+            each.insert(each.end(), nv12.begin() + long(i * size), nv12.begin() + long((i + 1) * size));
+    loopfeed::Feeder feeder(kHardware, 2, g.validation, /*repeats=*/false);
+    ASSERT_EQ(feeder.why(), "");
+    std::string failure;
+    EXPECT_EQ(feeder.run(std::span(nv12).first(counts.size() * size), g.out + "/loop-off.mp4", loopfeed::Fault::None,
+                         &failure, counts), 75u);
+    EXPECT_EQ(failure, "");
+    EXPECT_EQ(feeder.stats().coded, 75u);
+    EXPECT_EQ(feeder.run(each, g.out + "/loop-each.mp4", loopfeed::Fault::None, &failure), 75u);
+    EXPECT_EQ(failure, "");
+    EXPECT_TRUE(readFile(g.out + "/loop-off.mp4") == readFile(g.out + "/loop-each.mp4"));
+}
+
 // A run past what one picture can be repeated for is encoded again, as a key frame.
 TEST_F(Encode, TheLoopsSinkEncodesARunPastTheWritersReachAgain) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
@@ -768,10 +790,25 @@ TEST_F(Encode, TheLoopsSinkCatchesEveryNegativeControl) {
         ASSERT_EQ(feeder.why(), "");
         EXPECT_EQ(feeder.run(nv12, g.out + "/loop-control-never-written.mp4", loopfeed::Fault::NeverWritten, &failure), 0u);
         EXPECT_NE(failure.find("a surface its frame did not write"), std::string::npos) << failure;
-        // The session's state after a failed stream is unknown, so it serves no other.
-        EXPECT_EQ(feeder.run(nv12, g.out + "/loop-after-failure.mp4", loopfeed::Fault::None, &failure), 0u);
-        EXPECT_NE(failure.find("an earlier stream of this encoder failed"), std::string::npos) << failure;
+        // The encoder itself refused nothing, so its session goes on.
+        EXPECT_EQ(feeder.run(nv12, g.out + "/loop-after-failure.mp4", loopfeed::Fault::None, &failure), kFrames);
+        EXPECT_EQ(failure, "");
+        EXPECT_TRUE(judge(sources(), decode(g.out + "/loop-after-failure.mp4"), "decode").pass);
     }
+}
+
+// A job stopped before its first picture has no file, and leaves the session to the next one.
+TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    loopfeed::Feeder feeder(kHardware, 2, g.validation);
+    ASSERT_EQ(feeder.why(), "");
+    std::string failure;
+    EXPECT_EQ(feeder.run({}, g.out + "/loop-none.mp4", loopfeed::Fault::None, &failure), 0u);
+    EXPECT_EQ(failure, "");
+    EXPECT_EQ(feeder.run(nv12, g.out + "/loop-after-none.mp4", loopfeed::Fault::None, &failure), kFrames);
+    EXPECT_EQ(failure, "");
+    EXPECT_TRUE(judge(sources(), decode(g.out + "/loop-after-none.mp4"), "decode").pass);
 }
 
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {

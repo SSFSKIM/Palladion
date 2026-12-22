@@ -35,6 +35,14 @@ def pictures(path):
                           "color_primaries,avg_frame_rate", "-of", "json", str(path)],
                          capture_output=True, text=True, check=True).stdout
     stream, = json.loads(out)["streams"]
+    # One constant step between every two pictures' times.
+    out = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts,dts",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True).stdout
+    times = [tuple(map(int, line.split(",")[:2])) for line in out.splitlines()]
+    step = times[1][0] - times[0][0]
+    if any(pts != dts for pts, dts in times) or [pts for pts, _ in times] != [times[0][0] + i * step for i in range(len(times))]:
+        raise ValueError(f"{path.name}: the pictures' times are uneven")
+    stream["step"] = step
     return dict(stream, nb_read_packets=int(stream["nb_read_packets"]))
 
 
@@ -86,6 +94,8 @@ def main():
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
     args = parser.parse_args()
+    if args.frames is not None and args.frames < 60:
+        parser.error("need at least 60 frames")
     core = rate.loop_arms("core", args.settings)
     if args.frames_too:
         core.update({f"{row}-each": (*setting, "frames") for row, setting in list(core.items())})
