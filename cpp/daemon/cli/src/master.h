@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "palladion/daemon/cli/client.h"
 
@@ -21,6 +22,8 @@ struct MasterOptions {
   bool cache = true;         // false: neither the frame cache nor the chunk store is read or written
   bool cache_write = false;  // frames too, as `encode` has it
   double loudness = -14;
+  std::vector<std::filesystem::path> chunk_dirs;  // of chunks made elsewhere (PictureOptions::from)
+  std::vector<std::string> accepted_builds;       // and the engine builds they may be of
   bool json = false;  // print the result as one JSON object, in place of the line for a reader
 };
 

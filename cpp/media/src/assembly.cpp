@@ -10,7 +10,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
+#include <span>
+#include <string_view>
 #include <thread>
 
 namespace palladion::media {
@@ -87,6 +90,20 @@ struct Temporary {
     Temporary(const Temporary&) = delete;
     Temporary& operator=(const Temporary&) = delete;
 };
+
+// Runs ffmpeg with `bytes` on its standard input.
+bool feed(const std::string& ffmpeg, const std::vector<std::string>& args, std::span<const uint8_t> bytes,
+          std::string* error) {
+    std::string why;
+    std::unique_ptr<ChildProcess> child = ChildProcess::start(ffmpeg, args, &why);
+    if (!child) return fail(error, "ffmpeg cannot be started: " + why);
+    constexpr size_t kStep = size_t(1) << 20;
+    for (size_t i = 0; i < bytes.size(); i += kStep) {
+        const auto part = bytes.subspan(i, std::min(kStep, bytes.size() - i));
+        if (!child->write({part.begin(), part.end()})) break;  // close() says why
+    }
+    return child->close() || fail(error, "encoding the sound failed: " + child->diagnostics());
+}
 
 // The codec, the picture size and the codec parameters of a chunk's video, as one line: a joined file states them once,
 // so chunks that differ in any would decode wrongly with no error.
@@ -251,7 +268,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         const std::vector<float> dry = out->samples;
         for (int round = 0;; ++round) {
             out->limitedDb = 20 * std::log10(limit(out->samples, channels, std::pow(10, gainDb / 20), ceiling));
-            out->loudness = measure(out->samples, channels).integrated;
+            out->loudness = measure(out->samples, channels, false).integrated;
             const double short_by = o.loudness - out->loudness;
             if (round == 2 || short_by < 0.1 || gainDb >= o.mostGainDb) break;
             gainDb = std::min(gainDb + short_by, o.mostGainDb);
@@ -262,25 +279,136 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     return true;
 }
 
-bool encodeSound(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
-    const bool flac = fs::path(output).extension() == ".mka";
+namespace {
+
+// Encodes interleaved `samples` into `output` with the arguments `codec`.
+bool encodeSamples(std::span<const float> samples, uint32_t channels, std::vector<std::string> codec,
+                   const std::string& output, std::string* error, const std::string& ffmpeg) {
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
                                      "-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
-                                     m.channels == 1 ? "mono" : "stereo", "-i", "pipe:0"};
+                                     channels == 1 ? "mono" : "stereo", "-i", "pipe:0"};
     // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
     // ffmpeg's own up-mix would take 3 dB off it.
-    if (m.channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
-    if (flac) args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32", "-f", "matroska"});
-    else args.insert(args.end(), {"-c:a", "aac", "-b:a", "192k", "-f", "mp4"});
+    if (channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
+    args.insert(args.end(), codec.begin(), codec.end());
     args.push_back("file:" + output);
+    return feed(ffmpeg, args, {reinterpret_cast<const uint8_t*>(samples.data()), samples.size_bytes()}, error);
+}
+
+// AAC in ADTS, a frame at a time.
+struct Adts {
+    std::string bytes;
+    std::vector<size_t> at;  // where each frame starts, and the end
+
+    size_t frames() const { return at.size() - 1; }
+    std::string_view frame(size_t i) const { return std::string_view(bytes).substr(at[i], at[i + 1] - at[i]); }
+    bool read(const std::string& file) {
+        std::ifstream in(file, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+        at = {0};
+        while (at.back() < bytes.size()) {
+            const size_t p = at.back();
+            if (bytes.size() - p < 9) return false;
+            const auto b = [&](size_t i) { return size_t(static_cast<unsigned char>(bytes[p + i])); };
+            const size_t length = (b(3) & 3) << 11 | b(4) << 3 | b(5) >> 5;
+            if (b(0) != 0xff || (b(1) & 0xf7) != 0xf1 || length < 9 || p + length > bytes.size()) return false;
+            at.push_back(p + length);
+        }
+        return frames() > 0;
+    }
+    // The transform windows of frame i, or -1 when it does not open with a pair of channels sharing one (two channels
+    // with windows of their own state the second's deep inside the frame).
+    int windows(size_t i) const {
+        const unsigned a = static_cast<unsigned char>(bytes[at[i] + 7]), b = static_cast<unsigned char>(bytes[at[i] + 8]);
+        if (a >> 5 != 1 || !(a & 1)) return -1;  // channel_pair_element, common_window
+        return int(b >> 4 & 7);                  // window_sequence and window_shape
+    }
+};
+
+// ffmpeg's AAC encoder runs at some forty times real time on one core, so a long mix is encoded as pieces side by side
+// and their packets joined. Packet k holds the transform of samples (k-1) x 1024 to (k+1) x 1024 and nothing of other
+// packets, so on one grid of 1024 samples the packets of two encodes are interchangeable, given that the windows of the
+// two that meet are those each encode had beside it: the aliasing of their shared half cancels as inside one encode.
+// Neighbouring pieces therefore overlap, and the join is where both chose the same windows. The pieces depend on the
+// length alone, never on the machine. False with no error when some pair has no such place.
+constexpr int64_t kPacket = 1024, kPiece = 20 * int64_t(kMixRate) / kPacket, kOverlap = 32;
+
+bool encodePieces(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+    const int64_t n = int64_t(m.frames());
+    const size_t pieces = size_t(std::max<int64_t>(1, n / kPacket / kPiece));  // the last is up to twice as long
+    if (pieces < 2) return false;
+    const auto from = [&](size_t i) { return i == 0 ? 0 : int64_t(i) * kPiece - kOverlap; };  // in packets
+    std::vector<Adts> aac(pieces);
+    std::vector<std::string> errors(pieces);
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t i; (i = next++) < pieces;) {
+            const int64_t a = from(i) * kPacket;
+            const int64_t b = i + 1 == pieces ? n : (int64_t(i + 1) * kPiece + kOverlap) * kPacket;
+            const Temporary file(output, ".aac");
+            if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(std::min(b, n) - a) * m.channels),
+                               m.channels, {"-c:a", "aac", "-b:a", "192k", "-f", "adts"}, file.path.string(), &errors[i],
+                               ffmpeg))
+                continue;
+            if (!aac[i].read(file.path.string())) errors[i] = "ffmpeg wrote a sound this reader does not know";
+        }
+    };
+    std::vector<std::thread> threads;
+    for (size_t t = std::min<size_t>({16, pieces, std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
+        threads.emplace_back(work);
+    work();
+    for (std::thread& t : threads) t.join();
+    for (const std::string& e : errors)
+        if (!e.empty()) return fail(error, e);
+
+    std::string joined;
+    int64_t begin = 0;  // of piece i, in the track's packets
+    for (size_t i = 0; i < pieces; ++i) {
+        const Adts& a = aac[i];
+        int64_t end = from(i) + int64_t(a.frames());
+        if (i + 1 < pieces) {
+            // A few packets in from both ends of the overlap: an encoder's choices settle after its start, and look
+            // ahead of its end.
+            const Adts& b = aac[i + 1];
+            const int64_t middle = int64_t(i + 1) * kPiece;
+            const auto same = [&](int64_t k) {
+                const int w = a.windows(size_t(k - from(i)));
+                return w >= 0 && w == b.windows(size_t(k - from(i + 1)));
+            };
+            end = 0;
+            for (int64_t d = 0; d < kOverlap - 8 && !end; ++d)
+                for (const int64_t k : {middle + d, middle - d})
+                    if (same(k - 1) && same(k)) end = k;
+            if (!end) return false;
+        }
+        for (int64_t k = begin; k < end; ++k) joined += a.frame(size_t(k - from(i)));
+        begin = end;
+    }
+    if (begin != (n + kPacket - 1) / kPacket + 1)
+        return fail(error, "encoding the sound gave " + std::to_string(begin) + " packets for " + std::to_string(n) +
+                               " samples");
+    // The first packet's first half is before the track, and the last ends with it: what one encode's file states.
+    const auto clock = [](const std::string& samples) { return "round((" + samples + ")/48000/TB)"; };
+    const std::string at = clock("N*1024-1024"), rest = std::to_string(n + kPacket - (begin - 1) * kPacket);
+    return feed(ffmpeg,
+                {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror", "-f", "aac", "-i", "pipe:0", "-c:a",
+                 "copy", "-bsf:a",
+                 "setts=pts='" + at + "':dts='" + at + "':duration='" +
+                     clock("if(eq(N," + std::to_string(begin - 1) + ")," + rest + ",1024)") + "'",
+                 "-f", "mp4", "file:" + output},
+                {reinterpret_cast<const uint8_t*>(joined.data()), joined.size()}, error);
+}
+
+}  // namespace
+
+bool encodeSound(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+    if (fs::path(output).extension() == ".mka")
+        return encodeSamples(m.samples, m.channels, {"-c:a", "flac", "-sample_fmt", "s32", "-f", "matroska"}, output,
+                             error, ffmpeg);
     std::string why;
-    std::unique_ptr<ChildProcess> child = ChildProcess::start(ffmpeg, args, &why);
-    if (!child) return fail(error, "ffmpeg cannot be started: " + why);
-    const auto* bytes = reinterpret_cast<const uint8_t*>(m.samples.data());
-    const size_t size = m.samples.size() * sizeof(float), step = size_t(1) << 20;
-    for (size_t i = 0; i < size; i += step)
-        if (!child->write({bytes + i, bytes + std::min(size, i + step)})) break;  // close() says why
-    return child->close() || fail(error, "encoding the sound failed: " + child->diagnostics());
+    if (encodePieces(m, output, &why, ffmpeg)) return true;
+    if (!why.empty()) return fail(error, why);
+    return encodeSamples(m.samples, m.channels, {"-c:a", "aac", "-b:a", "192k", "-f", "mp4"}, output, error, ffmpeg);
 }
 
 bool assemble(const AssemblyRequest& q, std::string* error) {

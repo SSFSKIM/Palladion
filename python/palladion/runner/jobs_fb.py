@@ -3586,8 +3586,29 @@ class ChunkPlanReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # ChunkPlanReply
+    def Backend(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ChunkPlanReply
+    def ShaderPack(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ChunkPlanReply
+    def ColourConfig(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def ChunkPlanReplyStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(14)
 
 def ChunkPlanReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3627,6 +3648,15 @@ def ChunkPlanReplyStartChunksVector(builder, numElems):
 
 def ChunkPlanReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(10, jobSeconds, 0.0)
+
+def ChunkPlanReplyAddBackend(builder, backend):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(backend), 0)
+
+def ChunkPlanReplyAddShaderPack(builder, shaderPack):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(shaderPack), 0)
+
+def ChunkPlanReplyAddColourConfig(builder, colourConfig):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(colourConfig), 0)
 
 def ChunkPlanReplyEnd(builder):
     return builder.EndObject()

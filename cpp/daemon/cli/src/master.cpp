@@ -204,7 +204,7 @@ struct Sound {
 
 // What the track is made of, and nothing of where it is used: an edit that moves no narration finds it again.
 std::string sound_key(const Plan& plan, const std::string& file, double loudness) {
-  std::string s = "palladion.sound.v1 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
+  std::string s = "palladion.sound.v2 " + file + " " + number17(loudness) + " " + std::to_string(plan.length);
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration);
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
@@ -256,10 +256,11 @@ std::string listing_of(const Picture& p, const std::string& sink) {
     std::copy_n(p.frame_keys.begin() + f * 32, 32, h.bytes.begin());
     return h;
   };
-  const ir::Hash preset = ir::Hash::from_hex(p.preset_key).value_or(ir::Hash{}),
-                 epoch = ir::Hash::from_hex(p.render_epoch).value_or(ir::Hash{});
+  const ir::Hash preset = ir::Hash::from_hex(p.preset_key).value_or(ir::Hash{});
   std::string frames, chunks;
   for (const Picture::Chunk& c : p.chunks) {
+    // A chunk another machine made has frames of that machine's epoch.
+    const ir::Hash epoch = ir::Hash::from_hex(c.render_epoch).value_or(ir::Hash{});
     for (std::int64_t i = 0; i < c.count; ++i)
       frames += std::string(frames.empty() ? "" : ",\n") + "    {\"frame\": " + std::to_string(c.first + i) +
                 ", \"render_key\": \"" + ir::render_key(hash_at(c.first + i), preset, epoch).hex() + "\", \"source\": \"" +
@@ -267,7 +268,8 @@ std::string listing_of(const Picture& p, const std::string& sink) {
                                                                                              : "chunk") +
                 "\"}";
     chunks += std::string(chunks.empty() ? "" : ",\n") + "    {\"first\": " + std::to_string(c.first) + ", \"count\": " +
-              std::to_string(c.count) + ", \"key\": \"" + c.key + "\", \"made\": " + (c.made ? "true" : "false") + "}";
+              std::to_string(c.count) + ", \"key\": \"" + c.key + "\", \"render_epoch\": \"" + c.render_epoch + "\", \"made\": " +
+              (c.made ? "true" : "false") + "}";
   }
   return "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink + "\",\n  \"width\": " + std::to_string(p.width) +
          ",\n  \"height\": " + std::to_string(p.height) + ",\n  \"rate\": \"" + p.rate.str() + "\",\n  \"preset_key\": \"" +
@@ -324,6 +326,7 @@ bool master(Client& client, const MasterOptions& o) {
   po.cache = o.cache, po.cache_write = o.cache_write;
   po.out = work->path();
   if (o.cache) po.store = chunks;
+  po.from = o.chunk_dirs, po.builds = o.accepted_builds;
   const auto picture_start = std::chrono::steady_clock::now();
   const std::optional<Picture> picture = make_picture(client, po);
   const double encode_seconds = seconds_since(picture_start);
@@ -373,7 +376,7 @@ bool master(Client& client, const MasterOptions& o) {
          number(encode_seconds) + ", \"diagnostics\": [" + diagnostics + "], \"out\": " + escape(o.out.string()) +
          ", \"sink\": " + escape(o.sink) + ", \"frames\": " + n(p.frames()) + ", \"rendered\": " + n(p.rendered) +
          ", \"reused\": " + n(p.reused) + ", \"cached\": " + n(p.cached) + ", \"kept\": " + n(p.kept) +
-         ", \"chunks\": " + n(p.chunks.size()) + ", \"chunks_made\": " + n(made) + ", \"jobs\": " + n(p.jobs) +
+         ", \"chunks\": " + n(p.chunks.size()) + ", \"chunks_made\": " + n(made) + ", \"chunks_taken\": " + n(p.taken) + ", \"jobs\": " + n(p.jobs) +
          ", \"size\": [" + n(p.width) + ", " + n(p.height) + "], \"rate\": [" + n(p.rate.num) + ", " + n(p.rate.den) +
          "], \"bitstream_bytes\": " + n(p.bitstream_bytes) + ", \"frame_bytes_read_on_cpu\": " +
          n(p.frame_bytes_read_on_cpu) + ", \"host_barriers\": " + n(p.host_barriers) + ", \"readbacks\": " +

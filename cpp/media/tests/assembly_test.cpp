@@ -260,3 +260,51 @@ TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
     ASSERT_TRUE(assemble(q, &error)) << error;
     EXPECT_NEAR(double(loudest(sound(q.output), 0, m.frames())), 1606405, 1);
 }
+
+// A long track is encoded as pieces and joined (AAC): the joins are neither shifts nor places that sound worse.
+TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
+    // Counts the encodes, then is the pinned ffmpeg.
+    {
+        std::ofstream f(at("ffmpeg"));
+        f << "#!/bin/sh\necho >> '" << at("calls") << "'\nexec '" << pinnedTool("ffmpeg") << "' \"$@\"\n";
+    }
+    fs::permissions(at("ffmpeg"), fs::perms::owner_all);
+    for (const uint32_t channels : {1u, 2u}) {
+        SCOPED_TRACE(channels);
+        Mix m;
+        m.channels = channels;
+        const size_t n = 65 * 48000 + 77;
+        m.samples.resize(n * channels);
+        uint32_t noise = 1;
+        for (size_t i = 0; i < n; ++i) {
+            // A chord with a tremolo and some hiss, never silent; a click every half second.
+            const double t = double(i) / 48000, a = 0.04 * (1.2 + std::sin(2 * M_PI * 1.7 * t));
+            noise = noise * 1664525 + 1013904223;
+            const double hiss = (double(noise >> 16) / 32768 - 1) * 0.003, click = i % 24000 == 12000 ? 0.8 : 0;
+            m.samples[i * channels] = float(a * std::sin(2 * M_PI * 220 * t) + a * std::sin(2 * M_PI * 1318.5 * t) + hiss + click);
+            if (channels == 2) m.samples[i * 2 + 1] = float(a * std::sin(2 * M_PI * 330 * t) - hiss + click);
+        }
+        std::ofstream(at("calls"), std::ios::trunc);
+        std::string error;
+        ASSERT_TRUE(encodeSound(m, at("s.m4a"), &error, at("ffmpeg"))) << error;
+        EXPECT_EQ(fs::file_size(at("calls")), 4u) << "three pieces and their joining";
+        const RunResult p = run(pinnedTool("ffprobe"), {"-v", "error", "-show_entries", "stream=start_time,duration_ts", "-of",
+                                                        "csv=p=0", at("s.m4a")});
+        EXPECT_EQ(p.out, "0.000000," + std::to_string(n) + "\n") << p.err;
+        const std::vector<float> s = sound(at("s.m4a"));
+        ASSERT_GE(s.size(), n);
+        // The error against the mix, a sixteenth of a second at a time: near a join (every 20 s) as elsewhere.
+        double join = 0, elsewhere = 0;
+        for (size_t b = 0; b < n / 3000; ++b) {
+            double e = 0;
+            for (size_t i = b * 3000; i < (b + 1) * 3000; ++i) e += std::pow(double(s[i]) - m.samples[i * channels], 2);
+            const double t = (double(b) + 0.5) / 16, off = std::fabs(t - 20 * std::round(t / 20));
+            double& worst = off < 1 && t > 10 && t < 50 ? join : elsewhere;
+            worst = std::max(worst, std::sqrt(e / 3000));
+        }
+        EXPECT_LT(elsewhere, 0.02);
+        EXPECT_LT(join, 1.1 * elsewhere);
+        for (size_t i = 12000; i < n; i += 24000) EXPECT_EQ(loudest(s, i - 200, i + 200), i);
+    }
+    EXPECT_EQ(filesLeft(), 0u);
+}

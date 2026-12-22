@@ -10,6 +10,9 @@
 //   palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback]
 //                    [--loudness LUFS] [--no-cache] [--cache-write] [--json]
 //                    [--project DIR] [--package-hash HEX] [--build-id HEX]
+//                    [--chunks DIR ...] [--accept-build HEX ...]
+//   palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH]
+//                    [--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]
 //   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
@@ -31,6 +34,13 @@
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build.
+// chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
+// frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
+// cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash"}. It keeps no
+// state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
+// made, given the same package, preset, size and sink, and encodes only what no DIR has. A chunk of
+// another backend, shader pack or colour configuration is refused, and one of another engine build
+// unless --accept-build names it, which says that build's shaders are this one's (nothing else tells).
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
@@ -62,6 +72,7 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -73,12 +84,14 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "args.h"
+#include "chunks.h"
 #include "job_io.h"
 #include "json.h"
 #include "master.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/media/store.h"
 
 namespace cli = palladion::daemon::cli;
 namespace W = palladion::daemon::jobs::wire;
@@ -97,7 +110,10 @@ const char* kUsageText =
     "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback] "
-    "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX]\n"
+    "[--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
+    "[--chunks DIR ...] [--accept-build HEX ...]\n"
+    "       palladion chunks <package> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] "
+    "[--sink hardware|readback] [--no-cache] [--cache-write] [--package-hash HEX]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -127,6 +143,9 @@ struct Args {
   std::string expected_build;     // master
   double loudness = -14;          // master
   bool json = false;              // master
+  std::vector<fs::path> chunk_dirs;          // master
+  std::vector<std::string> accepted_builds;  // master
+  std::optional<std::pair<std::int64_t, std::int64_t>> range;  // chunks
 };
 
 std::uint32_t positive(const std::string& s, const std::string& what) {
@@ -152,6 +171,16 @@ Args parse(int argc, char** argv) {
     else if (s == "--package-hash") a.expected_hash = value();
     else if (s == "--build-id") a.expected_build = value();
     else if (s == "--json") a.json = true;
+    else if (s == "--chunks") a.chunk_dirs.push_back(fs::absolute(value()).lexically_normal());
+    else if (s == "--accept-build") a.accepted_builds.push_back(value());
+    else if (s == "--frame-range") {
+      const std::string v = value();
+      const auto colon = v.find(':');
+      const auto from = cli::args::whole(v.substr(0, colon)),
+                 to = colon == std::string::npos ? std::nullopt : cli::args::whole(v.substr(colon + 1));
+      if (!from || !to || *from >= *to) throw Usage("--frame-range takes A:B, the frames from A to B - 1, got " + v);
+      a.range = {*from, *to};
+    }
     else if (s == "--loudness") {
       const std::string v = value();
       char* end = nullptr;
@@ -220,7 +249,7 @@ Args parse(int argc, char** argv) {
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
              a.command == "dump" || a.command == "blobs" || a.command == "pick" || a.command == "encode" ||
-             a.command == "frame" || a.command == "master") {
+             a.command == "frame" || a.command == "master" || a.command == "chunks") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
@@ -393,6 +422,41 @@ int encode(cli::Client& c, const Args& a) {
   return ok && r->backend_errors() == 0 ? kOk : kError;
 }
 
+int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
+  if (a.out.empty()) throw Usage("palladion chunks needs --out DIR");
+  if (a.sink == "nv12") throw Usage("palladion chunks encodes: --sink takes hardware or readback");
+  const auto start = std::chrono::steady_clock::now();
+  cli::PictureOptions o;
+  o.package = a.package;
+  o.package_hash = a.expected_hash.empty() ? package_hash(a) : a.expected_hash;
+  o.preset = a.preset, o.sink = a.sink, o.width = a.width, o.height = a.height;
+  o.cache = a.cache, o.cache_write = a.cache_write;
+  if (a.cache) o.store = cache_root / "chunks";
+  o.out = fs::absolute(a.out).lexically_normal();
+  o.range = a.range;
+  std::error_code ec;
+  fs::create_directories(o.out, ec);
+  if (ec) {
+    std::fprintf(stderr, "palladion: cannot create %s: %s\n", o.out.c_str(), ec.message().c_str());
+    return kError;
+  }
+  std::optional<cli::Picture> p;
+  try {
+    p = cli::make_picture(c, o);
+  } catch (...) {
+    if (a.cache) palladion::media::boundStore(o.store, palladion::media::storeBound());
+    throw;
+  }
+  if (a.cache) palladion::media::boundStore(o.store, palladion::media::storeBound());
+  if (!p) return kError;
+  std::uint64_t made = 0, frames = 0;
+  for (const cli::Picture::Chunk& k : p->chunks) made += k.made, frames += std::uint64_t(k.count);
+  std::printf("{\"chunks\": %zu, \"made\": %llu, \"frames\": %llu, \"drawn\": %llu, \"seconds\": %.3f, \"package_hash\": %s}\n",
+              p->chunks.size(), (unsigned long long)made, (unsigned long long)frames, (unsigned long long)p->rendered,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), escape(o.package_hash).c_str());
+  return kOk;
+}
+
 int frame(cli::Client& c, const Args& a) {
   if (!a.preset_given) throw Usage("palladion frame needs --preset");
   if (a.descriptor.empty()) throw Usage("palladion frame needs --frame DESCRIPTOR");
@@ -544,6 +608,7 @@ int main(int argc, char** argv) {
     if (a.command == "pick") return pick(c, a);
     if (a.command == "encode") return encode(c, a);
     if (a.command == "frame") return frame(c, a);
+    if (a.command == "chunks") return chunks(c, a, o.roots.cache);
     if (a.command == "master") {
       if (a.sink == "nv12") throw Usage("palladion master writes a video: --sink takes hardware or readback");
       cli::MasterOptions m;
@@ -557,6 +622,7 @@ int main(int argc, char** argv) {
       m.preset = a.preset, m.width = a.width, m.height = a.height;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json;
+      m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;
       return cli::master(c, m) ? kOk : kError;
     }
     return daemon(c, a);

@@ -29,6 +29,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/delegate/frame_bound.h"
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
@@ -258,6 +259,7 @@ bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Dia
 // epoch, unless the request turned it off or names no cache root.
 std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch) {
   if (!wanted || q.roots.cache.empty()) return std::nullopt;
+  dl::frame_cache_grew(q.roots.cache / "frames", 0);
   return dl::FrameCache(q.roots.cache / "frames", epoch);
 }
 

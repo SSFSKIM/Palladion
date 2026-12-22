@@ -33,8 +33,8 @@ The frame cache (FD6, FD14): every job that makes frames serves a frame whose re
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
 they render, so a second run of an unchanged scene renders nothing; the encode job writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
-reads nor writes it. The cache
-root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
+reads nor writes it. It holds at most 10 GB ($PALLADION_FRAME_CACHE_GB), the frames served longest ago
+going first. The cache root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
     requests.json      the request manifest, when the scene has something a project scopes
 
 The chunk store (C7): --encode makes the picture in chunks cut where beats start or end, and keeps

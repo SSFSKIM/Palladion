@@ -132,7 +132,13 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const auto ep = fbb.CreateString(dl::render_epoch(build_id(q), g.device->caps()).hex());
   const auto pk = fbb.CreateString(preset.key.hex());
   const auto dev = fbb.CreateString(device_name(*g.device));
+  const auto be = fbb.CreateString(rhi::backendName(g.device->caps().backend));
+  const auto sp = fbb.CreateString(dl::shader_pack_hash().hex());
+  const auto cc = fbb.CreateString(render::frame::colour_configuration_hash().hex());
   W::ChunkPlanReplyBuilder b(fbb);
+  b.add_backend(be);
+  b.add_shader_pack(sp);
+  b.add_colour_config(cc);
   b.add_outcome(oc);
   b.add_render_epoch(ep);
   b.add_preset_key(pk);

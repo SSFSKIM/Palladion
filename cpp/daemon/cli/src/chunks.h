@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/daemon/cli/client.h"
@@ -20,7 +21,15 @@ struct PictureOptions {
   std::uint32_t width = 0, height = 0;
   bool cache = true, cache_write = false;  // the frame cache
   std::filesystem::path store;  // <cache root>/chunks; empty: neither looked in nor written
-  std::filesystem::path out;    // where the chunks go, as entries (media/store.h)
+  std::filesystem::path out;    // where the chunks go, as entries (media/store.h): a directory that is there
+  // The chunks that start in frames [first, end): ranges that meet cover each chunk once, wherever they are cut.
+  std::optional<std::pair<std::int64_t, std::int64_t>> range;
+  // Directories of chunks other machines made (`palladion chunks`), looked in first. One made on another backend, with
+  // another shader pack or colour configuration, or by an engine build that is neither this daemon's nor named here, is
+  // refused by name: its frames would be another renderer's. The shaders are compiled into the engine, and nothing but
+  // its build id tells two sets of them apart: who names a build says its shaders are these.
+  std::vector<std::filesystem::path> from;
+  std::vector<std::string> builds;
 };
 
 struct Picture {
@@ -28,10 +37,11 @@ struct Picture {
     std::int64_t first = 0, count = 0;
     std::string key;
     std::string file;
+    std::string render_epoch;           // its maker's: this daemon's unless taken from `from`
     bool made = false;                  // by this call, at this place in the video
     std::vector<std::uint8_t> sources;  // of its frames when made (W::ChunkFrameSource)
   };
-  std::vector<Chunk> chunks;  // in order, covering every frame once
+  std::vector<Chunk> chunks;  // in order, covering every frame once (or those of the range)
   std::string render_epoch, preset_key, device;
   std::uint32_t width = 0, height = 0;
   media::Rate rate;
@@ -39,7 +49,8 @@ struct Picture {
   std::uint64_t frames() const { return frame_keys.size() / 32; }
 
   // Over the chunk jobs this call ran.
-  std::uint64_t rendered = 0, reused = 0, cached = 0, kept = 0;  // sum to frames(); kept: frames of chunks not made
+  std::uint64_t rendered = 0, reused = 0, cached = 0, kept = 0;  // kept: of the chunks not made
+  std::uint64_t taken = 0;    // chunks from `from`
   std::uint64_t bitstream_bytes = 0, frame_bytes_read_on_cpu = 0, host_barriers = 0, readbacks = 0,
                 cache_readback_bytes = 0, typeset_calls = 0;
   std::uint32_t backend_errors = 0;

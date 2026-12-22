@@ -406,6 +406,11 @@ table ChunkPlanReply {
   frame_keys: [ubyte];   // 32 bytes for each frame, in order
   chunks: [ChunkSpec];   // in order, covering every frame once
   job_seconds: double;
+  // What a chunk made here records of its maker (media/store.h's facts): a chunk made elsewhere
+  // joins with these only when the same (D8).
+  backend: string;
+  shader_pack: string;
+  colour_config: string;
 }
 
 // chunk_encode: makes `chunks` (of a plan of the same package, settings and sink) entries of the
