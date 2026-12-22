@@ -31,7 +31,7 @@ Fitted prices before the 10% headroom. The second figure refits the 2026-12-21 p
 
 - **Both rows took their fallback.** The full simple row priced the deepest thread's data words at zero, and the full complex row priced `fixed` and the bound cuts at zero.
 - **The simple fallback costs nothing over the full row here:** the dropped term was priced at zero, so the other prices are identical. The 16 points that carry the term are charged 1.10 to 2.71 times their measured time, 1.25 summed.
-- **Charge over measured time, all points:** simple 1.49 summed, median 1.62, largest 7.4 (48 solid layers in one group); complex 1.81 summed, median 1.88, largest 6.0 (48 opaque stripe layers), 22 of 115 over 3. No point is under-charged (least 1.10, the headroom).
+- **Charge over measured time, all points:** simple 1.49 summed, median 1.55, largest 7.4 (48 solid layers over 64 groups, one dispatch); complex 1.81 summed, median 1.87, largest 6.0 (48 opaque stripe layers over 64 groups, one dispatch), 22 of 115 over 3. No point is under-charged (least 1.10, the headroom).
 - **Commands.** Beside the depth terms, the simple list prices total commands at 74 ps each (84 ps on 2026-12-19), about 10 µs at the largest swept chunk; the complex list prices them at zero. The published rows leave the term out, by the ruling of 2026-12-16, and still cover every point.
 - **B** is 2,792 ns for the simple row and 2,833 ns for the complex. `kOverlay2dBracketNs` holds one figure; adoption takes the smaller, which subtracts less.
 
@@ -47,4 +47,4 @@ Interleaved in the same sitting, 3 rounds of 7. Report only.
 | mixed, 5440x3084 | 32.81 ms | 27.06 ms | 0.83 | 0.82–0.83 |
 | mixed, 5440x3088 | 35.09 ms | 27.15 ms | 0.77 | 0.77 |
 
-The fused entry runs simple tiles at the complex body's occupancy, so separate dispatches win unless nearly every tile is complex. The crossover was not measured: at 41% complex groups (mixed, 640x360) boundary takes 14% less time, and at 100% it takes 8% more. On a third NVIDIA L4 (2026-12-17) the same frames read 0.936, 1.015, 1.016 and 0.918–0.919 (both 5440-wide frames), so there the small mixed frame does not favour boundary.
+The fused entry runs simple tiles at the complex body's occupancy. Boundary took less time on the simple-only frame and the three mixed ones, and more on the complex-only one. Where the two cross was not measured; the nearest frames on either side are 41% complex groups (mixed, 640x360: boundary 14% less) and 100% (boundary 8% more). On a third NVIDIA L4 (2026-12-17) the same frames read 0.936, 1.015, 1.016 and 0.918–0.919 (both 5440-wide frames), so there the small mixed frame does not favour boundary.
