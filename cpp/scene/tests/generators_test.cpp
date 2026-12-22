@@ -1084,5 +1084,59 @@ TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNot
   }
 }
 
+
+TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoes) {
+  // A curve reading time draws a new path at every frame: past its first misses the geometry memo is
+  // asked only at the gate's probes. Described back and forth between two frames, the same curve hits at
+  // every lookup after the first two, so its gate never shuts. The bytes are those of the memo always
+  // asked, and of the memo off.
+  Package s;
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, sin(x * 3.0 + time(s) * 2.0), -2, 2), 0.03, 1);  // filled: not cut to the view
+  s.t().root = s.frames(300);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  auto worker = [&](bool gate, std::size_t entries) {
+    WorkerOptions w;
+    w.formulas = false;  // the curve's points from the step, through the memo: what the gate decides
+    w.memo_gate = gate;
+    w.memo_entries = entries;
+    return Worker(o, w);
+  };
+  auto digests = [&](Worker& w, const std::vector<std::int64_t>& frames) {
+    std::vector<ir::Hash> out;
+    for (const std::int64_t f : frames) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, 1, x);
+      EXPECT_TRUE(desc) << messages(x);
+      out.push_back(desc ? desc->digest : ir::Hash{});
+    }
+    return out;
+  };
+  std::vector<std::int64_t> in_order(300), back_and_forth;
+  for (std::int64_t f = 0; f < 300; ++f) in_order[std::size_t(f)] = f;
+  for (int k = 0; k < 150; ++k) back_and_forth.insert(back_and_forth.end(), {5, 6});
+  for (const bool forward : {true, false}) {
+    const std::vector<std::int64_t>& frames = forward ? in_order : back_and_forth;
+    Worker gated = worker(true, std::size_t(1) << 14), asked = worker(false, std::size_t(1) << 14), off = worker(true, 0);
+    const auto want = digests(off, frames);
+    EXPECT_EQ(digests(gated, frames), want);
+    EXPECT_EQ(digests(asked, frames), want);
+    const WorkerCounts g = gated.counts(), a = asked.counts();
+    EXPECT_EQ(a.geometry.hits + a.geometry.misses, g.geometry.hits + g.geometry.misses + g.memo_gated);
+    if (forward) {
+      EXPECT_EQ(g.geometry.hits, 0u);
+      EXPECT_LT(g.geometry.misses, frames.size() / 10) << "the memo is still asked for a path that never repeats";
+      EXPECT_GT(g.memo_gated, frames.size() / 2);
+    } else {
+      EXPECT_EQ(g.memo_gated, 0u) << "a node that hits was gated";
+      EXPECT_EQ(g.geometry.misses, 2u);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
