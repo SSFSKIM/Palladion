@@ -30,6 +30,7 @@ set(PALLADION_DIRECTORIES
   cpp/daemon/core cpp/daemon/ipc                    # K3
   cpp/daemon/jobs cpp/daemon/lint cpp/daemon/cli    # K9
   rust/palladion_typeset                            # K3
+  rust/palladion_vector                             # C2
   shaders/common                                    # K2
   shaders/gpu                                       # N2
   shaders/graph                                     # N3 (C12)
