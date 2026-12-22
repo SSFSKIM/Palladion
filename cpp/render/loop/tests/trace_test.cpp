@@ -49,6 +49,7 @@ std::uint64_t threadCpuNs() { return cpuNs(CLOCK_THREAD_CPUTIME_ID); }
 // The engine's test seams: refusal evidence, ticket lifetimes and the gap after a commit check.
 struct EngineTestPeer {
   static bool reclaimFreed(const gpu::Reclaimed& r) { return Engine::reclaimFreed(r); }
+  static void slowThreads(Engine& e, std::chrono::microseconds post, std::chrono::microseconds letGo) { e.slowThreads(post, letGo); }
   static void handoff(Engine& e, const gpu::RoomTicket& ticket) {
     e.registerPlacement({}, ticket);
     Event a;
@@ -2776,6 +2777,52 @@ TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
     const auto [f, w] = run(enough, EngineOptions{}.capacityMargin);
     EXPECT_EQ(f, Failure::None) << w->r.engine->failureText(1);
     EXPECT_GT(w->asked.front().store, w->asked.back().store) << "no room to spare was refused";
+  }
+}
+
+// Room that comes back without a word, from a thread that is late. The device: what had been made of a frame before the
+// device refused the rest is freed on the layer's reclaim thread, and that free calls nobody. The store: a pool task that
+// recorded or submitted a frame lets go of its instance, and so of the products it names, after its event. Here those
+// threads take far longer than the loop does to look. With room for a frame the job is drawn, and with less it ends by name.
+TEST(TraceLoop, AJobShortOfRoomEndsHoweverLateAThreadLetsGo) {
+  enum class Late { Free, Record, Submit };
+  const auto run = [](std::uint64_t holds, bool store, std::optional<Late> late) {
+    ShotRig w(false, gpu::DeviceOptions{}, [&](EngineOptions& o) {
+      o.capacityMargin = 0;
+      o.publishAll = store;
+      o.poolThreads = 12;  // some are free while others are late
+      if (late == Late::Submit)
+        o.onSubmitted = [told = o.onSubmitted](gpu::Serial s, const std::vector<SubmittedSegment>& segments) {
+          told(s, segments);
+          std::this_thread::sleep_for(30ms);
+        };
+    });
+    w.teach();
+    if (store) w.r.w.td->device().derivedBudget().setLimit(holds);
+    else w.r.w.td->capMemory(holds);
+    if (late == Late::Free) w.r.w.td->slowFrees(5ms);  // and the loop looks once the reclaim thread is at it
+    if (late) EngineTestPeer::slowThreads(*w.r.engine, late == Late::Free ? 1ms : 0us, late == Late::Record ? 30ms : 0us);
+    const auto sink = w.add(1, Class::Master, 4, 2, 1, kMoving, kStill);
+    const bool ended = w.r.engine->wait(1, 20s);
+    EXPECT_TRUE(ended) << "with " << holds << " bytes";
+    if (!ended) w.r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
+    EngineTestPeer::slowThreads(*w.r.engine, 0us, 0us);
+    w.r.w.td->slowFrees(0us);
+    return w.r.engine->failure(1);
+  };
+  for (const bool store : {false, true}) {
+    constexpr std::uint64_t kStep = 1 << 14;
+    std::uint64_t less = 0, enough = 64 * kMiB;
+    ASSERT_EQ(run(enough, store, {}), Failure::None);
+    while (enough - less > kStep) {
+      const std::uint64_t at = less + (enough - less) / 2;
+      (run(at, store, {}) == Failure::None ? enough : less) = at;
+    }
+    for (const Late late : store ? std::vector{Late::Record, Late::Submit} : std::vector{Late::Free}) {
+      SCOPED_TRACE(late == Late::Free ? "a late free" : late == Late::Record ? "a late recorder" : "a late submitter");
+      EXPECT_EQ(run(enough, store, late), Failure::None);
+      EXPECT_EQ(run(less, store, late), Failure::Impossible);
+    }
   }
 }
 

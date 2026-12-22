@@ -295,7 +295,10 @@ class Engine {
   struct RangeRt;
 
   struct Inbox;
+  class LettingGo;
   void post(Event e);
+  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
   std::uint64_t now() const;
   void learnCapacity(const graph::CapacityId& id, std::uint64_t demand);  // later instantiations read it
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which

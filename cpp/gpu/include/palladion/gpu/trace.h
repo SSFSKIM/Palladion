@@ -167,6 +167,8 @@ public:
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // Testing: every free of memory takes this long on the thread that makes it, as a driver's does (0: none, the default).
+    void slowFrees(std::chrono::microseconds each);
     // Testing, as Metal parks a removal (device_mtl.mm, releaseParked): like holdFrees, but the device itself releases
     // each memory it answered held when submission `until` completes, on the completing thread, and a free asked again
     // after that only acknowledges the release (answers 0, releasing nothing). A parked free keeps its allocation's

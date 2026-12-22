@@ -148,9 +148,19 @@ struct Engine::Inbox {
   std::map<gpu::Serial, std::vector<Event>> early;
   bool closed = false;
   std::atomic<std::int64_t> callbacks{0};  // layer callbacks registered that run exactly once, not yet run
+  std::uint32_t lettingGo = 0;             // under m: LettingGo's now
+  std::condition_variable letGo;
+  std::atomic<std::int64_t> postTakesUs{0}, letGoTakesUs{0};  // testing (Engine::slowThreads)
   std::uint32_t stepping = 0;              // under m: an event taken and its step's effects not yet dispatched
   std::chrono::steady_clock::time_point start;
 
+  void posted() {  // under no lock of the inbox's
+    cv.notify_one();
+    holdUp(postTakesUs);
+  }
+  static void holdUp(const std::atomic<std::int64_t>& us) {
+    if (const std::int64_t n = us.load(std::memory_order_relaxed)) std::this_thread::sleep_for(std::chrono::microseconds(n));
+  }
   std::uint64_t now() const {
     return std::uint64_t(
                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()) +
@@ -172,7 +182,7 @@ struct Engine::Inbox {
         if (placement.due) queueRoom(answer.req);
       }
     }
-    cv.notify_one();
+    posted();
   }
   // A layer event of submission `serial`: held until the core has heard of the submission. Its final completion is the
   // last of its events (the layer delivers every hook of a submission before its onComplete).
@@ -189,7 +199,7 @@ struct Engine::Inbox {
       q.push_back(std::move(e));
       if (last) announced.erase(serial);
     }
-    cv.notify_one();
+    posted();
   }
   void announce(gpu::Serial serial, Event submitted) {
     if (!submitted.ns) submitted.ns = now();
@@ -207,7 +217,7 @@ struct Engine::Inbox {
         early.erase(it);
       }
     }
-    cv.notify_one();
+    posted();
   }
   bool inFlight() {  // a submission the core has heard of, its last completion not yet posted
     std::lock_guard l(m);
@@ -217,6 +227,31 @@ struct Engine::Inbox {
     std::lock_guard l(m);
     return q.empty() && early.empty() && stepping == 0;
   }
+};
+
+// Held by a pool task that posts an event while it still has a handle of the attempt's instance: from that event on the
+// core may count the attempt gone, and a product the instance names stays pinned until the thread is done. Nobody hears of
+// that, so an eviction waits for it (evictProducts). Made before the handle, so that it goes after it; begun just before
+// the post. A recording's hooks need none: their submission's last event comes after them, on the same thread.
+class Engine::LettingGo {
+ public:
+  explicit LettingGo(std::shared_ptr<Inbox> in) : in_(std::move(in)) {}
+  ~LettingGo() {
+    if (!begun_) return;
+    std::lock_guard l(in_->m);
+    if (!--in_->lettingGo) in_->letGo.notify_all();
+  }
+  LettingGo(const LettingGo&) = delete;
+  LettingGo& operator=(const LettingGo&) = delete;
+  void begin() {
+    if (std::exchange(begun_, true)) return;
+    std::lock_guard l(in_->m);
+    ++in_->lettingGo;
+  }
+
+ private:
+  const std::shared_ptr<Inbox> in_;
+  bool begun_ = false;
 };
 
 // ---- State --------------------------------------------------------------------------------------------------------
@@ -1269,6 +1304,9 @@ void Engine::failJob(JobId job, Failure f, const std::string& text) {
 std::uint64_t Engine::now() const { return inbox_->now(); }
 
 void Engine::post(Event e) { inbox_->post(std::move(e)); }
+void Engine::slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo) {
+  inbox_->postTakesUs = post.count(), inbox_->letGoTakesUs = letGo.count();
+}
 
 // ---- Threads --------------------------------------------------------------------------------------------------------
 
@@ -1805,6 +1843,10 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
 }
 
 void Engine::evictProducts() {
+  {
+    std::unique_lock l(inbox_->m);
+    inbox_->letGo.wait(l, [&] { return !inbox_->lettingGo; });
+  }
   reclaim();  // drop gone instances and passed generations before checking what is still pinned
   settleOver();
   Over over;
@@ -2406,6 +2448,7 @@ void Engine::execPool(const Effect& e) {
         p.refusal = Refusal::BeforeRecord;
         p.text = err;
       }
+      ctx = {}, inst.reset(), keep.reset(), frame.reset();  // the last access, as an instantiation's answer is
       post(p);
       return;
     }
@@ -2782,6 +2825,7 @@ void Engine::doRecord(const Effect& e) {
     post(r);
     return;
   }
+  LettingGo tail(inbox_);
   std::shared_ptr<const graph::Instance> inst;
   std::shared_ptr<gpu::Frame> frame;
   graph::InstanceContext ctx;
@@ -2811,6 +2855,7 @@ void Engine::doRecord(const Effect& e) {
   }
   if (!inst || !frame || e.unit >= inst->units.size()) {
     r.refusal = Refusal::Skipped;
+    tail.begin();
     post(r);
     return;
   }
@@ -3002,6 +3047,7 @@ void Engine::doRecord(const Effect& e) {
   if (placementWait) registerPlacement(e.req, placementWait);
   // The handoff, under the track's lock: Recorded, then what the hooks made before it, then direct posting. A hook of a
   // submission the core grants after Recorded waits on the lock, so none of its events can overtake the handoff.
+  tail.begin();  // the track has the instance too, and its lock is let go of last
   {
     std::lock_guard l(t->m);
     post(r);
@@ -3009,6 +3055,7 @@ void Engine::doRecord(const Effect& e) {
     t->held.clear();
     t->recordedPosted = true;
   }
+  Inbox::holdUp(inbox_->letGoTakesUs);
 }
 
 // Retain the refusal's own marks before publishing Recorded or Instantiated. With no new ticket, check those same
@@ -3079,6 +3126,7 @@ void Engine::doSubmit(const Effect& e) {
     }
   }
   if (s.refusal == Refusal::Skipped) {
+    tracks.clear();  // before every post here: the last access to an instance
     post(s);
     return;
   }
@@ -3128,6 +3176,7 @@ void Engine::doSubmit(const Effect& e) {
     }
     s.refusal = dev_.errorCount() != before ? Refusal::Counted : Refusal::Skipped;  // it carried nothing: copies stay
     s.text = refs.empty() ? "" : refs.front().recording->refusal();
+    tracks.clear();
     post(s);
     return;
   }
@@ -3147,6 +3196,7 @@ void Engine::doSubmit(const Effect& e) {
     tm.submitNs = submitNs;
     for (const auto& t : tracks) tm.units.push_back(t->key);
   }
+  tracks.clear();
   s.serial = serial;
   s.value = before;
   s.copies.swap(queuedCopies_);
