@@ -50,6 +50,7 @@ set(PALLADION_DIRECTORIES
   tests/fuzz                                        # C9
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
+  perf/tools/softeffects                            # C2 study: blurs kept on a coarse grid (on demand)
   perf                                              # K9
 )
 foreach(dir IN LISTS PALLADION_DIRECTORIES)
