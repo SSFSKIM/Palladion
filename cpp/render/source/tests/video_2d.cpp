@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "encoded.h"
+#include "keys.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
 #include "palladion/eval/scene.h"
@@ -145,6 +146,11 @@ class Counted final : public loop::JobSource {
   std::map<U, std::shared_ptr<const loop::RowHashes>> rows_;  // of the frames not delivered yet
 };
 
+// Only draws.py asks for more than one: a video here is what every built-in preset draws, one step.
+U shutter_steps() {
+  const char* steps = std::getenv("PLD_SHUTTER_STEPS");
+  return steps ? number(steps) : 1;
+}
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
                         bool passes) {
@@ -154,9 +160,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
-    // Only draws.py asks for more: a video here is what every built-in preset draws, one step.
-    const char* steps = std::getenv("PLD_SHUTTER_STEPS");
-    settings.shutter_steps = steps ? number(steps) : 1;
+    settings.shutter_steps = shutter_steps();
     require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (passes) rate::time_nodes(preset);
@@ -165,7 +169,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
          U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs, U ahead,
-         const std::string& overlay, source::Positions positions, rate::Pixels* pixels) {
+         const std::string& overlay, source::Positions positions, std::span<const ir::Hash> keys, rate::Pixels* pixels) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
@@ -206,7 +210,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, store,
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
-        measured ? positions : source::Positions::Frames, std::span<const ir::Hash>{}, rows_asked());
+        measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n), rows_asked());
     job.spec.streams.push_back({packaged->positions(), 0});
     if (measured) drawn = packaged->positions();
     job.source = packaged;
@@ -288,7 +292,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
             [[maybe_unused]] const std::filesystem::path& output, [[maybe_unused]] const std::string& mode,
             [[maybe_unused]] const ir::Hash& build, [[maybe_unused]] U pool, [[maybe_unused]] U window,
             [[maybe_unused]] U queueMs, [[maybe_unused]] U ahead, [[maybe_unused]] const std::string& overlay,
-            [[maybe_unused]] source::Positions positions, [[maybe_unused]] bool cold, [[maybe_unused]] bool two) {
+            [[maybe_unused]] source::Positions positions, [[maybe_unused]] std::span<const ir::Hash> keys, [[maybe_unused]] bool cold, [[maybe_unused]] bool two) {
 #ifdef PLD_LOOP_ENCODER
   constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
@@ -340,7 +344,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, store,
           graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions,
-          std::span<const ir::Hash>{}, rows_asked());
+          keys.empty() ? keys : keys.subspan(first, n), rows_asked());
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.
     const auto submit = [&](U id, U n, const std::filesystem::path& path, bool measured) {
@@ -483,6 +487,13 @@ int main(int argc, char** argv) try {
   const media::VideoFormat format{number(argv[4]), number(argv[5]), {U(grid.num()), U(grid.den())}};
   const U count = number(argv[3]);
   require(media::validate(format).empty() && count <= scene->duration(), "invalid video settings");
+  // The frames' keys, as the daemon has them before it draws: from another opened scene, so that the timed one is new to
+  // every frame, and before any clock starts.
+  std::vector<ir::Hash> keys;
+  if (positions == source::Positions::Runs) {
+    source::SceneWorkers planning(scene::OpenedScene::open_file(argv[1], diag));
+    keys = source::digests(planning, 0, count, shutter_steps());
+  }
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
@@ -501,9 +512,9 @@ int main(int argc, char** argv) try {
   require(d->facts().executor == (executor == "cpu" ? gpu::Executor::Cpu : gpu::Executor::Hardware), "unexpected executor");
   try {
     if (encoding)
-      encode(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, how.starts_with("cold"),
+      encode(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys, how.starts_with("cold"),
              how.ends_with("two"));
-    else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, pixels ? &*pixels : nullptr);
+    else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

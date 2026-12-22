@@ -1,15 +1,16 @@
 #include "palladion/ir/container.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <random>
 #include <system_error>
 
 #include <blake3.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "palladion/ir/hash.h"
@@ -174,16 +175,32 @@ std::vector<std::uint8_t> serialize_container(std::span<const std::uint8_t> ir,
 }
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path, std::string& error) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
+  int fd;
+  do fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  while (fd < 0 && errno == EINTR);
+  if (fd < 0) {
     error = "cannot open " + path.string();
     return std::nullopt;
   }
-  std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (in.bad()) {
-    error = "cannot read " + path.string();
-    return std::nullopt;
+  // The size is only where to begin: the file ends where a read returns nothing, so one that grows or shrinks
+  // meanwhile, or that has no size (a pipe), is what was read of it. The byte beyond it is for that last read.
+  struct stat st;
+  std::vector<std::uint8_t> bytes((::fstat(fd, &st) == 0 && st.st_size > 0 ? std::size_t(st.st_size) : 0) + 1);
+  std::size_t size = 0;
+  for (;;) {
+    if (size == bytes.size()) bytes.resize(std::max<std::size_t>(2 * size, 1 << 16));
+    const ssize_t n = ::read(fd, bytes.data() + size, std::min<std::size_t>(bytes.size() - size, 1 << 30));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      error = "cannot read " + path.string();
+      ::close(fd);
+      return std::nullopt;
+    }
+    if (n == 0) break;
+    size += static_cast<std::size_t>(n);
   }
+  ::close(fd);
+  bytes.resize(size);
   return bytes;
 }
 
