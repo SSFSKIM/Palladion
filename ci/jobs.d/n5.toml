@@ -41,6 +41,21 @@ cmake --build --preset release --target pld-n5-cpu-bench
 tools/measure build/release/bin/pld-n5-cpu-bench cost "$PALLADION_GATE_BLOBS"'''
 timeout = 20
 
+# On demand in a booked window: how many frames a second the CPU can hand
+# to a GPU over whole videos, described, drawn and copied for upload, by
+# one worker, by half of 16, by 16 on one video and by 16 on one each.
+[[job]]
+name = "n5-supply"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/n5-pairs.json"
+timed = true
+run = '''set -eu
+for height in 1080 2160; do
+  tools/measure build/release/bin/pld-n5-supply cost $height 16 3 "$PALLADION_GATE_BLOBS"/*.pldn
+done'''
+timeout = 40
+
 # Tile reuse over the three videos and the illustration: every changed
 # frame with reuse is the bytes of the frame drawn in full, with the kept
 # frame dropped now and then, and with every reused tile drawn as well and

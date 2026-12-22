@@ -330,3 +330,42 @@ two draws without segments taken for the same one, a comparison left out) each f
 thread and address sanitizers report nothing on the unit tests (three runs each) or on three videos
 with eight workers. An independent review found one gap in `Check`, a kept draw whose path comes back
 empty, now closed with its test. Not run: ARM, the L4.
+
+## What the CPU can supply
+
+`pld-n5-supply` runs whole videos through everything the CPU does for a frame before the GPU: each
+output frame is described from the package (`N1`); each that differs from the one before is drawn by
+P with kept outlines and reuse, and copied into plain memory standing for the upload ring. Frames
+start in order, at most 26 past the last one finished in order. It has no GPU, no scheduler and no
+writer. Threads work on one video together, or on one each (`apart`), which separates what they
+share from what the machine limits. The timed job is `n5-supply`.
+
+First run, `palladion-eng1` (8 cores, 16 hardware threads), with other sessions' work beside it (load
+10 to 14), medians of three laps. For direction only; thread counts above 8 suffer most from the load.
+
+| Video | frames, changed | frames a second: 1 thread | 8 | 16 | 16 apart | 4K: 1 | 8 | 16 |
+|---|---|---|---|---|---|---|---|---|
+| `linearity` | 2394, 1266 | 5,460 | 22,900 | 22,200 | 37,100 | 3,270 | 16,400 | 15,100 |
+| `projectile` | 3025, 2151 | 4,200 | 19,900 | 18,900 | 28,000 | 2,460 | 12,400 | 10,200 |
+| `recap` | 1439, 776 | 2,220 | 11,100 | 11,200 | 15,200 | 1,450 | 7,600 | 8,100 |
+| `illustration` | 360, 286 | 58 | 350 | 509 | 623 | 38 | 210 | 332 |
+
+Milliseconds a frame by stage at 1080p, alone and with 16 threads together. The first and third
+columns are per changed frame, the second per repeated frame:
+
+| Video | describe | describe, repeated | draw | upload copy | processor time per output frame |
+|---|---|---|---|---|---|
+| `linearity` | 0.065, 0.36 | 0.013, 0.025 | 0.26, 0.50 | 0.007, 0.011 | 0.18, 0.34 |
+| `projectile` | 0.075, 0.17 | 0.021, 0.044 | 0.23, 0.47 | 0.011, 0.021 | 0.23, 0.45 |
+| `recap` | 0.12, 0.31 | 0.036, 0.076 | 0.68, 1.46 | 0.013, 0.021 | 0.45, 0.84 |
+| `illustration` | 0.54, 1.04 | 0.071, 0.15 | 21.1, 35.0 | 0.11, 0.17 | 17.4, 24.6 |
+
+* **The maths videos pass the target of 3,000 frames a second**, by 3.7 to 7 times at 1080p and 2.7 to
+  5 times at 4K. Their 0.3 to 0.8 ms of processor time a frame compares with a budget of 5.3.
+* **Drawing is still the largest stage**, not describing, in all four.
+* **Sixteen threads give what eight do.** Two hardware threads share a core, and the load took part of
+  the rest. At 4K the upload copy grows from 0.035 to 0.27 ms on `projectile`, so there memory
+  limits too.
+* **Working on one video costs something as well**: 26 to 40% fewer frames than 16 apart at 1080p.
+  On `linearity` describing takes 2.6 times as long as apart, perhaps because a worker sees every 16th
+  frame and so meets each change anew; on the others about as long. Waiting for the window adds 0.14 to 0.27 ms a frame.
