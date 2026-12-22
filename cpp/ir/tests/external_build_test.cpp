@@ -35,8 +35,8 @@ using P = S::PropertyId;
 
 namespace {
 
-constexpr std::uint32_t kG = 3;  // G's node: after the root, the heartbeat and X
-constexpr std::uint32_t kK = 4;  // K's node, after G
+constexpr std::uint32_t kX = 2;  // X's node: after the root and the heartbeat
+constexpr std::uint32_t kG = 3;  // G's node, after X
 
 /// A scene's pieces, each a Marked or Unmarked StepClip on a tracker's Value with no step.
 struct Wire {
@@ -72,18 +72,13 @@ struct Wire {
 };
 
 /// A heartbeat [0, 5) [5, 10); X split at the cut, its second piece declaring G's value left; G
-/// tweened to `g_end` over the scene; with `knob`, a tracker K whose value is a runtime input.
-std::vector<std::uint8_t> scene(double g_end, bool knob = false) {
+/// tweened to `g_end` over the scene.
+std::vector<std::uint8_t> scene(double g_end) {
   Wire w;
   et::Package& s = w.s;
   const auto hb = w.tracker(true, "(bake heartbeat)"), x = w.tracker(false, "X"), g = w.tracker(false, "G");
+  EXPECT_EQ(x, kX);
   EXPECT_EQ(g, kG);
-  if (knob) {
-    const auto k = w.tracker(false, "K");
-    EXPECT_EQ(k, kK);
-    s.pkg->composition->nodes[k]->properties.clear();
-    s.base(k, P::Value, et::expr({s.slider("knob").id, s.b.constant(0).id}));
-  }
   s.tween(g, P::Value, w.span(0, 10), et::constant({0, 0}), et::constant({g_end, 0}));
   auto r = std::make_unique<S::ReadT>();
   r->node = g;
@@ -287,22 +282,22 @@ TEST(ExternalBuild, ARecordOfTwoTracksDoesNotReplayOnTheirSwap) {
 }
 
 TEST(ExternalBuild, ASessionWithARefusedQueryDoesNotReplay) {
-  // The last call queries K, whose value is a runtime input: the stage refuses the query and the
+  // The last call queries X, the value it is asked to write: the stage refuses the query and the
   // build; the builder falls back (value_or) and replies writes anyway. Its record must not
   // rebuild the package: the refused call is recorded as a terminal refusal, and the replay
   // refuses there by name.
-  struct Knob final : ev::StepCallout {
+  struct Asks final : ev::StepCallout {
     Fake fake;
     ev::StepReply call(const ev::StepRequest& r, ev::StepQuery& q) override {
       if (r.frame == 10)
-        (void)q.query({kK, S::ReadChannel::Property, P::Value, 0, 0xFFFFFFFFu}, ev::ReadState::Shown).value_or(-1);
+        (void)q.query({kX, S::ReadChannel::Property, P::Value, 0, 0xFFFFFFFFu}, ev::ReadState::Shown).value_or(-1);
       return fake.call(r, q);
     }
   } builder;
-  const auto wire = scene(10, true);
+  const auto wire = scene(10);
   const Recorded live = record_build(wire, builder);
   EXPECT_TRUE(live.package.empty());
-  EXPECT_TRUE(live.d.contains("RUNTIME_INPUT_IN_BAKED_SINK"));
+  EXPECT_TRUE(live.d.contains("STEP_EXTERNAL_REFUSED"));
   ASSERT_FALSE(live.calls.empty());
   EXPECT_EQ(live.calls.back().request.frame, 10);
   EXPECT_EQ(live.calls.back().reply.kind, ev::StepReply::Kind::Refusal);

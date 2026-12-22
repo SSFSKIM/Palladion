@@ -534,4 +534,22 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts)
   register_variant(r, gpu::DeviceClass::AppleTile, storage, counts);
 }
 
+void register_parallel_tail32(graph::Registry& r, CountLinks counts) {
+  for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    const auto* base = r.implementation("engine.view3d", view_implementation(cls, counts));
+    if (!base) throw std::logic_error("parallel32 needs the matching view3d lists");
+    auto member = *base;
+    member.group = base->group_id();
+    member.id += ".parallel32";
+    auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(FirstTail));
+    auto& modules = member.exec.modules;
+    const auto it = std::ranges::find(modules, pipeline.module);
+    if (it == modules.end()) throw std::logic_error("missing view3d tail module");
+    pipeline.module = *it = shaders::view_tail_parallel32();
+    pipeline.label = "view3d.tail.parallel32";
+    std::string error;
+    if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
+  }
+}
+
 }  // namespace palladion::render::view3d

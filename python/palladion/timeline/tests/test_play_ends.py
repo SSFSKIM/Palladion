@@ -254,7 +254,10 @@ ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(UNDONE))
 
 
 def _play(case: str):
-    s = Scene(fps=10)
+    # The release drops the first of two disjoint paint writes. Keep
+    # that record on its historical clock; test_settled_cut checks both
+    # writes against the native package.
+    s = Scene(fps=10, frame_clock="manim" if case == "two_paint_writers_keys_differ" else "exact")
     o = _Objects()
     s.add(o.a, o.b, o.c, o.line, o.dot, o.path, o.f)
     before = {n: _reads(getattr(o, n), n) for n in NAMES}

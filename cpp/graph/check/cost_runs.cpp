@@ -28,6 +28,8 @@
 #include "arms.h"
 #include "calibrate_filter.h"
 #include "stamp_gaps.h"
+#include "graph_open.h"
+#include "take.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -65,9 +67,9 @@ class GraphCostRuns : public ::testing::TestWithParam<std::pair<std::uint32_t, s
 };
 
 TEST_P(GraphCostRuns, BandedAgainstWhole) {
-  gpu::DeviceOptions o = testkit::options();
+  gpu::DeviceOptions o = graphCheckOptions();
   o.submissionTiming = true;
-  PLD_GPU_OPEN(d, o);
+  PLD_GRAPH_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";
   const std::uint32_t w = GetParam().first, h = GetParam().second;
@@ -95,14 +97,27 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
       for (std::uint32_t round = 0; round < kRounds; ++round)
         for (Lowering& l : ls) {
           const check::Run r = run_of(ch, "cost.runs." + ch.name + "." + l.name, w, h, l.tuning);
-          Outcome out = execute(&l == &ls[0] ? reference : ex, r);
-          ASSERT_EQ(out.error, "") << r.name;
+          // One timed sample (take.h): its span (gpu_span_ns) includes the next unit's admission, so one that waited for
+          // room is void and re-taken; one that failed, or ran no segment, or left one without a GPU interval, fails
+          // by name at once and enters no figure.
+          const Taken<Outcome> taken = take<Outcome>(r.name, [&](std::uint64_t& waits) {
+            Outcome o = execute(&l == &ls[0] ? reference : ex, r);
+            waits = o.room_waits;
+            if (!o.error.empty()) return Measured<Outcome>::failed(r.name + ": " + o.error);
+            if (!o.segments_run) return Measured<Outcome>::failed(r.name + ": no segment ran");
+            if (o.segments_timed != o.segments_run)
+              return Measured<Outcome>::failed(r.name + ": " + std::to_string(o.segments_run - o.segments_timed) +
+                                               " submitted segment(s) without a GPU interval");
+            return Measured<Outcome>::ok(std::move(o));
+          });
+          if (taken.voided)
+            std::printf("graph-cost runs %s: %u timed sample(s) voided (its frames waited for room), re-taken\n",
+                        r.name.c_str(), taken.voided);
+          ASSERT_TRUE(taken.value) << taken.error;
+          Outcome out = *taken.value;
           if (&l == &ls[0]) {
             EXPECT_TRUE(out.runs.empty() && !out.time_cuts) << r.name << ": the whole lowering was cut";
           }
-          ASSERT_GT(out.segments_run, 0u) << r.name;
-          ASSERT_EQ(out.segments_timed, out.segments_run)
-              << r.name << ": " << out.segments_run - out.segments_timed << " submitted segment(s) without a GPU interval";
           l.gpu.push_back(out.gpu_ns);
           l.span.push_back(out.gpu_span_ns);
           l.record.push_back(out.record_ms);
@@ -154,7 +169,7 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
 // TimestampsAgainstEstimates runs the same arm under validation, where it only records.
 TEST(GraphCost, TimestampsAgainstEstimates) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     std::string e;
@@ -171,7 +186,7 @@ TEST(GraphCost, TimestampsAgainstEstimates) {
 // (time_each_dispatch, `timed`), dispatch_times, and Metal's per-commit feedback times through testkit::commitTimes.
 TEST(GraphCost, StampGaps) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   {
     std::string e;
     const std::optional<Exec> base = make_exec(*d, true, {}, &e);
@@ -191,7 +206,7 @@ TEST(GraphCost, StampGaps) {
 // the two submission forms. The diagnostic job runs no sweep or fit. It writes no Cost: the coordinator names the run kinds.cpp takes.
 TEST(GraphCost, CalibrateFilter) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  PLD_GPU_OPEN(d, testkit::options());
+  PLD_GRAPH_OPEN(d, graphCheckOptions());
   {
     std::string e;
     const std::optional<Exec> base = make_exec(*d, true, {}, &e);

@@ -65,8 +65,7 @@ std::vector<std::uint8_t> serialize(const Graph& graph);
 
 /// What validation learns about every node of a valid graph.
 struct NodeFacts {
-  bool has_time = false;           // binding times (root I2), transitive
-  bool has_runtime_input = false;
+  bool has_time = false;           // its binding time (root I2: Constant or Time), transitive
   bool has_read = false;           // reads another node (a Read leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
@@ -76,9 +75,8 @@ struct NodeFacts {
 /// Checks a whole graph against the operation table: known ops, operand counts and
 /// order, types, loop structure (state counts and types, LoopState indices within
 /// every loop whose body holds them, a trip count below 2^24 so f32 counts it
-/// exactly), and RuntimeInput slots below `input_count`. On failure `error` names
-/// the first offending node and the result is empty.
-std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, std::string& error);
+/// exactly). On failure `error` names the first offending node and the result is empty.
+std::vector<NodeFacts> validate(const Graph& graph, std::string& error);
 
 /// The node's own shape, checked before anything follows its operands: a known op;
 /// a loop's operands in `args` (m initial values, m updates) and none in a, b, c;
@@ -100,7 +98,6 @@ class Builder {
   E boolean(bool v);
   E time();
   E param(std::uint32_t i);
-  E runtime_input(std::uint32_t slot);
   /// A read of another node (C3 AD6): entry `index` of Composition.reads.
   E read(std::uint32_t index);
   /// Component `component` of `table` at `x`, the table bound as resource `resource`
