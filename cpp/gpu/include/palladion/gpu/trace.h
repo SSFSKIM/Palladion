@@ -99,6 +99,12 @@ public:
     // A surface of these planes, or why it was refused (a Wait's ticket is what to pass to the surface budget's
     // whenRoom; a plane DeviceFacts::msaa does not state is a Never, named in `what`).
     detail::SurfaceAnswer surface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf = {});
+    // A surface over memory another API owns (Core::importSurface), of identity `key` and `bytes`: this device makes
+    // nothing for it. The planes over such memory now alive, retired ones included until the reclaim step frees them;
+    // and whether the device takes any (true: the default).
+    detail::SurfaceAnswer importSurface(uint64_t key, uint64_t bytes, std::vector<PlaneDesc> planes, std::string label);
+    uint64_t importedPlanes() const;
+    void takeImports(bool);
 
     // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;

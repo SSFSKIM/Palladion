@@ -13750,6 +13750,162 @@ TEST(Surface, IsGivenOnlyAfterCompletionAndIsWrittenAgainWhenItWasNot) {
     EXPECT_EQ(s->state(), SurfaceState::Free);
 }
 
+// The planes of an encoder's 4:2:0 surface.
+std::vector<PlaneDesc> nv12Planes(uint32_t w = 16, uint32_t h = 16) {
+    std::vector<PlaneDesc> p(2);
+    p[0].texture.format = Format::R8Unorm, p[0].texture.width = w, p[0].texture.height = h;
+    p[1].texture.format = Format::RG8Unorm, p[1].texture.width = w / 2, p[1].texture.height = h / 2;
+    for (PlaneDesc& x : p) x.texture.usage = kTexStorage;
+    return p;
+}
+
+// Memory another API owns, imported as a surface (import.h): one surface a memory, in whatever state it is, charged to
+// the surface budget while it lives.
+TEST(Surface, AnImportIsOneSurfaceAMemoryThroughAFrameAndItsConsumer) {
+    Fixture f;
+    Budget& b = f.d().surfaceBudget();
+    auto import = [&](uint64_t key) { return f.t->importSurface(key, 5000, nv12Planes(), "import"); };
+    auto a = import(7).surface;
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->state(), SurfaceState::Free);
+    EXPECT_EQ(b.used(), 5120u) << "its bytes, 256-byte aligned";
+    EXPECT_EQ(import(7).surface, a);
+    EXPECT_NE(import(8).surface, a);  // let go at once
+    EXPECT_EQ(b.used(), 5120u);
+    Builder g;
+    std::vector<uint32_t> slots;
+    for (const PlaneDesc& p : nv12Planes())
+        slots.push_back(g.surface(p.texture.format, p.texture.width, p.texture.height)),
+            g.slot(slots.back()).texture.usage = kTexStorage;
+    g.compute({{slots[0], W, kStageCompute}, {slots[1], W, kStageCompute}});
+    g.handOff({slots[0], slots[1]});
+    const PassGraph graph = g.build();
+    const Bindings bind{{{nullptr, 0, a, 0}, {nullptr, 0, a, 1}}};
+    for (int round = 0; round < 2; ++round) {
+        auto frame = f.admit(1 * KiB, 0, 0, 0, {a});
+        ASSERT_TRUE(frame);
+        EXPECT_EQ(import(7).surface, a);
+        auto r = f.record(frame, graph, bind);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        f.submitAll(r);
+        f.t->completeAll();
+        EXPECT_TRUE(a->give());
+        frame->release();
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {a}}).frame) << "its consumer holds it";
+        EXPECT_EQ(import(7).surface, a);
+        EXPECT_TRUE(a->released());
+    }
+    EXPECT_EQ(b.used(), 5120u);
+}
+
+// The end of an import lets go of its textures and gives the device no memory: none was the device's.
+TEST(Surface, AnImportEndsFreeingNoMemoryAndItsMemoryIsImportedAnew) {
+    Fixture f;
+    Budget& b = f.d().surfaceBudget();
+    const uint64_t live = f.t->liveBytes();
+    auto a = f.t->importSurface(7, 5000, nv12Planes(), "first").surface;
+    ASSERT_TRUE(a);
+    a.reset();
+    EXPECT_EQ(b.used(), 0u);
+    // Again before the first one's planes are let go: a surface of its own.
+    a = f.t->importSurface(7, 5000, nv12Planes(), "second").surface;
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->state(), SurfaceState::Free);
+    EXPECT_EQ(f.t->importedPlanes(), 4u);
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_EQ(r.freed() + r.speculativeBytes, 0u);
+    EXPECT_EQ(f.t->importedPlanes(), 2u);
+    EXPECT_EQ(f.t->importSurface(7, 5000, nv12Planes(), "third").surface, a);
+    EXPECT_EQ(f.t->liveBytes(), live);
+    a.reset();
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->importedPlanes(), 0u);
+    EXPECT_EQ(f.t->liveBytes(), live);
+}
+
+TEST(Surface, AnImportIsRefusedByItsBudgetOrByName) {
+    DeviceOptions o;
+    o.budgets.surface = 8 * KiB;
+    Fixture f(DeviceClass::AppleTile, o);
+    Budget& b = f.d().surfaceBudget();
+    const auto big = f.t->importSurface(1, 8 * KiB + 1, nv12Planes(), "big");
+    EXPECT_FALSE(big.surface);
+    EXPECT_TRUE(big.refused.never());
+    f.t->takeImports(false);
+    const auto odd = f.t->importSurface(1, 4 * KiB, nv12Planes(), "odd");
+    EXPECT_FALSE(odd.surface);
+    EXPECT_TRUE(odd.refused.never());
+    EXPECT_EQ(odd.what, "surface 'odd' plane 0: the test refuses it");
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    f.t->takeImports(true);
+    auto held = f.t->importSurface(1, 8 * KiB, nv12Planes(), "held").surface;
+    ASSERT_TRUE(held);
+    const auto wait = f.t->importSurface(2, 4 * KiB, nv12Planes(), "waits");
+    EXPECT_FALSE(wait.surface);
+    ASSERT_EQ(wait.refused.state(), Refusal::State::Wait);
+    EXPECT_EQ(wait.refused.obstacle(), RoomObstacle::Budget);
+    int called = 0;
+    ASSERT_TRUE(b.whenRoom(wait.refused.ticket(), [&] { ++called; }));
+    held.reset();
+    EXPECT_EQ(called, 1);
+    EXPECT_TRUE(f.t->importSurface(2, 4 * KiB, nv12Planes(), "served").surface);
+}
+
+// Two calls that import one memory at once get one surface, charged once; what the other made is let go.
+TEST(Surface, ImportsOfOneMemoryAtOnceAreOneSurface) {
+    for (int round = 0; round < 200; ++round) {
+        Fixture f;
+        std::shared_ptr<Surface> got[2];
+        std::atomic<int> ready{0};
+        std::vector<std::thread> threads;
+        for (int k = 0; k < 2; ++k)
+            threads.emplace_back([&, k] {
+                ++ready;
+                while (ready.load() < 2) std::this_thread::yield();
+                got[k] = f.t->importSurface(7, 5000, nv12Planes(), "both").surface;
+            });
+        for (auto& t : threads) t.join();
+        ASSERT_TRUE(got[0]);
+        ASSERT_EQ(got[0], got[1]);
+        ASSERT_EQ(f.d().surfaceBudget().used(), 5120u);
+        EXPECT_TRUE(f.d().reclaim());
+        ASSERT_EQ(f.t->importedPlanes(), 2u);
+    }
+}
+
+// A surface ending while its memory is imported again leaves the new one's entry: the next import finds it. A third
+// thread keeps the device's lock busy, so that the end waits for it with the last reference gone.
+TEST(Surface, AnImportStaysFoundWhileAnEarlierOneOfItsMemoryEnds) {
+    Fixture f;
+    std::shared_ptr<Surface> ending = f.t->importSurface(7, 5000, nv12Planes(), "round").surface;
+    std::atomic<bool> done{false};
+    std::thread busy([&] {
+        while (!done.load()) (void)f.d().surfaceBudget().used();
+    });
+    bool found = true;
+    for (int round = 0; round < 1000 && found; ++round) {
+        std::shared_ptr<Surface> next;
+        std::atomic<int> ready{0};
+        auto together = [&] {
+            ++ready;
+            while (ready.load() < 2) {}
+        };
+        std::thread t([&] {
+            together();
+            next = f.t->importSurface(7, 5000, nv12Planes(), "round").surface;
+        });
+        together();
+        ending.reset();
+        t.join();
+        found = next && f.t->importSurface(7, 5000, nv12Planes(), "round").surface == next;
+        EXPECT_TRUE(found) << "round " << round;
+        ending = std::move(next);
+    }
+    done = true;
+    busy.join();
+}
+
 TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {
     Fixture f;
     auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
