@@ -1,11 +1,14 @@
-// What keeps a film's frames from being drawn twice, and what it costs: the same frames through the loop with learned sizes
-// asked for as they are, with the engine's own margin on them (EngineOptions::capacityMargin), and with the margin and
-// views that count every link asked for (view3d::CountLinks::Requested: a first try that overflows several pools reports
-// them all). Each run's engine has learned nothing.
+// What keeps a film's frames from being drawn twice, and what it costs: the same frames through the loop, with one thing
+// more in each arm. Each run's engine has learned nothing.
+//   bare:   learned sizes asked for as they are, and a window that opens at the first frame's first retry
+//   spare:  the engine's own margin on learned sizes (EngineOptions::capacityMargin)
+//   window: a window that opens once the first frame is clean (Config::firstAlone), as the engine runs
+//   early:  views that count every link asked for (view3d::CountLinks::Requested), so that a first try that overflows
+//           several pools reports them all
 //   pld-source-spare PACKAGE|w3d FIRST COUNT WIDTH HEIGHT STEPS check|time [LAPS]
-// `check` hashes every frame and compares bytes, and the frame keys of the first two (the third is another
-// implementation, so another preset); PALLADION_GPU_EXECUTOR=lavapipe runs it on the CPU. `time` takes the three in
-// turn, in every order, for LAPS laps (6), with no validation and nothing read back but by the sink. `w3d` is the synthetic
+// `check` hashes every frame and compares bytes, and the frame keys but for `early`, which is another implementation and
+// so another preset; PALLADION_GPU_EXECUTOR=lavapipe runs it on the CPU. `time` takes the arms in turn, each as often in
+// each place, for LAPS laps (8), with no validation and nothing read back but by the sink. `w3d` is the synthetic
 // 3D shot (perf/tools/w3d) with its camera, movers and overlay moving. One line a run; the last ones are medians.
 #include <algorithm>
 #include <chrono>
@@ -18,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fixed_store.h"
@@ -151,15 +155,18 @@ struct Arm {
   const char* name;
   loop::EngineJob base;
   U margin;
+  loop::Mutation rule = loop::Mutation::None;
 };
 struct Run {
   std::size_t arm = 0;
   std::vector<Frame> frames;
   std::set<U> again;             // positions drawn more than once
+  std::map<std::string, U> why;  // of their redraws, by the size that was too small
   std::set<std::string> folds;   // the composite's members that ran
   Bytes frame = 0, most = 0;     // a frame's reservation as first made: the mean, the largest
   Bytes held = 0;                // the frame budget's most use, seen at a submission
   double fps = 0;
+  std::vector<double> at;        // when each frame was delivered, in ms from the job's start
 };
 
 class Film {
@@ -183,18 +190,24 @@ class Film {
     Run out;
     out.arm = at;
     out.frames.resize(count);
+    out.at.resize(count);
+    Clock::time_point start;
     std::mutex m;
     Bytes sum = 0;
     std::map<U, U> made;
+    std::map<U, std::map<graph::CapacityId, Bytes>> asked;  // by position, what its own draws have shown it needs
     loop::EngineOptions options;
     options.core.residentLimit = residents;
     options.capacityMargin = arm.margin;
+    options.core.mutation = arm.rule;
     options.onInstance = [&](loop::JobId, U pos, bool, const graph::Instance& i) {
       Bytes charge = 0;
       for (const graph::Unit& u : i.units) charge += device.frameCharge(u.reservation);
       std::lock_guard l(m);
       if (++made[pos] > 1) out.again.insert(pos);
       else sum += charge, out.most = std::max(out.most, charge);
+      for (const auto& [id, demand] : i.demands)
+        if (std::exchange(asked[pos][id], demand) != demand) ++out.why[id.role];
       for (const graph::Work& w : i.works)
         if (const auto& id = w.implementation; id.contains("composite")) out.folds.insert(id);
     };
@@ -208,6 +221,7 @@ class Film {
     raw.format = {width, height, {30, 1}};
     raw.deliver = [&](U at, std::span<const std::uint8_t> bytes) {
       if (at >= count) return false;
+      out.at[at] = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
       if (hash) out.frames[at].bytes = ir::blake3(bytes);
       return true;
     };
@@ -219,7 +233,7 @@ class Film {
     job.spec.streams.push_back({count, 0});
     job.source = source(arm.base, store);
     job.sinks.push_back(std::make_shared<Keyed>(std::move(sink), out.frames));
-    const auto start = Clock::now();
+    start = Clock::now();
     engine.add(std::move(job));
     const bool ended = engine.wait(1, 3600s);
     out.fps = count / std::chrono::duration<double>(Clock::now() - start).count();
@@ -230,12 +244,15 @@ class Film {
     require(engine.failure(1) == loop::Failure::None, engine.failureText(1));
     require(!device.errorCount(), "GPU errors");
     out.frame = sum / count;
-    std::string folds, again;
+    std::string folds, again, short_of;
     for (const std::string& id : out.folds) folds += " " + id;
     for (const U pos : out.again) again += (again.empty() ? "" : ",") + std::to_string(pos);
-    std::printf("spare arm=%s frames=%u again=%zu fps=%.3f frame_B=%llu most_B=%llu held_B=%llu folds=%s at=%s\n", arm.name, count,
+    for (const auto& [role, n] : out.why) short_of += (short_of.empty() ? "" : ",") + role + ":" + std::to_string(n);
+    std::printf("spare arm=%s frames=%u again=%zu fps=%.3f frame_B=%llu most_B=%llu held_B=%llu folds=%s first_ms=%.0f 8th_ms=%.0f "
+                "short_of=%s again_at=%s\n", arm.name, count,
                 out.again.size(), out.fps, (unsigned long long)out.frame, (unsigned long long)out.most,
-                (unsigned long long)out.held, folds.c_str() + !folds.empty(), again.c_str());
+                (unsigned long long)out.held, folds.c_str() + !folds.empty(), out.at.front(),
+                out.at[std::min(count, 8u) - 1], short_of.c_str(), again.c_str());
     std::fflush(stdout);
     return out;
   }
@@ -248,7 +265,7 @@ int main(int argc, char** argv) try {
   const std::string what = argv[1], mode = argv[7];
   require(mode == "check" || mode == "time", "check or time?");
   const bool check = mode == "check";
-  const U steps = number(6), laps = argc == 9 ? number(8) : check ? 1 : 6;
+  const U steps = number(6), laps = argc == 9 ? number(8) : check ? 1 : 8;
   std::string why;
   gpu::DeviceOptions options;
   options.validation = check;
@@ -265,7 +282,9 @@ int main(int argc, char** argv) try {
     const auto base = [&](view3d::CountLinks counts) { return prepare(*device, film.width, film.height, steps, build, counts); };
     const loop::EngineJob today = base(view3d::CountLinks::Granted);
     const U margin = loop::EngineOptions{}.capacityMargin;
-    film.arms = {{"bare", today, 0}, {"spare", today, margin}, {"early", base(view3d::CountLinks::Requested), margin}};
+    constexpr auto kAtRetry = loop::Mutation::WindowOpensAtRetry;
+    film.arms = {{"bare", today, 0, kAtRetry}, {"spare", today, margin, kAtRetry}, {"window", today, margin},
+                 {"early", base(view3d::CountLinks::Requested), margin}};
   }
   if (what == "w3d") {
     film.shot = std::make_shared<const perf::w3d::Workload>(perf::w3d::Options{.frames = 417, .steps = steps});
@@ -286,25 +305,27 @@ int main(int argc, char** argv) try {
   }
   const Bytes residents = store->seal();
   std::vector<Run> runs;
-  if (!check) film.run(1, false, store, residents);  // the device's own warm-up, not counted
-  std::vector<std::size_t> order{0, 1, 2};
-  for (U lap = 0; lap < laps; ++lap, std::ranges::next_permutation(order))
-    for (const std::size_t arm : order) runs.push_back(film.run(arm, check, store, residents));
+  if (!check) film.run(2, false, store, residents);  // the device's own warm-up, not counted
+  for (U lap = 0; lap < laps; ++lap)  // four laps: every arm in every place, and after every other arm
+    for (const std::size_t arm : {0, 1, 3, 2}) runs.push_back(film.run((arm + lap) % 4, check, store, residents));
   U bytes = 0, keys = 0;
   for (const Run& r : runs)
     for (U k = 0; k < film.count; ++k) {
       bytes += r.frames[k].bytes != runs.front().frames[k].bytes;
-      keys += r.arm != 2 && r.frames[k].key != runs.front().frames[k].key;
+      keys += r.arm != 3 && r.frames[k].key != runs.front().frames[k].key;
     }
   for (std::size_t arm = 0; arm < film.arms.size(); ++arm) {
-    std::vector<double> fps;
+    std::vector<double> fps, eighth;
     std::size_t again = 0;
     for (const Run& r : runs)
-      if (r.arm == arm) fps.push_back(r.fps), again += r.again.size();
-    std::ranges::sort(fps);
-    const std::size_t n = fps.size();
-    std::printf("spare median arm=%s laps=%zu fps=%.3f again=%.1f of %u\n", film.arms[arm].name, n,
-                (fps[(n - 1) / 2] + fps[n / 2]) / 2, double(again) / double(n), film.count);
+      if (r.arm == arm) fps.push_back(r.fps), eighth.push_back(r.at[std::min(film.count, 8u) - 1]), again += r.again.size();
+    const auto median = [](std::vector<double>& v) {
+      std::ranges::sort(v);
+      return (v[(v.size() - 1) / 2] + v[v.size() / 2]) / 2;
+    };
+    const double n = double(fps.size());
+    std::printf("spare median arm=%s laps=%.0f fps=%.3f 8th_ms=%.0f again=%.1f of %u\n", film.arms[arm].name, n, median(fps),
+                median(eighth), double(again) / n, film.count);
   }
   if (check) std::printf("spare bytes differ in %u frames\n", bytes);
   std::printf("spare keys differ in %u frames\n", keys);

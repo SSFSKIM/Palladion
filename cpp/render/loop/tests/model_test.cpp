@@ -356,8 +356,8 @@ TEST(Model, TwoJobsShareOneDevice) {
 }
 
 // first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
-// next one begins at its verdict. An overflow of the first, whose retry then goes beside the second, and an edit that
-// arrives at any point, before that verdict too, find the same end.
+// next one begins at its clean verdict. An overflow of the first, whose retry goes alone too, and an edit that arrives at
+// any point, before that verdict too, find the same end.
 WorldConfig firstAlone(bool edit) {
   WorldConfig w = world(edit ? "first-alone/edit" : "first-alone/overflow", 2);
   w.core.firstAlone = true;
@@ -381,6 +381,7 @@ TEST(Model, AStreamsFirstPositionStartsAlone) {
 }
 TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
 TEST(Mutant, WindowOpensAtSubmit) { expectRed(firstAlone(false), Mutation::WindowOpensAtSubmit, "window:"); }
+TEST(Mutant, WindowOpensAtRetry) { expectRed(firstAlone(false), Mutation::WindowOpensAtRetry, "window:"); }
 
 // frame-waits (Config::mastersAhead, the engine's setting): frames of 3 against a T_q of 4, so that T_q alone sends one
 // at a time. One waits behind the one that runs, and never two (three); a copy goes ahead likewise, one of 5 alone (copy);

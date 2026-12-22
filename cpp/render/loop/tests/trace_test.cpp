@@ -3154,8 +3154,9 @@ TEST(TraceLoop, TheDefaultWindowFollowsThePool) {
   }
 }
 
-// At any window a job's first position goes alone until its verdict: while it is described, made and drawn, no later one
-// begins. So a scene whose sizes nobody has learned loses one frame to them, and not the window's.
+// At any window a job's first position goes alone until its clean verdict: while it is described, made and drawn, no later
+// one begins. A frame can overflow more than once, each time by a pool that the one before hid. So a scene whose sizes
+// nobody has learned loses one frame to them, and not the window's.
 TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
   struct Logged final : JobSource {
     std::shared_ptr<JobSource> of;
@@ -3169,16 +3170,16 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     SCOPED_TRACE(window);
     std::mutex m;
     std::vector<std::uint32_t> began, byThen;  // the positions described, in order: all, and by the first frame's end
+    std::uint32_t draws = 0;                   // of the first frame
     ShotRig w;
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
       Decision d;
       if (segs.front().pos) return d;
       std::this_thread::sleep_for(20ms);  // an open window would be described meanwhile
       std::lock_guard l(m);
-      if (!byThen.empty()) return d;
       byThen = began;
-      d.overflow = true;
-      d.scale = 64;
+      d.overflow = draws < 2;
+      d.scale = 64 << draws++;
       return d;
     };
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
@@ -3193,6 +3194,7 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     w.r.engine->add(std::move(j));
     w.delivered(1, *sink, 40);
     std::lock_guard l(m);
+    EXPECT_EQ(draws, 3u);
     EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
     EXPECT_EQ(began.size(), 40u);
   }

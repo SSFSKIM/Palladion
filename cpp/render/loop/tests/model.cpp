@@ -2792,10 +2792,10 @@ void World::apply(Core& core, const Action& a) {
       if (cfg.core.firstAlone && violation.empty())
         for (const Effect& x : out) {
           if (x.kind != Effect::Kind::Describe) continue;
-          const auto [head, phase, rounds] = core.head(x.stream);
+          const auto [head, phase] = core.head(x.stream);
           std::uint32_t& begun = begunTo[x.stream];
-          if (x.pos && !head && !begun && rounds < 2 && (phase < Phase::Final || phase > Phase::Committed)) {
-            violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is judged";
+          if (x.pos && !head && !begun && (phase < Phase::Final || phase > Phase::Committed)) {
+            violation = "window: position " + std::to_string(x.pos) + " begins before the first of its stream is clean";
             break;
           }
           begun = std::max(begun, x.pos);
