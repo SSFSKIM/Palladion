@@ -549,6 +549,21 @@ def test_a_layout_items_scale_is_about_its_centre_in_its_slots_coordinates() -> 
     np.testing.assert_allclose(r.points(a, 15), centre + 1.5 * (start - centre), atol=1e-9)
 
 
+def test_a_members_line_is_put_on_new_ends_through_its_owners_frame() -> None:
+    from palladion.geometry import Line
+
+    line = Line(C.LEFT, C.RIGHT)
+    box = Box(line)
+    box.scale(2.0, about_point=C.ORIGIN).rotate(0.3, about_point=C.ORIGIN).shift(0.5 * C.RIGHT)
+    s = _scene(box)
+    s.timeline = line.animate(rate_func=linear, key="ends").put_start_and_end_on(C.DOWN, C.UP)
+    r = Run(s, [box, line], ["ends"])
+    first = r.points(line, 0)[[0, -1]]
+    for k in (12, 30):
+        np.testing.assert_allclose(r.points(line, k)[[0, -1]],
+                                   (1 - k / 30) * first + k / 30 * np.array([C.DOWN, C.UP]), atol=1e-9)
+
+
 # -- the engine --------------------------------------------------------------------------------------
 def test_the_engine_scales_a_member_through_its_owners_frame(pld_ir) -> None:
     """The proof that the engine honours an animated member's node and the captured

@@ -2036,19 +2036,6 @@ def test_a_line_and_an_arced_line_take_put_start_and_end_on() -> None:
         ln.animate.put_start_and_end_on(C.DOWN, C.UP)
 
 
-def test_a_lines_ends_inside_an_owner_are_refused_until_its_owners_frame_is_taken() -> None:
-    from palladion.core import Group as CoreGroup
-
-    ln = _geometry_line(C.LEFT, C.RIGHT)
-    owner = M.Owner(CoreGroup(), ln)
-    owner.node.translation = (0.5, 0.0, 0.0)
-    s = TL.Scene(fps=30)
-    s.add(owner)
-    s.timeline = TL.Sequential(ln.animate.put_start_and_end_on(C.DOWN, C.UP))
-    with pytest.raises(NotImplementedError, match="drawn inside another's"):
-        s.to_wire()
-
-
 @pytest.mark.parametrize("order", ["warp first", "warp after"])
 def test_put_start_and_end_on_after_a_warp_of_the_line_is_refused(order) -> None:
     """The ends are read from the line's own points: a geometry writer before the chain (a

@@ -389,11 +389,11 @@ class FadeTransformPieces(FadeTransform):
 
 
 def _draws(h) -> bool:
-    """Whether `h` has points its own node draws (a rigid owner's points are its members',
-    which its node only carries: they are ghosted as the members)."""
+    """Whether `h` has points its own node draws (a rigid owner's or a layout container's
+    points are its members', which its node only carries: they are ghosted as the members)."""
     from palladion.core import Group as CoreGroup
 
-    return bool(h._has_own_points()) and not isinstance(h.node, CoreGroup)
+    return bool(h._has_own_points()) and not isinstance(h.node, CoreGroup) and not getattr(h, "LAYS_OUT", False)
 
 
 def _family(members: list[tuple]) -> list[tuple]:
