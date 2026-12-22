@@ -234,13 +234,74 @@ bool same_bits(const std::unique_ptr<T>& a, const std::unique_ptr<T>& b) {
 // What same_draw compares: every member a canonical encoding of a Draw2D holds
 // (static_path_test.cpp checks the schema's fields against this list).
 static_assert(S::Geometry2D::MAX == S::Geometry2D::InlinePath, "same_draw: a new Geometry2D member");
-static_assert(S::Paint2D::MAX == S::Paint2D::SolidPaint, "same_draw: a new Paint2D member");
+static_assert(S::Paint2D::MAX == S::Paint2D::RadialPaint, "same_draw: a new Paint2D member");
+
+bool same_gradient(const S::GradientPaintT* a, const S::GradientPaintT* b) {
+  if (!a || !b || !a->stops != !b->stops) return a == b;
+  if (a->stops) {
+    const S::GradientStopsT &x = *a->stops, &y = *b->stops;
+    if (x.places.size() != y.places.size() || x.colors.size() != y.colors.size() || x.interpolation != y.interpolation ||
+        x.premultiplied != y.premultiplied ||
+        (!x.places.empty() && std::memcmp(x.places.data(), y.places.data(), x.places.size() * sizeof(float)) != 0) ||
+        (!x.colors.empty() && std::memcmp(x.colors.data(), y.colors.data(), x.colors.size() * sizeof(S::Vec4f)) != 0))
+      return false;
+  }
+  return a->spread == b->spread && same_bits(a->place, b->place) && same_bits(a->from, b->from) && same_bits(a->to, b->to) &&
+         same_bits(a->from_radius, b->from_radius) && same_bits(a->to_radius, b->to_radius) && same_bits(a->alpha, b->alpha);
+}
+
+/// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
+/// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
+bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::PropertyId color, float alpha,
+             const std::array<double, 2>* q0) {
+  d.blend = p.blend;
+  const auto solid = [&](const std::array<double, 4>& c, float a) {
+    S::SolidPaintT paint;
+    paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), a);
+    d.paint.Set(std::move(paint));
+    return true;
+  };
+  const std::optional<EvaluatedGradient>* use =
+      n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
+  if (!use || !*use) return solid(n[color], alpha);
+  using K = EvaluatedGradient::Kind;
+  const EvaluatedGradient& g = **use;
+  if (g.kind == K::None) return false;
+  if (g.kind == K::Solid) return solid(g.color, f32(g.color[3] * alpha));
+  auto out = std::make_unique<S::GradientPaintT>();
+  out->stops = std::make_unique<S::GradientStopsT>();
+  for (const auto& s : g.stops) {
+    out->stops->places.push_back(f32(s.place));
+    out->stops->colors.emplace_back(f32(s.color[0]), f32(s.color[1]), f32(s.color[2]), f32(s.color[3]));
+  }
+  out->stops->interpolation = g.interpolation;
+  out->stops->premultiplied = g.premultiplied;
+  out->spread = g.spread;
+  std::array<double, 6> place = g.place;
+  if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
+  out->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(place));
+  out->from = std::make_unique<S::Vec2>(g.from[0], g.from[1]);
+  out->to = std::make_unique<S::Vec2>(g.to[0], g.to[1]);
+  out->from_radius = g.from[2];
+  out->to_radius = g.to[2];
+  out->alpha = alpha;
+  if (g.kind == K::Radial) {
+    S::RadialPaintT paint;
+    paint.gradient = std::move(out);
+    d.paint.Set(std::move(paint));
+  } else {
+    S::LinearPaintT paint;
+    paint.gradient = std::move(out);
+    d.paint.Set(std::move(paint));
+  }
+  return true;
+}
 
 /// Whether two draws have the same canonical encoding: every field but the
 /// non_semantic entity, each scalar by its bits.
 bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
   if (a.geometry.type != b.geometry.type || a.paint.type != b.paint.type || a.fill_rule != b.fill_rule ||
-      !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) ||
+      a.blend != b.blend || !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) ||
       !same_bits(a.scene_map, b.scene_map) || !a.stroke != !b.stroke)
     return false;
   if (const auto* x = a.geometry.AsPathGeometry()) {
@@ -257,6 +318,10 @@ bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
     const auto* y = b.paint.AsSolidPaint();
     if (!y || !same_bits(x->color, y->color)) return false;
   }
+  if (const auto* x = a.paint.AsLinearPaint())
+    if (const auto* y = b.paint.AsLinearPaint(); !y || !same_gradient(x->gradient.get(), y->gradient.get())) return false;
+  if (const auto* x = a.paint.AsRadialPaint())
+    if (const auto* y = b.paint.AsRadialPaint(); !y || !same_gradient(x->gradient.get(), y->gradient.get())) return false;
   if (a.stroke) {
     const S::StrokeT &x = *a.stroke, &y = *b.stroke;
     if (!same_bits(x.width, y.width) || x.join != y.join || x.cap != y.cap || !same_bits(x.miter_limit, y.miter_limit))
@@ -354,6 +419,13 @@ class Realizer {
     s.tier1 = tier1();
     s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
     overlay(frame);
+    // Draws that blend in a frame without 3D lie on the background (snapshot.fbs OverlayStep.base).
+    if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
+        std::any_of(s.overlay->steps.begin(), s.overlay->steps.end(), [](const auto& step) {
+          return std::any_of(step->draws.begin(), step->draws.end(),
+                             [](const auto& d) { return d->blend != S::BlendMode::Normal; });
+        }))
+      for (auto& step : s.overlay->steps) step->base = std::make_unique<S::Vec3f>(*s.view->background);
   }
 
  private:
@@ -495,6 +567,7 @@ class Realizer {
       const auto& c = n[S::PropertyId::StrokeColor];
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
       d->paint.Set(std::move(paint));
+      d->blend = prep(i).blend;
       d->opacity = f32(clamp01(n.opacity));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
@@ -566,14 +639,11 @@ class Realizer {
     const std::array<double, 6>& to_scene = in.to_scene;
     auto write = [&](RebaseDecision::Draw draw, S::PropertyId color, float alpha, bool is_fill) {
       auto r = std::make_unique<S::Draw2DT>();
+      if (!painted(*r, n, prep(i), color, alpha, &draw.q0)) return;
       r->entity = prep(i).entity;
       r->geometry.Set(std::move(draw.points));
       r->transform = affine2f(rebased_affine(in.world, draw.q0));
       r->scene_map = affine2f(rebased_affine(to_scene, draw.q0));
-      S::SolidPaintT paint;
-      const auto& c = n[color];
-      paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), alpha);
-      r->paint.Set(std::move(paint));
       r->opacity = opacity;
       if (is_fill) {
         r->fill_rule = prep(i).fill_rule;
@@ -650,24 +720,21 @@ class Realizer {
     }
     auto make = [&](S::PropertyId color, float alpha) {
       auto d = std::make_unique<S::Draw2DT>();
+      if (!painted(*d, n, prep(i), color, alpha, nullptr)) return std::unique_ptr<S::Draw2DT>();
       d->entity = prep(i).entity;
       d->geometry = *geom;
       d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
       if (to_scene) d->scene_map = std::make_unique<S::Affine2f>(*to_scene);
-      S::SolidPaintT paint;
-      const auto& c = n[color];
-      paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), alpha);
-      d->paint.Set(std::move(paint));
       d->opacity = opacity;
       return d;
     };
     if (fills) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
-      auto d = make(S::PropertyId::FillColor, fill);
-      d->fill_rule = prep(i).fill_rule;
-      out.push_back(std::move(d));
+      if (auto d = make(S::PropertyId::FillColor, fill)) {
+        d->fill_rule = prep(i).fill_rule;
+        out.push_back(std::move(d));
+      }
     }
-    if (strokes) {
-      auto d = make(S::PropertyId::StrokeColor, stroke);
+    if (auto d = strokes ? make(S::PropertyId::StrokeColor, stroke) : nullptr) {
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = width;

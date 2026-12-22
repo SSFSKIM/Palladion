@@ -1,9 +1,10 @@
 #include "palladion/scene/bridge.h"
 
 #include <algorithm>
-#include <utility>
 #include <cstring>
+#include <map>
 #include <string>
+#include <utility>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -20,7 +21,7 @@ namespace {
 // What the bridge carries, member for member: a union member appended to the schema is refused
 // (describe) until a record holds it, and the reflection walk of the key tests fails until then.
 static_assert(S::Geometry2D::MAX == S::Geometry2D::InlinePath, "bridge: a new Geometry2D member");
-static_assert(S::Paint2D::MAX == S::Paint2D::SolidPaint, "bridge: a new Paint2D member");
+static_assert(S::Paint2D::MAX == S::Paint2D::RadialPaint, "bridge: a new Paint2D member");
 static_assert(S::Tier1Geometry::MAX == S::Tier1Geometry::KernelGeometry, "bridge: a new Tier1Geometry member");
 
 static_assert(sizeof(S::Vec2f) == sizeof(Vec2) && sizeof(S::Mat4f) == sizeof(Mat4));
@@ -48,6 +49,8 @@ class Reader {
   explicit Reader(ir::Diagnostics& d) : diagnostics_(d) {}
 
   bool failed() const { return failed_; }
+
+  std::map<Hash, std::shared_ptr<const StopList>> lists_;
 
   template <class T>
   const T* need(const T* p, const std::string& path) {
@@ -115,18 +118,62 @@ class Reader {
     }
     r.fill_rule = d.fill_rule();
     if (const S::Stroke* s = d.stroke()) r.stroke = Stroke{s->width(), s->join(), s->cap(), s->miter_limit()};
-    if (d.paint_type() != S::Paint2D::SolidPaint) {
-      fail(path + ".paint: member " + std::to_string(unsigned(d.paint_type())) + " is not one a description holds");
-      return std::nullopt;
+    switch (d.paint_type()) {
+      case S::Paint2D::SolidPaint: {
+        const auto* paint = need(d.paint_as_SolidPaint(), path + ".paint");
+        const S::Vec4f* color = paint ? need(paint->color(), path + ".paint.color") : nullptr;
+        if (!color) return std::nullopt;
+        r.paint = PaintKind::Solid;
+        r.color = vec(*color);
+        break;
+      }
+      case S::Paint2D::LinearPaint:
+      case S::Paint2D::RadialPaint: {
+        const bool radial = d.paint_type() == S::Paint2D::RadialPaint;
+        const auto* held = radial ? d.paint_as_RadialPaint()->gradient() : d.paint_as_LinearPaint()->gradient();
+        const S::GradientPaint* g = need(held, path + ".paint.gradient");
+        if (!g || !gradient(*g, path + ".paint.gradient", r)) return std::nullopt;
+        r.paint = radial ? PaintKind::Radial : PaintKind::Linear;
+        break;
+      }
+      default:
+        fail(path + ".paint: member " + std::to_string(unsigned(d.paint_type())) + " is not one a description holds");
+        return std::nullopt;
     }
-    const auto* paint = need(d.paint_as_SolidPaint(), path + ".paint");
-    const S::Vec4f* color = paint ? need(paint->color(), path + ".paint.color") : nullptr;
-    if (!color) return std::nullopt;
-    r.paint = PaintKind::Solid;
-    r.color = vec(*color);
+    r.blend = d.blend();
     r.opacity = d.opacity();
     r.entity = d.entity();
     return r;
+  }
+
+  bool gradient(const S::GradientPaint& g, const std::string& path, Draw2& r) {
+    const S::GradientStops* stops = need(g.stops(), path + ".stops");
+    const S::Affine2d* place = need(g.place(), path + ".place");
+    const S::Vec2* from = need(g.from(), path + ".from");
+    const S::Vec2* to = need(g.to(), path + ".to");
+    if (!stops || !place || !from || !to) return false;
+    const std::size_t n = stops->places() ? stops->places()->size() : 0;
+    if ((stops->colors() ? stops->colors()->size() : 0) != n) {
+      fail(path + ".stops: not a colour a place");
+      return false;
+    }
+    std::vector<GradientStop> list(n);
+    for (std::size_t k = 0; k < n; ++k)
+      list[k] = {stops->places()->Get(unsigned(k)), vec(*stops->colors()->Get(unsigned(k)))};
+    auto made = make_stop_list(std::move(list), stops->interpolation(), stops->premultiplied());
+    auto& kept = lists_[made->hash];  // each distinct list once
+    if (!kept) kept = std::move(made);
+    auto out = std::make_shared<Gradient>();
+    out->stops = kept;
+    out->spread = g.spread();
+    std::copy_n(place->m()->data(), 6, out->place.begin());
+    out->from = {from->x(), from->y()};
+    out->to = {to->x(), to->y()};
+    out->from_radius = g.from_radius();
+    out->to_radius = g.to_radius();
+    r.gradient = std::move(out);
+    r.color = {0, 0, 0, g.alpha()};
+    return true;
   }
 
   std::optional<std::vector<Draw2>> draws2(const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v,
@@ -253,9 +300,40 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     d->stroke->cap = r.stroke->cap;
     d->stroke->miter_limit = r.stroke->miter_limit;
   }
-  S::SolidPaintT paint;
-  paint.color = vec4f(r.color);
-  d->paint.Set(std::move(paint));
+  if (r.gradient && r.paint != PaintKind::Solid) {
+    const Gradient& g = *r.gradient;
+    auto paint = std::make_unique<S::GradientPaintT>();
+    paint->stops = std::make_unique<S::GradientStopsT>();
+    if (g.stops) {
+      for (const GradientStop& s : g.stops->stops) {
+        paint->stops->places.push_back(s.place);
+        paint->stops->colors.push_back(*vec4f(s.color));
+      }
+      paint->stops->interpolation = g.stops->interpolation;
+      paint->stops->premultiplied = g.stops->premultiplied;
+    }
+    paint->spread = g.spread;
+    paint->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(g.place));
+    paint->from = std::make_unique<S::Vec2>(g.from[0], g.from[1]);
+    paint->to = std::make_unique<S::Vec2>(g.to[0], g.to[1]);
+    paint->from_radius = g.from_radius;
+    paint->to_radius = g.to_radius;
+    paint->alpha = r.color[3];
+    if (r.paint == PaintKind::Radial) {
+      S::RadialPaintT p;
+      p.gradient = std::move(paint);
+      d->paint.Set(std::move(p));
+    } else {
+      S::LinearPaintT p;
+      p.gradient = std::move(paint);
+      d->paint.Set(std::move(p));
+    }
+  } else {
+    S::SolidPaintT paint;
+    paint.color = vec4f(r.color);
+    d->paint.Set(std::move(paint));
+  }
+  d->blend = r.blend;
   d->opacity = r.opacity;
   if (r.scene_map) d->scene_map = affine2f(*r.scene_map);
   return d;
@@ -307,7 +385,8 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
       auto draws = in.draws2(steps->Get(k)->draws(), "overlay.steps[" + std::to_string(k) + "].draws");
       if (!draws) return nullptr;
-      out.overlay_step(std::move(*draws));
+      const S::Vec3f* base = steps->Get(k)->base();
+      out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt);
     }
   return out.finish();
 }
@@ -401,6 +480,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         else if (const std::optional<Draw2> c = composed_draw(*r, step->header))
           o->draws.push_back(draw2d(*c));
       }
+      if (step->base) o->base = vec3f(*step->base);
     }
     s.overlay->steps.push_back(std::move(o));
   }

@@ -155,7 +155,9 @@ bool progress_clip_varies(const schema::ScenePackage& package, const Graph& grap
 
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
-  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
+  /// Gradient: the gradients a node's fill and stroke use (scene.h NodePaints), which follow their definitions'
+  /// properties and the node's geometry; nothing waits for it. Evaluation drops it on a node that uses none.
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
@@ -232,6 +234,27 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
+/// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
+inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
+                                                    schema::PropertyId::Opacity};
+/// A node that only what uses it sees (package.fbs LinearGradient).
+inline bool is_definition(schema::NodeKind k) {
+  return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
+         k == schema::NodeKind::RadialGradient;
+}
+/// Whether a node paints with a definition (package.fbs PaintUse).
+inline bool uses_paint(const schema::Node& n) {
+  const schema::Path2D* path = n.kind_as_Path2D();
+  return path && (path->fill_paint() || path->stroke_paint());
+}
+/// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t stops_of(const schema::Node& n) {
+  if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
+  if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  return 0xFFFFFFFFu;
+}
+
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 /// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
 /// nothing: the rule each Composition.reads entry is held to, and a read first met at the

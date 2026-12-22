@@ -175,8 +175,31 @@ union Geometry2D { PathGeometry, InlinePath }
 /// An sRGB-encoded colour with straight alpha.
 table SolidPaint { color:Vec4f (id: 0); }
 
-/// Paints are an extensible union: gradients (C2) are appended members.
-union Paint2D { SolidPaint }
+/// A gradient's colours by place (scene/description.h StopList): sRGB-encoded with straight alpha, a colour a place.
+table GradientStops {
+  places:[float] (id: 0);
+  colors:[Vec4f] (id: 1);
+  interpolation:Interpolation (id: 2);
+  premultiplied:bool (id: 3);
+}
+
+/// Where a gradient lies: coordinate 0 at `from`, 1 at `to`, circles of these radii for a radial one (0 for a
+/// linear); `place` takes its coordinates to the path's local ones. `alpha` multiplies its colours'.
+table GradientPaint {
+  stops:GradientStops (id: 0);
+  spread:Spread (id: 1);
+  place:Affine2d (id: 2);
+  from:Vec2 (id: 3);
+  to:Vec2 (id: 4);
+  from_radius:double (id: 5);
+  to_radius:double (id: 6);
+  alpha:float (id: 7);
+}
+table LinearPaint { gradient:GradientPaint (id: 0); }
+table RadialPaint { gradient:GradientPaint (id: 0); }
+
+/// Paints are an extensible union.
+union Paint2D { SolidPaint, LinearPaint, RadialPaint }
 
 // LineJoin and LineCap are common.fbs's: a package's Path2D names them too.
 
@@ -204,6 +227,7 @@ table Draw2D {
   /// draw. Absent, `transform` is that map. What the stroke's test of coincident ends
   /// reads (curve::scene_map; C1 K5.c).
   scene_map:Affine2f (id: 9);
+  blend:BlendMode (id: 10);
 }
 
 /// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.
@@ -225,7 +249,12 @@ table Tier1Section {
   cards:[InWorldCard] (id: 3);
 }
 
-table OverlayStep { draws:[Draw2D] (id: 0); }
+/// `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw of any
+/// of its steps blends otherwise than normally: the draws then lie on it.
+table OverlayStep {
+  draws:[Draw2D] (id: 0);
+  base:Vec3f (id: 1);
+}
 
 /// Screen content, display-referred, in frame units (origin at the centre, +Y up).
 table OverlaySection {

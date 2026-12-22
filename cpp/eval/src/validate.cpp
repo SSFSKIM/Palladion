@@ -344,6 +344,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TrimStart:
     case schema::PropertyId::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
     case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph && !is_slot(n);  // C3 AD9; a redraw slot
+    case schema::PropertyId::StopOffset: return kind != schema::NodeKind::GradientStop;
+    case schema::PropertyId::GradientFrom:
+    case schema::PropertyId::GradientTo:
+      return kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
     default: return false;
   }
 }
@@ -379,6 +383,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   auto kind_name = [&](std::uint32_t i) { return std::string(schema::EnumNameNodeKind(nodes->Get(i)->kind_type())); };
   for (const auto& [i, id] : wrong) {
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::StopOffset ? " is a GradientStop's place" : " is an end of a LinearGradient or a RadialGradient", "");
+      continue;
+    }
     const bool choice = id == P::Choice;
     const std::string what = "node " + std::to_string(i) + " (" + kind_name(i) + "): " +
                              std::string(property_info(id)->name) +
@@ -399,6 +408,115 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                  kind_name(e.node()) + "), which selects the item a Glyph draws",
              "; this node is not a Glyph or a redraw slot (a PathChoice Path2D)", " (C3 AD9)");
     }
+  return ok;
+}
+
+// ------------------------------------------------------------------ gradients and blend modes (C2)
+
+/// What a use, a gradient and a stop may name and lie under (package.fbs), and where a gradient or a blend mode can be
+/// drawn. A cycle cannot be written: a use names a gradient, a gradient a list, and neither holds a use.
+bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using K = schema::NodeKind;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (nodes == nullptr) return true;
+  const std::uint32_t count = nodes->size();
+  bool ok = true;
+  const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t i, const std::string& what) {
+    ir::Diagnostic& x = d.add(code, what);
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  };
+  const auto kind = [&](std::uint32_t i) { return nodes->Get(i)->kind_type(); };
+  const auto name = [&](std::uint32_t i) {
+    return "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(kind(i)) + ")";
+  };
+  const auto named = [&](std::uint32_t i) {
+    return i < count ? name(i) : "node " + std::to_string(i) + ", which the composition does not have";
+  };
+  const auto parent = [&](std::uint32_t i) {  // -1 for a root, and where it does not precede its child (refused later)
+    const std::int32_t up = nodes->Get(i)->parent();
+    return up < std::int32_t(i) ? up : -1;
+  };
+  std::vector<char> card(count, 0), draws_below(count, 0);
+  std::optional<std::uint32_t> solid;  // the first node with 3D content
+  const auto draws = [&](std::uint32_t i) {
+    return kind(i) == K::Path2D || kind(i) == K::Text || kind(i) == K::Equation || kind(i) == K::Glyph;
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int32_t up = parent(i);
+    card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
+                                                          : n.embedding() == schema::Embedding::PlanarInWorld;
+    if (!solid && (kind(i) == K::Surface || (card[i] && draws(i)))) solid = i;
+    if (up >= 0) draws_below[std::size_t(up)] = 1;
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const std::int32_t up = parent(i);
+    const bool stop = kind(i) == K::GradientStop, in_list = up >= 0 && kind(std::uint32_t(up)) == K::StopList;
+    if (stop != in_list)
+      refuse(ir::code("PAINT_INVALID"), i,
+             name(i) + (stop ? " lies under no StopList" : " lies under a StopList, which holds GradientStops alone"));
+    if (up >= 0 && kind(std::uint32_t(up)) == K::GradientStop)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a GradientStop, which holds nothing");
+    if (const std::uint32_t list = stops_of(n); list != 0xFFFFFFFFu && (list >= count || kind(list) != K::StopList))
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " takes its stops from " + named(list) + "; a gradient's stops are a StopList");
+    const schema::Path2D* path = n.kind_as_Path2D();
+    for (const bool fill : {true, false}) {
+      const schema::PaintUse* use = !path ? nullptr : fill ? path->fill_paint() : path->stroke_paint();
+      if (!use) continue;
+      const std::string what = name(i) + "'s " + (fill ? "fill" : "stroke") + " paint";
+      const std::uint32_t of = use->node();
+      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient)) {
+        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient");
+        continue;
+      }
+      if (use->place())
+        for (const double v : *use->place()->m())
+          if (!std::isfinite(v)) {
+            refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
+            break;
+          }
+      if (card[i])
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a gradient on an in-world card, which is not drawn yet");
+      else if (path->source_type() == schema::PathSource::LatticeLines)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a gradient on LatticeLines, whose lines have a colour alone");
+    }
+    if (n.blend() == schema::BlendMode::Normal) continue;
+    const std::string what = name(i) + " blends by " + schema::EnumNameBlendMode(n.blend()) + ", ";
+    if (!draws(i) || (kind(i) != K::Path2D && kind(i) != K::Glyph && draws_below[i])) {
+      refuse(ir::code("BLEND_UNSUPPORTED"), i,
+             what + "which on a node that draws through others needs a picture of them all; that is not drawn yet. Set "
+                    "it on the nodes that draw");
+      continue;
+    }
+    if (card[i]) refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
+    // Drawn one after the other, a stroke would blend with its own fill along half its width, which nobody asks for.
+    const auto may_show = [&](schema::PropertyId id) {
+      if (const auto* tracks = comp->tracks())
+        for (const schema::Track* tr : *tracks)
+          if (tr->node() == i && tr->property() == id && tr->clips() && tr->clips()->size()) return true;
+      if (const auto* props = n.properties())
+        for (const schema::Property* p : *props)
+          if (p->id() == id) {
+            const schema::Constant* c = p->value_as_Constant();
+            return !c || !c->values() || c->values()->size() == 0 || c->values()->Get(0) != 0;
+          }
+      return property_info(id)->unset[0] != 0;
+    };
+    const bool morphs = path && path->source_type() == schema::PathSource::Morph;  // its style is its ends'
+    if (morphs || (may_show(schema::PropertyId::FillOpacity) && may_show(schema::PropertyId::StrokeOpacity) &&
+                   may_show(schema::PropertyId::StrokeWidth)))
+      refuse(ir::code("BLEND_UNSUPPORTED"), i,
+             what + "and may show both a fill and a stroke, which needs a picture of the two together; that is not "
+                    "drawn yet. Set stroke_width or fill_opacity to 0, or blend two paths");
+    if (solid && n.blend() != schema::BlendMode::Plus)
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "in a scene with 3D content, " + name(*solid) +
+                                         ", over which only Normal and Plus can be drawn yet");
+  }
   return ok;
 }
 
@@ -1222,6 +1340,10 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph:
       case schema::NodeKind::Tracker:
+      case schema::NodeKind::GradientStop:
+      case schema::NodeKind::StopList:
+      case schema::NodeKind::LinearGradient:
+      case schema::NodeKind::RadialGradient:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -1700,6 +1822,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
   bool members = check_path_attributes(pkg, diagnostics);
   members = check_property_kinds(pkg, diagnostics) && members;
+  members = check_paints(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

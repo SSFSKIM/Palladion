@@ -1,6 +1,21 @@
-# Diagnostic codes of C2 (2D illustration): shape operations, in rust/palladion_vector.
+# Diagnostic codes of C2 (2D illustration): shape operations, in rust/palladion_vector; gradients and blend modes.
 
 [SHAPE_OP_FAILED]
 severity = "error"
 summary = "A boolean, offset or fillet of shapes gave no result that holds up against the shapes it came from, at any of the tolerances and directions tried."
 fix = "Move or simplify one of the shapes slightly: curves that double back on themselves or meet in a cusp are the usual cause."
+
+[PAINT_INVALID]
+severity = "error"
+summary = "A use of a gradient names a node that is no gradient, a gradient names a node that is no list of stops, or a stop lies outside a list."
+fix = "Point fill_paint and stroke_paint at a LinearGradient or a RadialGradient, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList."
+
+[PAINT_UNSUPPORTED]
+severity = "error"
+summary = "A gradient is used where none can be drawn yet."
+fix = "Give the node a plain colour, or move it off the in-world card."
+
+[BLEND_UNSUPPORTED]
+severity = "error"
+summary = "A blend mode is used where it cannot be drawn yet."
+fix = "Blend a path that shows a fill or a stroke, not both, and beside 3D content use Normal or Plus alone."
