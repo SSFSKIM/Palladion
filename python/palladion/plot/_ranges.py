@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import bisect
 import math
-from collections.abc import Callable, Iterable, Mapping
+import numbers
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from fractions import Fraction
 from typing import NamedTuple
 
 import numpy as np
@@ -232,4 +234,72 @@ def _extremes(f, a: float, b: float) -> list[float]:
     return out
 
 
-__all__ = ["data_range"]
+class multiples_of:
+    r"""Writes the numbers of an axis as multiples of `unit`, named by `symbol`: π/2, π, 3π/2, or
+    45°, 90°. Given as `numbers=` of either axis, whether its range stays or is a `LiveRange`:
+
+        P.Axes(x_range=(0, P.TAU, P.PI / 2), numbers=(P.multiples_of(P.PI, r"\pi"), True), ...)
+        P.Axes(x_range=(0, P.TAU), numbers=(P.multiples_of(P.DEGREES, "°"), True), ...)  # an axis in radians
+
+    The axis then steps by round multiples of the unit where the range leaves it the step.
+    `symbol` is TeX for a constant (`r"\pi"`), counted in fractions, or a unit's name (`"°"`, `"cm"`),
+    counted in decimals. `P.multiples_of(1, "°")` is for an axis whose values are in degrees."""
+
+    def __init__(self, unit: float, symbol: str):
+        if not isinstance(unit, numbers.Real) or isinstance(unit, bool) or not (math.isfinite(unit) and unit > 0):
+            raise ValueError(f"multiples_of({unit!r}, ...): the unit is a number above 0, as P.PI")
+        if not isinstance(symbol, str) or not symbol.strip(" $"):
+            raise ValueError(f"multiples_of({unit!r}, {symbol!r}): name the unit, as r\"\\pi\" or \"°\"")
+        self.unit, self.symbol = float(unit), symbol.strip(" $")
+        self.turns = self.symbol in ("°", r"^\circ", r"\degree")
+        self.fractions = not self.turns and "\\" in self.symbol
+
+    def __repr__(self) -> str:
+        return f"multiples_of({self.unit!r}, {self.symbol!r})"
+
+    def __call__(self, v: float) -> str:
+        n = float(v) / self.unit
+        if not self.fractions:
+            text = f"{round(n, 9) + 0.:.9f}".rstrip("0").rstrip(".")
+            return f"${text}^\\circ$" if self.turns else f"${text}\\,\\mathrm{{{self.symbol}}}$"
+        q = Fraction(n).limit_denominator(64)
+        if abs(float(q) - n) > 1e-9 * max(1., abs(n)):
+            raise ValueError(f"{self!r}: {float(v):g} is {n:.6g} of the unit, no simple fraction of it: give the axis a step "
+                             "that is a multiple of the unit, or a half or a quarter of it")
+        if not q:
+            return "$0$"
+        times = "" if abs(q.numerator) == 1 else f"{abs(q.numerator)}"
+        over = "" if q.denominator == 1 else f"/{q.denominator}"
+        return f"${'-' * (q < 0)}{times}{self.symbol}{over}$"
+
+    def rungs(self, small: float, large: float, nested: bool = False) -> list[Fraction]:
+        """The round steps from `small` to `large`, coarsest first, in units; with `nested`, each a
+        multiple of the next. For a unit counted in fractions, or for degrees."""
+        first, decade, ten = [1, 2, 5], [1, 2, 5], 10
+        if self.turns:
+            first, decade, ten = [1, 2, 5, 10, 15, 30, 45, 90, 180, 360], [1, 5], 720
+        if nested:
+            first, decade = ([1, 5, 15, 45, 90, 180, 360], [1, 5]) if self.turns else ([1, 2], [1, 2])
+        out = [Fraction(n) for n in first]
+        while out[-1] * self.unit < large:
+            out += [Fraction(n * ten) for n in decade]
+            ten *= 10
+        while out[0] * self.unit > small:  # halves again and again; of a degree, a half and then a tenth
+            out = [*([out[0] / 10] if self.turns else []), out[0] / 2, *out]
+        return [n for n in reversed(out) if small <= n * self.unit * (1 + 1e-12) and n * self.unit <= large * (1 + 1e-12)]
+
+    def steps(self, low: float, high: float) -> Iterator[tuple[float, list[float]]]:
+        """Each round step of a range and its ticks, finest first."""
+        a, b = low / self.unit, high / self.unit
+        if self.fractions or self.turns:
+            sizes = [(float(n), lambda k, n=n: float(k * n)) for n in reversed(self.rungs((high - low) / 10, high - low))]
+        else:
+            tens = list(dict.fromkeys(round_step((b - a) / count) for count in range(10, 0, -1)))
+            sizes = [(multiple(1, t), lambda k, t=t: multiple(k, t)) for t in tens]
+        for size, at in sizes:
+            first, last = math.ceil(a / size - 1e-9), math.floor(b / size + 1e-9)
+            if last > first:
+                yield size * self.unit, [at(k) * self.unit for k in range(first, last + 1)]
+
+
+__all__ = ["data_range", "multiples_of"]

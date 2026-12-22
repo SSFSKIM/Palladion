@@ -28,7 +28,7 @@ import numpy as np
 from palladion.mobject import Mobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DL, UR
 
-from ._ranges import BarRange, DataRange, multiple, round_step
+from ._ranges import BarRange, DataRange, multiple, multiples_of, round_step
 from .scale import LinearBase
 
 TOUCH = 0.08            # labels nearer than this read as one
@@ -293,7 +293,9 @@ class Plan:
             yield from self.bars.steps()
             return
         size, last = self.high - self.low, None
-        for count in range(10, 0, -1):
+        multiples = isinstance(self.write, multiples_of) and type(self.scaling) is LinearBase
+        yield from self.write.steps(self.low, self.high) if multiples else ()
+        for count in range(10, 0, -1) if not multiples else ():
             step = round_step(size / count)
             if step == last or type(self.scaling) is not LinearBase and step[1] < 0:
                 continue  # (a logarithmic axis steps by whole powers)

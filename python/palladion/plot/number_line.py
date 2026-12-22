@@ -339,10 +339,11 @@ class NumberLine(Line):
         if x_range is None:
             r = current_theme().frame_x_radius
             x_range = [round(-r), round(r)]
-        listed = config["numbers_to_include"]
+        listed, wanted = config["numbers_to_include"], config["include_numbers"]
+        wanted = wanted if callable(wanted) else bool(wanted)
         plan = _fit.Plan if view is None else view._plan
         return _fit.LineFit(says, [plan(
-            says, "x_range", int(up), x_range, config, bool(config["include_numbers"]) if listed is None else list(listed),
+            says, "x_range", int(up), x_range, config, wanted if listed is None else list(listed),
             exclude=exclude, choose=_fit.chooses(x_range), smaller="font_size=...")], area)
 
     def _size_to_length(self) -> None:

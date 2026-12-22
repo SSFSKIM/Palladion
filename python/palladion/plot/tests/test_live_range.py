@@ -406,3 +406,102 @@ def test_an_ordinary_line_writes_its_numbers_in_full(x_range, asks, shown):
         line = P.NumberLine((0, 4), length=8).add_numbers([.5, 1.25])
         assert [m.node.source for m in line.numbers] == ["0.50", "1.25"]
         assert line.get_number_mobject(1.5).node.source == "1.5"
+
+
+# -- steps the author gives, and numbers in multiples of a unit -----------------------------------
+def shown_on(line, view, u):
+    """`{text: (how much shows, x)}` of the numbers at `u` along the route."""
+    view._progress.set_value(float(u))
+    labels = [*getattr(line, "numbers", ()), *getattr(line, "labels", ())]
+    reads = [[m.node.base("opacity"), m.get_left()[0], m.get_right()[0]] for m in labels]
+    got = at_base(np.asarray(reads, dtype=object).reshape(-1, 3), "numbers")
+    return {m.node.source: tuple(map(float, r)) for m, r in zip(labels, got) if r[0] > .01}
+
+
+def test_a_stop_is_numbered_by_the_step_it_is_given():
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        for stops, texts in [([(0, 8, 2), (3, 6, 1)], ["0 2 4 6 8", "3 4 5 6"]), ([(0, 10, 2), (0, 25, 5)], ["0 2 4 6 8 10", "0 5 10 15 20 25"]),
+                             ([(0, 1, .25), (0, 8, 2), (4, 6, .5)], ["0.00 0.25 0.50 0.75 1.00", "0 2 4 6 8", "4.0 4.5 5.0 5.5 6.0"]),
+                             ([(0, 4, 1), (10, 14, 2)], ["0 1 2 3 4", "10 12 14"]), ([(0, 5, 1), (0, 100, 20)], ["0 1 2 3 4 5", "0 20 40 60 80 100"])]:
+            view = P.LiveRange(*stops)
+            line = P.NumberLine(view, within=P.Area(-7, -1, 7, 1), include_numbers=True)
+            for i, text in enumerate(texts):
+                got = shown_on(line, view, i)
+                assert sorted(map(float, got)) == list(map(float, text.split())), (stops, i)
+                assert all(alpha == 1. for alpha, *_ in got.values())
+            for u in np.linspace(0, len(stops) - 1, 101 * (len(stops) - 1)):
+                got = sorted((left, right, text) for text, (_, left, right) in shown_on(line, view, u).items())
+                assert len(got) >= 2 and all(b[0] > a[1] for a, b in zip(got, got[1:])), (stops, u, got)
+                values = sorted(float(text) for *_, text in got)
+                assert len({round(v, 6) for v in np.diff(values)}) <= 2, (stops, u, values)
+            assert view.to(stops[1]) and view.to(stops[1][:2])
+
+
+def test_a_live_axis_counts_in_multiples_of_a_unit():
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    PI = P.PI
+    cases = [(P.multiples_of(PI, r"\pi"), [(0, 2 * PI), (0, 20 * PI), (PI / 2, PI)]),
+             (P.multiples_of(PI, r"\pi"), [(-PI, PI, PI / 2), (-8 * PI, 8 * PI, 4 * PI)]),
+             (P.multiples_of(P.DEGREES, "°"), [(0, 2 * PI), (PI / 6, PI / 3)]), (P.multiples_of(1, "°"), [(0, 360, 90), (0, 90, 15)]),
+             (P.multiples_of(2.54, "in"), [(0, 25.4), (0, 2.54)])]
+    with using_measure_provider(Letters()):
+        for how, stops in cases:
+            view = P.LiveRange(*stops)
+            line = P.NumberLine(view, within=P.Area(-7, -1, 7, 1), include_numbers=lambda v, how=how: how(v)) \
+                if len(stops[0]) == 3 else P.NumberLine(view, within=P.Area(-7, -1, 7, 1), include_numbers=how)
+            texts = {how(v): v for v in line_values(line, how)}
+            for u in np.linspace(0, len(stops) - 1, 61 * (len(stops) - 1)):
+                got = shown_on(line, view, u)
+                assert len(got) >= 2, (how, stops, u)
+                lo, hi, x0, x1 = at_base([view.low, view.high, line.get_start()[0], line.get_end()[0]], "line")
+                boxes = sorted((left, right) for _, left, right in got.values())
+                assert all(b[0] > a[1] for a, b in zip(boxes, boxes[1:])), (how, stops, u, got)
+                for text, (alpha, left, right) in got.items():
+                    x = x0 + (x1 - x0) * (texts[text] - lo) / (hi - lo)
+                    assert abs((left + right) / 2 - min(max(x, x0), x1)) < .26, (how, u, text)
+        ax = P.Axes(P.LiveRange((0, PI, PI / 2), (0, 4 * PI, PI)), (-1, 1), x_length=8, y_length=4,
+                    numbers=(P.multiples_of(PI, r"\pi"), True))
+    assert {m.node.source for m in ax.x_axis.labels} >= {r"$\pi/2$", r"$\pi$", r"$3\pi$"}
+
+
+def line_values(line, how):
+    from fractions import Fraction
+
+    for m in line.labels:
+        text = m.node.source.strip("$").replace(how.symbol, "").replace(r"^\circ", "").replace(r"\,\mathrm{}", "")
+        text = text.replace(f"\\,\\mathrm{{{how.symbol}}}", "")
+        text = {"": "1", "-": "-1"}.get(text, "1" + text if text.startswith("/") else "-1" + text[1:] if text.startswith("-/") else text)
+        yield float(Fraction(text)) * how.unit
+
+
+@pytest.mark.parametrize("make, why", [
+    (lambda: P.LiveRange((0, 1, .5), (0, 2)), "third number of every stop"),
+    (lambda: P.LiveRange((0, 1, .5), (0, 2, 0)), "third number of every stop"),
+    (lambda: P.NumberLine(P.LiveRange((0, 1), (0, 2)), length=8, include_numbers=[1, 2]), "the step of each stop"),
+    (lambda: P.NumberLine(P.LiveRange((0, 1, .5), (0, 2, .02)), length=8, include_numbers=True), "the numbers touch"),
+    (lambda: P.multiples_of(0, "x"), "above 0"), (lambda: P.multiples_of(1, ""), "name the unit"),
+    (lambda: P.Axes((0, 4, 1), (0, 1), numbers=(P.multiples_of(P.PI, r"\pi"), True)), "no simple fraction")])
+def test_steps_that_cannot_be_are_said(make, why):
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()), pytest.raises(ValueError, match=why):
+        make()
+
+
+@pytest.mark.parametrize("how, x_range, texts", [
+    ("pi", (0, 2 * P.PI), ["$\\pi/2$", "$\\pi$", "$3\\pi/2$", "$2\\pi$"]), ("pi", (-P.PI, P.PI, P.PI), ["$-\\pi$", "$\\pi$"]),
+    ("degrees", (0, 2 * P.PI), ["$90^\\circ$", "$180^\\circ$", "$270^\\circ$", "$360^\\circ$"])])
+def test_an_ordinary_axis_counts_in_the_same_units(how, x_range, texts):
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    how = P.multiples_of(P.PI, r"\pi") if how == "pi" else P.multiples_of(P.DEGREES, "°")
+    with using_measure_provider(Letters()):
+        ax = P.Axes(x_range, (-1, 1), within=P.Area(-5, -2, 5, 2), numbers=(how, True), axis_config={"font_size": 20})
+    assert [t for m in ax.x_axis.labels if (t := m.node.source) not in ("$0$", "$0^\\circ$")] == texts
