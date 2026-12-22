@@ -183,6 +183,10 @@ class Transform(Morphing):
         ids = {id(n) for n in nodes}
         for n in nodes:
             p = n.parent
+            from palladion.mobject.lowering import _owner_attr
+            from palladion.mobject.owner import LayoutOwner
+            while p is not None and (isinstance(getattr(p, _owner_attr(), None), LayoutOwner) or type(getattr(p, _owner_attr(), None)).__name__ == "_ItemGroup"):
+                p = p.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
                 raise DiagnosticError(
                     "MORPH_OWNED_SOURCE",

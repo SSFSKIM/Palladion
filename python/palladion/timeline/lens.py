@@ -236,7 +236,7 @@ class Lens:
             old = tuple(members_now(base))
             children = old
             if held is not None and (version is None or len(held.edges) > version.edits):
-                if origin.node is not None and held.changed:
+                if origin.node is not None and held.changed and not _sets_out(origin, item):
                     raise NotImplementedError(
                         f"OWNER_REPLACED: {_site(item)} reads a changed owner with its own node. "
                         "Name a VGroup of the replacement target and the remaining members instead.")
@@ -245,7 +245,7 @@ class Lens:
             now = tuple(v for k in children if (v := resolve(k)) is not None)
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
                 view = base
-            elif base.node is None:
+            elif base.node is None or _sets_out(base, item):
                 view = _group(base, now)
                 self._origins[id(view)] = (view, origin)
             else:
@@ -649,6 +649,15 @@ def _can_prepare(item):
     plain = type(item) in (AnimationGroup, LaggedStart) and item.group is not None
     return (plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
         item, "_requires_authored_family", False)
+
+
+def _sets_out(h, item) -> bool:
+    """Whether `item` may act on `h`, a layout container one of whose members a morph
+    replaced, member by member: the container draws nothing of its own, so a fade, a move
+    or a turn of each member is the same picture. A key pose sets the slots of all of them."""
+    from palladion.mobject.owner import LayoutOwner
+
+    return isinstance(h, LayoutOwner) and not getattr(item, "_layout_calls", None)
 
 
 def can_project_slots(item):

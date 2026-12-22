@@ -206,10 +206,8 @@ def _placement_changes(v, node, r_of) -> list[Change]:
 
     member = node.parent is not None and not _is_root(node.parent)
     ends = bool(v._ops) and v._ops[0][0] == "ends"
-    if _arc_of(v) is not None and (ends or (member and isinstance(getattr(node.parent, _owner_attr(), None),
-                                                                  _layout_owner()))):
-        _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)" if ends
-                    else "an item of a layout container moved in its slot")
+    if ends and _arc_of(v) is not None:
+        _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
     if v._ops and v._ops[0][0] == "ends":  # put_start_and_end_on, set_angle (V5): alone in its chain
         if member:
             raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, whose node "
@@ -218,12 +216,6 @@ def _placement_changes(v, node, r_of) -> list[Change]:
                                       "ends before the timeline")
         return _ends_changes(v, node, r_of)
     if member:  # an owner's, attached or still to be introduced (`member_frame` checks the owners)
-        # A layout item stays a move only. A turn or scale of one would follow from the
-        # same frame reading as a member's (the slot is a translation before the node's
-        # local transform, read at the clip's start); it is left out here, untested, not
-        # because the engine lacks it.
-        if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
-            return _item_move(v, node, r_of)
         return _member_changes(v, node, r_of)
     return _node_changes(v, node, *_composed(v), r_of)
 
@@ -327,13 +319,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
                                   f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
                                   "coordinates through its transform is not available yet; animate the owner, or move "
                                   "the part before the timeline")
-    if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
-        if turns or sizes or stretches:
-            raise NotImplementedError(f"{what} turns or sizes {subject!r}, an item of a layout container: only a "
-                                      "move is available, as a turn or scale about the item's own centre needs its "
-                                      "slot, which the layout places at build; turn or size it before the timeline, "
-                                      "or animate the container")
-    elif turns:
+    if turns:
         for n in chain:
             if not _plane_turn_only(n):
                 raise NotImplementedError(
@@ -537,27 +523,6 @@ def _owner_attr() -> str:
     from .membership import _OWNER
 
     return _OWNER
-
-
-def _layout_owner():
-    from .owner import LayoutOwner
-
-    return LayoutOwner
-
-
-def _item_move(v, node, r_of) -> list[Change]:
-    """An item of layout containers: the layout owns its slot as a translation, so the
-    item's own move is a tween of its node's translation, which adds to the slot and to
-    the container's pose. The chain records the vector in the scene's coordinates; it is
-    taken into the item's here, through the containers' world transform as it stands at
-    the move's start (read there: the base, and any clip before). A container that
-    turns or scales during the move carries the move with it, as it does the item."""
-    A, b, theta, centre, _ = _composed(v)
-    sizes = any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3))
-    W, _ = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None, sizes=sizes,
-                        depth=(A, b), call=_baked_call(v))
-    local = _solve(W, b)
-    return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 
 
 def _uncollapsed(what, subject, chain) -> None:

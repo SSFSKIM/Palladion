@@ -570,13 +570,13 @@ def _projects(item, root, path, held, at_start):
     their placement. A drawn ancestor would need a new physical hierarchy.
     A removal must see the same occupants throughout the action.
     """
-    from .lens import can_project_slots
+    from .lens import _sets_out, can_project_slots
 
     if not item.__dict__.get("_deferred") or not can_project_slots(item):
         return False
     if not held.edges or any(e.index is None for e in held.edges):
         return False
-    return all(h.node is None for h in _path(root, path, at_start))
+    return all(h.node is None or _sets_out(h, item) for h in _path(root, path, at_start))
 
 
 def _unfollowed(owner) -> OwnerRefused:
