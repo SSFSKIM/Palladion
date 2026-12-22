@@ -993,7 +993,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.tail == tail_control::Trial::Parallel) ctx.chooser = &pick;
   if (cycle.meter) {
     ctx.time_each_pass = true;
-    ctx.bracket_only = [](const Work& w) { return w.nodes.front()->kind->id == "engine.view3d"; };
+    ctx.bracket_only = [first = cycle.meter->first_step](const Work& w) {
+      const auto& n = *w.nodes.front();
+      if (n.kind->id != "engine.view3d") return false;
+      const auto step = n.params[2].u;
+      return first <= step && step < first + tail_control::Meter::views;
+    };
   }
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
@@ -1834,8 +1839,9 @@ void check_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, movers, resources, cache, shapes, {}, first,
       Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .tail = Trial::Serial}));
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, movers, resources, cache, shapes, {}, second,
-      Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .tail = Trial::Parallel}));
+      Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .fail = 3, .restrict_views = true, .tail = Trial::Parallel}));
   ASSERT_EQ(second.attempts, 2u);
+  ASSERT_EQ(second.work.restricted_views, (steps - 2) * second.attempts);
   if (!trace) ASSERT_NO_FATAL_FAILURE(exact(first, second));
 }
 
@@ -1846,10 +1852,11 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
   ShapeCache shapes;
-  // The existing four whole-raster controls, then both counting modes
-  // with the same recycling and swept fold but a smaller view producer.
-  std::array<LocalCapacityTable, 6> tables;
-  std::array<std::array<A, 6>, 6> previous{};
+  // Without tails: four original controls, two regional count modes.
+  // With tails: cross both count modes and both sorts with both extents.
+  const U arms = tails ? 8 : 6;
+  std::vector<LocalCapacityTable> tables(arms);
+  std::vector<std::array<A, 6>> previous(arms);
   for (U i : {0u, feedback_lag}) {
     ir::Diagnostics diagnostics;
     auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, 317 + i), diagnostics);
@@ -1860,7 +1867,8 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
     for (U arm = 0; arm < tables.size(); ++arm) {
       SCOPED_TRACE(arm);
       const bool regional = arm >= 4;
-      const bool recycle = tails || regional || (arm & 1), requested = regional ? arm == 5 : (arm & 2);
+      const bool recycle = tails || regional || (arm & 1);
+      const bool requested = !tails && regional ? arm == 5 : (arm & 2);
       Cycle c{.enabled = recycle, .history = &tables[arm], .previous = &previous[arm],
               .position = i, .horizon = feedback_lag, .compare_policy = true, .candidate = true,
               .early_test = true, .requested = requested, .capture_large = true, .restrict_views = regional};
@@ -1902,7 +1910,7 @@ void large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace, bool tails) {
           for (U k = 1; k + 1 < steps; ++k)
             for (U p = 0; p < picture.demand.size(); ++p)
               ASSERT_LE(picture.accepted[k][p], reference.accepted[k][p]);
-          if (!requested) reduced = picture.accepted;
+          if (arm == 4) reduced = picture.accepted;
           else ASSERT_EQ(reduced, picture.accepted);
         }
         if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, picture));
@@ -2116,27 +2124,39 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     ir::Diagnostics diag;
     const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, 317 + pos), diag);
     ASSERT_TRUE(desc);
-    std::array<LocalCapacityTable, 2> history;
-    constexpr U warm = 2, whole = 6, bracketed = 4;
+    std::array<LocalCapacityTable, 4> history;
+    // Each half gets four order-balanced pairs; never scale one half to the frame.
+    constexpr U warm = 2, whole = 8, per_half = 4, bracketed = 2 * per_half;
+    static_assert(steps == 2 * tail_control::Meter::views);
     for (U lap = 0; lap < warm + whole + bracketed; ++lap) {
       const bool split = lap >= warm + whole;
-      if (trace && lap > 0 && lap != warm && lap != warm + whole) continue;
-      const U first = (lap + (pos != 0)) % 2;
-      std::array<Result, 2> runs;
+      if (trace && lap > 0 && lap != warm && lap != warm + whole && lap != warm + whole + per_half) continue;
+      // 0/1 regional serial/parallel; 2/3 full serial/parallel.
+      // Rotate a balanced order: each arm occupies each slot and each
+      // ordered pair of neighbours occurs once in four measured laps.
+      const U first = (lap + (pos != 0)) % (split ? 2 : 4);
+      std::array<Result, 4> runs;
       std::array<tail_control::Meter, 2> meters;
-      for (U arm : {first, 1u - first}) {
+      for (U delta : {0u, 1u, 3u, 2u}) {
+        if (split && delta >= 2) continue;
+        const U arm = (first + delta) % (split ? 2 : 4);
+        const bool regional = arm < 2;
         auto& r = runs[arm];
-        auto& meter = meters[arm];
+        auto& meter = meters[arm % 2];
+        if (lap >= warm + whole + per_half) meter.first_step = meter.views;
         Cycle cycle{.enabled = true, .history = &history[arm], .position = pos, .capacity_only = true,
                     .compare_policy = true, .candidate = true, .early_test = true,
-                    .tail = arm ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
+                    .restrict_views = regional, .tail = (arm & 1) ? tail_control::Trial::Parallel : tail_control::Trial::Serial,
                     .meter = split ? &meter : nullptr};
         ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r, Fold::Swept,
                                           Arithmetic::Pinned, false, false, cycle));
         ASSERT_EQ(r.fitted, (1u << steps) - 1);
         ASSERT_GT(r.demand[2], 0u);
+        ASSERT_EQ(r.work.restricted_views, regional ? (steps - 2) * r.attempts : 0u);
+        ASSERT_EQ(r.work.view_raster_pixels < A(r.width) * r.height * r.views, regional);
+        if (lap >= warm) ASSERT_EQ(r.attempts, 1u);
         if (split) {
-          ASSERT_EQ(meter.stamps, 10 * r.views);
+          ASSERT_EQ(meter.stamps, 10 * meter.views);
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }
@@ -2152,12 +2172,30 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       ASSERT_EQ(a.entity, b.entity);
       ASSERT_EQ(a.charge, b.charge);
       ASSERT_EQ(a.pages, b.pages);
+      ASSERT_EQ(a.work.view_raster_pixels, b.work.view_raster_pixels);
+      if (!split) {
+        ASSERT_EQ(runs[2].accepted, runs[3].accepted);
+        ASSERT_EQ(runs[2].entity, runs[3].entity);
+        ASSERT_EQ(a.entity, runs[2].entity);
+        ASSERT_EQ(a.accepted.front(), runs[2].accepted.front());
+        ASSERT_EQ(a.accepted.back(), runs[2].accepted.back());
+      }
       if (trace) continue;
       const auto total = [](const Result& r) { return r.gpu.first + r.gpu.retry; };
+      if (!split) {
+        const auto delta = [&](U arm) { return std::int64_t(total(runs[arm])) - std::int64_t(total(b)); };
+        std::cout << "combined frame=" << 317 + pos << " lap=" << lap << " first=" << first
+                  << " phase=" << (lap < warm ? "warm" : "whole")
+                  << " full_serial_ns=" << total(runs[2]) << " full_parallel_ns=" << total(runs[3])
+                  << " regional_serial_ns=" << total(a) << " regional_parallel_ns=" << total(b)
+                  << " sort_saved_ns=" << delta(0) << " region_saved_ns=" << delta(3)
+                  << " combined_saved_ns=" << delta(2) << "\n";
+      }
       A tickets = 0;
       for (const auto& view : a.accepted) tickets += view[2];
       std::cout << "tailPair frame=" << 317 + pos << " lap=" << lap << " first=" << first
                 << " phase=" << (lap < warm ? "warm" : split ? "split" : "whole")
+                << " restricted_views=" << a.work.restricted_views << " raster_pixels=" << a.work.view_raster_pixels
                 << " tail32=" << tickets << " peak_B=" << a.charge
                 << " serial_ns=" << total(a) << " parallel_ns=" << total(b)
                 << " serial_retry_ns=" << a.gpu.retry << " parallel_retry_ns=" << b.gpu.retry
@@ -2165,6 +2203,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       if (split) for (U arm : {0u, 1u}) {
         const auto& m = meters[arm];
         std::cout << "tailSplit frame=" << 317 + pos << " lap=" << lap << " parallel=" << arm
+                  << " first_step=" << m.first_step << " steps=" << m.views
                   << " stamps=" << m.stamps << " build_ns=" << m.ns.at("build")
                   << " shallow_ns=" << m.ns.at("resolve") << " args_ns=" << m.ns.at("tail args")
                   << " all_tails_ns=" << m.ns.at("tail") << "\n";

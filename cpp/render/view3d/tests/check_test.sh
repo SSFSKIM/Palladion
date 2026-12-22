@@ -27,8 +27,10 @@ if [[ $# -gt 0 ]]; then
   [[ "$PALLADION_GPU_EXECUTOR" == "$expected" && "$PALLADION_REQUIRE_GPU" == 1 ]]
   [[ "$PALLADION_GPU_NO_VALIDATION" == 1 && "$PALLADION_VIEW_TIMING" == 1 ]]
   [[ -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-} ]]
-  [[ "$1" == "--gtest_filter=ViewTiming.LargeColour" ]]
-  GTEST_FILTER=ViewTiming.LargeColour
+  case "$1" in
+    --gtest_filter=ViewTiming.LargeColour|--gtest_filter=ViewCost.ParallelTail) GTEST_FILTER=${1#*=} ;;
+    *) exit 1 ;;
+  esac
   echo "$GTEST_FILTER" >> calls
 fi
 if [[ $mode == fail ]]; then exit 1; fi
@@ -43,15 +45,7 @@ set -eu
 shift
 exec "$@"
 STUB
-cat > bin <<'STUB'
-#!/usr/bin/env bash
-set -eu
-[[ $PALLADION_GPU_EXECUTOR == "$expected" && $PALLADION_GPU_NO_VALIDATION == 1 && $PALLADION_VIEW_TIMING == 1 ]]
-[[ $1 == --gtest_filter=ViewCost.ParallelTail && -z ${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-} ]]
-echo ViewCost.ParallelTail >> calls
-echo "[       OK ] ViewCost.ParallelTail (4 ms)"
-STUB
-chmod +x cpp/gpu/testkit/run_battery.sh stub tools/measure bin
+chmod +x cpp/gpu/testkit/run_battery.sh stub tools/measure
 export PALLADION_GPU_NO_VALIDATION=1 PALLADION_GPU_FRAME_CHURN=1 PALLADION_GPU_PIPELINED_RATE=1 GTEST_TOTAL_SHARDS=2
 export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
