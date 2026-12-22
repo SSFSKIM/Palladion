@@ -105,7 +105,8 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
   EXPECT_LE(small.bytes(), size_t(1) << 10);
 }
 
-TEST(Bin, EightCurvesAtOnceHaveTheBoundsOfEachByItself) {
+// Whether the kernels stay within them is bin_gpu_test.cpp's to say.
+TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
   // Curves of each degree at every scale: inside a tile, across several,
   // partly and wholly out of view, far out, and doubled back on themselves.
   uint32_t seed = 7;
@@ -135,8 +136,14 @@ TEST(Bin, EightCurvesAtOnceHaveTheBoundsOfEachByItself) {
     const auto f = frame(draws);
     const auto lanes = build(*f, 0, 650, 650, outlines), each = build(*f, 0, 650, 650, outlines, {}, .05f, nullptr, false);
     EXPECT_EQ(lanes.refusal, each.refusal) << size;
-    EXPECT_EQ(lanes.constants, each.constants) << size;
-    EXPECT_EQ(lanes.bounds.max_tile_segments, each.bounds.max_tile_segments) << size;
+    const auto &x = lanes.bounds, &y = each.bounds;
+    EXPECT_EQ(x.verbs, y.verbs) << size;
+    EXPECT_EQ(x.path_tiles, y.path_tiles) << size;
+    for (const auto of : {&Bounds::chords, &Bounds::max_chords, &Bounds::steps, &Bounds::row_visits, &Bounds::incidences,
+                          &Bounds::max_tile_segments, &Bounds::max_path_segments, &Bounds::work_words}) {
+      EXPECT_GE(x.*of, y.*of) << size;
+      EXPECT_LE(x.*of, 4*uint64_t(y.*of)) << size;
+    }
     if (size < 1000) EXPECT_TRUE(each) << each.refusal;
   }
 }

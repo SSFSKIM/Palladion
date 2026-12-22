@@ -39,6 +39,13 @@ void add(U& x, U v, const char* why) {
   if (x == UINT32_MAX) throw Refused{why};
 }
 
+// A frame's draws and kept paths lie all over the heap, and a host that draws
+// many frames at once has few of them in its caches: most of this file's time
+// would be waiting for one after the other.
+void soon(const void* at, size_t bytes) {
+  for (size_t i=0; i<bytes; i+=64) __builtin_prefetch(static_cast<const char*>(at)+i);
+}
+
 struct Box {
   float x0=1e30f, y0=1e30f, x1=-1e30f, y1=-1e30f;
   void point(Point p) {
@@ -99,6 +106,36 @@ PathRef pack(const scene::Path32& src) {
       c.y[j][i%N] = v ? real(w[at+1]) : INFINITY;
     }
   }
+  made->groups.resize((made->curves.size()+N-1)/N);
+  for (size_t g=0; g<made->groups.size()*N; ++g) {
+    auto& to = made->groups[g/N];
+    const size_t j = g%N;
+    Box box;
+    float reach=0, count=0, bent=0, sum=0, most=0, roots=0;
+    if (g < made->curves.size()) {
+      const auto& c = made->curves[g];
+      for (size_t i=0; i<std::min(N,size_t(w[0])-N*g); ++i) {
+        Box own;
+        for (U k=0; k<4; ++k) own.point({c.x[k][i],c.y[k][i]});
+        box.point({own.x0,own.y0}); box.point({own.x1,own.y1});
+        reach = std::max(reach,std::hypot(own.x1-own.x0,own.y1-own.y0));
+        ++count;
+        if (c.lines[i]) continue;
+        auto second = [&](U k) {
+          const float x = c.x[k][i]-2*c.x[k+1][i]+c.x[k+2][i], y = c.y[k][i]-2*c.y[k+1][i]+c.y[k+2][i];
+          return x*x+y*y;
+        };
+        const float d = std::sqrt(c.quads[i] ? second(0)*(1/16.f) : std::max(second(0),second(1))*(9/16.f));
+        ++bent; sum += d; most = std::max(most,d); roots += std::sqrt(d);
+      }
+    }
+    constexpr float up = 1+0x1p-20f;
+    to.x[j] = count ? .5f*box.x0+.5f*box.x1 : INFINITY;  // no group: in no tile
+    to.y[j] = count ? .5f*box.y0+.5f*box.y1 : INFINITY;
+    to.w[j] = count ? std::max(box.x1-to.x[j],to.x[j]-box.x0)*up : 0;
+    to.h[j] = count ? std::max(box.y1-to.y[j],to.y[j]-box.y0)*up : 0;
+    to.reach[j] = reach*up; to.count[j] = count; to.bent[j] = bent; to.sum[j] = sum; to.most[j] = most; to.roots[j] = roots;
+  }
   return made;
 }
 
@@ -147,11 +184,20 @@ struct Easy {
   U mask;
   int32_t chords[PathWords::kLanes], tx[PathWords::kLanes], ty[PathWords::kLanes];
 };
+// The same for eight groups (PathWords): the tiles from (x, y) to before
+// (r, b) their chords can meet, how many `chords` there are and the `most` of
+// one curve, and for one chord at most how many `tiles` and row `visits`.
+struct Near {
+  U mask;
+  int32_t chords[PathWords::kLanes], most[PathWords::kLanes], tiles[PathWords::kLanes], visits[PathWords::kLanes];
+  int32_t x[PathWords::kLanes], y[PathWords::kLanes], r[PathWords::kLanes], b[PathWords::kLanes];
+};
 struct Limits {
   float outer[4], right, bottom, tol;  // the view ends within the last tiles
   Rect clip;
 };
 using Bound = Easy (*)(const PathWords::Curves&, const LastMap&, const Limits&);
+using Bound8Groups = Near (*)(const PathWords::Groups&, const LastMap&, float scale, const Limits&);
 #if defined(__x86_64__) || defined(__aarch64__)
 #define PLD_BIN_LANES 1
 #if defined(__x86_64__)
@@ -204,18 +250,70 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   std::memcpy(e.tx,&tx,sizeof tx);
   std::memcpy(e.ty,&ty,sizeof ty);
   return e;
+}
+
+// Eight groups of short curves, none of which the guard band can clip. A
+// curve that reaches less than 16 k px meets k lines of the grid each way at
+// most, and no more than its group's box does; a chord then meets the tiles
+// and rows that `Summary::met` and `Summary::verb` say. The chords are bounded
+// by their sum. So every step only loosens what `verb` finds curve by curve.
+PLD_BIN_TARGET Near near8(const PathWords::Groups& g, const LastMap& m, float scale, const Limits& l) {
+  F8 x, y, w, h, reach, count, bent, sum, most, roots;
+  std::memcpy(&x,g.x,sizeof x); std::memcpy(&y,g.y,sizeof y);
+  std::memcpy(&w,g.w,sizeof w); std::memcpy(&h,g.h,sizeof h);
+  std::memcpy(&reach,g.reach,sizeof reach);
+  std::memcpy(&count,g.count,sizeof x); std::memcpy(&bent,g.bent,sizeof x);
+  std::memcpy(&sum,g.sum,sizeof x); std::memcpy(&most,g.most,sizeof x); std::memcpy(&roots,g.roots,sizeof x);
+  const float a = std::abs(m.a), b = std::abs(m.b), c = std::abs(m.c), d = std::abs(m.d);
+  const F8 u = x-m.about.x, v = y-m.about.y;
+  const F8 px = m.a*u+m.c*v+m.at.x, py = m.b*u+m.d*v+m.at.y, rx = a*w+c*h, ry = b*w+d*h;
+  const F8 au = __builtin_elementwise_abs(u)+__builtin_elementwise_abs(x), av = __builtin_elementwise_abs(v)+__builtin_elementwise_abs(y);
+  // The largest value on the way, with which every rounding here goes.
+  const F8 mag = PLD_MAX(a*au+c*av+rx+std::abs(m.at.x),b*au+d*av+ry+std::abs(m.at.y));
+  const F8 margin = 0x1p-15f*mag+.001f+0x1p-9f;
+  const F8 lx = (px-rx-margin)*(1/16.f), hx = (px+rx+margin)*(1/16.f), ly = (py-ry-margin)*(1/16.f), hy = (py+ry+margin)*(1/16.f);
+  const F8 off = (0x1p-17f*mag+0x1p-20f)*(1/l.tol), s = 0*mag+scale*(1/l.tol)*(1+0x1p-18f);
+  const F8 largest = __builtin_elementwise_sqrt(most*s+off);
+  const F8 steps = PLD_MIN(__builtin_elementwise_sqrt(bent*(sum*s+bent*off)),
+                           roots*__builtin_elementwise_sqrt(s)+bent*__builtin_elementwise_sqrt(off))*(1+0x1p-18f);
+  const F8 k = __builtin_elementwise_floor((reach*scale+2*margin)*(1/16.f))+1;
+  const I8 fits = (px-rx-margin >= l.outer[0]) & (py-ry-margin >= l.outer[1]) & (px+rx+margin <= l.outer[2]) &
+                  (py+ry+margin <= l.outer[3]) & (k <= 4.f) & (largest < float(curve::kMaxCurveSteps/2));
+  const F8 zero = 0*count;
+  const F8 fx = __builtin_elementwise_floor(fits ? lx : zero), fy = __builtin_elementwise_floor(fits ? ly : zero);
+  const F8 ex = __builtin_elementwise_floor(fits ? hx : zero), ey = __builtin_elementwise_floor(fits ? hy : zero);
+  // Lines of the grid in the box, one just at its edge too.
+  const F8 v0 = PLD_MIN(k,ex-fx+(lx == fx ? zero+1 : zero)), h0 = PLD_MIN(k,ey-fy+(ly == fy ? zero+1 : zero));
+  const auto ints = [](F8 v, int32_t* to) PLD_BIN_TARGET {
+    const I8 i = __builtin_convertvector(v,I8);
+    std::memcpy(to,&i,sizeof i);
+  };
+  Near n;
+  n.mask = 0;
+  for (int i=0; i<8; ++i) n.mask |= U(fits[i]&1) << i;
+  ints(fits ? steps+count : zero,n.chords);
+  ints((fits ? largest : zero)+2,n.most);
+  ints(fits ? PLD_MIN((v0+1)*(h0+1),1+2*(v0+h0)) : zero,n.tiles);
+  ints(fits ? 1+2*h0 : zero,n.visits);
+  ints(PLD_MAX(fx,zero+float(l.clip.x)),n.x); ints(PLD_MAX(fy,zero+float(l.clip.y)),n.y);
+  ints(PLD_MIN(ex+1,zero+float(l.clip.r)),n.r); ints(PLD_MIN(ey+1,zero+float(l.clip.b)),n.b);
+  return n;
+}
 #undef PLD_MIN
 #undef PLD_MAX
-}
 #endif
-Bound bound_lanes() {
+struct Eight {
+  Bound curves = nullptr;
+  Bound8Groups groups = nullptr;
+};
+Eight eight_at_once() {
 #if !defined(PLD_BIN_LANES)
-  return nullptr;
+  return {};
 #elif defined(__x86_64__)
-  static const Bound found = __builtin_cpu_supports("avx2") ? bound8 : nullptr;
-  return found;
+  static const bool found = __builtin_cpu_supports("avx2");
+  return found ? Eight{bound8,near8} : Eight{};
 #else
-  return bound8;
+  return {bound8,near8};
 #endif
 }
 
@@ -227,13 +325,13 @@ struct Summary {
   Box outer, view;
   float band, tol;
   U pieces = 0;
-  Bound lanes;
+  Eight eight;
   std::vector<U> single;  // segments of the easy curves, by tile
 
-  Summary(Upload& u,int w,int h,float tolerance,bool eight)
+  Summary(Upload& u,int w,int h,float tolerance,bool lanes)
       : out(u), b(u.bounds), frame{0,0,(w+15)/16,(h+15)/16},
         draws(frame.r,frame.b), segments(frame.r,frame.b), tol(tolerance),
-        lanes(eight ? bound_lanes() : nullptr), single(frame.size()) {
+        eight(lanes ? eight_at_once() : Eight{}), single(frame.size()) {
     auto& c = out.constants;
     c[C_TX] = frame.r; c[C_TY] = frame.b;
     int wa = (w+63)/64*64, ha = (h+3)/4*4;
@@ -467,23 +565,41 @@ struct Summary {
       for (U j=1; j<v[0]; ++j) q[j] = point(v[2]+j-1);
       verb(q,int(v[0]),r,drawPieces);
     };
-    if (!lanes) {
+    if (!eight.curves) {
       for (U i=0; i<w[0]; ++i) one(i);
       return;
     }
     constexpr U N = PathWords::kLanes;
     const Limits limits{{outer.x0,outer.y0,outer.x1,outer.y1},view.x1,view.y1,tol,r};
-    Wide sum = 0;
-    U most = 0;
-    for (U k=0; k<path.curves.size(); ++k) {
-      const Easy e = lanes(path.curves[k],m,limits);
-      const U all = std::min(w[0]-N*k,N), wanted = U((1ull << all)-1);
-      for (U left = e.mask&wanted; left; left &= left-1) {
-        const U i = U(std::countr_zero(left)), chords = U(e.chords[i]);
-        sum += chords; most = std::max(most,chords);
-        single[U(e.ty[i])*U(frame.r)+U(e.tx[i])] += chords;
+    // The most the map lengthens anything.
+    const float scale = .5f*(std::hypot(m.a+m.d,m.b-m.c)+std::hypot(m.a-m.d,m.b+m.c))*(1+0x1p-18f);
+    Wide sum = 0, visits = 0, met = 0;
+    U most = 0, mostVisits = 0, mostMet = 0;
+    const auto put = [&](U x, U y, U chords) { single[size_t(y)*U(frame.r)+x] += chords; };
+    for (U g=0; g<path.groups.size(); ++g) {
+      const Near n = eight.groups(path.groups[g],m,scale,limits);
+      const U blocks = std::min(U(path.curves.size())-N*g,N);
+      for (U j=0; j<blocks; ++j) {
+        if (n.mask>>j&1) {
+          const U chords = U(n.chords[j]), all = U(n.tiles[j]), rows = U(n.visits[j]);
+          const Rect to{n.x[j],n.y[j],n.r[j],n.b[j]};
+          if (to.size() > 4) segments.insert(to,chords);
+          else for (int y=to.y; y<to.b; ++y) for (int x=to.x; x<to.r; ++x) put(U(x),U(y),chords);
+          sum += chords; met += Wide(chords)*all; visits += Wide(chords)*rows;
+          most = std::max(most,std::min(chords,U(n.most[j])));
+          mostMet = std::max(mostMet,all); mostVisits = std::max(mostVisits,rows);
+          continue;
+        }
+        const U k = N*g+j;
+        const Easy e = eight.curves(path.curves[k],m,limits);
+        const U all = std::min(w[0]-N*k,N), wanted = U((1ull << all)-1);
+        for (U left = e.mask&wanted; left; left &= left-1) {
+          const U i = U(std::countr_zero(left)), chords = U(e.chords[i]);
+          sum += chords; met += chords; visits += chords; most = std::max(most,chords);
+          put(U(e.tx[i]),U(e.ty[i]),chords);
+        }
+        for (U left = ~e.mask&wanted; left; left &= left-1) one(N*k+U(std::countr_zero(left)));
       }
-      for (U left = ~e.mask&wanted; left; left &= left-1) one(N*k+U(std::countr_zero(left)));
     }
     if (!sum) return;
     const U chords = sat(sum);  // what `verb` adds for each, in one
@@ -493,8 +609,8 @@ struct Summary {
     b.max_path_segments = std::max(b.max_path_segments,drawPieces);
     add(b.chords,chords,"P2 chords"); b.max_chords = std::max(b.max_chords,most);
     add(b.steps,times(chords,2),"P2 steps"); b.max_steps = std::max(b.max_steps,2u);
-    add(b.row_visits,chords,"P2 row visits"); b.max_row_visits = std::max(b.max_row_visits,1u);
-    add(b.incidences,chords,"P2 incidences"); b.max_incidences = std::max(b.max_incidences,1u);
+    add(b.row_visits,sat(visits),"P2 row visits"); b.max_row_visits = std::max({b.max_row_visits,mostVisits,1u});
+    add(b.incidences,sat(met),"P2 incidences"); b.max_incidences = std::max({b.max_incidences,mostMet,1u});
   }
 
   void finish() {
@@ -593,7 +709,11 @@ size_t PathStore::bytes() const {
 
 void write_paths(const Upload& u, std::span<std::byte> to) {
   if (to.size() < 4*size_t(u.path_words)) throw std::length_error("coverage2d: the paths' region is too short");
-  for (const Path& p : u.paths) std::memcpy(to.data()+4*size_t(p.offset),p.words->words.data(),4*p.words->words.size());
+  for (size_t i=0; i<u.paths.size(); ++i) {
+    if (i+2 < u.paths.size()) soon(u.paths[i+2].words->words.data(),1024);
+    const Path& p = u.paths[i];
+    std::memcpy(to.data()+4*size_t(p.offset),p.words->words.data(),4*p.words->words.size());
+  }
 }
 
 uint64_t drawn_points(const scene::FrameDescription& frame, size_t step, const CpuResources& resources) {
@@ -635,7 +755,14 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     return &it->second;
   };
   U index = 0;
-  for (const auto* d : s.draws) {
+  shown.reserve(s.draws.size());
+  paths.reserve(s.draws.size());
+  sources.reserve(s.draws.size());
+  named.reserve(s.draws.size());
+  for (size_t at=0; at<s.draws.size(); ++at) {
+    if (at+12 < s.draws.size()) soon(s.draws[at+12],sizeof(scene::Draw2));
+    if (at+6 < s.draws.size()) __builtin_prefetch(s.draws[at+6]->geometry.path.get());
+    const auto* d = s.draws[at];
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
     auto color = d->color;
@@ -688,7 +815,14 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   constexpr U kNone = UINT32_MAX;
   std::vector<U> offsets(paths.size(),kNone);
   u.draws.reserve(shown.size());
-  for (Draw& d : shown) {
+  for (size_t at=0; at<shown.size(); ++at) {
+    if (at+8 < shown.size()) soon(paths[shown[at+8].path].words.get(),sizeof(PathWords));
+    if (at+4 < shown.size()) {
+      const PathWords& next = *paths[shown[at+4].path].words;
+      soon(next.words.data(),64);
+      soon(next.groups.data(),std::min(next.groups.size(),size_t(4))*sizeof(PathWords::Groups));
+    }
+    Draw& d = shown[at];
     auto& p = paths[d.path];
     if (!p.words->words[0]) continue;  // it draws nothing
     if (u.draws.size() >= G2_BLOCK*G2_MAX_BLOCKS) throw Refused{"P1 scan"};

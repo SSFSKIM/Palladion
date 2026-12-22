@@ -6,9 +6,8 @@
 //          copies nothing (certain only with one worker)
 //   check  every reused tile is drawn as well and compared
 //   front  the front passes' input (bin.h) instead, laid out and copied out
-//          with paths kept across frames and curves bounded eight at
-//          once, against neither; the time of the
-//          first beside drawing with reuse
+//          with paths kept across frames, against laying them out afresh;
+//          the time of the first
 //   choice what the group's choice between its members goes by (node.h): a
 //          line a frame, "frame points records_ns front_ns count_ns
 //          describe_ns", in order
@@ -90,13 +89,13 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
             words.resize(size_t(u.path_words) + 1);
             write_paths(u, std::as_writable_bytes(std::span(words)));
             const auto took = cpu_ns() - start;
-            sum.with += took, sum.most = std::max(sum.most, took), sum.bytes += 4ull * u.path_words, sum.refused += !u;
+            sum.with += took, sum.most = std::max(sum.most, took), sum.bytes += 4ull * u.path_words, sum.refused += !u, sum.held += 4ull * u.bounds.work_words;
             if (i % 16) continue;
             const auto v = bin::build(*f, 0, w, h, *other, resources, .05f, nullptr, false);
             std::vector<uint32_t> fresh(size_t(v.path_words) + 1);
             write_paths(v, std::as_writable_bytes(std::span(fresh)));
             fresh.back() = words.back();
-            require(u.refusal == v.refusal && u.constants == v.constants && u.draws.size() == v.draws.size() && words == fresh,
+            require(u.refusal == v.refusal && u.draws.size() == v.draws.size() && words == fresh,
                     "a kept path changed the input");
             continue;
           }
@@ -163,7 +162,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   if (mode == "front") {
     std::cout << "scene=" << file << " mode=front height=" << h << " workers=" << workers << " changed_frames=" << changed.size()
               << " refused=" << all.refused << " build_ns=" << all.with / changed.size() << " most_ns=" << all.most
-              << " mean_path_bytes=" << all.bytes / changed.size() << " kept_bytes=" << paths->bytes() << std::endl;
+              << " mean_work_bytes=" << all.held / changed.size() << " mean_path_bytes=" << all.bytes / changed.size() << " kept_bytes=" << paths->bytes() << std::endl;
     return;
   }
   require(changed.size() < 2 || all.copied > 0, "nothing was reused");

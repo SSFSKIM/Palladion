@@ -29,6 +29,11 @@ struct PathKeyHash {
 // take them, eight at once: each control point's coordinate in a row, the
 // last point repeated to four, and in `lines` a mask of those with two.
 // Curves past the last are all points at infinity, which no fast path takes.
+// `groups`: each eight curves in one, eight such at once: the box of their
+// points (middle and half its size, no smaller), the largest diagonal of one
+// curve's own, how many they are, how many of those are not lines, and over these the second difference that sets a
+// curve's chords (squared px of deviation for a map of scale 1, times 1/tol
+// under the root): its sum, its most, and the sum of its roots.
 struct PathWords {
   static constexpr size_t kLanes = 8;
   struct alignas(32) Curves {
@@ -36,8 +41,12 @@ struct PathWords {
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
   };
   std::vector<uint32_t> words;
+  struct alignas(32) Groups {
+    float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];
+  };
   std::vector<Curves> curves;
-  size_t bytes() const { return sizeof *this + 4*words.size() + sizeof(Curves)*curves.size(); }
+  std::vector<Groups> groups;
+  size_t bytes() const { return sizeof *this + 4*words.size() + sizeof(Curves)*curves.size() + sizeof(Groups)*groups.size(); }
 };
 using PathRef = std::shared_ptr<const PathWords>;
 
@@ -105,7 +114,7 @@ struct Upload {
   std::string refusal;  // nonempty: no dispatch, including fused forms
   explicit operator bool() const { return refusal.empty(); }
 };
-// `lanes`: off, every curve is bounded by itself, to the same result.
+// `lanes`: off, every curve is bounded by itself, so more closely.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, OutlineStore&,
              const CpuResources& = {}, float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true);
 // The points of the step's drawn paths, a path once a draw: what drawing it

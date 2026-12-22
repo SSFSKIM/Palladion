@@ -744,9 +744,19 @@ whole video, beside drawing the coverage there with reuse:
 | **illustration** | **2.4 ms** | **20.7 ms** |
 
 Three quarters of the 2.4 ms was the proof, about 31 ns a curve. It now takes
-eight curves at once where each stays inside one tile, three in four of
-illustration's: 1.9 → 1.6 ms a frame with one thread. The rest cross a line
-of the grid and are still bounded one by one.
+eight curves as one, and eight such groups at once: a group's box, its
+longest curve and its summed curvature are kept with the path, so a frame
+only maps them. Only long curves, 2% of illustration's, are still bounded one
+by one. The bounds are looser: a frame reserves 11.5 MB of work memory where
+it reserved 4.8, and the passes take as long, since they go over what they
+find. The host also asks for the next draws' memory ahead, because on the L4's
+host most of the rest was waiting for it. One thread, illustration at 1080p,
+means a changed frame:
+
+| | Before | Now |
+|---|---|---|
+| `palladion-cpu` | 1.53 ms | 0.78 ms |
+| a third NVIDIA L4 host, loaded by others | 7.9 ms | 4.6 ms |
 
 GPU time of the node for direction only (a shared L4, medians, µs), 1080p /
 4K. The maths frames cost the GPU more with this member and the CPU less.
