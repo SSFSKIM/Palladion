@@ -15,12 +15,9 @@
 #include <vector>
 
 #include "encoded.h"
-#include "fixed_store.h"
-#include "folds.h"
 #include "loop_rate.h"
 #include "loop_threads.h"
 #include "palladion/eval/scene.h"
-#include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/today.h"
 #include "palladion/ir/container.h"
@@ -28,14 +25,10 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
-#include "palladion/render/exprnodes/node.h"
-#include "palladion/render/loop/fused_outputs.h"
-#include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
-#include "palladion/render/overlay2d/node.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
-#include "palladion/render/view3d/view.h"
-#include "palladion/scene/math_identity.h"
+#include "palladion/render/source/setup.h"
 #include "pixels.h"
 
 namespace {
@@ -96,38 +89,17 @@ class Counted final : public loop::JobSource {
 };
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, bool passes) {
-  loop::EngineJob job;
-  graph::Registry registry;
-  graph::register_today_kinds(registry);
-  exprnodes::register_kind(registry);
-  exprnodes::register_tape(registry);
-  graph::register_engine_forms(registry);
-  graph::register_graph_tuning(registry);
-  view3d::register_view3d(registry);
-  source::test::register_folds(registry, d.deviceClass());
-  overlay2d::register_overlay2d(registry);
-  loop::register_output_kinds(registry);
-  loop::register_fused_outputs(registry);
-  job.registry = registry.freeze();
-  auto preset = graph::builtin_preset("preview", *job.registry).value();
-  auto& settings = *preset.settings;
-  settings.output_width = format.width;
-  settings.output_height = format.height;
-  // Only draws.py asks for more: a video here is what every built-in preset draws, one step.
-  const char* steps = std::getenv("PLD_SHUTTER_STEPS");
-  settings.shutter_steps = steps ? number(steps) : 1;
-  require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
-          "expected 4x AgX to sRGB");
-  if (passes) rate::time_nodes(preset);
-  std::string why;
-  auto resolved = graph::resolve_preset(preset, *job.registry, d.deviceClass(), d.facts(), &why);
-  require(resolved.has_value(), why);
-  job.preset = std::make_shared<const graph::ResolvedPreset>(std::move(*resolved));
-  job.pipelines = graph::Pipelines::warm(*job.registry, d, nullptr, &why);
-  require(job.pipelines != nullptr, why);
-  job.renderEpoch = graph::render_epoch({build, job.registry->content_hash(), build,
-                                         graph::device_fingerprint_hash(d.facts()), scene::math_library_identity()});
-  return job;
+  return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+    auto& settings = *preset.settings;
+    settings.output_width = format.width;
+    settings.output_height = format.height;
+    // Only draws.py asks for more: a video here is what every built-in preset draws, one step.
+    const char* steps = std::getenv("PLD_SHUTTER_STEPS");
+    settings.shutter_steps = steps ? number(steps) : 1;
+    require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
+            "expected 4x AgX to sRGB");
+    if (passes) rate::time_nodes(preset);
+  });
 }
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
@@ -137,7 +109,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
   const loop::EngineJob base = prepare(device, format, build, passes);
-  auto store = std::make_shared<source::test::FixedStore>(device);
+  auto store = std::make_shared<source::PreloadedStore>(device);
   store->load(*scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
@@ -259,7 +231,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
   const loop::EngineJob base = prepare(device, format, build, false);
-  auto store = std::make_shared<source::test::FixedStore>(device);
+  auto store = std::make_shared<source::PreloadedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   rate::Encoded clock;

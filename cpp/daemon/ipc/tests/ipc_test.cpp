@@ -2,6 +2,7 @@
 // frames are rejected without a crash; the sanitize build runs this under ASan).
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <random>
 
@@ -9,8 +10,10 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <stdexcept>
 
 #include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/ipc/socket.h"
 #include "palladion/daemon/ipc/wire.h"
 
@@ -161,6 +164,28 @@ TEST(Protocol, IdentityIsAHexDigest) {
   const auto id = ipc::protocol_id();
   ASSERT_EQ(id.size(), 64u);
   EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string_view::npos);
+}
+
+TEST(FramePath, IsTheEnvironmentsAndInTheSocketsName) {
+  const std::string id(64, 'a'), short_id(32, 'a');
+  ::unsetenv(ipc::kFramePathVar);
+  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Present);
+  EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Present), "palladiond-" + short_id + ".sock");
+  ::setenv(ipc::kFramePathVar, "", 1);
+  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Present);
+  ::setenv(ipc::kFramePathVar, "loop", 1);
+  EXPECT_EQ(ipc::frame_path_from_env(), ipc::FramePath::Loop);
+  EXPECT_EQ(ipc::socket_name(id, ipc::FramePath::Loop), "palladiond-loop-" + short_id + ".sock");
+  for (const char* other : {"Loop", "present", "loop ", "1"}) {
+    ::setenv(ipc::kFramePathVar, other, 1);
+    try {
+      ipc::frame_path_from_env();
+      ADD_FAILURE() << other << " was taken";
+    } catch (const std::invalid_argument& e) {
+      EXPECT_NE(std::string(e.what()).find(std::string("PALLADION_FRAME_PATH=") + other), std::string::npos) << e.what();
+    }
+  }
+  ::unsetenv(ipc::kFramePathVar);
 }
 
 TEST(ListenUnix, RefusesADirectoryThatIsNotPrivate) {
