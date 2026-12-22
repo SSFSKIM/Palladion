@@ -458,7 +458,7 @@ class ScriptState:
         self.item_unknown: dict[int, _Unknown] = {}
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
-        self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.worn: dict[int, int] = {}  # id(source) whose shadow is a copy of its target -> the play that made it one
         self.plays = 0  # the plays applied
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
@@ -1479,7 +1479,7 @@ class ScriptState:
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         self.memo[id(source)] = worn
-        self.worn.add(id(source))
+        self.worn[id(source)] = self.plays
         self.pinned.append(source)
 
     # -- a read ------------------------------------------------------------------------

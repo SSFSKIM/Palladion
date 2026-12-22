@@ -169,6 +169,11 @@ def _strip_rectangle(corners):
 
 def _colour_sequence(color) -> bool:
     """Whether `color` is a sequence of colours, not one colour (a Color, a name, or an
+def _filled(region, color, opacity):
+    """An area, which is its fill even where it starts at opacity 0."""
+    return region.set_fill(opacity=1.).set_opacity(opacity).set_color(color)
+
+
     RGB(A) triple of numbers)."""
     if isinstance(color, (Color, str)) or not isinstance(color, (list, tuple, np.ndarray)):
         return False
@@ -958,7 +963,7 @@ class GraphMethods:
             points = [[X.where(X.eq(a, b), math.nan, v) for v in p[:2]] for p in points]
         if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        return _filled(MovingRegion(points, **kwargs), color, opacity)
 
     def _held_samples(self, function):
         """For the samples a plot takes while it is made: `ts -> points`, each row
@@ -1284,7 +1289,7 @@ class GraphMethods:
             color = _midpoint_colour(color)
         # A region the box leaves nothing of is a path with no points, styled as asked.
         region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
-        return region.set_opacity(opacity).set_color(color)
+        return _filled(region, color, opacity)
 
     def _bounded_paths(self, graph, bounded, a, b):
         """Check only the shared interval, after clipping on both the fixed and moving paths."""
@@ -1354,7 +1359,7 @@ class GraphMethods:
                 points = [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
         if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+        return _filled(MovingRegion(points, **kwargs), color, opacity)
 
     def _trace_inputs(self, graph, bounded_graph, a, b):
         """Fixed fractions in the traced parameter, retaining both exact endpoints."""

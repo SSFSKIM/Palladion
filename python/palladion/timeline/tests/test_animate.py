@@ -969,7 +969,7 @@ def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
 
 
 def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
-    x, y = square(), square(at=(2.0, 0.0))
+    x, y = (m.set_fill(opacity=1) for m in (square(), square(at=(2.0, 0.0))))
     x.node.key, y.node.key = "x", "y"
     row = PosedContainer(y)
     s = TL.Scene(fps=30)

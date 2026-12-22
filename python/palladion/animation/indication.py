@@ -522,9 +522,9 @@ class _SetOpacity(Recorded):
 
 
 class Blink(ManimGroup, Succession):
-    """Shows `mobject` (its fill and stroke at opacity 1) for `time_on` and hides it (at
-    0) for `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in
-    Manim, showing sets the opacity outright: a shape with no fill is shown filled. The
+    """Shows `mobject` (what it draws at opacity 1) for `time_on` and hides it (at 0) for
+    `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in Manim, showing
+    sets the opacity outright, but a shape with no fill gets none (`set_opacity`). The
     other keywords are the `Succession`'s."""
 
     def __init__(self, mobject, time_on: float = 0.5, time_off: float = 0.5, blinks: int = 1,
