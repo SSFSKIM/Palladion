@@ -10,6 +10,7 @@ package's own.
 - the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
+- the next daemon finds the last one's pipelines in the cache directory, and a file of them cut short costs it a compile;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
 - beside it a daemon of the present renderer, from the same binaries and in the same directory: its own process, and
@@ -262,13 +263,28 @@ def main() -> int:
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
                   scratch / f"ends.{'mp4' if encoder else 'mkv'}")
-        its, p, _ = daemon("told")
+        def ready(log: Path) -> float:
+            return float(re.search(r"pipelines were ready in ([\d.]+) s", log.read_text())[1])
+
+        kept = list((scratch / "cache/pipelines").glob("*"))  # the first daemon's, which drew with this preset too
+        was = kept[0].stat() if kept else None
+        its, p, log = daemon("told")
         made = run(*master, "--size", a.size, env=its).returncode == 0
         stopped = [run("daemon", "stop", env=its)]
         bad = [ends(p)]
-        its, p, _ = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
+        found = ready(log)
+        # A Mac's system keeps a program's by itself, and the CPU's driver keeps none.
+        keeps = sys.platform != "darwin" and "llvmpipe" not in log.read_text()
+        same = bool(kept) and (kept[0].stat().st_ino, kept[0].stat().st_mtime_ns) == (was.st_ino, was.st_mtime_ns)
+        if kept:
+            os.truncate(kept[0], was.st_size // 2)
+        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
         made &= run(*master, "--size", a.size, env=its).returncode == 0
         bad.append(ends(p))
+        hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
+             (not kept or kept[0].stat().st_size > was.st_size // 2) and "error" not in log.read_text(),
+             f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}, and in "
+             f"{ready(log):.2f} s from a file cut short, written whole again")
         during = True
         if encoder:  # the CPU takes longer over a chunk than `daemon stop` waits for one
             its, p, log = daemon("during")

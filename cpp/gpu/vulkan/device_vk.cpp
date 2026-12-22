@@ -37,6 +37,7 @@
 //    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
+#include "../src/cache_file.h"
 #include "../src/pools.h"
 #include "../src/watchdog.h"
 
@@ -51,7 +52,6 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -510,6 +510,7 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
+    bool savePipelines() override;
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -586,6 +587,9 @@ public:
     ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
     std::string cachePath;
+    std::atomic<uint64_t> cacheAdded{0};  // pipelines the cache did not have
+    std::mutex cacheSaveM;                // savePipelines': one at a time
+    uint64_t cacheSaved = 0;              // cacheAdded as of the file, under cacheSaveM
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
     // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
@@ -601,6 +605,13 @@ public:
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
+    // Whether the pipeline cache had it. A driver that does not say is taken to have added it.
+    void countLookup(const VkPipelineCreationFeedback& fb) {
+        const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
+        const bool hit = said && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+        if (said && !cachePath.empty()) ++(hit ? cacheHits : cacheMisses);
+        if (!hit) ++cacheAdded;
+    }
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
@@ -1239,8 +1250,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
 
     // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
     // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
-    // pipelines may be created into it from many threads at once with no lock of ours; it is read back and saved to
-    // the file only at close, after the device is idle.
+    // pipelines may be created into it from many threads at once with no lock of ours, and read back beside them
+    // (savePipelines, which the close calls too).
     VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> blob;
     if (!opt.pipelineCache.empty()) {
@@ -1248,8 +1259,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (int i = 0; i < 16; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
         cachePath = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" +
                     std::to_string(props.deviceID) + "-" + uuid + ".bin";
-        std::ifstream in(cachePath, std::ios::binary);
-        blob.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        blob = readCacheFile(cachePath);
         pci.initialDataSize = blob.size();
         pci.pInitialData = blob.empty() ? nullptr : blob.data();
     }
@@ -1284,17 +1294,7 @@ VkBackend::~VkBackend() {
         return;
     }
     lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
-    if (cache && !cachePath.empty()) {
-        size_t size = 0;
-        vkGetPipelineCacheData(dev, cache, &size, nullptr);
-        std::vector<char> data(size);
-        if (size && vkGetPipelineCacheData(dev, cache, &size, data.data()) == VK_SUCCESS) {
-            // Written beside, then moved over the old file: a reader never sees half of one.
-            const std::string tmp = cachePath + ".tmp" + std::to_string(uint64_t(this));
-            std::ofstream(tmp, std::ios::binary).write(data.data(), std::streamsize(size));
-            if (std::rename(tmp.c_str(), cachePath.c_str()) != 0) std::remove(tmp.c_str());
-        }
-    }
+    savePipelines();
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         vkDestroyCommandPool(dev, s.pool, nullptr);
@@ -1313,6 +1313,27 @@ VkBackend::~VkBackend() {
         if (destroy) destroy(instance, messenger, nullptr);
     }
     vkDestroyInstance(instance, nullptr);
+}
+
+bool VkBackend::savePipelines() {
+    if (!cache || cachePath.empty()) return false;
+    std::lock_guard<std::mutex> l(cacheSaveM);
+    const uint64_t added = cacheAdded.load();  // read before the data, so what is added meanwhile counts as new again
+    if (added == cacheSaved) return true;
+    // Another thread's pipeline may come between the size and the data (VK_INCOMPLETE), hence the room and the tries.
+    std::vector<char> data;
+    VkResult r = VK_INCOMPLETE;
+    for (int i = 0; i < 4 && r == VK_INCOMPLETE; ++i) {
+        size_t size = 0;
+        if (vkGetPipelineCacheData(dev, cache, &size, nullptr) != VK_SUCCESS || !size) return false;
+        data.resize(size + size / 4);
+        size = data.size();
+        r = vkGetPipelineCacheData(dev, cache, &size, data.data());
+        data.resize(size);
+    }
+    if (r != VK_SUCCESS || !writeCacheFile(cachePath, data)) return false;
+    cacheSaved = added;
+    return true;
 }
 
 void VkBackend::shutdown() {
@@ -1870,8 +1891,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
-        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
@@ -1967,8 +1987,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
-        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
 
