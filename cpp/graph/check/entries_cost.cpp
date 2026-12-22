@@ -237,6 +237,7 @@ struct Pages {
   bool varying = false, classes = false;
   std::uint32_t reads = 0;  // pages a frame binds to read (Made::Nothing)
   std::uint32_t alive = 0;  // pages of 64 KB the device holds beside the frames, made before the first
+  std::uint32_t held = 16, window = 4;  // the last pages kept alive, and the frames in flight
 };
 
 /// Four sizes a doubling: 1, 1.25, 1.5 and 1.75 times a power of two, so a page wastes at most a fifth.
@@ -283,9 +284,9 @@ struct InFlight {
   gpu::Serial serial = 0;
 };
 
-/// `kFrames` frames, one every kPeriod, kWindow in flight, each making what `p` says and keeping the last kHeld of
+/// `kFrames` frames, one every kPeriod, p.window in flight, each making what `p` says and keeping the last p.held of
 /// them. `reclaims`: the device has no reclaim thread, and the loop runs the step itself after the drop, timed.
-constexpr std::uint32_t kFrames = 240, kWarm = 40, kWindow = 4, kHeld = 16;
+constexpr std::uint32_t kFrames = 240, kWarm = 40;
 constexpr std::chrono::microseconds kPeriod{2000};
 
 void pages_row(gpu::Device& d, const Pages& p, bool reclaims) {
@@ -369,7 +370,7 @@ void pages_row(gpu::Device& d, const Pages& p, bool reclaims) {
     due = std::max(due + kPeriod, Clock::now());
     const bool keep = i >= kWarm;
     if (keep && !counted) testkit::resetDriverCounts(), counted = true;
-    if (flying.size() == kWindow) land(i >= kWarm + kWindow);
+    if (flying.size() == p.window) land(i >= kWarm + p.window);
     std::uint64_t n = p.bytes;
     if (p.varying) n = (p.bytes / 2 + 1 + rng() % (p.bytes / 2) + 255) & ~std::uint64_t(255);
     if (p.classes) n = size_class(n);
@@ -383,9 +384,9 @@ void pages_row(gpu::Device& d, const Pages& p, bool reclaims) {
     if (!error.empty()) break;
     frame(p.made == Made::Page ? n : p.reads ? 65536 : p.bytes, page, read, keep);
     if (page) pages.push_back(std::move(page));
-    if (pages.size() > kHeld || ranges.size() > kHeld) {
+    if (pages.size() > p.held || ranges.size() > p.held) {
       const auto t1 = Clock::now();
-      if (pages.size() > kHeld) pages.pop_front();
+      if (pages.size() > p.held) pages.pop_front();
       else ranges.pop_front();
       if (keep) drop.add(entries::ns_since(t1));
       if (reclaims) {
@@ -467,6 +468,88 @@ TEST(EntriesCostPages, Freed) {
   PLD_ENTRIES_DEVICE(d, false);
   for (const std::uint64_t n : kSizes) pages_row(*d, {Made::Page, n}, true);
   EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Pages the size of a whole picture's products, fresh, with few alive: at most five, 1.3 GB.
+TEST(EntriesCostPages, Large) {
+  for (const bool thread : {true, false}) {
+    gpu::DeviceOptions o = page_options(thread);
+    o.budgets.derived = std::uint64_t(2) << 30;
+    PLD_GRAPH_OPEN(d, o);
+    ASSERT_TRUE(testkit::unvalidated(*d));
+    for (const std::uint64_t n : {std::uint64_t(128) << 20, std::uint64_t(256) << 20})
+      pages_row(*d, {Made::Page, n, false, false, 0, 0, 2, 2}, !thread);
+    EXPECT_TRUE(testkit::noErrors(*d));
+  }
+}
+
+// What the layer keeps while frames are in flight, when no size comes back: one range a frame, of a size of its own and
+// dropped 16 frames later, until the device refuses one or 14 GB are kept. Then what the refusal's sweep gives back,
+// with the frames still in flight, and whether the same request is served. By hand, on a card of its own: never on a
+// Mac, whose memory this is.
+TEST(EntriesCostPages, KeptUntilRefused) {
+  if (testkit::appleGpu()) GTEST_SKIP() << "takes the machine's own memory";
+  PLD_ENTRIES_DEVICE(d, true);
+  constexpr std::uint64_t kEnough = std::uint64_t(14) << 30;
+  std::deque<std::shared_ptr<gpu::ResidentRange>> live;
+  std::uint64_t live_bytes = 0;
+  const gpu::PassGraph g = frame_graph(65536, false, {});
+  std::deque<InFlight> flying;
+  const auto frame = [&] {
+    Admitted a = admitWaiting(*d, d->frameBudget(), d->need(g), "the kept frame");
+    if (!a.frame) return a.error;
+    const Readmit again{&d->frameBudget(), d->need(g), nullptr, {}};
+    Recorded r = recordWaiting(*d, a.frame, g, {}, {}, "the kept frame", &again);
+    if (!r.rec) return r.error;
+    gpu::List* l = r.rec->list(0);
+    l->timestamp(0), l->fill(1, 0, 65536, 1), l->timestamp(2), l->end();
+    const gpu::SegmentRef ref{r.rec, 0};
+    const gpu::Serial serial = d->submit({&ref, 1});
+    if (!serial) return r.rec->refusal();
+    flying.push_back({std::move(a.frame), std::move(r.rec), serial});
+    if (flying.size() > 2) d->wait(flying.front().serial), flying.pop_front();
+    return std::string();
+  };
+  const auto print = [&](const char* when, std::uint32_t frames) {
+    const gpu::Outstanding o = d->outstanding();
+    const testkit::Reclaim s = testkit::reclaim(*d);
+    std::printf("entries-cost kept, %s, %s after %u frames: kept %.0f MiB in %llu ranges, live %.0f MiB in %zu, resident "
+                "budget %.0f of %.0f MiB; reclaim steps %llu, frees under pressure %llu; frames in flight %u\n",
+                testkit::executor().c_str(), when, frames, double(o.spareBytes) / double(1 << 20),
+                (unsigned long long)o.spareRanges, double(live_bytes) / double(1 << 20), live.size(),
+                double(d->residentBudget().used()) / double(1 << 20), double(d->residentBudget().limit()) / double(1 << 20),
+                (unsigned long long)s.runs, (unsigned long long)s.pressureFrees, s.framesInFlight);
+    std::fflush(stdout);
+  };
+  std::uint32_t i = 0;
+  for (;; ++i) {
+    ASSERT_EQ(frame(), "");
+    const std::uint64_t n = (std::uint64_t(24) << 20) + std::uint64_t(i) * 256;
+    auto range = d->allocate(d->residentBudget(), n, "range");
+    if (!range->refusal().empty()) {
+      const std::string why = range->refusal();
+      print("REFUSED", i);
+      std::printf("entries-cost kept: refused %.1f MiB: %s\n", double(n) / double(1 << 20), why.c_str());
+      std::uint32_t tries = 0;
+      for (; tries < 200 && !range->refusal().empty(); ++tries) {
+        ASSERT_EQ(frame(), "");
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const gpu::Lineage lineage = range->refused().lineage();
+        range = d->allocate(d->residentBudget(), n, "range", lineage);
+      }
+      print(range->refusal().empty() ? "served on a retry" : "still refused", i);
+      std::printf("entries-cost kept: asked again %u times, 5 ms apart\n", tries);
+      break;
+    }
+    live.push_back(std::move(range)), live_bytes += n;
+    if (live.size() > 16) live_bytes -= live.front()->bytes(), live.pop_front();
+    if (i % 100 == 99) print("going on", i + 1);
+    if (d->outstanding().spareBytes > kEnough) {
+      print("stopped, never refused", i + 1);
+      break;
+    }
+  }
+  while (!flying.empty()) d->wait(flying.front().serial), flying.pop_front();
 }
 
 // A frame that finds everything: 16 pages bound to read, against none.
