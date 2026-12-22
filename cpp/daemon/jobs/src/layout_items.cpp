@@ -154,11 +154,10 @@ Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
 }
 
 // A property's base value where its binding time is Constant, and the value it holds unset
-// otherwise (an expression of time or of a runtime input acts on top of the layout and takes
-// no room). An expression's binding time is the validator's: validate()'s facts carried
-// through the scene reads (reads.h, facts_through_reads), so a read of a tweened tracker, or of
-// one a runtime input drives, varies. One that is Constant only through a read (a node no clip
-// animates) is refused, with refused_ set, rather than measured as the identity and drawn at
+// otherwise (an expression of time acts on top of the layout and takes no room). An
+// expression's binding time is the validator's: validate()'s facts carried through the scene
+// reads (reads.h, facts_through_reads), so a read of a tweened tracker varies. One that is
+// Constant only through a read (a node no clip animates) is refused, with refused_ set, rather than measured as the identity and drawn at
 // another size. A Glyph's is resolved where what it reads is a base value in turn: its text built
 // before its glyphs were measured one by one.
 std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diagnostics& d) {
