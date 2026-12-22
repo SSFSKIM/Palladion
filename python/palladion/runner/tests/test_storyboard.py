@@ -1,0 +1,67 @@
+"""The storyboard's pages (`--storyboard`): the frames the daemon names, twelve a page, numbered on
+from page to page, and nothing left of an earlier run's."""
+
+from __future__ import annotations
+
+import flatbuffers
+import pytest
+
+from palladion import runner
+from palladion.runner import jobs_fb as J
+
+
+def _reply(kind: str, frames=()) -> bytes:
+    b = flatbuffers.Builder(64)
+    J.OutcomeStart(b)
+    J.OutcomeAddOk(b, True)
+    ok = J.OutcomeEnd(b)
+    start, vector = getattr(J, f"{kind}Start"), getattr(J, f"{kind}StartFramesVector")
+    vector(b, len(frames))
+    for f in reversed(frames):
+        b.PrependInt64(f)
+    fv = b.EndVector()
+    start(b)
+    getattr(J, f"{kind}AddOutcome")(b, ok)
+    getattr(J, f"{kind}AddFrames")(b, fv)
+    if kind == "StoryboardReply":
+        J.StoryboardReplyAddPage(b, 12)
+    b.Finish(getattr(J, f"{kind}End")(b))
+    return bytes(b.Output())
+
+
+@pytest.mark.parametrize("count, pages", [(1, [1]), (12, [12]), (30, [12, 12, 6])])
+def test_a_page_for_each_twelve_frames(tmp_path, monkeypatch, count, pages):
+    frames = [7 * k for k in range(count)]
+    r = runner.Runner(out=tmp_path, stem="scene", project=tmp_path)
+    sheets = []
+
+    def job(name, payload, resources=(), root=""):
+        if name == "storyboard":
+            return _reply("StoryboardReply", frames), 0.1
+        q = J.SheetRequest.GetRootAs(payload, 0)
+        sheets.append((q.Out().decode(), [q.Frames(i) for i in range(q.FramesLength())], q.FirstCell(), q.Captions()))
+        return _reply("SheetReply", sheets[-1][1]), 0.1
+
+    monkeypatch.setattr(r, "_job", job)
+    (tmp_path / "scene.storyboard.9.png").write_bytes(b"an earlier run's")
+    (tmp_path / "scene.sheet.png").write_bytes(b"another artifact")
+    assert r.storyboard(tmp_path / "scene.pldn", tmp_path, "preview", (0, 0))
+
+    assert [len(s[1]) for s in sheets] == pages
+    assert [f for s in sheets for f in s[1]] == frames
+    assert [s[2] for s in sheets] == [1 + 12 * k for k in range(len(pages))] and all(s[3] for s in sheets)
+    assert [s[0] for s in sheets] == [str(tmp_path / f"scene.storyboard.{k + 1}.png") for k in range(len(pages))]
+    assert not (tmp_path / "scene.storyboard.9.png").exists() and (tmp_path / "scene.sheet.png").exists()
+
+
+def test_only_an_earlier_runs_pages_are_cleared(tmp_path, monkeypatch):
+    gone = ["a[b].storyboard.3.png", "a[b].storyboard.3.png.json", "a[b].storyboard.12.png"]
+    kept = ["a[b].storyboard.png", "a[b].storyboard.x.png", "a[b].storyboard.3.png.bak", "a[b].storyboard.3x.png",
+            "ab.storyboard.3.png"]  # the last is what a glob would read the stem as
+    for name in gone + kept:
+        (tmp_path / name).write_bytes(b"an earlier file")
+    (tmp_path / "a[b].storyboard.4.png").mkdir()
+    r = runner.Runner(out=tmp_path, stem="a[b]", project=tmp_path)
+    monkeypatch.setattr(r, "_job", lambda *a, **k: (_reply("StoryboardReply"), 0.1))
+    assert r.storyboard(tmp_path / "a[b].pldn", tmp_path, "preview", (0, 0))
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([*kept, "a[b].storyboard.4.png"])

@@ -3,12 +3,15 @@
 # own timed runs on the machine and nothing else (other projects take their own locks, so a timed
 # row records its load average beside it).
 #
-#   tools/measure [--quiet-gpu] <command> [args...]
+#   tools/measure [--quiet-gpu] [--hold-clocks] <command> [args...]
 #
 # --quiet-gpu stamps both boundaries under the lock, on stderr. Refuse
 # busy/unknown GPU before launch (75), invalidate on competition at the end
 # (1, gpu-quiet.refused in gate artifacts). Stop private daemons inside the job.
 # For CPU-only work and jobs managing their own boundaries, omit the flag.
+#
+# --hold-clocks (NVIDIA only) runs the command with the GPU's clocks held at maximum, for benchmarks that submit
+# single passes with gaps between them: perf/tools/hold_clocks.sh says why, and when not to. It comes second.
 #
 # Waits up to 7200 s (PALLADION_MEASURE_WAIT overrides). Linux: flock on ~/locks/measure. macOS:
 # lockf(1) on ~/locks/measure.lock where ~/locks exists (the mini), else on
@@ -22,12 +25,18 @@
 # PALLADION_MEASURE_LOCK_FILE names the file to the command, for its record; nothing reads it to skip
 # the lock.
 set -euo pipefail
-if [ "${1:-}" = --quiet-gpu ]; then
+quiet=''
+if [ "${1:-}" = --quiet-gpu ]; then quiet=1; shift; fi
+if [ "${1:-}" = --hold-clocks ]; then
   shift
+  [ $# -gt 0 ] || { echo "tools/measure: missing GPU command" >&2; exit 2; }
+  set -- "$(dirname "$0")/../perf/tools/hold_clocks.sh" "$@"
+fi
+if [ -n "$quiet" ]; then
   [ $# -gt 0 ] || { echo "tools/measure: missing GPU command" >&2; exit 2; }
   set -- "$(dirname "$0")/../perf/tools/mark.sh" --guard "$@"
 fi
-[ $# -gt 0 ] || { echo "usage: tools/measure [--quiet-gpu] <command> [args...]" >&2; exit 2; }
+[ $# -gt 0 ] || { echo "usage: tools/measure [--quiet-gpu] [--hold-clocks] <command> [args...]" >&2; exit 2; }
 wait_s="${PALLADION_MEASURE_WAIT:-7200}"
 if [ "$(uname -s)" = Darwin ]; then
   if [ -d "$HOME/locks" ]; then file="$HOME/locks/measure.lock"; else file="$HOME/.local/share/palladion-spikes/measure.lock"; fi

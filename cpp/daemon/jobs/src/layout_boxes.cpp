@@ -9,6 +9,7 @@
 #include "palladion/daemon/ipc/frame.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/wire/measure_generated.h"
+#include "hang_report.h"
 
 namespace palladion::daemon::jobs {
 namespace {
@@ -101,6 +102,7 @@ JobReply layout_boxes(const JobRequest& q) {
   ir::Diagnostics d;
   std::vector<W::MeasuredBox> boxes;
   std::vector<W::LayoutInk> ink;
+  const detail::HangReport hang(q.hung);
   if (auto build = ir::PackageBuild::from_wire(q.resources[0], d)) boxes = measure(*build, *nodes, d, ink);
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<std::string> diagnostics;

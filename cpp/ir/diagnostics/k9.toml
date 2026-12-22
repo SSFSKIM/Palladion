@@ -34,8 +34,8 @@ fix = "Report the source string with the message; meanwhile rewrite the equation
 
 [OFF_FRAME]
 severity = "warning"
-summary = "A visible Screen element lies wholly outside the frame for the time range given."
-fix = "Move it into the frame (its translation, or its container's), hide it for that range, or remove it."
+summary = "An element is drawn, and in every frame it lies wholly outside the picture."
+fix = "Move it into the frame (its translation, or its container's), or remove it."
 
 [LAYOUT_UNSUPPORTED]
 severity = "error"

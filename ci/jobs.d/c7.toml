@@ -1,0 +1,22 @@
+# C7's jobs (media and assembly).
+
+[[job]]
+# master-check: a narrated video of over a minute, made by `scene.py --encode` from the repository's two locked takes and
+# read back: frames, timestamps, each take on its sample, loudness, captions; `palladion master` with no Python; a kill
+# that leaves the previous video; another package refused; the lossless video's own captions. Its artifact holds the times.
+name = "master-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/master_check.py --minutes 1 --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# The same check over 8.9 minutes, about a minute of a host's time on the L4: for a change to assembly, on demand.
+name = "master-check-long"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 cpp/media/tests/master_check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/k9.json"
+timeout = 15
