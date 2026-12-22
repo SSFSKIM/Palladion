@@ -248,6 +248,7 @@ Graph golden_graph() {
   return std::move(*r.graph);
 }
 
+// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -258,12 +259,12 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "10e61415e7c9acc0b0a68d1d2b5c88d718fc4f4bf967baf2537a29ecbab2bb77"},
-                         {"engine.out.rgba8", "e8c847e0a077475c31a1e20720229517e62dcbacfcd34937e89c45c0253c2bbf"},
+                         {"engine.composite", "7f9725a002a34f5e33ea6e0a27e0f9d15933965fd8144c360c8ad0d71c3b5651"},
+                         {"engine.out.rgba8", "fd53691afa133d296df40ee1d3aa8ec79e804dfba008141844f0f48376ec8a68"},
                          {"engine.overlay2d", "5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899"},
-                         {"engine.view3d", "f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da"},
+                         {"engine.view3d", "9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "d6eab18c959ff6065f9c058a14ffc557a00107e548c883a37162de927bd870c5");
+  EXPECT_EQ(frame_key(g).hex(), "ae464b1c44ecefa518bf01642069373247751408e09f7d7137ec43df449f5a3d");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
   // vec(parameter) (the step's hash, frame_size as two f32), and vec(port) with no port.
@@ -369,41 +370,41 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
                 "engine.overlay2d 5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899",
-                "engine.view3d f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da",
-                "engine.view3d 97cc06feeefadfaae6069932aa8c54af84a990b46f8f20c177bf6939e031f15f",
-                "engine.view3d 3fc321403f5b192a08b9c2ccff413298488e6e7ad4542756464bd2b0bea15b23",
-                "engine.view3d 7a8643f4aae882611c97e88629b661da49ed94d9bcb5ad48ee038b72b34c3182",
-                "engine.view3d 7201bcb638860c364049e0aba4a12383b409e5d585e6b57059b04f8d8c70ddb0",
-                "engine.view3d ca41f403c0c4039e7b04febbec9cf527125e2f45e6143d4d2c78f22f0132ede6",
-                "engine.view3d 311f261d99da41cacb611b11f5c00021294429b5f96d341336d9e3d4d7a78a51",
-                "engine.view3d 35ec4e843598c35a9813c2d7a6478d8b0503f4ccfee4f6019bb43ec9a0f1c1cc",
-                "engine.composite d505620d7524f403f24a7e2b530ba7e6e79f943b5659bbf522877be91532215a",
-                "engine.out.rgba8 5eaa0563948edd3ecc9a891c03330e8bd8697f35a24d105a7b5caad1c733ce2f",
-                "frame 1e02cb1b88658470792a455e8b03bf1a2631a79dd1769f04cc83aa570e7b06b0",
+                "engine.view3d 9114342cef173e727f4f8f1f35b73f471f053aecbff2db66fd7a6536452a1297",
+                "engine.view3d 966eb339205bddcf09b042b3ba5672f3602a7b237ffe6eeeb7ab2f4bc38b98b3",
+                "engine.view3d ee8dedc63f9e9904bafa7182f800e69f5e3c0f934d7f586814b455020194e121",
+                "engine.view3d af8afd33b68dbc5051c879116831b107d534b3f6f50c90b9a6b20ee181d195a8",
+                "engine.view3d 28d0513cd0299b7558cd124049aca18ac444c6decf86632c4491a1f4d9348d73",
+                "engine.view3d 6220f4a36fa9203514e250aada51b342c68254e1d7b185f8e1b9865607a5a739",
+                "engine.view3d be9848157b0faef8adc905cb286bfebbe262877433d58a36a9d4149c5f34042a",
+                "engine.view3d bc17c8324515dc0d4af1ab9bb752c6f1a29199f36ada76d433343486551c89a4",
+                "engine.composite 23439becbfeb0d654fb6811ffd07cf47d97bca8daf2dfc9e1b12f8f2cec8e97a",
+                "engine.out.rgba8 62d6716bb70f44afa8a83a555728bef2a41e21595aa98971bb16286036794472",
+                "frame 2aa808a2b835ddf823088f315e22635efe8cd82f1982dc05d2cb7ff589dc21d0",
                 "product 9be90e5cd7c860805f3f045b6a85565cd5e3e85e82e4d94f79b621f9d22c9452",
-                "product c472f0f5060637868ebb41d06f01a8b56d950bb7de03ca13058049324274c33a",
-                "product 37232d4e85c13a81cba2f585e4f6530672db9d5b45977ce837ddea40be583dca",
-                "product df7f59e746eab97078ccce6c4dd1add85741352bbb995a71e6f9f73a5d6c7968",
-                "product ec06e6e7f722ee28ac96b0d9b4129723bc9d092c0929bca33b395f222be544cd",
-                "product 909d9b6eadbdd6b46ac8f6171a170203395d8a9212aac3acfbb896ab968912aa",
-                "product 478b18b2048887aa90be10ccba21737e92d3abbe170888a4f66140327aac23ba",
-                "product 8a20c09e973c71f71feed71c321463217c8ddcfcd0cdf9ca5f9e5a29162dd3d9",
-                "product b63dcfb2ec61abedd480d169c02c01d1c369456287f0f3b6585581937c7d0755",
-                "product d050a634c7c8344e1dca0f4fb570a5791242cb262ff2bb5d4779576ddf5d7e55",
-                "product 8e318d32d1e32e67ace5f674be6f16d94a34e31ad2d1fc83e94272d9c8d59d7e",
+                "product d25b34ba87858f22685e06ce1549fe8263e10cd5a1b2f0173e1110aef9575e9a",
+                "product f7fa2658de58286bc4da51576b31b309662bd4e502c5dbec89ab8a50c6dff770",
+                "product 6db98f31cf9b4512e8c8a5ac8af72c79b972b6dd335b2ee6a0d2a4fadcea395a",
+                "product 2eda3424a4faf29d3c2f1db87c1e46ad303fad3fa5c655500067753b141af9ec",
+                "product 78ea6d4c09c9876ea9d9bdc0802d438edc02e923f2bb117840c9136aa32649e0",
+                "product d0f03d7055e327975d323294765dca49d52e7005702fbad668d170ee1cf66b3a",
+                "product 27b066723bbd5a03f6f08de49b55bea8435373b64d24502dcf9113359ad6d917",
+                "product e5822d99334285b15d3f70d71185f85d6d4eff7ab6706ba21a4ef855c1c3bfc9",
+                "product fc703e2587c361c7a083bef3007b0a9b179e48cbeb728f2f62007e9f9eb9d9af",
+                "product af87e8ad2464c4667d9998b46ab4ba7730cb8935de8330b5399fe6283705ab72",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
                 "engine.overlay2d dcc7ac8952e400fab92c23c66fbc9cf7813a4a184e2a2cc10401748b95e79cf4",
-                "engine.view3d a319e848a8e45515cab4cddb23a1921e9fca50880a957279f446a9e73e5e9b33",
-                "engine.view3d afbf87580a566473dda6bbca1d131b20dc191a179178e15767b99de9b705bbbc",
-                "engine.view3d 994909f62b659e336977919ca8e6e975504452dd67e922a2abedacff006a04cb",
-                "engine.view3d e6573381b31414f5a83e89228513548cc5cee94968fb743c5d5728170ab9e24e",
-                "engine.view3d bd76d337b246b2c0085640e1186b21c749753fc0e968e3840436b38317680b2b",
-                "engine.view3d c86d7afba6ef4e2ef73a206d281ee8bf7b8a662f32ba9b26fd46a22e4c84714a",
-                "engine.view3d 2e377030b1765d9edf5e202064f3e67863afdf03ddc2a23b47b8761a3844f0ff",
-                "engine.view3d ba2b082b05ac8364616eaba089994bc3cd7dada7fb4b3235a2d193ce4d42ec85",
-                "engine.composite c50a2e7a037c14afe303b3c98b7fde8deb5d6ec6e06f773b97fc1dc3e4ea36d7",
+                "engine.view3d c3077829716b73e6b470dff0754cc6bb7f6d0d4d13395370b3d03ab92741c383",
+                "engine.view3d d719ff4057d06e9e3d3ee491d06d86bcca6e5eaa18cb6e04286636898ee63d00",
+                "engine.view3d c164aa87e375ce3e5b158b61f56550c626550b3025f5fdc51b6ef8c7ecfaa439",
+                "engine.view3d 540cf55ba70c2f839dfd07579e0d5d87c358c09b36994fb586e68aa11da5a660",
+                "engine.view3d a319b7d68be6fe82c4d30b15b150e203d8ba471fa48bcc571d58c67554d5d1a3",
+                "engine.view3d c9b81b88c5ad016aa5640fb0d2709dff1c1445fa5efee50a54b037b94668298d",
+                "engine.view3d 410eb3b5784be7f7c28c9a56bfafd10e897a180d164d26c8d8126e28da2ed2ca",
+                "engine.view3d f2b901e540d62ba887e65400d2a261984654edbdef54da7f52881c98421ceeb6",
+                "engine.composite 1bf56a01614fb31e56f9d6cfefcdcdc069456e3bfe1370e97499fcb082ea216f",
             }));
 }
 
