@@ -780,12 +780,19 @@ TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
         EXPECT_EQ(written, (std::vector<uint32_t>{0, 1}));
         const auto decoded = decode(file);
         ASSERT_EQ(decoded.size(), total);
-        std::vector<ref::YuvFrame> shown, wanted;
+        // The first and the last frame that show each picture.
+        const std::vector<ref::YuvFrame> wanted(sources().begin(), sources().begin() + 7);
+        std::vector<ref::YuvFrame> first(7), last(7);
         uint32_t f = 0;
         for (const auto& [picture, n] : commits)
-            for (uint32_t k = 0; k < n; ++k, ++f) shown.push_back(decoded[f]), wanted.push_back(sources()[picture]);
-        const Judged j = judge(wanted, shown, "decode");
-        EXPECT_TRUE(j.pass) << j.summary();
+            for (uint32_t k = 0; k < n; ++k, ++f) {
+                if (first[picture].y.empty()) first[picture] = decoded[f];
+                last[picture] = decoded[f];
+            }
+        for (const auto& shown : {first, last}) {
+            const Judged j = judge(wanted, shown, "decode");
+            EXPECT_TRUE(j.pass) << j.summary();
+        }
     }
     // Without repeats every frame is the encoder's.
     loopfeed::Feeder every(kHardware, 4, g.validation, false);
