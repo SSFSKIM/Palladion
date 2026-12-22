@@ -62,7 +62,9 @@ TEST(CoverageFrameData, DrawsEachDistinctStepOnceFromItsFirst) {
   EXPECT_EQ(data->find(f->overlay[0]->hash), a);
   EXPECT_EQ(data->find(f->overlay[1]->hash), nullptr);
   const size_t built = data->bytes();
-  EXPECT_GT(built, before + a->drawn->view().words.size_bytes());
+  const auto n = a->drawn->bytes();
+  EXPECT_GE(built, before + sizeof(CpuStep) + n.index + n.words + n.paint + a->drawn->counts().size_bytes() +
+                       a->lists.tiles.size() * 4);
   const auto* pixels = data->finished(f->overlay[0]->hash);
   ASSERT_NE(pixels, nullptr);
   EXPECT_EQ(pixels->pixels, a->drawn->finish().pixels);
