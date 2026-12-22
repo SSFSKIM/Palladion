@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import reduce, wraps
+from functools import partial, reduce, wraps
 
 import numpy as np
 
@@ -35,6 +35,7 @@ from .frame import add, affine_vector, matmul3, mul
 from .membership import (item_group, item_group_above, member_read, members_now, owner_of, reachable, scene_affine,
                          scene_linear, to_scene)
 from . import stepping as _stepping
+from .slots import note_edit, note_shift
 from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
@@ -497,16 +498,17 @@ class Placement:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
             else:
-                m._shift_own(m._shift_in(total))
+                v = m._shift_in(total)
+                note_edit(m, partial(m._shift_own, v), v)
         return self
 
     def _put(self, v) -> Placement:
         """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
         `to_corner`, ...). A layout it is given to later says where it stands instead, where a
-        `shift` its author writes stays, as an offset from the slot (`owner.take_place_off`)."""
+        `shift` its author writes from then on stays, as an offset from the slot (`slots.to_slot`)."""
         self.shift(v)
         if not (_IN_CALL and CALL.get() is not None):
-            _note_put(self, v)
+            put(self)
         return self
 
     def _shift_in(self, v):
@@ -557,9 +559,8 @@ class Placement:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
-                m._affine_own(*(edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)))
-                if (put := m.__dict__.get("_place_given")) is not None and L is not None and owner_of(m) is None:
-                    m._place_given = tuple(affine_vector(L, put, about))
+                edit = edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)
+                note_edit(m, partial(m._affine_own, *edit), L=edit[1])
         return self
 
     @plain_scale
@@ -1103,15 +1104,14 @@ class Placement:
 plain_reads.install(Placement)
 
 
-def _note_put(h, v) -> None:
+def put(h) -> None:
+    """`h` was moved to a place: what it, and each that moved with it, was shifted by before is no
+    offset any more."""
     from .handle import is_view
-    from .owner import note_place
 
-    if is_view(h) or any(is_expr(fold(x)) for x in v):  # what it follows stays: no layout has a slot that moves
-        return
-    for m in reachable([h]):
-        if m.node is not None and owner_of(m) is None:
-            note_place(m, v)
+    if not is_view(h):
+        for m in h._carriers():
+            note_shift(m)
 
 
 def _items_whole(h) -> list:

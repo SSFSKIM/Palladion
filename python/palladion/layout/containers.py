@@ -106,7 +106,8 @@ from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import held, last_held, members_now, owner_of, register_owner
-from palladion.mobject.owner import LayoutOwner, Owner, take_place_off
+from palladion.mobject.owner import LayoutOwner, Owner
+from palladion.mobject.slots import from_slot, note_shift, to_slot
 from palladion.mobject.values import fold, is_expr
 from palladion.rate import linear
 
@@ -196,6 +197,7 @@ class _ItemGroup(Owner):
                 for c in _converted(h):
                     saved.append(_snapshot(c))
                     _apply(c, L, t)
+                    note_shift(c)
         except BaseException:
             _undo(saved)
             raise
@@ -224,12 +226,15 @@ class _Container(LayoutOwner):
         return [next((g for o, g in groups if o is m), m) for m in self._submobjects]
 
     def _members_moving(self, entering: list, leaving: list):
-        """The place an area gave an item, or its being a copy did, is not an offset from the
-        slot it gets now: it is taken off (`owner.take_place_off`)."""
-        undos = [undo for h, _ in entering if (undo := take_place_off(h)) is not None]
+        """Where an item was put before it joined is not an offset from the slot it gets now, and
+        one that leaves has no slot (`mobject/slots.py`)."""
+        undos = [from_slot(h, back=not getattr(dst, "KEEPS_MEMBERS_PLACED", False))
+                 for h, dst in leaving if not isinstance(dst, _Container)]
+        undos += [to_slot(h) for h, _ in entering if measure.flowing(h.node)]
+        undos = [one for one in undos if one is not None]
 
         def undo() -> None:
-            for one in undos:
+            for one in reversed(undos):
                 one()
 
         return undo
@@ -312,6 +317,9 @@ class _Container(LayoutOwner):
                 released.append((o, g))
                 g.remove(o)  # settles the group alone: the object's pieces are detached
             super()._set_members(members)
+            for o, g in released:  # the group's offset from its slot stays with the object, as a path's does
+                if (offset := authored(g.node, "translation")) != (0.0, 0.0, 0.0):
+                    o._put(offset)
         except BaseException:
             self._item_groups = before
             for o, g in made:
@@ -503,7 +511,9 @@ class _Container(LayoutOwner):
         else:
             self._item(item, call)
             _guard_edit(item)  # its own node is written: a handle the timeline has taken is not edited
-            self._item_node(item).set_layout_item(**_members.item_members(self, item, members, call))
+            node = self._item_node(item)
+            node.set_layout_item(**_members.item_members(self, item, members, call))
+            (to_slot if measure.flowing(node) else from_slot)(item)
         return self
 
     def _item(self, item, call: str) -> None:
@@ -525,6 +535,7 @@ class _Container(LayoutOwner):
         self.submobjects = flow.seq
         for m in joining:
             self._item_node(m).set_layout_item(in_flow=True)
+            to_slot(m)
 
     def add(self, *mobjects) -> _Container:
         """Manim's `add`: the items go to the end, in the flow."""

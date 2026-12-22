@@ -30,7 +30,7 @@ from palladion.mobject.collection import Group
 from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
-from palladion.mobject.owner import note_place
+from palladion.mobject.placement import put
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 from palladion.theme.constants import DL, UR
@@ -758,20 +758,14 @@ def place(area, mob, align, breaks):
             h = stack.pop()
             h._area_whole = whole
             stack += members_now(h)
-    move = _against(area, side, mob) + nudge
-    mob.shift(move)
+    mob.shift(_against(area, side, mob) + nudge)
     if _live_numbers(mob):  # in from the edge its widest value would pass
         box = _kept_room(mob)
         edges = np.array([area.x0, area.y0, area.x1, area.y1])
         room = edges[2:] - edges[:2] - (box[2:] - box[:2])
         inside = np.where(box[:2] < edges[:2], edges[:2] - box[:2], np.minimum(edges[2:] - box[2:], 0.0))
-        inward = np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0])
-        mob.shift(inward)
-        move = move + inward
-    if owner is None:
-        for h in reachable([mob]):
-            if h.node is not None and owner_of(h) is None:
-                note_place(h, move)
+        mob.shift(np.array([*np.where(room >= -_SLACK, inside, 0.0), 0.0]))
+    put(mob)
     return mob
 
 

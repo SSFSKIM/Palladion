@@ -50,6 +50,7 @@ from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import Mobject
 from palladion.mobject.handle import family_nodes
 from palladion.mobject.membership import members_now, owner_of
+from palladion.mobject.slots import to_slot
 
 from . import members as _members
 from . import reach as _reach
@@ -396,8 +397,17 @@ def adopt(container, calls):
             writes.append((kwargs, fixed))
     for kwargs, checked in writes:
         kwargs.update(checked)
+    # An item out of the flow on the base that a pose puts in it has the slot of that pose from the start.
+    slots = [to_slot(x) for x, on in known.values() if on and any(x is h for h in items)
+             and not flowing(container._item_node(x))]
+    slots = [undo for undo in slots if undo is not None]
+
+    def unslot() -> None:
+        for undo in reversed(slots):
+            undo()
+
     if not new:
-        return None
+        return unslot if slots else None
     # An object's group is made by the join itself, so it has nothing to restore.
     had = [(weakref.ref(m), None if m.node.layout_item is None else dict(m.node.layout_item),
             None if m.node.parent is None else weakref.ref(m.node.parent)) for m in new if m.node is not None]
@@ -407,8 +417,14 @@ def adopt(container, calls):
             container._item_node(m).set_layout_item(in_flow=False)
     except BaseException:
         _restore(had, after_undo=False)
+        unslot()
         raise
-    return lambda: _restore(had, after_undo=True)
+
+    def undo() -> None:
+        _restore(had, after_undo=True)
+        unslot()
+
+    return undo
 
 
 def _restore(had: list, *, after_undo: bool) -> None:

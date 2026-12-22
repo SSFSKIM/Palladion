@@ -700,13 +700,140 @@ def test_a_layout_takes_the_place_its_items_were_given_before_it(put, make) -> N
     np.testing.assert_allclose(row(put), row(lambda a, b: None), atol=1e-6)
 
 
-def test_a_place_is_taken_off_as_it_was_scaled_and_a_shift_stays() -> None:
-    def row(change):
-        a, b = P.Text("ab"), P.Text("cd")
-        change(P.VGroup(a, b))
-        return [centre(m) for m in P.Flex(a, b, gap=.5)]
+LETTERS = {"text": lambda: P.Text("ab"), "equation": lambda: P.MathTex("x^2"), "layout": lambda: P.Flex(P.Text("in"), P.Dot())}
 
-    half = row(lambda g: (g[0].scale(.5), g[1].scale(.5)))
-    np.testing.assert_allclose(row(lambda g: g.arrange(P.DOWN).move_to((3, 1, 0)).scale(.5).to_corner(P.UL)), half, atol=1e-6)
-    np.testing.assert_allclose(row(lambda g: g.arrange(P.DOWN).scale(.5, about_point=(1, 0, 0)).shift(P.UP)),
-                               np.array(half) + P.UP, atol=1e-6)
+
+@pytest.mark.parametrize("make", LETTERS.values(), ids=list(LETTERS))
+@pytest.mark.parametrize("seed", range(25))
+def test_an_item_stands_in_its_slot_but_for_what_its_author_shifted_it_since_it_was_put(seed, make) -> None:
+    """Any history before, in and between layouts: `at` is where the item stands on its own, `by`
+    its author's shifts since it was last put somewhere, `k` its size."""
+    r = random.Random(seed)
+    item, at, by, k = make(), np.zeros(3), np.zeros(3), 1.
+    said = []
+
+    def vector():
+        return np.array([r.uniform(-3, 3), r.uniform(-2, 2), 0.])
+
+    def shift():
+        nonlocal at, by
+        v = vector()
+        item.shift(v)
+        at, by = at + v, by + v
+
+    def put():
+        nonlocal at, by
+        at, by = vector(), np.zeros(3)
+        item.move_to(at)
+
+    def size():
+        nonlocal k
+        f = r.uniform(.7, 1.3)
+        item.scale(f)
+        k *= f
+
+    def size_about():
+        nonlocal at, by, k
+        f, about = r.uniform(.7, 1.3), vector()
+        P.Group(item, P.Dot()).scale(f, about_point=about)
+        at, by, k = about + f * (at - about), f * by, k * f
+
+    def copied():
+        nonlocal item
+        item = item.copy()
+
+    def through():
+        """In a layout and out of it, or a copy of it there."""
+        nonlocal item, at, by
+        row = P.Flex(P.Square(.5), item).shift(vector())
+        if r.random() < .5:
+            v = vector()
+            item.shift(v)
+            at, by = at + v, by + v
+        if r.random() < .3:
+            row = row.copy()
+            item = row[1]
+        if r.random() < .5:
+            row.remove(item)
+        else:
+            item = row[1].copy()
+            at = centre(item)
+
+    def beneath():
+        """In a group that is an item, then taken out of it or copied from it."""
+        nonlocal item, at, by
+        if isinstance(item, P.Flex):
+            return
+        g = P.VGroup(P.Square(.5), item).arrange(P.DOWN)
+        row = P.Flex(g, P.Square(1)).shift(vector())
+        by = np.zeros(3)
+        if r.random() < .5:
+            g.remove(item)
+        elif r.random() < .5:
+            item = g[1].copy()
+        else:
+            row.remove(g)
+        at = centre(item)
+
+    for _ in range(7):
+        act = r.choice([shift, put, size, size_about, copied, through, beneath])
+        said.append(act.__name__)
+        act()
+        np.testing.assert_allclose(centre(item), at, atol=1e-6, err_msg=str(said))
+    slot = P.Flex(make().scale(k), P.Square(1), gap=.3)[0]
+    row = P.Flex(item, P.Square(1), gap=.3)
+    np.testing.assert_allclose(centre(row[0]), centre(slot) + by, atol=1e-5, err_msg=str(said))
+
+
+@pytest.mark.parametrize("make", [*LETTERS.values(), lambda: P.Square(.5), lambda: P.VGroup(P.Text("a"), P.Square(.5))],
+                         ids=[*LETTERS, "path", "group"])
+def test_an_item_out_of_the_flow_stands_where_it_was_put(make, films) -> None:  # noqa: F811
+    def film(edit):
+        s, item = P.Scene(fps=8), make().move_to((3, 2, 0))
+        s.add(edit(item))
+        s.play(P.Wait(.25))
+        return films.of(s)
+
+    def in_a_row(item):
+        row = P.Flex(P.Square(1), P.Square(1), item)
+        row.layout(item, in_flow=False)
+        return row
+
+    def there_and_back(item):
+        row = in_a_row(item).layout(item, in_flow=True).layout(item, in_flow=False)
+        return row
+
+    alone = film(lambda item: P.Group(P.Flex(P.Square(1), P.Square(1)), item))
+    same_picture(film(in_a_row), alone)
+    same_picture(film(there_and_back), alone)
+
+
+def test_an_item_a_pose_puts_in_the_flow_has_its_slot_from_the_start(films) -> None:  # noqa: F811
+    def film(put):
+        s, note = P.Scene(fps=8), P.Text("new")
+        put(note)
+        row = P.Flex(P.Square(1), P.Square(1), note)
+        row.layout(note, in_flow=False)
+        s.add(row)
+        s.play(row.animate.layout(note, in_flow=True))
+        return films.of(s)
+
+    same_picture(film(lambda note: note.move_to((3, 2, 0))), film(lambda note: note))
+
+
+@pytest.mark.parametrize("play", [lambda t: t.animate.move_to((-3, 2, 0)), lambda t: t.animate.set_opacity(.5)])
+def test_a_copy_made_after_a_play_joins_in_its_slot(play) -> None:
+    s, t = P.Scene(fps=8), P.Text("o").move_to((3, 0, 0))
+    s.add(t)
+    s.play(play(t))
+    assert centre(P.Flex(t.copy(), P.Square(1))[0]) == pytest.approx(centre(P.Flex(P.Text("o"), P.Square(1))[0]), abs=1e-6)
+
+
+def test_a_group_keeps_its_offset_when_it_leaves_the_layout() -> None:
+    for make in (lambda: P.VGroup(P.Square(1), P.Text("a")), lambda: P.Square(1), lambda: P.Table([["a", "b"]])):
+        item = make()
+        at = centre(item)
+        row = P.Flex(item, P.Square(1)).shift(P.RIGHT)
+        item.shift((0, 2, 0))
+        row.remove(item)
+        assert centre(item) == pytest.approx(at + (0, 2, 0), abs=1e-6)
