@@ -1460,7 +1460,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// InputShape::first_same (99f3e6a18), which enters none of them. A compatibility test, which passes there as here.
 /// Re-pinned with output kinds: the three graphs over today's kinds hold engine.out.rgba8 where they held engine.encode
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
-/// the registry's content changed in both worlds (the memo key's registry part).
+/// the registry's content changed in both worlds (the memo key's registry part). Schema 39 moved the preset part.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1482,7 +1482,7 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
                      "moving overlay, one view f4f088f3d615f1ee key f4f088f3ea6d1e657aa385d3a7bdc828 2592f3e07942f590",
                      "today 3d at eight steps c67dbe50fc668952 key c67dbe50ea6d1e657aa385d3a7bdc828 9ea84dd0e1a344fb",
                      "partial repeat 531a2013bb549ff9 key 531a2013ea6d1e657aa385d3a7bdc828 db9f088d8c0f4c7e",
-                     "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
+                     "other frames, still 373907566b37022b key 373907567d7694d47aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
 
