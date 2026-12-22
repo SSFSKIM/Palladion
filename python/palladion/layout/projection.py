@@ -97,7 +97,7 @@ def _geometry(source, page=None):
     raise TypeError(f"{label(source)} is not layout geometry")
 
 
-def _placed(glyph):
+def letter_placed(glyph) -> bool:
     # The stage reads Choice only for a line with a placed glyph. In particular
     # an unplaced line may be animated by choices that read the scene.
     a = _affine(glyph)
@@ -109,6 +109,8 @@ def _leaf(source):
     # A Group measures its whole subtree. A direct typeset item needs only
     # its glyphs: both for their placement and for the re-wrapping check.
     group = isinstance(out, core.Group)
+    if isinstance(out, core.Text) and not any(letter_placed(c) for c in source.children if isinstance(c, core.Glyph)):
+        return out  # letters that stand where the text sets them change nothing, and hold no lines of a width
     if group or isinstance(out, (core.Text, core.Equation)):
         stack = [(source, out, page)]
         while stack:
@@ -127,7 +129,7 @@ def _leaf(source):
                     choices.append((child, projected))
                 if group and child.children:
                     stack.append((child, projected, subpage))
-            if choices and any(_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
+            if choices and any(letter_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
                 for child, glyph in choices:
                     if choice := _base(child, "choice", (), refuse=True):
                         glyph.choice = choice[0]

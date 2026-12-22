@@ -181,17 +181,18 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 A, b = baked
                 Ai = np.linalg.inv(A)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
-                back = memo[id(orig)].__dict__  # an item again, in the copy of its container
-                back.pop("_place_given", None)
-                if isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
-                    back.pop("_correction", None)
+                if isinstance(o, LayoutOwner):  # an item again, in the copy of its container
+                    back = memo[id(orig)].__dict__
+                    back.pop("_place_given", None)
+                    if isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
+                        back.pop("_correction", None)
             continue
         if o is None or id(o) in memo:
             continue
         A, b = scene_affine(orig)
         item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]
         if item and isinstance(orig, Typeset):
-            new_item._centre_in_place()
+            new_item._leave_container(orig)
         _bake(orig, memo, A, point(b), held)
         if item:  # a container the copy joins places it anew
             centring = new_item._correction_now() if isinstance(orig, Typeset) else None

@@ -121,6 +121,33 @@ class Text(GlyphTypeset):
                 return ink
         return super()._placement_ink()
 
+    def _leave_container(self, item) -> None:
+        """A copy of a wrapped item keeps the lines the item is drawn on."""
+        from palladion.layout.lettered import wrapped
+
+        source = wrapped(item)
+        if source is not None and source != self.text:
+            self._item_text = self.text
+            self._set_lines(source)
+        super()._leave_container(item)
+
+    def _join_container(self):
+        text, now = self.__dict__.pop("_item_text", None), self.text
+        if text is None:
+            return None
+        self._set_lines(text)
+
+        def undo() -> None:
+            self._set_lines(now)
+            self._item_text = text
+
+        return undo
+
+    def _set_lines(self, source: str) -> None:
+        from palladion.layout.fitting import _set_source
+
+        _set_source(self, source)
+
     def _letter_read(self) -> None:
         """A letter's geometry is read: refused if a layout width reaches the text now,
         else the first such read's line is kept for the hand-over and the compile."""

@@ -208,10 +208,13 @@ def take_place_off(handle):
             handle._correction = (centring, handle._mark())
 
     def undo() -> None:
+        if lines is not None:
+            lines()
         put(t)
         handle._place_given = v
 
     put(tuple(add(a, -b) for a, b in zip(t, v, strict=True)))
+    lines = handle._join_container() if typeset else None
     return undo
 
 
