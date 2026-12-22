@@ -363,7 +363,7 @@ enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArgumen
 
 }  // namespace
 
-void record_view(graph::RecordContext& c, bool requested, U max_node_words) {
+void record_view(graph::RecordContext& c, bool requested, U max_node_words, bool image_heads) {
   switch (c.template_index) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
@@ -428,7 +428,9 @@ void record_view(graph::RecordContext& c, bool requested, U max_node_words) {
     e->end();
     return;
   }
-  abi::Raster push{};
+  struct ImageRaster { abi::Raster base; std::uint64_t heads; };
+  ImageRaster raster{};
+  auto& push = raster.base;
   push.step = addr(0);
   push.draws = addr(1);
   if (build) {
@@ -437,6 +439,7 @@ void record_view(graph::RecordContext& c, bool requested, U max_node_words) {
     push.heads = addr(7);
     push.counter = addr(8);
     push.nodes = addr(9);
+    if (image_heads) raster.heads = tex(11);
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), max_node_words, 0, gpu::BumpForm::Guarded});
   }
   auto* counts = regions::CounterScope::current();
@@ -451,7 +454,8 @@ void record_view(graph::RecordContext& c, bool requested, U max_node_words) {
     return;
   }
   auto emit = [&](Pipeline pipeline, U vertices) {
-    e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
+    if (build && image_heads) e->draw(c.pipelines[pipeline], &raster, sizeof raster, vertices);
+    else e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
     if (counts) {
       ++counts->view_draws;
       counts->view_triangles += vertices / 3;

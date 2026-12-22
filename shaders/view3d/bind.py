@@ -100,7 +100,7 @@ import palladion.gpu.bump;
     header, writer = abuf.split("// Appends")
     emit("trial_abuf", header + trial + "\n#ifdef BUILD_BATCH\n// Appends" +
          replace(writer, "uint idx = takeNode();", "uint idx = batchNode(gScene.counter);") + "\n#endif\n")
-    for arm in ("batch", "floor", "counter", "compact", "unlinked"):
+    for arm in ("batch", "floor", "counter", "compact", "unlinked", "adjacent", "quad", "image", "exchange"):
         for name, shader in (("mesh", build), ("card", cards)):
             emit(f"trial_{arm}_{name}", "//! targets spirv\n#define VIEW_COUNT_LINKS\n" +
                  f"#define BUILD_{arm.upper()}\n" + replace(shader, '"tier1_abuf.slang"', '"trial_abuf.slang"'))

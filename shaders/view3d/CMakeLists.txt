@@ -16,7 +16,7 @@ endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 set(_poison "${_gen}/view_poison.slang")
 set(_trials "${_gen}/trial_empty.slang")
-foreach(arm batch floor counter compact unlinked)
+foreach(arm batch floor counter compact unlinked adjacent quad image exchange)
   list(APPEND _trials "${_gen}/trial_${arm}_mesh.slang" "${_gen}/trial_${arm}_card.slang")
 endforeach()
 add_custom_command(OUTPUT ${_modules} "${_poison}" ${_trials}

@@ -1,5 +1,10 @@
 // Addresses of geometry are pinned per recording. A mesh command uses vertices/indices;
 // a card command uses the three Slug arrays. Draw and glyph indices stay frame-global.
+#ifdef BUILD_IMAGE
+// Slang's pinned image format 37 lowers to OpTypeImage R32ui.
+// DescriptorHandle otherwise lowers the atomic target as Unknown.
+typedef RWTexture2D<uint, 0, 37> HeadImage;
+#endif
 struct Raster {
     StepUniforms* step;
     DrawRec* draws;
@@ -15,6 +20,9 @@ struct Raster {
     uint* nodes;
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+#ifdef BUILD_IMAGE
+    DescriptorHandle<HeadImage> headImage;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Raster> gScene;
 #define gBuild gScene

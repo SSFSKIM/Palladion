@@ -63,8 +63,31 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     gBuild.nodes[b + 2] = rg;
     gBuild.nodes[b + 3] = ba;
 #else
+    // F: no per-pixel atomics. G/H/I/J store the same 32-byte record
+    // as A, consuming the returned link, not just issuing a store.
+    uint link = cell;
+#if defined(BUILD_ADJACENT) || defined(BUILD_QUAD)
+    uint slot = cell;
+#ifdef BUILD_QUAD
+    // One 2x2 quad per 32-byte sector. Pack a lone right column
+    // after the complete quads; leave a lone last row linear.
+    uint2 extent = gScene.step[0].size.xy;
+    uint2 q = uint2(p);
+    if ((q.y | 1u) < extent.y)
+        slot = (q.y & ~1u) * extent.x + 2u * (q.x & ~1u)
+             + ((q.x | 1u) < extent.x ? 2u * (q.y & 1u) + (q.x & 1u) : (q.y & 1u));
+#endif
+    link = gBuild.heads[2u * slot].exchange(idx);
+    gBuild.heads[2u * slot + 1u].add(1u);
+#elif defined(BUILD_IMAGE)
+    HeadImage heads = gBuild.headImage;
+    InterlockedExchange(heads[uint2(p)], idx, link);
+    gBuild.heads[gScene.step[0].size.x * gScene.step[0].size.y + cell].add(1u);
+#elif defined(BUILD_EXCHANGE)
+    link = gBuild.heads[cell].exchange(idx);
+#endif
     uint b = (idx - 1u) * 8u;
-    gBuild.nodes[b] = cell;
+    gBuild.nodes[b] = link;
     gBuild.nodes[b + 1] = z;
     gBuild.nodes[b + 2] = x;
     gBuild.nodes[b + 3] = y;

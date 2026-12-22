@@ -489,7 +489,7 @@ struct Cycle {
   tail_control::Audit* audit = nullptr;
   tail_control::Meter* meter = nullptr;
   PoolLimits::Records forecast{};
-  char build_arm = 0;  // private list-build controls A–F
+  char build_arm = 0;  // private list-build controls A–J
 };
 
 A node_capacity(const Work& w) {
@@ -937,7 +937,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   s.output_width = large ? 3840 : compact_trace ? 256 : width;
   s.output_height = large ? 2160 : compact_trace ? 144 : height;
   const U pixels = s.output_width * s.output_height;
-  s.shutter_steps = steps;
+  s.shutter_steps = cycle.build_arm && !cycle.enabled ? 1 : steps;
   s.samples_3d = 4;
   s.view_transform = "AgX";
   s.output_transform = "sRGB";
@@ -2430,8 +2430,8 @@ TEST(ViewCost, ListBuild) {
 
 TEST(ViewControlTrace, ListBuild) { traced(check_build); }
 TEST(ViewControl, ListBuild) { validated(check_build); }
-// No timing on software. C writes no nodes. D/E/F must request exactly
-// the original nodes, but none of the controls may produce a tail read.
+// No timing on software. Each diagnostic must request exactly the
+// original nodes, but none of the controls may produce a tail read.
 TEST(ViewControlSoftware, BuildFloors) {
   ASSERT_EQ(tk::executor(), "lavapipe");
   auto options = tk::options();
@@ -2443,23 +2443,25 @@ TEST(ViewControlSoftware, BuildFloors) {
   TestStore cache(*d);
   ShapeCache shapes;
   ir::Diagnostics diag;
-  const auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers), diag);
-  ASSERT_TRUE(desc);
-  decltype(Result::accepted) reference{};
-  for (char arm : {'A', 'C', 'D', 'E', 'F'}) {
-    SCOPED_TRACE(arm);
-    Result r;
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, r,
-        Fold::Swept, Arithmetic::Pinned, false, false, {.enabled = true, .position = 0, .capacity_only = true,
-        .restrict_views = true, .build_arm = arm}));
-    ASSERT_EQ(r.width, width);
-    if (arm == 'A') {
-      ASSERT_GT(r.active_pages, 0u);
-      reference = r.accepted;
-    } else {
-      ASSERT_EQ(r.active_pages, 0u);
-      for (U k = 0; k < steps; ++k)
-        ASSERT_EQ(r.accepted[k][0], arm == 'C' ? 0u : reference[k][0]);
+  for (bool swept : {true, false}) {
+    const auto desc = scene::describe_snapshot(snapshot(scene, swept ? Shot::Movers : Shot::Frozen), diag);
+    ASSERT_TRUE(desc);
+    decltype(Result::accepted) reference{};
+    for (char arm : {'A', 'F', 'G', 'H', 'I', 'J'}) {
+      SCOPED_TRACE(arm);
+      Result r;
+      ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, r,
+          swept ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false,
+          {.enabled = swept, .position = 0, .capacity_only = true, .restrict_views = swept, .build_arm = arm}));
+      ASSERT_EQ(r.width, width);
+      ASSERT_EQ(r.fitted, (1u << (swept ? steps : 1)) - 1);
+      if (arm == 'A') {
+        ASSERT_GT(r.active_pages, 0u);
+        reference = r.accepted;
+      } else {
+        ASSERT_EQ(r.active_pages, 0u);
+        for (U k = 0; k < steps; ++k) ASSERT_EQ(r.accepted[k][0], reference[k][0]);
+      }
     }
   }
   EXPECT_TRUE(tk::noErrors(*d));
