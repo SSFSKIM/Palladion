@@ -1,0 +1,10 @@
+# C9: hardening (docs/doperpowers/plans/2026-12-05-p1-c9-reference-hardening.md).
+
+# The fuzz search of tests/fuzz, ten minutes; by hand, at a landing that touches a parser, the build
+# stages or the evaluator. Premerge replays its regressions in unit-sanitize.
+[[job]]
+name = "c9-fuzz"
+hosts = ["linux"]
+needs = ["build"]
+run = 'tests/fuzz/run_fuzz.sh --gate "$PALLADION_ARTIFACTS"'
+timeout = 60
