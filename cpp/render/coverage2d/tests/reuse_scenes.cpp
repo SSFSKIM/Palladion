@@ -4,8 +4,9 @@
 //   copy   reuse as shipped, against drawing without keys; CPU time of both
 //   evict  the kept step is dropped before every fifth frame, which then
 //          copies nothing (certain only with one worker)
-//   check  every reused tile is drawn as well and compared; and the node's
-//          streams of the frame are held to a plain walk of its records
+//   check  every reused tile is drawn as well and compared
+// The last two also hold the node's streams of each frame to a plain walk of
+// its records.
 // The time is a thread's own CPU time, for direction and not as a result.
 #include <atomic>
 #include <cstdlib>
@@ -89,7 +90,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
           const auto began = cpu_ns();
           const auto lists = tile_lists(x);
           sum.lists += cpu_ns() - began;
-          if (mode == "check") testing::check_streams(x);
+          if (mode != "copy") testing::check_streams(x);
           const auto n = x.bytes();
           const uint64_t bytes = n.index + n.words + n.paint;
           sum.bytes += bytes, sum.most = std::max(sum.most, bytes), sum.copied += x.reused(), sum.held += x.reused_draws();

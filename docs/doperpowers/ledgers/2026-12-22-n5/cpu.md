@@ -369,3 +369,30 @@ columns are per changed frame, the second per repeated frame:
 * **Working on one video costs something as well**: 26 to 40% fewer frames than 16 apart at 1080p.
   On `linearity` describing takes 2.6 times as long as apart, perhaps because a worker sees every 16th
   frame and so meets each change anew; on the others about as long. Waiting for the window adds 0.14 to 0.27 ms a frame.
+
+## The overlay node's CPU half (G.1)
+
+What the GPU passes of [G.1](g-dispatch.md) read of a frame that P has drawn. `streams.h` lays out the
+three streams (tile lists, records, paints) and the work each list holds, in total and in its worst
+tile. `frame_data.h` is the node's prepared state in the shared frame context: one entry per distinct
+step, drawn once by the worker's own `CpuExecutor`, with the job's outline store and the stream's
+`CpuReuse`. Stores now come with a frame, since a worker can serve many jobs.
+
+Walking the records to classify tiles and count their work took as long as half of P: 0.21 ms a frame
+on `projectile` at 1080p, where P takes 0.43. P has the figures at hand when it draws a tile, so it
+notes them (`TileCounts`, 16 B a tile) and copies them with a reused one. The lists then read the
+directory, those counts and the flat tiles' entries only. Processor time per changed frame with
+eight workers, `palladion-eng1` under load, for direction:
+
+| Video | 1080p: P | lists, walked | lists, noted | 4K: P | lists, noted |
+|---|---|---|---|---|---|
+| `linearity` | 0.44 ms | 0.093 | 0.018 | 0.84 | 0.063 |
+| `projectile` | 0.43 | 0.207 | 0.028 | 0.85 | 0.094 |
+| `recap` | 1.08 | 0.196 | 0.025 | 1.78 | 0.080 |
+| `illustration` | 28.3 | 1.71 | 0.18 | 48.2 | 0.73 |
+
+**Checks:** a plain walk of the expanded records, pixel by pixel, gives the same lists, flat values and
+work (`tests/streams_check.h`); `n5-reuse` runs it on every changed frame of the four videos in its
+`evict` and `check` modes. Unit tests add tiles of every kind, tiles the frame's edge cuts, 700 entries on
+one pixel, two edged entries with no complex pixel, a step seen twice, a failed step and many
+callers at once. Four deliberate faults each fail a test.
