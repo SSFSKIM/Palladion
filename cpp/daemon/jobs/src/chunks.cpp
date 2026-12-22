@@ -152,7 +152,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   if (!pkg) return refused();
   require_frames(*pkg, "chunk_plan");
   const std::string sink = sink_of(r.sink(), "chunk_plan");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   const fs::path file = resolve(q, r.package(), "package");
   const std::unique_ptr<ChunkPath> path = path_of({q, "chunk_plan", *pkg, file, r.settings(), sink});
   const ChunkMaker& maker = path->maker();
@@ -216,7 +216,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::string sink_kind = sink_of(r.sink(), "chunk_encode");
-  require_output_aspect(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg);
   std::vector<Chunk> chunks;
   for (std::uint32_t i = 0; r.chunks() && i < r.chunks()->size(); ++i) {
     const W::ChunkSpec& c = *r.chunks()->Get(i);
