@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -921,4 +922,52 @@ TEST(StrokeOutline, ClosedBitsAreStrokerClosures) {
   for (size_t i = 0; i < want.size(); ++i) EXPECT_EQ(bits[i / 32] >> (i % 32) & 1, uint32_t(want[i].closes)) << i;
   points.pop_back();
   EXPECT_THROW(closed_subpaths(verbs, points, Affine{}, bits), std::invalid_argument);
+}
+
+// The bits of the outlines, as the first version of the stroker made them: what draws one outline
+// on two machines or keeps one across versions compares them so.
+TEST(StrokeOutline, TheBitsOfACorpusStay) {
+  uint64_t seed = 1, digest = 0xcbf29ce484222325u;
+  const auto next = [&](uint32_t n) {
+    seed = seed * 6364136223846793005u + 1442695040888963407u;
+    return uint32_t((seed >> 33) % n);
+  };
+  const auto take = [&](uint32_t w) { digest = (digest ^ w) * 0x100000001b3u; };
+  size_t outlines = 0, vertices = 0;
+  for (int k = 0; k < 40000; ++k) {
+    // On a small grid points meet, lines reverse and curves stop; off it nothing does.
+    const float scale = std::ldexp(1.f, int(next(6)) * 3 - 7);
+    const uint32_t cells = next(2) ? 9 : 1u << 20;
+    const float unit = scale * 16 / float(cells);
+    const auto any = [&] { return Point{(float(next(cells)) - float(cells / 2)) * unit, (float(next(cells)) - float(cells / 2)) * unit}; };
+    Path p;
+    uint32_t closed = next(16);
+    for (uint32_t s = 0, subpaths = 1 + next(4) / 2; s < subpaths; ++s) {
+      Point at = any(), handle{};
+      const Point first = at;
+      p.move_to(at);
+      for (uint32_t v = 0, n = next(6); v < n; ++v) {
+        Point c1 = any(), c2 = any(), to = v + 1 == n && next(2) ? first : any();
+        if (next(2)) c1 = {2 * at.x - handle.x, 2 * at.y - handle.y};  // smooth, once there is a handle
+        if (next(8) == 0) c2 = to;
+        if (next(8) == 0) c1 = at;
+        switch (next(4)) {
+          case 0: p.line_to(to), handle = at; break;
+          case 1: p.quad_to(c1, to), handle = c1; break;
+          default: p.cubic_to(c1, c2, to), handle = c2; break;
+        }
+        at = to;
+      }
+      if (next(3) == 0) p.close();
+    }
+    const StrokeStyle st{next(40) ? scale * std::ldexp(1 + float(next(8)) / 8, int(next(9)) - 5) : 0, Cap(next(3)), Join(next(3)), float(next(12)) / 2};
+    const float tolerance = std::ldexp(scale, -int(next(8)) - 1), closing = next(2) ? unit : unit / 256;
+    const Path out = stroke_outline(p, {&closed, 1}, closing, st, tolerance);
+    for (Verb v : out.verbs()) take(uint32_t(v));
+    for (Point q : out.points()) take(std::bit_cast<uint32_t>(q.x)), take(std::bit_cast<uint32_t>(q.y));
+    outlines += !out.empty(), vertices += out.points().size();
+  }
+  EXPECT_EQ(outlines, 35231u);
+  EXPECT_EQ(vertices, 11107773u);
+  EXPECT_EQ(digest, 6525383892522557012u);
 }
