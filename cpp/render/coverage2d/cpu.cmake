@@ -6,6 +6,12 @@ pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/cpu_flat.cpp src/cpu_lane
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_render_context)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
   DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
+# The node: engine.overlay2d's group coverage2d.
+pld_library(pld_coverage2d_node SOURCES src/node.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders
+  PUBLIC_DEPS pld_coverage2d_frame pld_graph pld_gpu pld_motion_composite)
+set(PLD_OVERLAY2D_PRODUCTION ${PLD_OVERLAY2D_PRODUCTION} pld_coverage2d_node CACHE INTERNAL "")
+pld_test(pld_coverage2d_node_test SOURCES tests/node_test.cpp
+  DEPS pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_trace pld_gpu_testkit)
 add_executable(pld-n5-cpu-check tests/cpu_check.cpp)
 target_link_libraries(pld-n5-cpu-check PRIVATE pld_coverage2d_cpu pld_perf_pdl)
 set_target_properties(pld-n5-cpu-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
