@@ -6,6 +6,7 @@ pld_library(pld_coverage2d
 pld_test(pld_coverage2d_test
   SOURCES tests/oracle_test.cpp tests/transfer_test.cpp tests/encode_test.cpp
   DEPS pld_coverage2d)
+find_package(blake3 CONFIG REQUIRED)
 add_executable(pld-n5-oracle tests/render.cpp)
-target_link_libraries(pld-n5-oracle PRIVATE pld_coverage2d pld_perf_pdl)
+target_link_libraries(pld-n5-oracle PRIVATE pld_coverage2d pld_perf_pdl BLAKE3::blake3)
 set_target_properties(pld-n5-oracle PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
