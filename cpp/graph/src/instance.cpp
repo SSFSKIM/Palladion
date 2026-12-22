@@ -652,15 +652,28 @@ class Build {
     }
     unfit_match_.assign(P.chains.size(), 0);
     elidable_ = elidable_products(P);
-    for (const FusedForm* f : ctx_.registry->fused_forms())
+    for (const FusedForm* f : ctx_.registry->fused_forms()) {
       if (f->exec.fits) {
         match_check_.resize(P.chains.size(), nullptr);
         for (std::uint32_t c = 0; c < P.chains.size(); ++c)
           if (P.chains[c].id == f->id && held(c) == Held::Open) match_check_[c] = f;
       }
+      if (std::ranges::any_of(f->chain, [](const ChainLink& l) { return !l.member.empty(); })) {
+        named_.resize(P.chains.size());
+        for (std::uint32_t c = 0; c < P.chains.size(); ++c) {
+          const std::vector<std::uint32_t>& nodes = P.chains[c].nodes;
+          for (std::size_t l = 0; P.chains[c].id == f->id && l < nodes.size(); ++l) {
+            // A reduction's every producer is its first link.
+            const ChainLink& link = f->chain[!f->reduction_steps ? l : l + 1 == nodes.size() ? 1 : 0];
+            if (!link.member.empty()) named_[c].push_back({nodes[l], &link.member});
+          }
+        }
+      }
+    }
     I_.answers.resize(Q);
     draft_.resize(N);
     drafted_.assign(N, 0);
+    chosen_.assign(N, 0);
     reached_.assign(N, 0);
     layout_.resize(Q);
     own_layout_.resize(Q);
@@ -1112,11 +1125,15 @@ class Build {
     const std::vector<std::uint32_t>& e = ctx_.plan->chains[std::size_t(s.chain)].elides;
     return std::find(e.begin(), e.end(), q) != e.end() ? std::optional(std::uint32_t(s.chain)) : std::nullopt;
   }
-  /// Whether nothing decided so far keeps match `c` from being taken: its form fits, a retry is not barred from it, and
-  /// no product of `shared` storage it elides was answered other than keep. A retry carries none it elides: an attempt
+  /// Whether nothing decided so far keeps match `c` from being taken: its form fits, a retry is not barred from it, each
+  /// member a link of its form names is the node's pick (a node not chosen for yet, or none of whose members fits, has
+  /// none), and no product of `shared` storage it elides was answered other than keep. A retry carries none it elides: an attempt
   /// that wrote one lowered its node, which bars the match or took it.
   bool open(std::uint32_t c) const {
     if (unfit_match_[c] || held(c) == Held::Barred) return false;
+    if (!named_.empty())
+      for (const auto& [v, member] : named_[c])
+        if (!I_.settled[v].picked || ctx_.plan->nodes[v].members[I_.picks[v]] != *member) return false;
     for (std::uint32_t q : ctx_.plan->chains[c].shared)
       if (I_.answers[q].asked && I_.answers[q].answer != Answer::Keep) return false;
     return true;
@@ -1145,6 +1162,9 @@ class Build {
     for (std::size_t k = bearing.size(); k-- > 0;) {
       const PlanChain& ch = P.chains[bearing[k]];
       if (over(ch, covered) || !comes_to(ch.nodes.back())) continue;
+      if (!named_.empty())  // a link the walk has not come to yet: what is picked there decides this too
+        for (const auto& [v, member] : named_[bearing[k]])
+          if (std::string e = choose(v); !e.empty()) return e;
       if (std::string e = check_match(bearing[k]); !e.empty()) return e;
       if (!open(bearing[k])) continue;
       if (elides(ch)) {
@@ -1178,12 +1198,11 @@ class Build {
     return main_side_[v] != 0;
   }
 
-  // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work drafted (unsized) and its
-  // products' pieces: once, the first time the instance needs the node (it binds or asks for a product of it, or
-  // produces it for ids). A node under a read is never needed.
-  std::string ensure(std::uint32_t i) {
-    if (drafted_[i]) return {};
-    drafted_[i] = 1;
+  // ---- A node's pick: the chooser's, among the plan's members whose needs hold and that fit; once, when the instance
+  // needs the node (ensure), or before, where a match that names a member at the node bears on a question (would_elide).
+  std::string choose(std::uint32_t i) {
+    if (chosen_[i]) return {};
+    chosen_[i] = 1;
     const PlanNode& pn = ctx_.plan->nodes[i];
     auto it = runnable_.find(pn.shape.kind);
     if (it == runnable_.end())
@@ -1227,6 +1246,16 @@ class Build {
       }
       I_.settled[i].picked = true;
     }
+    return {};
+  }
+
+  // ---- A node's pick, its own work drafted (unsized) and its products' pieces: once, the first time the instance needs
+  // the node (it binds or asks for a product of it, or produces it for ids). A node under a read is never needed.
+  std::string ensure(std::uint32_t i) {
+    if (drafted_[i]) return {};
+    drafted_[i] = 1;
+    if (std::string e = choose(i); !e.empty()) return e;
+    const PlanNode& pn = ctx_.plan->nodes[i];
     for (std::uint32_t c = 0; c < match_check_.size(); ++c) {
       const std::vector<std::uint32_t>& links = ctx_.plan->chains[c].nodes;
       if (!match_check_[c] || std::find(links.begin(), links.end(), i) == links.end()) continue;
@@ -3590,6 +3619,9 @@ class Build {
   /// Per match of the plan, its form where the form has a check, this instance may take the match afresh and the check
   /// was not asked yet; empty where no form has one.
   std::vector<const FusedForm*> match_check_;
+  /// Per match of the plan, each node whose link names a member, and the member; empty where no form names one.
+  std::vector<std::vector<std::pair<std::uint32_t, const std::string*>>> named_;
+  std::vector<std::uint8_t> chosen_;       // per node: `choose` came to it
   std::vector<std::uint8_t> elidable_;     // per product: elidable_products
   std::vector<std::uint8_t> main_side_;    // per node: the main walk can come to it (comes_to); made on first use
   std::vector<std::uint8_t> unfit_match_;  // per match of the plan: its form's check said it does not fit

@@ -153,7 +153,8 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
                              i.group_id() + "': what one member stores another must read");
   for (const auto& [fid, f] : fused_)
     for (const ChainLink& link : f->chain)
-      if (link.kind == i.kind && link.group == i.group_id() && i.exec.fits && !f->exec.fits)
+      if (link.kind == i.kind && link.group == i.group_id() && (link.member.empty() || link.member == i.id) && i.exec.fits &&
+          !f->exec.fits)
         return fail(error, who + " joins group '" + link.group + "' with a fit check (Executable::fits), and fused form '" +
                                fid + "', which replaces the group, has none: it would count as always fitting");
   for (const auto& [fid, f] : fused_)
@@ -288,7 +289,7 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
     for (const Implementation* m : ms)
-      if (m->exec.fits && !f.exec.fits)
+      if ((link.member.empty() || link.member == m->id) && m->exec.fits && !f.exec.fits)
         return fail(error, who + " has no fit check (Executable::fits), and member '" + m->id + "' of group '" + link.group +
                                "' it replaces has one: it would count as always fitting");
   }
@@ -307,13 +308,25 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
       item.u32(~0u).u32(std::uint32_t(l)).u32(std::uint32_t(ports.size()));
       for (std::uint32_t p : ports) item.u32(p);
     }
+  // The member a link names, only where it names one, after a word that is neither of those above.
+  for (std::size_t l = 0; l < f.chain.size(); ++l)
+    if (const std::string& m = f.chain[l].member; !m.empty()) item.u32(~1u).u32(std::uint32_t(l)).text(m);
   extend(item.b);
   std::string id = f.id;
   fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));
   return true;
 }
 
-std::shared_ptr<const RegistrySnapshot> Registry::freeze() const {
+std::shared_ptr<const RegistrySnapshot> Registry::freeze(std::string* error) const {
+  for (const auto& [id, f] : fused_)
+    for (std::size_t l = 0; l < f->chain.size(); ++l) {
+      const ChainLink& link = f->chain[l];
+      const Implementation* m = link.member.empty() ? nullptr : implementation(link.kind, link.member);
+      if (link.member.empty() || (m && m->group_id() == link.group)) continue;
+      fail(error, "fused form '" + id + "': link " + std::to_string(l) + " names member '" + link.member + "', which group '" +
+                      link.group + "' of kind '" + link.kind + "' has not");
+      return nullptr;
+    }
   std::shared_ptr<RegistrySnapshot> s(new RegistrySnapshot());
   static_cast<RegistryContent&>(*s) = *this;  // the items' pointers: shared, never copied
   return s;

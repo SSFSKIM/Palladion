@@ -187,7 +187,8 @@ class Resolver {
 
 /// Which member of an identity group runs (the plan holds the fragment of every member registered for the class). It is
 /// handed the members whose needs hold on the device (ResolvedPreset::runnable) and that fit the frame
-/// (Executable::fits), in registration order, where that leaves it a choice. Bytes are equal whichever.
+/// (Executable::fits), in registration order, where that leaves it a choice, once per node and instance. Bytes are equal
+/// whichever. A fused form whose link names a member (ChainLink::member) follows the pick and is no question of its own.
 class Chooser {
  public:
   virtual ~Chooser() = default;

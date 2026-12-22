@@ -850,6 +850,10 @@ struct ChainLink {
   /// element of another frame outside the scene's is absent). Each can be absent (PortDecl::optional) and is not
   /// `port` of a link after the first (add_fused).
   std::vector<std::uint32_t> absent = {};
+  /// The member of `group` the form stands in for, by its implementation id: an instance takes the match only where that
+  /// member is the node's pick (Chooser), so whoever picks decides for the form too. Empty: any member, whatever is
+  /// picked. The registry holds the member by the time it is frozen (Registry::freeze).
+  std::string member = {};
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {

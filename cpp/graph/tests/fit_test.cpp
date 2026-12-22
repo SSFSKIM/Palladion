@@ -1,6 +1,7 @@
 // An executable that says whether it fits a frame (C12 N3, item `C`; exec.h, Executable::fits): which members reach the
 // chooser and which matches are taken, when the check is asked, what is refused where nothing fits, a wrong promise as
-// a Defect, the registry's rule for fused forms, and what a retry holds to.
+// a Defect, the registry's rule for fused forms, and what a retry holds to; and the
+// forms that stand in for one member of a group (ChainLink::member), which follow the pick.
 #include <gtest/gtest.h>
 
 #include <cstring>
@@ -1085,6 +1086,215 @@ TEST(ElidableProducts, AreNoneAfterAnAttemptLoweredTheirNodes) {
   out[0][0].outcome = gpu::Outcome::Failed;
   ASSERT_TRUE(retry(*first.instance, out, f.ctx).instance);
   EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", false}}));
+}
+
+// ---- A form that stands in for one member of a group (ChainLink::member) ---------------------------------------------
+
+/// The link of `kind` in group "job", by the member it names ("": any).
+ChainLink job_link(const std::string& kind, const std::string& member) { return {kind, "job", 0, 0, {}, member}; }
+
+/// A world whose forms over the job that name no member never fit, and beside them, for each member of `named`, one that
+/// always fits over t.job -> t.offset ("t.fuse.named.<member>") and one over t.job_shared -> t.offset (".shared").
+struct Named : Fit {
+  explicit Named(const std::vector<std::string>& named, Check whole = yes, Check cut = yes)
+      : Fit(DeviceClass::VulkanCore, job_checks(std::move(whole), std::move(cut), no)) {
+    for (const std::string& m : named)
+      for (const bool shared : {false, true})
+        fused(r, "t.fuse.named." + m + (shared ? ".shared" : ""),
+              {job_link(shared ? "t.job_shared" : "t.job", m), {"t.offset", "t.offset", 0}}, true, nullptr, false, false, kAlwaysFits);
+  }
+};
+
+// One graph and one plan under each pick: the form that names the member picked, or none. The chooser is asked once a
+// node, and is the only one asked.
+TEST(NamedMember, TheFormThatNamesThePickIsTakenOrNone) {
+  for (const auto& [named, pick] : std::vector<std::tuple<Ids, std::uint32_t>>{
+           {{"job.whole"}, 0}, {{"job.whole"}, 1}, {{"job.cut"}, 0}, {{"job.cut"}, 1}, {{"job.whole", "job.cut"}, 0}, {{"job.whole", "job.cut"}, 1}}) {
+    Named w(named);
+    Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}));
+    // The same context is instantiated again with the other pick, and takes the other form or none.
+    for (const std::uint32_t now : {pick, 1 - pick}) {
+      f.chooser.pick = now;
+      const Instantiated in = f.make();
+      ASSERT_TRUE(in.instance) << in.error;
+      const std::string picked = now ? "job.cut" : "job.whole";
+      EXPECT_EQ(f.picked(*in.instance, "t.job"), picked);
+      const bool has = std::find(named.begin(), named.end(), picked) != named.end();
+      EXPECT_EQ(f.taken(*in.instance), has ? Ids{"t.fuse.named." + picked} : Ids{}) << now;
+      EXPECT_EQ(w.of("choose"), (Ids{"job.whole job.cut"}));
+    }
+  }
+}
+
+// A form over the whole group that names no member is taken whatever is picked, beside one that names a member too.
+TEST(NamedMember, AFormThatNamesNoneIsTakenUnderAnyPick) {
+  for (const bool beside : {false, true})
+    for (const std::uint32_t pick : {0u, 1u}) {
+      Fit w(DeviceClass::VulkanCore, job_checks(yes, yes));
+      if (beside)  // considered after it, by its id
+        fused(w.r, "t.fuse.z", {job_link("t.job", "job.cut"), {"t.offset", "t.offset", 0}}, true, nullptr, false, false, kAlwaysFits);
+      Frame f(w, chain(*w.snapshot(), {{"t.tint", tint(0.2f)}, {"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}),
+              Answer::Keep, {}, pick);
+      const Instantiated in = f.make();
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(f.taken(*in.instance), (Ids{"t.fuse.job_offset"})) << pick << beside;
+    }
+}
+
+// A retry keeps the pick and so the form, though the chooser would now pick the other member; also after an attempt that
+// had no use for either.
+TEST(NamedMember, ARetryKeepsTheForm) {
+  for (const std::uint32_t pick : {0u, 1u}) {
+    Named w({"job.whole", "job.cut"});
+    Frame f(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint_shared", tint(0.1f)}, {"t.pool", seed(1)}}),
+            Answer::Keep, {}, pick);
+    const Ids form{std::string(pick ? "t.fuse.named.job.cut" : "t.fuse.named.job.whole")};
+    const Instantiated first = f.make();
+    ASSERT_TRUE(first.instance) << first.error;
+    ASSERT_EQ(f.taken(*first.instance), form);
+    f.chooser.pick = 1 - pick;
+    const Instantiated again = retry(*first.instance, overflowed(*first.instance), f.ctx);
+    ASSERT_TRUE(again.instance) << again.error;
+    EXPECT_EQ(f.taken(*again.instance), form);
+    EXPECT_EQ(again.instance->picks, first.instance->picks);
+    f.answer([](const ProductRequest&) { return Answer::Read; });
+    const Instantiated hit = retry(*first.instance, overflowed(*first.instance), f.ctx);
+    ASSERT_TRUE(hit.instance) << hit.error;
+    EXPECT_EQ(f.taken(*hit.instance), Ids{});
+    f.answer([](const ProductRequest&) { return Answer::Keep; });
+    const Instantiated third = retry(*hit.instance, overflowed(*hit.instance, 0, 0, 2'000), f.ctx);
+    ASSERT_TRUE(third.instance) << third.error;
+    EXPECT_EQ(f.taken(*third.instance), form);
+  }
+}
+
+// What the loop is told of a product follows the pick, and is what the instance does when it is kept: at the product's
+// own node, and at a link below it, which the walk has not come to when it asks.
+TEST(NamedMember, ElidableAgreesWithWhatIsTaken) {
+  for (const std::uint32_t pick : {0u, 1u}) {
+    Named w({"job.cut"});
+    Frame f(w, chain(*w.snapshot(), {{"t.job_shared", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}), Answer::Keep, {}, pick);
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(elidable(f), (Elidable{{"t.job_shared", pick == 1}}));
+    EXPECT_EQ(f.taken(*in.instance).size(), pick);
+
+    fused(w.r, "t.fuse.below", {job_link("t.job", "job.cut"), {"t.tint_shared", "t.tint_shared", 0}, {"t.blur", "t.blur", 0}}, true, nullptr,
+          false, false, kAlwaysFits);
+    Frame below(w, chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.tint_shared", tint(0.1f)}, {"t.blur", amount(1)}}), Answer::Keep, {}, pick);
+    for (const Answer a : {Answer::Keep, Answer::Read}) {
+      below.res.asked.clear();
+      below.answer([a](const ProductRequest&) { return a; });
+      const Instantiated deep = below.make();
+      ASSERT_TRUE(deep.instance) << deep.error;
+      EXPECT_EQ(elidable(below), (Elidable{{"t.tint_shared", pick == 1}})) << name(a);
+      EXPECT_EQ(below.taken(*deep.instance), a == Answer::Keep && pick ? Ids{"t.fuse.below"} : Ids{}) << name(a);
+      EXPECT_EQ(w.of("choose"), (Ids{"job.whole job.cut"})) << name(a) << ": once, for the answer, and not again to run it";
+    }
+  }
+}
+
+// A member that does not fit is not the pick, so the form that names it is not taken, however it fits itself. Where no
+// member fits none is picked: a form that names one is not taken, and the node is refused as with no form.
+TEST(NamedMember, AMemberThatDoesNotFitIsNotStoodInFor) {
+  const auto g = [](const Fit& w) { return chain(*w.snapshot(), {{"t.job", job(1, 1)}, {"t.offset", amount(0.5f)}, {"t.tint", tint(0.1f)}}); };
+  Named w({"job.whole", "job.cut"}, no, yes);
+  Frame f(w, g(w));
+  const Instantiated in = f.make();
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(f.taken(*in.instance), (Ids{"t.fuse.named.job.cut"}));
+  Named none({"job.whole", "job.cut"}, no, no);
+  Frame h(none, g(none));
+  refused(h.make(), Refusal::Kind::DispatchBound, h.node("t.job"), {"implementation 'job.whole'", "implementation 'job.cut'"});
+}
+
+// Every producer of a reduction is its first link: the member it names is each one's pick, or the reduction is not taken.
+TEST(NamedMember, AReductionFollowsThePickOfEveryProducer) {
+  struct Each final : Chooser {
+    std::vector<std::uint32_t> picks;
+    std::size_t at = 0;
+    std::uint32_t choose(std::string_view, std::string_view, std::span<const std::string>) override { return picks.at(at++); }
+  };
+  Fit w(DeviceClass::VulkanCore, job_checks(yes, yes, no));
+  FusedForm fold;
+  fold.id = "t.fuse.fold";
+  fold.chain = {job_link("t.job", "job.cut"), {"t.stack", "t.stack", 0}};
+  fold.reduction_steps = 2;
+  fold.classes = {DeviceClass::VulkanCore};
+  fold.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.passes = {pass("fold", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0, 0, SlotRef::kAll, Port::Main, 0), R, kC), use(SlotRef::input(0, 0, SlotRef::kAll, Port::Main, 1), R, kC),
+                      use(SlotRef::output(Port::Main, SlotRef::kAll, 2), W, kC)})};
+    return f;
+  };
+  fold.exec.fits = yes;
+  runs(fold.exec, module("t.module.fold"));
+  std::string e;
+  ASSERT_TRUE(w.r.add_fused(std::move(fold), &e)) << e;
+  GraphBuilder b(*w.snapshot());
+  const NodeRef src = b.add("t.fill", den1());
+  const NodeRef one = b.add("t.job", job(1, 1), {{Input::of(src)}}), two = b.add("t.job", job(2, 2), {{Input::of(src)}});
+  const NodeRef sum = b.add("t.stack", {}, {{Input::of(one), Input::of(two)}});
+  b.picture(sum);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(sum)}}));
+  Frame f(w, built(b.build()));
+  ASSERT_EQ(f.p.plan->chains.size(), 1u);
+  for (const std::vector<std::uint32_t>& picks : std::vector<std::vector<std::uint32_t>>{{1, 1}, {0, 1}, {1, 0}, {0, 0}}) {
+    Each c;
+    c.picks = picks;
+    f.ctx.chooser = &c;
+    const Instantiated in = f.make();
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.taken(*in.instance), picks[0] && picks[1] ? Ids{"t.fuse.fold"} : Ids{}) << picks[0] << picks[1];
+  }
+}
+
+// The member is the group's by the time the registry is frozen, in either order of registration; a name no group has,
+// or another group's, is refused there by name. The name is part of what the form is.
+TEST(NamedMember, TheRegistryHoldsTheMemberInEitherOrderAndRefusesANameItHasNot) {
+  const auto member = [](const std::string& id, const std::string& group, bool check = false) {
+    Implementation i = impl("t.tint", id, group, {"t.rgba16", "", {}}, generic);
+    if (check) i.exec.fits = yes;
+    return i;
+  };
+  const auto links = [](const std::string& m) { return std::vector<ChainLink>{{"t.blur", "t.blur", 0}, {"t.tint", "t.tint", 0, 0, {}, m}}; };
+  ExecOptions o;
+  o.fusions = false;
+  std::set<ir::Hash> hashes;
+  for (const std::string named : {"", "t.tint", "tint.late"}) {
+    World w(false, DeviceClass::VulkanCore, o);
+    std::string e;
+    ASSERT_TRUE(fused(w.r, "t.fuse.x", links(named), true, &e)) << e;
+    hashes.insert(w.r.content_hash());
+    const auto early = w.r.freeze(&e);
+    EXPECT_EQ(early != nullptr, named != "tint.late");
+    if (!early)
+      for (const char* want : {"fused form 't.fuse.x'", "link 1", "'tint.late'", "group 't.tint'", "kind 't.tint'"})
+        EXPECT_NE(e.find(want), std::string::npos) << want << ": " << e;
+    ASSERT_TRUE(w.r.add_implementation(member("tint.late", "t.tint"), &e)) << e;
+    EXPECT_TRUE(w.r.freeze(&e)) << e;
+  }
+  EXPECT_EQ(hashes.size(), 3u);
+
+  World other(false, DeviceClass::VulkanCore, o);
+  std::string e;
+  add(other.r, member("tint.elsewhere", "elsewhere"));
+  ASSERT_TRUE(fused(other.r, "t.fuse.x", links("tint.elsewhere"), true, &e)) << e;
+  EXPECT_FALSE(other.r.freeze(&e));
+  EXPECT_NE(e.find("'tint.elsewhere'"), std::string::npos) << e;
+
+  // The form owes a fit check only where the member it names has one, in either order.
+  for (const bool named_checks : {false, true}) {
+    const std::string names = named_checks ? "tint.checked" : "tint.plain";
+    World first(false, DeviceClass::VulkanCore, o), late(false, DeviceClass::VulkanCore, o);
+    add(first.r, member("tint.checked", "t.tint", true));
+    add(first.r, member("tint.plain", "t.tint"));
+    EXPECT_EQ(fused(first.r, "t.fuse.x", links(names), true, &e), !named_checks) << e;
+    ASSERT_TRUE(fused(late.r, "t.fuse.x", links(names), true, &e)) << e;
+    EXPECT_TRUE(late.r.add_implementation(member("tint.plain", "t.tint"), &e)) << e;
+    EXPECT_EQ(late.r.add_implementation(member("tint.checked", "t.tint", true), &e), !named_checks) << e;
+  }
 }
 
 }  // namespace

@@ -30,7 +30,8 @@
 // would ignore that input and report nothing. Matches are ordered longest first, then by the lexically first id, then by the chain
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
 // holds and each of whose products of `shared` storage the resolver said to keep (and none of whose products a retry
-// carries). With no product of `shared` storage in any match, that is a function of the shape.
+// carries), and each of whose links that names a member (ChainLink::member) has that member picked for its node. With no
+// product of `shared` storage in any match and no member named, that is a function of the shape.
 //
 // Runs (L8). The plan also holds every run of regional nodes: a maximal chain of consecutive nodes, each of whose
 // group's members on the class declares itself regional (Executable::regional) and none of which writes Records (a
