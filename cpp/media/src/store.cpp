@@ -61,13 +61,23 @@ std::optional<ir::Hash> digestOf(const fs::path& file, uint64_t* bytes) {
 // One path component, never a hidden one, "." or "..".
 bool plainName(const std::string& s) { return !s.empty() && s[0] != '.' && s.find('/') == std::string::npos; }
 
+std::string checkOf(const std::string& lines) {
+    return ir::blake3({reinterpret_cast<const uint8_t*>(lines.data()), lines.size()}).hex();
+}
+
 std::optional<Entry> readRecord(const fs::path& dir) {
-    std::ifstream in(dir / "record");
+    std::ifstream in(dir / "record", std::ios::binary);
+    const std::string all(std::istreambuf_iterator<char>(in), {});
+    // "check <64 digits>\n" ends it.
+    if (all.size() < 71 || all.compare(all.size() - 71, 6, "check ") != 0) return std::nullopt;
+    const std::string text = all.substr(0, all.size() - 71);
+    if (all.substr(all.size() - 65, 64) != checkOf(text)) return std::nullopt;
+    std::istringstream lines(text);
     std::string line;
-    if (!std::getline(in, line) || line != kFormat) return std::nullopt;
+    if (!std::getline(lines, line) || line != kFormat) return std::nullopt;
     Entry e;
     std::string file;
-    while (std::getline(in, line)) {
+    while (std::getline(lines, line)) {
         const size_t space = line.find(' ');
         if (space == std::string::npos) return std::nullopt;
         const std::string name = line.substr(0, space), value = line.substr(space + 1);
@@ -101,7 +111,7 @@ EntryDir::Staged::~Staged() {
 std::optional<EntryDir::Staged> EntryDir::stage(std::string* error) const {
     Staged s;
     std::error_code ec;
-    fs::create_directories(dir_, ec);
+    if (create_) fs::create_directories(dir_, ec);
     const fs::path path = dir_ / ("." + randomName() + ".tmp");
     if (ec || !fs::create_directory(path, ec) || ec) {
         fail(error, "cannot create " + path.string() + ": " + ec.message());
@@ -136,9 +146,11 @@ std::optional<Entry> EntryDir::publish(Staged s, const std::string& key, const s
     }
     facts["digest"] = digest->hex();
     {
-        std::ofstream out(s.path() / "record", std::ios::trunc);
-        out << kFormat << "\nkey " << key << "\nfile " << file << "\nbytes " << e.bytes << "\n";
-        for (const auto& [name, value] : facts) out << name << " " << value << "\n";
+        std::ostringstream lines;
+        lines << kFormat << "\nkey " << key << "\nfile " << file << "\nbytes " << e.bytes << "\n";
+        for (const auto& [name, value] : facts) lines << name << " " << value << "\n";
+        std::ofstream out(s.path() / "record", std::ios::binary | std::ios::trunc);
+        out << lines.str() << "check " << checkOf(lines.str()) << "\n";
         out.close();
         if (!out) {
             fail(error, "cannot write " + (s.path() / "record").string());
@@ -196,41 +208,47 @@ void EntryDir::remove(const std::string& key) const {
 
 EntryDir chunkStore(const fs::path& chunks, const std::string& epochHex) { return EntryDir(chunks / epochHex.substr(0, 16)); }
 EntryDir soundStore(const fs::path& chunks) { return EntryDir(chunks / "sound"); }
+fs::path workDirs(const fs::path& chunks) { return chunks / "work"; }
 
-std::unique_ptr<WorkDir> WorkDir::make(const fs::path& chunks, std::string* error) {
-    const fs::path all = chunks / "work";
+std::unique_ptr<WorkDir> WorkDir::make(const fs::path& all, std::string* error) {
     std::error_code ec;
     fs::create_directories(all, ec);
-    // Every directory appears locked (it is named once its lock is held), so one that can be locked has no owner.
     const auto lock = [](const fs::path& dir, int flags) {
         const int fd = ::open((dir / "lock").c_str(), flags | O_CLOEXEC, 0666);
         if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
         if (fd >= 0) ::close(fd);
         return -1;
     };
-    std::vector<fs::path> gone;
+    // Every directory appears with its lock held (it is named after that), so one whose lock can be taken, or that has
+    // none, has no owner.
+    std::vector<fs::path> others;
     for (fs::directory_iterator it(all, ec), end; !ec && it != end; it.increment(ec))
-        if (plainName(it->path().filename().string())) gone.push_back(it->path());
-    for (const fs::path& dir : gone)
-        if (const int fd = lock(dir, O_RDONLY); fd >= 0) {
-            std::error_code e;
-            fs::remove_all(dir, e);
-            ::close(fd);
-        }
+        if (plainName(it->path().filename().string())) others.push_back(it->path());
+    for (const fs::path& dir : others) {
+        std::error_code e;
+        const int fd = lock(dir, O_RDONLY);
+        if (fd < 0 && (fs::exists(dir / "lock", e) || e)) continue;
+        fs::remove_all(dir, e);
+        if (fd >= 0) ::close(fd);
+    }
 
     std::unique_ptr<WorkDir> w(new WorkDir);
-    const std::string id = randomName();
-    const fs::path hidden = all / ("." + id + ".tmp");
-    ec.clear();
-    if (!fs::create_directory(hidden, ec) || (w->lock_ = lock(hidden, O_RDWR | O_CREAT)) < 0) {
-        fail(error, "cannot make a working directory in " + all.string() + (ec ? ": " + ec.message() : ""));
-        return nullptr;
+    for (int i = 0;; ++i) {
+        const std::string id = randomName();
+        const fs::path hidden = all / ("." + id + ".tmp");
+        ec.clear();
+        fs::create_directories(all, ec);  // another run may just have removed it, empty
+        if (fs::create_directory(hidden, ec) && (w->lock_ = lock(hidden, O_RDWR | O_CREAT)) >= 0) {
+            w->path_ = hidden;
+            fs::rename(hidden, all / id, ec);
+            if (!ec) {
+                w->path_ = all / id;
+                return w;
+            }
+        }
+        if (i == 4 || !w->path_.empty()) break;
     }
-    w->path_ = all / id;
-    fs::rename(hidden, w->path_, ec);
-    if (!ec) return w;
-    w->path_ = hidden;
-    fail(error, "cannot make a working directory in " + all.string() + ": " + ec.message());
+    fail(error, "cannot make a working directory in " + all.string() + (ec ? ": " + ec.message() : ""));
     return nullptr;
 }
 

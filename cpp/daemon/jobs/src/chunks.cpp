@@ -185,7 +185,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     throw JobError("chunk_encode: the plan was made under render epoch " +
                    (r.render_epoch() ? r.render_epoch()->str() : "(none)") + ", and this daemon's is " + epoch.hex());
 
-  const media::EntryDir mine(resolve(q, r.out(), "output directory"));
+  const media::EntryDir mine(resolve(q, r.out(), "output directory"), false);
   std::optional<media::EntryDir> kept;
   if (r.store() && r.store()->size()) kept = media::chunkStore(resolve(q, r.store(), "store"), epoch.hex());
   std::string error, store_error;

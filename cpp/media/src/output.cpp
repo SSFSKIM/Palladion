@@ -36,7 +36,7 @@ bool BitstreamOutput::startsPart(uint64_t frame) const {
     return std::binary_search(starts_.begin(), starts_.end(), frame);
 }
 
-bool BitstreamOutput::write(std::vector<uint8_t> frame) {
+bool BitstreamOutput::write(std::vector<uint8_t> frame, bool key) {
     if (mux_) return mux_->write(std::move(frame));
     if (!error_.empty()) return false;
     if (part_ == parts_.size()) {
@@ -44,6 +44,10 @@ bool BitstreamOutput::write(std::vector<uint8_t> frame) {
         return false;
     }
     const StreamPart& p = parts_[part_];
+    if (inPart_ == 0 && !key) {
+        error_ = "the encoder gave no key frame to open " + p.output;
+        return false;
+    }
     if (!file_) file_ = std::fopen(p.output.c_str(), "wbe");
     bool ok = file_ && std::fwrite(frame.data(), 1, frame.size(), file_) == frame.size();
     const bool last = ok && ++inPart_ == p.frames;

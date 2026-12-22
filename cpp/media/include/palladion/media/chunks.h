@@ -27,8 +27,8 @@ struct CutRule {
 
 // Cuts frames 0 .. frameKeys.size() - 1 into chunks, in order. `boundaries` are the frames where a beat starts or ends,
 // in any order, repeats and frames outside the video allowed. One of them is a cut when no other within the window
-// wins over it: one that follows another by a frame or two loses to one that does not, then the smaller frame key wins,
-// then the earlier. The video's first frame and its end win over any. The rule reads what the frames are and never how
+// wins over it: one that follows another by a frame or two loses to one that does not, then the smaller frame key wins
+// (of equal ones, the first of the frames after them that differ decides), then the earlier. The video's first frame and its end win over any. The rule reads what the frames are and never how
 // far into the video they stand, so after an edit the same cuts are found again a window or two past it, whatever it
 // inserted or removed.
 std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> frameKeys, std::span<const int64_t> boundaries,

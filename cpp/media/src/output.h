@@ -23,8 +23,9 @@ public:
 
     // Whether `frame` (from 0) opens a part, so must be a key frame that refers to nothing before it. Any thread.
     bool startsPart(uint64_t frame) const;
-    // One frame's bytes in Annex B form, in frame order. False once the output has failed.
-    bool write(std::vector<uint8_t> frame);
+    // One frame's bytes in Annex B form, in frame order; `key`: the encoder made it a key frame. False once the output
+    // has failed, as it does when a part would open with another.
+    bool write(std::vector<uint8_t> frame, bool key);
     // False if the output failed or ends inside a part.
     bool close();
     std::string diagnostics() const;

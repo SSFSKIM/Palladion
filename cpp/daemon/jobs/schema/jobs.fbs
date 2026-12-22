@@ -409,7 +409,7 @@ table ChunkPlanReply {
 }
 
 // chunk_encode: makes `chunks` (of a plan of the same package, settings and sink) entries of the
-// directory `out` (media/store.h), and of the store at `store` too when one is given. One that
+// directory `out` (media/store.h), which is there and the caller's own, and of the store at `store` too when one is given. One that
 // either already holds is not made again. A chunk is published when all its frames were delivered
 // and the backend reported no error, and stays when a later one fails, or the daemon goes.
 // When another job waits, the job returns after the chunk it is on: the client asks for the rest.
@@ -430,7 +430,7 @@ table ChunkEncodeRequest {
 enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
 table ChunkDone {
   key: string;
-  found: bool;           // already there: not made by this job
+  found: bool;           // already there: not made by this job, and not read
   sources: [ChunkFrameSource];  // where each frame came from; empty when found
 }
 table ChunkEncodeReply {

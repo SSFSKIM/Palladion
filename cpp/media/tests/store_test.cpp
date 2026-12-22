@@ -82,8 +82,12 @@ TEST_F(Store, ADamagedEntryIsAMissOrCaughtByItsDigest) {
     ASSERT_TRUE(put(d, "k", "hello"));
     fs::rename(d.dir() / "k", d.dir() / "j");
     EXPECT_FALSE(d.find("j")) << "a record of another key";
-    std::ofstream(d.dir() / "j" / "record") << "palladion.entry/1\nkey j\n";
-    EXPECT_FALSE(d.find("j")) << "a record cut short";
+    ASSERT_TRUE(put(d, "k", "hello"));
+    const std::string record = text(d.dir() / "k" / "record");
+    for (size_t n : {size_t(0), size_t(20), record.size() - 80, record.size() - 71, record.size() - 1}) {
+        std::ofstream(d.dir() / "k" / "record") << record.substr(0, n);
+        EXPECT_FALSE(d.find("k")) << "a record cut short at " << n;
+    }
     EXPECT_FALSE(d.find("../e/j"));
 }
 
@@ -91,7 +95,7 @@ TEST_F(Store, ALinkedEntryOutlivesTheOneItCameFrom) {
     const EntryDir store = chunkStore(root, "0123456789abcdef0123");
     ASSERT_TRUE(put(store, "k", "hello"));
     used(store, "k", 5);
-    const std::unique_ptr<WorkDir> w = WorkDir::make(root, &error);
+    const std::unique_ptr<WorkDir> w = WorkDir::make(workDirs(root), &error);
     ASSERT_TRUE(w) << error;
     const EntryDir mine(w->path());
     EXPECT_FALSE(mine.link(store, "other", &error));
@@ -128,14 +132,14 @@ TEST_F(Store, TheBoundTakesWhatWasUsedLongestAgo) {
 }
 
 TEST_F(Store, AWorkingDirectoryGoesWithItsOwnerHoweverItEnds) {
-    std::unique_ptr<WorkDir> mine = WorkDir::make(root, &error);
+    std::unique_ptr<WorkDir> mine = WorkDir::make(workDirs(root), &error);
     ASSERT_TRUE(mine) << error;
     int ready[2];
     ASSERT_EQ(::pipe(ready), 0);
     const pid_t child = ::fork();
     ASSERT_GE(child, 0);
     if (child == 0) {
-        const std::unique_ptr<WorkDir> w = WorkDir::make(root, nullptr);
+        const std::unique_ptr<WorkDir> w = WorkDir::make(workDirs(root), nullptr);
         (void)!::write(ready[1], w ? "y" : "n", 1);
         for (;;) ::pause();
     }
@@ -145,12 +149,20 @@ TEST_F(Store, AWorkingDirectoryGoesWithItsOwnerHoweverItEnds) {
     EXPECT_EQ(entriesIn(root / "work"), 2u);
     ::kill(child, SIGKILL);
     ::waitpid(child, nullptr, 0);
-    const std::unique_ptr<WorkDir> next = WorkDir::make(root, &error);
+    const std::unique_ptr<WorkDir> next = WorkDir::make(workDirs(root), &error);
     ASSERT_TRUE(next) << error;
     EXPECT_EQ(entriesIn(root / "work"), 2u) << "the killed one's is gone";
     EXPECT_TRUE(fs::exists(mine->path()));
+    // A daemon still at work for the killed run: it cannot bring its directory back, and one without a lock goes too.
+    const EntryDir gone(root / "work" / "0123", false);
+    EXPECT_FALSE(gone.stage(&error));
+    fs::create_directories(root / "work" / "4567" / "k");
+    const std::unique_ptr<WorkDir> third = WorkDir::make(workDirs(root), &error);
+    ASSERT_TRUE(third) << error;
+    EXPECT_EQ(entriesIn(root / "work"), 3u);
+    EXPECT_FALSE(fs::exists(root / "work" / "4567"));
     mine.reset();
-    EXPECT_EQ(entriesIn(root / "work"), 1u);
+    EXPECT_EQ(entriesIn(root / "work"), 2u);
     ::close(ready[0]), ::close(ready[1]);
 }
 

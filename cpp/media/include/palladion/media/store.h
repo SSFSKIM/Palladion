@@ -2,15 +2,15 @@
 //
 //   <dir>/<key>/<file>     the bytes, a file a player or ffmpeg reads
 //   <dir>/<key>/record     "palladion.entry/1", then "name value" lines: `key`, `file`, `bytes`, `digest` (the BLAKE3-256
-//                          of the file) and what its maker says of it
+//                          of the file) and what its maker says of it; last `check`, the same of the lines before it
 //
 // that appears by one rename, so a kill leaves a whole entry or none. Entries are never changed; `record`'s modification
 // time is when one was last used. Under <cache root>/chunks/:
 //
 //   <epoch>/     chunks by render epoch (its first 16 hex digits, as the frame cache's directories)
 //   sound/       sound tracks
-//   work/<id>/   one run's own directory: hard links to the entries it will join, so that nothing evicted or replaced
-//                meanwhile is missed (D11). Its owner holds a lock on it; one whose owner is gone is removed by the next.
+//   work/<id>/   one run's own directory (WorkDir): hard links to the entries it will join, so that nothing evicted or
+//                replaced meanwhile is missed (D11)
 #pragma once
 
 #include <cstdint>
@@ -35,7 +35,9 @@ struct Entry {
 
 class EntryDir {
 public:
-    explicit EntryDir(std::filesystem::path dir) : dir_(std::move(dir)) {}
+    // With `create`, the directory is made by the first entry put in it. Without, putting one into a directory that is
+    // gone fails: a run's own, whose owner was killed, is not brought back by a daemon still working for it.
+    explicit EntryDir(std::filesystem::path dir, bool create = true) : dir_(std::move(dir)), create_(create) {}
     const std::filesystem::path& dir() const { return dir_; }
 
     // A hidden directory in this one to write an entry's file into; removed with what it holds unless published.
@@ -68,17 +70,19 @@ public:
 private:
     bool rename(Staged&, const std::string& key, std::string* error) const;
     std::filesystem::path dir_;
+    bool create_;
 };
 
 // The first 16 hex digits of a render epoch, as a directory of `chunks` (the store's root, <cache root>/chunks).
 EntryDir chunkStore(const std::filesystem::path& chunks, const std::string& epochHex);
 EntryDir soundStore(const std::filesystem::path& chunks);
+std::filesystem::path workDirs(const std::filesystem::path& chunks);  // where WorkDir::make makes them
 
-// A run's own directory under `chunks`/work, locked while this lives and removed with it.
+// A run's own directory under `all`, locked while this lives and removed with it.
 class WorkDir {
 public:
     // Also removes the directories of runs that ended without doing so. Null, with the reason, when it cannot be made.
-    static std::unique_ptr<WorkDir> make(const std::filesystem::path& chunks, std::string* error);
+    static std::unique_ptr<WorkDir> make(const std::filesystem::path& all, std::string* error);
     ~WorkDir();
     WorkDir(const WorkDir&) = delete;
     WorkDir& operator=(const WorkDir&) = delete;

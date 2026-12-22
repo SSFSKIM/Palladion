@@ -408,6 +408,16 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   EXPECT_EQ(specs[1].first, 50);
   const std::string epoch = plan->render_epoch()->str();
   const fs::path out = s.daemon.dir / "work", store = s.daemon.dir / "cache" / "chunks";
+  expect_refused([&] {
+    flatbuffers::FlatBufferBuilder b;
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> v = {
+        W::CreateChunkSpecDirect(b, specs[0].first, specs[0].count, specs[0].key.c_str())};
+    b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback",
+                                               epoch.c_str(), &v, out.c_str(), nullptr, false));
+    s.daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
+  }, "cannot create");  // a directory that is gone is not made again
+  fs::create_directories(out);
   const auto encode = [&](const std::vector<Spec>& chunks, const std::string& under) {
     flatbuffers::FlatBufferBuilder b;
     std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
@@ -437,7 +447,8 @@ TEST(CacheJobsGpu, AFailedChunkLeavesTheOnesBeforeIt) {
   }
   EXPECT_EQ(count(out), 1u);
   EXPECT_EQ(count(store / epoch.substr(0, 16)), 1u);
-  fs::remove_all(out);  // another run's directory, the same store
+  fs::remove_all(out);
+  fs::create_directories(out);  // another run's directory, the same store
   const auto* r = encode(specs, epoch);
   ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
   ASSERT_EQ(r->done()->size(), 2u);

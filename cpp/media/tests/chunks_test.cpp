@@ -138,6 +138,21 @@ TEST(Chunks, OfEqualKeysTheEarliestIsTheCut) {
     EXPECT_EQ(plan(v), (std::vector<ChunkRange>{{0, 300}, {300, 700}}));
 }
 
+// Beats that all open on the same blank frame, too dense to cut at every one.
+TEST(Chunks, BeatsThatOpenAlikeAreToldApartByWhatFollows) {
+    const auto with = [](int64_t first) {
+        std::vector<Beat> b = beats(300, 40, 100, 11);
+        b[0].frames = first;
+        Video v = video(b);
+        for (int64_t f : v.boundaries)
+            for (int64_t k = f; k < f + 5 && k < int64_t(v.keys.size()); ++k) v.keys[size_t(k)] = Hash{};
+        return v;
+    };
+    const Video before = with(60);
+    EXPECT_GT(plan(before).size(), before.keys.size() / 480);
+    EXPECT_LE(encodedAgain(before, with(61)), 8 * CutRule{}.window);
+}
+
 TEST(Chunks, TheKeyIsOfTheSettingsThePresetAndTheFramesInOrder) {
     const Video v = video({{1, 3}});
     const std::span<const Hash> k = v.keys;

@@ -291,13 +291,23 @@ bool master(Client& client, const MasterOptions& o) {
   std::error_code ec;
   fs::create_directories(o.out.parent_path(), ec);
 
-  // Everything this run joins is linked into a directory of its own: what evicts or replaces the store's entries
-  // meanwhile takes nothing from it.
+  // Everything this run joins is in a directory of its own, linked there from the store: what evicts or replaces the
+  // store's entries meanwhile takes nothing from it. Without the store it is beside the output.
   const fs::path chunks = o.cache_root / "chunks";
+  const fs::path works = o.cache ? media::workDirs(chunks) : o.out.parent_path() / ".palladion-work";
+  struct Leave {  // last of all, however this ends: a run that fails has kept chunks too
+    const MasterOptions& o;
+    const fs::path &chunks, &works;
+    ~Leave() {
+      std::error_code e;
+      if (o.cache) media::boundStore(chunks, media::storeBound());
+      else fs::remove(works, e);  // unless another run is in it
+    }
+  } const leave{o, chunks, works};
   std::string error;
-  const std::unique_ptr<media::WorkDir> work = media::WorkDir::make(chunks, &error);
+  const std::unique_ptr<media::WorkDir> work = media::WorkDir::make(works, &error);
   if (!work) return say(error);
-  const media::EntryDir mine(work->path());
+  const media::EntryDir mine(work->path(), false);
   const media::EntryDir sounds = media::soundStore(chunks);
 
   // The sound is mixed while the picture is encoded.
@@ -350,8 +360,6 @@ bool master(Client& client, const MasterOptions& o) {
     if (sound && track.loudness < -1e8)
       std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
   }
-  media::boundStore(chunks, media::storeBound());
-
   const Picture& p = *picture;
   if (o.json) {
     std::string diagnostics;

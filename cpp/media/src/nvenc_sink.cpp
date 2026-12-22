@@ -345,6 +345,7 @@ private:
         if (ok) {
             const auto* b = static_cast<const uint8_t*>(lb.bitstreamBufferPtr);
             std::vector<uint8_t> bytes(b, b + lb.bitstreamSizeInBytes);
+            const bool key = lb.pictureType == NV_ENC_PIC_TYPE_IDR;
             ok = nv("nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(enc_, s.bitstream));
             // NVENC read the buffer behind CUDA's wait on the timeline, which a failed submission passes too (C1
             // K2.g): its frame's bitstream is not written, and the stream fails (later frames may predict from it).
@@ -359,7 +360,7 @@ private:
             if (ok && error_.empty()) {
                 stats_.bitstreamBytes += bytes.size();
                 ++stats_.frames;
-                if (out_ && !out_->write(std::move(bytes))) ok = fail("the output failed: " + out_->diagnostics());
+                if (out_ && !out_->write(std::move(bytes), key)) ok = fail("the output failed: " + out_->diagnostics());
             }
         }
         if (s.mapped) {

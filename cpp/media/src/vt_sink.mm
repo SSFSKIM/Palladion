@@ -457,12 +457,24 @@ private:
         cv_.notify_all();
     }
 
-    static void output(void* self, void*, OSStatus s, VTEncodeInfoFlags, CMSampleBufferRef sb) {
-        static_cast<VtSink*>(self)->onOutput(s, sb);
+    static void output(void* self, void* frame, OSStatus s, VTEncodeInfoFlags, CMSampleBufferRef sb) {
+        static_cast<VtSink*>(self)->onOutput(uint64_t(reinterpret_cast<uintptr_t>(frame)), s, sb);
     }
-    void onOutput(OSStatus s, CMSampleBufferRef sb) {
-        if (s != noErr || !sb) {
-            fail(status("the encoder", s));
+    void onOutput(uint64_t frame, OSStatus s, CMSampleBufferRef sb) {
+        if (s != noErr || !sb) {  // no sample: failed, or dropped by the encoder
+            fail(status("the encoder", s) + " at frame " + std::to_string(frame));
+            return;
+        }
+        uint64_t next;
+        {
+            std::lock_guard lock(m_);
+            // Once the stream has failed nothing more is written or counted: the output is the frames before it, and a
+            // frame that came in place of a lost one never completes a part.
+            if (!error_.empty()) return;
+            next = stats_.frames;
+        }
+        if (frame != next) {
+            fail("the encoder returned frame " + std::to_string(frame) + " where " + std::to_string(next) + " was due");
             return;
         }
         std::vector<uint8_t> annexB;
@@ -492,7 +504,10 @@ private:
             return;
         }
         const size_t bytes = annexB.size();
-        if (out_ && !out_->write(std::move(annexB))) fail("the output failed: " + out_->diagnostics());
+        if (out_ && !out_->write(std::move(annexB), key)) {
+            fail("the output failed: " + out_->diagnostics());
+            return;
+        }
         std::lock_guard lock(m_);
         ++stats_.frames;
         stats_.bitstreamBytes += bytes;

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <thread>
 
 #include "job_io.h"
@@ -24,21 +25,25 @@ void collect(const W::Outcome* o, std::vector<std::string>& into) {
     for (const auto* d : *o->diagnostics()) into.push_back(d->str());
 }
 
-// Takes `keys` from the store into `mine` where it has them whole; a damaged one is removed from both.
-void take_kept(const media::EntryDir& kept, const media::EntryDir& mine, const std::vector<std::string>& keys) {
+// Which of `keys` are whole in `mine`, their bytes read; with `kept`, taken from there first. A damaged one is removed
+// from both.
+std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept, bool take, const std::vector<std::string>& keys) {
+  std::vector<char> ok(keys.size());
   std::atomic<std::size_t> next{0};
   std::vector<std::thread> threads;
   for (std::size_t t = std::min<std::size_t>({8, keys.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 0;)
     threads.emplace_back([&] {
       for (std::size_t i; (i = next++) < keys.size();) {
-        const std::optional<media::Entry> e = mine.link(kept, keys[i], nullptr);
-        if (!e || media::EntryDir::intact(*e)) continue;
+        const std::optional<media::Entry> e = take && kept ? mine.link(*kept, keys[i], nullptr) : mine.find(keys[i]);
+        ok[i] = e && media::EntryDir::intact(*e);
+        if (!e || ok[i]) continue;
         std::fprintf(stderr, "palladion: chunk %s is damaged in the store and is encoded again\n", keys[i].c_str());
         mine.remove(keys[i]);
-        kept.remove(keys[i]);
+        if (kept) kept->remove(keys[i]);
       }
     });
   for (std::thread& t : threads) t.join();
+  return ok;
 }
 
 }  // namespace
@@ -68,7 +73,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     if (std::uint64_t(at) != p.frames()) throw DaemonError("the daemon's chunk plan leaves frames out");
   }
 
-  const media::EntryDir mine(o.out);
+  const media::EntryDir mine(o.out, false);
   std::optional<media::EntryDir> kept;
   if (!o.store.empty()) kept = media::chunkStore(o.store, p.render_epoch);
   // One of each key: a sequence of frames that comes twice is encoded once.
@@ -76,17 +81,19 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
   std::vector<std::string> keys;
   for (Picture::Chunk& c : p.chunks)
     if (wanted.emplace(c.key, &c).second) keys.push_back(c.key);
-  if (kept) take_kept(*kept, mine, keys);
-
-  const auto missing = [&] {
-    std::vector<std::string> out;
-    for (const std::string& k : keys)
-      if (!mine.find(k)) out.push_back(k);
-    return out;
+  // What is joined: the chunks a job of this call made, and those found whose bytes were read here. The daemon finds
+  // chunks too (another run's, or this one's before its daemon went), and does not read them.
+  std::vector<std::string> todo = keys;
+  const auto settle = [&](bool take) {
+    const std::vector<char> ok = whole(mine, kept ? &*kept : nullptr, take, todo);
+    std::vector<std::string> left;
+    for (std::size_t i = 0; i < todo.size(); ++i)
+      if (!ok[i]) left.push_back(todo[i]);
+    todo = std::move(left);
   };
+  settle(true);
   bool told = false;
-  int damaged = 0;
-  for (std::vector<std::string> todo = missing(); !todo.empty(); todo = missing()) {
+  for (int idle = 0; !todo.empty();) {
     flatbuffers::FlatBufferBuilder b;
     std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
     for (const std::string& k : todo)
@@ -101,23 +108,23 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     if (!print_outcome(r->outcome()) || r->backend_errors()) return std::nullopt;
     if (!r->done() || r->done()->size() == 0) throw DaemonError("the daemon encoded none of the chunks it was asked for");
     ++p.jobs;
+    std::set<std::string> made;
     for (const W::ChunkDone* c : *r->done()) {
       const std::string key = text(c->key());
       const auto w = wanted.find(key);
       if (w == wanted.end()) throw DaemonError("the daemon encoded a chunk it was not asked for");
-      if (c->found()) {
-        // Another run's, or this one's before its daemon went: read before it is joined.
-        const std::optional<media::Entry> e = mine.find(key);
-        if (e && media::EntryDir::intact(*e)) continue;
-        if (++damaged > 8) throw DaemonError("the chunks in " + o.store.string() + " are damaged as fast as they are made");
-        mine.remove(key);
-        if (kept) kept->remove(key);
-      } else {
-        w->second->made = true;
-        for (std::uint32_t i = 0; c->sources() && i < c->sources()->size(); ++i)
-          w->second->sources.push_back(std::uint8_t(c->sources()->Get(i)));
-      }
+      if (c->found()) continue;
+      made.insert(key);
+      w->second->made = true;
+      w->second->sources.clear();
+      for (std::uint32_t i = 0; c->sources() && i < c->sources()->size(); ++i)
+        w->second->sources.push_back(std::uint8_t(c->sources()->Get(i)));
     }
+    const std::size_t before = todo.size();
+    std::erase_if(todo, [&](const std::string& k) { return made.count(k) != 0; });
+    settle(false);
+    idle = todo.size() < before ? 0 : idle + 1;
+    if (idle == 3) throw DaemonError("the chunks in " + o.store.string() + " are damaged as fast as they are made");
     p.rendered += r->rendered(), p.reused += r->reused(), p.cached += r->cached();
     p.bitstream_bytes += r->bitstream_bytes(), p.frame_bytes_read_on_cpu += r->frame_bytes_read_on_cpu();
     p.host_barriers += r->host_barriers(), p.readbacks += r->readbacks();

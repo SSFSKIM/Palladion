@@ -28,8 +28,10 @@ std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> keys, std::span<co
     for (size_t i = 0; i < at.size(); ++i) trails[i] = at[i] - (i ? at[i - 1] : 0) <= 2;
     const auto wins = [&](size_t a, size_t b) {
         if (trails[a] != trails[b]) return !trails[a];
-        const auto order = keys[size_t(at[a])] <=> keys[size_t(at[b])];
-        return order < 0 || (order == 0 && a < b);
+        // Beats often open on the same still, so what follows decides between equal keys.
+        for (int64_t k = 0; k <= rule.window && std::max(at[a], at[b]) + k < n; ++k)
+            if (const auto order = keys[size_t(at[a] + k)] <=> keys[size_t(at[b] + k)]; order != 0) return order < 0;
+        return a < b;
     };
     std::vector<int64_t> cuts{0};
     for (size_t i = 0; i < at.size(); ++i) {
