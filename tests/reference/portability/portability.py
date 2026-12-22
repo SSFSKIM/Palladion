@@ -16,9 +16,9 @@ PART  order   the frames of a package in a shuffled order, as three uneven shard
 
 `hang` needs no GPU, nor does `damage --no-render` (builds only). Each scene of a part is a task
 of its own with its own daemons, runtime directory and cache root. Its result is printed and
-written to DIR/<task>.json when it ends, and a later run into the same DIR skips the tasks that
-passed there with the same engine build and seed. Exit 0 when every task passed. A failed task
-keeps its scratch directory and names it.
+written to DIR/<task>.json when it ends, and a later run into the same DIR goes on from there: it
+skips what passed with the same engine build. Exit 0 when every task passed. A failed task keeps
+its scratch directory and names it. `order` and `kill` need about 10 GB there ($TMPDIR).
 """
 
 from __future__ import annotations
@@ -564,7 +564,7 @@ def main() -> int:
                            check=True).stdout.strip()
 
     def run(name: str, task) -> bool:
-        kept, stamp = out / f"{name}.json", {"build": build, "seed": args.seed, "render": not args.no_render}
+        kept, stamp = out / f"{name}.json", {"build": build, "render": not args.no_render}
         if kept.is_file():
             r = json.loads(kept.read_text())
             if not r["failures"] and all(r[k] == v for k, v in stamp.items()):
@@ -578,7 +578,7 @@ def main() -> int:
         except Exception:  # noqa: BLE001 - reported as any failure is, and the other tasks go on
             bad = [traceback.format_exc()]
         seconds = round(time.monotonic() - t0, 1)
-        kept.write_text(json.dumps({**stamp, "seconds": seconds, "failures": bad, "notes": notes}, indent=2) + "\n")
+        kept.write_text(json.dumps({**stamp, "seed": args.seed, "seconds": seconds, "failures": bad, "notes": notes}, indent=2) + "\n")
         head = f"portability: {name}: {'FAIL' if bad else 'pass'} in {seconds} s, seed {args.seed}"
         print("\n".join([head + (f"; its files are in {work}" if bad else ""), *(f"  {n}" for n in notes),
                          *(f"  FAIL: {b}" for b in bad)]), flush=True)

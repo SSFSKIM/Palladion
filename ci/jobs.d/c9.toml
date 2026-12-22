@@ -1,0 +1,30 @@
+# C9's jobs: tests/reference/portability (its README), in no group: run by hand at landings that
+# touch the daemon, a client, a cache or what the renderer keeps between frames.
+
+[[job]]
+# A4 on one host: shuffled, in uneven shards on fresh daemons, and around another project's edit
+# of the scene in one daemon, every frame drawn and bit-identical.
+name = "portability-order"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/reference/portability/portability.py order --out "$PALLADION_ARTIFACTS/portability"'
+blobs = "ci/blobs/k9.json"
+timeout = 20
+
+[[job]]
+# A render whose daemon is killed once and twice, and damaged cache files, end to end.
+name = "portability"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/reference/portability/portability.py kill damage --out "$PALLADION_ARTIFACTS/portability"'
+blobs = "ci/blobs/k9.json"
+timeout = 20
+
+[[job]]
+# What needs no GPU: jobs that never return, a crash in a build, damaged files met by a build.
+name = "portability"
+hosts = ["linux"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/reference/portability/portability.py hang damage --no-render --out "$PALLADION_ARTIFACTS/portability"'
+blobs = "ci/blobs/k9.json"
+timeout = 20
