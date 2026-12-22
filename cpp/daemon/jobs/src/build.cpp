@@ -11,7 +11,11 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +23,8 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
@@ -42,11 +48,110 @@ thread_local std::uint64_t t_typeset_calls = 0;
 
 namespace detail {
 
-std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
-  g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
-  ++t_typeset_calls;
+namespace {
+std::int32_t library_call(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
   return pld_typeset_batch(requests, count, out);
 }
+std::atomic<TypesetCall> g_call{&library_call};
+thread_local const std::function<void(std::string)>* t_hang_report = nullptr;
+
+std::chrono::duration<double> call_limit(std::size_t count) {
+  if (const char* s = std::getenv("PALLADION_TYPESET_LIMIT"))
+    if (const double v = std::strtod(s, nullptr); v > 0 && v < 1e6) return std::chrono::duration<double>(v);
+  return std::chrono::seconds(60) * double((count + 63) / 64);
+}
+
+// Watches one call from a thread of its own. The requests belong to the caller, who waits here for
+// that thread before it returns, so nothing outlives them: a call that never returns keeps them.
+class CallWatch {
+ public:
+  CallWatch(const PldTsRequest* requests, std::size_t count, const RequestName& name,
+            const std::function<void(std::string)>& report)
+      : requests_(requests), count_(count), name_(name), report_(report), thread_([this] { watch(); }) {}
+  ~CallWatch() {
+    {
+      const std::lock_guard lock(m_);
+      returned_ = true;
+    }
+    cv_.notify_all();
+    thread_.join();
+  }
+
+ private:
+  void watch() {
+    const std::chrono::duration<double> limit = call_limit(count_);
+    std::unique_lock lock(m_);
+    if (cv_.wait_for(lock, limit, [&] { return returned_; })) return;
+    // Which of them it is, the library does not say: each is asked again alone, and those that
+    // end have their answers in its memo by now.
+    std::vector<std::atomic<bool>> ended(count_);
+    std::atomic<std::size_t> next{0};
+    std::atomic<bool> enough{false};
+    lock.unlock();
+    std::vector<std::thread> asking;
+    for (std::size_t k = 0; k < std::min<std::size_t>(count_, 8); ++k)
+      asking.emplace_back([&] {
+        for (std::size_t i; !enough && (i = next.fetch_add(1)) < count_;) {
+          Arena alone;
+          g_call.load()(&requests_[i], 1, &alone.r);
+          ended[i] = true;
+        }
+      });
+    lock.lock();
+    const bool slow = cv_.wait_for(lock, std::min<std::chrono::duration<double>>(limit, std::chrono::seconds(10)),
+                                   [&] { return returned_; });
+    enough = true;
+    lock.unlock();
+    if (!slow) report_(message(limit, ended, std::min(next.load(), count_)));
+    for (std::thread& t : asking) t.join();
+  }
+
+  std::string message(std::chrono::duration<double> limit, const std::vector<std::atomic<bool>>& ended,
+                      std::size_t asked) const {
+    std::string which;
+    std::size_t open = 0;
+    for (std::size_t i = 0; i < asked; ++i)
+      if (!ended[i] && ++open <= 3) which += (which.empty() ? "" : "; ") + describe(i);
+    char seconds[32];
+    std::snprintf(seconds, sizeof seconds, "%g", limit.count());
+    std::string s = std::string("typesetting did not end within ") + seconds + " s (PALLADION_TYPESET_LIMIT), and only stopping the daemon ends it. ";
+    if (open == 0) return s + "It was setting " + std::to_string(count_) + " requests, the first " + describe(0);
+    return s + "Not ending: " + which + (open > 3 ? "; and " + std::to_string(open - 3) + " more" : "");
+  }
+
+  std::string describe(std::size_t i) const {
+    const PldTsRequest& r = requests_[i];
+    std::string s = name_ ? name_(i) : r.kind == PLD_TS_LAYOUT ? "a layout tree of " + std::to_string(r.node_count) + " nodes" : "";
+    const std::string_view source(r.source.ptr ? r.source.ptr : "", r.source.len);
+    if (source.empty()) return s;
+    std::size_t end = std::min<std::size_t>(source.size(), 120);
+    while (end < source.size() && end > 0 && (static_cast<unsigned char>(source[end]) & 0xC0) == 0x80) --end;  // a whole character
+    return s + (s.empty() ? "" : " ") + std::string(source.substr(0, end)) + (end < source.size() ? "..." : "");
+  }
+
+  const PldTsRequest* const requests_;
+  const std::size_t count_;
+  const RequestName& name_;
+  const std::function<void(std::string)>& report_;
+  std::mutex m_;
+  std::condition_variable cv_;
+  bool returned_ = false;
+  std::thread thread_;  // last: it reads the members above
+};
+}  // namespace
+
+std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out, const RequestName& name) {
+  g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
+  ++t_typeset_calls;
+  std::optional<CallWatch> watch;
+  if (t_hang_report && count > 0) watch.emplace(requests, count, name, *t_hang_report);
+  return g_call.load()(requests, count, out);
+}
+
+HangReport::HangReport(const std::function<void(std::string)>* report) : before_(t_hang_report) { t_hang_report = report; }
+HangReport::~HangReport() { t_hang_report = before_; }
+
+void set_typeset_call(TypesetCall call) { g_call = call ? call : &library_call; }
 
 const ir::DiagnosticCode& code_of(std::int32_t status) {
   switch (status) {
@@ -401,7 +506,10 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   if (!ok) return false;
 
   Arena arena;
-  const std::int32_t status = typeset(requests.data(), requests.size(), &arena.r);
+  const std::int32_t status = typeset(requests.data(), requests.size(), &arena.r, [&](std::size_t q) {
+    const Job& j = jobs[sent[q]];
+    return j.type_name + (j.file.empty() ? "" : " (" + j.file + ":" + std::to_string(j.line) + ")");
+  });
   if (status != PLD_TS_OK || arena.r == nullptr || arena.r->result_count != requests.size()) {
     diagnostics.add(ir::code("TYPESET_INTERNAL"),
                     std::string("the typesetting batch failed (") + status_name(status) + ")");

@@ -365,8 +365,9 @@ JobEvent JobQueue::run_job(QueuedJob& job) {
   JobEvent done;
   done.conn = job.conn;
   done.request = job.request;
+  const std::function<void(std::string)> report = [&](std::string why) { hung(job.conn, job.request, std::move(why)); };
   try {
-    const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get()};
+    const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_, job.session.get(), &report};
     done.reply = job.job->run(request);
   } catch (const JobError& e) {
     done.status = wire::JobStatus::Failed;
@@ -379,6 +380,22 @@ JobEvent JobQueue::run_job(QueuedJob& job) {
     done.message = "job " + job.name + " threw something that is not a std::exception";
   }
   return done;
+}
+
+void JobQueue::hung(std::uint64_t conn, std::uint64_t request, std::string message) {
+  {
+    std::lock_guard lock(m_);
+    if (hung_) return;
+    hung_ = stop_ = true;
+    JobEvent event;
+    event.conn = conn;
+    event.request = request;
+    event.status = wire::JobStatus::Failed;
+    event.message = std::move(message);
+    event.reply.shutdown = true;
+    events_.push_back(std::move(event));
+  }
+  wake_();
 }
 
 // A Calls::Yes job runs on a thread of its own. The worker waits for it, as it waits for
@@ -419,7 +436,7 @@ void JobQueue::run_session(QueuedJob job) {
         worker_session_done_ = true;
         if (state_ == State::Running) state_ = State::HandingOff;
       }
-      events_.push_back(std::move(event));
+      if (!hung_) events_.push_back(std::move(event));
     }
     cv_.notify_all();
     wake_();
@@ -467,7 +484,7 @@ void JobQueue::work() {
     const bool shutdown = done.status == wire::JobStatus::Ok && done.reply.shutdown;
     {
       std::lock_guard lock(m_);
-      events_.push_back(std::move(done));
+      if (!hung_) events_.push_back(std::move(done));
       state_ = shutdown ? State::Stopped : State::HandingOff;
       if (shutdown) stop_ = true;
     }
