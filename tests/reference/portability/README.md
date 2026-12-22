@@ -13,8 +13,8 @@ It needs `palladion` and `palladiond` of the release build and the narration blo
 `ci/blobs/k9.json`, and starts daemons of its own only, always that `palladiond` whatever
 `PALLADION_DAEMON` says. Every run does every task; `--resume` skips those that DIR says passed with
 the same `palladiond`, for going on after an interruption with nothing else changed. The gate jobs
-are `portability-order` and `portability` (`ci/jobs.d/c9.toml`), in no group: run them at landings
-that touch the daemon, a client, a cache or what the renderer keeps between frames.
+are `portability-order`, in premerge, and `portability` (`ci/jobs.d/c9.toml`), in no group: run that
+one at landings that touch the daemon, a client or a cache.
 
 | Scene | Why |
 |---|---|

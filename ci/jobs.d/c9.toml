@@ -6,12 +6,13 @@
 # geometry/fixed.txt and the reduced defects in kept/), 252 cases at 640x360, is built into a
 # package per background, rendered by `palladion render` under the backend's validation, and judged by
 # C9's table of tolerances (check.py). The frames land in the artifacts for `c9-geometry-xbackend`; a
-# failed case leaves the reference, the frame and their difference side by side. In no group until its
-# time on both hosts is known.
+# failed case leaves the reference, the frame and their difference side by side. 16 s on the mini,
+# 20 s on the L4.
 name = "c9-geometry"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cmake --build --preset release --target palladion palladiond pld-ir pld-overlay-pdl pld-exact > /dev/null && python3 tests/reference/geometry/check.py fixed --renderer gpu --out "$PALLADION_ARTIFACTS/c9-geometry"'
+groups = ["premerge"]
 timeout = 10
 
 [[job]]
@@ -21,6 +22,7 @@ name = "c9-geometry-xbackend"
 hosts = ["cross"]
 consumes = [{ job = "c9-geometry", hosts = ["mac", "l4"] }]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && build/release/bin/pld-compare dir "$PALLADION_GATE_INPUTS/c9-geometry/mac/c9-geometry/frames" "$PALLADION_GATE_INPUTS/c9-geometry/l4/c9-geometry/frames" --profile within-1 --json "$PALLADION_ARTIFACTS/c9-geometry-xbackend.json"'
+groups = ["xbackend", "premerge"]
 
 # The fuzz search of tests/fuzz, ten minutes; by hand, at a landing that touches a parser, the build
 # stages or the evaluator. Premerge replays its regressions in unit-sanitize.
@@ -31,16 +33,17 @@ needs = ["build"]
 run = 'tests/fuzz/run_fuzz.sh --gate "$PALLADION_ARTIFACTS"'
 timeout = 60
 
-# M2: tests/reference/portability (its README), in no group: run by hand at landings that touch the
-# daemon, a client, a cache or what the renderer keeps between frames.
+# M2: tests/reference/portability (its README). `portability` is in no group: run it by hand at
+# landings that touch the daemon, a client or a cache.
 
 [[job]]
 # A4 on one host: shuffled, in uneven shards on fresh daemons, and around another project's edit
-# of the scene in one daemon, every frame drawn and bit-identical.
+# of the scene in one daemon, every frame drawn and bit-identical. 42 s on either host.
 name = "portability-order"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/reference/portability/portability.py order --out "$PALLADION_ARTIFACTS/portability"'
+groups = ["premerge"]
 blobs = "ci/blobs/k9.json"
 timeout = 20
 
