@@ -245,7 +245,7 @@ int main(int argc, char** argv) try {
   for (const auto& d : diagnostics.items()) std::cerr << d.to_json() << '\n';
   if (!package || diagnostics.has_errors()) throw std::runtime_error("cannot open built package");
   const auto* fps = package->container().package()->frame_rate();
-  if (!fps || fps->den() <= 0 || fps->num() <= 0) throw std::runtime_error("package has no frame rate");
+  if (!fps || fps->den() <= 0 || fps->num() <= 0 || fps->num() > UINT32_MAX || fps->den() > UINT32_MAX) throw std::runtime_error("package has no frame rate");
   if (row.empty() && (fps->num() % 30 != 0 || fps->num() / 30 != fps->den()))
     throw std::runtime_error("expected a 30 fps package");
   if (first + count > package->frame_count()) throw std::runtime_error("frame range outside package");
@@ -314,7 +314,8 @@ int main(int argc, char** argv) try {
       // A whole video starts at zero: warm up on its own first frames.
       const auto warming = row.empty() ? warm : std::min<std::uint32_t>(warm, package->frame_count());
       const auto held = row == "reuse" ? Held::Reused : Held::Drawn;
-      const media::VideoFormat format{width, height, {fps->num(), fps->den()}};
+      const media::VideoFormat format{
+          width, height, {static_cast<std::uint32_t>(fps->num()), static_cast<std::uint32_t>(fps->den())}};
       capture.emplace(count, width, height, mode != "verify", row.empty() ? 0 : ring);
       rate::Capture warmup(warming, width, height, false);
       std::vector<std::int64_t> preceding(warming);
