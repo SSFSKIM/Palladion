@@ -28,6 +28,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
+  cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3
@@ -45,6 +46,7 @@ set(PALLADION_DIRECTORIES
   shaders/overlay2d                                 # N4 2D nodes (C12)
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
+  shaders/exprnodes                                 # N4 expression nodes (C12)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
   tests/fuzz                                        # C9
