@@ -94,6 +94,8 @@ def main():
     parser.add_argument("--frames-too", action="store_true",
                         help="also the new core with every frame a position of its own, held ones drawn and encoded again")
     args = parser.parse_args()
+    if args.frames is not None and args.frames < 60:
+        parser.error("need at least 60 frames")
     core = rate.loop_arms("core", args.settings)
     if args.frames_too:
         core.update({f"{row}-each": (*setting, "frames") for row, setting in list(core.items())})
