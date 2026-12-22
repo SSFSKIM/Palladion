@@ -2097,8 +2097,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
 
 namespace {
 // The surface form of the plan's one Output root whose product is in a surface form, or null when there are none or
-// more than one (N3 binds InstanceContext::surfaces in the roots' order).
-const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry) {
+// more than one (N3 binds InstanceContext::surfaces in the roots' order), with which in `why`.
+const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot& registry, std::string* why) {
   if (!d.plan) return nullptr;
   const graph::Form* found = nullptr;
   std::size_t n = 0;
@@ -2112,7 +2112,10 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
       ++n;
     }
   }
-  return n == 1 ? found : nullptr;
+  if (n == 1) return found;
+  *why = "the sink takes a surface of its ring for each frame, and the plan has " + (n ? std::to_string(n) : "no") +
+         " engine.out.surface root" + (n ? "s" : "") + " to write one";
+  return nullptr;
 }
 }  // namespace
 
@@ -2132,7 +2135,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   bool missing = false;  // its description is gone
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
-  std::string surfaceWhy;  // the ring surface does not fit the plan's surface root
+  std::string surfaceWhy;  // the plan has no one surface root, or the ring surface does not fit it
   std::string bytesWhy;    // ... or no output of the plan is what the bytes sink reads
   if (!retry) {
     std::lock_guard cl(coreM_);
@@ -2176,13 +2179,14 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         // (its planes, formats, usage or extent) fails the attempt by name below, before N3 reads a plane of it.
         Sink* sink = e.stream < streams_.size() ? streams_[e.stream]->sink.get() : nullptr;
         // A job without a registry is left to instantiate's own refusal of it.
-        const graph::Form* form = surface >= 0 && j.job.registry ? surfaceRoot(ds, *j.job.registry) : nullptr;
-        if (sink && form)
-          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface))) {
-            const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
-            surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
-            if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
-          }
+        // Nor is a description without a plan, which is refused below.
+        if (sink && surface >= 0 && j.job.registry && ds.plan)
+          if (std::shared_ptr<gpu::Surface> s = sink->surface(std::uint32_t(surface)))
+            if (const graph::Form* form = surfaceRoot(ds, *j.job.registry, &surfaceWhy)) {
+              const auto* st = c.preset ? c.preset->table.settings.get() : nullptr;
+              surfaceWhy = surface_refusal(*form, *s, st ? st->output_width : 0, st ? st->output_height : 0);
+              if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
+            }
         if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }

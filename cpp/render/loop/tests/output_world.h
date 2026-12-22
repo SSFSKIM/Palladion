@@ -48,9 +48,10 @@ inline void world(graph::Registry& r, const std::function<void(graph::Registry&)
 }
 
 /// One picture (engine.composite with no inputs, the background and the frame size its parameters) under an output root
-/// for each kind of `kinds`, and the cache write on the RGBA8 node when asked: today's roots (graph::build_today's).
+/// for each kind of `kinds` (`each` of them), and the cache write on the RGBA8 node when asked: today's roots (graph::build_today's).
 inline graph::BuildResult picture_graph(const graph::RegistrySnapshot& s, const std::set<graph::OutputKind>& kinds,
-                                        std::uint32_t width, std::uint32_t height, bool cache_write = false) {
+                                        std::uint32_t width, std::uint32_t height, bool cache_write = false,
+                                        std::uint32_t each = 1) {
   graph::GraphBuilder b(s);
   const std::array<float, 2> size{float(width), float(height)};
   const graph::NodeRef comp =
@@ -58,7 +59,8 @@ inline graph::BuildResult picture_graph(const graph::RegistrySnapshot& s, const 
             {{graph::Input::absent()}, {graph::Input::absent()}});
   b.picture(comp);
   for (graph::OutputKind k : kinds)
-    b.root(graph::RootKind::Output, b.add(graph::output_kind_id(k), {}, {{graph::Input::of(comp)}}));
+    for (std::uint32_t i = 0; i < each; ++i)
+      b.root(graph::RootKind::Output, b.add(graph::output_kind_id(k), {}, {{graph::Input::of(comp)}}));
   if (cache_write)
     b.root(graph::RootKind::CacheWrite,
            b.add(graph::output_kind_id(graph::OutputKind::Rgba8), {}, {{graph::Input::of(comp)}}));
