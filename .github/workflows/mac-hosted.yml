@@ -24,6 +24,7 @@ env:
 jobs:
   mac-hosted-release:
     name: mac-hosted release
+    if: github.event_name != 'pull_request' || (startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
     runs-on: xcode-27
     timeout-minutes: 180
     steps:
@@ -64,6 +65,7 @@ jobs:
         env:
           PALLADION_REDUCED_CORPUS: "1"
           PALLADION_REQUIRE_TEX: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_gpu_core_test=600 pld_scene_corpus_test=1800"
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -82,13 +84,16 @@ jobs:
             ~/.local/share/palladion-deps/macos-arm64/pkgs
             ~/.local/share/palladion-deps/macos-arm64/tools
           key: deps-macos-arm64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
-      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success'
+      - if: github.ref == 'refs/heads/main' && !cancelled()
+        id: built
+        run: echo "all=$(jq '[.nodes[] | select(.job | test("^build(-|$)")) | .status == "pass"] | length > 0 and all' "$RUNNER_TEMP/gate/summary.json")" >> "$GITHUB_OUTPUT"
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.built.outputs.all == 'true'
         id: trim
         run: |
           find ~/.local/share/palladion-deps/macos-arm64/cache/sccache -type f ! -newer "$RUNNER_TEMP/sccache-restored" -delete
           find ~/.local/share/palladion-deps/macos-arm64/cache/sccache -mindepth 1 -type d -empty -delete
           du -sh ~/.local/share/palladion-deps/macos-arm64/cache/sccache
-      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success' && steps.trim.outcome == 'success'
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.built.outputs.all == 'true' && steps.trim.outcome == 'success'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache
@@ -100,6 +105,7 @@ jobs:
           key: setup-mac-hosted-${{ hashFiles('ci/hosted-mac.sh') }}
   mac-hosted-sanitize:
     name: mac-hosted sanitize
+    if: github.event_name != 'pull_request' || (startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))
     runs-on: xcode-27
     timeout-minutes: 180
     steps:
@@ -140,6 +146,7 @@ jobs:
         env:
           PALLADION_REDUCED_CORPUS: "1"
           PALLADION_REQUIRE_TEX: "1"
+          PALLADION_TEST_TIMEOUTS: "pld_gpu_core_test=600 pld_scene_corpus_test=1800"
       - if: always() && steps.bootstrap.outcome == 'success'
         run: tools/env sccache --stop-server || true
       - if: always()
@@ -149,13 +156,16 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success'
+      - if: github.ref == 'refs/heads/main' && !cancelled()
+        id: built
+        run: echo "all=$(jq '[.nodes[] | select(.job | test("^build(-|$)")) | .status == "pass"] | length > 0 and all' "$RUNNER_TEMP/gate/summary.json")" >> "$GITHUB_OUTPUT"
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.built.outputs.all == 'true'
         id: trim
         run: |
           find ~/.local/share/palladion-deps/macos-arm64/cache/sccache -type f ! -newer "$RUNNER_TEMP/sccache-restored" -delete
           find ~/.local/share/palladion-deps/macos-arm64/cache/sccache -mindepth 1 -type d -empty -delete
           du -sh ~/.local/share/palladion-deps/macos-arm64/cache/sccache
-      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success' && steps.trim.outcome == 'success'
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.built.outputs.all == 'true' && steps.trim.outcome == 'success'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/macos-arm64/cache/sccache

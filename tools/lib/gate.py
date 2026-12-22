@@ -90,7 +90,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
 HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
-             "ci_env", "ci_lanes", "ci_advisory", "ci_setup"}
+             "ci_env", "ci_lanes", "ci_advisory", "ci_setup", "ci_pull_requests",
+             "ci_test_timeouts"}
 LANE_KEYS = {"name", "jobs", "shards", "after"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
@@ -253,6 +254,14 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
     for h, spec in hosts.items():
         if spec.get("ci") and spec.get("ci_advisory"):
             raise GateError(f"ci/hosts.toml: {h}: ci is a required check and ci_advisory is not: name one")
+        heads = spec.get("ci_pull_requests")
+        if heads is not None and not (spec.get("ci_advisory") and re.fullmatch(r"[A-Za-z0-9_./-]*\*[A-Za-z0-9_./-]*", str(heads))):
+            # a required check that a pull request skips would refuse its landing
+            raise GateError(f"ci/hosts.toml: {h}: ci_pull_requests is a branch glob with one `*`, beside ci_advisory, not {heads!r}")
+        bounds = spec.get("ci_test_timeouts", {})
+        if not isinstance(bounds, dict) or not all(re.fullmatch(r"[A-Za-z0-9_.-]+", k) and type(v) is int and v > 0
+                                                   for k, v in bounds.items()):
+            raise GateError(f"ci/hosts.toml: {h}: ci_test_timeouts maps ctest tests to whole seconds, not {bounds!r}")
         if "ci_setup" in spec and not re.fullmatch(r"ci/[a-z0-9-]+\.sh", str(spec["ci_setup"])):
             raise GateError(f"ci/hosts.toml: {h}: ci_setup is a script ci/<name>.sh, not {spec['ci_setup']!r}")
         if "ci_lanes" in spec:
@@ -4078,11 +4087,12 @@ def advisory_workflow(h: str) -> str:
 # - deps: the packages under pkgs/, one directory per recipe. A lock that changes restores
 #   main's newest by prefix, and tools/bootstrap builds only the recipes it lacks. Every lane
 #   restores it; the first lane saves it.
+#   A role's `ci_setup` install is cached the same way, under the script's hash.
 # - sccache: one per lane that builds (a lane without `after`; its first shard saves), a new key
 #   per main run (a key is immutable once saved). Before the save, every entry the run neither
 #   read nor wrote is dropped (sccache stamps an entry's mtime when it reads it), so a saved
 #   cache is one commit's build of that lane and does not grow with history. Saved only after a
-#   gate that passed. A lane with `after` restores its builder's (a hand-on that is not up to
+#   gate that passed (in a lane that also tests, whose builds passed). A lane with `after` restores its builder's (a hand-on that is not up to
 #   date then rebuilds from it) and saves none. The prefix ends in `.` so no lane's matches
 #   another's; the last restore key is the one cache of the runs before lanes.
 SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
@@ -4214,6 +4224,21 @@ def setup_key(h: str, setup: str) -> str:
     return f"setup-{h}-${{{{ hashFiles('{setup}') }}}}"
 
 
+def pull_requests_if(heads: str) -> str:
+    """A job's `if`: every event but a pull request whose head branch `heads` does not match. GitHub's own
+    `branches` filter of a pull_request trigger reads the base, never the head."""
+    before, after = heads.split("*")
+    return (f"github.event_name != 'pull_request' || (startsWith(github.head_ref, '{before}') "
+            f"&& endsWith(github.head_ref, '{after}'))")
+
+
+def gate_step_env(spec: dict) -> dict[str, str]:
+    env = dict(spec.get("ci_env", {}))
+    if bounds := spec.get("ci_test_timeouts"):
+        env["PALLADION_TEST_TIMEOUTS"] = " ".join(f"{t}={s}" for t, s in sorted(bounds.items()))
+    return env
+
+
 def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list[str]:
     name, n, after = lane["name"], lane.get("shards", 1), lane.get("after")
     shard = " --shard ${{ matrix.shard }}/" + str(n) if n > 1 else ""
@@ -4221,6 +4246,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         f"  {lane_job_id(h, lane)}:",
         f"    name: {h} {name}" + (f" ${{{{ matrix.shard }}}}/{n}" if n > 1 else ""),
         *([f"    needs: [{h}-{after}]"] if after else []),
+        *([f"    if: {pull_requests_if(spec['ci_pull_requests'])}"] if spec.get("ci_pull_requests") else []),
         f"    runs-on: {hosted_image(spec)}",
         "    timeout-minutes: 180",
         *(["    strategy:", "      fail-fast: false", "      matrix:", f"        shard: [{', '.join(map(str, range(1, n + 1)))}]"]
@@ -4262,8 +4288,8 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         "      - id: gate",
         f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
         f" --run-dir \"$RUNNER_TEMP/gate\" --lane {name}{shard}",
-        *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(spec["ci_env"].items())]
-          if spec.get("ci_env") else []),
+        *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(gate_step_env(spec).items())]
+          if gate_step_env(spec) else []),
         "      - if: always() && steps.bootstrap.outcome == 'success'",
         "        run: tools/env sccache --stop-server || true",
         "      - if: always()",
@@ -4295,7 +4321,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
                 "          compression-level: 0",
                 "          overwrite: true",
             ]
-    out += cache_save_steps(plat, name, deps=first, sccache=not after, only=first_shard)
+    out += cache_save_steps(plat, name, deps=first, sccache=not after, only=first_shard, tests=not builder and not after)
     if first and (setup := spec.get("ci_setup")):
         out += [
             f"      - if: {SAVES} && steps.setup.outcome == 'success' && steps.setup-cache.outputs.cache-hit != 'true'"
@@ -4358,7 +4384,11 @@ def cache_steps(plat: str, key_lane: str, saves: bool, only: str) -> list[str]:
     ]
 
 
-def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str) -> list[str]:
+# Whether every build node of a gate run passed (jq, over its summary.json); the build jobs' names are fixed (FD2).
+BUILDS_PASSED = '[.nodes[] | select(.job | test("^build(-|$)")) | .status == "pass"] | length > 0 and all'
+
+
+def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str, tests: bool = False) -> list[str]:
     out: list[str] = []
     if deps:
         cond = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
@@ -4375,9 +4405,19 @@ def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str)
             f"          key: {deps_key(plat)}",
         ]
     if sccache:
-        # only after a gate that passed: one that failed may have built nothing, and the trim
-        # would then leave less than was restored, which the next pull request would restore
-        cond = f"{SAVES} && steps.gate.outcome == 'success'" + (f" && {only}" if only else "")
+        # only after a build that passed: one that failed may have built nothing, and the trim
+        # would then leave less than was restored, which the next pull request would restore. A lane
+        # that tests on the runner it builds on asks the gate's record, or one failing test would
+        # leave every later run cold.
+        built = "steps.gate.outcome == 'success'"
+        if tests:
+            built = "steps.built.outputs.all == 'true'"
+            out += [
+                f"      - if: {SAVES}" + (f" && {only}" if only else ""),
+                "        id: built",
+                f"        run: echo \"all=$(jq '{BUILDS_PASSED}' \"$RUNNER_TEMP/gate/summary.json\")\" >> \"$GITHUB_OUTPUT\"",
+            ]
+        cond = f"{SAVES} && {built}" + (f" && {only}" if only else "")
         out += [
             f"      - if: {cond}",
             "        id: trim",

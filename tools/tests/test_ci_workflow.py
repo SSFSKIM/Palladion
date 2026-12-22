@@ -3,6 +3,7 @@ the job `premerge (linux)` that judges them, and the caches: only a run on main 
 request restores, and a saved compiler cache is what its run used. test_gate.py checks that the
 committed file is the generator's output; test_gate_lanes.py, what the lanes and the judge do."""
 
+import json
 import os
 import re
 import shutil
@@ -334,3 +335,89 @@ def test_a_run_given_no_host_leaves_an_advisory_role_out():
     r = subprocess.run([str(REPO / "tools/gate"), "run", "gate-selftest-produce", "build", "--no-remote", "--as", "none",
                         "--skip-consumers"], capture_output=True, text=True)
     assert "build@mac" in r.stdout and "build@mac-hosted" not in r.stdout, r.stdout + r.stderr
+
+
+def advisory_text(**keys) -> str:
+    gate = gate_module()
+    spec = gate.load_config(REPO).hosts["mac-hosted"] | keys
+    return gate.render_advisory("mac-hosted", {k: v for k, v in spec.items() if v is not None})
+
+
+def test_an_advisory_role_runs_on_the_pull_requests_of_its_head_branches_alone():
+    lanes_if = re.findall(r"^    if: (.*)$", advisory_text(), re.M)
+    assert len(lanes_if) == 2 and set(lanes_if) == {  # every lane, and no lane by another rule
+        "github.event_name != 'pull_request' || (startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing'))"}
+    text = advisory_text()
+    assert "  push:\n    branches: [main]\n" in text and "  workflow_dispatch:\n" in text
+    assert not re.search(r"^    if: ", advisory_text(ci_pull_requests=None), re.M)
+
+
+@pytest.mark.parametrize("role, line, says", [
+    ("mac-hosted", 'ci_pull_requests = "c1/*-landing*"', "ci_pull_requests"),
+    ("mac-hosted", 'ci_pull_requests = "c1/x"', "ci_pull_requests"),
+    ("linux", 'ci_pull_requests = "c1/*"', "ci_pull_requests"),  # a required check that a pull request skips
+    ("linux", 'ci_advisory = "xcode-27"', "name one"),
+    ("linux", 'ci_test_timeouts = { t = "600" }', "ci_test_timeouts"),
+])
+def test_a_malformed_advisory_key_is_refused(role, line, says):
+    gate = gate_module()
+    text = (REPO / "ci/hosts.toml").read_text().replace('ci_pull_requests = "c1/*-landing"\n', "")
+    sources = {"ci/hosts.toml": text.replace(f"[host.{role}]\n", f"[host.{role}]\n{line}\n")}
+    for p in sorted((REPO / "ci/jobs.d").glob("*.toml")):
+        sources[f"ci/jobs.d/{p.name}"] = p.read_text()
+    with pytest.raises(SystemExit, match=f"{role}: .*{says}"):
+        gate.load_config(REPO, sources)
+
+
+@pytest.mark.parametrize("nodes, saved", [
+    ([("build", "pass"), ("unit", "fail")], "true"),  # a failing test costs no later run its cache
+    ([("build", "fail"), ("unit", "skip")], "false"),
+    ([("build-sanitize", "pass"), ("unit-sanitize", "fail")], "true"),
+    ([("unit", "pass")], "false"),
+    (None, ""),  # the gate left no record
+])
+def test_a_lane_that_tests_where_it_builds_saves_its_compiler_cache_once_the_build_passed(tmp_path, nodes, saved):
+    if shutil.which("jq") is None:
+        pytest.skip("needs jq, as the hosted runner has")
+    text = advisory_text()
+    [run] = set(re.findall(r"^        id: built\n        run: (.*)$", text, re.M))
+    assert text.count("steps.built.outputs.all == 'true'") == 2 * text.count("        id: built\n") == 4  # trim and save
+    assert "steps.gate.outcome" not in text
+    (tmp_path / "gate").mkdir()
+    if nodes is not None:
+        (tmp_path / "gate/summary.json").write_text(json.dumps({"nodes": [{"job": j, "status": s} for j, s in nodes]}))
+    out = tmp_path / "out"
+    subprocess.run(["bash", "-e", "-c", run], check=True, stderr=subprocess.DEVNULL,
+                   env={**os.environ, "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(out)})
+    assert out.read_text() == f"all={saved}\n"
+
+
+def test_named_test_bounds_replace_the_builds_on_that_runner_and_name_real_tests(tmp_path):
+    """$PALLADION_TEST_TIMEOUTS (cmake/Palladion.cmake), run as the functions the build defers."""
+    assert '          PALLADION_TEST_TIMEOUTS: "pld_gpu_core_test=600 pld_scene_corpus_test=1800"\n' in advisory_text()
+    assert "PALLADION_TEST_TIMEOUTS" not in workflow()
+    text = (REPO / "cmake/Palladion.cmake").read_text()
+    body = text[text.index("function(_pld_named_test_timeouts"):]
+    body = body[:body.index("endfunction()") + len("endfunction()\n")]
+    src = tmp_path / "src"
+    (src / "sub").mkdir(parents=True)
+    (src / "sub/CMakeLists.txt").write_text("add_test(NAME slow COMMAND true)\nset_tests_properties(slow PROPERTIES TIMEOUT 5)\n")
+    (src / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.28)\nproject(t NONE)\nenable_testing()\nadd_test(NAME other COMMAND true)\n"
+        + body + "add_subdirectory(sub)\n_pld_named_test_timeouts(${CMAKE_SOURCE_DIR})\n")
+
+    def configure(value: str):
+        env = {k: v for k, v in os.environ.items() if k != "PALLADION_TEST_TIMEOUTS"}
+        return subprocess.run(["cmake", "-S", str(src), "-B", str(tmp_path / "b")], capture_output=True, text=True,
+                              env=env | ({"PALLADION_TEST_TIMEOUTS": value} if value else {}))
+
+    def bounds() -> dict:
+        r = subprocess.run(["ctest", "--test-dir", str(tmp_path / "b"), "-N", "--show-only=json-v1"],
+                           capture_output=True, text=True, check=True)
+        return {t["name"]: next((p["value"] for p in t.get("properties", []) if p["name"] == "TIMEOUT"), None)
+                for t in json.loads(r.stdout)["tests"]}
+
+    assert configure("").returncode == 0 and bounds() == {"other": None, "slow": 5.0}
+    assert configure("slow=1800").returncode == 0 and bounds() == {"other": None, "slow": 1800.0}
+    assert "names gone, which is no test" in " ".join(configure("slow=9 gone=9").stderr.split())
+    assert "is not <test>=<whole" in " ".join(configure("slow=0").stderr.split())
