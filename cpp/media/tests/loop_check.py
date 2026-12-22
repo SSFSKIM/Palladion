@@ -1,5 +1,6 @@
 """C12's `loop-check`: `palladion master` drawn by the frame loop (PALLADION_FRAME_PATH=loop), on a package of shapes, one
-of meshes, one of both, and one with a surface given as a formula, which the `master` presets draw with other code.
+of meshes, one of both, and two with a surface given as a formula, which the `master` presets draw with code of each
+package's own.
 
 - the lossless video's frames are the bytes the loop's own program draws (pld-source-runs); a second request in a row,
   its chunks thrown away, gives them again from the same daemon;
@@ -80,6 +81,10 @@ def ripple(u, v):
 
 s.add(P.ParametricSurface(ripple, u_range=(-3, 3), v_range=(-2, 2), resolution=(48, 32), color=P.BLUE, key="wave"))
 '''
+BOWL = '''
+s.add(P.ParametricSurface(lambda u, v: (u, v, 0.1 * (u * u + v * v) - 1), u_range=(-3, 3), v_range=(-2, 2),
+                          resolution=(48, 32), color=P.GREEN, key="bowl"))
+'''
 RUN = '''
 if __name__ == "__main__":
     P.run(s)
@@ -154,8 +159,8 @@ def main() -> int:
     try:
         packages = {"shapes": b.beats("shapes", [(1, 200), (2, 180), (3, 60)]), "meshes": scene("meshes", SOLID + RUN),
                     "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN),
-                    "curved": scene("curved", SOLID + CURVED + RUN)}
-        lengths = {"shapes": 440, "meshes": 150, "both": 150, "clock": 360, "curved": 150}
+                    "curved": scene("curved", SOLID + CURVED + RUN), "bowl": scene("bowl", SOLID + BOWL + RUN)}
+        lengths = {"shapes": 440, "meshes": 150, "both": 150, "clock": 360, "curved": 150, "bowl": 150}
         drawn: dict[str, np.ndarray] = {}
         encoder = None
         for name, package in packages.items():
@@ -202,12 +207,12 @@ def main() -> int:
         p = run("master", packages["shapes"], "--size", "320x180", "--sink", "readback", "--cache-write", "--out",
                 scratch / "cached.mkv", "--json")
         hold(p.returncode == 0 and "FRAME_CACHE_UNUSED" in p.stdout, "--cache-write says that nothing is stored")
-        for name in ("curved", "meshes"):  # one evaluator's vertices or the other's: a difference no eye finds
+        for name in ("curved", "bowl", "meshes"):  # one evaluator's vertices or the other's: a difference no eye finds
             master = scratch / f"{name}-master.mkv"
             result, _, _ = Bench(scratch, env, "master-1080p", a.size).master(packages[name], master, "--sink", "readback")
             by = np.abs(pixels(master).astype(np.int16) - drawn[name])
             rms = float(np.sqrt(np.mean(by.astype(np.float32) ** 2)))
-            hold(rms < 0.1 and (name == "curved" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
+            hold(rms < 0.1 and (name != "meshes" or not by.any()), f"{name}: preset master-1080p's frames are {rms:.4f} rms from "
                  f"preview's, {int(by.max())} at most ({result['encode']['seconds']:.2f} s)")
         p = run("render", packages["shapes"], "--size", a.size, "--out", scratch / "raw")
         hold(p.returncode == 1 and "PALLADION_FRAME_PATH=loop" in p.stderr,
