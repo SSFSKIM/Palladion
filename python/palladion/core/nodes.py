@@ -1382,15 +1382,13 @@ class SurfaceKeywordWarning(UserWarning):
 
 
 def _warn_resolution_keyword(written: str) -> None:
-    import warnings
-
-    from palladion.ir.diagnostics import registry
+    from palladion.ir.diagnostics import registry, warn_at
 
     file, line = call_site()
     fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
-    warnings.warn_explicit(SurfaceKeywordWarning(
+    warn_at(SurfaceKeywordWarning(
         f"{written} on the core node counts samples (grid vertices), not Manim's faces. "
-        f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
+        f"Fix: {fix}"), file, line)
 
 
 def surface_counts(value, least: int, keyword: str, *, written: str | None = None) -> tuple[int, int]:
