@@ -31,7 +31,7 @@ uint64_t cpu_ns() {
 }
 
 struct Sum {
-  uint64_t with = 0, without = 0, bytes = 0, most = 0, tiles = 0, copied = 0;
+  uint64_t with = 0, without = 0, bytes = 0, most = 0, tiles = 0, copied = 0, held = 0;
 };
 
 void measure(const std::string& file, const std::string& mode, int w, int h, int workers) {
@@ -86,7 +86,7 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
           require(!evict || workers > 1 || x.reused() == 0, "a dropped step was used");
           const auto n = x.bytes();
           const uint64_t bytes = n.index + n.words + n.paint;
-          sum.bytes += bytes, sum.most = std::max(sum.most, bytes), sum.copied += x.reused();
+          sum.bytes += bytes, sum.most = std::max(sum.most, bytes), sum.copied += x.reused(), sum.held += x.reused_draws();
           for (const auto& ix : x.view().index) sum.tiles += ix.length != 0;
         }
       } catch (const std::exception& e) {
@@ -98,10 +98,10 @@ void measure(const std::string& file, const std::string& mode, int w, int h, int
   for (const auto& e : errors) require(e.empty(), e.c_str());
   Sum all;
   for (const auto& s : sums)
-    all.with += s.with, all.without += s.without, all.bytes += s.bytes, all.most = std::max(all.most, s.most), all.tiles += s.tiles, all.copied += s.copied;
+    all.with += s.with, all.without += s.without, all.bytes += s.bytes, all.most = std::max(all.most, s.most), all.tiles += s.tiles, all.copied += s.copied, all.held += s.held;
   require(changed.size() < 2 || all.copied > 0, "nothing was reused");
   std::cout << "scene=" << file << " mode=" << mode << " height=" << h << " workers=" << workers << " changed_frames=" << changed.size()
-            << " tiles=" << all.tiles << " copied=" << all.copied << " with_ns=" << all.with / changed.size()
+            << " tiles=" << all.tiles << " copied=" << all.copied << " held_draws=" << all.held << " kept_bytes=" << reuse->bytes() << " with_ns=" << all.with / changed.size()
             << " without_ns=" << all.without / changed.size() << " mean_bytes=" << all.bytes / changed.size()
             << " most_bytes=" << all.most << " same_bytes=1" << std::endl;
 }

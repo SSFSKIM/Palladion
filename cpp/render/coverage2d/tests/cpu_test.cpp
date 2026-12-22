@@ -365,19 +365,97 @@ TEST(CoverageCpu, ReuseCopiesOnlyWhatStayedAndChangesNothing) {
       const auto was = picture(edit.before), is = picture(edit.after);
       auto on = std::make_shared<CpuReuse>(), checked = std::make_shared<CpuReuse>(CpuReuse::Mode::Check);
       for (const auto& reuse : {on, checked}) {
-        CpuFrame first(was, 128, 96, {}, .05f, Keys::Write, reuse), next(is, 128, 96, {}, .05f, Keys::Write, reuse);
-        CpuFrame fresh(is, 128, 96);
+        CpuFrame first(was, 128, 96, {}, .05f, Keys::Write, reuse), again(was, 128, 96, {}, .05f, Keys::Write, reuse);
+        CpuFrame next(is, 128, 96, {}, .05f, Keys::Write, reuse), fresh(is, 128, 96);
         EXPECT_EQ(first.sizes(0, worker).reused(), 0u);
+        EXPECT_EQ(again.sizes(0, worker).reused(), busy(first.prepared(0)));
+        EXPECT_EQ(again.prepared(0).reused_draws(), 0u);  // seen twice now, so kept from here on
         const auto& step = next.sizes(0, worker);
         expect_same(step, fresh.sizes(0, worker));
         compare(step, *is, 0);
         EXPECT_GT(step.reused(), 0u);
         if (edit.all) EXPECT_EQ(step.reused(), busy(step));
         else EXPECT_LT(step.reused(), busy(step));
+        const auto same = std::ranges::count_if(edit.after, [&](const Draw2& d) {
+          return d.opacity > 0 && std::ranges::any_of(edit.before, [&](const Draw2& o) {
+            return o.opacity > 0 && o.geometry.hash == d.geometry.hash && o.transform == d.transform && o.fill_rule == d.fill_rule;
+          });
+        });
+        EXPECT_EQ(step.reused_draws(), size_t(same));
         const auto n = step.bytes();
-        EXPECT_EQ(reuse->bytes(), sizeof(CpuStep) + n.index + n.words + n.paint);
+        EXPECT_GT(reuse->bytes(), sizeof(CpuStep) + n.index + n.words + n.paint);
       }
     }
+}
+
+// A draw's segments are taken over only while all they depend on is the
+// same: each field of the draw in turn, then the camera.
+TEST(CoverageCpu, ReuseKeepsADrawUntilAFieldOfItsShapeChanges) {
+  auto seen = shape(4);
+  seen.place = Place::InView;
+  seen.transform = {};
+  seen.placement = {1.2, .1, -.1, 1.2, -20, 6};
+  seen.stroke = Stroke{0, schema::LineJoin::Miter, schema::LineCap::Butt, 4};
+  seen.width_in_view = 1.25;
+  auto own = at(5, 30, 12);
+  own.place = Place::Own;
+  own.stroke = Stroke{1.5f, schema::LineJoin::Miter, schema::LineCap::Butt, 4};
+  own.scene_map = Affine2{1e-4f, 0, 0, 1e-4f, 0, 0};
+  // A last point near the first: closed in one map's units, open in another's.
+  own.geometry = GeometryRef::generated(make_path32(
+      {0, 1, 1, 1, 0, 1}, {{-8, -4}, {10, -7}, {12, 9}, {-8, -3.9995f}, {15, -9}, {18, 5}}));
+  const auto plain = at(6, -30, -30);
+  using Change = std::function<void(Draw2&, Draw2&, OverlayHeader&)>;
+  const std::vector<std::pair<const char*, Change>> shapes = {
+      {"path", [](Draw2& a, Draw2&, OverlayHeader&) { a.geometry = GeometryRef::generated(make_path32({0, 1, 1}, {{0, 0}, {9, 2}, {3, 9}})); }},
+      {"placement", [](Draw2& a, Draw2&, OverlayHeader&) { a.placement[5] += .01; }},
+      {"width in view", [](Draw2& a, Draw2&, OverlayHeader&) { a.width_in_view = 1.5; }},
+      {"place", [](Draw2& a, Draw2&, OverlayHeader&) { a.place = Place::Direct, a.transform = {1, 0, 0, 1, -20, 6}, a.placement = {}, a.stroke->width = 1; }},
+      {"join", [](Draw2& a, Draw2&, OverlayHeader&) { a.stroke->join = schema::LineJoin::Round; }},
+      {"fill for stroke", [](Draw2& a, Draw2&, OverlayHeader&) { a.stroke.reset(), a.width_in_view = 0; }},
+      {"transform", [](Draw2&, Draw2& b, OverlayHeader&) { b.transform[0] = 1.01f; }},
+      {"scene map", [](Draw2&, Draw2& b, OverlayHeader&) { b.scene_map = Affine2{100, 0, 0, 100, 0, 0}; }},
+      {"cap", [](Draw2&, Draw2& b, OverlayHeader&) { b.stroke->cap = schema::LineCap::Square; }},
+      {"width", [](Draw2&, Draw2& b, OverlayHeader&) { b.stroke->width = 1.75f; }},
+      {"miter limit", [](Draw2&, Draw2& b, OverlayHeader&) { b.stroke->miter_limit = 1; }},
+      {"camera", [](Draw2&, Draw2&, OverlayHeader& h) { h.transform[4] += .5; }},
+      {"stroke scale", [](Draw2&, Draw2&, OverlayHeader& h) { h.stroke_scale = 1.5; }},
+  };
+  const std::vector<std::pair<const char*, Change>> paints = {
+      {"nothing", [](Draw2&, Draw2&, OverlayHeader&) {}},
+      {"colour", [](Draw2& a, Draw2&, OverlayHeader&) { a.color[1] = .1f; }},
+      {"opacity", [](Draw2& a, Draw2&, OverlayHeader&) { a.opacity = .3f; }},
+      {"entity", [](Draw2& a, Draw2&, OverlayHeader&) { a.entity = 99; }},
+  };
+  CpuExecutor worker(2, std::make_shared<OutlineStore>());
+  View view;
+  view.frame_size = {128, 96};
+  auto picture = [&](const Change* change) {
+    auto a = seen, b = own;
+    OverlayHeader h{{1, 0, 0, 1, 0, 0}, 1};
+    if (change) (*change)(a, b, h);
+    DescriptionBuilder db;
+    db.view(view);
+    db.overlay_step({a, b, plain}, h);
+    return db.finish();
+  };
+  for (auto mode : {CpuReuse::Mode::Copy, CpuReuse::Mode::Check})
+    for (const auto* list : {&shapes, &paints})
+      for (const auto& [what, change] : *list) {
+        SCOPED_TRACE(what);
+        auto reuse = std::make_shared<CpuReuse>(mode);
+        const auto f = picture(&change);
+        const auto was = picture(nullptr);
+        CpuFrame first(was, 256, 192, {}, .05f, Keys::Write, reuse), again(was, 256, 192, {}, .05f, Keys::Write, reuse);
+        CpuFrame next(f, 256, 192, {}, .05f, Keys::Write, reuse), fresh(f, 256, 192);
+        first.sizes(0, worker);
+        again.sizes(0, worker);
+        const auto& step = next.sizes(0, worker);
+        expect_same(step, fresh.sizes(0, worker));
+        compare(step, *f, 0);
+        EXPECT_EQ(step.reused_draws(), list == &shapes ? 2u : 3u);
+        if (list == &shapes) EXPECT_FALSE(std::ranges::equal(step.view().words, first.prepared(0).view().words));
+      }
 }
 
 TEST(CoverageCpu, ReuseForgetsOnRequestAndIgnoresOtherExtentsAndTolerances) {
@@ -464,6 +542,39 @@ TEST(CoverageCpu, TheCheckCatchesAWrongMatch) {
       if (mode == CpuReuse::Mode::Check) EXPECT_THROW(next.sizes(0, worker), std::logic_error);
       else EXPECT_NE(next.sizes(0, worker).finish().pixels, right.finish().pixels);
     }
+  }
+}
+
+// And a draw taken over wrongly: its resource gives another path under the
+// same name.
+TEST(CoverageCpu, TheCheckCatchesAWrongDraw) {
+  CpuExecutor worker(2);
+  auto pack = [](std::vector<double> points) {
+    schema::PathDataT path;
+    if (!points.empty()) path.verbs = {0,1,1,4};
+    path.points = std::move(points);
+    flatbuffers::FlatBufferBuilder buf;
+    buf.Finish(schema::PathData::Pack(buf, &path));
+    return std::vector<uint8_t>(buf.GetBufferPointer(), buf.GetBufferPointer() + buf.GetSize());
+  };
+  const auto right = pack({-4, -3, 3.25, -2.875, 5.75, 2}), wrong = pack({-4, -3, 3.25, -2.875, 5.75, 9});
+  auto d = at(1, -30, 10);
+  d.geometry = GeometryRef::resource(ir::blake3(right));
+  const auto f = picture({d});
+  for (auto mode : {CpuReuse::Mode::Copy, CpuReuse::Mode::Check}) {
+    auto reuse = std::make_shared<CpuReuse>(mode);
+    auto draw = [&](const std::vector<uint8_t>& data) {
+      CpuFrame frame(f, 128, 96, [&](const ir::Hash&) { return std::span<const uint8_t>(data); }, .05f, Keys::Write, reuse);
+      return frame.sizes(0, worker).reused_draws();
+    };
+    EXPECT_EQ(draw(right), 0u);
+    EXPECT_EQ(draw(right), 0u);
+    EXPECT_EQ(draw(right), 1u);
+    if (mode == CpuReuse::Mode::Check) {
+      EXPECT_THROW(draw(wrong), std::logic_error);
+      EXPECT_THROW(draw(pack({})), std::logic_error);
+    }
+    else EXPECT_EQ(draw({}), 1u);  // not even read
   }
 }
 
