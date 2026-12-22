@@ -1621,6 +1621,11 @@ class Build {
           }
       }
       // A chain with a demanded link runs with ids, writing every link's ids the plan demands: those are produced here.
+      // It matters where a link's ids are carried and the chain was not taken before, which only a retry over nodes no
+      // attempt lowered meets. No graph is known to need it today: such an attempt writes the carried ids again (the
+      // carry of a product not yet laid out is not seen: carried_in), and so holds the ids they are made from. That
+      // rewriting is no promise, and with it spared the unit reads ids nothing wrote unless they are demanded here
+      // (FusedRetry.AChainOverNodesNoAttemptLoweredHoldsTheIdsItReadsThroughACarriedLink).
       bool grew = false;
       for (std::uint32_t w : works) {
         const Work& W = I_.works[w];
