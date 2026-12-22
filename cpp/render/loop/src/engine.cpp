@@ -1,3 +1,4 @@
+#include <cstdlib>
 // The frame loop's production driver: engine.h.
 #include "palladion/render/loop/engine.h"
 
@@ -2496,6 +2497,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.plan = ds.plan.get();
         c.registry = j.job.registry;
         c.preset = j.job.preset.get();
+        c.time_each_pass = std::getenv("PQ_TIME_PASSES") != nullptr;  // scratch
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
