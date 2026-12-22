@@ -116,7 +116,7 @@ loop::EngineJob prepare(gpu::Device& d, U width, U height, U steps, const ir::Ha
     preset.settings->output_height = height;
     preset.settings->shutter_steps = steps;
   });
-  job.pipelines = source::warm_pipelines(*job.registry, d);
+  job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d);
   job.renderEpoch = source::render_epoch(build, *job.registry, d);
   return job;
 }

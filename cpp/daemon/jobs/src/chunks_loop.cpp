@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -45,7 +46,11 @@ constexpr auto kSettles = 60s;
 struct Drawing {
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
-  std::shared_ptr<const graph::Pipelines> pipelines;        // the plain one's, from the first chunk on
+  // The plain one's by the groups a preset chose, being made since the first request for one, which is a plan: beside the
+  // frames' keys. Asked for by make(), before anything is drawn. The process's end waits for no thread of it
+  // (palladiond.cpp).
+  using Pipelines = std::shared_future<std::shared_ptr<const graph::Pipelines>>;
+  std::map<std::string, Pipelines> pipelines;
 };
 
 struct LoopGpu {
@@ -99,6 +104,48 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
   return g.drawings.emplace(overlay, std::move(d)).first->second;
+}
+
+// Into the log: what the backend reported since it had counted `before` errors.
+void tell_errors(const gpu::Device& device, std::uint64_t before) {
+  int told = 0;
+  for (const gpu::Incident& i : device.errors(before).incidents)
+    if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
+}
+
+// A preset's pipelines: started, or started again where that failed. The driver's reason is in the log, since the request
+// that meets the failure may count its errors from after it.
+Drawing::Pipelines warm(LoopGpu& g, Drawing& by, const std::shared_ptr<const graph::ResolvedPreset>& preset) {
+  std::string groups;
+  for (const auto& i : preset->table.implementations) groups += i->node + "=" + i->group + ";";
+  // Where they are there; null while they are made, or where that failed.
+  const auto made_by = [](const Drawing::Pipelines& p) -> std::shared_ptr<const graph::Pipelines> {
+    if (p.wait_for(0s) == std::future_status::ready) try {
+        return p.get();
+      } catch (const std::exception&) {
+      }
+    return nullptr;
+  };
+  if (const auto it = by.pipelines.find(groups);
+      it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
+    return it->second;
+  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
+  for (const auto& [_, other] : by.pipelines)
+    if (!base) base = made_by(other);
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
+    const auto start = std::chrono::steady_clock::now();
+    const std::uint64_t before = g.device->errorCount();
+    try {
+      auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
+                   seconds_since(start), made->created());
+      tell_errors(*g.device, before);
+      return made;
+    } catch (...) {
+      tell_errors(*g.device, before);
+      throw;
+    }
+  });
 }
 
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
@@ -198,6 +245,7 @@ class LoopChunks final : public ChunkPath {
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = m_.backend + " " + g_.device->facts().adapter;
     m_.shutter_steps = std::max(1u, preset_->table.settings->shutter_steps);
+    warm(g_, by_, preset_);
   }
 
   const ChunkMaker& maker() const override { return m_; }
@@ -213,7 +261,7 @@ class LoopChunks final : public ChunkPath {
       g_.encoder.reset();  // one that failed takes no other stream
       if (g_.host && !g_.host->opened().empty()) g_.host.reset();
 #endif
-      tell_errors();
+      tell_errors(*g_.device, errors_);
       const std::string why = e.what(), job = a_.job;
       throw JobError(why.starts_with(job) ? why : job + ": " + why);
     }
@@ -254,11 +302,6 @@ class LoopChunks final : public ChunkPath {
     return media::streamSettings(o);
   }
 
-  void tell_errors() const {
-    int told = 0;
-    for (const gpu::Incident& i : g_.device->errors(errors_).incidents)
-      if (told++ < 20) std::fprintf(stderr, "palladiond: backend error: %s: %s\n", i.codeName.c_str(), i.text.c_str());
-  }
   void refuse_on_errors() const {
     if (const std::uint32_t n = errors())
       throw JobError(std::string(a_.job) + ": the GPU backend reported " + std::to_string(n) +
@@ -291,12 +334,7 @@ class LoopChunks final : public ChunkPath {
     std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open_file(a_.package_file, said);
     if (!scene || scene->package_hash() != a_.package.container().package_hash)
       throw JobError("the package at " + a_.package_file.string() + " changed while it was read");
-    if (!by_.pipelines) {
-      const auto start = std::chrono::steady_clock::now();
-      by_.pipelines = source::warm_pipelines(*by_.plain, *g_.device);
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s\n", by_.pipelines->size(),
-                   seconds_since(start));
-    }
+    const std::shared_ptr<const graph::Pipelines> pipelines = warm(g_, by_, preset_).get();  // throws what the compile threw
     Making out;
     out.store = std::make_shared<source::PreloadedStore>(*g_.device);
     try {
@@ -306,11 +344,14 @@ class LoopChunks final : public ChunkPath {
       throw JobError(std::string(e.what()) + kElsewhere);
     }
     out.workers = std::make_shared<source::SceneWorkers>(std::move(scene));
-    out.registry = by_.plain, out.preset = preset_, out.pipelines = by_.pipelines;
+    out.registry = by_.plain, out.preset = preset_, out.pipelines = pipelines;
     if (preset_->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !out.workers->formulas->surfaces().empty()) {
+      const auto start = std::chrono::steady_clock::now();
       out.registry = source::add_kernels(*by_.registry, out.workers->formulas);
       out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
-      out.pipelines = source::warm_pipelines(*out.registry, *g_.device, by_.pipelines.get());
+      out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g_.device, pipelines.get());
+      std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
+                   seconds_since(start));
     }
     out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
     out.window = loop::defaultWindow(out.engine.poolThreads, 1);
