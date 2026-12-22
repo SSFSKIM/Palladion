@@ -74,8 +74,8 @@ struct EngineTestPeer {
     return n;
   }
   // Something that is over, whose destruction runs `first` and then lets go of every product in the store; `taken`: they
-  // have left the store for it.
-  static void queueOver(Engine& e, std::function<void()> first, bool taken = false) {
+  // have left the store for it. `here`: this thread destroys it, not the pool.
+  static void queueOver(Engine& e, std::function<void()> first, bool taken = false, bool here = false) {
     Engine::Over o;
     {
       std::lock_guard cl(e.coreM_);
@@ -88,9 +88,10 @@ struct EngineTestPeer {
       if (taken) e.products_.clear();
       e.dropping_ += o.size();
       std::lock_guard pl(e.pM_);
-      e.over_.push_back(std::move(o));
+      if (!here) e.over_.push_back(std::exchange(o, {}));
     }
     e.pCv_.notify_one();
+    if (here) e.destroy(std::move(o));
   }
   static std::uint64_t schedulerCpuNs(Engine& e) {  // 0 where the platform has no clock for another thread's time
 #ifdef __linux__
@@ -2684,6 +2685,30 @@ TEST(TraceLoop, WhatWaitsToBeDestroyedMakesRoom) {
     w.delivered(2, *sink, 1);
     EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
     EXPECT_GT(w.of(2).back().units, 1u) << "the edit published nothing";
+  }
+  {
+    // The pool's only thread waits in the ask for a destruction outside the pool, and more is queued meanwhile, which no
+    // other thread can take: the ask waits for the first alone, and destroys the rest itself.
+    SCOPED_TRACE("queued behind the wait");
+    std::atomic<bool> going{false}, go{false};
+    ShotRig w(false, device, [](EngineOptions& o) { o.publishAll = true, o.poolThreads = 1; });
+    const auto first = w.add(1, Class::Edit, kSteps, 1, 1, named("a"), named("a"));
+    w.delivered(1, *first, 1);
+    std::thread outside([&] {
+      EngineTestPeer::queueOver(*w.r.engine, [&] {
+        going = true;
+        within(20s, [&] { return go.load(); });
+      }, false, /*here=*/true);
+    });
+    EXPECT_TRUE(within(10s, [&] { return going.load(); }));
+    const auto sink = w.add(2, Class::Edit, kSteps, 1, 1, named("b"), named("b"));
+    EXPECT_FALSE(w.r.engine->wait(2, 50ms));
+    EngineTestPeer::queueOver(*w.r.engine, [] {});
+    EXPECT_NE(EngineTestPeer::overQueued(*w.r.engine), 0u) << "the pool's thread was free";
+    go = true;
+    outside.join();
+    w.delivered(2, *sink, 1);
+    EXPECT_EQ(waits(w), 0u) << "the scheduler was asked for room";
   }
 }
 
