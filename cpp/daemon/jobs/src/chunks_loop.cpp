@@ -78,7 +78,7 @@ class LoopChunks final : public ChunkPath {
     m_.shutter = by_.shutter;
     by_.warm();  // a plan's, beside the frames' keys
 #ifdef PLD_LOOP_ENCODER
-    std::string later;  // the first draw asks again, and says why there is none
+    std::string later;  // a draw asks again, and says why there is none
     if (a.sink == "hardware") open_encoder(&later);  // its sessions open beside the plan, too
 #endif
   }
@@ -125,7 +125,14 @@ class LoopChunks final : public ChunkPath {
     o.host = g_.host;
     return o;
   }
+  // Makes the encoder, or keeps the last one where it is of this video's kind and nothing refused it: what refused a
+  // session then may be over.
   bool open_encoder(std::string* why) {
+    if (g_.encoder && !g_.encoder->refused().empty()) {
+      g_.encoder.reset();
+      if (!g_.host->opened().empty()) g_.host = media::createLoopEncoderHost(*g_.device, why);
+      if (!g_.host) return false;
+    }
     const media::LoopEncoderOptions o = session();
     const auto same = [&](const media::VideoFormat& f) {
       return f.width == o.format.width && f.height == o.format.height && f.rate.num == o.format.rate.num &&

@@ -95,6 +95,8 @@ public:
     virtual ~LoopEncoder() = default;  // after every sink of it, and before the device
     // Waits until the session is open. Empty, or why it is not: every stream of this encoder then fails with that text.
     virtual std::string opened() = 0;
+    // Waits for nothing: a refusal known by now, of the session or of the strips' sessions. Another encoder may be luckier.
+    virtual std::string refused() const = 0;
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
     virtual uint32_t ring() const = 0;

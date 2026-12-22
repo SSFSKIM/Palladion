@@ -430,6 +430,10 @@ public:
         opened_.wait(l, [&] { return open_; });
         return failure_;
     }
+    std::string refused() const override {
+        std::lock_guard l(m_);
+        return failure_;
+    }
     LoopEncoderOpening opening() const override {
         std::lock_guard l(m_);
         return open_ ? opening_ : LoopEncoderOpening{};

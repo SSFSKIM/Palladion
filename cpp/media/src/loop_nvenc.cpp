@@ -291,6 +291,10 @@ public:
         opened_.wait(l, [&] { return open_; });
         return openFailure_;
     }
+    std::string refused() const override {
+        std::lock_guard l(openM_);
+        return openFailure_.empty() ? stripsFailure_ : openFailure_;
+    }
     LoopEncoderOpening opening() const override {
         std::lock_guard l(openM_);
         return open_ ? opening_ : LoopEncoderOpening{};
@@ -510,7 +514,8 @@ private:
     std::string openStripSessions() {
         Current c(cuda_);
         for (size_t i = 1; i < sessions_.size(); ++i)
-            if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
+            if (leaving_) return "closed while they opened";
+            else if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
         std::string why;
         const auto writer = HevcStrips::create(wholeSets(), strips, &why);
         return writer ? writer->open(stripSets()) : why;
