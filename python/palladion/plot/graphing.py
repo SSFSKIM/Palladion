@@ -64,6 +64,7 @@ difference closes with the gradient paint.
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import replace
 from functools import cached_property, reduce
 from itertools import pairwise
@@ -860,13 +861,23 @@ class GraphMethods:
         return VGroup(self.get_horizontal_line(point, **kwargs), self.get_vertical_line(point, **kwargs))
 
     # -- graphing ----------------------------------------------------------------------------
+    def _drew(self, mob):
+        """Notes a thing drawn on these axes and returns it: the name of a point keeps off them all
+        (`CurveLabels`). A copy of the axes has none: what is drawn on it are copies too."""
+        self.__dict__.setdefault("_on_axes", []).append((weakref.ref(self), weakref.ref(mob)))
+        return mob
+
+    def _drawn(self) -> list:
+        """What was drawn on these axes so far and still exists, in the order it was made."""
+        return [m for at, ref in self.__dict__.get("_on_axes", ()) if at() is self and (m := ref()) is not None]
+
     def _plot(self, function, x_range=None, use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1,
               samples: int | None = None, key: str | None = None, **kwargs) -> ParametricFunction:
         if getattr(self, "_live_ranges", False):
             if samples is not None or kwargs.get("discontinuities") is not None or colorscale:
                 raise ValueError("Axes.plot with LiveRange traces a continuous function. Omit samples=, "
                                  "discontinuities= and colorscale=; plot continuous pieces separately")
-            return self._window_plot(function, x_range, key, **kwargs)
+            return self._drew(self._window_plot(function, x_range, key, **kwargs))
         t_range = list(np.array(self.x_range, dtype=float))
         if x_range is not None:
             t_range[: len(x_range)] = list(x_range)  # an end may be an expression: the plot's reveal
@@ -883,7 +894,7 @@ class GraphMethods:
         graph.underlying_function = function
         graph._formula = formula.expression if hasattr(graph.node, "components") else None
         graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
-        return graph
+        return self._drew(graph)
 
     def _window_plot(self, function, x_range, key, **kwargs):
         a, b = self.x_range[:2]
@@ -1000,20 +1011,20 @@ class GraphMethods:
         (graph.stretch(self.get_x_unit_size(), 0, about_point=np.zeros(3))
          .stretch(self.get_y_unit_size(), 1, about_point=np.zeros(3))
          .shift(self.get_origin()))
-        return graph
+        return self._drew(graph)
 
     def plot_parametric_curve(self, function, use_vectorized: bool = False, **kwargs) -> ParametricFunction:
         graph = ParametricFunction(_PathCapture(self, function, False), use_vectorized=use_vectorized, **kwargs)
         graph.underlying_function = function
         graph._plotted_on = (self, self._probe())
-        return graph
+        return self._drew(graph)
 
     def plot_polar_graph(self, r_func, theta_range=None, **kwargs) -> ParametricFunction:
         theta_range = theta_range if theta_range is not None else [0, 2 * PI]
         graph = ParametricFunction(_PathCapture(self, r_func, True), t_range=theta_range, **kwargs)
         graph._plotted_on = (self, self._probe())
         graph.underlying_function = r_func
-        return graph
+        return self._drew(graph)
 
     # -- points on a graph -------------------------------------------------------------------
     def input_to_graph_point(self, x, graph):

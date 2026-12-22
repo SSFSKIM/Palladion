@@ -619,8 +619,8 @@ class Axes(Owner, CoordinateSystem):
                         vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
         """The points of two lists joined by straight lines: a `VDict` with `"line_graph"` and, unless
         `add_vertex_dots=False`, `"vertex_dots"`."""
-        return plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots, vertex_dot_radius,
-                               vertex_dot_style, **kwargs)
+        return self._drew(plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots,
+                                          vertex_dot_radius, vertex_dot_style, **kwargs))
 
     def plot_bars(self, values, at=None, *, width: float = .85, color=BLUE, fill_opacity: float = 1.,
                   stroke_width: float = 0., stroke_color=None, baseline: float | None = None,
@@ -644,8 +644,8 @@ class Axes(Owner, CoordinateSystem):
         bar. Bars given by name stand over their names there, in whatever order the dict has them,
         and a name the axes were not made with is refused. Bars finer than their gaps can show are
         drawn as one outline."""
-        return Bars(self, values, at, width=width, color=color, fill_opacity=fill_opacity, stroke_width=stroke_width,
-                    stroke_color=stroke_color, baseline=baseline, key=key)
+        return self._drew(Bars(self, values, at, width=width, color=color, fill_opacity=fill_opacity,
+                               stroke_width=stroke_width, stroke_color=stroke_color, baseline=baseline, key=key))
 
 
 class PolarPlane(Axes):
