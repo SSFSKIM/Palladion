@@ -163,7 +163,7 @@ Proposed by `3d-light`, 2026-12-23; open until palladion-architecture-design (le
 |---|---|---|---|
 | `Directional` (today's) | direction by its rotation, colour, illuminance in lux | `angle`, the disc's width in radians, 0.0093 (the real sun) when absent | a sun |
 | `Environment` (today's) | colour, scale | | a sky equal on all sides |
-| `Rectangle` | place and direction by its transform, colour, power in lumens | `width`, `height` in metres; `two_sided` | a softbox: it shines along its local -Z, with the same luminance everywhere on it |
+| `Rectangle` | place, direction and size by its transform (its scale counts), colour, power in lumens | `width`, `height` in metres; `two_sided` | a softbox: it shines along its local -Z, with the same luminance everywhere on it |
 | `Sky` | the colours overhead, at the horizon and below it, and a scale | | light that depends on height above the horizon alone, so that what a matte or a rough surface gets from it is a function of one number and needs no cube map |
 | `Fill` | colour, scale | | an artist's light, equal on all sides, darkened by near occlusion only; a path tracer leaves it out |
 
@@ -174,7 +174,7 @@ Proposed by `3d-light`, 2026-12-23; open until palladion-architecture-design (le
 
 **In the frame description** (`NX1`; palladion-e4 read it on 2026-12-23).
 
-- The distinct sets of lamp values stand in order of first appearance, and each shutter step names its set. A step's hash covers its set's content, never the index, so two steps are equal exactly when their lamps are, and a still view is still drawn once a frame. Kind and constants (`angle`, `width`, `height`, `two_sided`, `casts`) stand once, outside the sets.
+- Each lamp, sky and fill holds its distinct values within the shutter in order of first appearance, and each step names one of them for each lamp. A lamp with one entry is still, so motion blur can tell which lamp of eight moved. A step's hash covers the values it names, never their index, so two steps are equal exactly when their lamps are, and a still view is still drawn once a frame. An entry has the transform as a whole matrix (a rectangle can turn within the shutter), the colour and the power. Kind and constants (`angle`, `width`, `height`, `two_sided`, `casts`) stand once, outside the sets.
 - What an author left out is resolved before anything is hashed: the sun's width, `casts`, the look, the automatic fill. That a fill is automatic is kept in the package for tools and left out of the description.
 - The look is a value of the view section that the composite alone reads. It is in the frame key and not in the 3D scene's section or the view node's hash, so another look costs one composite and draws no view again.
 - Whether a surface casts is a value of its draw. It leaves the camera view's hash once shadows are products of their own.
