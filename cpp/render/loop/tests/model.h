@@ -129,10 +129,14 @@ struct WorldConfig {
   // growth while it waits) starts the free of idle chunks not its matches, one matching no other need's part first,
   // then the least recently used, until H + M <= L. A started free completes at the reclaim step (the reclaim thread,
   // an action; else Device::reclaim). Room waiters the pool can now serve are called each as its own action (service
-  // in no order). Not modelled, conservatively (fewer frees make the loop's case harder, and the model does not claim
-  // the layer has none): the idle point's trim past its floor, and the frees the device's own refusals cause.
+  // in no order). The device's own refusals free idle chunks too: the next reclaim step after the device refuses
+  // memory, and every step while a wait on the device stands, frees all of them, whoever's step it is. The core's own
+  // Device::reclaim() does so when it runs; a reclaim thread's step does so at any moment (Action::ReclaimStep), before,
+  // between or after the core's own. No other reclaim frees an idle chunk, the idle time apart.
   bool pooled = false;
-  bool idlePoint = false;  // each reclaim reaches an idle point; a chunk exceeds the 16 MiB floor
+  // With nothing in flight the idle time may have passed, at any step: then it frees the idle chunks (each stands for
+  // one larger than the floor a pool keeps). Off, the time never passes: fewer frees, the harder case for the loop.
+  bool idlePoint = false;
   // Form B: Yield never starts a wait. The one winner's retry can Wait; if a second holder waits on
   // the same credit the layer answers AHolderEnds. Every model placement checks that never happens.
   // The device form: frame chunks, resident allocation and staging, products and an asynchronous free share
@@ -199,6 +203,8 @@ struct Action {
     EvictProduct,  // optional store eviction after the last reader
     WorkerReturn,  // after publishing the answer, no new scheduler event
     Learn,  // another frame's overflow teaches the larger sizes (WorldConfig::learnedSizes): later walks ask at them
+    ReclaimStep,  // the reclaim thread's own step frees the idle chunks (the device's pressure, or idlePoint)
+    SchedIdlePoint,  // the core's own Device::reclaim() finds that the idle time has passed (idlePoint)
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -239,7 +245,7 @@ struct Witness {
                 admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
                 freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
                 lateTrust = 0, admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
-                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0,
+                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0, ownSteps = 0, idlePoints = 0,
                 bindWakes = 0, deviceLosts = 0,
                 // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
                 stoppedButCommitted = 0,
@@ -478,6 +484,9 @@ class World {
   std::map<NeedKey, Need> needs;
   std::map<Req, Wait3> waits3;
   std::vector<Req> ready;
+  bool pressure = false;  // the device refused memory and no reclaim step has run since
+  bool devicePressed() const;
+  bool nothingInFlight() const;
   bool closesStall(FrameId refused) const;
   void releaseFrame(FrameId id);
   bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
@@ -602,7 +611,7 @@ class World {
   std::string finalError(const Core&, const Ticket&) const;
   void post(Event e);
   void absorb(std::vector<Effect>& out);
-  void execSched(Core& core, const Effect& e, bool earlyRoom);
+  void execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint = false);
   void applyGuard(const Effect& e);
   void execPool(Core& core, const Effect& e);
   void endPrepare(Core& core, const Effect& e);

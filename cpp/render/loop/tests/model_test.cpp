@@ -234,6 +234,9 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {},
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
   if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
+  if (r.witness.ownSteps)
+    std::printf("  (the reclaim thread freed idle chunks %llu, by the time alone %llu)", (unsigned long long)r.witness.ownSteps,
+                (unsigned long long)r.witness.idlePoints);
   if (r.witness.lostReadmitsRevoked) std::printf("  (lost readmits revoked %llu)", (unsigned long long)r.witness.lostReadmitsRevoked);
   if (r.witness.coverStalePasses)
     std::printf("  (stale passes %llu: recorded %llu, revoked %llu, wait %llu, other %llu)",
@@ -3177,7 +3180,7 @@ WorldConfig editStream() {
   return w;
 }
 TEST(DeviceRoom, EditStream) {
-  const WorldConfig w = editStream();
+  WorldConfig w = editStream();
   // The walk to the first turn, both edits arrived by then.
   const auto prefix = steer(w, [](const World& x, const Core&, const std::vector<Action>& acts) {
     std::size_t work = acts.size();
@@ -3189,9 +3192,9 @@ TEST(DeviceRoom, EditStream) {
     return work;
   }, [](const World& x, const Core&) { return x.witness().deviceTurns > 0; });
   ASSERT_TRUE(prefix) << "the walk did not reach the first turn";
-  const Result r = run(w, *prefix);
+  const Result r = run(longWorld(w), *prefix);
   ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
-  expectComplete(r);
+  expectClosed(r, true);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
   EXPECT_EQ(r.witness.mostRevocations, 2u);
   EXPECT_EQ(r.witness.revokedAgain, 0u);
@@ -3307,7 +3310,10 @@ WorldConfig holdEnds(HoldEnd end) {
     w.productBytes = 1;
   }
   if (end == HoldEnd::DeviceLost) w.jobs[1].positions[0].frame.bindCharge = 3;  // refused beside the submitted position
-  if (end == HoldEnd::Displaced) w.jobs.push_back(editJob(3, 1, 1, true));
+  if (end == HoldEnd::Displaced) {
+    w.jobs.push_back(editJob(3, 1, 1, true));
+    w.attemptBound = 40;  // as lead/edit-in-placement-turn
+  }
   if (end == HoldEnd::Cancelled) w.jobCancels = w.cancelOnly = 1;
   w.impossibleAllowed = end == HoldEnd::ByName;
   w.deliveryWithheld = w.watchdog = end == HoldEnd::DeviceLost;
@@ -3431,7 +3437,7 @@ TEST(DeviceAdmit, Worlds) {
 }
 TEST(DeviceAdmit, AsRoom) {
   expectRed(admitBesideForeign(), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
-  expectRed(admitBesideProduct(false), Mutation::DeviceAdmitAsRoom, "progress: job 1 never finished");
+  expectRed(admitBesideProduct(false), Mutation::DeviceAdmitAsRoom, "return: stranded Device ticket");
 }
 TEST(DeviceAdmit, JudgeBesideReturns) {
   expectRed(admitBesideJob("draining-frame", false), Mutation::JudgeBesideReturns, "return: false Device judgement");
@@ -3897,6 +3903,10 @@ TEST(DeviceRoom, BesideDerivedWait) {
 WorldConfig editInPlacementTurn() {
   WorldConfig w = deviceWorld(true);
   w.name = "lead/edit-in-placement-turn";
+  // The displaced position is let back at each return, and refused again while the edit's returned chunk stands idle on
+  // the device. How often is not this bound's to say (the hash leaves it out, so runs that meet are one): the space
+  // closes without a cycle.
+  w.attemptBound = 40;
   w.jobs.push_back(editJob(2, 1, 1, true));
   return w;
 }
@@ -3932,17 +3942,18 @@ TEST(Lead, EditInATurn) {
     WorldConfig world;
     std::uint64_t Witness::*passed;
     const char* ends;
-    bool walk = false;
+    bool walk = false, closesOnlyLong = false;
   };
-  for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;"},
+  for (const Case& c : {Case{editInPlacementTurn(), &Witness::leadPassedInPlacement, "none;none;", false, true},
                         Case{editInAdmission(), &Witness::leadPassedInAdmission, "none;none;"},
                         Case{editInDeviceCreation(), &Witness::leadPassedInDeviceCreation, "none;none;"},
                         Case{editInCreation(), &Witness::leadPassedInCreation, "none;none;none;", true}}) {
     const auto prefix = c.walk ? toTheRefusedCreation(c.world) : std::optional(std::vector<Action>{});
     ASSERT_TRUE(prefix) << c.world.name;
-    const Result r = run(c.world, *prefix);
+    WorldConfig world = c.world;
+    const Result r = run(c.closesOnlyLong ? longWorld(world) : world, *prefix);
     ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
-    expectComplete(r);
+    expectClosed(r, c.closesOnlyLong);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{c.ends});
     EXPECT_GT(r.witness.*c.passed, 0u) << c.world.name << ": no edit arrived inside the turn";
   }
