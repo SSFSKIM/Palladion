@@ -1136,5 +1136,44 @@ TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoe
   }
 }
 
+
+TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges) {
+  // Drawn on over 30 frames, then held while its stroke fades over 200: a node the gate shuts while its trim
+  // runs, then rewritten at every frame of the fade for its paint alone. Its held path is keyed where it is drawn,
+  // so its narrowing hits as it does with the memo always asked, filled (drawn whole) or not (cut to the view).
+  for (const double fill : {1.0, 0.0}) {
+    Package s;
+    Spans span{s, {}};
+    const E x = s.b.param(0);
+    const auto c = s.curve(0, x, sin(x * 3.0), -2, 2);
+    styled(s, c, 0.03, fill);
+    s.tween(c, P::TrimEnd, span(0, 30), constant({0}), constant({1}));
+    s.tween(c, P::StrokeOpacity, span(30, 230), constant({1}), constant({0.2}));
+    span.finish(230);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    std::vector<ir::Hash> want, with, asked;
+    WorkerOptions off_options, gate_off;
+    off_options.memo_entries = 0;
+    gate_off.memo_gate = false;
+    Worker off(o, off_options), gated(o), always(o, gate_off);
+    for (std::int64_t f = 0; f < o->duration(); ++f) {
+      ir::Diagnostics x;
+      const auto a = off.describe(f, 1, x), g = gated.describe(f, 1, x), w = always.describe(f, 1, x);
+      ASSERT_TRUE(a && g && w) << messages(x);
+      want.push_back(a->digest), with.push_back(g->digest), asked.push_back(w->digest);
+    }
+    EXPECT_EQ(with, want);
+    EXPECT_EQ(asked, want);
+    const WorkerCounts g = gated.counts(), w = always.counts();
+    EXPECT_GT(g.memo_gated, 0u) << "the trim never shut the gate: the case does not test the hold";
+    EXPECT_GT(w.narrow.hits, 150u);
+    EXPECT_GE(g.narrow.hits + 1, w.narrow.hits) << "the held path lost its narrowing (fill " << fill << ")";
+  }
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

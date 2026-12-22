@@ -77,6 +77,9 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
 /// a glyph's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
+}  // namespace
+
+namespace detail {
 ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
                       std::int64_t t) {
   const std::uint32_t i = step.node;
@@ -93,6 +96,10 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
   return h.done();
 }
+}  // namespace detail
+
+namespace {
+using detail::geometry_key;
 
 /// The step's effect as run_geometry writes it, the world bounds made from the node's world. Row E4
 /// of D19's table: the world is read here as run_geometry reads it, so a hit equals the step run
@@ -376,8 +383,11 @@ struct Worker::State {
     if (gate.skip) {
       --gate.skip;
       ++counts.memo_gated;
+      clock.unkeyed_step[g] = s + 1;  // its path is keyed where it is drawn once it holds (Writer::identity_of)
+      clock.unkeyed_at[g] = clock.advance;
       return false;
     }
+    clock.unkeyed_step[g] = 0;
     if (geometry(s, t, g)) {
       gate = {};
     } else if (++gate.misses >= kMissRun) {
@@ -481,6 +491,8 @@ struct Worker::State {
       if (clock.moves) clock.moved_at.assign(o.draw_slots, 0);
       clock.identity.assign(o.geometry_slots, {});
       gates.assign(o.geometry_slots, {});
+      clock.unkeyed_step.assign(o.geometry_slots, 0);
+      clock.unkeyed_at.assign(o.geometry_slots, 0);
       clock.local_at.assign(o.owned.size(), 0);
       clock.movers.assign(o.movers.size(), {});
       ++counts.scene_copies;
