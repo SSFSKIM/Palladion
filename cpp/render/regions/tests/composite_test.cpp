@@ -470,7 +470,7 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
                  << probe.error;
   for (const auto [w, h, steps, member] : [&] {
          std::vector<std::tuple<U, U, U, U>> all;
-         for (const auto [w, h] : sizes) for (const U steps : {1u, 8u}) for (const U member : {0u, 1u}) all.push_back({w, h, steps, member});
+         for (const auto [w, h] : sizes) for (const U steps : {1u, 8u}) for (const U member : {0u, 1u, 2u}) all.push_back({w, h, steps, member});
          return all;
        }()) {
       const std::string where = std::to_string(w) + "x" + std::to_string(h) + " steps " + std::to_string(steps) +

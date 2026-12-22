@@ -80,6 +80,20 @@ void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     resolveGroup(gid.xy + uint2(gRes.firstRow >> 16, gRes.firstRow & 0xffffu), lane, gRes.width);
 }
 
+static const uint kTilesPerRow = 64u;  // abi.h's
+// Only the tiles listed after the step's record (view.cpp's listed_tiles), a tile's eight rows in eight groups and
+// kTilesPerRow tiles to a row of groups. firstRow is the first one's place in the list; width is the chunk's first row
+// and, in the high half, its end.
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csTiles(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint width = gScene.step[0].size.x, across = (width + 7) / 8;
+    const uint tile = ((uint*)(gRes.step + 1))[gRes.firstRow + kTilesPerRow * gid.y + gid.x / 8];
+    const uint2 group = uint2(tile % across, tile / across * 8 + gid.x % 8);
+    const bool ours = group.y >= (gRes.width & 0xffffu) && group.y < gRes.width >> 16;
+    resolveGroup(group, lane, ours ? width : 0);
+}
+
 // Same chunk and cost, one dispatch. Only small group limits need
 // another iteration; keep the group-word reuse barrier off the hot path.
 [shader("compute")]
