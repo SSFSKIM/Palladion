@@ -397,6 +397,8 @@ def main():
                         check_coverage(refs[shot][firsts["coverage"]])
                     except ValueError as error:  # after every shot of the size, and before any is timed
                         over.append(f"{height} {shot}: {error}")
+                        print(over[-1], flush=True)
+                        continue
             print(f"{height} {shot} verified, {time.monotonic() - began:.0f} s", flush=True)
         report["sizes"][height] = data = {"references": {
             shot: {row: {k: v for k, v in r.items() if k != "delivered_ns"} for row, r in rows.items()}
