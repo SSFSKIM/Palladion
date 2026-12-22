@@ -163,8 +163,6 @@ class OpenedScene {
   const OpenStages& stages() const;
   const OpenCounts& counts() const;
 
-  /// The meshes the scene's nodes name, each once, in node order.
-  std::vector<ir::Hash> meshes() const;
 
   /// The formulas of the scene's surfaces, each once, in node order: what a draw's Kernel names of them.
   struct Formula {
@@ -187,6 +185,10 @@ class OpenedScene {
     bool operator==(const Run&) const = default;
   };
   std::vector<Run> runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const;
+
+  /// Every mesh a frame of the scene can draw (Draw3::mesh), each once, in node order: what a renderer
+  /// that keeps meshes on the device can load before its first frame.
+  std::vector<ir::Hash> meshes() const;
 
   /// The resident realizations' counters (D7, D8's counts).
   SlotCounts slot_counts() const;

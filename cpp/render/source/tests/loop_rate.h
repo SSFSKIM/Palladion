@@ -17,7 +17,6 @@
 #include <thread>
 #include <utility>
 
-#include "fixed_store.h"
 #include "loop_threads.h"
 #include "rate.h"
 #include "palladion/gpu/export.h"
@@ -25,6 +24,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 
 namespace palladion::render::source::rate {
@@ -398,7 +398,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
   const auto count = base.spec.streams.at(0).positions;
   const bool surface = arm.starts_with("surface");
-  auto store = std::make_shared<test::FixedStore>(device);
+  auto store = std::make_shared<PreloadedStore>(device);
   auto workers = std::make_shared<SceneWorkers>(scene);
   auto source = [&](std::uint32_t start, std::uint32_t n) {
     std::vector<std::int64_t> frames(n);

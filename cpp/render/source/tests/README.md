@@ -41,10 +41,10 @@ two shutter steps. Add `--full-hd` for twelve frames from the same start at
   The report gives actual minus reference, per-frame counts and bounds,
   and maximum and mean absolute errors per channel over all pixels.
 
-The fixed store is a test constraint, not a streaming policy. Every mesh
-referenced anywhere in the requested interval must fit together and be published
-before adding the job. The test subtracts the device's actual charge from its
-resident limit and forbids additional loads. The source describes each
+The preloaded store (`palladion/render/source/meshes.h`, the one the daemon uses)
+is not a streaming policy. Every mesh referenced anywhere in the requested interval
+must fit together and be published before adding the job. The test subtracts the
+device's actual charge from its resident limit and forbids additional loads. The source describes each
 position again in the demand pass; it does not replay preflight descriptions.
 
 ## Every scene, beside today's renderer
