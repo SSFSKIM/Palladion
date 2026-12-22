@@ -160,11 +160,18 @@ if [[ ${PLD_N4_2D_NO_BLOBS-} == 1 ]]; then
   blobs=0
   echo "n4-2d: no blob store (PLD_N4_2D_NO_BLOBS): a scene without its speech is skipped by name"
 fi
+# PLD_N4_2D_PACKAGES_ONLY=1: the scenes' packages are built and part 1's strips comparison is left out, said on a line:
+# it is a CPU check, which the jobs without this carry. The scenes alone; `cpu`, which is that check, refuses it.
+if [[ ${PLD_N4_2D_PACKAGES_ONLY-} == 1 ]]; then
+  [[ $scope == scenes && $mode != cpu ]] || { echo 'n4-2d: PLD_N4_2D_PACKAGES_ONLY is for the GPU part over the scenes' >&2; exit 2; }
+  echo "n4-2d: packages only (PLD_N4_2D_PACKAGES_ONLY): the CPU strips are not compared in this run"
+fi
 if [[ $harness == sweep || $harness == judge ]]; then  # timed on the mini's Metal alone
   [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-2d: $harness runs on the mac host (Metal) alone" >&2; exit 2; }
   executors=metal
 fi
 for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
+  [[ ${PLD_N4_2D_PACKAGES_ONLY-} == 1 && $exe == *-strips ]] && continue
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
@@ -173,6 +180,7 @@ packages="" scenes="" skipped=""
 if [[ $harness != sweep ]]; then
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)
+[[ ${PLD_N4_2D_PACKAGES_ONLY-} == 1 ]] && require+=(--packages-only)
 set +e
 if [[ $scope == wmath ]]; then
   "$bin/pld-overlay2d-strips" --pdl "$pdl" --scales 1,2 --widths 8,16,32,64 | tee "$out/n4-2d-strips.jsonl"

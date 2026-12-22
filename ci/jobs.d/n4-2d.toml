@@ -87,6 +87,16 @@ blobs = "ci/blobs/k5.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath frames'
 timeout = 60
 
+# n4-2d-frames over the scenes on Metal alone: what an offered head owes the mini once its node cover stands. It leaves
+# out KosmicKrisp, whose every-frame arm took five times Metal's, and the CPU strips, which no GPU job needs again, and
+# builds only what it runs (a third of the tree).
+[[job]]
+name = "n4-2d-frames-metal"
+hosts = ["mac"]
+blobs = "ci/blobs/k9.json"
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-overlay2d-frames palladiond palladion pld-ir > /dev/null && echo "n4-2d-frames-metal: built at ${SECONDS} s" && PLD_N4_2D_EXECUTORS=metal PLD_N4_2D_PACKAGES_ONLY=1 cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes frames'
+timeout = 15
+
 # The same as two spans (the mini's way): (a) alone, then (b) alone once (a) was read as passed at the same head.
 [[job]]
 name = "n4-2d-frames-cover"

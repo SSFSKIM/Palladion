@@ -74,9 +74,10 @@ enum class ResolveForm : std::uint8_t { Fused, Separate, Boundary };
 /// The resolve's declared dispatches a chunk under `form`: what each resolve pass's Cost declares whatever row prices it.
 constexpr std::uint32_t form_dispatches(ResolveForm form) { return form == ResolveForm::Separate ? 2 : 1; }
 
-/// Each class's production form, where Options::form is unset: one entry a class, which the coordinator's ruling after
-/// each class's measured pair flips with no other change (2026-12-16: the default follows the pair; neither class has
-/// a pair of the boundary cut yet, so both stay Fused). Registration takes the pipelines of every class's form.
+/// Each class's production form, where Options::form is unset: one entry a class, which a ruling flips with no other
+/// change. Both stay Fused (the coordinator, 2026-12-22): apple_tile's pair favours Boundary on four of its five frames,
+/// but N5 replaces this node's coverage work (docs/doperpowers/ledgers/2026-12-22-c12-n4-2d-calibration.md holds the
+/// figures and the condition that reopens it). Registration takes the pipelines of every class's form.
 constexpr ResolveForm default_form(gpu::DeviceClass device_class) {
   switch (device_class) {
     case gpu::DeviceClass::AppleTile: return ResolveForm::Fused;

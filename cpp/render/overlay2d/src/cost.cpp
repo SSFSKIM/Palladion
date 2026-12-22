@@ -324,7 +324,8 @@ std::span<const CostRow> cost_rows() {
   // dispatch of one list charged its own list's depth. No commands term (the coordinator's ruling of 2026-12-16: with
   // the depth terms present the rehearsal's sweep priced total commands at zero, and time follows per-thread depth; the
   // 2D plan holds the w8/w64 pairs). They stay a ceiling without it: each term above was derived alone from the whole
-  // 75 ms, so the group term alone charges a 4K W-math frame (32,400 groups) 162 ms, twice that.
+  // 75 ms, so the group term alone charges a 4K W-math frame (32,400 groups) 162 ms, twice that. The mini's sitting of
+  // 2026-12-22 fitted both rows (../calibration/); they are not adopted (node.h's default_form names the ledger).
   const auto list_row = [](const char* data_words, const char* depth_commands, const char* depth_words) {
     return graph::Cost{graph::Cost::Fs::fs(100'000'000'000),
                        graph::Cost::Fs::fs(5'000'000'000),

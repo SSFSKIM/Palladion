@@ -45,6 +45,7 @@
 #include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "check_corpus.h"
+#include "frame_admit.h"  // graph/check: HeldOthers
 #include "plan_charge.h"
 #include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/check/calibrate_io.h"
@@ -53,6 +54,7 @@
 #include "palladion/graph/registry.h"
 #include "palladion/render/tier0/pattern.h"
 #include "sweep_patterns.h"
+#include "take.h"  // graph/check: one timed sample, taken whole
 
 namespace palladion::render::overlay2d::test {
 namespace {
@@ -228,13 +230,15 @@ std::unique_ptr<Rig> rig(gpu::Device& dev, const std::shared_ptr<const RegistryS
 constexpr std::uint32_t commits_of(std::uint32_t brackets, bool awake) { return 1 + 2 + 2 * brackets + (awake ? 2 : 0); }
 static_assert(commits_of(2, true) <= check::kCalibrationMaxCommits);
 
-/// One execution of the rig's instance: admitted, prepared, recorded, submitted and waited on, then its runs read. With
+/// One attempt at an execution of the rig's instance: admitted, prepared, recorded, submitted and waited on, then its
+/// runs read (an invalid bracket is the execution's error, named by run_times). With
 /// `awake` (apple_tile), the one measured segment is submitted behind N3's unbracketed filler on the same queue
 /// (KeepAwake::execute, which waits on it), and the unit's hand-over pair is read apart from its runs.
 /// `committed`, where given: on Metal, the commits the measured submission made as the device reports them after it
-/// completed (testkit::commitTimes on its own serial, the filler's apart); unset elsewhere.
-check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake = nullptr,
-                            std::optional<std::size_t>* committed = nullptr) {
+/// completed (testkit::commitTimes on its own serial, the filler's apart); unset elsewhere. `waits` gains the rounds the
+/// filler waited for room.
+check::RunExecution attempt(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake,
+                            std::optional<std::size_t>* committed, std::uint64_t& waits) {
   check::RunExecution x;
   const Instance& inst = r.inst();
   const Unit& u = inst.units[0];
@@ -250,7 +254,7 @@ check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, c
   if (awake) {
     const gpu::SegmentRef seg{rec, 0};
     if (u.graph.segments.size() != 1) x.error = "keep-awake requires one measured submission per unit";
-    else if (!(last = awake->execute({&seg, 1}, e))) x.error = e;
+    else if (!(last = awake->execute({&seg, 1}, check::HeldOthers{1, a.frame->reserved()}, e, &waits))) x.error = e;
   } else {
     for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{rec, s};
@@ -266,9 +270,26 @@ check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, c
   }
   if (x.error.empty())
     x.units.push_back(check::run_times(dev, inst, 0, *rec, name, r.granularity, r.recorded.get()));
+  if (x.error.empty()) x.error = x.units[0].error;
   if (committed && x.error.empty() && tk::executor() == "metal") *committed = tk::commitTimes(dev, last).size();
   a.frame->release();
   return x;
+}
+
+/// One execution, taken whole (N3's take.h): an attempt whose filler waited for room is void and re-taken, said on a
+/// line, and a failed one is the execution's error by name.
+check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake = nullptr,
+                            std::optional<std::size_t>* committed = nullptr) {
+  check::Taken<check::RunExecution> t = check::take<check::RunExecution>(name, [&](std::uint64_t& waits) {
+    check::RunExecution x = attempt(dev, r, name, awake, committed, waits);
+    if (!x.error.empty()) return check::Measured<check::RunExecution>::failed(x.error);
+    return check::Measured<check::RunExecution>::ok(std::move(x));
+  });
+  if (t.voided) std::printf("%s: %u execution(s) voided (the filler waited for room), re-taken\n", name.c_str(), t.voided);
+  if (t.value) return std::move(*t.value);
+  check::RunExecution failed;
+  failed.error = t.error;
+  return failed;
 }
 
 /// The one run of an execution that `select` takes (never the empty pair); null where there is not exactly one.
@@ -356,8 +377,8 @@ void sweep(bool timed) {
   std::uint64_t device_commits_min = ~0ull, device_commits_max = 0, device_reports = 0;
   std::vector<std::uint64_t> handovers;
   // One execution as measure_point calls it: exactly one measured submission of the commits its brackets make
-  // (commits_of), its hand-over pair answered (the preflight's may not be: it judges what it reads).
-  const auto run_once = [&](Rig& rr, const std::string& name, bool preflight = false) {
+  // (commits_of), its hand-over pair measured.
+  const auto run_once = [&](Rig& rr, const std::string& name) {
     std::optional<std::size_t> committed;
     check::RunExecution x = execute(*d, rr, name, awake, &committed);
     if (!x.error.empty() || x.units.size() != 1) return x;
@@ -379,7 +400,7 @@ void sweep(bool timed) {
       x.error = name + ": Metal reports " + std::to_string(*committed) + " commits for the measured submission, not " +
                 std::to_string(want);
     else if (awake && t.handover_ns) handovers.push_back(*t.handover_ns);
-    else if (awake && !preflight) x.error = name + ": unanswered hand-over pair";
+    else if (awake) x.error = name + ": the device reports no timestamps: no hand-over measured";
     return x;
   };
   // The 6 ms cap, decided in the first pass and kept in every later one, so every pass holds the same points: a tiled
@@ -448,21 +469,23 @@ void sweep(bool timed) {
   const auto pairs = [&] {
     if (!awake) return;
     for (bool separate : {true, false}) {
-      std::string e;
-      const check::SubmissionArm arm = awake->submission_arm(separate, e);
-      EXPECT_EQ(e, "") << "the submission pair";
-      if (!e.empty()) return;
+      const check::Taken<check::SubmissionArm> taken =
+          check::take<check::SubmissionArm>("the submission pair", [&](std::uint64_t& waits) {
+            std::string e;
+            const check::SubmissionArm arm = awake->submission_arm(separate, e);
+            waits = arm.waits;
+            if (!e.empty()) return check::Measured<check::SubmissionArm>::failed(e);
+            return check::Measured<check::SubmissionArm>::ok(arm);
+          });
+      EXPECT_EQ(taken.error, "") << "the submission pair";
+      if (!taken.value) return;
+      const check::SubmissionArm& arm = *taken.value;
       char line[512];
-      if (!arm.answered)
-        std::snprintf(line, sizeof line, "{\"calibrate\": \"submission_pair\", \"segments\": 2, \"submissions\": %u, "
-                      "\"wall_including_filler_ns\": %llu, \"bracket_sums\": \"unanswered\", \"fitted\": false}",
-                      arm.submissions, (unsigned long long)arm.wall_ns);
-      else
-        std::snprintf(line, sizeof line, "{\"calibrate\": \"submission_pair\", \"segments\": 2, \"submissions\": %u, "
-                      "\"wall_including_filler_ns\": %llu, \"handover_sum_ns\": %llu, \"empty_sum_ns\": %llu, "
-                      "\"work_sum_ns\": %llu, \"fitted\": false}",
-                      arm.submissions, (unsigned long long)arm.wall_ns, (unsigned long long)arm.sums.handover_ns,
-                      (unsigned long long)arm.sums.empty_ns, (unsigned long long)arm.sums.work_ns);
+      std::snprintf(line, sizeof line, "{\"calibrate\": \"submission_pair\", \"segments\": 2, \"submissions\": %u, "
+                    "\"wall_including_filler_ns\": %llu, \"handover_sum_ns\": %llu, \"empty_sum_ns\": %llu, "
+                    "\"work_sum_ns\": %llu, \"fitted\": false}",
+                    arm.submissions, (unsigned long long)arm.wall_ns, (unsigned long long)arm.sums.handover_ns,
+                    (unsigned long long)arm.sums.empty_ns, (unsigned long long)arm.sums.work_ns);
       note(line);
     }
   };
@@ -536,7 +559,17 @@ void sweep(bool timed) {
   if (timed && awake) {
     std::vector<std::uint64_t> costs;
     std::string e;
-    for (std::size_t i = 0; i < check::kTimingRepeats && e.empty(); ++i) costs.push_back(awake->filler_wall_ns(e));
+    for (std::size_t i = 0; i < check::kTimingRepeats && e.empty(); ++i) {
+      const check::Taken<std::uint64_t> w = check::take<std::uint64_t>("the filler alone", [&](std::uint64_t& waits) {
+        std::string why;
+        const std::uint64_t ns = awake->filler_wall_ns(why, &waits);
+        if (!why.empty()) return check::Measured<std::uint64_t>::failed(why);
+        if (!ns) return check::Measured<std::uint64_t>::failed("no wall time");
+        return check::Measured<std::uint64_t>::ok(ns);
+      });
+      if (w.value) costs.push_back(*w.value);
+      e = w.error;
+    }
     ASSERT_EQ(e, "") << "the filler alone";
     std::sort(costs.begin(), costs.end());
     const std::uint64_t cost = costs[costs.size() / 2];
@@ -553,7 +586,7 @@ void sweep(bool timed) {
     std::uint64_t preflight_min = 0, preflight_max = 0;
     std::string why;
     for (std::size_t i = 0; i < check::kPreflightExecutions; ++i) {
-      const check::RunExecution x = run_once(pr, tight + " preflight", true);
+      const check::RunExecution x = run_once(pr, tight + " preflight");
       if (!x.error.empty() || x.units.size() != 1) {
         why = x.error.empty() ? "expected one unit" : x.error;
         break;
@@ -1039,7 +1072,6 @@ void judge(bool timed) {
         std::uint32_t resolve_runs = 0;
         for (const check::RunTime& t : x.units[0].runs) resolve_runs += !t.empty;
         ASSERT_EQ(resolve_runs, r->brackets) << name << ": not a resolve run a template beside the empty pair";
-        EXPECT_EQ(x.units[0].unanswered, 0u) << name << ": the device did not answer a bracket";
         executions.push_back(std::move(x.units[0].runs));
       }
       ++frames;
