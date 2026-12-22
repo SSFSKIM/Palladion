@@ -2,6 +2,7 @@
 // conventions of closedform.h, in pixel coordinates, and the per-sample layer composite
 // the expectations feed to resolve(). Fixtures of other children may use it.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -39,6 +40,10 @@ class Scene {
   /// and depth give the same mesh.
   ir::Hash quad_mesh(const PixelRect& r, double z);
 
+  /// Any mesh, in metres from the frame's centre (+Y up, the camera looking along -Z); returns
+  /// its hash (the resource is kept).
+  ir::Hash mesh(const S::MeshDataT& m);
+
   /// A Tier-1 draw of `mesh`, visible in the steps where `visible[k]` holds (moved out of
   /// the view volume in the others); `visible` empty: every step. Returns its draw index.
   std::uint32_t draw(const ir::Hash& mesh, std::uint32_t entity, S::RadiometricDomain domain, bool translucent,
@@ -47,6 +52,10 @@ class Scene {
   /// An opaque solid rectangle over `r` in step `step` of the overlay (sRGB-encoded colour,
   /// straight alpha). Steps without draws stay empty.
   void overlay_rect(std::uint32_t step, const PixelRect& r, const Rgb& srgb, double alpha, std::uint32_t entity);
+
+  /// The same over a polygon of output pixels (x to the right, y down).
+  void overlay_polygon(std::uint32_t step, const std::vector<std::array<double, 2>>& pixels, const Rgb& srgb, double alpha,
+                       std::uint32_t entity);
 
   S::FrameSnapshotT& snapshot() { return snap_; }
   const S::FrameSnapshotT& snapshot() const { return snap_; }
@@ -62,14 +71,14 @@ class Scene {
  private:
   std::uint32_t width_, height_, steps_;
   S::FrameSnapshotT snap_;
-  struct Rect2D {
-    PixelRect r;  // in stored frame units: x0, y0 the lower-left corner, x1, y1 the upper-right
+  struct Polygon2D {
+    std::vector<std::array<float, 2>> points;  // in stored frame units
     Rgb srgb;
     double alpha;
     std::uint32_t entity;
-    bool operator==(const Rect2D&) const = default;
+    bool operator==(const Polygon2D&) const = default;
   };
-  std::vector<std::vector<Rect2D>> overlay_;  // per step
+  std::vector<std::vector<Polygon2D>> overlay_;  // per step
   std::map<ir::Hash, Bytes> meshes_;
 };
 

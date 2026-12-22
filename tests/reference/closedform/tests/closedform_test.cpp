@@ -208,6 +208,85 @@ TEST(Fixtures, F12AgainstAnIndependentReading) {
 
 // ---- the judge --------------------------------------------------------------------------
 
+// ---- C9's fixtures: a second derivation of chosen pixels ----------------------------------
+
+TEST(C9Fixtures, EdgesByHand) {
+  auto red = [](const char* name, std::uint32_t x, std::uint32_t y) { return code(at(built(name).expect, x, y)[0]); };
+  // A label (red 0.1) of coverage f over B shows 0.1 f + (1 - f) enc(B). Rows are 40 pixels apart from 12,
+  // columns 38; the right edge of column c's rectangle stands at (2 c + 1) / 16 of pixel 36 + 38 c.
+  const char* edge = "c9-edge-along-outline";
+  EXPECT_NEAR(red(edge, 36 + 38 * 3, 20), 255 * 0.1 * 7 / 16, 1e-3);  // B from the samples the label leaves: black
+  EXPECT_NEAR(red(edge, 36 + 38 * 7, 20), 255 * (0.1 * 15 / 16 + 1 / 16.0), 1e-3);  // it covers all four: B is bright
+  EXPECT_NEAR(red(edge, 12, 20), 255 * (0.1 * 15 / 16 + 1 / 16.0), 1e-3);           // the same at a left edge
+  EXPECT_NEAR(red(edge, 36 + 38 * 2, 60), 255 * 0.1 * 7 / 16, 1e-3);                // an eighth larger hides it
+  // An eighth smaller: the label to 5/16 covers the sample at 1/8, and one of the other three is lit.
+  EXPECT_NEAR(red(edge, 36 + 38 * 3, 100), 255 * (0.1 * 5 / 16 + 11 / 16.0 * srgb_encode(1 / 3.0)), 1e-3);
+  // Beside it: the two samples the label leaves are both lit. (That rectangle is 12 wide.)
+  EXPECT_NEAR(red(edge, 24 + 38 * 3, 140), 255 * (0.1 * 9 / 16 + 7 / 16.0), 1e-3);
+
+  const char* ninety = "c9-overlay-over-90";
+  for (std::uint32_t k = 0; k < 4; ++k) {  // no sample is exposed: 10.2% of the bright shape shows
+    EXPECT_NEAR(red(ninety, 40 + 48 * k, 50), 255 * (0.1 * 230 / 256 + 26 / 256.0), 1e-3) << k;
+    EXPECT_NEAR(red(ninety, 40 + 48 * k, 110), 255, 1e-3) << k;
+  }
+  const double corner = 66.0 * 198 / 65536 / 2;  // sample 1 is exposed and shows the background, 0.25
+  EXPECT_NEAR(red(ninety, 40 + 48 * 4, 50), 255 * (0.1 * (1 - corner) + 0.25 * corner), 1e-3);
+  EXPECT_NEAR(red(ninety, 40 + 48 * 4, 110), 226.288, 1e-3);  // enc(3/4 + dec(0.25) / 4)
+
+  // Inside the emitter throughout, under the label in the first two of four steps: TM(3) = 0.890625.
+  EXPECT_NEAR(at(built("c9-label-on-emitter").expect, 95, 72)[0], (2 * srgb_decode(0.9) + 2 * 0.890625) / 4, 1e-6);
+  EXPECT_EQ(red("c9-label-on-emitter", 59, 49), 0.0);
+}
+
+TEST(C9Fixtures, NothingShowsOutsideTheLabelAndTheTrail) {
+  const Fixture& f = find("c9-label-on-emitter");
+  const Built& b = built(f.name);
+  // One code more in one channel: allowed on the trail, refused beside it (the first emitter starts in column 60).
+  for (const auto& [x, beyond] : {std::pair{95u, 0u}, {60u, 0u}, {59u, 1u}, {0u, 1u}}) {
+    Rendered r = ideal(b);
+    ++r.rgba8[(size_t(72) * b.expect.width + x) * 4];
+    EXPECT_EQ(judge(prepare(f, b), b.expect, r).pixels_beyond_tolerance, beyond) << x;
+  }
+}
+
+TEST(C9Fixtures, SphereByASecondDerivation) {
+  // The same model written with Smith's Lambda and D in its tangent form, evaluated apart from this code
+  // (numpy, float64): red, green and blue codes at a highlight, on its flank, below, and beyond the terminator.
+  const Expectation& e = built("c9-lit-sphere").expect;
+  const struct { std::uint32_t x, y; Rgb codes; } by_hand[] = {{184, 61, {228.108, 203.813, 187.813}},
+                                                               {190, 50, {215.688, 174.652, 135.374}},
+                                                               {130, 120, {144.255, 99.955, 62.654}},
+                                                               {100, 130, {77.470, 49.939, 30.624}}};
+  for (const auto& p : by_hand)
+    for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(code(at(e, p.x, p.y)[c]), p.codes[c], 2e-3) << p.x << "," << p.y;
+  // White furnace: TM(1.3) = 1.3 (1 + 1.3/16) / 2.3 everywhere.
+  for (const Rgb& v : built("c9-white-furnace").expect.linear) ASSERT_NEAR(v[0], 1.3 * 1.08125 / 2.3, 1e-6);
+}
+
+// A3 asks that the error against the true area fall as samples are added. The renderer has 4 samples
+// only, so this holds the resolve itself to it: an opaque dark label exactly over a bright shape, its
+// edge anywhere in the pixel. The truth shows none of the shape.
+TEST(C9Fixtures, ErrorOfALabelOverABrightEdgeFallsWithTheSamples) {
+  const std::vector<std::vector<int>> x16 = {{6, 14, 2, 10}, {9, 7, 13, 5, 3, 1, 11, 15}};  // the standard 4x and 8x, in sixteenths of a pixel
+  double last = 1;
+  for (const auto& xs : x16) {
+    double error = 0;
+    for (int i = 0; i < 1000; ++i) {
+      const double edge = (i + 0.5) / 1000;
+      Step st;
+      std::vector<bool> under;
+      for (int x : xs) {
+        under.push_back(x / 16.0 < edge);
+        st.samples.push_back(kit::composite(under.back() ? std::vector<kit::Layer>{{false, {4, 4, 4}, 1}} : std::vector<kit::Layer>{}, {0, 0, 0}));
+      }
+      st.overlay = kit::solid_overlay({0.1, 0.1, 0.1}, 1, edge, under);
+      error += std::abs(srgb_encode(resolve({st}, tm_unit)[0]) - 0.1 * edge) / 1000;
+    }
+    EXPECT_LT(error, 0.6 * last) << xs.size();
+    last = error;
+  }
+}
+
 TEST(Judge, AcceptsTheExpectationAndRejectsAnOffPixel) {
   for (const char* n : {"f12", "swap-pixel-a"}) {
     const Built& b = built(n);
