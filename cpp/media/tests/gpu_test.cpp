@@ -1024,9 +1024,10 @@ TEST_F(Encode, TheLoopsEncodersShareAHost) {
     EXPECT_EQ(two->opened(), "");
     VideoFormat uhd = kHardware;
     uhd.width = 3840, uhd.height = 2160;
-    EXPECT_GE(o.host->sessions(kHardware), 1u);
-    EXPECT_EQ(o.host->sessions(uhd), 1u) << "one session splits its pictures over the engines";
-    record("{\"case\": \"loop-host\", \"sessions\": " + std::to_string(o.host->sessions(kHardware)) + "}");
+    const uint32_t engines = o.host->sessions(kHardware);
+    EXPECT_GE(engines, 1u);
+    EXPECT_EQ(o.host->sessions(uhd), (engines + 1) / 2) << "one session splits its pictures over two engines";
+    record("{\"case\": \"loop-host\", \"sessions\": " + std::to_string(engines) + "}");
 }
 
 TEST_F(Encode, TheLoopsEncoderServesOneSinkAtATime) {

@@ -106,17 +106,10 @@ public:
     explicit NvencHost(const std::array<uint8_t, 16>& uuid)
         : opener_([this, uuid] {
               std::string why = cuda_.open(uuid);
-              const bool well = why.empty();
               {
                   std::lock_guard l(m_);
                   failure_ = std::move(why);
                   open_ = true;
-              }
-              opened_.notify_all();
-              const uint32_t n = well ? countEngines() : 1;
-              {
-                  std::lock_guard l(m_);
-                  engines_ = n;
               }
               opened_.notify_all();
           }) {}
@@ -127,43 +120,47 @@ public:
         return failure_;
     }
     uint32_t sessions(const VideoFormat& f) override {
-        // The driver splits one session's pictures over the engines by itself from this height on, at P1 and the
-        // high-quality tuning (NVENC's programming guide, split frame encoding).
+        if (!opened().empty()) return 1;
+        // Not counted before it is asked for: only a session can count, and one more beside the first video's own would
+        // delay it, or take its place where the driver limits them.
+        std::lock_guard l(counting_);
+        if (!engines_) engines_ = countEngines();
+        const uint32_t engines = std::max(engines_, 1u);
+        // From this height on, the driver splits one session's pictures over two engines by itself, at P1 and the
+        // high-quality tuning (NVENC's programming guide, split frame encoding): measured on cards with two and four.
         constexpr uint32_t kSplitFrom = 2112;
-        if (f.height >= kSplitFrom) return 1;
-        std::unique_lock l(m_);
-        opened_.wait(l, [&] { return engines_ != 0; });
-        return engines_;
+        return f.height >= kSplitFrom ? (engines + 1) / 2 : engines;
     }
     const Cuda& cuda() const { return cuda_; }  // after opened()
 
 private:
-    // Only a session can be asked.
+    // 0 where no session could be asked: the next caller tries again.
     uint32_t countEngines() const {
         Current c(cuda_);
         NV_ENCODE_API_FUNCTION_LIST fl{NV_ENCODE_API_FUNCTION_LIST_VER};
-        if (cuda_.nvenc->NvEncodeAPICreateInstance(&fl) != NV_ENC_SUCCESS) return 1;
+        if (cuda_.nvenc->NvEncodeAPICreateInstance(&fl) != NV_ENC_SUCCESS) return 0;
         NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS op{NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER};
         op.device = cuda_.ctx;
         op.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
         op.apiVersion = NVENCAPI_VERSION;
         void* session = nullptr;
-        int engines = 1;
+        int engines = 0;
         if (fl.nvEncOpenEncodeSessionEx(&op, &session) == NV_ENC_SUCCESS) {
             NV_ENC_CAPS_PARAM p{NV_ENC_CAPS_PARAM_VER};
             p.capsToQuery = NV_ENC_CAPS_NUM_ENCODER_ENGINES;
-            if (fl.nvEncGetEncodeCaps(session, NV_ENC_CODEC_HEVC_GUID, &p, &engines) != NV_ENC_SUCCESS) engines = 1;
+            if (fl.nvEncGetEncodeCaps(session, NV_ENC_CODEC_HEVC_GUID, &p, &engines) != NV_ENC_SUCCESS) engines = 0;
         }
         if (session) fl.nvEncDestroyEncoder(session);
-        return uint32_t(std::max(engines, 1));
+        return uint32_t(std::max(engines, 0));
     }
 
     Cuda cuda_;
     std::mutex m_;
     std::condition_variable opened_;
     bool open_ = false;
-    uint32_t engines_ = 0;  // 0: not counted yet
     std::string failure_;
+    std::mutex counting_;
+    uint32_t engines_ = 0;  // 0: not counted yet
     std::thread opener_;  // last: it uses all of the above
 };
 
