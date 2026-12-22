@@ -330,55 +330,6 @@ def test_marks_do_not_need_the_chart_in_the_tree(group, tmp_path, pld_ir):
 
 
 @pytest.mark.parametrize("kind", ["down", "chord"])
-def test_plain_reads_at_the_cut(kind, tmp_path, pld_ir):
-    f = diagram(kind)
-    b, link = f.vertices["B"], f.edges[AB]
-    b.shift(P.RIGHT)
-    dot = P.Dot(key="dot")
-    s = P.Scene(fps=10)
-    s.add(f, dot)
-    marks = link, f.tips[AB]
-
-    def snapshot():
-        return [(h.points, h.get_start(), h.get_end(), h.get_center()) for h in marks]
-
-    before = snapshot()
-    s.play(dot.animate.move_to(link.get_end()))
-    s.play(b.animate.shift(P.UP))
-    after = snapshot()
-    s.wait(.1)
-    ev = _run(s, tmp_path, pld_ir)
-    np.testing.assert_allclose(ev.points("dot", 10)[::4].mean(0), ev.points(link.node.key, 10)[-1], atol=1e-6)
-    for frame, answers in [(0, before), (20, after)]:
-        for h, (points, start, end, center) in zip(marks, answers):
-            drawn = ev.points(h.node.key, frame)
-            np.testing.assert_allclose(points, drawn, atol=1e-6)
-            np.testing.assert_allclose([start, end], drawn[[0, -1]], atol=1e-6)
-            anchors = drawn.reshape(-1, 4, 3)[:, [0, -1]].reshape(-1, 3)
-            np.testing.assert_allclose(center, (anchors.min(0) + anchors.max(0))/2, atol=1e-6)
-
-
-@pytest.mark.parametrize("kind", ["chord", "down"])
-def test_live_endpoint_tracks_the_drawing(kind, run):
-    f = diagram(kind)
-    link = f.edges[AB]
-    dot = P.Dot(link.live.get_end(), key="dot")
-    start = P.Dot(link.live.points[0], key="start")
-    center = P.Dot(link.live.get_center(), key="center")
-    mid = P.Dot(link.live.point_from_proportion(.5), key="mid")
-    ev = run(P.VGroup(dot, start, center, mid, f), f.vertices["B"].animate.shift(P.UP))
-    for frame in (0, 3, 6, 10):
-        attached(ev, f, frame)
-        path = ev.points(link.node.key, frame)
-        anchors = path.reshape(-1, 4, 3)[:, [0, -1]].reshape(-1, 3)
-        expected = {"dot": path[-1], "start": path[0], "center": (anchors.min(0) + anchors.max(0))/2}
-        if kind == "chord":
-            expected["mid"] = (path[0] + path[-1])/2
-        for key, p in expected.items():
-            np.testing.assert_allclose(ev.points(key, frame)[::4].mean(0), p, atol=1e-6)
-
-
-@pytest.mark.parametrize("kind", ["down", "chord"])
 def test_flip_after_overlapping_additive_translation(kind, run):
     from palladion.timeline.animation import Animation
 
@@ -430,6 +381,69 @@ def test_reciprocal_lane_survives_a_common_reflection(run):
     np.testing.assert_allclose(ev.points(f.edges[AB].node.key, 0), first, atol=1e-6)
 
 
+@pytest.mark.parametrize("when", ["base", "play"])
+@pytest.mark.parametrize("tip", [False, True])
+def test_moving_link_reads_name_the_dependency(when, tip):
+    f = diagram("chord")
+    mark = (f.tips if tip else f.edges)[AB]
+    assert len(mark.points) and mark.get_arc_length() > 0
+    s = P.Scene(fps=10)
+    s.add(f)
+    if when == "play":
+        s.play(f.vertices["B"].animate.shift(P.UP))
+    else:
+        f.vertices["B"].shift(P.UP)
+    for name in ("get_end", "get_start", "get_anchors", "point_from_proportion", "get_arc_length",
+                 "points", "width", "get_center", "copy"):
+        with pytest.raises(NotImplementedError, match=rf"{name}.*vertex 'B'.*live.get_center"):
+            value = getattr(mark, name)
+            if callable(value):
+                value(.5) if name == "point_from_proportion" else value()
+    assert mark.get_color() is not None
+    assert f.copy().vertices["B"] is not f.vertices["B"]
+
+
+@pytest.mark.parametrize("kind", ["down", "chord"])
+def test_live_box_follows_a_moving_shaft(kind, run):
+    f = diagram(kind)
+    link = f.edges[AB]
+    dot = P.Dot(link.live.get_center(), key="center")
+    label = P.Dot(key="label")
+    label.always.next_to(link, P.RIGHT, buff=.2)
+    ev = run(P.VGroup(f, dot, label), f.vertices["B"].animate.shift(P.UP))
+    for frame in (0, 3, 6, 10):
+        attached(ev, f, frame)
+        path = ev.points(link.node.key, frame)
+        anchors = path.reshape(-1, 4, 3)[:, [0, -1]].reshape(-1, 3)
+        center = (anchors.min(0) + anchors.max(0))/2
+        np.testing.assert_allclose(ev.points("center", frame)[::4].mean(0), center, atol=1e-6)
+        label_pts = ev.points("label", frame)
+        assert label_pts[:, 0].min() == pytest.approx(anchors[:, 0].max() + .2, abs=1e-6)
+        assert label_pts[:, 1].mean() == pytest.approx(center[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("moved", ["base", "play"])
+def test_live_point_read_cannot_keep_the_old_coordinates(moved):
+    f = diagram("chord")
+    s = P.Scene(fps=10)
+    s.add(f, P.Dot(f.edges[AB].live.get_end()))
+    if moved == "play":
+        s.play(f.vertices["B"].animate.shift(P.UP))
+    else:
+        f.vertices["B"].shift(P.UP)
+    with pytest.raises(NotImplementedError, match="get_end.*constant geometry"):
+        s.to_wire()
+
+
+def test_base_placement_after_read_is_caught_at_hand_over():
+    f = diagram("chord")
+    s = P.Scene(fps=10)
+    s.add(f, P.Dot(f.edges[AB].get_end()))
+    f.vertices["B"].shift(P.UP)
+    with pytest.raises(NotImplementedError, match="get_end.*vertex 'B'"):
+        s.to_wire()
+
+
 @pytest.mark.parametrize("tip", [False, True])
 def test_split_mark_keeps_authored_subpaths(tip, run):
     f = diagram("down")
@@ -466,5 +480,43 @@ def test_an_unrelated_follower_does_not_pin_the_link(run):
     f = DiGraph({"A": ["B"], "B": ["C"], "C": []}, layout=ROUND, key="f")
     f.vertices["C"].always.move_to(f.edges[AB])
     ev = run(f, f.vertices["B"].animate.shift(P.UP))
+    for frame in (0, 3, 6, 10):
+        attached(ev, f, frame)
+
+
+@pytest.mark.parametrize("form", ["timeline", "returned", "next_to"])
+def test_late_or_indirect_reads_cannot_silently_capture_an_authored_path(form):
+    f = diagram("chord")
+    s = P.Scene(fps=10)
+    link, b = f.edges[AB], f.vertices["B"]
+    s.add(f)
+    if form == "timeline":
+        s.timeline = P.Sequential(b.animate.set_color(P.RED), b.animate.shift(P.RIGHT))
+    elif form == "returned":
+        s.play(P.Indicate(b))
+    else:
+        b.shift(P.RIGHT)
+    with pytest.raises(NotImplementedError, match=r"vertex 'B'.*live.get_center"):
+        if form == "next_to":
+            s.add(P.Dot().next_to(link))
+        else:
+            link.get_anchors()
+        s.to_wire()
+
+
+def test_early_plain_read_before_a_later_morph_remains_the_drawn_path(run):
+    f = diagram("chord")
+    link, b = f.edges[AB], f.vertices["B"]
+    old = link.points
+    b.shift(P.UP)
+    ev = run(f, P.Transform(b, b.copy().shift(P.RIGHT)))
+    np.testing.assert_allclose(ev.points(link.node.key, 0), old, atol=1e-6)
+
+
+def test_vertex_paint_can_read_its_own_moving_link(run):
+    f = diagram("chord")
+    b, link = f.vertices["B"], f.edges[AB]
+    b.node.opacity = .5 + .1*link.live.get_center()[1]
+    ev = run(f, b.animate.shift(P.UP))
     for frame in (0, 3, 6, 10):
         attached(ev, f, frame)

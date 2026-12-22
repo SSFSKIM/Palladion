@@ -13,11 +13,6 @@ reads it can see earlier (`check`), and hands the wire's proof its animations. T
 fails closed: what it cannot classify counts as a change, and the read is refused at
 its own line.
 
-For a derived Path, the proof is of the authored cubic topology and all
-the same restrictions on tracks, owners and morphs. Each point read is
-an alias of the actual local coordinate the emitter writes after settlement;
-only the path's values, not its verbs or point count, can vary.
-
 **What is served** (`servable`), else the read keeps the refusal it had: a read the
 author calls itself (not one a method makes and folds more of the handle's state into, as
 a number line's `n2p` does), of the read's own handle, alone (no member's points, no tip,
@@ -354,17 +349,6 @@ def local(view, anchors: bool = False) -> np.ndarray:
     member_read(real)
     ctx = view._vs.reading_points
     ctx.staged.append((real.node, Read(real, real._pts.copy(), ctx.method, ctx.site, _shape(real))))
-    if "_derived_path" in vars(real):
-        # The author still owns a fixed, proved cubic topology. Its local
-        # coordinates are only known once all placement clips have landed.
-        node = real.node
-        node._reads_coordinates = True
-        rows = []
-        for i in range(len(real._pts)):
-            if not anchors or i % 4 in (0, 3):
-                j = 2 * (i - i//4)  # a shared anchor appears once on the wire
-                rows.append((X.read(node.local_coordinate(j)), X.read(node.local_coordinate(j+1)), 0.))
-        return np.asarray(rows, dtype=object)
     return real._local_points(anchors)
 
 
@@ -407,7 +391,7 @@ def point_from_proportion(view, alpha):
     if not is_expr(alpha) and (alpha < 0 or alpha > 1):
         raise ValueError(f"Alpha {alpha} not between 0 and 1.")
     view.throw_error_if_no_points()
-    curves = local(view)
+    curves = np.asarray(local(view), dtype=float)
     W = world(view)
     if not is_expr(alpha) and alpha == 1:
         return mapped_rows(W, curves[-1:])[0]
@@ -480,12 +464,7 @@ def check_written(scene, wire: bytes, node_index: dict) -> None:
     written = _Written(comp)
     for node, r in served:
         index = node_index[id(node)]
-        verbs, points = _lowered(r.points)
-        derived = vars(node).get("_reads_coordinates") and "_authored_points" in vars(node)
-        if derived:
-            points = len(points) if isinstance(node.points, tuple) else node.points
-        actual = _written_path(comp, c, index)
-        if actual is None or not np.array_equal(actual[0], verbs) or not np.array_equal(actual[1], points):
+        if not np.array_equal(_written_path(comp, c, index), np.concatenate(_lowered(r.points))):
             cause = "the path written for it is not those points"
         else:
             cause = written.change(index)
@@ -609,24 +588,17 @@ def _constants(node, graph) -> dict:
 
 
 def _written_path(nodes, c, index: int):
-    """Verbs and coordinates (for a path of aliases, the coordinate count)."""
+    """The verbs and points of node `index`'s path resource in the wire, as one array (None
+    where the node is not a path of a resource)."""
     n = nodes.Nodes(index)
     if n is None or n.KindType() != fb.NodeKind.Path2D:
         return None
     t = n.Kind()
     p = fb.Path2D()
     p.Init(t.Bytes, t.Pos)
-    src = p.Source()
-    if p.SourceType() == fb.PathSource.ExprPath:
-        path = fb.ExprPath()
-        path.Init(src.Bytes, src.Pos)
-        k = path.Verbs().Index()
-        if k >= len(c.resources):
-            return None
-        data = fb.PathVerbs.GetRootAs(c.resources[k][1], 0)
-        return data.VerbsAsNumpy(), path.Points().OutputsLength()
     if p.SourceType() != fb.PathSource.PathResource:
         return None
+    src = p.Source()
     res = fb.PathResource()
     res.Init(src.Bytes, src.Pos)
     k = res.Data().Index()
@@ -634,7 +606,7 @@ def _written_path(nodes, c, index: int):
         return None
     data = fb.PathData.GetRootAs(c.resources[k][1], 0)
     verbs, points = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (data.VerbsAsNumpy(), data.PointsAsNumpy()))
-    return (verbs if data.VerbsLength() else verbs[:0], points if data.PointsLength() else points[:0])
+    return np.concatenate([verbs if data.VerbsLength() else verbs[:0], points if data.PointsLength() else points[:0]])
 
 
 def _subtree(node) -> list:
@@ -690,8 +662,6 @@ def _prove(node, r: Read, done, morphed: set) -> None:
             "the SDK's transforms (`ReplacementTransform`, `Transform`), whose replacements the proof reads")
     verbs, points = _lowered(r.points)
     got_v, got_p = getattr(node, "verbs", None), getattr(node, "points", None)
-    if vars(node).get("_reads_coordinates") and "_authored_points" in vars(node) and len(got_p) == len(points):
-        got_p = node._authored_points
     if not (isinstance(got_v, np.ndarray) and got_v.dtype == np.uint8 and np.array_equal(got_v, verbs)
             and isinstance(got_p, np.ndarray) and got_p.dtype == np.float64 and np.array_equal(got_p, points)):
         raise PointsReadRefused(r.site, f"{head}, and the path the scene draws for it is not those points (an edit "

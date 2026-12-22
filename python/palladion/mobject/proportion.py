@@ -72,8 +72,7 @@ def _sum4(w0, p0, w1, p1, w2, p2, w3, p3):
 
 def point_at(curves: np.ndarray, alpha, lengths=None) -> tuple:
     """The point at proportion `alpha` (an expression) of the path whose control points are
-    `curves` (n x 3, numbers or, with explicit lengths, expressions; four per cubic,
-    as Manim stores them: points after the last
+    `curves` (numbers, n x 3, four per cubic, as Manim stores them: points after the last
     complete cubic, a new path's start, belong to no curve), with the curves' `lengths`
     (numbers, or expressions of the instant; Manim's table of `curves` by default):
     three expressions.
@@ -83,7 +82,7 @@ def point_at(curves: np.ndarray, alpha, lengths=None) -> tuple:
     was, at the residue `(target - before) / length` (0 for a curve of no length); at
     `alpha == 1` the last point stored (a trailing start included). A proportion outside
     [0, 1] is held at the nearer end, where Manim raises."""
-    curves = np.asarray(curves)
+    curves = np.asarray(curves, dtype=float)
     if len(curves) < 4:
         raise ValueError("point_at: a path of no complete cubic curve has no proportion (Manim's walk finds none)")
     if lengths is None:
@@ -111,7 +110,7 @@ def point_at(curves: np.ndarray, alpha, lengths=None) -> tuple:
         result = tuple(_select(reached, a, r) for a, r in zip(at, result, strict=True))
     last = curves[-1]
     end = X.eq(alpha, 1.0)
-    return tuple(_select(end, last[d], result[d]) for d in range(3))
+    return tuple(_select(end, float(last[d]), result[d]) for d in range(3))
 
 
 def _select(cond, a, b):

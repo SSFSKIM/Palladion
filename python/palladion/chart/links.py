@@ -1,10 +1,11 @@
 """Settle links in each mark's own coordinates, once the timeline has placed the bodies."""
 
+from weakref import WeakKeyDictionary
+
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Flex, Grid
-from palladion.mobject.frame import linear_of
 
 LANE = .12
 _PLACEMENT = "translation", "rotation", "angle", "scale"
@@ -29,12 +30,14 @@ def _basis(x):
     return np.column_stack((x, _perp(x)))
 
 
-def _shared(body, shaft):
+def _shared(body, shaft, clips):
     """Drop a common placement only when the actual programs coincide.
     Expression nodes are interned; lagged members have different programs."""
     for prop in _PLACEMENT:
         if body.stored(prop) is not shaft.stored(prop):
             return False
+        if not clips:
+            continue
         x, y = body.clips(prop), shaft.clips(prop)
         if len(x) != len(y):
             return False
@@ -46,13 +49,13 @@ def _shared(body, shaft):
     return True
 
 
-def _placed(node):
-    return any(node.clips(p) or node.stored(p) is not None for p in _PLACEMENT)
+def _placed(node, clips=True):
+    return any(node.stored(p) is not None or (clips and node.clips(p)) for p in _PLACEMENT)
 
 
-def _placement(node, live):
-    if not live or not _placed(node):
-        return linear_of(node)[:2, :2], np.array(node.base("translation")[:2])
+def _placement(node):
+    if not _placed(node):
+        return np.eye(2), np.zeros(2)
     rows = np.array([[node.read_world(i + 4*j, frame=node.parent) for j in (0, 1, 3)] for i in (0, 1)])
     return rows[:, :2], rows[:, 2]
 
@@ -110,36 +113,37 @@ def _layout(n):
     return False
 
 
-def _draw(mark, bodies, live):
+def _attachment(mark, bodies, *, clips=True):
+    """Which vertex requires us to replace this mark's authored geometry?"""
     path = mark._pts[:, :2]
     if len(path) != len(mark._original) or not np.array_equal(mark.node.verbs, mark._verbs):
         return None
-    if all(not _placed(h.node) and np.array_equal(h._pts, h._original) for h in bodies):
+    moved = next((h for h in bodies if _placed(h.node, clips) or not np.array_equal(h._pts, h._original)), None)
+    if moved is None:
         return None  # explicit edits of the link alone
-    shared = all(_shared(h.node, mark.node) for h in bodies)
+    shared = all(_shared(h.node, mark.node, clips) for h in bodies)
     if not shared and _layout(mark.node):
-        # A layout group measures exactly the nodes it draws, and needs PathData.
+        return None  # layout measures the very paths it draws and needs PathData
+    ends = [_outline(h) for h in bodies]
+    if any(e is None for e in ends):
         return None
-    ends = []
-    for h in bodies:
-        fit = _outline(h)
-        if fit is None:
-            return None
-        center, axes = fit
-        if not shared:
-            M, t = _placement(h.node, live)
-            center, axes = M @ center + t, M @ axes
-        ends.append((center, axes))
-
-    (a, A), (b, B) = ends
     if shared and all(np.allclose(path, c + (mark._original - h._origin) @ L.T, rtol=0, atol=1e-10)
                       for (c, L), h in zip(ends, bodies)):
         return None
+    return moved, shared, ends
+
+
+def _draw(mark, shared, ends):
+    path, bodies = mark._pts[:, :2], mark._ends
     if not shared:
-        M, t = _placement(mark.node, live)
+        for i, (h, (center, axes)) in enumerate(zip(bodies, ends)):
+            M, t = _placement(h.node)
+            ends[i] = M @ center + t, M @ axes
+        M, t = _placement(mark.node)
         inv = _inverse(M)
+    (a, A), (b, B) = ends
     if mark._layered:
-        new = path.astype(object if live and not shared else float)
+        new = path.astype(float if shared else object)
         for (c, L), h, run in zip(ends, bodies, (slice(6), slice(-6, None))):
             placed = c + (mark._route[run] - h._origin) @ L.T
             if not shared:
@@ -165,6 +169,7 @@ def _draw(mark, bodies, live):
 
 def remember(graph, positions, layered):
     for k, h in graph.vertices.items():
+        h._vertex_name = k
         h._original = h._pts.copy()
         h._origin = positions[k][:2]
         h._outline = np.column_stack((h._pts[:, :2] - h._origin, np.ones(len(h._pts))))
@@ -174,7 +179,8 @@ def remember(graph, positions, layered):
         for mark in (shaft, graph.tips.get(edge)):
             if mark is None:
                 continue
-            mark._derived_path = Attachment
+            mark._guard_plain_read = _guard
+            mark._settle_form = _settle_paths
             mark._ends = tuple(graph.vertices[k] for k in edge)
             mark._route = shaft._pts[:, :2].copy()
             mark._original = mark._pts[:, :2].copy()
@@ -195,68 +201,111 @@ def _morphs(items):
 def _feedback(mark, links):
     """Does this route drive its own placement? A downstream vertex can
     follow it freely. Trace through other followers, including other routes."""
-    from palladion.timeline.presence import _reads_in_scene, _subtree
+    from palladion.expr.containers import expressions
+    from palladion.timeline.presence import _read_targets, _subtree
 
-    stack = [h.node for h in (*mark._ends, mark) if _placed(h.node)]
+    # A world read waits on placement, not paint. A box also waits
+    # on geometry. Captures look backwards and cannot form a cycle.
+    geometry = _PLACEMENT + ("geometry", "trim_start", "trim_end", "dash_offset")
+    stack = [(h.node, _PLACEMENT) for h in (*mark._ends, mark) if _placed(h.node)]
     seen = set()
     while stack:
-        n = stack.pop()
-        if id(n) in seen:
+        node, fields = stack.pop()
+        key = id(node), fields
+        if key in seen:
             continue
-        seen.add(id(n))
-        for read in _reads_in_scene(n, ()):
-            if read.captured:
+        seen.add(key)
+        roots = [v for p, v in node.stated_properties().items() if p in fields]
+        roots.extend((c.expr, c.start, c.end, c.rate) for c in node.clips() if c.prop.name in fields)
+        if "geometry" in fields:
+            roots.extend(vars(node).get(k) for k in ("points", "components"))
+        for r in _read_targets(expressions(roots, [])):
+            if r.captured:
                 continue
-            stack.append(read.node)
-            if read.channel in ("anchor_box", "points_box"):
-                for x in _subtree(read.node):
+            n = r.node
+            if r.channel == "property":
+                stack.append((n, (n._prop_names()[r.property],)))
+                continue
+            while n is not None and n is not r.frame:
+                stack.append((n, _PLACEMENT))
+                n = n.parent
+            if r.channel in ("anchor_box", "points_box"):
+                for x in _subtree(r.node):
+                    stack.append((x, geometry))
                     if (other := links.get(id(x))) is not None:
                         if other._ends == mark._ends:
                             return True
-                        stack.extend(body.node for body in other._ends)
+                        stack.extend((body.node, _PLACEMENT) for body in other._ends)
     return False
 
 
-class Attachment:
-    @staticmethod
-    def answer(mark, pose, name, state, inside):
-        # Derive from the very poses the script reads now. Don't replay the
-        # timeline or change a cached shadow (or the authored path).
-        bodies = mark._ends
-        if state is not None and (scene := state._scene()) is not None:
-            morphed = _morphs(scene._timeline_items())
-            if any(id(h) in morphed for h in bodies):
-                return pose
-            held = [state.answer(h, name, inside_edit=inside) for h in bodies]
-            bodies = [h if x is None else x for h, x in zip(bodies, held)]
-        here = mark if pose is None else pose
-        new = _draw(here, bodies, False)
-        if new is None:
-            return pose
-        view = object.__new__(type(here))
-        vars(view).update(vars(here))
-        del view._derived_path
-        view._pts = np.column_stack((new, here._pts[:, 2]))
-        return view
+# A read made before a *base* edit can become stale even at frame zero.
+# It is the original handle's read, never inherited by a copy.
+_READS = WeakKeyDictionary()
 
-    @staticmethod
-    def settle(compiler, marks, reached):
-        morphed = _morphs(compiler.items)
-        reached -= morphed
-        eligible = [m for m in marks if all(id(h) in reached for h in m._ends)]
-        links = {id(m.node): m for m in eligible}
-        fixed = {m._ends for m in eligible if _feedback(m, links)}
-        for mark in eligible:
-            if mark._ends not in fixed:
-                settle(compiler, mark)
+
+def _refuse(name, body):
+    raise NotImplementedError(
+        f"{name} reads a chart link that follows vertex {body._vertex_name!r}. "
+        "Read the vertex itself, or use edge.live.get_center() or label.always.next_to(edge).")
+
+
+def _guard(mark, name, state, inside):
+    from palladion.timeline.script_state import _category
+
+    # The SDK reads boxes for the author (e.g. next_to), but also asks
+    # about point counts internally while constructing live views.
+    kind = _category(name)
+    if kind == "paint" or (inside and kind != "box"):
+        return
+    bodies, here = mark._ends, mark
+    taken = [vars(h).get("_taken_by") for h in bodies]
+    earlier = {id(it) for it in taken}
+    if state is not None and (scene := state._scene()) is not None:
+        items = scene._timeline_items()
+        if _morphs(items).intersection(map(id, bodies)):
+            return
+        earlier.update(map(id, items))
+        here, bodies = state.state(mark), [state.state(h) for h in bodies]
+    if (plan := _attachment(here, bodies)) is not None:
+        _refuse(name, plan[0])
+    # An explicit timeline takes its whole tree at once; the handle
+    # remembers only its first item, which might just paint it.
+    fixed = any(it is not None and "_play_site" not in vars(it) for it in taken)
+    _READS[mark] = name, None if fixed else earlier
+
+
+def _settle_paths(compiler):
+    # Each reached mark registers this same compile hook. Index once, even
+    # when the chart has been unpacked or a mark has been detached.
+    if vars(compiler).get("_chart_links_settled"):
+        return
+    compiler._chart_links_settled = True
+    handles = compiler._declaring_handles()
+    reached = {id(h) for h in handles} - _morphs(compiler.items)
+    marks = [m for m in handles if vars(m).get("_settle_form") is _settle_paths
+             and all(id(h) in reached for h in m._ends)]
+    links = {id(m.node): m for m in marks}
+    fixed = {m._ends for m in marks if _feedback(m, links)}
+    for mark in marks:
+        if mark._ends not in fixed:
+            settle(compiler, mark)
 
 
 def settle(compiler, mark):
-    new = _draw(mark, mark._ends, True)
-    if new is None:
+    plan = _attachment(mark, mark._ends)
+    if plan is None:
         return
+    if mark in _READS:
+        name, earlier = _READS[mark]
+        if (base := _attachment(mark, mark._ends, clips=False)) is not None:
+            _refuse(name, base[0])
+        for body in mark._ends:
+            if any(earlier is None or id(w) in earlier for p in _PLACEMENT for w in compiler.writers(body.node, p)):
+                _refuse(name, body)
+    _, shared, ends = plan
+    new = _draw(mark, shared, ends)
     # VMobject repeats the shared anchor of consecutive cubics. PathData doesn't.
     points = np.vstack((new[:1], new.reshape(-1, 4, 2)[:, 1:].reshape(-1, 2))).ravel()
     compiler.core.enroll(mark.node)
-    mark.node._authored_points = mark.node.points
     mark.node.points = tuple(X.lift(x) for x in points) if points.dtype == object else points

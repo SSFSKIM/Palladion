@@ -1149,7 +1149,6 @@ class Graph:
         self._index: dict[int, int] = {}
         self.reads: list = []  # the targets of Read leaves, in order of first use
         self._read_index: dict = {}
-        self.bindings: dict = {}  # local reads replaced by their expressions at emission
         self.tables: list[SampledTable] = []  # the tables of Sampled nodes, in order of first use
         self._table_set: set = set()
 
@@ -1163,9 +1162,6 @@ class Graph:
             if id(x) in self._index:
                 continue
             if ready:
-                if x.op == Op.Read and x.owner in self.bindings:
-                    self._index[id(x)] = self.index(lift(self.bindings[x.owner]))
-                    continue
                 self._index[id(x)] = len(self.nodes)
                 self.nodes.append(x)
                 if x.op == Op.Read and x.owner not in self._read_index:

@@ -3556,16 +3556,10 @@ class Compiler(PresenceMixin):
         `wire`'s transaction, so what it sets goes with the compile."""
         from palladion.mobject.membership import reachable
 
-        handles = reachable(list(self.s._handles) + self.s._timeline_handles())
-        paths = {}
-        for h in handles:
-            if recipe := vars(h).get("_derived_path"):
-                paths.setdefault(recipe, []).append(h)
+        for h in reachable(list(self.s._handles) + self.s._timeline_handles()):
             settle = getattr(h, "_settle_form", None)
             if settle is not None:
                 settle(self)
-        for recipe, marks in paths.items():
-            recipe.settle(self, marks, {id(h) for h in handles})
 
     def _check_following(self) -> None:
         """What the following numbers' slots refuse of the timeline, once every animation's
