@@ -387,17 +387,19 @@ class ScriptState:
         return got if got is not None and _is_handle(got) else h
 
     def _include(self, subjects):
-        """A later introduction can bring a control or a foreign updater."""
-        from palladion.mobject.membership import reachable
+        """A later introduction can bring a control or a foreign updater. Returns what
+        `subjects` reach where that holds a part of an equation with no page yet, else None."""
         from palladion.mobject.tracker import ValueTracker
 
-        for h in reachable(subjects):
+        reach, cold = _reach_uncompiled(subjects)
+        for h in reach:
             if h.node is not None:
                 self._sources[id(h.node)] = h.node
             if isinstance(h, ValueTracker):
                 self.controls[id(h.node)] = h
             if _carries_updater(h) is not None:
                 self._updater_seen = True
+        return reach if cold else None
 
     def _reads_control(self, node):
         """An implicit tracker must be reachable from an actual declaration,
@@ -565,10 +567,24 @@ class ScriptState:
         self._play = item
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
+        compiled = []
         for leaf in leaves:
             # Follow the same handles the timeline takes. A replacement
             # target can carry an updater even when only the source moves.
-            self._include(leaf.item._handles())
+            reach = self._include(leaf.item._handles())
+            if reach is None:
+                compiled.append(leaf)
+                continue
+            # The build compiles the TeX; until then nothing says which glyphs the part has.
+            mark = _Unknown(leaf.item, "moves a part of an external equation that is not compiled yet",
+                            remedy="Bind the equation with scene.materialize_tex(eq) before this play. ")
+            for h in reach:
+                for real in (h, *_owners_above(h)):
+                    self._mark(real, mark)
+        if leaves and not compiled:
+            self._answers.clear()
+            return
+        leaves = compiled
         self._slots(item, leaves)
         why = None
         acting = [leaf for leaf in leaves if not _bystander(leaf.item)]
@@ -1266,6 +1282,39 @@ def _contributors(family):
         while (x := owner_of(x)) is not None and id(x) not in seen:
             seen.add(id(x))
             yield x
+
+
+def _reach_uncompiled(handles) -> tuple[list, bool]:
+    """`membership.reachable`, but a part of an external equation that has no page yet leads to
+    its equation and is not resolved, which would ask for the page; and whether there was one."""
+    out, seen, cold = [], set(), False
+    stack = list(handles)[::-1]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        out.append(m)
+        eq = vars(m).get("_equation") if vars(m).get("_lazy") else None
+        if eq is not None and vars(eq).get("_external_tex") and not _has_page(eq):
+            cold = True
+            stack.append(eq)
+        else:
+            stack.extend(m._placed_members()[::-1])
+    return out, cold
+
+
+def _has_page(eq) -> bool:
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.tex import external
+
+    try:
+        external.page(eq)
+    except DiagnosticError as e:
+        if e.code != "UNMATERIALIZED_EXTERNAL_TEX":
+            raise
+        return False
+    return True
 
 
 def _owners_above(h) -> list:
