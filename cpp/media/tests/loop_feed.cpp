@@ -12,15 +12,23 @@
 
 namespace palladion::media::loopfeed {
 
-Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation, bool repeats) : format_(format) {
-    gpu::DeviceOptions o;
-    o.validation = validation;
-    device_ = gpu::Device::create(o, &why_);
-    if (!device_) return;
+namespace {
+LoopEncoderOptions options(const VideoFormat& format, uint32_t ring, bool repeats) {
     LoopEncoderOptions e;
     e.format = format;
     e.ring = ring;
     e.repeats = repeats;
+    return e;
+}
+}  // namespace
+
+Feeder::Feeder(const VideoFormat& format, uint32_t ring, bool validation, bool repeats)
+    : Feeder(options(format, ring, repeats), validation) {}
+Feeder::Feeder(const LoopEncoderOptions& e, bool validation) : format_(e.format) {
+    gpu::DeviceOptions o;
+    o.validation = validation;
+    device_ = gpu::Device::create(o, &why_);
+    if (!device_) return;
     encoder_ = createLoopEncoder(*device_, e, &why_);
     if (encoder_) why_.clear();
 }
@@ -123,6 +131,7 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
         out.count = f < counts.size() ? counts[f] : 1;
         position += out.count;
         out.surface = free;
+        if (f < rows.size()) out.rows = rows[f];
         if (broken.empty()) sink->commit(out);
         if (std::string why = sink->failure(); !why.empty()) break;
     }
