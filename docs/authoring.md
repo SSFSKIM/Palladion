@@ -321,7 +321,7 @@ rule = P.Underline(words)                       # under the text as it broke
 
 ## Read a plot
 
-`ax.c2p(x, y)` is the map from data to the frame. `ax.i2gp(x.value, curve)` is the point of the drawn curve at `x`, `ax.i2gc` its coordinates; both take values that move. For a mark that also moves with the whole plot, read both live: `P.Dot(ax.live.i2gp(x.value, curve.live))`. Move axes, curve and fills together, `P.VGroup(ax, curve, fill)`.
+`ax.c2p(x, y)` is the map from data to the frame. `ax.i2gp(x.value, curve)` is the point of the drawn curve at `x`, `ax.i2gc` its coordinates; both take values that move. Given one after a play, they read the plot where that play left it and all it follows, its trackers, formula and range, live. For a mark that also moves with the whole plot, read both live: `P.Dot(ax.live.i2gp(x.value, curve.live))`. Move axes, curve and fills together, `P.VGroup(ax, curve, fill)`.
 
 - Change a formula through a tracker inside one plot: `ax.plot(lambda t: k.value*t*t)`. `Transform(g, h)` morphs the drawing, and `g` still answers for the old one.
 - `ax.get_area(curve, x_range=(0, x.value))` fills. `ax.get_riemann_rectangles(curve, x_range=(0, x.value), count=4)` keeps the number of strips, `dx=` their width.
