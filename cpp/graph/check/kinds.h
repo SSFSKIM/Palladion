@@ -144,9 +144,10 @@ void register_lifetime(Registry& r);
 ///                         writes nothing outside what is needed of the view (RecordContext::needed).
 ///   g.rfold               {views: a list}: regional, a pass per step summing view k into an accumulator, in step order,
 ///                         the picture written at the last step
+///   g.rfold.4, g.rfold.8  the same with that many views a pass: a pass writes each view's term, the next sums them
 ///   g.rfold.acc           the same in one pass on the Step axis, accumulating into the picture
 ///   g.rsep, g.rpost       {gain}: input * gain + 1/8; g.rpost regional, g.rsep not
-/// `reads`: what the two folds read of each view, and state that they read (Executable::input_region).
+/// `reads`: what the folds read of each view, and state that they read (Executable::input_region).
 enum class RecycleReads : std::uint8_t {
   Whole,     // each view whole, and nothing stated
   Unstated,  // recycle_read's rectangle of each step, a pixel outside it adding nothing; and nothing stated

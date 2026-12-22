@@ -1307,7 +1307,9 @@ std::uint64_t poolFrameBytes(bool overflow, std::uint32_t scale) {
   return std::max(fp.bytes, fp.idleBytes);
 }
 TEST(SinkLoop, KeptHoldIsRevokedForAWaitingPlacement) {
-  constexpr std::uint32_t kScale = 64;
+  // The grown part is over 1 MiB, where the pool rounds a cold frame's parts by little: made again cold at what it
+  // learned, position 0's frame still fits the budget its growth needed.
+  constexpr std::uint32_t kScale = 320;
   const std::uint64_t one = poolFrameBytes(false, kScale), grown = poolFrameBytes(true, kScale);
   ASSERT_GT(one, 0u);
   ASSERT_GE(grown, 2 * one) << "the retry's growth is too small to need position 1's room";

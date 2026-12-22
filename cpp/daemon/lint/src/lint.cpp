@@ -464,7 +464,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   });
   for (const Worker& w : workers) seen.add(w.seen);
   unseen = by_line();
+  // A text never drawn whose words another text shows is there to hold a place in a layout.
+  std::set<std::string> read;
+  for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
+    if (e.text[i] >= 0 && seen.drawn[i]) read.insert(e.words(std::uint32_t(e.text[i])));
   for (const auto& [key, l] : unseen) {
+    if (const std::string words = e.words(l.first); !l.drawn && !words.empty() && read.contains(words)) continue;
     const std::string many = l.count > 1 && std::get<2>(key) < 0 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
     report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", l.first,
            e.name(l.first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);
