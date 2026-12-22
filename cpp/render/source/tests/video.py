@@ -73,9 +73,10 @@ def check_references(refs, package, distinct_runs):
         raise ValueError("reuse changed the video's pixels")
 
 
-def check_core(refs, package):
+def check_core(refs, package, distinct_runs):
     """The new core against today's renderer: the same video and device. Its pixels are its own, reported in
-    `difference` and never required to match; but its own rows must agree with each other."""
+    `difference` and never required to match; but its own rows must agree with each other. A `runs` row draws a held
+    frame once. What the scene proves equal may be less than what the keys show, never more."""
     core = [row for row in refs.values() if row["arm"] == "core"]
     today, first = refs.get("draw", core[0]), core[0]
     for row in core:
@@ -83,15 +84,22 @@ def check_core(refs, package):
             raise ValueError("device or video differs between renderers")
         if row["hash"] != first["hash"]:
             raise ValueError("the new core's settings changed its pixels")
-        if row["drawn"] != row["count"]:
-            raise ValueError("the new core left out frames")
+    every = [row for name, row in refs.items() if row["arm"] == "core" and not name.startswith("runs")]
+    if any(row["drawn"] != row["count"] for row in every):
+        raise ValueError("the new core left out frames")
+    held = [row["drawn"] for name, row in refs.items() if name.startswith("runs")]
+    if any(drawn != held[0] or drawn < distinct_runs for drawn in held):
+        raise ValueError(f"the new core drew {held} runs of equal frames; the package has {distinct_runs}")
 
 
 def default_settings():
-    """The first run's, a window of 16, the loop's planned default (twice a pool that leaves three CPUs) and beyond."""
+    """The first run's, a window of 16, the loop's default (twice a pool that leaves three CPUs) and beyond."""
     cpus = os.cpu_count() or 4
-    planned = 2 * max(2, cpus - 3)
-    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS, rate.AHEAD) for window in sorted({16, planned, 32}))]
+    return [rate.FIRST_RUN, *((cpus, window, rate.QUEUE_MS, rate.AHEAD) for window in sorted({16, *default_window(), 32}))]
+
+
+def default_window():
+    return [2 * max(3, (os.cpu_count() or 4) - 3)]
 
 
 def nodes(row, kind):
@@ -198,6 +206,10 @@ def main():
     parser.add_argument("--settings", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
                         default=default_settings(),
                         help="the new core's rows, as in rate.py (none: today's renderer alone)")
+    parser.add_argument("--runs", type=rate.setting, nargs="*", metavar="POOLxWINDOW[xQUEUE_MS[xAHEAD]]",
+                        default=[(os.cpu_count() or 4, window, rate.QUEUE_MS, rate.AHEAD) for window in default_window()],
+                        help="the new core's rows that draw a run of equal frames once, as it does by default (needs a "
+                             "--settings row)")
     parser.add_argument("--copy", action="store_true",
                         help="copy every frame into the program's memory; else read samples where the frame lies, and "
                              "copy only the last 16")
@@ -205,6 +217,8 @@ def main():
                         help="only the new core, on lavapipe: a check of the program and its stability, never a rate")
     args = parser.parse_args()
     core = rate.loop_arms("core", args.settings)
+    if core:
+        core.update(rate.loop_arms("runs", args.runs))
     rows = [*([] if args.cpu else TODAY), *core]
     if len(rows) < 2:
         parser.error("need two rows")
@@ -223,7 +237,8 @@ def main():
         path = out / f"{height}-{shot}-{row}-{mode}-{index}.json"
         if row in core:
             cmd = [BUILD / "bin/pld-source-2d", package["path"], path, *map(str, (count, width, height)), mode,
-                   "cpu" if args.cpu else "hardware", *map(str, core[row][1:])]
+                   "cpu" if args.cpu else "hardware", *map(str, core[row][1:]),
+                   "runs" if core[row][0] == "runs" else "frames"]
         else:
             cmd = [BUILD / "bin/pld-source-legacy", package["path"], path,
                    *map(str, (0, count, width, height, 1)), mode, row]
@@ -294,7 +309,7 @@ def main():
             if not args.cpu:
                 check_references({row: refs[shot][row] for row in TODAY}, package["hash"], runs(package["keys"]))
             if core:
-                check_core(refs[shot], package["hash"])
+                check_core(refs[shot], package["hash"], runs(package["keys"]))
                 print(f"{height} {shot} core against today:",
                       json.dumps(refs[shot][next(iter(core))].get("difference")), flush=True)
             print(f"{height} {shot} verified, {time.monotonic() - began:.0f} s", flush=True)

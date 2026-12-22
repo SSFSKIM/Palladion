@@ -52,7 +52,9 @@ U number(std::string_view s) {
 // published builds none. Only in the validated run.
 class Counted final : public loop::JobSource {
  public:
-  explicit Counted(std::shared_ptr<loop::JobSource> source) : source_(std::move(source)) {}
+  Counted(std::shared_ptr<loop::JobSource> source, U positions) : source_(std::move(source)) {
+    for (U p = 0, at = 0; p < positions; ++p) first_[at] = p, at += source_->frames(0, p);
+  }
   std::shared_ptr<const loop::Described> describe(U stream, U pos) override {
     auto frame = source_->describe(stream, pos);
     if (frame && frame->refusal.empty()) {
@@ -61,15 +63,19 @@ class Counted final : public loop::JobSource {
     }
     return frame;
   }
-  void delivered(U pos) {
+  U frames(U stream, U pos) const override { return source_->frames(stream, pos); }
+  void delivered(U at) {  // a frame of the stream; a run is counted at its first
+    const auto position = first_.find(at);
+    if (position == first_.end()) return;
     std::lock_guard l(m_);
-    const auto frame = frames_.extract(pos);
+    const auto frame = frames_.extract(position->second);
     if (frame && frame.mapped()->producers.overlay) builds_ += frame.mapped()->producers.overlay->counters().strip_builds;
   }
   std::uint64_t builds() const { return builds_; }
 
  private:
   std::shared_ptr<loop::JobSource> source_;
+  std::map<U, U> first_;  // the position whose run begins at a frame
   std::mutex m_;
   std::map<U, std::shared_ptr<const regions::FrameContext>> frames_;
   std::uint64_t builds_ = 0;
@@ -108,7 +114,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
          U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs, U ahead,
-         rate::Pixels* pixels) {
+         source::Positions positions, rate::Pixels* pixels) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
@@ -135,21 +141,25 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
   rate::Used used;
   std::uint64_t builds = 0;
+  U drawn = 0;  // the measured job's positions: each is drawn once
   auto submit = [&](U id, U n, rate::Capture& capture, bool measured) {
     loop::EngineJob job = base;
     job.spec.id = id;
     job.spec.window = window;
-    job.spec.streams.push_back({n, 0});
     // The warm-up draws the video's own first frames. Under another epoch, so that it leaves none of their products.
     if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), 0);
-    // Every frame a position of its own: this row times drawing, beside a renderer that is asked for every frame too.
-    job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
-                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
-                                                         source::ViewBounds::Whole, source::Positions::Frames);
+    // The warm-up draws every frame: its runs could be fewer than a job holds at once.
+    const auto packaged = std::make_shared<source::PackageSource>(
+        workers, std::move(frames), base.registry, base.preset, store,
+        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
+        measured ? positions : source::Positions::Frames);
+    job.spec.streams.push_back({packaged->positions(), 0});
+    if (measured) drawn = packaged->positions();
+    job.source = packaged;
     std::shared_ptr<Counted> counted;
-    if (verify) job.source = counted = std::make_shared<Counted>(job.source);
+    if (verify) job.source = counted = std::make_shared<Counted>(packaged, packaged->positions());
     media::LoopRawSinkOptions raw;
     raw.format = format;
     if (measured && profile)
@@ -207,13 +217,13 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const auto after = counters();
   require(!after.loadPauses, "load guard interrupted measurement");
 
-  std::string extra = ",\"row\":\"core\",\"drawn\":" + std::to_string(count) +
-                      ",\"reused\":0,\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) + used.json();
-  if (facts) extra += facts->json(count, 0);
+  std::string extra = ",\"row\":\"core\",\"drawn\":" + std::to_string(drawn) +
+                      ",\"reused\":" + std::to_string(count - drawn) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) + used.json();
+  if (facts) extra += facts->json(drawn, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
   if (pixels) extra += pixels->json();
   if (profile) times->finish(), extra += threads.json() + times->json();
-  if (nodes) extra += nodes->json(count);
+  if (nodes) extra += nodes->json(drawn);
   measured.write(output, mode, "core", scene->package_hash().hex(), device.facts().adapter, window, pool,
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
@@ -221,12 +231,14 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
 
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 7 ? argv[6] : "", executor = argc >= 8 ? argv[7] : "";
-  require((argc == 12 || argc == 13) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
-              (executor == "hardware" || executor == "cpu") && (argc == 12 || mode == "verify"),
-          "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD "
+  require((argc == 13 || argc == 14) && (mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes") &&
+              (executor == "hardware" || executor == "cpu") && (argc == 13 || mode == "verify") &&
+              (std::string_view(argv[12]) == "frames" || std::string_view(argv[12]) == "runs"),
+          "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT verify|rate|profile|passes hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD frames|runs "
           "[write:FD|compare:FD]");
   std::optional<rate::Pixels> pixels;
-  if (argc == 13) pixels.emplace(argv[12]);
+  if (argc == 14) pixels.emplace(argv[13]);
+  const auto positions = std::string_view(argv[12]) == "runs" ? source::Positions::Runs : source::Positions::Frames;
   const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]), ahead = number(argv[11]);
   require(pool && window && queueMs, "the loop needs a pool thread, a frame in flight and room on the queue");
   ir::Diagnostics diag;
@@ -254,7 +266,7 @@ int main(int argc, char** argv) try {
           "validated runs need full validation, and timed ones none");
   require(d->facts().executor == (executor == "cpu" ? gpu::Executor::Cpu : gpu::Executor::Hardware), "unexpected executor");
   try {
-    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, pixels ? &*pixels : nullptr);
+    run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, positions, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {
