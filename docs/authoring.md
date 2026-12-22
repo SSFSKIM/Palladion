@@ -64,9 +64,46 @@ The vertical axis now ends at 1 and numbers itself in finer steps. Three of the 
 - Place every form that will stand in the same area, as `rule` and `limit` here. They share one type size, and the build tells you if a later one needs less.
 - `P.Axes(within=area, names=..., numbers=True)` makes room for its own numbers and names. Draw on it only through `ax.plot` and `ax.c2p`, never through a map of your own, and everything stays on it when the range changes.
 - `P.data_range` gives round limits around lists of numbers and functions.
-- `P.LabelColumn({mark: label})` puts labels beside their marks, apart from each other, also while the marks move. `P.FadeIn(labels)` shows them all; `labels[mark]` is one label with its line.
+- `P.LabelColumn({mark: label})` puts labels beside their marks, apart from each other, also while the marks move. `P.FadeIn(labels)` shows them all; `labels[mark]` is one label with its line. To name a whole curve instead, see the next section.
 
 A stack of lines is one object: `area.place(P.Flex(first, second, direction="column", gap=.3))`. For a mark that leaves the plot, mix two maps in one expression: `mark.move_to((1 - u.value) * ax.c2p(1, v) + u.value * line.n2p(v))` flies from the axes to a number line as `u` goes from 0 to 1.
+
+## Name each curve beside itself
+
+`P.CurveLabels({curve: label}, within=ax)` puts every label beside its own curve, nearer to it than to any other, and off the other curves, the other labels and the axes' lines, numbers and names. The number beside the plot has its own area, which keeps room for the widest value it can show.
+
+```python
+import palladion as P
+from palladion import expr as X
+
+RATES = {1: "#ffd166", 2: "#74e0b8", 5: "#ff8a7a"}      # share lost per hour, and its colour
+
+scene = P.Scene(fps=30)
+page = P.Grid(width=13.2, height=7, columns=("1fr", 3.6), column_gap=.5, areas=["plot count"])
+ax = P.Axes(x_range=(0, 1), y_range=(0, 1), within=page.area("plot"), names=("hours", "share left"), numbers=True)
+u = P.ValueTracker(0)                                    # how far the curves are drawn, in hours
+curves = {k: ax.plot(lambda t, k=k: X.exp(-k * t), x_range=(0, u.value), color=color, stroke_width=5, key=f"rate{k}")
+          for k, color in RATES.items()}
+names = P.CurveLabels({curves[k]: P.MathTex(f"k={k}", font_size=36, color=color) for k, color in RATES.items()},
+                      within=ax)
+left = P.DecimalNumber(100 * X.exp(-5 * u.value), num_decimal_places=0, value_range=(0, 100), unit=r"\%", font_size=60,
+                       color=RATES[5])
+count = page.area("count").place(P.VGroup(P.Text("left", font_size=40), left).arrange(P.RIGHT), align=P.RIGHT)
+
+scene.add(ax, u, *curves.values(), count)
+scene.play(P.FadeIn(names))
+scene.play(u.animate(run_time=2, rate_func=P.linear).set_value(1))
+scene.wait(1)
+P.run(scene)
+```
+
+Add the rates 3 and 4, and draw the curves only to `set_value(.6)`: three names now stand past the ends of their curves, and the last, whose end is too close to its neighbour's, further back.
+
+- The label stands near the end of its curve; at the top of one that rises and comes down. `at="start"`, `"end"`, `"crest"` or a share of the length, and `side=P.UP`, `DOWN`, `LEFT` or `RIGHT`, say it yourself, for all the labels or by curve: `at={curves[5]: .3}`.
+- `clear_of=[arrow, note]` names what else to keep off. On a plot with no axes, give an area: `within=page.area("plot")`.
+- `names[curve]` is one label. It is in place before its curve is drawn, by `Create` or by a value as here, and it stays there. Move the plot with `P.VGroup(ax, *curves.values(), names).animate.shift(P.UP)`. A curve that bends, or moves without its label, stops the build. Name the moving end of such a curve with `P.LabelColumn`.
+- Where a label has no clear place, first the labels get smaller, down to 85%, with a warning. Then the build stops and says which label, and what is in its way.
+- A number that follows a value never leaves its area: `area.place` keeps the room of the widest value in its `value_range`, alone or in a row or stack (`P.VGroup(words, number).arrange(P.RIGHT)`). It grows away from its left edge; `edge_to_fix=P.RIGHT` keeps the right one still.
 
 ## Let one number drive the picture
 

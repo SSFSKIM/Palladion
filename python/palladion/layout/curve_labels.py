@@ -35,6 +35,8 @@ from .ink import Later, Reads, Unread, line_of, mark_of, pieces, reach_of
 
 _AT = "start", "end", "crest"
 _SIDES = {tuple(v): name for v, name in ((UP, "P.UP"), (DOWN, "P.DOWN"), (LEFT, "P.LEFT"), (RIGHT, "P.RIGHT"))}
+_STILL = ("Give a still plot of the shape as the curve, {ax.plot(shape): label} or P.ParametricFunction(shape, ...): "
+          "it need not be in the scene")
 _PLACING = "translation", "rotation", "angle", "scale", "geometry"
 
 
@@ -191,16 +193,17 @@ class _Plan:
         room, marks = self._room(reads)
         curves = []
         for k, curve in enumerate(self.curves):
-            by = self._carried(curve, self._called(k), reads)
             try:
-                runs, whole = line_of(curve, reads, _shifted(room, -by))
+                runs, whole = line_of(curve, reads, room)
             except Unread as e:
-                raise Unread(f"{self._called(k)} cannot be read before the scene plays: {e}. {self._still(k)}") from None
+                raise Unread(f"{self._called(k)} cannot be read before the scene plays: {e}. {_STILL}") from None
+            if (by := self._carried(curve, self._called(k), reads)).any():
+                runs, whole = line_of(curve, reads, _shifted(room, -by))
             if not whole:
                 raise Unread(f"{self._called(k)} does not only grow along itself as the values it follows change: it "
                              f"bends or moves, and {_named(self.labels[k])} would stay where it is. Name a point of it "
                              f"that moves with P.LabelColumn([(point, label)]), or keep the label for one of its "
-                             f"shapes: {self._still(k)}")
+                             f"shapes: {_STILL}")
             if not runs:
                 raise Unread(f"{self._called(k)} draws nothing in {self._where()}: nothing there can carry "
                              f"{_named(self.labels[k])}")
@@ -219,10 +222,6 @@ class _Plan:
             raise Unread(f"{name} was scaled, turned or bent by a play before these labels were made: make them before "
                          "that play, and animate them with the plot")
         return by[0, :2]
-
-    def _still(self, k: int) -> str:
-        return (f"Give a still plot of the shape as the curve, {{ax.plot(shape): label}} or "
-                f"P.ParametricFunction(shape, ...): it need not be in the scene")
 
     def _where(self) -> str:
         return self.within._label() if isinstance(self.within, Area) else "the axes"

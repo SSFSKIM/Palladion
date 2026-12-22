@@ -50,6 +50,18 @@ Each label stands level with its mark, or as near as a minimum gap allows (least
 
 Choosing a clear side for a single label stays with the existing `avoid`. A label riding a moving point is not in this design: one side rarely stays clear for a whole sweep.
 
+### 2b. Labels beside curves
+
+```python
+P.CurveLabels({curve: label, ...}, within=ax)
+```
+
+Asked for by the lesson trials: a projectile film searched for places by hand, and one more path broke the search. Each label stands beside its own curve, nearer to it than to any other, off everything drawn and the axes' numbers and names, near the crest or the end, on one side for the family. The search is over places along the curves, on numbers. No clear place: the labels get smaller, down to 85%, then the build stops.
+
+- **It does not use the engine's `Avoid`.** `Avoid` refuses a curve whose formula reads a value, and that is how these films draw curves; and nearer-than-any-other is not a clearance.
+- **A curve that a value draws** is known only once the timeline says how far the value goes. The places are then found at the compile, against everything the curve draws over all the values it is ever given, in no order: no evaluation of the timeline.
+- **A label does not move.** A curve that bends, or is moved or morphed without its label, stops the build while the label is on screen.
+
 ### 3. Second stage: ranges that follow a value
 
 ```python
