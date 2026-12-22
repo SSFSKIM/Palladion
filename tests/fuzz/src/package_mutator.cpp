@@ -13,8 +13,6 @@
 #include "package_sites.h"
 #include "palladion/ir/container.h"
 
-extern "C" std::size_t LLVMFuzzerMutate(std::uint8_t* data, std::size_t size, std::size_t max_size);
-
 namespace palladion::fuzz {
 namespace {
 
@@ -133,13 +131,15 @@ void resource(Rng& r, std::uint8_t* first, std::size_t n) {
 }  // namespace
 }  // namespace palladion::fuzz
 
-extern "C" std::size_t LLVMFuzzerCustomMutator(std::uint8_t* data, std::size_t size, std::size_t max_size,
+extern "C" std::size_t LLVMFuzzerCustomMutator(std::uint8_t* data, std::size_t size, std::size_t /*max_size*/,
                                                unsigned int seed) {
   using namespace palladion;
   fuzz::Rng r(seed);
   ir::Diagnostics d;
   const std::optional<ir::Container> c = ir::parse_container({data, size}, ir::Verify::Structure, d);
-  if (!c) return LLVMFuzzerMutate(data, size, max_size);
+  // Not a package any more. Bytes changed at random can turn it into one no writer makes (a list of
+  // doubles off its 8-byte boundary, which FlatBuffers' verifier lets through); they are the pldn target's.
+  if (!c) return size;
   const std::vector<fuzz::FieldSites> fields = fuzz::sites_of(data + (c->ir.data() - data));
   for (std::uint32_t k = 1 + fuzz::below(r, 4); k; --k) {
     if (!c->resources.empty() && fuzz::below(r, 8) == 0) {
