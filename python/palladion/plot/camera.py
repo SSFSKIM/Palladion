@@ -269,6 +269,10 @@ class CameraFrame:
             center = (px + k * (cx - px), py + k * (cy - py))
         return self._place(center=center, height=h * k)
 
+    def add(self, *mobjects) -> None:
+        raise NotImplementedError("camera.frame.add(mob): to hold an object where it stands on screen while the camera "
+                                  "moves, write `mob.fix_in_frame()` where it is made, and add or play it as any other")
+
     # -- the timeline ---------------------------------------------------------------------
     @property
     def animate(self) -> FrameAnimation:

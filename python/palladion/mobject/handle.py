@@ -49,6 +49,7 @@ import numpy as np
 from palladion.compat import idioms
 from palladion.core import Node
 
+from . import in_frame
 from . import manim_math as mm
 from .placement import Placement
 from . import stepping as _stepping
@@ -320,6 +321,14 @@ class Mobject(Placement, StyleMixin):
 
     def remove(self, *mobjects) -> Mobject:
         self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
+        return self
+
+    def fix_in_frame(self) -> Mobject:
+        """Holds the object where it stands on screen while the 2D camera moves and zooms (a title, a
+        counter in a corner), over the picture and for the whole scene: `title.to_corner(UL).fix_in_frame()`.
+        A group holds its members, those it takes later included. What is made about it (`Underline`,
+        `SurroundingRectangle`, `Brace`, `Flash`, `Circumscribe`) is held with it."""
+        in_frame.fix(self)
         return self
 
     def replace_submobject(self, index: int, new_submob) -> Mobject:
@@ -994,6 +1003,8 @@ _NOT_RECORDED = {
                 "animation of it is made"),
     "z_index": "z_index is not interpolated: set it before the first animation of it is made",
     "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
+                     "made, before the first animation of it is made"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
               "the label may take, and its obstacles, before the timeline names it, and to move it to another "
               "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "

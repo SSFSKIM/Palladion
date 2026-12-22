@@ -42,6 +42,8 @@ import numpy as np
 
 from palladion.core import Node
 
+from . import in_frame
+
 # An owner's node names its owner, so the chain of owners above a handle is its node's
 # parents. The link is part of the node and handle graph (a node and its owner hold each
 # other): an owner lives exactly as long as something reaches it, a member that is still
@@ -426,6 +428,8 @@ def link(parent, old: list, new: list) -> None:
             m._parents.pop(id(parent), None)
     for m in new:
         m._parents[id(parent)] = weakref.ref(parent)
+    if in_frame.held_group(parent):
+        in_frame.joined(new)
 
 
 def follow(handle) -> None:
