@@ -52,10 +52,24 @@ def test_unisolated_x_split_or_merge_has_two_arms_and_only_one_extra_copy(split,
         np.testing.assert_allclose(opacity, sorted([1., t, t, 1. - t]), atol=1e-6)
 
 
-@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)]])
+@pytest.mark.parametrize("pins", [[(-1, 0)], [(0, -1)], [(0, 0), (1, 0)], [(0, 0), (0, 0)], [(False, 0)], [(None, None)],
+                                  [(0, None), (0, 0)]])
 def test_a_pin_must_address_one_unused_part_on_each_side(pins):
     with pytest.raises(ValueError, match="term_pairs"):
         P.TransformMatchingTex(P.MathTex("x", "x"), P.MathTex("x"), term_pairs=pins)
+
+
+def test_a_part_kept_out_of_the_match_fades_in_place(release, pld_ir, tmp_path):
+    """`(0, None)`: the source's `a` fades out where it is, and the target's comes in where it stands."""
+    a, b = P.MathTex("a", "+", "b").shift(2 * P.LEFT), P.MathTex("b", "+", "a").shift(2 * P.RIGHT)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(P.TransformMatchingTex(a, b, term_pairs=[(0, None)], rate_func=linear, key="rewrite"),
+                              P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    paths = [k for k in ev.ids if k.startswith("rewrite.morph.")]
+    still = [k for k in paths if abs(midpoint(ev.points(k, 1)) - midpoint(ev.points(k, 9)))[0] < 1e-6]
+    assert len(paths) == 4 and len(still) == 2  # a out, a in; + and b travel
 
 
 def test_unmatched_target_glyphs_do_not_steal_the_source_selection(release, pld_ir, tmp_path):
