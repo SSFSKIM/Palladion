@@ -14,6 +14,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
 
@@ -60,6 +61,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   } else {
     loop::register_output_kinds(r);
     loop::register_fused_outputs(r);
+    view3d::register_raster_outputs(r);
   }
   return r.freeze();
 }

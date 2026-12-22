@@ -66,6 +66,13 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
     return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
 }
 
+// The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.
+float4 sampleShares(OverlayRec ov) {
+    const float4 q = float4(1) - ov.b;
+    const float total = q.x + q.y + q.z + q.w;
+    return total > 0.0 ? q / total : float4(0.25);
+}
+
 // A float4 prefix before the LUT supplies the linear background when there is no view.
 void contribution(View view, uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     if (view.present == 0u) {
@@ -81,9 +88,7 @@ void contribution(View view, uint2 xy, OverlayRec ov, out float4 ow, out float3 
         s = view.s.Load(int3(xy, 0)).xyz;
         return;
     }
-    float4 q = float4(1) - ov.b;
-    float total = q.x + q.y + q.z + q.w;
-    q = total > 0.0 ? q / total : float4(0.25);
+    const float4 q = sampleShares(ov);
     ow = float4(0); s = float3(0);
     for (uint j = 0; j < 4; ++j) {
         uint4 v = view.samples[(edge - 1u) * 4u + j];

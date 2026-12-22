@@ -18,6 +18,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/source/meshes.h"
@@ -159,6 +160,9 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r); };
   }
   if (mode == "old-encode" || mode == "both") parts.outputs = register_old_encode;
+  // Every view stored and read back, whatever a frame of one step could do without it.
+  if (arm.ends_with("stored"))
+    parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
   // No persistent cache. The witness binary embeds its shader pack and colour code.
   loop::EngineJob job = source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
@@ -258,6 +262,8 @@ int main(int argc, char** argv) try {
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
   const bool control = mode == "default-contraction" || mode == "old-encode" || mode == "both";
+  // stored: each view is stored, whatever a frame of one step could do without it. surface, surface-stored: the frames
+  // stay on the device, as an encoder there takes them, with no encoder running.
   const std::string_view arm = argc >= 10 ? argv[9] : "";
   const bool set = argc == 14;
   const U pool = set ? number(argv[10]) : 3, window = set ? number(argv[11]) : 3, queueMs = set ? number(argv[12]) : 4,
@@ -269,7 +275,8 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware" || control
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions"),
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" ||
+                                                                                          (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
   ir::Diagnostics diag;
