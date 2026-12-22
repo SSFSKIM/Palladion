@@ -1,5 +1,5 @@
 // What keeps a film's frames from being drawn twice, and what it costs: the same frames through the loop, with one thing
-// more in each arm. Each run's engine has learned nothing.
+// more in each arm. Each run's engine has learned nothing, and loads the meshes with its first frames.
 //   bare:   learned sizes asked for as they are, and a window that opens at the first frame's first retry
 //   spare:  the engine's own margin on learned sizes (EngineOptions::capacityMargin)
 //   window: a window that opens once the first frame is clean (Config::firstAlone), as the engine runs
@@ -34,7 +34,6 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
@@ -78,6 +77,7 @@ class Shot final : public loop::JobSource {
     data.overlay = overlay2d::FrameData::make(*description);
     data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     auto out = std::make_shared<loop::Described>();
+    out->residents = data.view->residents();
     const auto bounds = view3d::footprint(data.view);
     out->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                 std::move(data), bounds, true);
@@ -181,7 +181,7 @@ class Film {
                                                    source::ViewBounds::Swept, source::Positions::Frames);
   }
 
-  Run run(std::size_t at, bool hash, const std::shared_ptr<loop::ResidentStore>& store, Bytes residents) const {
+  Run run(std::size_t at, bool hash) const {
     const Arm& arm = arms.at(at);
     Run out;
     out.arm = at;
@@ -193,7 +193,6 @@ class Film {
     std::map<U, U> made;
     std::map<U, std::map<graph::CapacityId, Bytes>> asked;  // by position, what its own draws have shown it needs
     loop::EngineOptions options;
-    options.core.residentLimit = residents;
     options.capacityMargin = arm.margin;
     options.core.mutation = arm.rule;
     options.onInstance = [&](loop::JobId, U pos, bool, const graph::Instance& i) {
@@ -227,7 +226,7 @@ class Film {
     loop::EngineJob job = arm.base;
     job.spec.id = 1;
     job.spec.streams.push_back({count, 0});
-    job.source = source(arm.base, store);
+    job.source = source(arm.base, engine.residents());
     job.sinks.push_back(std::make_shared<Keyed>(std::move(sink), out.frames));
     start = Clock::now();
     engine.add(std::move(job));
@@ -293,17 +292,10 @@ int main(int argc, char** argv) try {
   }
   std::printf("spare %s first=%u count=%u %ux%u steps=%u adapter=%s\n", what.c_str(), film.first, film.count, film.width,
               film.height, steps, device->facts().adapter.c_str());
-  auto store = std::make_shared<source::PreloadedStore>(*device);
-  {
-    const auto preload = film.source(film.arms[0].base, store);
-    for (U i = 0; i < film.count; ++i)
-      if (const auto d = preload->describe(0, i); !d->refusal.empty()) throw std::runtime_error(d->refusal);
-  }
-  const Bytes residents = store->seal();
   std::vector<Run> runs;
-  if (!check) film.run(2, false, store, residents);  // the device's own warm-up, not counted
+  if (!check) film.run(2, false);  // the device's own warm-up, not counted
   for (U lap = 0; lap < laps; ++lap)  // four laps: every arm in every place, and after every other arm
-    for (const std::size_t arm : {0, 1, 3, 2}) runs.push_back(film.run((arm + lap) % 4, check, store, residents));
+    for (const std::size_t arm : {0, 1, 3, 2}) runs.push_back(film.run((arm + lap) % 4, check));
   U bytes = 0, keys = 0;
   for (const Run& r : runs)
     for (U k = 0; k < film.count; ++k) {

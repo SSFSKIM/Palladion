@@ -127,11 +127,12 @@ class LoopPictures final : public PicturePath {
     if (!sink) throw JobError(why);
 
     const LoopRequest::Making& by = making();
-    const auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(drawn), by.registry, by.preset, by.store,
+    if (drawn.empty()) return stats;
+    Running run(by_.q, *by_.g.device, by.engine);
+    const auto s = std::make_shared<source::PackageSource>(by_.scene(), std::move(drawn), by.registry, by.preset,
+                                                           run.engine.residents(),
                                                            graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                                                            source::ViewBounds::Whole, source::Positions::Frames);
-    if (!s->positions()) return stats;
-    Running run(by_.q, *by_.g.device, by.engine);
     by_.lap("engine");
     const loop::JobId id = run.add(by_.job_of(by, s, sink, order.many ? loop::Class::Master : loop::Class::Edit));
     while (!run.engine.wait(id, 1h)) {}
@@ -139,7 +140,7 @@ class LoopPictures final : public PicturePath {
     sink->finish();
     by_.lap("the engine's end");
     if (thrown) std::rethrow_exception(thrown);
-    if (run.engine.failure(id) != loop::Failure::None) throw JobError(run.engine.failureText(id));
+    by_.refuse_failure(run.engine, id);
     by_.refuse_on_errors();
     return stats;
   }

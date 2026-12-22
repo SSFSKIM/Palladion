@@ -12,6 +12,7 @@ code of each package's own.
 - the same packages with N5's 2D function (PALLADION_2D=coverage2d), from the same daemon: nearly the same frames, under
   keys of their own, and neither function takes a chunk of the other's;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
+- a frame whose meshes the device has no room for ends its request by their name, and the daemon draws the next one;
 - its daemon ends when it is told to, or is idle, with an encoder open;
 - --cache-write says that nothing was stored;
 - motion blur: the frames of the loop's own program at the steps and the angle that are drawn, other chunks for another
@@ -354,6 +355,12 @@ def main() -> int:
                 measured[f"{flags} against the present renderer"] = {"rms": rms, "most": int(by.max())}
             hold(pid(present) != loops and pid(env) == loops and len(epochs) == 2 and made,
                  "one build, two daemons side by side, and neither takes a chunk of the other's")
+        its, p, _ = daemon("small", PALLADION_RESIDENT_LIMIT="256")
+        full = run("render", packages["both"], "--preset", "preview", "--size", small, "--out", scratch / "full", env=its)
+        after = run("render", packages["shapes"], "--preset", "preview", "--size", small, "--out", scratch / "after", env=its)
+        hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
+             all(w in full.stderr for w in ("over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
+             f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
                   scratch / f"ends.{'mp4' if encoder else 'mkv'}")

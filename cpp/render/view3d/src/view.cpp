@@ -43,10 +43,21 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes);
         return prepare_view(*source, s, resources);
       }()) {
-  meshes_.reserve(view3d.meshes.size());
   const auto& draws = source->scene3->draws;
+  meshes_.resize(draws.size());
+  std::vector<ir::Hash> named;
+  named.reserve(draws.size());
   for (std::size_t i = 0; i < draws.size(); ++i)
-    meshes_.push_back(draws[i].kind == scene::Draw3::Kind::Mesh ? acquire_mesh(store, view3d.meshes[i], resources) : ResidentMesh{});
+    if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
+  if (named.empty()) return;
+  std::ranges::sort(named);
+  named.erase(std::ranges::unique(named).begin(), named.end());
+  residents_ = resident_meshes(store, named, resources);
+  for (std::size_t i = 0; i < draws.size(); ++i) {
+    if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
+    const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
+    meshes_[i] = {packed_mesh(residents_->layout(place)), place};
+  }
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -92,7 +103,7 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
     const std::size_t meshes = view.meshes.size();
     if (draw >= view.draw_count) return false;
     // Where a formula puts its surface is known on the GPU alone.
-    if (draw < meshes && !data->mesh(draw).entry) return false;
+    if (draw < meshes && data->source->scene3->draws[draw].kind != scene::Draw3::Kind::Mesh) return false;
     const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
     if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
     std::array<scene::Mat4, 16> clips;
@@ -534,6 +545,8 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
     use[i] = same == i ? first++ : use[same];
   }
   const U k = c.nodes.front()->params[2].u;
+  std::vector<gpu::Pin> pins;
+  if (f.residents()) pins = f.residents()->pin(c);
   for (U draw : draws) {
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
@@ -544,7 +557,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = streams + s->layout.index_offset(step);
     } else {
       const auto& mesh = f.mesh(draw);
-      const auto pin = mesh.entry->pin(c);
+      const gpu::Pin& pin = pins[mesh.place];
       if (!pin.ok()) return false;
       push.vertices = pin.address;
       push.indices = pin.address + mesh.index_offset;

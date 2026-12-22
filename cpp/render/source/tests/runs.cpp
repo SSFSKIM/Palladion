@@ -21,7 +21,6 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 
@@ -75,14 +74,10 @@ class Keyed final : public loop::Sink {
 std::vector<Frame> draw(gpu::Device& device, const loop::EngineJob& base, const std::shared_ptr<source::SceneWorkers>& workers,
                         std::int64_t first, U count, U width, U height, source::Positions positions, const char* label,
                         U& drawn, std::span<const ir::Hash> keys = {}, std::FILE* rgba = nullptr) {
-  auto store = std::make_shared<source::PreloadedStore>(device);
-  loop::EngineOptions options;
-  store->load(*workers->scene);
-  options.core.residentLimit = store->seal();
-  loop::Engine engine(device, options);
+  loop::Engine engine(device, {});
   std::vector<std::int64_t> asked(count);
   std::iota(asked.begin(), asked.end(), first);
-  auto source = std::make_shared<source::PackageSource>(workers, std::move(asked), base.registry, base.preset, store,
+  auto source = std::make_shared<source::PackageSource>(workers, std::move(asked), base.registry, base.preset, engine.residents(),
                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
                                                         source::ViewBounds::Whole, positions, keys);
   std::vector<Frame> out(count);
