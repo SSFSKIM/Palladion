@@ -241,7 +241,7 @@ class NumberLine(Line):
             _plan, = fit.plans
         if _plan is not None:
             x_range, length = _plan.terms, _plan.length + _plan.over
-            self._over = _plan.over * (_plan.high - _plan.low) / _plan.length
+            self._over = _plan.over * (x_range[1] - x_range[0]) / _plan.length
             self._ticked = _plan.ticked
         if x_range is None:
             r = current_theme().frame_x_radius
@@ -274,14 +274,12 @@ class NumberLine(Line):
         self.numbers_to_include = numbers_to_include
         self.scaling = scaling
         self._made: dict[str, int] = {}
-        super().__init__(self.x_range[0] * RIGHT, (self.x_range[1] + self._over) * RIGHT, stroke_width=stroke_width, **kwargs)
-
-        if self.length:
-            self.set_length(self.length)
+        if _plan is not None:  # at the scene's size from the start: floats lose it in large data
+            super().__init__(self.length * LEFT / 2, self.length * RIGHT / 2, stroke_width=stroke_width, **kwargs)
             self.unit_size = self.get_unit_size()
         else:
-            self.scale(self.unit_size)
-        self.center()
+            super().__init__(self.x_range[0] * RIGHT, self.x_range[1] * RIGHT, stroke_width=stroke_width, **kwargs)
+            self._size_to_length()
 
         if self.include_tip:
             self.add_tip(tip_length=self.tip_height, tip_width=self.tip_width, tip_shape=tip_shape)
@@ -325,6 +323,14 @@ class NumberLine(Line):
         return _fit.LineFit(says, [_fit.Plan(
             says, "x_range", int(up), x_range, config, bool(config["include_numbers"]) if listed is None else list(listed),
             exclude=exclude, choose=_fit.chooses(x_range), smaller="font_size=...")], area)
+
+    def _size_to_length(self) -> None:
+        if self.length:
+            self.set_length(self.length)
+            self.unit_size = self.get_unit_size()
+        else:
+            self.scale(self.unit_size)
+        self.center()
 
     def _add_planned(self, plan) -> None:
         """Adds the numbers a fit made and measured, as `self.numbers` (or `self.labels`)."""
@@ -464,7 +470,7 @@ class NumberLine(Line):
         the line wherever it now is; an expression gives a point that follows it."""
         if isinstance(number, Expr):
             number = self.scaling.inverse_function(number)
-            alpha = (number - self.x_range[0]) / (self.x_range[1] + self._over - self.x_range[0])
+            alpha = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
             return interpolate(self.get_start(), self.get_end(), alpha)
         if np.ndim(number) > 0 and (contains_expr(number) or self._moved_by_expr()):
             # Manim's shape, a row per number, each converted alone.
@@ -473,7 +479,7 @@ class NumberLine(Line):
         number = np.asarray(number)
         scalar = number.ndim == 0
         number = self.scaling.inverse_function(number)
-        alphas = (number - self.x_range[0]) / (self.x_range[1] + self._over - self.x_range[0])
+        alphas = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
         alphas = float(alphas) if scalar else np.vstack(alphas)
         return interpolate(self.get_start(), self.get_end(), alphas)
 
@@ -491,8 +497,9 @@ class NumberLine(Line):
         offset = difference(point, start) if has_expr(point) or has_expr(start) else point - start
         proportion = dot(offset, unit_vect) / np.dot(along, unit_vect)
         if isinstance(self.scaling, LinearBase):
-            end = self.scaling.function(self.x_range[1] + self._over) if self._over else self.x_max
-            return interpolate(self.x_min, end, proportion)
+            if self._over:
+                return self.x_min + proportion * (self.x_range[1] - self.x_range[0] + self._over)
+            return interpolate(self.x_min, self.x_max, proportion)
         # A scaled axis: the value drawn at that proportion, so p2n inverts n2p. (The
         # pinned Manim interpolates between the scaled ends, which on a logarithmic
         # axis is not the number drawn there.)
@@ -516,7 +523,7 @@ class NumberLine(Line):
         return float(np.linalg.norm(difference(start, end)))
 
     def get_unit_size(self) -> float:
-        return self.get_length() / (self.x_range[1] + self._over - self.x_range[0])
+        return self.get_length() / (self.x_range[1] - self.x_range[0] + self._over)
 
     def get_unit_vector(self) -> np.ndarray:
         return super().get_unit_vector() * self.unit_size

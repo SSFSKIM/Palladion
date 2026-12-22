@@ -21,6 +21,7 @@ import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -109,10 +110,10 @@ def words(label, font_size: float) -> Mobject:
     return Text(label, font_size=WORDS * font_size)
 
 
-def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers) -> AxesFit:
+def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers, units=("", "")) -> AxesFit:
     """The fit of `Axes(within=, names=, numbers=)`, each argument the x axis's and the y
     axis's. An axis's `include_numbers` and `numbers_to_include` ask for numbers as
-    `numbers=` does, which is read first."""
+    `numbers=` does, which is read first. `units` is written after each axis's numbers."""
     if area is not None:
         check_area(area, says)
         if any(v is not None for v in lengths):
@@ -131,7 +132,7 @@ def of_axes(says: str, ranges, lengths, configs, excluded, area, names, numbers)
         step = [terms[0], terms[1], 1.0 if len(terms) == 2 else terms[2]]
         length = None if area is not None else lengths[i] or (float(terms[1]) - float(terms[0])) * config.get("unit_size", 1)
         plans.append(Plan(says, f"{'xy'[i]}_range", i, step, config, wanted, exclude=excluded[i], choose=choose,
-                          length=length))
+                          length=length, unit=units[i]))
     made = [None if n is None else words(n, config.get("font_size", 36))
             for n, config in zip(_pair(names, "names", says), configs)]
     return AxesFit(says, plans, made, area)
@@ -166,20 +167,23 @@ class Plan:
     not fitted has its `length`, and its tip covers the end of its range, as Manim's does."""
 
     def __init__(self, says: str, name: str, dim: int, terms, config: dict, numbers=False, *, exclude=(),
-                 choose: bool = False, length: float | None = None, smaller: str = SMALLER):
+                 choose: bool = False, length: float | None = None, smaller: str = SMALLER, unit: str = ""):
         self.says, self.name, self.dim, self.config, self.numbers = says, name, dim, config, numbers
         self.smaller = smaller  # the keyword that makes the labels smaller, for messages
+        self.unit = unit
         self.scaling = config.get("scaling") or LinearBase()
         self.low, self.high = float(terms[0]), float(terms[1])
         if not (math.isfinite(self.low) and math.isfinite(self.high) and self.low < self.high):
             raise ValueError(f"{says}: {name}={_show(self.low, self.high)} is (low, high), with low below high")
         self.named = isinstance(numbers, Mapping)
-        self.listed = None if isinstance(numbers, bool) else sorted({float(v) for v in numbers})
-        for v in self.listed or ():
+        listed = None if isinstance(numbers, bool) else sorted({float(v) for v in numbers})
+        for v in listed or ():
             if not -1e-9 <= self.fraction(v) <= 1 + 1e-9:
                 raise ValueError(f"{says}: numbers= asks for {_num(v)}, outside {name}={_show(self.low, self.high)}: "
                                  "widen the range, or leave that number out")
-        self.exclude = {float(v) for v in exclude or ()}
+        self.exclude = {float(v) for v in (() if exclude is None else exclude)}
+        # The numbers asked for: None leaves them to the axis, an empty list asks for none.
+        self.listed = listed if listed is None or self.named else [v for v in listed if v not in self.exclude]
         self.tip = config.get("tip_height", DEFAULT_ARROW_TIP_LENGTH) if config.get("include_tip") else 0.0
         self.over = self.tip + TIP_GAP if self.tip and length is None else 0.0
         self.start, self.length = 0.0, length or 0.0
@@ -191,15 +195,15 @@ class Plan:
         if not choose:
             self.step = float(terms[2])
             self.ticks = self._clear(self._stepped())
-        elif self.listed:  # the listed values are the ticks
-            self.ticks = [float(self.scaling.inverse_function(v)) for v in self.listed]
+        elif listed:  # the listed values are the ticks
+            self.ticks = [float(self.scaling.inverse_function(v)) for v in listed]
             self.step = min(np.diff(self.ticks).tolist(), default=self.high - self.low)
         else:
             self._steps = self._round_steps()
             if not self.coarser():
                 raise ValueError(f"{says}: {name}={_show(self.low, self.high)} holds no two round values to tick: "
                                  "widen it, or give its step")
-        self.chosen = choose and not self.listed
+        self.chosen = choose and not listed
 
     def fraction(self, shown: float) -> float:
         """Where a number the axis shows stands in its range, 0 to 1."""
@@ -251,10 +255,12 @@ class Plan:
         self.labels = []
         if self.numbers is False:
             return
-        shown = self.listed or [v for v in map(float, self.scaling.function(np.array(self.ticks, dtype=float)))
-                                if v not in self.exclude]
+        shown = self.listed
+        if shown is None:
+            shown = [v for v in map(float, self.scaling.function(np.array(self.ticks, dtype=float)))
+                     if v not in self.exclude and (v or not self.unit)]
         made = [self._label(v, how) for how in [self._written(shown)] for v in shown]
-        self.labels = [label for label in made if self.listed or not covered(label)]
+        self.labels = [label for label in made if self.listed is not None or not covered(label)]
 
     def _label(self, v: float, how) -> _Label:
         """The number `v`, made as the axis's number line would, beside a line that is only
@@ -263,8 +269,9 @@ class Plan:
             from .number_line import NumberLine
 
             config = {k: c for k, c in self.config.items() if k not in _BUILT}
-            self._probe = NumberLine((self.low, self.high, 1), length=10.0, include_ticks=False, **config)
-        line, (digits, power), text = self._probe, how, _num(v)
+            bare = SimpleNamespace(terms=[self.low, self.high, 1], length=10.0, over=0.0, ticked=[], numbers=False)
+            self._probe = NumberLine(include_ticks=False, _plan=bare, **config)
+        line, (digits, power), text = self._probe, how, _num(v) + self.unit
         point = line.number_to_point(v)
         if self.named:
             given = next(m for k, m in self.numbers.items() if float(k) == v)
@@ -275,12 +282,12 @@ class Plan:
             mob, = self.scaling.get_custom_labels([v], unit_decimal_places=_places([at], 1.0))
             mob.font_size = line.font_size
         elif power is not None:
-            tex = "0" if v == 0 else rf"{Decimal(repr(v)).scaleb(-power):.{digits}f}\times 10^{{{power}}}"
+            tex = "0" if v == 0 else rf"{Decimal(repr(v)).scaleb(-power):.{digits}f}\times 10^{{{power}}}{self.unit}"
             mob = line.label_constructor(tex, font_size=line.font_size)
         else:
             mob = None
         if mob is None:
-            mob = line.get_number_mobject(v, **digits)
+            mob = line.get_number_mobject(v, **digits, **({"unit": self.unit} if self.unit else {}))
         else:
             mob.next_to(point, direction=line.label_direction, buff=line.line_to_number_buff)
         (l, b, _), (r, t, _) = (mob.get_corner(c) - point for c in (DL, UR))
@@ -337,7 +344,7 @@ class Plan:
 
     def _touching(self, a: _Label, b: _Label) -> str:
         what = f"the numbers {a.text} and {b.text} touch on an axis {self.length:.2f} long"
-        if self.listed:
+        if self.listed is not None:
             return f"{what}: list fewer, make them smaller ({self.smaller}) or give the axis more room"
         if self.chosen:
             return f"{what}, at the largest round step: make them smaller ({self.smaller}) or give the axis more room"
@@ -351,7 +358,7 @@ class Plan:
 
 
 _BUILT = ("length", "include_ticks", "include_tip", "include_numbers", "numbers_to_include",
-          "numbers_with_elongated_ticks", "exclude_origin_tick", "key")
+          "numbers_with_elongated_ticks", "exclude_origin_tick", "key", "_plan")
 
 
 def _places(shown, near: float) -> int:
