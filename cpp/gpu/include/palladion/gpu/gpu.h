@@ -143,10 +143,12 @@ constexpr uint32_t defaultReclaimIdleMs(DeviceClass) { return 600'000; }
 struct DeviceOptions {
     SyncMode sync = SyncMode::Derived;
     Mutation mutation = Mutation::None;
-    // Poison: every slot that is neither carried nor Stream, and every surface plane, is filled with `poisonPattern` at
-    // binding, and on every class a target Write that discards clears to the pattern instead. A test that runs twice
-    // with two patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and
-    // that no pass leaned on a discarded target keeping its contents.
+    // Poison: every frame-local slot that is neither carried nor Stream, and every surface plane, is filled with
+    // `poisonPattern` at binding, a product's component as a producer first binds its memory, and on every class a
+    // target Write that discards clears to the pattern instead. A test that runs twice with two patterns and gets the
+    // same bytes has shown that nothing read what it did not write (rule 3's claim), and that no pass leaned on a
+    // discarded target keeping its contents. Not covered: a producer after a failed one on the same memory. It is given
+    // no fill, since what an earlier segment settled stays, so what the failed one wrote can hide what it leaves out.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Guard: on a CPU Vulkan driver every slot and range is host memory with an unreadable page on each side (M4).

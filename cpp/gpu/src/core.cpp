@@ -1207,6 +1207,7 @@ public:
     // segments may still be running), which every later producer's dependency names beside the latest producer's
     // writes. Cleared when the component's memory is new.
     std::vector<Obligations> abandoned;
+    std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison)
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
     uint64_t generation = 0;   // counts productions begun
@@ -2273,6 +2274,11 @@ public:
         root->pool.retiring += a.bytes;
         poolRetired_ = true;
         reclaimCv_.notify_all();
+    }
+    // DeviceOptions::poison: a slot's memory, whole words of it.
+    void poisonFill(std::byte* at, uint64_t bytes) const {
+        const uint32_t pattern = opts_.poisonPattern;
+        for (uint64_t i = 0; i + 4 <= bytes; i += 4) std::memcpy(at + i, &pattern, 4);
     }
     // A lowered limit's excess (Budget::setLimit; BudgetImpl::bound), a reason to free of its own: idle chunks to their
     // free, the least recently used first, while the pool holds more than that with its started frees counted out.
@@ -4421,6 +4427,7 @@ Refusal ProductImpl::resize(size_t i, uint64_t bytes, Lineage retryOf) {
     writes[i] = {};
     readerStages[i] = 0;
     abandoned[i] = {};
+    poisoned[i] = false;
     budget_->marked();  // its exit marks the root: a second resize waiting on it is called
     dev_->leaveMaker(entry, needplan::Exit::Published, 0);
     return {};
@@ -6948,6 +6955,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             sb.cpu = pa.cpu, sb.texture = pa.texture;
                             Seed& seed = r->seeds[s];
                             seed.product = true;
+                            // Its memory's first producer alone: what a later one binds, an earlier one's segment may
+                            // have settled, and work in flight may still use.
+                            if (sd.produced && opts_.poison && sb.cpu && !std::exchange(p->poisoned[b.component], true))
+                                poisonFill(sb.cpu, pa.bytes);
                             if (sd.produced) {
                                 // What an earlier, failed production wrote, and what readers read meanwhile.
                                 seed.obligations = p->writes[b.component];
@@ -6994,10 +7005,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             sf->state_ = SurfaceState::Bound;
                             sf->finisher = {r->ledger, -1};
                             sf->finishSerial = 0;
-                            if (opts_.poison && sb.cpu) {
-                                const uint32_t pat = opts_.poisonPattern;
-                                for (uint64_t i = 0; i + 4 <= sf->allocs[b.plane].bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
-                            }
+                            if (opts_.poison && sb.cpu) poisonFill(sb.cpu, sf->allocs[b.plane].bytes);
                         } else if (sd.carried) {
                             const Kept& k = fr.kept[sd.key];
                             sb.carriedFrom = k.lastWriter;
@@ -7010,8 +7018,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.writerSeen = !k.lastWriter ||
                                               k.lastWriter.verdict() != Verdict::Pending;
                         } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
-                            const uint32_t pat = opts_.poisonPattern;
-                            for (uint64_t i = 0; i + 4 <= sb.block->bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
+                            poisonFill(sb.cpu, sb.block->bytes);
                         }
                     }
                     // The frame's kept slots are now this graph's.
@@ -8104,6 +8111,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     p->writes.resize(p->comps_.size());
     p->readerStages.resize(p->comps_.size());
     p->abandoned.resize(p->comps_.size());
+    p->poisoned.resize(p->comps_.size());
     p->memIds.resize(p->comps_.size());
     auto refuse = [&](std::string why, Refusal a) {
         p->state_ = ProductState::Refused;
