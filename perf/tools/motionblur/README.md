@@ -54,7 +54,7 @@ found or would have found (a tile that skipped its search, things that enter the
 | | 8 steps, mean | K=2+, mean | K=2+ worse in | K=2+, 8 samples a view |
 |---|---|---|---|---|
 | flight, 120 frames | 7.25 | 6.99 | 25 frames, by at most 1.3 | 2.98, never worse |
-| Classroom, 120 frames | 1.73 | 2.09 | 90 frames, mostly by 0.05 to 0.7; 114–119 by 1.8 to 2.9 | |
+| Classroom, 120 frames | 1.73 | 2.09 | 90 frames, mostly by 0.05 to 0.7; 114–119 by 1.8 to 2.9 | on 25–119, 1.27 against 1.18 with eight steps; 115–119 by 1.7 to 2.3 |
 
 - **What is left is edge smoothing.** Eight steps have 32 samples a pixel, two views 8, and where nothing moves both have
   the same four. That floor is why no arm goes below 4 on the cube. Reading between pixels also softens an edge that
