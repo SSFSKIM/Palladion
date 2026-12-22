@@ -323,9 +323,12 @@ class LoopChunks final : public ChunkPath {
     out.workers = std::make_shared<source::SceneWorkers>(std::move(scene));
     out.registry = g_.plain, out.preset = preset_, out.pipelines = pipelines;
     if (preset_->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !out.workers->formulas->surfaces().empty()) {
+      const auto start = std::chrono::steady_clock::now();
       out.registry = source::add_kernels(*g_.registry, out.workers->formulas);
       out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
       out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g_.device, pipelines.get());
+      std::fprintf(stderr, "palladiond: the formulas' %zu pipelines were ready in %.3f s\n", out.pipelines->created(),
+                   seconds_since(start));
     }
     out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
     out.window = loop::defaultWindow(out.engine.poolThreads, 1);
