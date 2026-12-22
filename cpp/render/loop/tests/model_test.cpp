@@ -426,6 +426,13 @@ TEST(Repeats, AJobCancelledInsideAChain) {
   w.jobCancels = 1;
   repeatsEnd(w, {"none;", "cancelled;"});
 }
+// A counted error closes the gate on the chain's commit, which is sent again once the error has found its owner.
+TEST(Repeats, AChainRefusedAtTheGate) {
+  WorldConfig w = repeats("gate", ".r.", 1);
+  w.jobs.push_back(job(2, 1));
+  w.submissionFaults = 1;
+  EXPECT_GT(repeatsEnd(w, {"none;none;", "incident;none;", "none;incident;", "incident;incident;"}).witness.gateRefusals, 0u);
+}
 TEST(Repeats, ADescriptionRefusedAfterAChain) { repeatsEnd(repeats("refused", ".r.rx."), {"instantiation;"}); }
 // Beside an edit that comes at any time.
 TEST(Repeats, BesideAnEdit) {
@@ -449,6 +456,9 @@ TEST(Repeats, TheFirstPositionAlone) {
   EXPECT_GT(repeatsEnd(repeatsAlone("alone-overflow", ".r.", true), {"none;"}).witness.retries, 0u);
   repeatsEnd(repeatsAlone("alone-single", ".", false), {"none;"});
   repeatsEnd(repeatsAlone("alone-all", ".rr", false), {"none;"});
+  WorldConfig w = repeatsAlone("alone-again", ".r.", false);  // with the second position asked for or not
+  w.revokes = 1;
+  repeatsEnd(w, {"none;"});
 }
 TEST(Repeats, TheConservativeScheduler) {
   WorldConfig w = repeats("conservative", ".r.");
