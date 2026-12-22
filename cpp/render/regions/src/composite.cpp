@@ -534,6 +534,16 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return run_stride(single_run_) * pixels;
 }
 
+graph::Form overlay_tiled_form() {
+  Component pixels;
+  pixels.name = "pixels";
+  pixels.kind = gpu::SlotKind::Bytes;
+  pixels.record_bytes = 16;
+  Component tiles = pixels;
+  tiles.name = "tiles";
+  return {kOverlayTiled, {pixels, tiles}, "roundHalf"};
+}
+
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;
@@ -552,6 +562,7 @@ void register_composite(graph::Registry& r, ViewReads views) {
   ids.record_bytes = 4;
   ids.memory = gpu::Memory::Readback;
   require(r.add_form({kOverlay, {overlay}, "roundHalf"}, &error));
+  require(r.add_form(overlay_tiled_form(), &error));
   require(r.add_form({kPicture, {colour}, "exact"}, &error));
   require(r.add_form({kPicking, {ids}, "exact"}, &error));
   Implementation i;
