@@ -222,6 +222,10 @@ class Engine {
   void letGoResidents();
   // The same for all that the engine keeps between jobs: the products nobody reads too. No job may be running.
   void letGoIdle();
+  // The jobs added since the last call were one request of the caller's. A later one starts from the buffer sizes that its
+  // frames and those of the two requests before it needed; not from one's that asked for more than the device could hold
+  // (`keep` false). An engine nobody tells keeps the largest it ever learned.
+  void requestEnded(bool keep);
 
   void add(EngineJob job);
   void cancel(JobId job);

@@ -2463,25 +2463,62 @@ TEST(TraceLoop, ASteadyShotAllocatesNothing) { steadyShotAllocatesNothing(false,
 TEST(TraceLoop, ASteadyShotOfRecycledViewsAllocatesNothing) { steadyShotAllocatesNothing(true, 0); }
 TEST(TraceLoop, ASteadyShotAllocatesNothingUnderASmallStore) { steadyShotAllocatesNothing(false, 4 << 20); }
 
-// A capacity's name holds no scene. So what one heavy job's frames needed is what the next three jobs start from, none of
-// their frames drawn twice, and a job after those starts as the first one did.
-TEST(TraceLoop, AJobsSizesFollowWhatTheLastJobsNeeded) {
+// A capacity's name holds no scene. So what one heavy request's frames needed is what the next three start from, none of
+// their frames drawn twice, and one after those starts as the first one did.
+TEST(TraceLoop, ARequestsSizesFollowWhatTheLastOnesNeeded) {
   ShotRig w;
   const auto job = [&](JobId id) {
     const auto frame = [id](std::uint32_t, auto...) { return "job " + std::to_string(id); };  // no product of another's
     const auto sink = w.add(id, Class::Master, 4, 1, 1, frame, frame);
     w.delivered(id, *sink, 1);
+    w.r.engine->requestEnded(true);
     return w.of(id);
   };
   const std::uint64_t light = job(1).back().charge;
-  const std::map<std::string, std::uint64_t> heavy = w.teach();
-  ASSERT_FALSE(heavy.empty());
+  ASSERT_FALSE(w.teach().empty());
+  w.r.engine->requestEnded(true);
   for (const JobId id : {10, 11, 12}) {
     const std::vector<ShotRig::Made> made = job(id);
     ASSERT_EQ(made.size(), 1u);
     EXPECT_GT(made[0].charge, light) << "job " << id;
   }
   for (const JobId id : {13, 14}) EXPECT_EQ(job(id).back().charge, light) << "job " << id;
+}
+
+// A request whose frame needs more than the frame budget ends by name. The size it learned stays in the table here, as one
+// does that fitted another scene, and keeps no later request from being drawn as on a new engine.
+TEST(TraceLoop, NoSizeLearnedBeforeKeepsARequestFromBeingDrawn) {
+  const std::uint64_t light = [] {
+    ShotRig w;
+    const auto sink = w.add(1, Class::Master, 4, 1, 1, kMoving, kStill);
+    w.delivered(1, *sink, 1);
+    return w.of(1).back().charge;
+  }();
+  gpu::DeviceOptions device;
+  device.budgets.frame = 2 * light;
+  ShotRig w(false, device);
+  std::atomic<bool> forced{false};
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+    Decision d;
+    d.overflow = !forced.exchange(true);
+    d.scale = 1 << 14;  // more for one view than the whole budget
+    return d;
+  };
+  w.add(1, Class::Master, 4, 1, 1, kMoving, kStill);
+  ASSERT_TRUE(w.r.engine->wait(1, 30s));
+  EXPECT_EQ(w.r.engine->failure(1), Failure::Impossible) << w.r.engine->failureText(1);
+  ASSERT_TRUE(w.r.engine->settle(10s));
+  w.r.engine->requestEnded(true);
+  for (const JobId id : {2, 3, 4, 5, 6}) {
+    w.asked.clear();
+    const auto own = named("job " + std::to_string(id));
+    const auto sink = w.add(id, Class::Master, 4, 1, 1, own, own);
+    w.delivered(id, *sink, 1);
+    EXPECT_EQ(w.of(id).back().charge, light) << "job " << id;
+    if (id == 2) EXPECT_GT(w.asked.front().nodes.value_or(0), 0u) << "the size learned before was not asked for first";
+    if (id == 6) EXPECT_FALSE(w.asked.front().nodes) << "and it was not forgotten";
+    w.r.engine->requestEnded(true);
+  }
 }
 
 // The charge of one frame of eight views, by what it stores: every view published (a unit each, with scratch of its own),

@@ -55,12 +55,11 @@ std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache
 #endif
 }
 
-// Other programs use the device too, and after a 4K master the engine and the device keep gigabytes that the next edit has
-// again in some 20 ms. So once nobody has asked for this long, they give it back.
-constexpr std::chrono::milliseconds kIdle = 60s;
-
-// The engine's part. A thread of its own, which the process's end does not wait for.
+// A device that nobody asked for this long trims its idle memory, sooner where the system is short of it. The engine does
+// the same with its meshes and products: until then an edit's frame finds all of it, which saves it some 40 ms. A thread of
+// its own, which the process's end does not wait for.
 void rest(LoopGpu& g) {
+  const std::chrono::milliseconds kIdle(gpu::defaultReclaimIdleMs(g.device->deviceClass()));
   for (auto next = kIdle;;) {
     std::this_thread::sleep_for(next);
     next = kIdle;
@@ -92,7 +91,6 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   // Part of a device's name. For the checks: the CPU's driver is taken only when it is asked for ("llvmpipe").
   o.adapter = setting("PALLADION_GPU_ADAPTER");
   o.pipelineCache = pipelines_folder(cache_root);
-  o.reclaimIdleMs = std::uint32_t(kIdle.count());
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -178,9 +176,14 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 }  // namespace
 
 Running::~Running() {
-  if (last_ && !engine.wait(last_, 0ms)) {
-    engine.cancel(last_);
-    settle();
+  if (last_) {
+    const bool ended = engine.wait(last_, 0ms);
+    if (!ended) engine.cancel(last_);
+    // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
+    // would be the next request's.
+    if (!ended || engine.failure(last_) != loop::Failure::None) settle();
+    const loop::Failure failure = engine.failure(last_);
+    engine.requestEnded(failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation);
   }
   by_.g.held = nullptr;
 }
@@ -288,8 +291,12 @@ loop::Engine& LoopRequest::engine() {
 
 void LoopRequest::let_go() {
   if (!g.engine) return;
+  const auto settle = [&] {
+    if (!g.engine->settle(kSettles)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+  };
+  settle();  // the last request's frames hold what they read until then
   g.engine->letGoIdle();
-  if (!g.engine->settle(kSettles)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+  settle();
   g.device->reclaim();
 }
 
