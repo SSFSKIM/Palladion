@@ -641,7 +641,51 @@ class Runner:
         J.SheetRequestAddCaptions(b, bool(frames or run))
         J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
-        payload, dt = self._job("sheet", bytes(b.Output()), (), "SheetReply")
+        return self._sheet(bytes(b.Output()))
+
+    def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None]], out: Path, preset: str,
+                       size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
+        """One captioned sheet of several packages: a cell for each frame of each `(package, hash, frames, labels)`,
+        in order. A label is its cell's caption; with None for `labels` a caption is as `sheet` has it, the cell's
+        number (from `first_cell`), frame and time."""
+        b = flatbuffers.Builder(1024)
+
+        def vector(start, items: list, prepend) -> int:
+            start(b, len(items))
+            for x in reversed(items):
+                prepend(x)
+            return b.EndVector()
+
+        made = []
+        for package, package_hash, frames, labels in parts:
+            pkg, ph = b.CreateString(str(package)), b.CreateString(package_hash)
+            fv = vector(J.SheetPartStartFramesVector, frames, b.PrependInt64)
+            if labels is not None:
+                lv = vector(J.SheetPartStartLabelsVector, [b.CreateString(x) for x in labels], b.PrependUOffsetTRelative)
+            J.SheetPartStart(b)
+            J.SheetPartAddPackage(b, pkg)
+            J.SheetPartAddPackageHash(b, ph)
+            J.SheetPartAddFrames(b, fv)
+            if labels is not None:
+                J.SheetPartAddLabels(b, lv)
+            made.append(J.SheetPartEnd(b))
+        pv = vector(J.SheetRequestStartPartsVector, made, b.PrependUOffsetTRelative)
+        sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, size)
+        J.SheetRequestStart(b)
+        J.SheetRequestAddJobsSchema(b, sid)
+        J.SheetRequestAddParts(b, pv)
+        J.SheetRequestAddSettings(b, st)
+        J.SheetRequestAddOut(b, o)
+        J.SheetRequestAddColumns(b, 4)
+        J.SheetRequestAddCellWidth(b, 480)
+        J.SheetRequestAddCache(b, cache)
+        J.SheetRequestAddCaptions(b, True)
+        J.SheetRequestAddFirstCell(b, first_cell)
+        b.Finish(J.SheetRequestEnd(b))
+        return self._sheet(bytes(b.Output()))
+
+    def _sheet(self, request: bytes) -> bool:
+        payload, dt = self._job("sheet", request, (), "SheetReply")
         r = J.SheetReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         self._record("sheet", dt, oc, {"out": (r.Out() or b"").decode(),
