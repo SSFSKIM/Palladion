@@ -89,7 +89,10 @@ class PresentChunks final : public ChunkPath {
         sink = media::createReadbackSink(*g_.device, o, &error);
       }
       if (sink && encode_sink_wrapper()) sink = encode_sink_wrapper()(std::move(sink));
-      if (!sink) throw JobError(std::string(a_.job) + ": no " + a_.sink + " sink on this device: " + error);
+      if (sink) return;
+      const std::string why = std::string(a_.job) + ": no " + a_.sink + " sink on this device: " + error;
+      if (m_.format.bits == 10) throw LoopRefusal(why, true);  // one of 8 bits may open
+      throw JobError(why);
     };
     const auto close_sink = [&] {
       const bool finished = sink->finish();

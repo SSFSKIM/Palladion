@@ -504,7 +504,7 @@ def main() -> int:
                         hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
                              f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
                 kinds = [s[:2] for s in seen.values()]
-                hold(kinds == sorted(kinds, key=[(8, "present"), (8, "loop"), (10, "loop")].index) and (8, "loop") in kinds and
+                hold(kinds == sorted(kinds, key=[(10, "present"), (8, "loop"), (10, "loop")].index) and (8, "loop") in kinds and
                      kinds[-1] == (10, "loop") and all(bool(s[2]) == (s[0] == 8) for s in seen.values()),
                      f"no room for the surfaces of 10 bits: a video of 8, and why: {seen}")
         its, p, _ = daemon("tight", PALLADION_RESIDENT_LIMIT="256")

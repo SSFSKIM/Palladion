@@ -58,7 +58,7 @@ flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& 
                                        o.shutter_angle, o.shutter_steps);
 }
 
-// Why the frame loop, the daemon's choice, does not draw a video after all; `bits`: not with 10 bits, that choice too.
+// Why the daemon's choice does not make a video after all: the frame loop, or with `bits` the 10 bits by either renderer.
 struct Refused {
   std::string why;
   bool bits = false;
@@ -242,7 +242,7 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
       return p;
     }
     if (refused.bits && bits != 8) ten = refused, bits = 8;
-    else if (renderer != "present") loop = refused, renderer = "present";
+    else if (renderer != "present") loop = refused, renderer = "present", bits = o.bits, ten = {};  // whose encoder is asked anew
     else throw DaemonError("the daemon refuses the renderer that it chose: " + refused.why);
   }
 }

@@ -59,7 +59,7 @@ struct Drawn {
   std::unique_ptr<ChunkPath> path;
   const char* by = kPresent;
   bool may_refuse = false;  // it is the loop by the daemon's choice, so what it refuses is the present renderer's
-  bool may_shorten = false;  // its 10 bits are the daemon's choice: where no encoder takes them, the loop makes it of 8
+  bool may_shorten = false;  // its 10 bits are the daemon's choice: where the encoder does not take them, it is made of 8
   std::uint32_t bits = 8;
   std::string refused;  // why the loop does not draw it, where it was asked first
 };
@@ -85,10 +85,10 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write) {
   // The frame cache is the present renderer's.
   const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kVideosByLoop && !cache_write)));
   if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
+  out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
     require_drawable(a.settings, a.package, true);
     out.by = kLoop, out.bits = a.bits;
-    out.may_shorten = chosen_here && a.bits == 10;
     // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits.
     out.may_refuse = by.empty() && !loop_alone && !deep && (overlay.empty() || overlay == ipc::kTodaysOverlay);
     try {
@@ -100,7 +100,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write) {
     }
     if (!kPresentStreamsTen) a.bits = 8;
   }
-  out.by = kPresent, out.bits = a.bits, out.may_refuse = out.may_shorten = false;
+  out.by = kPresent, out.bits = a.bits, out.may_refuse = false, out.may_shorten &= a.bits == 10;
   require_drawable(a.settings, a.package);
   try {
     out.path = present_chunks(a);
@@ -177,6 +177,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   b.add_preset_key(pk);
   b.add_width(format.width);
   b.add_height(format.height);
+  b.add_bits(std::uint8_t(drawn.bits));
   b.add_rate_num(format.rate.num);
   b.add_rate_den(format.rate.den);
   b.add_device(dev);
