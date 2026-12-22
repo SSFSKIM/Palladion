@@ -67,6 +67,11 @@ severity = "warning"
 summary = "The frame cache was asked for (--cache-write), and the renderer in use has none: the frame loop (PALLADION_FRAME_PATH=loop) neither stores nor looks up frames yet. The video is the same."
 fix = "Drop --cache-write, or unset PALLADION_FRAME_PATH to render with the frame cache."
 
+[FRAME_LOOP_REFUSED]
+severity = "warning"
+summary = "The frame loop, which draws a finished video by default, does not draw this one: its device, its preset, its encoder or something in the scene. The present renderer drew it instead, whole. The video is right; making it took longer than the frame loop would have."
+fix = "Nothing has to change. The message says what the loop refused; PALLADION_FRAME_PATH=present asks for the present renderer without the attempt."
+
 [FRAME_UNRESOLVED]
 severity = "error"
 summary = "A frame descriptor names no frame of the scene: its anchor is no generated clip's key, or the index it reaches (an index as given, or a clip's solved start or end plus the offset) is outside the scene's frames. It is never clamped."

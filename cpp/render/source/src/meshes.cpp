@@ -25,7 +25,11 @@ loop::ResidentAnswer PreloadedStore::request(const loop::ResidentRequest& r) {
   const auto key = std::tuple(r.key.content, r.key.layout, r.key.version);
   if (const auto it = entries_.find(key); it != entries_.end()) return {it->second, {}};
   const auto refuse = [&](const std::string& why) { return loop::ResidentAnswer{nullptr, r.label + ": " + why}; };
-  if (sealed_) return refuse("not preloaded");
+  const auto failed = [&](const std::string& why) {
+    failed_ = true;
+    return refuse(why);
+  };
+  if (sealed_) return failed("not preloaded");
   auto e = std::make_shared<Entry>();
   e->id = r.key;
   e->layout = r.measure();
@@ -44,21 +48,21 @@ loop::ResidentAnswer PreloadedStore::request(const loop::ResidentRequest& r) {
   }
   if (std::byte* dst = e->range->cpu()) {
     r.write({dst, e->layout.bytes});
-    if (!e->range->publish()) return refuse("publish failed");
+    if (!e->range->publish()) return failed("publish failed");
   } else {
     const auto copy = device_.stage(e->range);
     if (copy->bytes().size() != e->layout.bytes) return no_room("its upload: " + copy->refusal());
     r.write(copy->bytes());
-    if (!copy->commit()) return refuse("commit failed");
+    if (!copy->commit()) return failed("commit failed");
     // Each copy settles before the next allocation, so one staging range at a time is enough.
     try {
       const auto done = device_.wait(device_.flushUploads());
-      if (done.outcome != gpu::Outcome::Completed || !done.incidents.empty()) return refuse("upload failed");
+      if (done.outcome != gpu::Outcome::Completed || !done.incidents.empty()) return failed("upload failed");
     } catch (const gpu::SubmissionFailed& ex) {
-      return refuse(ex.what());
+      return failed(ex.what());
     }
   }
-  if (e->range->state() != gpu::RangeState::Published) return refuse("upload not clean");
+  if (e->range->state() != gpu::RangeState::Published) return failed("upload not clean");
   entries_.emplace(key, e);
   return {e, {}};
 }
@@ -89,7 +93,10 @@ void PreloadedStore::load(const scene::OpenedScene& scene) {
 std::uint64_t PreloadedStore::seal() {
   sealed_ = true;
   const auto done = device_.wait(device_.flushUploads());
-  if (done.outcome != gpu::Outcome::Completed) throw std::runtime_error("the meshes' uploads failed");
+  if (done.outcome != gpu::Outcome::Completed) {
+    failed_ = true;
+    throw std::runtime_error("the meshes' uploads failed");
+  }
   const gpu::Budget& budget = device_.residentBudget();
   if (budget.used() >= budget.limit()) throw std::runtime_error("the meshes leave nothing of the device's budget for them");
   return budget.limit() - budget.used();
