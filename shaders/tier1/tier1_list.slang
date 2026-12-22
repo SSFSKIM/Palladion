@@ -33,11 +33,17 @@ struct Acc {
     float3 S;
     float T;
     uint front;  // the frontmost layer with alpha > 0: its key (draw << 16 | sub-element), or kNoDraw
+#ifdef VIEW_GLASS
+    float near;  // and its depth
+#endif
 };
 
 Acc emptyAcc() {
     Acc a;
     a.O = float3(0); a.W = 0; a.S = float3(0); a.T = 1.0; a.front = kNoDraw;
+#ifdef VIEW_GLASS
+    a.near = 0.0;
+#endif
     return a;
 }
 
@@ -52,6 +58,9 @@ void under(inout Acc acc, Frag f) {
         acc.S += acc.T * c;
         acc.W += acc.T * alpha;
     }
+#ifdef VIEW_GLASS
+    if (acc.front == kNoDraw && alpha > 0.0) acc.near = f.z;
+#endif
     if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
     acc.T *= 1.0 - alpha;
 }

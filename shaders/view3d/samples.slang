@@ -1,6 +1,6 @@
 // The resolve of an opaque view with four threads a pixel, one a sample, eight pixels to a group: Apple's, where
 // pixels.slang's one thread a pixel has not been timed.
-groupshared uint groupWords[8 * 20];
+groupshared uint groupWords[8 * kPixelWords];
 #include "resolve_store.slang"
 
 void resolveGroup(uint2 gid, uint lane, uint width) {
@@ -9,9 +9,9 @@ void resolveGroup(uint2 gid, uint lane, uint width) {
     // One owner per pixel even if subgroups are partial. Every thread reaches the barrier, including padding.
     const bool ours = uint(p.x) < width;
     uint front = kNoDraw;
-    if (ours) front = finishSample(localPixel * 20, p, s, emptyAcc(), 0);
+    if (ours) front = finishSample(localPixel * kPixelWords, p, s, emptyAcc(), 0);
     GroupMemoryBarrierWithGroupSync();
-    if (ours && s == 0) finishPixel(localPixel * 20, p, front);
+    if (ours && s == 0) finishPixel(localPixel * kPixelWords, p, front);
 }
 
 [shader("compute")]

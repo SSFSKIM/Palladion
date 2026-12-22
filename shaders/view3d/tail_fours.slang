@@ -1,5 +1,6 @@
 #define VIEW_RESOLVE
 #include "tier1_list.slang"
+#include "resolve_pixel.slang"
 // Lists of nine to 32 links, four pixels to a group and eight threads to each. Walking a list is one load after another,
 // so a group spends most of its time waiting, and four lists wait together. The four samples of a pixel nearly always see
 // its fragments in one order: they are sorted once, by sample 0, and a sample is sorted again only where a neighbour in
@@ -7,14 +8,13 @@
 //
 // firstRow is the page's tickets and width the first one's place in words. The true width lives in step.
 static const uint kLinks = 32, kPixels = 4, kThreads = 8;
-groupshared uint groupWords[20 * kPixels];           // resolve_store.slang's
+groupshared uint groupWords[kPixelWords * kPixels];  // resolve_store.slang's
 groupshared uint groupNode[kLinks * kPixels];        // the walk's nodes; then a fragment's coverage
 groupshared uint groupDepth[4 * kLinks * kPixels];   // a fragment's depth at each sample
 groupshared uint groupId[kLinks * kPixels], groupRg[kLinks * kPixels], groupBa[kLinks * kPixels];
 groupshared uint groupOrder[kLinks * kPixels];       // from the front: one more than a fragment's place, 0 past the end
 groupshared uint groupCount[kPixels];
 groupshared uint groupWrong[32];                     // a thread's samples that the order is wrong for
-#include "resolve_pixel.slang"
 #include "resolve_store.slang"
 #include "fours_order.slang"
 
@@ -75,7 +75,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (folds && (mine >> thread & 1u) == 0) {
         Acc acc = emptyAcc();
         const uint layers = foldOrder(start, count, thread, acc);
-        front = finishSample(20 * local, p, thread, acc, layers);
+        front = finishSample(kPixelWords * local, p, thread, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();
     if (any != 0)
@@ -86,9 +86,9 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (again && folds && thread == s) {
                 Acc acc = emptyAcc();
                 const uint layers = foldOrder(start, count, s, acc);
-                front = finishSample(20 * local, p, s, acc, layers);
+                front = finishSample(kPixelWords * local, p, s, acc, layers);
             }
             GroupMemoryBarrierWithGroupSync();
         }
-    if (thread == 0 && count != 0) finishPixel(20 * local, p, front);
+    if (thread == 0 && count != 0) finishPixel(kPixelWords * local, p, front);
 }

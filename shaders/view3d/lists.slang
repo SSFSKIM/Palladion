@@ -1,6 +1,6 @@
 // The pixels with a list of at most eight links, from their queue: a thread a sample, eight pixels to a group. firstRow
 // is the page's tickets and width the first one's place in words, as tail.slang's.
-groupshared uint groupWords[8 * 20];
+groupshared uint groupWords[8 * kPixelWords];
 #include "resolve_store.slang"
 
 [shader("compute")]
@@ -20,8 +20,8 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         bool cut;
         const uint layers = compositeList(head, s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);
-        front = finishSample(20u * local, p, s, acc, layers);
+        front = finishSample(kPixelWords * local, p, s, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (head != 0u && s == 0u) finishPixel(20u * local, p, front);
+    if (head != 0u && s == 0u) finishPixel(kPixelWords * local, p, front);
 }

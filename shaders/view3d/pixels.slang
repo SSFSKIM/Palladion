@@ -6,17 +6,6 @@
 
 static const uint kTilesPerRow = 64u;  // abi.h's
 
-void resolvePixel(int2 p) {
-    uint4 words[4];
-    uint front = kNoDraw;
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-        Acc acc = emptyAcc();
-        words[s] = endSample(acc, p, s);
-        if (s == 0) front = acc.front;
-    }
-    storePixel(words, p, front);
-}
-
 #ifdef VIEW_OPAQUE_ONLY
 void visit(int2 p, bool ours, uint lane) {
     if (ours) resolvePixel(p);
@@ -82,12 +71,8 @@ void visit(int2 p, bool ours, uint lane) {
     } else {
         ticket = tailTicket(queues, work - 1u);
     }
-    // Defined placeholders, also on a condemned attempt, until the ticket's one group writes the final values.
-    gRes.outOW.Store(p, float4(0));
-    gRes.outS.Store(p, float4(0));
-    gRes.outEdge.Store(p, 0u);
-    if (gRes.entities != nullptr) gRes.outEntity.Store(p, 0u);
-    gRes.outDepth.Store(p, 0.0);
+    // Also on a condemned attempt, until the ticket's one group writes the final values.
+    storeNothing(p);
     if (!bumpRefused(ticket)) putTicket(gRes.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, gRes.heads[pixel]);
 }
 #endif

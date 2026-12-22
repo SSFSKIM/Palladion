@@ -28,6 +28,11 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 
+# The glass of a view, for a node that draws its own (glass_step.h).
+set(_glass_deps pld_view3d pld_view3d_control_shaders pld_gpu_testkit pld_gpu_trace)
+pld_test(pld_view3d_glass_test SOURCES tests/glass_test.cpp DEPS ${_glass_deps})
+pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_glass_deps} LABELS gpu)
+
 # Only test executables link the RHI. Even CPU preparation by
 # Tier1Pass needs a validated native device. Run explicitly, not in CPU ctest.
 add_executable(pld-view3d-compare tests/compare.cpp)

@@ -1,5 +1,6 @@
+#ifndef VIEW_GLASS  // whose are resolve_glass.slang's
 // Four owners finish their stacks in parallel, then a workgroup barrier
-// precedes the sample-zero owner's combine. Use the same 20-word layout
+// precedes the sample-zero owner's combine. Use the same layout of kPixelWords
 // and sample order whether this group owns one pixel or eight.
 uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
     Acc acc = a;
@@ -20,3 +21,4 @@ void finishPixel(uint start, int2 p, uint front) {
     if (most > 0) gRes.report->layers.max(most);
     storePixel(words, p, front);
 }
+#endif

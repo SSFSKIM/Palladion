@@ -20,12 +20,14 @@ ParameterBlock<BuildParams> gBuild;
 // Whether a translucent sample at depth zs of draw `draw` lies in front of the opaque surface at
 // that sample: nearer (reversed Z: greater), or at equal depth the later draw (snapshot.fbs: at equal
 // depth the later draw is in front). The one comparison between the two kinds of surface: the
-// resolve puts the opaque surface behind every fragment the build kept.
+// resolve puts the opaque surface behind every fragment the build kept. Which draw the opaque one is of
+// is read only where the depths do not tell: at equal ones, and at 0, which is also where there is none.
 bool inFrontOfOpaque(float zs, uint draw, int2 p, int s) {
-    uint od = loadMS(gBuild.opaqueDraw, p, s);
-    if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);
+    if (zs > zo) return true;
+    if (zs < zo && zo > 0.0) return false;
+    uint od = loadMS(gBuild.opaqueDraw, p, s);
+    return od == 0u || (zs == zo && draw + 1u > od);
 }
 
 // The samples of `coverage` at pixel p where a fragment of `draw` with depth plane dp is in front of

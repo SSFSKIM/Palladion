@@ -41,3 +41,30 @@ void csEncode(uint3 t : SV_DispatchThreadID) {
     [ForceUnroll] for (uint j = 0; j < 4; ++j) g.pixels[g.size.x * g.size.y + i * 4 + j] = bits[j];
     g.pixels[i] = code(p.r) | (code(p.g) << 8) | (code(p.b) << 16) | 0xff000000u;
 }
+
+// What a view's glass is (view3d/glass_step.h), ten words a pixel: light, display, the draw, the depth.
+struct GlassArgs {
+    uint* words;
+    uint2 size;
+    uint linear;  // whether display is written
+    uint pad;
+    DescriptorHandle<Texture2D<float4>> light;
+    DescriptorHandle<Texture2D<float4>> display;
+    DescriptorHandle<Texture2D<uint>> draw;
+    DescriptorHandle<Texture2D<float>> near;
+};
+[[vk::push_constant]] ConstantBuffer<GlassArgs> gGlass;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlass(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= gGlass.size)) return;
+    const int3 p = int3(t.xy, 0);
+    uint* to = gGlass.words + 10u * (t.y * gGlass.size.x + t.x);
+    const uint4 light = asuint(gGlass.light.Load(p));
+    uint4 display = uint4(0u);
+    if (gGlass.linear != 0u) display = asuint(gGlass.display.Load(p));
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) { to[j] = light[j]; to[4 + j] = display[j]; }
+    to[8] = gGlass.draw.Load(p);
+    to[9] = asuint(gGlass.near.Load(p));
+}

@@ -58,7 +58,13 @@ import palladion.gpu.bump;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
+    emit("draw_code", (here / "draw_code.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
+    # The views of engine.shutter: one target, the draw's number in its alpha.
+    coded = replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;")
+    coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
+    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
@@ -66,6 +72,8 @@ import palladion.gpu.bump;
     def variants(name, text):
         emit(f"view_{name}", text)
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+        # Over view_coded's raster (view3d/glass_step.h).
+        emit(f"view_glass_{name}", "#define VIEW_COUNT_LINKS\n#define VIEW_CODED_OPAQUE\n" + text)
 
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
@@ -88,6 +96,7 @@ import palladion.gpu.bump;
     countRequest(gBuild.heads + pixels, uint(p.y) * gScene.step.size.x + uint(p.x));
 #endif
     uint idx = takeNode();""")
+    abuf = replace(abuf, "loadMS(gBuild.opaqueDraw, p, s)", "opaqueDrawAt(p, s)")
     abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
@@ -110,7 +119,7 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
-    for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
+    for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store", "resolve_glass",
                  "pixels", "lists", "samples"):
         emit(name, (here / f"{name}.slang").read_text())
     shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
@@ -118,12 +127,16 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     lists = shallow + '#include "lists.slang"\n'
     emit("view_shallow", "#define VIEW_RESOLVE\n" + lists)
+    emit("view_glass_shallow", "#define VIEW_RESOLVE\n#define VIEW_GLASS\n" + lists)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_tail_parallel32", (here / "tail_fours.slang").read_text())
+        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
+    fours = (here / "tail_fours.slang").read_text()
+    emit("view_tail_parallel32", fours)
+    emit("view_glass_tail_parallel32", "#define VIEW_GLASS\n" + fours)
 
 
 if __name__ == "__main__":

@@ -13,9 +13,11 @@ struct PoolLimits {
   bool apple;
   std::array<bool, 4> demanded{};
 
-  static PoolLimits for_view(const graph::SizeContext& c, bool apple) {
-    PoolLimits limits{A(c.width) * c.height, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple};
-    for (unsigned k = 0; k < 4; ++k) limits.demanded[k] = c.demanded(2 + k);
+  static PoolLimits for_view(const graph::SizeContext& c, bool apple) { return of(c, apple, A(c.width) * c.height, 2); }
+  /// Of a view of so many pixels whose four classes are the fragment's capacities from `tails` on.
+  static PoolLimits of(const graph::SizeContext& c, bool apple, A pixels, unsigned tails) {
+    PoolLimits limits{pixels, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple};
+    for (unsigned k = 0; k < 4; ++k) limits.demanded[k] = c.demanded(tails + k);
     return limits;
   }
 
