@@ -11,7 +11,7 @@ name = "n4-view3d-foldgroup"
 hosts = ["mac", "l4"]
 needs = ["n4-view3d-foldgroup-build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-foldgroup "$PALLADION_ARTIFACTS" foldgroup'
-timeout = 15
+timeout = 20
 
 [[job]]
 name = "n4-view3d-foldgroup-time"
@@ -19,4 +19,4 @@ hosts = ["mac", "l4"]
 needs = ["n4-view3d-foldgroup"]
 timed = true
 run = 'tools/measure --quiet-gpu bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-foldgroup "$PALLADION_ARTIFACTS" foldgroup-time'
-timeout = 15
+timeout = 20

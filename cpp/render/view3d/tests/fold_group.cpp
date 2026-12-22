@@ -1,7 +1,8 @@
-// Trial: how many shutter steps' views should one pass of the fold add? W-3d's frame 317 at eight steps with only its
-// opaque draws, under its moving camera, so every tile folds. Today's fold keeps one view and writes its run out after
-// every step; folding 2, 4 or 8 views in a pass keeps the run in registers between them but needs that many views at
-// once. The groups read stored views here (the graph recycles one view at a time), so their memory is estimated below.
+// Trial: how many shutter steps' views should one pass of the fold add? W-3d's frame 317 at eight steps. Today's fold
+// keeps one view and writes its run out after every step; folding 2, 4 or 8 views in a pass keeps the run in registers
+// between them but needs that many views at once: the groups read stored views (the graph recycles one at a time).
+// Under the moving camera every tile folds. Under a fixed one, only models moving, today's fold passes over the tiles
+// where nothing moves and asks the six middle views for the rest alone; a group folds the frame and draws all of it.
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -124,15 +125,26 @@ void register_overlay(Registry& r, const scene::FrameDescription& desc) {
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-std::shared_ptr<const scene::FrameDescription> shot(const perf::w3d::Workload& w, bool ink) {
+struct Shot {
+  const char* name;
+  bool fixed_camera = false, transparent = false, ink = false;
+};
+
+std::shared_ptr<const scene::FrameDescription> describe(const perf::w3d::Workload& w, const Shot& shot) {
   const auto bytes = w.snapshot(317);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
-  if (!ink) {
+  if (shot.fixed_camera) {
+    snap->view->steps.resize(1);
+    for (auto& card : snap->tier1->cards) card->plane.resize(1);
+  }
+  if (!shot.ink) {
     snap->overlay->steps.resize(1);
     snap->overlay->steps.front()->draws.clear();
   }
-  std::erase_if(snap->tier1->draws, [](const auto& d) { return d->translucent; });
-  snap->tier1->cards.clear();
+  if (!shot.transparent) {
+    std::erase_if(snap->tier1->draws, [](const auto& d) { return d->translucent; });
+    snap->tier1->cards.clear();
+  }
   flatbuffers::FlatBufferBuilder fb;
   fb.ForceDefaults(true);
   fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
@@ -140,10 +152,19 @@ std::shared_ptr<const scene::FrameDescription> shot(const perf::w3d::Workload& w
   return scene::describe_snapshot(std::span(fb.GetBufferPointer(), fb.GetSize()), diagnostics);
 }
 
+// No group: today's fold over recycled views. `skip` gives it the bounds of what moves.
+struct Arm {
+  const char* name;
+  U group = 0;
+  bool skip = false;
+};
+
 struct Sample {
+  bool overflowed = false;  // the pools are learned now: run it again
   std::vector<std::pair<std::string, A>> passes;  // in submission order, adjacent work of one name together
   A whole = 0, span = 0;
   A reserved = 0;          // the whole frame's
+  double active = 1, box = 1;  // the shares of the frame that the middle steps fold, and that their views draw
   std::vector<U> capture;  // 20 bytes a pixel, where asked for
 };
 
@@ -190,15 +211,16 @@ std::vector<std::pair<U, std::string>> bracket(Instance& inst, const gpu::Device
 }
 
 void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<const scene::FrameDescription>& desc,
-         const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, U width, U height, U group,
-         bool capture, Sample& out) {
+         const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, U width, U height, const Arm& arm,
+         bool capture, LocalCapacityTable& capacities, Sample& out) {
+  const U group = arm.group;
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_view3d(r, group ? ViewStorage::Stored : ViewStorage::Recyclable);
   if (group) regions::register_grouped_composite(r, group);
-  else regions::register_composite(r);
+  else regions::register_composite(r, arm.skip ? regions::ViewReads::ActiveTiles : regions::ViewReads::Whole);
   ASSERT_NO_FATAL_FAILURE(register_overlay(r, *desc));
   ASSERT_NO_FATAL_FAILURE(register_sink(r, capture));
   const auto registry = r.freeze();
@@ -221,12 +243,11 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   LocalResolver resolver(d, d.derivedBudget());
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   // Warm pools: about what this frame asks for at any size, measured at 4K (12.0M links and 0.18M
-  // edges on 8.3M pixels, 0.54M tickets). A miss fails the run rather than timing a retry.
-  LocalCapacityTable capacities;
+  // edges on 8.3M pixels, 0.54M tickets). A miss runs the frame again rather than timing a retry.
   const std::string impl = view_implementation(d.deviceClass(), CountLinks::Granted);
   const A pixels = A(width) * height;
   const bool small = pixels < 1'000'000;  // smaller pixels, more triangle edges in each
-  for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
+  if (!capacities.size()) for (auto [role, n] : {std::pair{"nodes", pixels * (small ? 8 : 2)}, {"edges", pixels / (small ? 1 : 8)}, {"tail32", pixels / 4},
                          {"tail128", small ? pixels / 8 : 4096}})
     capacities.learn({"engine.view3d", impl, role, resolved->key}, std::string_view(role) == "nodes" ? pixels / 4 : n);
   regions::Producers data;
@@ -234,8 +255,8 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
     regions::WorkerScope scope(nullptr, &shapes);
     data.view = std::make_shared<const FrameData>(desc, s, resources, meshes);
   }
-  const regions::FrameContext frame(desc, s, resources, data, {}, true);  // as the package source asks
-  ASSERT_FALSE(frame.local());
+  const regions::FrameContext frame(desc, s, resources, data, arm.skip ? footprint(data.view) : regions::Footprint{}, true);
+  ASSERT_EQ(frame.local(), arm.skip);
   ASSERT_EQ(frame.single_run(), desc->overlay.size() <= 1);
   InstanceContext ctx;
   ctx.graph = &*built.graph;
@@ -256,7 +277,11 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), 8u);
   ASSERT_EQ(u.recycling.views, group ? 0u : 8u) << (u.recycling.declined.empty() ? "" : u.recycling.declined);
+  ASSERT_EQ(std::ranges::count(u.needed, NeededInput::Verdict::Granted, &NeededInput::verdict), arm.skip ? 6 : 0);
   out.reserved = u.reservation.total();
+  const auto box = frame.middle_bounds();
+  out.active = arm.skip ? double(frame.active()) * 64 / (double(width) * height) : 1;
+  out.box = double(box.x1 - box.x0) * (box.y1 - box.y0) / (double(width) * height);
   auto a = testing::serial_admit(d, u.reservation);
   ASSERT_TRUE(a.frame) << a.what;
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
@@ -276,7 +301,11 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
       }
       if (std::ranges::find(u.judged, event.segment(), &std::ranges::range_value_t<decltype(u.judged)>::segment) == u.judged.end()) return;
       const auto verdict = judge(*inst.instance, 0, event.segment(), *rec);
-      EXPECT_TRUE(trace || !(verdict.retry || verdict.reject)) << "the pools do not fit this frame";  // no kernel, no report
+      if (!trace && (verdict.retry || verdict.reject)) {  // a trace runs no kernel and reports nothing
+        EXPECT_FALSE(verdict.stray);
+        out.overflowed = true;
+        for (const auto& [i, n] : std::span(verdict.demands).first(verdict.count)) capacities.learn(inst.instance->capacities.at(i), n);
+      }
       judged = true;
     });
     const auto serial = d.submit(refs);
@@ -300,9 +329,12 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
   ASSERT_EQ(d.errorCount(), 0u);
 }
 
-// The first arm is today's fold over recycled views; the groups follow, 1 among them so that the trial's own
-// overheads (its table of views, its whole-frame dispatch) are seen apart from what grouping saves.
-constexpr U groups[] = {0, 1, 2, 4, 8};
+// The pixels of a shot's first arm are the reference for the others. Group 1 shows the trial's own overheads (its table
+// of views, its whole-frame dispatch) apart from what grouping saves.
+constexpr Arm moving[] = {{"today"}, {"group1", 1}, {"group2", 2}, {"group4", 4}, {"group8", 8}};
+constexpr Arm fixed[] = {{"today"}, {"today_skip", 0, true}, {"group4", 4}, {"group8", 8}};
+constexpr Shot shots[] = {{"moving_opaque"}, {"moving_opaque_ink", false, false, true},
+                          {"fixed_opaque", true}, {"fixed_transparent", true, true}};
 
 void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
   const perf::w3d::Workload workload({.frames = 417});
@@ -311,23 +343,37 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
   ShapeCache shapes;
   const bool full = timed || (!trace && d.facts().executor == gpu::Executor::Hardware);
   const std::array<std::pair<U, U>, 2> sizes{full ? std::pair{1920u, 1080u} : std::pair{256u, 144u}, {3840u, 2160u}};
-  for (bool ink : {false, true}) {
-    const auto desc = shot(workload, ink);
+  for (const auto& shot : shots) {
+    const auto desc = describe(workload, shot);
     ASSERT_TRUE(desc);
-    ASSERT_EQ(desc->view->steps.size(), 8u);
-    ASSERT_EQ(desc->overlay.size(), ink ? 8u : 1u);
+    ASSERT_EQ(desc->view->steps.size(), shot.fixed_camera ? 1u : 8u);
+    ASSERT_EQ(desc->overlay.size(), shot.ink ? 8u : 1u);
+    const std::span<const Arm> arms = shot.fixed_camera ? std::span<const Arm>(fixed) : moving;
     for (auto [width, height] : std::span(sizes).first(full ? 2 : 1)) {
-      SCOPED_TRACE(::testing::Message() << "ink " << ink << " height " << height);
-      std::array<std::map<std::string, std::vector<double>>, std::size(groups)> seen;
-      std::array<A, std::size(groups)> reserved{};
+      SCOPED_TRACE(::testing::Message() << shot.name << " height " << height);
+      std::vector<std::map<std::string, std::vector<double>>> seen(arms.size());
+      std::vector<Sample> last(arms.size());
       std::vector<U> expected;
-      const U rounds = timed ? 16 : 1;
-      for (U round = 0; round < rounds; ++round) for (U i = 0; i < std::size(groups); ++i) {
-        const U arm = round % 2 ? U(std::size(groups)) - 1 - i : i;
-        SCOPED_TRACE(::testing::Message() << "group " << groups[arm]);
+      LocalCapacityTable capacities;  // every arm's: each has the same pools to clear and to alias
+      auto once = [&](const Arm& arm, Sample& f) {
+        SCOPED_TRACE(arm.name);
+        U tries = 0;
+        do {
+          ASSERT_LT(tries++, 8u) << "the pools never fit this frame";
+          f = {};
+          ASSERT_NO_FATAL_FAILURE(run(d, trace, desc, resources, meshes, shapes, width, height, arm, !timed, capacities, f));
+        } while (f.overflowed);
+      };
+      if (timed) for (const auto& arm : arms) {  // learn before the first sample
         Sample f;
-        ASSERT_NO_FATAL_FAILURE(run(d, trace, desc, resources, meshes, shapes, width, height, groups[arm], !timed, f));
-        reserved[arm] = f.reserved;
+        ASSERT_NO_FATAL_FAILURE(once(arm, f));
+      }
+      const U rounds = timed ? 16 : 1;
+      for (U round = 0; round < rounds; ++round) for (U i = 0; i < arms.size(); ++i) {
+        const U arm = round % 2 ? U(arms.size()) - 1 - i : i;
+        SCOPED_TRACE(arms[arm].name);
+        Sample f;
+        ASSERT_NO_FATAL_FAILURE(once(arms[arm], f));
         if (!timed && !trace) {
           // Every linear word and packed code, against today's fold.
           if (!arm) {
@@ -338,24 +384,23 @@ void fold_group(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timed) {
             ASSERT_EQ(std::memcmp(f.capture.data(), expected.data(), expected.size() * 4), 0);
           }
         }
-        if (!timed) continue;
         std::map<std::string, A> sum;
         for (const auto& [pass, ns] : f.passes) sum[pass] += ns;
         sum["whole"] = f.whole;
-        for (const auto& [pass, ns] : sum) seen[arm][pass].push_back(double(ns) / 1e6);
+        if (timed) for (const auto& [pass, ns] : sum) seen[arm][pass].push_back(double(ns) / 1e6);
+        f.capture.clear();
+        last[arm] = std::move(f);
       }
-      // What a graph that recycled its views a group at a time would reserve: this arm without the views it need not hold.
-      const A view = (reserved[1] - reserved[0]) / 7;
-      for (U arm = 0; arm < std::size(groups); ++arm) {
-        const auto name = groups[arm] ? "group" + std::to_string(groups[arm]) : std::string("today");
-        const A recycled = reserved[arm] - (groups[arm] ? 8 - groups[arm] : 0) * view;
-        std::cout << "fold_group overlay=" << (ink ? "changes" : "none") << " size=" << width << "x" << height << " arm=" << name
-                  << " pass=memory reserved_bytes=" << reserved[arm] << " if_recycled_bytes=" << recycled << "\n";
+      for (U arm = 0; arm < arms.size(); ++arm) {
+        auto row = [&]() -> std::ostream& {
+          return std::cout << "fold_group shot=" << shot.name << " size=" << width << "x" << height << " arm=" << arms[arm].name;
+        };
+        row() << " pass=memory reserved_bytes=" << last[arm].reserved << " active_share=" << last[arm].active
+              << " box_share=" << last[arm].box << "\n";
         for (auto& [pass, v] : seen[arm]) {
           std::ranges::sort(v);
-          std::cout << "fold_group overlay=" << (ink ? "changes" : "none") << " size=" << width << "x" << height << " arm=" << name
-                    << " pass=" << pass << " n=" << v.size() << " median_ms=" << v[v.size() / 2] << " min_ms=" << v.front()
-                    << " max_ms=" << v.back() << "\n";
+          row() << " pass=" << pass << " n=" << v.size() << " median_ms=" << v[v.size() / 2] << " min_ms=" << v.front()
+                << " max_ms=" << v.back() << "\n";
         }
       }
     }
