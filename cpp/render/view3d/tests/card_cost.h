@@ -197,7 +197,7 @@ void prepare_cost(const Description& desc, const schema::PresetSettingsT& settin
     U changed = 0;
     for (size_t i = 0; i < tier1.size(); ++i) changed += std::memcmp(&tier1[i], &p.glyphs[i], sizeof(CardGlyph)) != 0;
     if (scene == Cards::Small) ASSERT_EQ(changed, tier1.size());
-    if (scene == Cards::Wide) ASSERT_EQ(changed, 0u);
+    if (scene == Cards::Wide || scene == Cards::Labels) ASSERT_EQ(changed, 0u);  // identical GPU work
     std::cout << "cardPrepare frame=" << frame << " cards=" << names[int(scene)] << " lap=" << lap
               << " glyphs=" << tier1.size() << " changed=" << changed;
     if (timed) std::cout << " prepare_ns=" << prepare_ns << " cover_ns=" << cover_ns;

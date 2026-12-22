@@ -475,17 +475,26 @@ TEST(View3dPrepare, RetainsTightRotatedSupportAndRejectsUnsafeRasterCancellation
       {0, 1, 1, 1, 4}, {{offset-1022, .25f}, {offset+1022, .25f}, {offset+1022, 1}, {offset-1022, 1}}));
   shifted.transform = {1, 1, -1, 1, -offset, -offset};
   b.card({identity}, RadiometricDomain::DisplayReferred, {shifted}, 3);
+  // The same line sheared: its padding is half a unit short in y. The
+  // plane's box would again cover the viewport.
+  line.transform = {1, 1, 0, 1, 0, 0};
+  b.card({identity}, RadiometricDomain::DisplayReferred, {line}, 4);
   b.overlay_step({});
   const auto desc = b.finish();
   ASSERT_FALSE(scene::validate_description(*desc, s.shutter_steps).has_errors());
   const auto before = detail::prepare_tier1(*desc, s, {});
   const auto upload = prepare_view(*desc, s, {}).glyphs;
-  ASSERT_EQ(upload.size(), 3u);
+  ASSERT_EQ(upload.size(), 4u);
   for (size_t i : {0u, 1u})
     EXPECT_EQ(std::memcmp(&upload[i], &before.glyphs[i], sizeof(CardGlyph)), 0) << i;
   EXPECT_EQ(upload[2].xfe[0], 0.f);
   EXPECT_EQ(upload[2].box[0], -1024.f);
   EXPECT_EQ(upload[2].box[3], 1024.f);
+  EXPECT_EQ(upload[3].xf[1], 1.f);
+  EXPECT_FLOAT_EQ(before.glyphs[3].box[1], -1.5f);
+  EXPECT_FLOAT_EQ(upload[3].box[1], -2.f);
+  EXPECT_FLOAT_EQ(upload[3].box[3], 3.f);
+  EXPECT_LT(upload[3].box[2] - upload[3].box[0], 2051.f);
 }
 
 TEST(View3dPrepare, RefusesUnsupportedGeometryAndMissingCardResources) {

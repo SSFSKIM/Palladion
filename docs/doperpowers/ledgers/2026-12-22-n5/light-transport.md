@@ -18,7 +18,9 @@ after Tier 1's records are complete:
    displacement the filter needs anywhere on the card, the card keeps its glyphs to the byte.
 2. **Otherwise one box per mark, for all steps.** The quad does not depend on the step: the card
    moves through its matrix. Bound the path's controls in the card's plane once, take the largest
-   displacement over the steps, round outward. A mark whose own quad has room still keeps it.
+   displacement over the steps, round outward. A turned or sheared mark is bounded in its path's
+   axes too: it keeps its own quad where that has room, else takes the smaller of the two boxes, so
+   a long line never grows to the size of the viewport.
 3. **Upload is untouched.** Every step copies the same prepared glyphs, as before the fix.
 
 Lit cards interpolate world position and read the path transform's handedness, so they keep their
