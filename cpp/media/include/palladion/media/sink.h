@@ -97,9 +97,22 @@ enum class SinkFault : uint8_t {
     TakeBackBeforeRelease,
 };
 
+// Some of a hardware sink's frames, in a file of their own.
+struct StreamPart {
+    uint64_t frames = 0;
+    std::string output;
+};
+
 struct HardwareSinkOptions {
     VideoFormat format;
     std::string output;               // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
+    // In place of `output`: the frames in parts, in order, from one encoder session. Each part is an HEVC elementary
+    // stream (Annex B) that decodes alone: it opens with the parameter sets and a key frame no frame before it is
+    // needed for. finish() may come at the end of any part, and fails inside one.
+    std::vector<StreamPart> parts;
+    // Told of each part, by index and in order, once its file is whole and closed: every frame of it was delivered with
+    // its GPU work completed. On the thread that collects the bitstream; it must not call into the sink or the device.
+    std::function<void(size_t part)> written;
     std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
     uint32_t keyframeInterval = 0;    // frames between key frames (0: two seconds)
     // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]. The sink has one setting for every session it

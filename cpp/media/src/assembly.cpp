@@ -95,7 +95,37 @@ RunResult parametersOf(const std::string& ffprobe, const std::string& file) {
                          "stream=codec_name,width,height,pix_fmt,extradata_hash", "-of", "csv=p=0", "file:" + file});
 }
 
+// The same of an elementary stream, whose parameter sets are its first bytes: no process per chunk. Empty when the
+// file does not open with them.
+std::string parameterSetsOf(const std::string& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string b(4096, '\0');
+    in.read(b.data(), std::streamsize(b.size()));
+    b.resize(size_t(in.gcount()));
+    // Up to the start code of the first NAL unit that is not a VPS, SPS or PPS (32 to 34).
+    static constexpr char kStart[] = "\0\0\1";
+    int seen = 0;
+    for (size_t at = b.find(kStart, 0, 3); at != std::string::npos && at + 3 < b.size(); at = b.find(kStart, at + 3, 3)) {
+        const int type = (static_cast<unsigned char>(b[at + 3]) >> 1) & 63;
+        if (type >= 32 && type <= 34) seen |= 1 << (type - 32);
+        else if (type < 32) return seen == 7 ? b.substr(0, at) : std::string();
+    }
+    return {};
+}
+
 bool sameParameters(const AssemblyRequest& q, bool* hevc, std::string* error) {
+    if (fs::path(q.chunks[0]).extension() == ".hevc") {
+        const std::string first = parameterSetsOf(q.chunks[0]);
+        for (const std::string& c : q.chunks) {
+            const std::string p = parameterSetsOf(c);
+            if (p.empty()) return fail(error, "chunk " + c + " cannot be read: it does not open with HEVC parameter sets");
+            if (p != first)
+                return fail(error, "chunk " + c + " was encoded with other parameters than " + q.chunks[0] +
+                                       ", so they cannot be joined without encoding again");
+        }
+        *hevc = true;
+        return true;
+    }
     std::vector<RunResult> r(q.chunks.size());
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
@@ -115,7 +145,7 @@ bool sameParameters(const AssemblyRequest& q, bool* hevc, std::string* error) {
     return true;
 }
 
-// Reads back what was written: every frame at n / rate, and the sound as long as the mix.
+// Reads back what was written: every frame at n / rate, and the sound as long as it was mixed.
 bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std::string* error) {
     const RunResult v = run(q.ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries",
                                         "packet=pts_time,duration_time", "-of", "csv=p=0", "file:" + file});
@@ -140,7 +170,7 @@ bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std
     if (std::fabs(last - double(n) * q.rate.den / q.rate.num) > 2 * tolerance)
         return fail(error, "the assembled file's picture ends at " + std::to_string(last) + " s, not at " +
                                std::to_string(double(n) * q.rate.den / q.rate.num));
-    if (!q.audio) return true;
+    if (q.sound.empty()) return true;
     const RunResult a = run(q.ffprobe, {"-v", "error", "-select_streams", "a:0", "-show_entries",
                                         matroska ? "packet=pts_time,duration_time" : "stream=start_time,duration", "-of",
                                         "csv=p=0", "file:" + file});
@@ -160,7 +190,7 @@ bool check(const AssemblyRequest& q, const std::string& file, bool matroska, std
     } else if (std::sscanf(a.out.c_str(), "%lf,%lf", &start, &length) != 2) {
         length = -1;
     }
-    const double want = double(q.audio->frames()) / kMixRate;
+    const double want = double(q.soundSamples) / kMixRate;
     if (a.status != 0 || std::fabs(start) > 0.001 || std::fabs(length - want) > 0.001)
         return fail(error, "the assembled file's sound runs from " + std::to_string(start) + " to " +
                                std::to_string(length) + " s, not from 0 to " + std::to_string(want));
@@ -232,6 +262,27 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     return true;
 }
 
+bool encodeSound(const Mix& m, const std::string& output, std::string* error, const std::string& ffmpeg) {
+    const bool flac = fs::path(output).extension() == ".mka";
+    std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
+                                     "-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
+                                     m.channels == 1 ? "mono" : "stereo", "-i", "pipe:0"};
+    // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
+    // ffmpeg's own up-mix would take 3 dB off it.
+    if (m.channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
+    if (flac) args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32", "-f", "matroska"});
+    else args.insert(args.end(), {"-c:a", "aac", "-b:a", "192k", "-f", "mp4"});
+    args.push_back("file:" + output);
+    std::string why;
+    std::unique_ptr<ChildProcess> child = ChildProcess::start(ffmpeg, args, &why);
+    if (!child) return fail(error, "ffmpeg cannot be started: " + why);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(m.samples.data());
+    const size_t size = m.samples.size() * sizeof(float), step = size_t(1) << 20;
+    for (size_t i = 0; i < size; i += step)
+        if (!child->write({bytes + i, bytes + std::min(size, i + step)})) break;  // close() says why
+    return child->close() || fail(error, "encoding the sound failed: " + child->diagnostics());
+}
+
 bool assemble(const AssemblyRequest& q, std::string* error) {
     const fs::path out(q.output);
     const bool matroska = out.extension() == ".mkv";
@@ -255,28 +306,22 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
     }
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror",
                                      "-f", "concat", "-safe", "0", "-i", list.path.string()};
-    if (q.audio)
-        args.insert(args.end(), {"-f", "f32le", "-ar", std::to_string(kMixRate), "-ch_layout",
-                                 q.audio->channels == 1 ? "mono" : "stereo", "-i", "pipe:0"});
+    if (!q.sound.empty()) args.insert(args.end(), {"-i", "file:" + q.sound});
     // Packet n's time from its index alone, in whatever clock the chunks' container gave the stream: the chunks' own
     // lengths, rounded in Matroska, never add up. It holds because no chunk reorders frames.
     const auto at = [&](const std::string& n) {
         return "round(" + n + "*" + std::to_string(q.rate.den) + "/" + std::to_string(q.rate.num) + "/TB)";
     };
     args.insert(args.end(), {"-map", "0:v:0", "-c:v", "copy", "-bsf:v", "setts=pts='" + at("N") + "':dts='" + at("N") +
-                                                                            "':duration='" + at("(N+1)") + "-" + at("N") + "'"});
-    if (q.audio) {
-        args.insert(args.end(), {"-map", "1:a:0"});
-        // Two channels always: the one-channel form is what some players put on one side only. The one is copied, where
-        // ffmpeg's own up-mix would take 3 dB off it.
-        if (q.audio->channels == 1) args.insert(args.end(), {"-af", "pan=stereo|c0=c0|c1=c0"});
-        if (matroska) args.insert(args.end(), {"-c:a", "flac", "-sample_fmt", "s32"});
-        else args.insert(args.end(), {"-c:a", "aac", "-b:a", "192k"});
-    }
+                                                                            "':duration='" + at("(N+1)") + "-" + at("N") + "'" +
+                                                                            (hevc ? "," + hevcMetadataFilter() : "")});
+    if (hevc)
+        for (const std::string& a : ffmpegTagArgs()) args.push_back(a);
+    if (!q.sound.empty()) args.insert(args.end(), {"-map", "1:a:0", "-c:a", "copy"});
     if (matroska) {
         args.insert(args.end(), {"-f", "matroska"});
     } else {
-        // 'hvc1': the parameter sets once, in the header, the form Apple's players take. The colour tags are the chunks'.
+        // 'hvc1': the parameter sets once, in the header, the form Apple's players take.
         if (hevc) args.insert(args.end(), {"-tag:v:0", "hvc1"});
         args.insert(args.end(), {"-video_track_timescale", std::to_string(q.rate.num), "-movflags", "+faststart", "-f",
                                  "mp4"});
@@ -286,12 +331,6 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
     std::string why;
     std::unique_ptr<ChildProcess> child = ChildProcess::start(q.ffmpeg, args, &why);
     if (!child) return fail(error, "ffmpeg cannot be started: " + why);
-    if (q.audio) {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(q.audio->samples.data());
-        const size_t size = q.audio->samples.size() * sizeof(float), step = size_t(1) << 20;
-        for (size_t i = 0; i < size; i += step)
-            if (!child->write({bytes + i, bytes + std::min(size, i + step)})) break;  // close() says why
-    }
     if (!child->close()) return fail(error, "joining the video failed: " + child->diagnostics());
     if (!check(q, file.path.string(), matroska, error)) return false;
     std::error_code ec;

@@ -12,7 +12,12 @@ target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_D
 pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp PUBLIC_DEPS pld_media_io)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
-set(_media_sources src/convert.cpp src/readback.cpp src/sink.cpp)
+# Chunks and the store they are kept in (C7): the plan, the keys and the entries on disk, for the daemon that encodes
+# them and the client that joins them.
+pld_library(pld_media_chunks SOURCES src/chunks.cpp src/store.cpp PUBLIC_DEPS pld_ir pld_media_io)
+target_compile_options(pld_media_chunks PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+set(_media_sources src/convert.cpp src/output.cpp src/readback.cpp src/sink.cpp)
 if(APPLE)
   list(APPEND _media_sources src/vt_sink.mm)
 endif()
@@ -44,6 +49,8 @@ pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 # ffmpeg and read back.
 pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
   DEPS pld_media_assembly)
+
+pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp DEPS pld_media_chunks)
 
 # encode-check (FD12's standing gate) and the GPU tests: run by the encode-check job (ci/jobs.d/k7.toml) through
 # tests/run_encode_check.sh, one process per backend under its validation. Not a ctest: it needs a GPU, its validation

@@ -1,0 +1,138 @@
+// Where chunks are cut, and what an edit leaves of them (C7 D7, D8).
+#include "palladion/media/chunks.h"
+
+#include <gtest/gtest.h>
+
+#include <map>
+#include <numeric>
+#include <random>
+
+using namespace palladion::media;
+using palladion::ir::Hash;
+
+namespace {
+
+// A video as beats: beat i's frames are its own, whatever stands before it.
+struct Beat {
+    int id;
+    int64_t frames;
+};
+struct Video {
+    std::vector<Hash> keys;
+    std::vector<int64_t> boundaries;
+};
+Video video(const std::vector<Beat>& beats) {
+    Video v;
+    for (const Beat& b : beats) {
+        v.boundaries.push_back(int64_t(v.keys.size()));
+        for (int64_t f = 0; f < b.frames; ++f) {
+            const int64_t what[2] = {b.id, f};
+            v.keys.push_back(palladion::ir::blake3({reinterpret_cast<const uint8_t*>(what), sizeof what}));
+        }
+    }
+    v.boundaries.push_back(int64_t(v.keys.size()));
+    return v;
+}
+std::vector<ChunkRange> plan(const Video& v, const CutRule& r = {}) { return chunkRanges(v.keys, v.boundaries, r); }
+std::vector<Hash> keysOf(const Video& v) {
+    std::vector<Hash> out;
+    for (const ChunkRange& c : plan(v))
+        out.push_back(chunkKey("s", {}, std::span(v.keys).subspan(size_t(c.first), size_t(c.count))));
+    return out;
+}
+// The frames of `b` in chunks `a` has not.
+int64_t encodedAgain(const Video& a, const Video& b) {
+    std::map<Hash, int> had;
+    for (const Hash& k : keysOf(a)) had[k] = 1;
+    int64_t n = 0;
+    for (const ChunkRange& c : plan(b))
+        if (!had.count(chunkKey("s", {}, std::span(b.keys).subspan(size_t(c.first), size_t(c.count))))) n += c.count;
+    return n;
+}
+std::vector<Beat> beats(int count, int64_t shortest, int64_t longest, unsigned seed) {
+    std::mt19937 rng(seed);
+    std::vector<Beat> out;
+    for (int i = 0; i < count; ++i) out.push_back({i, shortest + int64_t(rng() % unsigned(longest - shortest + 1))});
+    return out;
+}
+
+}  // namespace
+
+TEST(Chunks, CoverEveryFrameOnceAndAreBounded) {
+    const CutRule r;
+    for (const auto& [low, high] : {std::pair{3, 20}, {30, 200}, {150, 3000}}) {
+        const Video v = video(beats(200, low, high, 7));
+        int64_t at = 0;
+        const std::vector<ChunkRange> p = plan(v);
+        for (const ChunkRange& c : p) {
+            EXPECT_EQ(c.first, at);
+            EXPECT_GT(c.count, 0);
+            EXPECT_LE(c.count, r.longest * 3 / 2);
+            at += c.count;
+        }
+        EXPECT_EQ(at, int64_t(v.keys.size()));
+    }
+    EXPECT_TRUE(plan({}).empty());
+    EXPECT_EQ(plan(video({{1, 1}})), (std::vector<ChunkRange>{{0, 1}}));
+}
+
+TEST(Chunks, SparseBeatsAreCutAtEveryOneAndLongOnesDivided) {
+    EXPECT_EQ(plan(video({{1, 200}, {2, 300}, {3, 1000}, {4, 121}})),
+              (std::vector<ChunkRange>{{0, 200}, {200, 300}, {500, 480}, {980, 520}, {1500, 121}}));
+}
+
+// A2's first fixture: a frame more or fewer in an early beat, and nothing after it is another chunk.
+TEST(Chunks, AFrameInsertedOrDeletedEarlyChangesOnlyItsChunk) {
+    std::vector<Beat> b = beats(100, 130, 400, 3);
+    const Video before = video(b);
+    for (int64_t by : {1, -1}) {
+        std::vector<Beat> edited = b;
+        edited[2].frames += by;
+        EXPECT_LE(encodedAgain(before, video(edited)), CutRule{}.longest * 3 / 2) << by;
+    }
+}
+
+// Beats too dense to cut at every one (4 to 30 frames): one that grows or shrinks, by a frame or by many, and one
+// that changes, leave the cuts a few windows away where they were.
+TEST(Chunks, AnEditAmongDenseBeatsStaysLocal) {
+    const CutRule r;
+    for (unsigned seed = 0; seed < 40; ++seed) {
+        const std::vector<Beat> b = beats(800, 4, 30, seed);
+        const Video before = video(b);
+        for (int64_t by : {1, -1, 45, -3, 700}) {
+            std::vector<Beat> edited = b;
+            edited[20].frames += by;
+            const Video after = video(edited);
+            EXPECT_LE(encodedAgain(before, after), 8 * r.window + std::max<int64_t>(by, 0)) << seed << " " << by;
+        }
+        std::vector<Beat> other = b;
+        other[400].id = 100000;
+        EXPECT_LE(encodedAgain(before, video(other)), 8 * r.window) << seed;
+    }
+}
+
+TEST(Chunks, EqualKeysCutAtTheEarliest) {
+    // The same still at every boundary, 50 frames apart.
+    Video v;
+    v.keys.assign(400, Hash{});
+    for (int64_t f = 0; f < 400; f += 50) v.boundaries.push_back(f);
+    EXPECT_EQ(plan(v), (std::vector<ChunkRange>{{0, 50}, {50, 350}}));
+}
+
+TEST(Chunks, TheKeyIsOfTheSettingsThePresetAndTheFramesInOrder) {
+    const Video v = video({{1, 3}});
+    const std::span<const Hash> k = v.keys;
+    const Hash a = chunkKey("x", {}, k);
+    EXPECT_EQ(a, chunkKey("x", {}, k));
+    EXPECT_NE(a, chunkKey("y", {}, k));
+    EXPECT_NE(a, chunkKey("x", v.keys[0], k));
+    EXPECT_NE(a, chunkKey("x", {}, k.first(2)));
+    const std::vector<Hash> swapped = {v.keys[1], v.keys[0], v.keys[2]};
+    EXPECT_NE(a, chunkKey("x", {}, swapped));
+}
+
+TEST(Chunks, TheRuleFollowsTheRate) {
+    EXPECT_EQ(CutRule::at({60, 1}).window, 120);
+    EXPECT_EQ(CutRule::at({30000, 1001}).window, 60);
+    EXPECT_EQ(CutRule::at({30000, 1001}).longest, 240);
+}

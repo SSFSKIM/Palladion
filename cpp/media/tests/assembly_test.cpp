@@ -133,7 +133,9 @@ TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
         q.chunks = {chunk(std::string("a") + ext, 0, 100, "60", mkv ? kFfv1 : kMpeg4),
                     chunk(std::string("b") + ext, 100, 80, "60", mkv ? kFfv1 : kMpeg4)};
         q.frames = 180;
-        q.audio = &m;
+        q.sound = at(mkv ? "s.mka" : "s.m4a");
+        q.soundSamples = m.frames();
+        ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
         q.output = at(std::string("out") + ext);
         ASSERT_TRUE(assemble(q, &error)) << error;
         const std::vector<float> s = sound(q.output);
@@ -251,7 +253,9 @@ TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
     q.chunks = {chunk("a.mp4", 0, 1024, "30000/1001", kMpeg4)};
     q.frames = 1024;
     q.rate = {30000, 1001};
-    q.audio = &m;
+    q.sound = at("s.m4a");
+    q.soundSamples = m.frames();
+    ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
     q.output = at("out.mp4");
     ASSERT_TRUE(assemble(q, &error)) << error;
     EXPECT_NEAR(double(loudest(sound(q.output), 0, m.frames())), 1606405, 1);

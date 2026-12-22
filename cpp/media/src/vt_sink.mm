@@ -4,6 +4,7 @@
 
 #include "convert.h"
 #include "mux.h"
+#include "output.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/testing.h"
 
@@ -123,7 +124,7 @@ public:
             fail("the encoder session has no pixel-buffer pool");
             return;
         }
-        mux_ = startMp4Muxer(o.ffmpeg, f, o.output, &error_);
+        out_ = BitstreamOutput::open(o, &error_);
     }
 
     ~VtSink() override {
@@ -281,10 +282,7 @@ public:
             // surfaces go back.
             VTCompressionSessionInvalidate(session_);
         }
-        if (mux_) {
-            const bool exited = mux_->close();
-            if (!exited) fail(mux_->diagnostics());
-        }
+        if (out_ && !out_->close()) fail(out_->diagnostics());
         {
             std::lock_guard lock(m_);
             if (error_.empty() && stats_.frames != submitted_)
@@ -448,9 +446,10 @@ private:
     }
 
     void deliver(CVPixelBufferRef pb, uint64_t frame) {
+        NSDictionary* key = out_->startsPart(frame) ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame : @YES} : nil;
         const OSStatus s = VTCompressionSessionEncodeFrame(session_, pb, pts(frame),
                                                            CMTimeMake(o_.format.rate.den, int32_t(o_.format.rate.num)),
-                                                           nullptr, reinterpret_cast<void*>(uintptr_t(frame)), nullptr);
+                                                           (__bridge CFDictionaryRef)key, reinterpret_cast<void*>(uintptr_t(frame)), nullptr);
         CVPixelBufferRelease(pb);  // the encoder holds it while it reads it; then the pool has it back
         if (s != noErr) fail(status("VTCompressionSessionEncodeFrame", s));
         std::lock_guard lock(m_);
@@ -493,7 +492,7 @@ private:
             return;
         }
         const size_t bytes = annexB.size();
-        if (mux_ && !mux_->write(std::move(annexB))) fail("the muxer stopped reading: " + mux_->diagnostics());
+        if (out_ && !out_->write(std::move(annexB))) fail("the output failed: " + out_->diagnostics());
         std::lock_guard lock(m_);
         ++stats_.frames;
         stats_.bitstreamBytes += bytes;
@@ -527,7 +526,7 @@ private:
     CVPixelBufferPoolRef pool_ = nullptr;  // the session's
     CFStringRef primaries_ = nullptr, transfer_ = nullptr, matrix_ = nullptr;
     std::vector<CFStringRef> keys_;  // the compression properties set on the session, in order
-    std::unique_ptr<ChildProcess> mux_;
+    std::unique_ptr<BitstreamOutput> out_;
     std::unordered_map<uint32_t, Surface> surfaces_;  // by IOSurfaceID; recording thread only
     std::unordered_map<uint32_t, Surface> evicted_;   // taken back in the open encoder, destroyed once it is submitted
     Open open_, deferred_;

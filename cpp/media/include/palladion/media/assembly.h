@@ -45,18 +45,25 @@ struct Mix {
 bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions&, Mix* out, std::string* error,
          const std::string& ffmpeg = pinnedTool("ffmpeg"));
 
+// Encodes a mix as the sound track assemble() copies: `output` ends in .m4a (AAC, for an .mp4) or .mka (FLAC, for an
+// .mkv). Always two channels.
+bool encodeSound(const Mix&, const std::string& output, std::string* error,
+                 const std::string& ffmpeg = pinnedTool("ffmpeg"));
+
 struct AssemblyRequest {
     // The encoded chunks in order, each closed (its first frame a key frame, nothing in it referring outside it, its
-    // frames in presentation order) and of one codec, size and set of codec parameters: MP4 or Matroska.
+    // frames in presentation order) and of one codec, size and set of codec parameters: MP4, Matroska, or an HEVC
+    // elementary stream (.hevc), which gets kVideoTags.
     std::vector<std::string> chunks;
     uint64_t frames = 0;          // of all of them together
     Rate rate;
-    const Mix* audio = nullptr;   // null: no audio track
-    std::string output;           // .mp4 (AAC) or .mkv (FLAC); written beside it and renamed over it at the end
+    std::string sound;            // encodeSound's; empty: no audio track
+    uint64_t soundSamples = 0;    // its length at 48 kHz (Mix::frames)
+    std::string output;           // .mp4 or .mkv; written beside it and renamed over it at the end
     std::string ffmpeg = pinnedTool("ffmpeg"), ffprobe = pinnedTool("ffprobe");
 };
 
-// Joins the chunks and the mix into `output`. Frame n is stamped n / rate, whatever the chunks' own clocks say (in
+// Joins the chunks and the sound into `output`. Frame n is stamped n / rate, whatever the chunks' own clocks say (in
 // Matroska to its 1 ms). The file is read back before it takes its name: the frame count, every timestamp and the
 // audio's length must be what was asked. False, with the reason and `output` as it was, otherwise.
 bool assemble(const AssemblyRequest&, std::string* error);

@@ -3,7 +3,7 @@
 // newer driver accepts). On Linux NVENC runs in synchronous mode: a bitstream is collected with a blocking lock, in
 // encode order. The hand-off contract is in palladion/media/sink.h.
 #include "convert.h"
-#include "mux.h"
+#include "output.h"
 #include "palladion/media/sink.h"
 
 #include <ffnvcodec/dynlink_loader.h>
@@ -28,7 +28,7 @@ public:
             return;
         }
         if (!open()) return;
-        mux_ = startMp4Muxer(o.ffmpeg, o.format, o.output, &error_);
+        out_ = BitstreamOutput::open(o, &error_);
     }
     ~NvencSink() override {
         if (!finished_) finish();
@@ -103,7 +103,7 @@ public:
             nv("nvEncEncodePicture (end of stream)", fl_.nvEncEncodePicture(enc_, &eos));
             pop();
         }
-        if (mux_ && !mux_->close()) fail(mux_->diagnostics());
+        if (out_ && !out_->close()) fail(out_->diagnostics());
         if (ok() && stats_.frames != next_)
             fail("the encoder returned " + std::to_string(stats_.frames) + " of " + std::to_string(next_) + " frames");
         // NVENC and CUDA let go of every buffer (whatever is still queued after a failure completes or is abandoned
@@ -322,6 +322,7 @@ private:
             pp.outputBitstream = f.slot->bitstream;
             pp.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
             pp.inputTimeStamp = f.frame;
+            if (out_->startsPart(f.frame)) pp.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
             ok = nv("nvEncEncodePicture", fl_.nvEncEncodePicture(enc_, &pp));
             f.slot->encoding = ok;
             f.slot->encodedFrom = f.serial;
@@ -358,7 +359,7 @@ private:
             if (ok && error_.empty()) {
                 stats_.bitstreamBytes += bytes.size();
                 ++stats_.frames;
-                if (mux_ && !mux_->write(std::move(bytes))) ok = fail("the muxer stopped reading: " + mux_->diagnostics());
+                if (out_ && !out_->write(std::move(bytes))) ok = fail("the output failed: " + out_->diagnostics());
             }
         }
         if (s.mapped) {
@@ -424,7 +425,7 @@ private:
     CUexternalSemaphore timeline_ = nullptr;
     void* enc_ = nullptr;
     std::vector<Slot> slots_;
-    std::unique_ptr<ChildProcess> mux_;
+    std::unique_ptr<BitstreamOutput> out_;
     Pending open_, deferred_;
     uint64_t next_ = 0;
     bool finished_ = false;
