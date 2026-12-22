@@ -67,7 +67,8 @@ bool Feeder::write(gpu::Device& d, uint32_t index, std::span<const uint8_t> fram
     return given;
 }
 
-uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, Fault fault, std::string* failure) {
+uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, Fault fault, std::string* failure,
+                     std::span<const uint32_t> counts) {
     LoopEncoderSinkOptions o;
     o.output = output;
     const auto sink = createLoopEncoderSink(encoder_, o, failure);
@@ -78,6 +79,7 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
     const size_t size = size_t(format_.width) * format_.height * 3 / 2;
     const uint32_t frames = uint32_t(nv12.size() / size);
     std::string broken;
+    uint32_t position = 0;
     for (uint32_t f = 0; f < frames && broken.empty(); ++f) {
         // A free surface, as the loop finds one: when there is none, the encoder is made to let go of its oldest.
         int32_t free = -1;
@@ -98,7 +100,9 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
             if (!write(*device_, uint32_t(free), frame(f + 1))) broken = why_;
         }
         render::loop::Output out;
-        out.position = f;
+        out.position = position;
+        out.count = f < counts.size() ? counts[f] : 1;
+        position += out.count;
         out.surface = free;
         if (broken.empty()) sink->commit(out);
         if (std::string why = sink->failure(); !why.empty()) break;
@@ -106,7 +110,7 @@ uint32_t Feeder::run(std::span<const uint8_t> nv12, const std::string& output, F
     const uint32_t written = sink->finish();
     *failure = broken.empty() ? sink->failure() : broken;
     wokenEarly_ = early;
-    mostQueued_ = sink->stats().mostQueued;
+    stats_ = sink->stats();
     sink_.reset();
     return written;
 }

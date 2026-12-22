@@ -32,12 +32,13 @@ public:
     ~Feeder();
     const std::string& why() const { return why_; }
 
-    // Packed NV12 frames, one after another, through one sink into `output`. The number of pictures it says it wrote, and
-    // in *failure what the sink reports.
-    uint32_t run(std::span<const uint8_t> nv12, const std::string& output, Fault, std::string* failure);
+    // Packed NV12 frames, one after another, through one sink into `output`; frame i stands for counts[i] equal ones, or
+    // for one where there is none. The number of pictures the sink says it wrote, and in *failure what it reports.
+    uint32_t run(std::span<const uint8_t> nv12, const std::string& output, Fault, std::string* failure,
+                 std::span<const uint32_t> counts = {});
     // Of the last run's releases, those that came before the surface was free again. The rule says none.
     uint32_t wokenEarly() const { return wokenEarly_; }
-    uint32_t mostQueued() const { return mostQueued_; }
+    const LoopEncoderStats& stats() const { return stats_; }  // the last run's
     uint32_t errors() const;  // the layer's, validation's included
     const std::shared_ptr<LoopEncoder>& encoder() const { return encoder_; }
 
@@ -49,7 +50,8 @@ private:
     std::shared_ptr<LoopEncoder> encoder_;
     std::shared_ptr<render::loop::Sink> sink_;
     std::string why_;
-    uint32_t wokenEarly_ = 0, mostQueued_ = 0;
+    uint32_t wokenEarly_ = 0;
+    LoopEncoderStats stats_;
 };
 
 }  // namespace palladion::media::loopfeed

@@ -33,6 +33,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <sstream>
 
@@ -646,10 +647,103 @@ TEST_F(Encode, TheLoopsSinkWritesTodaysFile) {
             expectStream(file, kHardware, "hevc");
             record("{\"case\": \"loop-" + std::to_string(ring) + "-" + pass + "\", \"frames_wrong\": " +
                    std::to_string(j.wrong) + ", \"min_plane_psnr_db\": " + psnr(j) + ", \"most_queued\": " +
-                   std::to_string(feeder.mostQueued()) + "}");
+                   std::to_string(feeder.stats().mostQueued) + "}");
         }
         EXPECT_EQ(feeder.errors(), 0u) << "the layer's errors";
     }
+}
+
+// A run of equal frames is one commit and one encoded picture. Every frame of it is there, each decodes to the run's
+// first to the bit, and the pictures after it are right: a wrong reference would show there.
+TEST_F(Encode, TheLoopsSinkRepeatsARunOfEqualFrames) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    const size_t size = size_t(kW) * kH * 3 / 2;
+    const uint32_t interval = 2 * kHardware.rate.num / kHardware.rate.den;  // the sink's own: 59 frames
+    struct Case {
+        const char* name;
+        std::vector<uint32_t> counts;
+        uint32_t ring;
+    };
+    const Case cases[] = {
+        {"mixed", {1, 2, 1, 1, 300, 1, 1, 7, 1, 1}, 4},
+        {"ring-of-one", {1, 2, 1, 1, 300, 1, 1, 7, 1, 1}, 1},
+        {"over-a-key-frame", {interval - 2, 5, 1, interval, 1, 1}, 4},
+        {"first-and-last", {300, 1, 1, 300}, 4},
+        {"only", {300}, 4},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        loopfeed::Feeder feeder(kHardware, c.ring, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        const uint32_t total = std::accumulate(c.counts.begin(), c.counts.end(), 0u);
+        const std::string file = g.out + "/loop-runs-" + c.name + ".mp4";
+        std::string failure;
+        EXPECT_EQ(feeder.run(std::span(nv12).first(c.counts.size() * size), file, loopfeed::Fault::None, &failure, c.counts),
+                  total);
+        EXPECT_EQ(failure, "");
+        EXPECT_EQ(feeder.stats().repeatsRefused, "");
+        EXPECT_EQ(feeder.stats().coded, c.counts.size()) << "a repeat took encoder time";
+        EXPECT_EQ(feeder.errors(), 0u);
+        const auto decoded = decode(file);
+        ASSERT_EQ(decoded.size(), total);
+        std::vector<ref::YuvFrame> firsts;
+        uint32_t at = 0;
+        for (uint32_t n : c.counts) {
+            firsts.push_back(decoded[at]);
+            for (uint32_t k = 1; k < n; ++k) {
+                const ref::YuvFrame &a = decoded[at], &b = decoded[at + k];
+                ASSERT_TRUE(a.y == b.y && a.u == b.u && a.v == b.v) << "frame " << at + k << " is not the run's first";
+            }
+            at += n;
+        }
+        const std::vector<ref::YuvFrame> wanted(sources().begin(), sources().begin() + long(c.counts.size()));
+        const Judged j = judge(wanted, firsts, "decode");
+        EXPECT_TRUE(j.pass) << j.summary();
+        // One time for each frame, on the format's rate, and key frames where the time shown asks for one.
+        const RunResult r = run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "packet=pts,flags", "-of", "csv=p=0", file});
+        ASSERT_EQ(r.status, 0) << r.err;
+        std::istringstream lines(r.out);
+        std::vector<uint32_t> keys, expected;
+        int64_t step = 0, before = -1;
+        uint32_t n = 0;
+        for (std::string line; std::getline(lines, line); ++n) {
+            const int64_t pts = std::stoll(line);
+            if (n == 1) step = pts;
+            if (n) EXPECT_EQ(pts - before, step) << "frame " << n;
+            before = pts;
+            if (line.find('K') != std::string::npos) keys.push_back(n);
+        }
+        EXPECT_EQ(n, total);
+        at = 0;
+        for (uint32_t count : c.counts) {
+            if (expected.empty() || at - expected.back() >= interval) expected.push_back(at);
+            at += count;
+        }
+        EXPECT_EQ(keys, expected);
+        record(std::string("{\"case\": \"loop-runs-") + c.name + "\", \"frames\": " + std::to_string(total) +
+               ", \"coded\": " + std::to_string(feeder.stats().coded) + ", \"min_plane_psnr_db\": " + psnr(j) + "}");
+    }
+}
+
+// A run past what one picture can be repeated for is encoded again, as a key frame.
+TEST_F(Encode, TheLoopsSinkEncodesARunPastTheWritersReachAgain) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    loopfeed::Feeder feeder(kHardware, 1, g.validation);
+    ASSERT_EQ(feeder.why(), "");
+    const std::vector<uint32_t> counts{1, 40000, 1};
+    std::string failure;
+    const std::string file = g.out + "/loop-runs-long.mp4";
+    EXPECT_EQ(feeder.run(std::span(nv12).first(3 * size_t(kW) * kH * 3 / 2), file, loopfeed::Fault::None, &failure, counts),
+              40002u);
+    EXPECT_EQ(failure, "");
+    EXPECT_EQ(feeder.stats().coded, 4u);
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-v", "error", "-i", file, "-f", "null", "-"});
+    EXPECT_EQ(r.status, 0);
+    EXPECT_EQ(r.err, "") << "the decoder complained";
+    std::filesystem::remove(file);
 }
 
 TEST_F(Encode, TheLoopsSinkCatchesEveryNegativeControl) {
