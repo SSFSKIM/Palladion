@@ -2742,7 +2742,11 @@ TEST(TraceLoop, AnEditsTasksGoFirst) {
     return sink;
   };
   const auto master = add(1, Class::Master, kWindow);
-  ASSERT_TRUE(within(5s, [&] { return EngineTestPeer::queued(*r.engine).second >= kWindow - 3; }));
+  ASSERT_TRUE(within(5s, [&] { return EngineTestPeer::queued(*r.engine).second >= kWindow - 3; }));  // the window is open
+  ASSERT_TRUE(within(5s, [&] {
+    std::lock_guard l(m);
+    return began.size() == 2;
+  }));
   const auto edit = add(2, Class::Edit, 1);
   const bool ahead = within(5s, [&] { return EngineTestPeer::queued(*r.engine).first == 1; });
   EXPECT_TRUE(ahead) << "the edit's task waits behind the master's";
@@ -3031,6 +3035,7 @@ Resized resizedWhileWaiting(bool reader, std::uint64_t limit, Mutation mutation 
   EngineOptions o;
   o.core.mutation = mutation;
   o.publishAll = true;  // the first view is asked for again
+  o.narrowStart = false;  // the reader begins beside the frame it reads
   EngineTestPeer::Sync s(td.device(), std::move(o));
   const auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
   const std::uint32_t positions = reader ? 2 : 1;

@@ -522,7 +522,8 @@ std::uint64_t frameCharge(const gpu::Reservation& r) {
 }
 
 namespace {
-Config configFor(gpu::Device& d, Config c) {
+Config configFor(gpu::Device& d, const EngineOptions& o) {
+  Config c = o.core;
   // The frame limit likewise: the core's cover, its pool fallback and its size check judge room against it, and a figure
   // above the device's would count room that is not there.
   if (!c.frameLimit || c.frameLimit > d.frameBudget().limit()) c.frameLimit = d.frameBudget().limit();
@@ -532,7 +533,7 @@ Config configFor(gpu::Device& d, Config c) {
   // device's would turn the guard off and leave the job waiting for ever.
   if (!c.residentLimit || c.residentLimit > d.residentBudget().limit()) c.residentLimit = d.residentBudget().limit();
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
-  c.firstAlone = true;       // a wide window doesn't delay a job's first frame
+  c.firstAlone = o.narrowStart;
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
@@ -594,7 +595,7 @@ Engine::Engine(gpu::Device& device, EngineOptions options, ProductProbe* probe)
       dev_(device),
       options_(std::move(options)),
       start_(std::chrono::steady_clock::now()),
-      core_(configFor(device, options_.core)),
+      core_(configFor(device, options_)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
       capacities_(std::make_unique<Capacities>()),

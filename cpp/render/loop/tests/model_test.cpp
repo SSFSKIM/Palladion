@@ -38,6 +38,13 @@ JobPlan job(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, std::uin
   return j;
 }
 
+JobPlan editJob(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, bool late = false) {
+  JobPlan j = job(id, positions, bytes);
+  j.spec.cls = Class::Edit;
+  j.late = late;
+  return j;
+}
+
 // The state bound: PLD_LOOP_MODEL_STATES raises it for the long runs (the report names the bound of every run).
 std::uint64_t stateBound() {
   const char* v = std::getenv("PLD_LOOP_MODEL_STATES");
@@ -343,30 +350,30 @@ TEST(Model, TwoJobsShareOneDevice) {
 }
 
 // first-alone (Config::firstAlone, the engine's setting): a stream's first position is described and made alone, and the
-// next one begins once its round is submitted. Its overflow, whose retry comes when the window is already
+// next one begins once its round is submitted. An overflow of the first, whose retry comes when the window is already
 // open, and an edit that arrives at any point, before that submission too, find the same end.
-WorldConfig firstAlone() {
-  WorldConfig w = world("first-alone", 2);
+WorldConfig firstAlone(bool edit) {
+  WorldConfig w = world(edit ? "first-alone/edit" : "first-alone/overflow", 2);
   w.core.firstAlone = true;
-  JobPlan m = job(1, 2, 1, 0, 2);
-  m.positions[0].frame.overflow = true;
-  m.positions[0].frame.demand = 2;
-  w.jobs.push_back(std::move(m));
-  JobPlan e = job(2, 1);
-  e.spec.cls = Class::Edit;
-  e.late = true;
-  w.jobs.push_back(std::move(e));
+  w.jobs.push_back(job(1, 2, 1, 0, 2));
+  if (edit) {
+    w.jobs.push_back(editJob(2, 1, 1, true));
+  } else {
+    w.jobs[0].positions[0].frame.overflow = true;
+    w.jobs[0].positions[0].frame.demand = 2;
+  }
   return w;
 }
 TEST(Model, AStreamsFirstPositionStartsAlone) {
-  const Result r = run(firstAlone());
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectComplete(r);
-  EXPECT_GT(r.witness.retries, 0u);
-  EXPECT_GT(r.witness.lateJobs, 0u);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  for (const bool edit : {false, true}) {
+    const Result r = run(firstAlone(edit));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(edit ? r.witness.lateJobs : r.witness.retries, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{edit ? "none;none;" : "none;"});
+  }
 }
-TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(), Mutation::WindowOpensAtOnce, "window:"); }
+TEST(Mutant, WindowOpensAtOnce) { expectRed(firstAlone(false), Mutation::WindowOpensAtOnce, "window:"); }
 
 // ---- The named cases (M1) ----------------------------------------------------------------------------------------
 
@@ -1361,13 +1368,6 @@ TEST(NamedCase, FitsOnlyCold) {
 }
 
 // ---- M2: several jobs on one device -------------------------------------------------------------------------------
-
-JobPlan editJob(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, bool late = false) {
-  JobPlan j = job(id, positions, bytes);
-  j.spec.cls = Class::Edit;
-  j.late = late;
-  return j;
-}
 
 // Prints a world's rework figures (the edit dependency's forms are chosen on them).
 void reportRework(const char* what, const Result& r) {

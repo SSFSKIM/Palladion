@@ -157,6 +157,8 @@ struct EngineOptions {
   Config core;  // frameLimit and residentLimit 0: the device's budgets' limits
   // 0: defaultPoolThreads of this machine. Each thread keeps its own strip builder and its own cache of decoded shapes.
   std::uint32_t poolThreads = 0;
+  // Config::firstAlone: a wide window doesn't delay a job's first frame. Off for tests whose positions begin together.
+  bool narrowStart = true;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
   // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the
