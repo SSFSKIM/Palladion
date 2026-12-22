@@ -42,8 +42,7 @@ struct Inputs : CompositeFrame {
   bool stale = false;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink,
          OverlaySource source, bool bounded = true)
-      : CompositeFrame(d, s, [&, bounded](size_t i, Region& out) {
-          if (!bounded) return false;
+      : CompositeFrame(d, s, !bounded ? Footprint{} : [&](size_t i, Region& out) {
           for (const auto& model : d.scene3->draws[i].model) {
             const U x = U(model[12]);
             out.push_back(shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19});
@@ -96,7 +95,11 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
       const bool stale = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).stale;
-      const U x = U(draw.model[c.nodes[0]->params[2].u][12]) | U(stale) << 31;
+      // Stands in for projection: the column follows the mesh's pose, or a held mesh the camera's.
+      const U step = c.nodes[0]->params[2].u;
+      const auto& camera = d.view->steps;
+      const float column = draw.model.size() == 1 && camera.size() > 1 ? camera[step].view_from_world[12] : draw.model[step][12];
+      const U x = U(column) | U(stale) << 31;
       emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
                     e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
@@ -143,9 +146,11 @@ struct Runner {
     s.output_height = height;
     s.view_transform = std::move(view);
     Inputs data(d, s, local, shrink, source, bounded);
+    // Without bounds only a backdrop that holds still is known not to change.
+    const bool held = d.view->steps.size() == 1 && (!d.scene3 || std::ranges::all_of(d.scene3->draws, [](const auto& m) { return m.model.size() == 1; }));
     single_run = data.single_run();
     data.stale = stale;
-    EXPECT_EQ(data.local(), local && bounded && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
+    EXPECT_EQ(data.local(), local && (bounded || held) && steps >= 3 && (d.overlay.size() <= 1 || expect_sparse_ink));
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -343,14 +348,17 @@ TEST(RegionsGpu, AStillOverlayFoldsWholeFramesWithTheSmallerRecord) {
   Runner runner{*d, {}, {}};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   runner.bounded = false;
-  for (U overlays : {0u, 1u, 8u}) {
-    SCOPED_TRACE(overlays);
-    const auto source = scene_for(8, true, overlays == 8, 42);
+  // A moving camera alone, or with a moving mesh, folds every tile; with neither, only the last pass has work.
+  for (auto [overlays, camera_moves, mesh_moves] : {std::tuple{0u, true, true}, {1u, true, true}, {8u, true, true}, {0u, true, false},
+                                                    {1u, true, false}, {1u, false, true}, {1u, false, false}}) {
+    SCOPED_TRACE(::testing::Message() << overlays << " overlays, camera " << camera_moves << ", mesh " << mesh_moves);
+    const auto source = scene_for(8, mesh_moves, overlays == 8, 42);
     scene::DescriptionBuilder builder;
     scene::View camera = *source->view;
-    for (U k = 1; k < 8; ++k) {
+    if (camera_moves) camera.steps.front().view_from_world[12] = 3;
+    for (U k = 1; camera_moves && k < 8; ++k) {
       camera.steps.push_back(camera.steps.front());
-      camera.steps.back().view_from_world[12] = -.1f * k;
+      camera.steps.back().view_from_world[12] = 3 + 2 * float(k);
     }
     builder.view(camera);
     builder.draw3(source->scene3->draws[0]);
