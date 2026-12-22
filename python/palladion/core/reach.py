@@ -59,7 +59,7 @@ def of_frame(core, at) -> Reached | None:
     from palladion.timeline.solve import solved_frames  # the build's own: only where the sums do not say
 
     frames, end = interval_frames(core, solved_frames)
-    reached = Reached(core, frames, min(int(at * core.frame_rate), end - 1))
+    reached = Reached(core, frames, max(min(int(at * core.frame_rate), end - 1), 0))  # one of no length has its first frame
     shown, spare = reached.shown()
     if spare * 4 < shown:
         return None
