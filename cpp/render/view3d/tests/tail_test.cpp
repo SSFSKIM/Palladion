@@ -209,6 +209,10 @@ uint bumpTakeGuarded(BumpCounter* q, uint words) {
 }
 bool bumpRefused(uint n) { return n == UINT32_MAX; }
 #include "tail_enqueue.slang"
+void tailEnqueue(BumpCounter* queues, uint* tickets, uint bucket, uint pixel, uint head) {
+  const uint ticket = tailTicket(queues, bucket);
+  if (!bumpRefused(ticket)) putTicket(tickets, ticket, pixel, head);
+}
 
 TEST(ViewTail, ParallelQueuesDoNotOverlapAndOverflowDoesNotWrite) {
   BumpCounter queues[4] = {{0, 4, 0}, {0, 2, 0}, {0, 0, 0}, {0, 4, 0}};
@@ -254,6 +258,32 @@ TEST(ViewTail, ReservePagesByTheLargestPermittedWorkAndTheDeviceLimit) {
   }
   EXPECT_EQ(rep, plan.bands());
   EXPECT_EQ(global, 116u);
+}
+
+// tail_args.slang flattens the five queues in this order, an empty one having no page. Each page recorded must be the one
+// whose arguments are at its place, or its tickets are never drawn and nothing says so.
+TEST(ViewTail, ThePagesRecordedAreTheOnesTheArgumentsAreWrittenFor) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates rate{100, {10, 30, 100, 200}, 1};
+  for (const tail::Counts deep : {tail::Counts{0, 0, 0, 0}, {5, 0, 0, 0}, {0, 0, 3, 0}, {40, 7, 0, 2}})
+    for (const uint lists : {1u, 9u, 500u}) {
+      const tail::Tickets t{tail::reserve(rate, 400, 32, deep, 400), tail::list_pages(rate, 400, 2, lists)};
+      ASSERT_EQ(t.lists.quantum, std::min(16u, lists));
+      uint rep = 0, first = 0;
+      for (uint queue = 0; queue < 5; ++queue) {
+        const uint tickets = queue < 4 ? t.deep.tickets[queue] : t.lists.tickets;
+        const uint quantum = queue < 4 ? t.deep.quantum[queue] : t.lists.quantum;
+        for (uint page = 0; page < tailPages(2 * tickets, quantum); ++page, ++rep) {
+          const auto got = t.page(rep);
+          EXPECT_EQ(got.bucket, queue);
+          EXPECT_EQ(got.first, first);
+          EXPECT_EQ(got.count, tailGroups(UINT32_MAX, 2 * tickets, quantum, page));
+          first += got.count;
+        }
+      }
+      EXPECT_EQ(rep, t.bands());
+      EXPECT_EQ(first, t.lists.tickets + t.deep.tickets[0] + t.deep.tickets[1] + t.deep.tickets[2] + t.deep.tickets[3]);
+    }
 }
 
 TEST(ViewTail, EmptyAndTooExpensiveClassesNeverGenerateUnboundedPages) {

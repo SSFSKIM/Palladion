@@ -1,5 +1,6 @@
 // Count links, not covered or unique layers. 0 is the shallow path,
-// classes 1..4 own compact queues, and 5 exceeds the walk guard.
+// with the queue after the others', classes 1..4 own the first four, and 5 exceeds the walk guard.
+static const uint kListQueue = 4;
 uint tailClass(uint links) {
     if (links <= 8) return 0;
     if (links <= 32) return 1;

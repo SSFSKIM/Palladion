@@ -73,7 +73,7 @@ inline auto collect(std::span<const Boundary> sites, auto timestamp, std::option
 enum class Proxy { None, Pixel, Empty };
 struct Workload {
   A opaque = 0, transparent = 0, raster = 0, resolve = 0, fold = 0;
-  std::array<A, 6> demand{};
+  std::array<A, 7> demand{};
 };
 struct Meter {
   Proxy proxy = Proxy::None;
@@ -99,7 +99,7 @@ inline void print_group(const Group& group, const Workload& work) {
             << " raster_pixels=" << work.raster << " resolve_pixels=" << work.resolve
             << " fold_pixels=" << work.fold << " nodes=" << work.demand[0] << " edges=" << work.demand[1]
             << " tickets32=" << work.demand[2] << " tickets128=" << work.demand[3]
-            << " tickets512=" << work.demand[4] << " tickets4096=" << work.demand[5] << "\n";
+            << " tickets512=" << work.demand[4] << " tickets4096=" << work.demand[5] << " lists=" << work.demand[6] << "\n";
 }
 
 // Two private, deliberately different pictures. A 1x1 scissor submits
