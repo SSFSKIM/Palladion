@@ -3499,7 +3499,7 @@ class Build {
   /// What each reader that states what it reads (Executable::input_region) needs of its inputs, granted to their producers
   /// (RecordContext::needed) or declined by name (Unit::needed). `member` holds the slots (before reuse, which `slot_of`
   /// maps) of the products still recycled after every check, and nothing after this declines one or keeps a slot. Being
-  /// recycled is the whole condition on the product but its ids: a recycled product is private, read by this one unfused
+  /// recycled is the whole condition on the product but its ids: a recycled product is private, read by this one
   /// work alone, and never kept.
   std::string grant_needed(Unit& u, std::uint32_t unit_id, Recycle& rc,
                            const std::map<std::uint32_t, std::pair<std::size_t, std::size_t>>& member,
@@ -3633,8 +3633,8 @@ class Build {
     };
     const std::string what = "product " + std::to_string(in.product) + " of " + who(pp.node);
     if (std::uint64_t(r->x) + r->width > width || std::uint64_t(r->y) + r->height > height)
-      return refuse(Refusal::Kind::Defect, W.node,
-                    "needed: " + who(W.node) + ", implementation '" + W.implementation + "', states that it reads " +
+      return refuse(Refusal::Kind::Defect, in.node,
+                    "needed: " + who(in.node) + ", implementation '" + W.implementation + "', states that it reads " +
                         text(*r) + " of element " + std::to_string(in.element) + " of its port " +
                         std::to_string(in.port) + " (Executable::input_region), which is not inside the " +
                         std::to_string(width) + "x" + std::to_string(height) + " raster of " + what);

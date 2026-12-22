@@ -2694,19 +2694,26 @@ TEST(RecycleBatches, OneBatchIsRecycledOnlyForAGrant) {
       }
 }
 
-// A rectangle outside the raster is refused by name where the group is one batch too, though it is asked for earlier.
+// A rectangle outside the raster is refused by name where the group is one batch too, though it is asked for earlier;
+// also where a fused form states it, by the fold it stands in for, whose input it is.
 TEST(RecycleBatches, ARectangleOutsideTheRasterIsRefusedInOneBatchToo) {
-  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
-    Options o;
-    o.batch = 8;
-    o.reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return e == 5 ? Region{57, 0, 8, 64} : kWhole; };
-    RWorld w(cls, o);
-    const auto m = make(w, Shape{}, {});
-    ASSERT_FALSE(m->in.instance);
-    ASSERT_TRUE(m->in.refusal);
-    EXPECT_EQ(m->in.refusal->kind, Refusal::Kind::Defect);
-    EXPECT_NE(m->in.error.find("8x64 at (57, 0) of element 5 of its port 0"), std::string::npos) << m->in.error;
-  }
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool fuse : {false, true}) {
+      Options o;
+      o.batch = 8;
+      o.fuse = fuse;
+      o.reads = o.fuse_reads = [](const SizeContext&, std::uint32_t, std::uint32_t e) { return e == 5 ? Region{57, 0, 8, 64} : kWhole; };
+      RWorld w(cls, o);
+      Shape sh;
+      sh.posts = fuse;
+      const auto m = make(w, sh, {});
+      ASSERT_FALSE(m->in.instance);
+      ASSERT_TRUE(m->in.refusal);
+      EXPECT_EQ(m->in.refusal->kind, Refusal::Kind::Defect);
+      EXPECT_EQ(m->in.refusal->node, fold_node(*m->planned.plan, 8));
+      EXPECT_NE(m->in.error.find(fuse ? "implementation 'rv.fuse'" : "implementation 'rv.fold'"), std::string::npos) << m->in.error;
+      EXPECT_NE(m->in.error.find("8x64 at (57, 0) of element 5 of its port 0"), std::string::npos) << m->in.error;
+    }
 }
 
 // An overflow at each step, over each batch: nothing of a recycled view is kept or carried, whatever its batch, and the
@@ -2812,10 +2819,15 @@ TEST(RecycleBatches, GroupsThatWaitOnEachOtherGiveWayByName) {
         EXPECT_EQ(u.recycling.views, c.recycled) << u.recycling.declined;
         EXPECT_EQ(u.recycling.groups, c.groups);
         EXPECT_NE(u.recycling.declined.find(kStall), std::string::npos) << u.recycling.declined;
+        std::set<std::pair<std::uint32_t, std::uint32_t>> said;
         for (const NeededInput& x : u.needed) {
+          EXPECT_TRUE(said.insert({x.port, x.element}).second);
+          EXPECT_LT(x.element, c.views[x.port]);
+          EXPECT_EQ(x.region, c.ports.count(x.port) ? (Region{x.port, x.element, 4, 4}) : Region{});
           EXPECT_EQ(x.verdict, c.ports.count(x.port) ? Verdict::Granted : Verdict::NotRecycled) << x.port << ":" << x.element;
           if (!c.ports.count(x.port)) EXPECT_EQ(x.why, kStall);
         }
+        EXPECT_EQ(said.size(), c.views[0] + c.views[1] + c.views[2]) << "an input with no verdict";
         sites_follow_the_data(*m->in.instance, *m->planned.plan, u);
         EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
         Model a, b;
