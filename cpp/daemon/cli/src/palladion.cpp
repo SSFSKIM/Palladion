@@ -10,6 +10,7 @@
 //   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
+//   palladion storyboard <package> [--preset NAME] [--size WxH] [--out DIR] [--no-cache]
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
 //   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
@@ -22,6 +23,8 @@
 // "tier1": whether the frame ran the 3D pass, as in frame's JSON.
 // encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
 // readback sink, lossless) and FILE.json listing each frame's render key.
+// storyboard writes DIR/<stem>.storyboard.md and, twelve cells a page, <stem>.storyboard.<page>.png
+// (default DIR: the package's): every picture the scene settles into, its texts and its actions.
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
@@ -84,6 +87,7 @@ const char* kUsageText =
     "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
+    "       palladion storyboard <package> [--preset NAME] [--size WxH] [--out DIR] [--no-cache]\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
     "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
@@ -186,7 +190,7 @@ Args parse(int argc, char** argv) {
     if (pos.size() != 2) throw Usage("palladion daemon takes start, stop or status");
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
-             a.command == "dump" || a.command == "blobs" || a.command == "pick" || a.command == "encode" ||
+             a.command == "dump" || a.command == "storyboard" || a.command == "blobs" || a.command == "pick" || a.command == "encode" ||
              a.command == "frame") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
@@ -447,6 +451,40 @@ int lint(cli::Client& c, const Args& a) {
   return ok ? kOk : kError;
 }
 
+int storyboard(cli::Client& c, const Args& a) {
+  const fs::path dir = a.out.empty() ? a.package.parent_path() : fs::absolute(a.out);
+  const std::string stem = a.package.stem().string() + ".storyboard.";
+  // An earlier run's pages: a shorter scene would leave its last ones behind.
+  std::error_code ec;
+  std::vector<fs::path> old;
+  for (const auto& f : fs::directory_iterator(dir, ec))
+    if (const std::string n = f.path().filename().string(); n.starts_with(stem) && n.find(".png") != std::string::npos)
+      old.push_back(f.path());
+  for (const fs::path& f : old) fs::remove(f, ec);
+  const fs::path text = dir / (stem + "md");
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateStoryboardRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), text.c_str(),
+                                            package_hash(a).c_str()));
+  const cli::Reply reply = c.call("storyboard", bytes(b));
+  const auto* r = reply_as<W::StoryboardReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  std::printf("%s\n", text.c_str());
+  constexpr std::uint32_t kPage = 12;
+  for (std::uint32_t at = 0; r->frames() && at < r->frames()->size(); at += kPage) {
+    std::vector<std::int64_t> frames(r->frames()->begin() + at,
+                                     r->frames()->begin() + std::min(at + kPage, r->frames()->size()));
+    const fs::path page = dir / (stem + std::to_string(at / kPage + 1) + ".png");
+    flatbuffers::FlatBufferBuilder p;
+    p.Finish(W::CreateSheetRequestDirect(p, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(p, a),
+                                         page.c_str(), kPage, 4, 480, package_hash(a).c_str(), a.cache, &frames, true, at + 1));
+    const cli::Reply sheet = c.call("sheet", bytes(p));
+    const auto* s = reply_as<W::SheetReply>(sheet);
+    if (!print_outcome(s->outcome()) || s->backend_errors()) return kError;
+    std::printf("%s\n", page.c_str());
+  }
+  return kOk;
+}
+
 int dump(cli::Client& c, const Args& a) {
   const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".layout.json") : fs::absolute(a.out);
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
@@ -551,6 +589,7 @@ int main(int argc, char** argv) {
     if (a.command == "sheet") return sheet(c, a);
     if (a.command == "keys") return keys(c, a);
     if (a.command == "lint") return lint(c, a);
+    if (a.command == "storyboard") return storyboard(c, a);
     if (a.command == "dump") return dump(c, a);
     if (a.command == "blobs") return blobs(c, a);
     if (a.command == "pick") return pick(c, a);
