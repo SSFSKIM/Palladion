@@ -22,6 +22,8 @@ const ERROR: f64 = 1e-7;
 const SHORT: f64 = 1e-8;
 /// A circle smaller than this, of the shape's extent, is lost in rounding, and the corner stays as it is.
 const LEAST: f64 = 1e-7;
+/// A circle larger than this, of the shape's extent, fits no corner, and its size would drown the shape's own.
+const MOST: f64 = 1e6;
 
 /// A corner of a shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,7 +54,7 @@ pub fn fillet(shape: &Shape, radii: &[f64]) -> Result<(Shape, Vec<f64>), ShapeEr
     let (mut path, mut got) = (BezPath::new(), Vec::with_capacity(radii.len()));
     for (contour, rounds) in shape.contours.iter().zip(&contours) {
         let mut asked = radii[got.len()..].iter();
-        let radii: Vec<f64> = rounds.iter().map(|r| r.corner.map_or(0.0, |_| asked.next().unwrap().max(0.0))).collect();
+        let radii: Vec<f64> = rounds.iter().map(|r| r.corner.map_or(0.0, |_| asked.next().unwrap().clamp(0.0, MOST * extent))).collect();
         let circles = share(rounds, &radii, LEAST * extent);
         if circles.iter().any(|c| c.1.is_some()) {
             draw(rounds, &circles, ERROR * extent, &mut path);
@@ -400,6 +402,12 @@ impl<'a> Wedge<'a> {
         // Nearer to the corner than both this and a quarter of the first curves, the edges are as good as straight.
         let straight = 0.5 * self.most * self.round.reach;
         let mut place = 0.25 * straight.min(self.back.parts[0].length).min(self.round.edge.parts[0].length);
+        // Edges that bend toward each other at once may leave circles nearer still.
+        let mut near = place;
+        while near > 1e-9 * end && self.radius(on, near, 1.0, self.most) == 0.0 {
+            near *= 0.5;
+            stops.push(stop(near, 1.0));
+        }
         while place < end {
             stops.push(stop(place, 1.0));
             place *= 1.2;
@@ -632,7 +640,7 @@ fn crossing(f: impl Fn(f64) -> f64, above: f64, below: f64, small: f64) -> (f64,
         a = now;
         (low, high) = if a.1 > 0.0 { (a.0, b.0) } else { (b.0, a.0) };
         let least = 1e-11 * high / (high - low);
-        if least >= 0.5 {
+        if !(least < 0.5) {
             break;
         }
         let (xi, phi) = ((a.0 - b.0) / (c.0 - b.0), (a.1 - b.1) / (c.1 - b.1));
@@ -641,7 +649,7 @@ fn crossing(f: impl Fn(f64) -> f64, above: f64, below: f64, small: f64) -> (f64,
         } else {
             0.5
         };
-        part = part.clamp(least, 1.0 - least);
+        part = if part.is_finite() { part.clamp(least, 1.0 - least) } else { 0.5 };
     }
     (low, high)
 }
