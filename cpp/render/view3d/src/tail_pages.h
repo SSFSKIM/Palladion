@@ -59,11 +59,12 @@ struct Reservation {
 
   U pages(U k) const { return tickets[k] ? 1 + (tickets[k] - 1) / quantum[k] : 0; }
 
-  U bands() const {
+  U pages() const {
     U n = 0;
     for (U k = 0; k < tickets.size(); ++k) n += pages(k);
-    return std::max(1u, n);
+    return n;
   }
+  U bands() const { return std::max(1u, pages()); }
 
   Page page(U rep) const {
     U base = 0;
@@ -94,6 +95,22 @@ inline ListPages list_pages(const Rates& rates, Time target, U device_limit, std
   if (target) groups = std::clamp<Time>(target > rates.fixed ? (target - rates.fixed) / ListPages::group_ps(rates) : 0, 1, groups);
   return {U(tickets), U(std::min<std::uint64_t>(tickets, groups * lists_a_group))};
 }
+
+// Every page of a view, as the argument writer numbers them: the classes' and then the short lists', of which there is
+// always one. Classes without a ticket have no page here, not Reservation::bands' empty one.
+struct Tickets {
+  Reservation deep;
+  ListPages lists;
+
+  U bands() const { return deep.pages() + lists.pages(); }
+  Page page(U rep) const {
+    const U before = deep.pages();
+    if (rep < before) return deep.page(rep);
+    auto page = lists.page(rep - before);
+    for (const U n : deep.tickets) page.first += n;
+    return page;
+  }
+};
 
 // The target sets page length, not whether a requested class may run.
 // A single indivisible group can exceed the target but not the ceiling.
