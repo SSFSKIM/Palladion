@@ -548,7 +548,7 @@ SlugCard slug_card(const std::string& text, double px_per_em, double degrees, do
   rq.kind = PLD_TS_TEXT;
   rq.source = {text.data(), text.size()};
   PldTsResults* res = nullptr;
-  if (pld_typeset(&rq, 1, &res) != PLD_TS_OK || res->results[0].status != PLD_TS_OK) {
+  if (pld_typeset_batch(&rq, 1, &res) != PLD_TS_OK || res->results[0].status != PLD_TS_OK) {
     pld_typeset_free(res);
     throw std::runtime_error("typesetting failed");
   }
@@ -1933,7 +1933,7 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
   // The CPU evaluator's surface as a mesh: abi.h's grid and triangles, P and normalize(dP/du x dP/dv)
   // per sample, every triangle touching a non-finite position left out.
   std::string err;
-  auto prog = pe::Program::compile(graph, outs, 2, 0, err);
+  auto prog = pe::Program::compile(graph, outs, 2, err);
   ASSERT_TRUE(prog) << err;
   S::MeshDataT mesh;
   std::vector<bool> finite(size_t(GU) * GV);
@@ -1941,7 +1941,7 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
     for (uint32_t x = 0; x < GU; ++x) {
       const double par[2] = {u0 + (u1 - u0) * (double(x) / (GU - 1)), v0 + (v1 - v0) * (double(y) / (GV - 1))};
       std::array<pe::Dual, 3> o;
-      prog->evaluate(pe::Point{0, {}, par}, o);
+      prog->evaluate(pe::Point{0, par}, o);
       const double du[3] = {o[0].d[0], o[1].d[0], o[2].d[0]}, dv[3] = {o[0].d[1], o[1].d[1], o[2].d[1]};
       double n[3] = {du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]};
       const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);

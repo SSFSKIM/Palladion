@@ -32,7 +32,7 @@
 //  - Between passes: each point enters the fit once, at the larger of its passes' corrected medians (its target,
 //    below), in the run rows and the single check alike: a pass that ran slower for a reason the sitting did not see
 //    is still work the row must cover, and the faster pass adds no row the larger does not bound. A point whose passes'
-//    medians differ by more than kMaxBetweenPassSpread (max over min) disagrees: every such point is listed by name
+//    raw medians differ by more than both the relative threshold and the sitting's capped preflight spread disagrees
 //    (`disagreeing`: both passes' medians and corrected figures, and the figure it entered at), and does not by itself
 //    refuse the fit. The whole sitting is refused, each rule named, where (a) more than kMaxDisagreeingPercent of the
 //    points disagree, (b) the disagreeing points are slower in one pass more often than chance allows
@@ -105,7 +105,7 @@
 
 namespace palladion::graph::check {
 
-/// A point whose passes over the sweep give medians further apart than this (max / min - 1) disagrees.
+/// Relative threshold (max / min - 1); disagreement must also clear the preflight spread.
 inline constexpr double kMaxBetweenPassSpread = 0.10;
 /// (a): more disagreeing points than this percent of the points (count x 100 > this x points, in integers) refuses.
 inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
@@ -183,7 +183,7 @@ struct PointShape {
 SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecution()>& execute_once,
                          std::uint64_t extent, std::uint32_t chunks, std::uint32_t pass, const PointShape& shape);
 
-/// A point whose passes' medians differ by more than kMaxBetweenPassSpread (CostCalibration::disagreeing).
+/// A point whose raw medians clear both disagreement thresholds (CostCalibration::disagreeing).
 struct PassDisagreement {
   std::string shape;
   std::uint32_t chunks = 0;  // K
@@ -213,6 +213,7 @@ struct PassPoint {
 /// The between-pass judgment of a whole sitting: its disagreeing points, and each bound's verdict.
 struct SittingVerdict {
   std::size_t points = 0;                     // the points judged
+  std::uint64_t preflight_spread_ns = 0;       // effective work spread, capped at the awake band
   std::vector<PassDisagreement> disagreeing;  // in the order given
   /// Each bound's refusal, naming the rule; absent where it holds. (a) more than kMaxDisagreeingPercent of the points
   /// disagree; (b) same_pass_skew_refuses over the disagreeing points, split by which of the two passes was slower;
@@ -334,17 +335,18 @@ struct CostCalibration {
   /// The points whose passes disagree, each with both passes' figures and the one it entered at; recorded also where
   /// the sitting is refused on them.
   std::vector<PassDisagreement> disagreeing;
+  std::uint64_t preflight_spread_ns = 0;  // effective work spread used to judge these points
 };
 
-/// Judges a sitting's points between passes: lists every point whose passes' medians differ by more than
-/// kMaxBetweenPassSpread (max over min), with both passes' figures and the figure it enters a fit at (its largest
+/// Lists pairs exceeding both kMaxBetweenPassSpread (max / min - 1) and the preflight work spread
+/// (max - min, capped at 20 us), with both passes' figures and the figure each enters a fit at (its largest
 /// corrected median), and gives (a), (b) and (c). (a) and (b) are judged per sitting: a sitting is one run id, so
 /// callers pass every point measured in the sitting, across every artifact that sitting wrote (every point pair of the
 /// run id), each point once with all its passes; never one fit's or one artifact's alone. (c) is judged per point. A
 /// point with fewer than two readings never disagrees. A caller fitting part of a sitting hands the verdict to each fit
 /// (CalibrationSpec::sitting); without one, calibrate_cost judges its own points as the sitting (the filter: one
 /// artifact is one sitting).
-SittingVerdict judge_sitting(std::span<const PassPoint> points);
+SittingVerdict judge_sitting(std::span<const PassPoint> points, std::uint64_t preflight_spread_ns = 0);
 
 /// (b), same-pass skew over the disagreeing points, `slower_first` of them slower in one pass and `slower_second` in
 /// the other: true (refuse) where a two-sided exact sign test (binomial, p = 1/2) gives p < 0.01. Exact, in integers:
@@ -353,7 +355,10 @@ SittingVerdict judge_sitting(std::span<const PassPoint> points);
 bool same_pass_skew_refuses(std::uint32_t slower_first, std::uint32_t slower_second);
 
 /// Pure: fits the points as the header says. CPU-testable.
-CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec);
+/// The work spread is live input only. Without a preflight (including numerical refits) it is zero.
+/// A pooled sitting supplies its own spread, also used for this fit's per-point judgment.
+CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec,
+                               std::uint64_t preflight_spread_ns = 0);
 
 // ---- The plan check: synthetic recovery before a sweep meets a device -------------------------------------------
 //

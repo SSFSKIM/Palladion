@@ -25,6 +25,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/range.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -252,7 +253,7 @@ TEST(SceneEvaluation, MalformedLayoutBoxesAreRefused) {
     auto b = build(s, layout(std::move(boxes), with_origin));
     if (!b) return std::string("no build");
     ir::Diagnostics d;
-    EXPECT_FALSE(SceneEvaluator::create(*b->container, d, {}));
+    EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
     return messages(d);
   };
   EXPECT_NE(refused(true, {{1, 0, {}, {}, {}}, {1, 0, {}, {}, {}}}).find("two layout boxes"), std::string::npos);
@@ -556,7 +557,7 @@ TEST(SceneEvaluation, MalformedTravelsAreRefused) {
     });
     if (!b) return std::string("no build");
     ir::Diagnostics d;
-    EXPECT_FALSE(SceneEvaluator::create(*b->container, d, {}));
+    EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
     return messages(d);
   };
   // The validator's checks run first (check_layout, and a baked sink that reads); the
@@ -609,7 +610,7 @@ std::unique_ptr<Built> unbaked_spring(bool tracker, bool read) {
 
 std::optional<SceneEvaluator> deferred(const Built& b) {
   ir::Diagnostics d;
-  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  auto e = SceneEvaluator::create(*b.container, d, EvaluatorOptions{.defer_missing_bakes = true});
   EXPECT_TRUE(e) << messages(d);
   return e;
 }
@@ -618,7 +619,7 @@ TEST(SceneEvaluation, AMissingSpringBakeIsRefusedAtCreationByDefault) {
   auto b = unbaked_spring(true, false);
   ASSERT_TRUE(b);
   ir::Diagnostics d;
-  EXPECT_FALSE(SceneEvaluator::create(*b->container, d, {}));
+  EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
   EXPECT_NE(messages(d).find("the Spring has no bake"), std::string::npos) << messages(d);
 }
 
@@ -2017,14 +2018,13 @@ void reachable(const reflection::Object& o, std::set<std::string>& fields, std::
 std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, std::optional<SceneEvaluator>& e) {
   const auto all = s.frames(10);
   s.t().root = all;
-  const auto slider = s.slider("amplitude");
   const auto cam = s.camera();
   s.tween(cam, P::Translation, all, constant({0, -5, 0}), constant({0, -4, 0}));
   s.light();
   const auto env = s.light(0, S::LightKind::Environment);
   s.base(env, P::LightColor, constant({0.2, 0.3, 0.4}));
   const E u = s.b.param(0), v = s.b.param(1);
-  s.surface(0, u, v, sin(u * slider + s.b.time()));
+  s.surface(0, u, v, sin(u * 0.5 + s.b.time()));
   const auto mesh = s.mesh(0);
   s.base(mesh, P::Opacity, constant({0.5}));
   s.base(mesh, P::Emission, constant({1, 2, 3}));
@@ -2697,14 +2697,21 @@ TEST(SceneEvaluation, AnUnboundedSurfaceHasInfiniteBoundsNotNone) {
 TEST(SceneEvaluation, AKernelIsTheSurfacesSubgraphByHash) {
   Package s;
   s.camera();
-  const auto slider = s.slider("k");
+  S::NodeKindUnion tracker;
+  tracker.Set(S::TrackerT{});
+  auto r = std::make_unique<S::ReadT>();
+  r->node = s.add(std::move(tracker), 0, "Tracker");
+  r->channel = S::ReadChannel::Property;
+  r->property = P::Value;
+  s.base(r->node, P::Value, constant({0.25, 0}));
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E lift = s.b.read(0);
   const E u = s.b.param(0), v = s.b.param(1);
   s.b.constant(42);  // a node no surface reads
-  const auto surf = s.surface(0, u * 2.0, v + slider, sin(u * v + s.b.time()), 5);
+  const auto surf = s.surface(0, u * 2.0, v + lift, sin(u * v + s.b.time()), 5);
   auto b = build(s);
   ASSERT_TRUE(b);
-  const double inputs[1] = {0.25};
-  auto e = evaluator(*b, inputs);
+  auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const auto bytes = snapshot_of(*e, 7);
   const auto* k = root(bytes).tier1()->draws()->Get(0)->geometry_as_KernelGeometry();
@@ -2721,18 +2728,18 @@ TEST(SceneEvaluation, AKernelIsTheSurfacesSubgraphByHash) {
   ASSERT_TRUE(verifier.VerifyBuffer<S::ExprGraph>(nullptr));
   const Graph kernel = from_schema(flatbuffers::GetRoot<S::ExprGraph>(kernel_bytes->data()));
   EXPECT_LT(kernel.nodes.size(), s.b.graph.nodes.size());  // the constant 42 is not in it
-  // Leaves in node order (the RuntimeInput was traced first, then Time), with their values.
+  // Leaves in node order (the Read was traced first, then Time), with their values.
   ASSERT_EQ(k->leaf_count(), 2u);
   EXPECT_EQ(k->params()->Get(0), 0.25f);
   EXPECT_EQ(k->params()->Get(1), float(FrameGrid::seconds(e->grid().frame_start(7))));
   // The kernel evaluates as the scene's graph does.
   std::string error;
   const std::uint32_t outputs[3] = {k->outputs()->Get(0), k->outputs()->Get(1), k->outputs()->Get(2)};
-  auto program = Program::compile(kernel, outputs, 2, 1, error);
+  auto program = Program::compile(kernel, outputs, 2, error);
   ASSERT_TRUE(program) << error;
   double xyz[3];
-  const double params[2] = {0.5, 1.5};
-  program->evaluate(Point{0.3, inputs, params}, xyz);
+  const double params[2] = {0.5, 1.5}, reads[1] = {0.25};
+  program->evaluate(Point{0.3, params, reads}, xyz);
   EXPECT_EQ(xyz[0], 1.0);
   EXPECT_EQ(xyz[1], 1.75);
   EXPECT_EQ(xyz[2], std::sin(0.5 * 1.5 + 0.3));
@@ -2784,6 +2791,38 @@ TEST(BuildStages, AnExpressionPathWhoseVerbsAndPointsDisagreeIsRefusedByTheBuild
   EXPECT_NE(messages(d).find("PACKAGE_INVALID: ExprPath (node 1): its ExprPath has verbs that consume 2 points"),
             std::string::npos)
       << messages(d);
+}
+
+TEST(SceneEvaluation, AHeldStepClipCopiesEachSampleOverItsFrameAndAMixedOneMixes) {
+  // C3's redraw floor (package.fbs SampleMode): a square whose x steps on by the frame period each frame.
+  // Mixed (the default): sample i at frame i's start, and inside a frame sample i mixed with sample i + 1.
+  // Held: sample i, copied, at every instant of frame i, built and loaded as any StepClip.
+  for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold}) {
+    SCOPED_TRACE(int(mode));
+    Package s;
+    const auto a = s.path(0, unit_square());
+    const auto iv = s.frames(6);
+    s.t().root = iv;
+    s.step(a, P::Translation, iv, {(s.b.param(1) + s.b.param(5)).id, s.b.param(2).id, s.b.param(3).id});
+    s.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = mode;
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const double period = double(s.frame) / 705'600'000.0;
+    const double v3 = ((0 + period) + period) + period, v4 = v3 + period;
+    EXPECT_EQ(e->evaluate(e->grid().frame_start(3)).nodes[a][P::Translation][0], v3);
+    for (const std::int64_t in : {s.frame / 2, s.frame - 1}) {
+      const double mid = e->evaluate(e->grid().frame_start(3) + in).nodes[a][P::Translation][0];
+      if (mode == S::SampleMode::Hold) {
+        EXPECT_EQ(mid, v3);
+      } else {
+        EXPECT_GT(mid, v3);
+        EXPECT_LT(mid, v4);
+      }
+    }
+    EXPECT_EQ(e->evaluate(e->grid().frame_start(4)).nodes[a][P::Translation][0], v4);
+  }
 }
 
 TEST(SceneEvaluation, UnsupportedContentIsNamed) {
@@ -3051,7 +3090,7 @@ TEST(StepBake, FramesAreSamples) {
             << int(c.property) << " evaluated at frame " << j << " component " << k;
     }
     Vec4 end{};
-    end_value_of(tr, ce, Vec4{}, {}, {}, end);
+    end_value_of(tr, ce, Vec4{}, {}, end);
     for (std::uint32_t k = 0; k < c.dims; ++k)
       EXPECT_EQ(bits_of(end[k]), bits_of(c.v[std::size_t(N * c.dims + k)])) << int(c.property) << " end " << k;
   }

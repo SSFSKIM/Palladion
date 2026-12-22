@@ -1,0 +1,6 @@
+case hD-laggedstartmap row differs:order frames rel 138 sdk 138 segs [((0, 138), (0, 138))]
+steps [['add', 0, 0], ['play', 0, 78], ['wait', 78, 138]]
+rel 0-137 sdk 0-137 (138 fr):
+   first ORDER rel=y,g0,g1 sdk=g0,g1,y
+   last  ORDER rel=y,g0,g1 sdk=g0,g1,y
+clock manim

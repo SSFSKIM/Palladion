@@ -1,4 +1,4 @@
-"""The owner's `S14_P14Solve` (`amc10-u2c08-functions-graphs`, `scenes.py`, SHA-256 `bc9bfe79…a1da5f`;
+r"""The owner's `S14_P14Solve` (`amc10-u2c08-functions-graphs`, `scenes.py`, SHA-256 `bc9bfe79…a1da5f`;
 `style.py` `5987706b…bba3e1`), translated for C3 V10's camera evidence, head 2.
 
     python3 tests/parity/camera/s14/scene.py [--full] --build --out <dir>
@@ -26,12 +26,13 @@ it makes), as the registration does.
 **What the comparison builds is the registered fallback.** The registration: "If the translated
 scene does not build, or differs before the stretch for a reason outside the camera, the
 comparison is cut to the stretch: the scene's state at call 18's end is authored directly,
-declared as such, and the reason goes to the owning lane." The whole translation (`--full`) does
-not build: the problem statement `t`, made by the unit's `problem_tex` (style.py), is a `Tex` that
-sets `\parbox{12cm}{\raggedright ...}` with `tex_environment=None`, and the typesetter refuses it
-(`TYPESET_CONVERT ... unknown command: \parbox`). That object is on screen only until call 0 fades
-it out. So by default `build()` authors the state at call 18's end (`build`'s docstring lists it)
-and makes calls 18 to 22 through the script's own lines, the camera's three among them.
+declared as such, and the reason goes to the owning lane." When the comparison was registered, the
+whole translation (`--full`) did not build: the problem statement `t`, made by the unit's
+`problem_tex` (style.py), is a `Tex` that sets `\parbox{12cm}{\raggedright ...}` with
+`tex_environment=None`, which the typesetter then refused. Since K3 2b a `Tex` is a paragraph and
+`--full` builds (`statement.py` compares its statement with Manim's); the object is on screen
+only until call 0 fades it out. The camera comparison keeps its registered fallback: by default
+`build()` authors the state at call 18's end (`build`'s docstring lists it) and makes calls 18 to 22 through the script's own lines, the camera's three among them.
 """
 
 from __future__ import annotations

@@ -4,11 +4,32 @@ set(_t "${CMAKE_CURRENT_SOURCE_DIR}")
 pld_test(pld_gpu_pass_graph_test SOURCES pass_graph_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_pass_graph_test PRIVATE ${_pld_gpu_prefix_map})
 
+# DeviceFacts::msaa's refusals, on the trace devices (the stated direction is the battery's).
+pld_test(pld_gpu_msaa_test SOURCES msaa_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_msaa_test PRIVATE ${_pld_gpu_prefix_map})
+
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
-pld_test(pld_gpu_core_test SOURCES core_test.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
+pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
+# The frame pool's room model is an entry of its own (the same binary, filtered), so the balancer places it apart; the
+# main entry leaves it out. It runs the gate's named worlds and sub-family (room_model.cpp, PALLADION_ROOM_MODEL; "family" and then
+# "stamp" close every generated class, sharded, on an engineering host). Not under the sanitizers: it exercises pure functions and
+# test code, and the device code it stands for runs there in the walk and the named cases.
+# Its stamp's guard (TheNeedModelsWholeWorldStampMatchesItsSources) reads the sources it digests.
+target_compile_definitions(pld_gpu_core_test PRIVATE PLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+set(_pld_need_model "FramePool.TheRoomModelHoldsLivenessOverItsWorlds")
+set_tests_properties(pld_gpu_core_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-${_pld_need_model}")
+if(NOT PALLADION_SANITIZE AND NOT PALLADION_THREAD_SANITIZE)
+  add_test(NAME pld_gpu_core_model_test COMMAND pld_gpu_core_test --gtest_filter=${_pld_need_model})
+  set_tests_properties(pld_gpu_core_model_test PROPERTIES PROCESSORS 8)
+else()
+  # Under the sanitizers, a smoke of the same model code on L1's worlds alone: it proves nothing about closure; it
+  # shows the checker's own state store and threads rely on no undefined behaviour.
+  add_test(NAME pld_gpu_core_model_smoke COMMAND pld_gpu_core_test --gtest_filter=${_pld_need_model})
+  set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
+endif()
 
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.
@@ -33,7 +54,8 @@ add_custom_command(OUTPUT "${_classic_h}"
 # asserted with no device (so the flow ctests check them on the CPU) before their bytes are compared on a GPU.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
-  battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp)
+  battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
+  battery/indexed_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
@@ -80,6 +102,13 @@ endif()
 # run_battery.sh's executor selection, with a stand-in binary (no GPU).
 add_test(NAME pld_gpu_run_battery_test COMMAND bash "${_t}/../testkit/run_battery_test.sh")
 
+# The testkit's trap reporter (PALLADION_GPU_TRAP_REPORT), on a probe that dies by a trap instruction (no GPU). Its
+# symbols exported, so the reporter names the probe's function on Linux too.
+add_executable(pld-gpu-trap-probe ../testkit/trap_probe.cpp)
+target_link_libraries(pld-gpu-trap-probe PRIVATE pld_gpu_testkit)
+set_target_properties(pld-gpu-trap-probe PROPERTIES ENABLE_EXPORTS ON)
+add_test(NAME pld_gpu_trap_report_test COMMAND bash "${_t}/../testkit/trap_report_test.sh" $<TARGET_FILE:pld-gpu-trap-probe>)
+
 # The battery's graphs on the CPU: every graph the differential generator makes is valid and records whole on the
 # trace device of each class (no GPU; a ctest in unit and unit-sanitize).
 pld_test(pld_gpu_battery_graphs_test SOURCES battery/graphs_test.cpp battery/differential.cpp
@@ -107,6 +136,13 @@ add_test(NAME pld_gpu_battery_executor_says_no_kernels COMMAND pld_gpu_battery_f
 set_tests_properties(pld_gpu_battery_executor_says_no_kernels PROPERTIES
   ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-apple;PALLADION_GPU_EXECUTOR_RUNS_KERNELS=1"
   PASS_REGULAR_EXPRESSION "its device says it runs none.*\\[  FAILED  \\] Executor\\.SaysItRunsKernels")
+
+# pld-gpu-digest: digests of the generator window's shapes, derivations and lowerings and of the trace device's upload
+# dependencies, compared between two heads (evidence that a change left the existing forms untouched); not a test.
+add_executable(pld-gpu-digest "${_t}/../tools/pld_gpu_digest.cpp" battery/differential.cpp)
+target_compile_options(pld-gpu-digest PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld-gpu-digest PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
+set_target_properties(pld-gpu-digest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # The recording's life cycle, checked exhaustively to a stated bound on the trace device (the plan's M3 item): every
 # sequence of each small world's operations up to its depth, each operation's outcome predicted by a model written from

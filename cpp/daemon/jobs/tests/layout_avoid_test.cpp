@@ -354,6 +354,59 @@ TEST(LayoutAvoid, AnObstacleThatCrossesBetweenFramesIsSeen) {
   }
 }
 
+// A shear peaks inside the first frame. A label to the right must move down for that
+// frame and can return at the re-choice. For a smaller shear it can stay there throughout.
+TEST(LayoutAvoid, TrackerDrivenExpressionVerticesBlockOnlyTheSweptCandidates) {
+  using V = S::PathVerb;
+  for (double amount : {0.25, 2.0}) {
+    et::Package p;
+    S::NodeKindUnion kind;
+    kind.Set(S::TrackerT{});
+    const auto tracker = p.add(std::move(kind), 0, "Tracker");
+    const auto sweep = p.frames(1), move = p.frames(4);
+    p.t().root = p.seq({sweep, p.frames(1), move, p.frames(2)});
+    p.tween(tracker, P::Value, sweep, et::constant({0, 0}), et::constant({1, 0}));
+    const ev::E zero = p.b.constant(0), one = p.b.constant(1);
+    const ev::E dx = amount * ev::sin(std::numbers::pi * read(p, tracker, S::ReadChannel::Property, 0, P::Value));
+    const auto panel = p.expr_path(0, et::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}),
+                                   {-one, -one, zero, -one, dx, one, dx - 1.0, one});
+    filled(p, panel);
+    const XY right{1, 0}, below{1, -2};
+    const auto label = square(p, 0.2);
+    avoid(p, label, {right, below}, {panel});
+    rechoice(p, label, move);
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    if (amount > 1)
+      expect_origins(*x, label, {{0, below}, {6, right}});
+    else
+      expect_origins(*x, label, {{0, right}});  // a re-choice that stays put writes no new row
+  }
+}
+
+// The outer lines hold the points box still. The middle line jumps over the origin; the
+// sweep blocks that candidate, but only the candidate on the right line has a witnessed hit.
+TEST(LayoutAvoid, AJumpAcrossACandidateIsNotAWitnessedCollision) {
+  using V = S::PathVerb;
+  et::Package p;
+  p.t().root = p.seq({p.frames(120)});
+  const ev::E one = p.b.constant(1), four = p.b.constant(4);
+  const ev::E x = ev::select(ev::lt(p.b.time(), one), p.b.constant(-2), p.b.constant(2));
+  const auto lines = p.expr_path(0, et::path_verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}),
+                                 {-four, -one, -four, one, x, -one, x, one, four, -one, four, one});
+  p.base(lines, P::FillOpacity, et::constant({0}));
+  p.base(lines, P::StrokeWidth, et::constant({0.04}));
+  const auto label = square(p, 0.2);
+  avoid(p, label, {{0, 0}, {4, 0}}, {lines});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0, 0): the build could not separate it from ")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (4, 0): ExprPath (node 1, scene.py:11) is in the way at frame 0")) << m[0];
+}
+
 // ------------------------------------------------------------------ 3. a filled obstacle
 
 // UR lies inside a square of half-size 2 about (0.5, 0.5), meeting none of its edges: filled, it is
@@ -505,8 +558,8 @@ TEST(LayoutAvoid, AFillWhoseStrokeCannotDrawNeedsNoInheritedScale) {
 }
 
 // An obstacle that blocks every candidate, whose footprint is answered and whose points box is not:
-// a trim a slider sets (its footprint takes its untrimmed points; its points box, the trimmed ones,
-// has no slider's value at build) and a function curve (realized at a tolerance its transform sets).
+// a trim that varies (its footprint takes its untrimmed points; its points box, the trimmed ones, is
+// not enclosed) and a function curve (realized at a tolerance its transform sets).
 // The refusal's point check takes no motion from that box, so it witnesses nothing there and says it
 // could not separate them; the build refuses as AVOID_NO_CLEAR_CANDIDATE, never with the box's
 // refusal.
@@ -519,9 +572,8 @@ TEST(LayoutAvoid, AnObstacleWithNoPointsBoxIsRefusedAsBlocked) {
       const ev::E t = p.b.param(0);
       o = p.curve(0, 2.0 * ev::cos(t), 2.0 * ev::sin(t), 0, 2 * std::numbers::pi);
     } else {
-      const ev::E slider = p.slider("k");
       o = square(p, 2);
-      p.base(o, P::TrimEnd, et::expr({slider.id}));
+      p.base(o, P::TrimEnd, et::expr({(p.b.time() + 0.5).id}));
     }
     filled(p, o);
     const std::uint32_t label = square(p, 0.2);
@@ -861,6 +913,45 @@ TEST(LayoutAvoid, ALaterNodeAvoidsAnEarlierOneWhereItWasPlaced) {
   expect_origins(*x, first, {{0, {3, 0}}});
   expect_origins(*x, second, {{0, {0, 0}}});
   EXPECT_EQ(jl::last_avoid_work().places, 1u);
+}
+
+// A chain: each label's obstacle takes, once, where the label before it was placed, so each choice
+// needs a value of the scene at an instant that the placement before it changed. Label k's obstacle
+// stands beside it at its predecessor's x, over the label's first candidate (x = 0) or its second
+// (x = 3), so the choices alternate; from a scene without the last placement every predecessor would
+// stand at its authored x = 0, and every label would take 3. One scene evaluator serves them all:
+// making one prepares the whole package, so one per avoiding node costs the square of a video's length.
+TEST(LayoutAvoid, AChainOfPlacementsIsReadFromOneScene) {
+  for (const int count : {4, 16}) {
+    SCOPED_TRACE(count);
+    et::Package p;
+    const std::uint32_t lead = p.frames(5), span = p.frames(10);
+    p.t().root = p.seq({lead, span});
+    std::vector<std::uint32_t> labels;
+    std::vector<double> want;
+    const std::uint32_t still = square(p, 0.2);
+    filled(p, still);
+    for (int k = 0; k < count; ++k) {
+      std::uint32_t o = still;
+      if (k > 0) {
+        // Between the two candidates and far above until its clip starts, then at (its predecessor's x, k).
+        o = square(p, 0.2, {1.5, 50});
+        filled(p, o);
+        progress(p, o, P::Translation, span,
+                 {captured(p, labels.back(), S::ReadChannel::World, 12), p.b.constant(double(k)), p.b.constant(0)});
+      }
+      const std::uint32_t label = square(p, 0.2);
+      avoid(p, label, {{0, double(k)}, {3, double(k)}}, {o});
+      labels.push_back(label);
+      want.push_back(k % 2 == 0 ? 3.0 : 0.0);
+    }
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    for (int k = 0; k < count; ++k) expect_origins(*x, labels[std::size_t(k)], {{0, {want[std::size_t(k)], double(k)}}});
+    EXPECT_EQ(jl::last_avoid_work().places, std::uint32_t(count - 1));
+    EXPECT_EQ(jl::last_avoid_work().scenes, 1u);
+  }
 }
 
 // What the pass refuses before it chooses: a container that avoids, an item in a flow, an obstacle
@@ -1329,7 +1420,7 @@ TEST(LayoutAvoid, DISABLED_Figures) {
 // The 2D camera's content hangs from its view group (package.fbs Composition.view_group), whose
 // transform is the camera's. Avoidance measures below it (layout_avoid.h, The frame): the choice
 // and every baked row are the same bytes under any value of the camera, constant, animated or
-// driven by a runtime input, as with no view group at all.
+// following time, as with no view group at all.
 
 // The group's StrokeScale as the SDK's camera writes it: abs() of a live read of its own Scale's x.
 void sdk_stroke(et::Package& p, std::uint32_t g) {
@@ -1374,10 +1465,9 @@ std::vector<ViewCamera> view_cameras() {
          p.tween(g, P::Translation, slide, et::constant({0, 0, 0}), et::constant({-5, 3, 0}));
          sdk_stroke(p, g);
        }},
-      {"a zoom and pan a runtime input drives", true,
+      {"a zoom and pan that follow time", true,
        [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
-         const ev::E z = p.slider("zoom"), pan = p.slider("pan");
-         const ev::E k = z * 3.0 + 0.25, zero = p.b.constant(0.0), one = p.b.constant(1.0);
+         const ev::E pan = p.b.time(), k = pan * 3.0 + 0.25, zero = p.b.constant(0.0), one = p.b.constant(1.0);
          p.base(g, P::Scale, et::expr({k.id, k.id, one.id}));
          p.base(g, P::Translation, et::expr({pan.id, zero.id, zero.id}));
          sdk_stroke(p, g);
@@ -2274,10 +2364,9 @@ TEST(ViewGroupLayout, AContainerWhoseGapReadsTheCameraIsRefused) {
 
 // Beside the stage's camera rule, what validation already says of the same container with no view
 // group (validate.cpp's baked sink): a gap that reads another node is refused before layout
-// (SCHEMA_MEMBER_UNIMPLEMENTED, until a bake evaluates reads, C3 V1 M4); one that reads a runtime
-// input is refused there too (RUNTIME_INPUT_IN_BAKED_SINK: LayoutStage.RuntimeInputGapIsRefusedBeforeLayout);
-// one that reads only time is laid out (LayoutStage.TimeVaryingGapGivesAPosePerChange).
-TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeOrAnInputIsRefusedByValidation) {
+// (SCHEMA_MEMBER_UNIMPLEMENTED, until a bake evaluates reads, C3 V1 M4); one that
+// reads only time is laid out (LayoutStage.TimeVaryingGapGivesAPosePerChange).
+TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeIsRefusedByValidation) {
   et::Package p;
   p.t().root = p.frames(10);
   const std::uint32_t other = square(p, 0.3, {3, 0}, 0);
@@ -2293,16 +2382,6 @@ TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeOrAnInputIsRefusedByVal
   EXPECT_EQ(said[0], "FlexContainer.gap is baked at build, and its value (composition.nodes[2].kind<FlexContainer>.gap"
                      "<ExprRef>) reads another node, which a bake does not evaluate yet (C3 V1, M4)");
   EXPECT_TRUE(messages_of(d, "LAYOUT_UNSUPPORTED").empty()) << et::messages(d);
-  // The same row's gap driven by a runtime input instead.
-  p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::expr({p.slider("spread").id});
-  ir::Diagnostics r;
-  EXPECT_FALSE(run(p, r));
-  print(r);
-  const auto input = messages_of(r, "RUNTIME_INPUT_IN_BAKED_SINK");
-  ASSERT_EQ(input.size(), 1u) << et::messages(r);
-  EXPECT_TRUE(has(input[0], "FlexContainer.gap is baked at build, but its value (composition.nodes[2].kind<FlexContainer>"
-                            ".gap<ExprRef>) depends on runtime input 'spread'"))
-      << input[0];
 }
 
 // A plain item's own layout lengths are in its closure: a path in a row under the group whose

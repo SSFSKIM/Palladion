@@ -314,7 +314,7 @@ TEST(CopyOrder343, AnImageCopyThenAnUnbarrieredCopyThenTheBarrierOnNewMemory) {
             },
             {R1, R2}, {},
             [&](Frame& f) {
-                auto s = f.stream(g.slots[S].key, kBytes);
+                auto s = f.stream(g.slots[S].key, kBytes).bytes;
                 for (uint32_t i = 0; i < kWords; ++i) std::memcpy(s.data() + i * 4, &streamed, 4);
             });
         ASSERT_EQ(out.size(), 2u) << "run " << run;

@@ -1027,11 +1027,12 @@ def test_a_resume_whose_updaters_edit_nothing_builds(emitting, steps):
     assert len(on(steps, d.node)) == 1
 
 
-@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
+@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", "AnimationGroup", ".at"])
 def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
     d = dot("d")
     item = AddUpdater(d, _placing())
     inner = {"Parallel": lambda: Parallel(Wait(0.5), item), "Succession": lambda: Succession(Wait(0.5), item),
+             "AnimationGroup": lambda: AnimationGroup(Wait(0.5), item),
              "LaggedStart": lambda: LaggedStart(Wait(0.5), item), ".at": lambda: item.at(0.5)}[where]()
     with pytest.raises(UpdaterRefused, match=rf"^AddUpdater\(.*, move\) at .*(inside {where}|placed with \.at)"
                                              rf".*\. Put AddUpdater\(.*, move\) between two children of the "
@@ -3322,6 +3323,21 @@ def test_a_step_that_edits_the_schedule_through_its_argument_is_refused_by_name(
     assert d.__dict__["_updaters"] == before
 
 
+def test_a_caught_updater_schedule_edit_still_fails_admission(emitting):
+    d = dot("d")
+
+    def step(m, dt):
+        try:
+            m.clear_updaters()
+        except UpdaterRefused:
+            pass
+        m.shift(C.RIGHT * dt)
+
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match="calls clear_updaters"):
+        scene(d, timeline=Sequential(Wait(.3))).to_wire()
+
+
 class _Keeper:
     """An author's object whose method is the updater, holding a handle."""
 
@@ -3892,3 +3908,20 @@ def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir,
     ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
     for k in range(FPS + 1):
         assert x(ev, "d", k) == pytest.approx(0.1 * k, abs=1e-12)
+
+
+@pytest.mark.parametrize("when", ["during", "later_move", "reverse"])
+@pytest.mark.usefixtures("suspending")
+def test_persistent_transform_updater_does_not_direct_the_read_to_its_target(when):
+    from palladion.morph import Transform
+
+    src, tgt = _ends()
+    e = dot("e")
+    e.add_updater(_chaser(src) if when == "during" else _follower(src))
+    play = Transform(src, tgt, reverse_rate_function=when == "reverse")
+    later = {"during": [], "later_move": [src.animate.shift(C.RIGHT)], "reverse": [Wait(0.5)]}
+    with pytest.raises(UpdaterRefused) as error:
+        scene(src, e, timeline=Sequential(play, *later[when])).to_wire()
+    message = str(error.value)
+    assert "Transform(" in message and "morphed shape" in message and "cannot represent" in message
+    assert "instead" not in message and "Attach " not in message

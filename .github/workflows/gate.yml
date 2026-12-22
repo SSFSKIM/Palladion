@@ -67,11 +67,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gate-linux-build
+          name: gate-linux-build-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
         run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
@@ -165,11 +164,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gate-linux-build-sanitize
+          name: gate-linux-build-sanitize-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
         run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
@@ -265,11 +263,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gate-linux-unit-${{ matrix.shard }}
+          name: gate-linux-unit-${{ matrix.shard }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
   linux-unit-sanitize:
     name: linux unit-sanitize ${{ matrix.shard }}/3
     needs: [linux-build-sanitize]
@@ -319,11 +316,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gate-linux-unit-sanitize-${{ matrix.shard }}
+          name: gate-linux-unit-sanitize-${{ matrix.shard }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
   linux-rest:
     name: linux rest
     needs: [linux-build]
@@ -369,11 +365,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gate-linux-rest
+          name: gate-linux-rest-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
   premerge-linux:
     name: premerge (linux)
     needs: [linux-build, linux-build-sanitize, linux-unit, linux-unit-sanitize, linux-rest]

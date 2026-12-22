@@ -24,6 +24,7 @@ from palladion.timeline.animation import Change
 
 from . import _arrow as A
 from . import _direct as D
+from ._base import ScoreValue
 from .recorded import Recorded
 
 _IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -35,9 +36,13 @@ class GrowFromPoint(Recorded):
     """Puts `mobject` on screen and grows it from `point` (a point, or a mobject's
     centre), from `point_color` when one is given."""
 
+    point = ScoreValue(vector=True)
+    point_color = ScoreValue()
+
     def __init__(self, mobject, point, point_color=None, **kwargs):
         super().__init__(mobject, introducer=True, backwards=True, **kwargs)
         self.point, self.point_color = point, point_color
+        self._translation_offset = point is None  # grow from the subject itself, not a fixed point
 
     def _read_handles(self) -> list:
         from palladion.mobject.handle import Mobject
@@ -131,6 +136,8 @@ class GrowFromCenter(GrowFromPoint):
 
 class GrowFromEdge(GrowFromPoint):
     """Puts `mobject` on screen and grows it from the point of its box toward `edge`."""
+
+    edge = ScoreValue(vector=True)
 
     def __init__(self, mobject, edge, point_color=None, **kwargs):
         self.edge = edge

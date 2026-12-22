@@ -16,6 +16,10 @@ build into a core `SampledCurve` of points (root I2's closure), its pieces split
 declared discontinuities. A function that reads a tracker is re-realized per frame; one
 of constants once.
 
+**Declared gaps** apply before scaling, to both traces and samples. A trace keeps
+its live formula: the engine flattens each continuous piece separately. Placement
+and the reveal use the same pieces, irrespective of later edits to the input list.
+
 **Near a pole the drawn path is clipped:** the engine cuts a plot's polyline to a box
 2^8 frames wide and high about the frame's centre, through the plot's world transform,
 so the box follows the camera and no pan or pull-back can show the cut. A plot whose
@@ -35,7 +39,8 @@ control points Manim's construction gives (the function at Manim's sample parame
 joined as corners and smoothed), computed in Python when first read and carried through
 the node's transform as edits move it (`mobject/frame.py`). A function that reads a
 tracker has no constant points: such a read raises, naming `axes.i2gp(x, graph)`, a
-point that follows the tracker.
+point that follows the tracker. For sampled curves, distance and dashes instead
+use the captured straight segments; the placement grid is not their path.
 """
 
 from __future__ import annotations
@@ -56,6 +61,7 @@ from palladion.theme.colors import PURE_YELLOW
 from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
+from .anchor import CurveAnchor
 from .scale import LinearBase
 
 DEFAULT_SAMPLES = 1024
@@ -103,12 +109,12 @@ def _planar_rows(out, n: int, name: str):
 
 
 def _reads_varying(node) -> bool:
-    """Whether a traced curve reads a value that varies (a tracker, an input, time)."""
+    """Whether a traced curve reads a value that varies (a tracker, time)."""
     from palladion.ir.schema_fb import ExprOp as Op
 
     if not isinstance(node, CoreCurve):
         return False  # a sampled curve holds numbers
-    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.RuntimeInput, Op.Time) for leaf in X.leaves(c))
+    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.Time) for leaf in X.leaves(c))
                for c in node.components)
 
 
@@ -188,6 +194,40 @@ def _sample_share(pieces: list, t: float) -> float:
     raise ValueError(f"{t} lies in no piece of the plot")
 
 
+class _PathCapture:
+    """Trace or record data before axes map them, during the drawing's own
+    evaluation. In particular a signed polar radius cannot be recovered from
+    the scene point. Placement's later evaluations do not revise the data."""
+
+    def __init__(self, axes, function, polar):
+        self.axes, self.function, self.polar = axes, function, polar
+        self.rows = []
+
+    def __call__(self, t):
+        def data(x):
+            raw = self.function(x)
+            return (raw,) if self.polar else tuple(raw)
+
+        if self.rows is not None and isinstance(t, Expr) and t.has_param:
+            self.formula = tuple(map(X.lift, data(X.param())))
+            values = X.substitute(self.formula, {0: t})
+        else:
+            values = data(t)
+            if self.rows is not None:
+                if np.ndim(t):
+                    self.rows.extend(np.column_stack([np.broadcast_to(c, np.shape(t)) for c in values]))
+                else:
+                    self.rows.append(values)
+        if self.polar:
+            return self.axes.pr2pt(values[0], t)
+        return self.axes.coords_to_point(*values[:self.axes.dimension])
+
+    def finish(self, node):
+        data = self.formula if isinstance(node, CoreCurve) else np.asarray(self.rows, dtype=float)
+        self.rows = None
+        return data
+
+
 class ParametricFunction(Mobject):
     """A parametric curve `function(t) -> (x, y, z)` over `t_range` (Manim's)."""
 
@@ -196,7 +236,7 @@ class ParametricFunction(Mobject):
 
     def __init__(self, function: Callable, t_range=(0, 1), scaling=LinearBase(), dt: float = 1e-8,
                  discontinuities=None, use_smoothing: bool = True, use_vectorized: bool = False, *,
-                 samples: int | None = None, key: str | None = None, _held=None, **style):
+                 samples: int | None = None, key: str | None = None, _held=None, _pieces=None, **style):
         def internal_parametric_function(t):
             out = function(t)
             # A vectorized function's rows may mix arrays and a number (a constant z).
@@ -213,10 +253,24 @@ class ParametricFunction(Mobject):
         t_min, t_max, self.t_step = t_range
         # A constant expression at an end is its number.
         self.t_min, self.t_max = (v if constant(v) is None else constant(v) for v in (t_min, t_max))
+        # The pieces, fixed now (`_boundary_times`). A range whose end varies takes no
+        # discontinuities (`_curve_node` refuses them), so its pieces are its ends.
+        # `_pieces`: the parameter spans, ascending, to sample instead of the whole range (a
+        # sampled plot's derivative, which has no data in its source's gaps: `graphing.py`).
+        self._times = (self.t_min, self.t_max)
+        self._has_cuts = False
+        if (_pieces is not None or discontinuities is not None) and not self._ranged():
+            times = self._piece_times(_pieces)
+            self._has_cuts = _pieces is not None or times != self._times
+            self._times = times
+            self.t_min, self.t_max = times[0], times[-1]
         # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
         # `self.function`'s, for the samples taken while the curve is made (a plot's, its
         # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
         node = self._curve_node(samples, key, None if use_vectorized else _held)
+        if isinstance(function, _PathCapture):
+            self._path_data = function.finish(node)
+            self._polar = function.polar
         self._reads_varying = self._ranged() or _reads_varying(node)
         # What placement reads, fixed now: a function that reads another handle (a plot's
         # axes, through c2p) gives the points it gives at construction, as in Manim. A
@@ -243,14 +297,56 @@ class ParametricFunction(Mobject):
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:
         """Manim's pieces: the range, less `dt` either side of each discontinuity in it, in
-        the direction the range is given."""
-        if self.discontinuities is None:
-            return [self.t_min, self.t_max]
+        the direction the range is given. Taken when the curve is made, as its samples are:
+        every read of the pieces (the samples, the reveal, a strip's heights) is of the pieces
+        sampled, whatever the list of discontinuities given (held, not copied) holds since."""
+        return list(self._times)
+
+    def _piece_times(self, spans=None) -> tuple:
+        """Subtract the union of the open holes from the source spans.
+
+        Work in ascending parameter order, before scaling. A hole meeting
+        an end shortens the domain. Overlapping or touching holes cannot
+        create a drawable island. Preserve the original direction at exit.
+        """
         lo, hi = sorted((self.t_min, self.t_max))
-        inside = np.array([t for t in self.discontinuities if lo <= t <= hi])
-        times = np.array([lo, hi, *(inside - self.dt), *(inside + self.dt)])
-        times.sort()
-        return list(times if self.t_min <= self.t_max else times[::-1])
+        if spans is None:
+            spans = [(lo, hi)]
+        breaks = () if self.discontinuities is None else self.discontinuities
+        holes = []
+        for t in sorted(set(map(float, breaks))):
+            if not math.isfinite(t):
+                raise ValueError("discontinuities must be finite parameter values")
+            if not lo <= t <= hi:
+                continue
+            if not math.isfinite(self.dt) or self.dt <= 0:
+                raise ValueError("discontinuities need a finite positive dt; set dt or drop the cuts")
+            a, b = t - self.dt, t + self.dt
+            if not a < t < b:
+                raise ValueError(f"discontinuity at {t}: widen the hole with a larger dt or drop the cut")
+            if holes and a <= holes[-1][1]:
+                holes[-1] = (holes[-1][0], b)
+            else:
+                holes.append((a, b))
+
+        times = []
+        for start, end in spans:
+            if not holes:
+                times.extend((start, end))
+                continue
+            for a, b in holes:
+                if a >= end:
+                    break
+                if b <= start:
+                    continue
+                if start < a:
+                    times.extend((start, a))
+                start = b
+            if start < end:
+                times.extend((start, end))
+        if not times:
+            raise ValueError("discontinuities leave no drawable piece; reduce dt or drop a cut")
+        return tuple(times if self.t_min <= self.t_max else reversed(times))
 
     def _ranged(self) -> bool:
         """Whether an end of the range varies (a tracker's value: the reveal)."""
@@ -271,9 +367,12 @@ class ParametricFunction(Mobject):
             return CoreCurve(lambda u: _planar(self.function(scale(a + u * (b - a))), name), (0.0, 1.0), key=key,
                              type_name=name, **stroke)
         if samples is None:
+            cuts = self._times[1:-1]
+            if cuts and self.t_min > self.t_max:
+                cuts = cuts[::-1]
             try:
                 return CoreCurve(lambda u: _planar(self.function(scale(u)), name), (self.t_min, self.t_max), key=key,
-                                 type_name=name, **stroke)
+                                 type_name=name, cuts=cuts, **stroke)
             except _ZRefused:
                 raise
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
@@ -299,8 +398,11 @@ class ParametricFunction(Mobject):
                 points = [self.function(float(scale(t))) for t in ts]
             for p in points:
                 if varies(p):
-                    raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
-                                    "write the function with numpy's functions so it traces")
+                    reason = (f"samples={n} requests fixed points" if samples is not None else
+                              "the function could not be traced and fell back to fixed points")
+                    remedy = "omit samples= and " if samples is not None else ""
+                    raise TypeError(f"{name}: {reason}, but the curve reads a changing value; "
+                                    f"{remedy}use traceable arithmetic (e.g. numpy.cos instead of math.cos)")
                 x, y = _planar(p, name)
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
@@ -324,7 +426,10 @@ class ParametricFunction(Mobject):
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)
             n, last = _arange_count(t1, t2, step)  # one curve from each sample, in the range's own arithmetic
-            pieces.append((float(t1), float(t2), last, n))
+            # arange can overshoot by rounding. Keep the curve count but
+            # pin that last step to its piece, as in the placement grid.
+            low, high = sorted((float(t1), float(t2)))
+            pieces.append((float(t1), float(t2), min(max(last, low), high), n))
         total = sum(n for *_, n in pieces)
         if total == 0:  # a range of no length: no curve to count
             return [(0.0, float(times[0])), (1.0, float(times[-1]))]
@@ -371,25 +476,76 @@ class ParametricFunction(Mobject):
             pieces = list(zip(times[0::2], times[1::2], strict=True))
             shares = [(a, _sample_share(pieces, t)) for a, t in knots]
         else:
-            lo, hi = float(self.t_min), float(self.t_max)
+            lo, hi = node.t_range
+            # In drawing order, a gap's first edge belongs to the preceding
+            # piece (round toward 0), its second to the next (toward 1).
+            inward = {float(t): i % 2 for i, t in enumerate(self._times[1:-1])}
 
             def position(a: float, t: float) -> float:
                 """The trim's position at parameter t: the range's own ends are 0 and 1, stated, not
                 computed; a range of one parameter has every position, so the proportion is its own."""
                 if lo == hi:
                     return a
-                return 0.0 if t == lo else 1.0 if t == hi else (t - lo) / (hi - lo)
+                if t == lo or t == hi:
+                    return 0.0 if t == lo else 1.0
+                share = (t - lo) / (hi - lo)
+                if t in inward:
+                    # Invert curve_param (path_ops.cpp) in binary64. Even a
+                    # one-ulp miss into the hole puts the tip on the old piece.
+                    toward = inward[t]
+                    increasing = (hi > lo) == bool(toward)
+                    while share != toward:
+                        got = lo if share <= 0 else hi if share >= 1 else lo + share * (hi - lo)
+                        if not (got < t if increasing else got > t):
+                            break
+                        share = math.nextafter(share, toward)
+                return share
 
             shares = [(a, position(a, float(t))) for a, t in knots]
         ends = (("trim_start", start), ("trim_end", end))
         return [Change(node, prop, lambda p, cur, f=f: (_piecewise(shares, _clamped(f(p))),))
                 for prop, f in ends if f is not None]
 
+    def at_fraction(self, fraction) -> CurveAnchor:
+        """Live scene-space point and tangent at a fraction of the parameter range.
+
+        Fractions clamp to [0, 1] and follow the range if its ends move. This
+        is not arc length. The curve must be traced and on the scene; the
+        function must be defined at the queried parameter. Inside a declared gap
+        a fixed query is refused and a live query yields nonfinite coordinates.
+        """
+        if not isinstance(self.node, CoreCurve):
+            raise NotImplementedError("at_fraction requires a traced curve: use expression arithmetic "
+                                      "in the function and omit samples=")
+        return CurveAnchor(self.node, X.lift(fraction))
+
+    @property
+    def reveal_tip(self) -> CurveAnchor:
+        """The analytic endpoint at the live end trim, e.g. during Create.
+
+        In a declared gap the tip stays at the preceding endpoint in drawing
+        order. Does not seek the last pixel across a pole, dash, clip, warp or occlusion.
+        """
+        from palladion.ir import schema_fb as fb
+
+        if self.node.trim_mode != fb.TrimMode.Proportion:
+            raise NotImplementedError("reveal_tip needs parameter trim, not arc length; "
+                                      "use at_fraction for an explicit parameter position")
+        # A reversed trim collapses onto its start (package.fbs TrimMode).
+        end = X.maximum(self.node.read("trim_start"), self.node.read("trim_end"))
+        if isinstance(self.node, CoreCurve) and self.node.cuts:
+            return CurveAnchor(self.node, end, _tip=True)
+        return self.at_fraction(end)
+
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
         return self.function
 
     def get_point_from_function(self, t):
+        if hasattr(self, "_plotted_on") or isinstance(self, FunctionGraph):
+            from .graphing import _PlotReader
+
+            return _PlotReader(self).point(t)
         return self.function(t)
 
     # -- reads: Manim's control points -----------------------------------------------------
@@ -402,7 +558,7 @@ class ParametricFunction(Mobject):
         if self._reads_varying:
             return varying
         name = type(self).__name__
-        calc = VMobject()
+        pieces, slices, offset = [], [], 0
         times = self._boundary_times()
         count = sum(abs(t2 - t1) for t1, t2 in zip(times[0::2], times[1::2], strict=True)) / abs(self.t_step)
         if not count <= _PLACEMENT_LIMIT:
@@ -410,7 +566,8 @@ class ParametricFunction(Mobject):
                              f"over the range, {count:.3g} of them: give the range a larger step to read placement")
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)  # along the range's direction
-            t_range = np.array([*self.scaling.function(np.arange(t1, t2, step)), self.scaling.function(t2)])
+            grid = np.clip(np.arange(t1, t2, step), min(t1, t2), max(t1, t2))
+            t_range = np.array([*self.scaling.function(grid), self.scaling.function(t2)])
             if self.use_vectorized:
                 out = self.function(t_range)
                 if varies(out):
@@ -425,11 +582,19 @@ class ParametricFunction(Mobject):
                     return varying
                 else:
                     points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
+            # Geometry proximity is not connectivity. Smooth each run alone
+            # even if its endpoints are within the path join tolerance.
+            calc = VMobject()
             calc.start_new_path(points[0])
             calc.add_points_as_corners(points[1:])
-        if self.use_smoothing:
-            calc.make_smooth()
-        return np.array(calc.points, dtype=float)
+            if self.use_smoothing:
+                calc.make_smooth()
+            piece = np.array(calc.points, dtype=float)
+            pieces.append(piece)
+            slices.append(slice(offset, offset + len(piece)))
+            offset += len(piece)
+        self._piece_slices = tuple(slices)
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
 
     def _varies(self) -> bool:
         """Whether the function or the range reads a value that varies (no constant points):
@@ -477,17 +642,90 @@ class ParametricFunction(Mobject):
         return np.array([p for pair in zip(pts[0::4], pts[3::4], strict=True) for p in pair])
 
     def get_subpaths(self) -> list:
+        points = self.points
         calc = VMobject()
-        calc._set_points(self.points)
-        return calc.get_subpaths()
+        return [path for piece in self._piece_slices for path in calc.get_subpaths_from_points(points[piece])]
+
+    def _plot_data(self):
+        """A script-line dataset read: no placement needed, but no morph either."""
+        return self
+
+    def _plot_pose(self):
+        """The placed drawing at the script line (a points read in plain_reads).
+        A Transform can leave a known box but no equation or samples to read."""
+        return self
+
+    def _sample_runs(self):
+        """(start, end, row slice) per piece, in drawing order, excluding pen lifts."""
+        times = self._times
+        count = len(times) // 2
+        stride, remainder = divmod(len(self.node.values) + 1, count)
+        if remainder or stride < 3:
+            raise NotImplementedError("The sampled curve's rows no longer match its pieces: plot it again")
+        return [(a, b, slice(i * stride, (i+1) * stride - 1))
+                for i, (a, b) in enumerate(zip(times[::2], times[1::2], strict=True))]
+
+    def _sample_curves(self, rows):
+        pieces = [VMobject().set_points_as_corners(rows[span]).points for _, _, span in self._sample_runs()]
+        return np.concatenate(pieces), tuple(np.cumsum([len(piece) for piece in pieces[:-1]]))
+
+    def _drawn_path(self):
+        """The path for distance and dashes. Sampled ink consists of straight
+        segments, independent of the step and smoothing of the placement grid."""
+        if not isinstance(self.node, SampledCurve):
+            points = self.points
+            breaks = tuple(piece.start for piece in self._piece_slices[1:])
+        else:
+            from .graphing import _placed_points
+
+            if "_vs" in self.__dict__:
+                raise NotImplementedError("DashedVMobject: dash the sampled path before animating it, "
+                                          "not its live view")
+            points, breaks = self._sample_curves(_placed_points(self._plot_pose(), self.node.values))
+        return VMobject()._set_points(points, breaks=breaks)
 
     def point_from_proportion(self, alpha: float):
-        calc = VMobject()
-        calc._set_points(self.points)
-        return calc.point_from_proportion(alpha)
+        if isinstance(self.node, SampledCurve) and "_vs" in self.__dict__:
+            from palladion.mobject.proportion import point_at
+
+            from .graphing import _PlotReader
+
+            if (a := constant(alpha)) is not None and not 0 <= a <= 1:
+                raise ValueError(f"Alpha {alpha} not between 0 and 1.")
+            reader = _PlotReader(self)
+            curves, _ = self._sample_curves(np.column_stack((self.node.values, np.zeros(len(self.node.values)))))
+            # A stretch reweights the chords. Measure their world vectors,
+            # never the jumps from a pen lift to the next piece.
+            lengths = []
+            for delta in curves[3::4] - curves[::4]:
+                u, v, _ = reader.world(*delta[:2], direction=True)
+                lengths.append(X.sqrt(u*u + v*v))
+            x, y, _ = point_at(curves, alpha, lengths)
+            return reader.world(x, y)
+        return self._drawn_path().point_from_proportion(alpha)
 
 
 ParametricCurve = ParametricFunction
+
+
+class _GraphFormula:
+    """Save the source expression during the curve's single parameter trace.
+
+    A derivative graph needs dy/dx before axis scaling and range mapping.
+    Reinvoking the Python closure later could give a different function.
+    """
+
+    def __init__(self, function):
+        self.function = function
+        self.expression = None
+
+    def __call__(self, x):
+        if not isinstance(x, Expr) or not x.has_param:
+            return self.function(x)
+        if self.expression is None:
+            self.expression = X.lift(self.function(X.param()))
+        y, = X.substitute((self.expression,), {0: x})
+        return y
 
 
 class FunctionGraph(ParametricFunction):
@@ -498,9 +736,10 @@ class FunctionGraph(ParametricFunction):
             r = current_theme().frame_x_radius
             x_range = (-r, r)
         self.x_range = x_range
+        formula = _GraphFormula(function)
 
         def parametric_function(t):
-            y = function(t)
+            y = formula(t)
             if contains_expr((t, y)):
                 return _point(t, y)
             if np.ndim(t) > 0:  # vectorized: the parameters at once
@@ -510,12 +749,13 @@ class FunctionGraph(ParametricFunction):
         self.parametric_function = parametric_function
         self.underlying_function = function
         super().__init__(parametric_function, self.x_range, color=color, **kwargs)
+        self._formula = formula.expression if isinstance(self.node, CoreCurve) else None
 
     def get_function(self):
         return self.function
 
     def get_point_from_function(self, x):
-        return self.parametric_function(x)
+        return super().get_point_from_function(x)
 
 
 def _point(x, y):

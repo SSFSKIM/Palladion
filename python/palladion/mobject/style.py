@@ -36,6 +36,7 @@ from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from . import plain_reads
 from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -91,6 +92,7 @@ def _one_value(v, name: str):
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
+    opacity = plain_reads.for_decision(opacity)
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
     if any(is_expr(c) for c in color):
@@ -100,6 +102,13 @@ def _or_none(color: Color, opacity):
 
 def _pending(what: str, who: str):
     raise NotImplementedError(f"{what} is not in the package yet ({who})")
+
+
+def undrawn_field(handle, prop):
+    """Storage for a script-visible paint which has no clip."""
+    if prop.startswith("background_stroke_"):
+        return handle._background, prop.removeprefix("background_stroke_")
+    return handle._style, prop
 
 
 class StyleMixin:
@@ -166,13 +175,23 @@ class StyleMixin:
             call.set_paint(self, name, value)
         elif self._paints():
             apply_style(self.node, **{name: value})
+            self._paint_written([name])
         elif self._material():
             self._set_material(name, value)
+            self._paint_written(["opacity"] if name == "fill_opacity" else [])
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
         else:
             self._style[name] = value
+
+    def _paint_written(self, props) -> None:
+        """Tells `edits` that this setter wrote `props` of the node's paint, where an item names
+        this handle (its edit is named at its own line, so the node's change is not named again)."""
+        if props and self.__dict__.get("_named") and "_real" not in self.__dict__:
+            from .edits import paint_written
+
+            paint_written(self.node, props)
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
@@ -208,13 +227,12 @@ class StyleMixin:
             for s in self._submobjects:
                 s.set_stroke(color, width, opacity, background, family)
         if background:
-            record = self._background_record()
             if color is not None:
-                record["color"] = _paint_color(color)
+                self._set_background("color", _paint_color(color))
             if width is not None:
-                record["width"] = float(width)
+                self._set_background("width", float(width))
             if opacity is not None:
-                record["opacity"] = _one_value(opacity, "background stroke opacity")
+                self._set_background("opacity", _one_value(opacity, "background stroke opacity"))
             return self
         if color is not None:
             self._set_paint("stroke_color", color)
@@ -223,6 +241,9 @@ class StyleMixin:
         if opacity is not None:
             self._set_paint("stroke_opacity", opacity)
         return self
+
+    def _set_background(self, key, value):
+        self._background_record()[key] = value
 
     def set_background_stroke(self, **kwargs):
         kwargs["background"] = True
@@ -263,7 +284,12 @@ class StyleMixin:
     def get_background_image(self):
         return self.background_image
 
+    def _prepare_family_paint(self) -> None:
+        """Settle deferred member colours before a read, not a whole-family replacement."""
+
     def match_style(self, vmobject, family: bool = True):
+        if family and self._submobjects and isinstance(vmobject, StyleMixin):
+            vmobject._prepare_family_paint()
         self.set_style(**vmobject.get_style(), family=False)
         if family:
             submobs1, submobs2 = self._submobjects, vmobject._submobjects
@@ -438,13 +464,14 @@ class StyleMixin:
         return self.get_stroke_colors() if self._has_stroke() else self.get_fill_colors()
 
     def _has_fill(self) -> bool:
-        return any(self.get_fill_opacities())
+        return any(plain_reads.for_decision(self.get_fill_opacities()))
 
     def _has_stroke(self) -> bool:
-        return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
+        return (bool(plain_reads.for_decision(self.get_stroke_width())) and
+                any(plain_reads.for_decision(self.get_stroke_opacities())))
 
     def get_color(self) -> Color:
-        if np.all(np.array([float(self.get_fill_opacity())]) == 0):
+        if float(plain_reads.for_decision(self.get_fill_opacity())) == 0:
             return self.get_stroke_color()
         return self.get_fill_color()
 
@@ -510,6 +537,10 @@ class StyleMixin:
 
 
 __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
+
+
+# The play form's script state answers the paint reads after a play (`plain_reads.SCRIPT_READS`).
+plain_reads.install(StyleMixin)
 
 
 def _guard_family(handle, family: bool = True) -> None:

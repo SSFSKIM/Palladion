@@ -36,6 +36,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -44,12 +45,46 @@ namespace palladion::render::loop {
 using JobId = std::uint32_t;
 using AttemptId = std::uint32_t;  // never reused: an attempt's generation (S13); 0 is none
 using Key = std::uint64_t;        // a product key's dense id (the engine maps ir::Hash to it)
-using Req = std::uint64_t;        // the token of one request: every answered effect carries one, and its answer names it
+// When a job was last live: the processed count when its last recording or outstanding submission ended (0: never).
+// Its one read is against an attribution tag (atOrAfter); the model's digest hashes a mark below every tag it can meet
+// as never (tests/model.cpp's World::digest), which is sound only while that is its one read. The type holds it: the
+// value leaves only through rawOf, for the model's rank.
+class LiveMark {
+ public:
+  void set(std::uint64_t processed) { v_ = processed; }
+  bool atOrAfter(std::uint64_t tag) const { return v_ >= tag; }
+  friend std::uint64_t rawOf(LiveMark m) { return m.v_; }
+
+ private:
+  std::uint64_t v_ = 0;
+};
+
+// The token of one request: every answered effect carries one, and its answer names it. Only the core issues one
+// (Core::next, each above every token issued before), and a token is read only by equality, by order and as a map key:
+// the model's digest hashes a token by its rank among the tokens present (tests/model.cpp's hashOf), which is sound only
+// while nothing reads a token's value. That is held by the type, not by reading: no arithmetic and no conversion to an
+// integer, but for the issue, the digest's rank and diagnostics (rawOf). A default token is none.
+class Req {
+ public:
+  constexpr Req() = default;
+  constexpr explicit operator bool() const { return v_ != 0; }  // not none
+  friend constexpr bool operator==(Req, Req) = default;
+  friend constexpr auto operator<=>(Req, Req) = default;
+  // The token's value: for the model's rank and for diagnostics, never for a decision.
+  friend constexpr std::uint64_t rawOf(Req r) { return r.v_; }
+
+ private:
+  friend class Core;  // next() issues
+  constexpr explicit Req(std::uint64_t v) : v_(v) {}
+  std::uint64_t v_ = 0;
+};
 using Serial = std::uint64_t;     // the layer's; 0 is none
 using FrameId = std::uint64_t;    // the world's name for one gpu::Frame
 using RangeId = std::uint64_t;    // a resident range's content id
 
 enum class Class : std::uint8_t { Edit = 0, Master = 1 };  // lower is ahead (S5)
+// A position's key: the whole (job, the stream's index in it, position), none of it truncated.
+using PositionKey = std::tuple<JobId, std::uint32_t, std::uint32_t>;
 
 // The model's mutants (S1's list): each removes one rule, and the model's check named beside it turns red. Off in
 // production; the core reads it only where the rule is.
@@ -74,12 +109,249 @@ enum class Mutation : std::uint8_t {
   PrepareBeforeProducer,     // a unit prepared before its round's producer unit is recorded      -> order
   IgnoreRetry,               // a frame unit's private overflow verdict lost                       -> clean
   WinnerWaitsOnParked,       // the winner waits on a claim whose producer is parked or waiting   -> progress
+  // M2's (classes and the layer's reclaim):
+  MasterAdmitUnderEdit,      // a master asks a frame admission while an edit item is admissible   -> class
+  MasterSubmitUnderEdit,     // a master unit is granted while an edit attempt is not yet submitted -> class
+  NoEditDependency,          // an edit waiting on a master producer neither takes it over nor lends it its class -> progress
+  NoReclaim,                 // a device with no reclaim thread is never asked to reclaim           -> progress
+  RetryRoundsHeld,           // a retry round's holdings are not revocable (M1's rule)             -> progress
+  LoadGuardIgnored,          // master work admitted and submitted while the load guard pauses it  -> load
+  NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
+  ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
+  NonWinnerWait,             // a non-winner asks the layer to wait instead of yielding            -> non-yielding
+  TwoWaiting,                // another placement waits beside the winner's retry                  -> winner closes stall
+  WaitOnYield,               // the first Yield parks on its ticket instead of retrying            -> progress
+  ReaderKeepsFailedBinding,  // a rebuilt producer's reader keeps its rejected instance            -> product
+  ColdOnPassOpen,            // trade away the pass-open refusal's lineage                         -> progress
+  BothWait,                  // overlap the winner's growth and placement                        -> two waits
+  DisplacedPlacementWaits,   // a kept placement outlives its winner                             -> wait-hold (i)
+  ReAgeReplays,              // every unsuccessful replay goes to the back of the queue           -> progress
+  DoubleCountPlacement,     // add the refusing frame to its own whole request twice           -> progress
+  PassingLimitFinal,        // treat the lowered, temporary child as a hard limit              -> progress
+  SkipJointAdmission,       // rely on preflight after a sibling increased its charge          -> progress
+  PerFrameOnly,             // every unit fits alone, so ignore the round's hard limit          -> progress
+  ReturnOwnHoldings,          // count own frames or pins as a Device return                 -> progress
+  BareDeviceWait,            // wait on the ticket with no owner-side judgement                    -> progress
+  ResidentsCanReturn,        // use E6 even for the owner's permanent ranges                      -> progress
+  RecordedBeforeRegister,    // eviction before a Device ticket is registered                    -> device retry
+  SkipTicketRecheck,         // a return is visible but its callback has not yet posted Room      -> device retry
+  StaleProductSample,       // treat a snapshot with products as independent of later trust    -> return
+  SkipReturnsEpoch,         // judge a stale Device snapshot on the same ticket                 -> return
+  PendingIsPermanent,        // ignore a device free which has not yet returned                   -> progress
+  CountFinal,                // the old lone-bind rule, regardless of an outstanding free         -> progress
+  NonWinnerFinal,            // judge while a different position can still return room            -> progress
+  EvictPinned,               // pressure forgets that a reader holds the current generation       -> product
+  RetryAfterEligible,       // revive a revoked output on its retired frame                    -> retired instance
+  PinUntilCommit,           // finished readers keep product pins in the reorder buffer         -> progress
+  SkipSupersededRoomCount,  // remove an obsolete request without retiring its waiter           -> product
+  EraseBeforeDetach,        // forget the subscription before Room or detach acknowledgement    -> product
+  KeepSupersededReads,      // a restarted walk retains the previous generation’s reads         -> product
+  AbandonAdoptions,         // a takeover drops the other adopted claims                         -> product
+  KeepClaimWaiter,          // the superseded reader remains subscribed to an old producer      -> product
+  KeepParkedProduct,       // an already consumed Wait survives the takeover                -> return
+  SupersededVerdict,       // a pre-takeover walk still judges its obsolete demand             -> return
+  RevokeResolversOnly,     // leave product holders parked behind the edit submit gate         -> return
+  NoProductDetach,         // wait for a Device return that cannot occur                       -> no leak
+  DetachLiveProduct,       // remove a waiting worker's only wake                             -> return
+  RawProductCallback,      // a late callback borrows a dead inbox                            -> lifetime
+  StrongProductCallback,   // a late callback owns the inbox after shutdown                   -> lifetime
+  ProductDeviceAsRoot,     // conflate a Device product ticket with derived capacity          -> return
+  AcquireAfterWait,        // a Keep retains more products after a refused acquisition          -> return
+  HandlesAfterPost,        // worker retains product handles past its lease answer             -> return
+  BlockedResolver,          // wait on the winner from an outstanding resolver                 -> return
+  DestroyResolving,         // retire an instance while its resolver lease is still out          -> lease
+  UnpinResolving,           // drop a passed generation still held by that worker               -> product
+  KeepOldRead,              // retain the old instance until a fresh resolution succeeds        -> return
+  OvertakeAdmission,        // a non-winner admitted before the synchronous retry answers       -> return
+  ReplaceSharedGeneration,  // another generation taken instead of serving the waiting claim    -> return
+  WarmRolesOnly,            // newly required cold producer still permitted to borrow            -> device finality
+  InflateProductHeld,     // the posted prefix charges an extra component                  -> finality
+  EqualProductFinal,        // call an exact fit impossible                                     -> return
+  ReplayWarmAgain,          // reset the mode instead of escalating                             -> return
+  ClaimExactReplay,         // report exact replay but allow the layer to lend                  -> return
+  KeepPartialClaims,        // pressure evicts only trusted products, not partial producers    -> return
+  RetakePartialClaims,      // a revoked resolver outruns the winning retry                     -> return
+  PlacementEvictionOnly,    // no owner pressure for a derived-product wait                      -> progress
+  KeepProducts,              // do not evict unpinned generations before judging                   -> progress
+  ReturnOnEmission,          // a replacement takes its own victim's room before release reports -> progress
+  PostponeOnMaker,           // let a stream of fresh makers keep the winner from revoking        -> progress
+  PostponeEveryFree,         // wait on every pending free instead of giving one retry            -> progress
+  RevokeDespiteFree,         // re-take a maker before an independent free returns                -> progress
+  DeviceTurnEndsAtRoom,      // a revoked maker takes the winner's room before its retry answers -> progress
+  DeviceTurnUntilService,    // a standing Wait continues to gate other candidates                -> device turn
+  ImmediateReplay,           // retry a non-winner without a room event                            -> progress
+  ReadmitTogether,           // release every refused position's readmission at once              -> progress
+  ReleasedTicket,            // retry on the released frame's ticket                             -> progress
+  BindAloneLoops,            // unwind the winner instead of keeping its lineage                   -> progress
+  BindAloneNoReclaim,        // leave the winner waiting on idle chunks                           -> progress
+  RegrowNever,               // a budget-kind refusal after a grant goes cold at once               -> regrow
+  RegrowUnbounded,           // ... regrown at its shortfall without a bound                        -> progress
+  BindBlockOutlivesJob,      // an edit position's bind block is kept after its job ends            -> progress
+  WinnerRoomTaken,           // an attempt behind a refused bind is admitted into its room            -> progress
+  ParkHolding,               // ... parked keeping the frames it holds                              -> park
+  ReclaimWakesAlways,        // a refused bind's wait woken by every reclaim that frees something    -> progress
+  CoverOneShort,             // the winner's cover stops one revocation short of its need            -> cover
+  ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
+  CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
+  ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
+  LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
+  StagingKeptAfterCarrier,   // a carried copy's staging is still counted after its carrier ends    -> progress
+  CoverOwnRangesOnly,        // the winner's resident wait is covered only for ranges it makes       -> progress
+  DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> wait-hold (i)
+  ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
+  CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
+  CoverReadsHeldOnly,        // ... its room read from frames held only, asks the layer may have placed not counted
+  CoverAsksCountedTwice,     // ... the asks the winner's forecast already counts counted again as held -> witness
+  // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
+  LostOnOwnStream,           // any frame of the winner's stream (its own, a later sibling's) is lost-evidence -> witness
+  LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
+  // The pool's third form (#455): a unit unwound because a sibling was refused replays without a loan.
+  ReplayMayBorrow,           // the replay admits as any admission does, a loan allowed               -> progress
+  // #455's fourth form's caller contract: a frame that holds memory and waits on no ticket is ended by its owner without
+  // any waiting frame progressing (a finished frame kept for in-order delivery is revocable, S4).
+  EligibleHeld,              // a finished frame kept for delivery is not revocable                   -> cover
+  // S4's (iii): a queued copy's staging, under a resident wait, is left for a later submission (which needs a pool
+  // admission) rather than flushed.
+  ResidentWaitStrandsDebt,   // the step's flush drops its resident-wait trigger                       -> resident (iii)
+  // The engine's (its trace test's red arm, not the model's): an instantiation with a product answered Never waits on
+  // a sibling product's Wait instead of failing, so the two trade the Never for ever       -> the job never ends
+  ProductNeverIgnored,
+  // A commit in flight cannot be recalled: its answer decides the attempt. Each ends one anyway, so a commit that then
+  // wins delivers its position by an attempt recorded dead.
+  StopKillsCommitting,       // a job's stop stamps and kills an attempt whose commit is in flight     -> delivered
+  CancelKillsCommitting,     // an attempt's cancel stamps and kills it while its commit is in flight  -> delivered
+  StopLeavesRefusedOpen,     // a stopped job's commit refused after the stop leaves its position unended -> stopped
+  StopRefusalUnstamped,      // ... its live attempt falls through to Superseded with no cause       -> stopped
+  LostDeliveredOnStop,       // a stopped job's winning commit never ends Delivered (the sink's answer lost) -> delivered
 };
 const char* name(Mutation);
 
+// What a job's record counts of the rework other jobs' priority cost it (the coordinator's ruling on point 1: Takeover's
+// price, which reopens the form when a master's rework is measured above a few percent of its CPU time), and the pool
+// fallback's firings (point 2's liveness rule).
+// A job's record of what its work cost and met (S5, S6, point 2's figures). Every field is per job, accumulates over
+// the job's life and never resets.
+struct JobCounts {
+  std::uint64_t takenOver = 0;        // its producers an edit took over (Takeover: their recordings are the rework)
+  std::uint64_t droppedUnits = 0;     // recordings it made and never submitted
+  std::uint64_t droppedEstimate = 0;  // their estimated GPU time, ns
+  std::uint64_t revoked = 0;          // its attempts revoked (S4)
+  std::uint64_t poolFallbacks = 0;    // its winner's waits the pool-bound fallback ended by revoking other holders
+  std::uint64_t selfUnwinds = 0;      // its winner's partial set the pool-bound fallback unwound (the only holder)
+
+  std::uint64_t bindParks = 0;        // its attempts parked behind a refused bind ahead of them (S4's winner's room)
+  std::uint64_t parkUnwinds = 0;      // attempts unwound cold because they held frames where a park holds nothing (parked
+                                      // behind a refused bind, or a master round above the edit reserve's limit)
+  std::uint64_t bindRefusals = 0;     // record-time refusals of the physical kind (Refusal::Bind: a room condition)
+  std::uint64_t budgetRefusals = 0;   // record-time refusals of the budget kind (Refusal::BindBudget, with a shortfall)
+  std::uint64_t recordTooLarge = 0;   // positions failed by name as record-too-large (0 or 1: the job then ends)
+  std::uint64_t regrows = 0;          // budget-kind refusals after a grant answered by growing at their shortfall
+  // Readmissions the cover rule deferred (S4): a position that lost to the winner (revoked by it, or refused at bind
+  // while the winner held frames) readmitted only into room that covers the winner's next need as well as its own.
+  // Counted once per attempt deferred. Beside revoked, bindRefusals, droppedUnits and droppedEstimate: the waste the
+  // rule avoids and the waits it costs.
+  std::uint64_t coverDeferrals = 0;
+  // Cancels of an attempt (Event::Kind::CancelAttempt) that lost to its commit: the commit's check had run when the
+  // cancel came, and the commit won (its check is the linearisation point). The attempt keeps Cause::None; this is the
+  // record that a cancel came too late (S8's and S10's cancels are of suspect output).
+  std::uint64_t cancelsLostToCommit = 0;
+  // Admissions asked without a loan (Effect::noLoan): the replays of units unwound because a sibling was refused.
+  std::uint64_t noLoanAdmits = 0;
+  // An edit's: positions refused at bind that kept master admission out until they recorded (S5 across the cold gap),
+  // and the core events processed while each did (summed over its blocks: the duration, in events).
+  std::uint64_t bindBlocks = 0, bindBlockEvents = 0;
+};
+
+// The core's counters (reported by tests and rows; Core::Counters).
+struct CoreCounters {
+  std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
+                failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
+                trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
+                chainTakeovers = 0, siblingWaits = 0;
+  // M2: classes (B17's counts; the first two are the rule's breaches and stay zero), the edit dependency's forms,
+  // and the rework they cost.
+  std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
+                inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0, reclaims = 0, masterAdmits = 0,
+                masterSubmits = 0, editAdmits = 0, editSubmits = 0;
+  // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
+  std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
+  std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
+  std::uint64_t reserveLowers = 0, reserveRaises = 0;
+  std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
+  // Parks that hold nothing (S4's winner's room): attempts parked behind a refused bind at admission and at growth;
+  // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
+  std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
+  std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
+  std::uint64_t coverDeferrals = 0;  // readmissions the cover rule deferred (JobCounts::coverDeferrals, all jobs)
+  std::uint64_t cancelsLostToCommit = 0;  // cancels that lost to their attempt's commit (JobCounts's, all jobs)
+  // How the cover rule's deferrals ended: the room returned (winner and its forecast unchanged), the winner's
+  // forecast changed, the winner changed (or the waiter became it); and deferrals of a re-ask after a Wait answer.
+  std::uint64_t coverEndsRoom = 0, coverEndsNeed = 0, coverEndsWinner = 0, coverReasks = 0;
+  // Re-asks deferred whose winner's forecast changed between the ask and the deferral (a Wait answer, then a forecast
+  // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
+  std::uint64_t coverReasksNeed = 0;
+  std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
+  // Revocations, by any path, of an attempt whose readmission was asked while its position was lost (any cause: the
+  // winner's cover, the pool fallback, an Eligible frame the head waits behind; reported, not asserted).
+  std::uint64_t lostReadmitsRevoked = 0;
+  // Stale passes: a lost position's readmission let through at its cover decision by the frames-held-only read that
+  // counting the asks in flight would have deferred (0 by construction under the rule; CoverReadsHeldOnly's), and what
+  // each readmission met next: recorded; revoked (any path) before recording; answered Wait (a wasted ask, its Wait and
+  // a room waiter); its attempt ended some other way. Reported; two-classes asserts the Wait column.
+  std::uint64_t coverStalePasses = 0, staleRecorded = 0, staleRevoked = 0, staleWaited = 0, staleOther = 0;
+  // Passes the forecast's exclusion decides: the rule's read (the asks of the attempt the forecast is the remainder of
+  // counted once, in the forecast) passes where counting them again as held would defer (CoverAsksCountedTwice's).
+  std::uint64_t coverExclusionPasses = 0;
+  // The most lost positions' asks in flight at once (S4's cover rule: each counts the others' as held until answered).
+  std::uint64_t coverLostAsksTogether = 0;
+  std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
+  std::uint64_t lossesAtBind = 0;  // a refused bind taken for a loss to the winner (S4's cover rule)
+  std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
+  std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
+  std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)
+  std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
+};
+
+// What the step records and never reads (the coordinator's condition on the digest, 2026-12-16): the counters, each
+// job's counts, and the bookkeeping that only feeds them (the cover rule's, a bind park's count-once). Every method
+// returns void, so no decision of the core can read what it holds, and none of it is in the core's digest: two states
+// the digest calls equal differ at most in what this records. The record side reads it through TallyView
+// (tally_view.h), which the step's translation unit does not include: a decision that reads a count fails to compile.
+class Tally {
+ public:
+  void add(std::uint64_t CoreCounters::*field, std::uint64_t n = 1) { c_.*field += n; }
+  void job(JobId j, std::uint64_t JobCounts::*field, std::uint64_t n = 1) { jobs_[j].*field += n; }
+  // A bind park, counted once an attempt (JobCounts::bindParks and the core's park at admission or growth).
+  void bindParked(AttemptId a, JobId j, bool grow);
+  // S4's cover rule: a readmission deferred (the winner's attempt and its forecast then, plus one; 0 unknown); the
+  // rule passed without deferring (how a deferral ended, counted once); an ask made while its position was lost.
+  void coverDeferred(AttemptId a, JobId j, AttemptId winner, std::uint64_t needSeen);
+  void coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint64_t needSeen);
+  void coverAsked(AttemptId a, std::uint64_t needSeen, Req r);
+  void coverAnswered(Req r);  // an admission's first answer: a lost position's ask is no longer in flight
+  // A lost position's readmission passed on a stale read (marked at its cover decision); an attempt revoked (any path).
+  void coverStalePass(AttemptId a);
+  void staleOutcome(AttemptId a, int what);  // 1 recorded, 2 answered Wait, 3 ended otherwise
+  void revoked(AttemptId a, bool recorded);
+
+ private:
+  friend class TallyView;
+  struct Cover {
+    bool counted = false, waiting = false, asked = false, reasked = false, stale = false, resolved = false;
+    AttemptId latch = 0;
+    std::uint64_t needSeen = 0, askNeed = 0;
+  };
+  CoreCounters c_;
+  std::map<JobId, JobCounts> jobs_;
+  std::map<AttemptId, Cover> cover_;
+  std::set<Req> lostAsks_;  // lost positions' asks in flight (CoreCounters::coverLostAsksTogether)
+  std::set<AttemptId> parked_;
+};
+
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
 struct UnitSpec {
-  std::uint64_t bytes = 0;     // its reservation's total; a unit that continues a frame: the growth it needs (0: none)
+  std::uint64_t bytes = 0;     // what admitting its reservation charges the budget (the engine's frameCharge); a unit
+                               // that continues a frame: the growth it needs, charged exactly (0: none)
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
   std::optional<Key> publishes;   // a producer unit: the product it publishes (the attempt's claim)
@@ -122,7 +394,15 @@ const char* name(Failure);
 // ---- Events ------------------------------------------------------------------------------------------------------
 
 enum class Answer : std::uint8_t { Granted, Wait, Never };
-enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped };
+// A record-time placement refusal, by the layer's answer (gpu.h, Refusal; #455's fourth form):
+//  - Bind: Wait, a room condition; Event::flag: its ticket is registered, and its Room names the record's request;
+//  - HolderEnds: OwnEvent(AHolderEnds). Cannot arise with form B: entrants yield and only the winner retries
+//    with Wait. Retained for the pre-form-B layer.
+//  - LoansEnd: OwnEvent(LoansEnd): its own loans are the obstacle: redone at once without loans;
+//  - BindNever: Never, refused for good on this frame: go cold once, then end by name.
+// BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed refusal
+// (#439); the engine maps no answer to it yet.
+enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget, HolderEnds, LoansEnd, BindNever };
 enum class Outcome : std::uint8_t { Completed, Failed, Invalidated };
 enum class CommitResult : std::uint8_t { Done, Stale, Stopped, Gate, Delivered };
 
@@ -135,18 +415,27 @@ struct IncidentNote {
   bool pendingNext = false;
 };
 
+// A Device refusal needs owner evidence about permanent holdings (including sibling frames).
+// Only Bound/Budget admissions and placements carry a request for the joint frame-limit comparison.
+enum class Obstacle : std::uint8_t { None, Root, Frame, Device, Gate, Other };
+struct DeviceRoom {
+  std::uint64_t pendingFrees = 0, makersInFlight = 0, idleBytes = 0, stagingBytes = 0, spareRanges = 0;
+  std::uint64_t pinnedProducts = 0;
+  bool outstanding() const { return pendingFrees || makersInFlight || idleBytes || stagingBytes || spareRanges; }
+};
+
 struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
     Cancel,          // job
     Described,       // stream, pos; ranges the position needs
-    Instantiated,    // att, req; units (round's), or text on failure
-    Admitted,        // att, req; answer; frame; value = reserved bytes
-    Room,            // req: the room waiter of an admission, an allocation or a staging
+    Instantiated,    // att, req; units (round's), or text on failure; answer Wait: a derived product waits (its ticket kept)
+    Admitted,        // att, req; answer; frame; value = reserved bytes, or a Bound/Budget Wait's whole charge
+    Room,            // req: the room waiter of an admission, an allocation, a staging, a placement or a product
     GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)
     GrowDone,        // att, req; flag = granted
     Prepared,        // att, req; refusal
-    Recorded,        // att, req; refusal; value = recording id
+    Recorded,        // att, req; refusal (text: a BindNever's reason); value = recording id; flag: a Bind's ticket registered
     Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
                      // copies = the queued copies it carried
     SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
@@ -167,11 +456,15 @@ struct Event {
     Flushed,         // req; serial; copies
     Revoke,          // att: revoke its revocable holdings (a test's or another stream's winner's)
     CancelAttempt,   // att: discard the attempt and produce its position again (S8's retry, S10's invalidation)
+    Reclaimed,       // req; flag = the reclaim step freed something
+    LoadSampled,     // value = the one-minute load average, in hundredths (S5's load guard)
+    Tick,            // the clock moved (ns): what waits on time alone, the edit reserve's linger, is judged again
+    RangeRetired,    // att: a Device-pressure victim's retirement effect has run
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
   AttemptId att = 0;
-  Req req = 0;
+  Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   Serial serial = 0;
   Answer answer = Answer::Granted;
@@ -179,16 +472,29 @@ struct Event {
   Outcome outcome = Outcome::Completed;
   CommitResult commit = CommitResult::Done;
   bool flag = false;
+  Obstacle obstacle = Obstacle::None;
+  std::uint64_t placementBytes = 0;
+  // Instantiated Wait on the derived root: other distinct products in this
+  // instantiation and the permanent root limit. value is the refused charge.
+  std::uint64_t productHeld = 0, productLimit = 0;
+  std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
+  bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
   JobSpec spec;
   std::vector<UnitSpec> units;
   std::vector<RangeNeed> ranges;
+  std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
   std::string text;
   std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
   std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
+  // The frame's Frame::reserved() as read when the event was posted, after a record, a granted growth or a completion
+  // (0: not read). The coordinator's ruling on point 2: the core accounts from what was charged, never from a forecast;
+  // a frame is charged beyond its admission's forecast without a growth when a placement lands past its kind's part
+  // (or fragmentation needs a new chunk) and when holdReadback tops up a larger lent readback chunk.
+  std::uint64_t reserved = 0;
 };
 
 // ---- Effects -----------------------------------------------------------------------------------------------------
@@ -204,7 +510,8 @@ struct Effect {
     Guard,        // job; att, pos: the position's current attempt is `att` (0: none); flag: att cancelled
     Stop,         // job: the job is stopped (S7), set under its lock
     Attribute,    // value = the count now attributed (raised after the stops it decided)
-    Admit,        // att, req, unit; value = bytes (an admission; a wait registers the room waiter at once)
+    Admit,        // att, req, unit; value = bytes (an admission; a wait registers the room waiter at once); flag =
+                  // on the master class's child budget (master work under an edit reserve)
     Grow,         // att, req, unit, frame; value = bytes
     Release,      // frame (answered by Released)
     Drop,         // att, unit, round: drop its recording (nothing more of it is submitted)
@@ -217,6 +524,8 @@ struct Effect {
     Flush,        // req (flushUploads; answered by Flushed)
     RetireRange,  // range
     ReturnSurface,// stream, value = surface: back to the ring unused
+    Reclaim,      // req: Device::reclaim(); flag: winner's Device pressure (evict first, then take one snapshot)
+    SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
     Instantiate,  // att, req; flag = cold (demands first)
@@ -236,11 +545,21 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
-  Req req = 0;
+  Req probe;  // Reclaim under Device pressure: the kept ticket to recheck before judgement
+  std::vector<Req> detach;  // obsolete Device product subscriptions (the marks may never move)
+  Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   FrameId frame = 0;
   RangeId range = 0;
   bool flag = false;
+  // Admit: exact idle chunks or fresh memory only, never a larger idle chunk lent at the pool's bound (gpu.h,
+  // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
+  // round: replayed first, a unit that borrowed the chunk its sibling's room needs would borrow it again.
+  bool noLoan = false;
+  // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
+  bool waitOnRefusal = false;
+  bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
+  bool remake = false;  // Record: a pass-open failure invalidated this recording's produced bindings
   std::uint64_t value = 0;
   struct Entry {
     AttemptId att = 0;
@@ -261,10 +580,32 @@ struct Claim {
   ClaimState state = ClaimState::Abandoned;
   AttemptId producer = 0;
   std::vector<AttemptId> waiters;  // readers in other instances, waiting for its trust
-  std::set<std::uint64_t> consumers;  // distinct positions that read this generation (the record)
+  std::set<PositionKey> consumers;  // distinct positions that read this generation (the record)
 };
 
-enum class Resolved : std::uint8_t { Read, Publish };
+enum class Resolved : std::uint8_t { Read, Publish, Keep };
+
+// One worker's walk. Only the core changes it, under the claim lock; the
+// effect lease keeps it alive. No device handle crosses into this state.
+struct ProductWalk {
+  Req epoch;
+  std::set<std::pair<Key, std::uint64_t>> pins;
+  std::uint64_t held = 0, request = 0;
+  Obstacle obstacle = Obstacle::None;
+  bool waiting = false, never = false, error = false;
+};
+
+struct ProductOffer {
+  std::uint64_t stored = 0;  // generation with a handle, if any
+  bool sameLayout = true, fresh = false, renewing = false;
+};
+
+struct ProductStep {
+  Resolved answer = Resolved::Keep;
+  std::uint64_t gen = 0;
+  bool acquire = false, pin = false;
+  bool takeTicket = false, saveLineage = false, explain = false;
+};
 
 // ---- The credit ledger (S6) ---------------------------------------------------------------------------------------
 
@@ -277,9 +618,14 @@ struct Ledger {
     bool debt = false;  // a queued copy's prepaid debt
   };
   std::map<Req, Grant> grants;
-  std::uint32_t editWaiting = 0;  // edit attempts recorded and waiting to submit
-  bool fits(Class c, std::uint64_t estimate) const;
-  void grant(Req r, Class c, std::uint64_t estimate, bool debt = false);
+  // Edit attempts not yet submitted (S5: while any is, no master unit is granted), set by the core before it asks.
+  std::uint32_t editWaiting = 0;
+  // `c` is the class the act is decided at (an edit's, or a master's that an edit depends on, passes the gate S5 sets);
+  // `charged` is what the backlog would carry of it, held to T_q (S6, no backfill) whatever class decides it.
+  bool fits(Class c, std::uint64_t charged) const;
+  // `charged` is what the backlog carries: a master job's estimate, whatever class it was decided at (the backlog an
+  // edit's bound is stated against counts master work that runs ahead of it, lent the edit's class or not).
+  void grant(Req r, std::uint64_t charged, bool debt = false);
   void refund(Req r);
   void bind(Req r, Serial s);
   void retire(Serial s);  // a serial's final completion returns every grant and debt it carried
@@ -296,13 +642,17 @@ enum class End : std::uint8_t { None, Committed, Delivered, Abandoned };
 enum class Cause : std::uint8_t {
   None, OverflowGrowth, OverflowCapacity, BackendFault, MetalTimeout, PackRejection, LostSource, Revoked, Cancelled,
   Stopped, RefusedBeforeRecord, BindRefused, Superseded,
+  RecordTooLarge,  // a cold placement refused for good
+  HolderEnds,      // a placement answered OwnEvent(AHolderEnds): its scope stalled, this frame ended
+  LoansEnd,        // a placement answered OwnEvent(LoansEnd): redone without loans
+
 };
 const char* name(Source);
 const char* name(End);
 const char* name(Cause);
 
 struct StageNote {
-  enum class Stage : std::uint8_t { Describe, Instantiate, Prepare, Record } stage = Stage::Describe;
+  enum class Stage : std::uint8_t { Describe, Instantiate, Prepare, Record, Admit } stage = Stage::Describe;
   AttemptId att = 0;
   std::uint32_t unit = 0;
   bool done = true;
@@ -330,7 +680,7 @@ struct LogLine {
   JobId job = 0;
   std::uint32_t stream = 0, pos = 0;
   AttemptId att = 0;  // its generation
-  Req req = 0;
+  Req req;
 };
 struct ReaderCount {
   Key key = 0;
@@ -345,9 +695,19 @@ struct ReaderCount {
 // to what is still outstanding or is pending-next, and each incident is read with what it names.
 enum class Settlement : std::uint8_t { Interim, Final };
 
+// Takeover: the edit takes the claim over (the master producer's attempt is revoked with its unsubmitted round, the
+// generation moves to the edit's instance; S3's takeover widened from the winner's to any edit's). Inherit: the producer
+// takes the edit's class for its whole round (the prerequisite prefix), admitted and submitted as edit work.
+enum class ReserveForm : std::uint8_t { None, WhileLive, Standing };
+const char* name(ReserveForm);
+
+enum class EditDependency : std::uint8_t { Takeover, Inherit };
+const char* name(EditDependency);
+
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
+  std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
   std::uint32_t retryLimit = 4;     // retries of one frame (the admission policy)
@@ -358,6 +718,25 @@ struct Config {
   // with work in such a serial goes cold and the pack's outputs are quarantined.
   bool keepCleanPackSegments = false;
   Settlement settlement = Settlement::Interim;
+  // How an edit's dependency on a master producer that has not submitted its last write is served (the plan's entry
+  // condition "priority must reach the work an edit depends on"; the form is chosen on measured rework, M2).
+  EditDependency editDependency = EditDependency::Takeover;
+  // The layer's reclaim thread (DeviceOptions::reclaimThread). Without one, the core asks Device::reclaim() when an
+  // admission waits and no frame of the device is in flight (gpu.h, Budget "Release").
+  bool reclaimThread = true;
+  // Enabled by the engine and every pooled model. A plain budget has no loans.
+  bool noLoanAdmission = false;
+  // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
+  // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
+  std::uint64_t loadCeiling = 0;
+  // The conservative scheduler (M2's baseline): one attempt at a time on the device, windows of one, no packs.
+  bool conservative = false;
+  // S5's edit reserve: memory master frames may not take, by lowering the master class's frame budget (its child of
+  // the frame budget) by `reserveBytes`: never (None); while an edit job is live and `reserveLingerNs` after the last
+  // one ends (WhileLive; the core reads time only from its events); or always (Standing).
+  ReserveForm reserveForm = ReserveForm::None;
+  std::uint64_t reserveBytes = 0;
+  std::uint64_t reserveLingerNs = 0;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
 };
@@ -393,6 +772,18 @@ class Core {
   // Publish (`att` claims the key at a new generation) or Read (an existing generation; `att` waits for its trust unless
   // `att` produced it). The progress winner takes over a claim not yet admitted (S3).
   Resolved resolve(AttemptId att, Key key);
+  // A single critical section: ask, perform the requested acquisition
+  // (if any), then commit its actual components or report its refusal.
+  ProductStep productAsk(AttemptId, ProductWalk&, Key, ProductOffer);
+  void productAccepted(ProductWalk&, Key, const ProductStep&, const std::vector<std::uint64_t>& components,
+                       std::uint64_t alignment = 256) const;
+  ProductStep productRefused(AttemptId, ProductWalk&, Key, ProductStep, bool waits, Obstacle, std::uint64_t) const;
+  Answer productResult(const ProductWalk&, std::uint64_t limit, Event&) const;
+  // A pass stopped after binding an output. Its instance gets a fresh generation of that exact layout;
+  // other readers re-resolve. As for resolve, called by the worker under the store lock.
+  std::uint64_t renewFailedProducer(AttemptId att, Key key);
+  // Called under the same store lock as resolve. A trusted generation is evictable only after its last instance.
+  bool evictProduct(Key key, std::uint64_t generation);
 
   // ---- Reads (the model's invariants and the engine) ----
   std::uint64_t processed() const { return processed_; }
@@ -401,13 +792,20 @@ class Core {
   // Which pending incident: it changes each time one becomes pending, so the engine's upload lock carries each once
   // (a flush or submit made before the core processed the previous carrier must not carry it again).
   std::uint64_t pendingGeneration() const { return pendingGen_; }
+  // The count of request tokens issued (the model's rank check reports a gap above the tokens present).
+  std::uint64_t issuedRequests() const { return reqs_; }
   // The processed-event counts attribution compares (the model canonicalises event tags against them).
   std::vector<std::uint64_t> attributionMarks() const {
     std::vector<std::uint64_t> m{attributedTag_};
-    for (const auto& [id, j] : jobs_) m.push_back(j.lastLive);
+    for (const auto& [id, j] : jobs_) m.push_back(rawOf(j.lastLive));
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
+  // broken. (i) Only the winner waits while holding: no frame of a non-winner has a request of its own outstanding at
+  // the layer while that frame holds memory there. (ii) A parked non-winner holds only what is revocable or what its own
+  // submitted work uses. (iii) While a range waits for resident room, no resident return waits on a pool request.
+  std::string waitHolds() const;
   bool jobDone(JobId) const;
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
@@ -416,48 +814,78 @@ class Core {
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   Phase phase(AttemptId) const;
+  bool needsInstance(AttemptId) const;  // source pins end once every reader and trust check is done
   std::uint32_t attemptLeases(AttemptId) const;
+  // The ring surface the attempt took as a candidate (its stream's sink's index), -1 for none: what the engine binds to
+  // a surface output root (InstanceContext::surfaces).
+  std::int32_t surfaceOf(AttemptId) const;
   JobId jobOf(AttemptId) const;
   AttemptId current(JobId, std::uint32_t stream, std::uint32_t pos) const;
+  std::uint32_t liveAttempts() const;  // attempts neither dead nor committed
+  // Live attempts parked behind a refused bind (no request out) that hold frames: none, ever (the model's park check).
+  std::vector<AttemptId> parkedHolders() const;
+  // What the progress winner waits for, in bytes of the frame budget: each unit's room wait or growth wait (S4).
+  std::vector<std::uint64_t> winnerRoomNeeds() const;
+  std::vector<Req> winnerWaitReqs() const;  // the requests those waits are answered under (Room, GrowDone)
+  // The progress winner's next need in bytes of the frame budget, the loop's own forecast: what its current round has
+  // still to take (units not admitted at their instantiated size, growths not granted); with no round yet, its capacity
+  // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
+  // winner.
+  // `at`, when given, is set to the position the forecast is for (stream index, position).
+  // `from`: the attempt whose round the forecast is the remainder of (its asks in flight are in it), 0 for none.
+  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr,
+                                              AttemptId* from = nullptr) const;
+  // Attempts the cover rule defers whose deferral no longer holds (the room covers both, it is the winner, or its
+  // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
+  std::vector<AttemptId> staleCoverDeferrals() const;
+  std::uint64_t frameCharged(FrameId) const;  // what the core counts a frame as charged (0: no such frame)
   // The progress winner's position, if any open stream has a head.
   std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
   AttemptId winnerAttempt() const;
-  // Counters (reported by tests and rows).
-  struct Counters {
-    std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
-                  failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
-                  trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
-                  chainTakeovers = 0, siblingWaits = 0;
-  };
-  const Counters& counters() const { return counters_; }
+  using Counters = CoreCounters;
+  // What the step recorded (the counters, each job's counts, the cover rule's bookkeeping): write-only here; the
+  // record side reads it through TallyView (tally_view.h).
+  const Tally& tally() const { return tally_; }
 
   // The record.
-  const std::map<std::uint64_t, PositionRecord>& positionRecords() const { return posRecords_; }
+  using PositionKey = loop::PositionKey;
+  const std::map<PositionKey, PositionRecord>& positionRecords() const { return posRecords_; }
   const std::map<AttemptId, AttemptRecord>& attemptRecords() const { return attRecords_; }
   const std::vector<LogLine>& log() const { return log_; }
   std::vector<ReaderCount> readers() const;
-  static std::uint64_t positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) {
-    return std::uint64_t(j) << 40 | std::uint64_t(stream) << 32 | pos;
-  }
+  static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
-  // A digest of the whole state (the model's visited set).
-  void digest(std::vector<std::uint64_t>& words) const;
+  // A digest of the whole state (the model's visited set). A request token's word is its value, and its index is
+  // appended to `reqAt`: the caller hashes it by its rank among the tokens present (Req).
+  void digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& reqAt) const;
+  // The live attempts, their phases and their units' waits (a stuck run's report).
+  std::string describe() const;
 
   const Config& config() const { return config_; }
 
  private:
+  friend struct EngineTestPeer;  // seed the synchronous product fixture's prior generations
   struct Unit {
     UnitSpec spec;
     FrameId frame = 0;
     bool admitted = false, grownOk = false;  // grownOk: a continuing unit's growth is granted (or none was needed)
-    Req req = 0;                               // the admission or growth request outstanding
-    enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone } wait = Wait::None;
+    Req req;                               // admission, growth or kept placement request outstanding
+    bool kept = false;  // keep this frame and retry with Wait until the placement succeeds or the attempt ends
+    Obstacle obstacle = Obstacle::None;  // only a registered Wait retry can give caller-side evidence
+    std::uint64_t requestBytes = 0;  // placement or Bound/Budget admission, never an incremental shortfall
+    bool remake = false;
+    Req postponed;  // first Device ticket on which a pending free was given one more retry
+    enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone, Placement } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
+    bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
+    bool granted = false;                      // a growth of its frame was granted (a grant's guarantee is owed)
+    std::uint8_t regrows = 0;                  // budget-kind refusals after a grant answered by growing again
+    bool refusedDone = false;                  // a refused recording's onDone is still to come (before it records again)
     std::optional<bool> growDone;              // a growth's done callback ran (before or after its answer)
     bool prepared = false, preparing = false, recording = false, recorded = false, recLive = false;
     bool submitting = false, submitted = false, done = false, dropped = false;
     Serial serial = 0;
-    Req grant = 0;
+    Req grant;
     std::uint32_t segsDone = 0;
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
@@ -465,7 +893,7 @@ class Core {
     std::uint64_t demand = 0;
     std::uint64_t countBefore = 0;
     bool trustAsked = false, trusted = false;
-    Req trustReq = 0;
+    Req trustReq;
   };
   struct Round {
     std::vector<Unit> units;
@@ -478,12 +906,19 @@ class Core {
     Phase phase = Phase::Candidate;
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
+    bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
+    // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
+    // pending request kept), never resolving again for nothing.
+    Req productWait;  // drains by Room or an obsolete Device subscription’s detach acknowledgment
+    Obstacle productObstacle = Obstacle::None;
+    std::uint64_t productRequest = 0;
+    // The winner's attempt when a deferral began: read only by the CoverWaitLatched mutant, and digested only under it.
+    AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
-    Req req = 0;                  // the Instantiate or Retry outstanding
+    Req req;                  // the Instantiate or Retry outstanding
     std::vector<Round> rounds;
     std::int32_t surface = -1;
-    bool surfaceBound = false;    // a submitted recording binds it: it returns only after its serial
     std::vector<RangeNeed> ranges;
     std::set<RangeId> pinned;
     std::vector<std::pair<Key, std::uint64_t>> claims;  // keys it publishes, with their generation
@@ -495,7 +930,10 @@ class Core {
     std::set<Serial> outstanding; // its serials not yet final
     std::set<Serial> serials;     // every serial that carried its work
     bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
-    Req commitReq = 0;
+    Req commitReq;
+    // A cancel came while its commit was in flight: the cancel's guard is out, and the commit's answer decides (Done
+    // delivers it, anything else ends it Cancelled).
+    bool cancelAsked = false;
     bool sourcesLost = false;
     std::map<std::uint32_t, std::uint64_t> demands;  // learned (unit index of the frame unit -> bytes) for cold
   };
@@ -504,7 +942,29 @@ class Core {
     bool described = false, describing = false, committed = false, stopped = false;
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
-    std::uint32_t refusals = 0;  // attempts refused before recording or at bind (no progress)
+    std::uint32_t refusals = 0;  // attempts refused before recording (not placement refusals)
+    // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
+    // another attempt may return (0: none).
+    AttemptId bindWait = 0;
+    AttemptId returning = 0;  // a Device victim until its last effect lease and frame have returned
+    AttemptId refused = 0;   // original order until the replay is served or independently ended
+    bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
+    bool countedReplay = false;  // the CountFinal mutant's single cold replay
+    // A refused bind's wait woken by a reclaim that freed something (reclaimWoke), then refused again: the reclaim may
+    // have freed only its own returned chunk, so this wait ends on another holder's return, not on a reclaim
+    // (reclaimDeaf); a reclaim that frees nothing still reaches the pool fallback.
+    bool reclaimWoke = false, reclaimDeaf = false;
+    // S4's cover rule: it lost to the winner (an attempt revoked by the winner's cover or the pool fallback, or refused
+    // at bind while the winner held frames); its next readmission waits for room that covers the winner's next need as
+    // well as its own, unless it becomes the winner. Cleared when it is readmitted.
+    bool lostToWinner = false;
+    // What its units needed, learned when it lost (unit index -> bytes): a revoked attempt's charges, or a refused
+    // bind's lower bound (its frame's charge and all the room free then, and one more). The cover rule's own need.
+    std::map<std::uint32_t, std::uint64_t> lostNeeds;
+    // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
+    // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
+    std::set<std::uint64_t> noLoanUnits;
+    bool exactReplay = false;  // fresh Device replay, including any newly required producer
   };
   struct Stream {
     JobId job = 0;
@@ -517,19 +977,21 @@ class Core {
     std::vector<AttemptId> surfaceOwner;
     bool committing = false;
     bool draining = false;
-    Req drainReq = 0;
+    Req drainReq;
     bool finishing = false, finished = false;
+    // The forecast bytes of the last round instantiated on it (the loop's forecast of the frame its stream makes: the
+    // cover rule's estimate of a winner position not yet instantiated).
+    std::uint64_t lastRound = 0;
   };
   struct Job {
     JobSpec spec;
     std::uint64_t order = 0;
-    bool stopped = false, failed = false, finished = false;
+    bool stopped = false, finished = false;
     Failure failure = Failure::None;
     std::string text;
     std::vector<std::uint32_t> streams;  // indices into streams_
-    std::uint64_t liveSince = 0;   // live (a recording or an outstanding submission) since this processed count
     std::uint32_t live = 0;        // recordings live and submissions outstanding now
-    std::uint64_t lastLive = 0;    // the processed count when it was last live
+    LiveMark lastLive;             // the processed count when it was last live
   };
   struct Range {
     RangeNeed need;
@@ -538,10 +1000,10 @@ class Core {
     }
         state = State::Absent;
     AttemptId maker = 0;
-    Req req = 0;
+    Req req;
     bool waiting = false, roomSeen = false;
     Serial carrier = 0;
-    Req debt = 0;
+    Req debt;
     std::uint64_t countBefore = 0;
     bool trusted = false;
     std::uint64_t stagingHeld = 0;
@@ -551,14 +1013,14 @@ class Core {
     bool final = false;
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
-    std::vector<Req> copies;
     std::set<JobId> jobs;
   };
   struct FrameRec {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
-    bool releasing = false, released = false;
+    bool releasing = false;
     std::uint32_t recordings = 0;  // live recordings on it
+    bool child = false;            // admitted on the master class's child budget
   };
   struct Pending {  // an effect in flight that names a request, for matching its answer
     AttemptId att = 0;
@@ -567,6 +1029,11 @@ class Core {
     std::vector<Effect::Entry> entries;
     RangeId range = 0;
     std::uint32_t stream = 0;
+    std::uint32_t pos = 0;
+    std::uint64_t returnsEpoch = 0;
+    Req probe;  // Reclaim: only this placement or product refusal can be judged from its answer
+    bool deviceProduct = false;
+    bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
   // Handlers.
@@ -574,6 +1041,7 @@ class Core {
   void onCancel(const Event&);
   void onDescribed(const Event&);
   void onInstantiated(const Event&);
+  void restartSuperseded(Attempt&, Effect::Kind, Req obsolete);
   void onAdmitted(const Event&);
   void onRoom(const Event&);
   void onGrowAnswer(const Event&);
@@ -592,6 +1060,26 @@ class Core {
   bool refusedPast(Attempt& a);
   bool serialClean(Serial s) const;
   bool producerRunnable(const Attempt& p, Key key) const;
+  // S5 and the edit dependency (M2).
+  Class effClass(const Attempt& a) const;          // its class, or the edit's it is lent (Inherit)
+  std::set<AttemptId> lentEdit() const;             // masters an edit depends on through a claim (Inherit)
+  std::uint32_t editUnsubmitted() const;           // edit attempts whose current round is not yet submitted
+  bool editAdmissible() const;
+  // `countAsks`: the room read counts the asks in flight (the rule); false is the held-only read (CoverReadsHeldOnly's).
+  // `exclude`: the asks of the attempt the forecast is the remainder of are left out of the held (the forecast counts
+  // them); false counts them twice (CoverAsksCountedTwice's).
+  bool coverMet(const Attempt& a, bool countAsks, bool exclude) const;
+  bool coverMet(const Attempt& a) const {
+    return coverMet(a, config_.mutation != Mutation::CoverReadsHeldOnly, config_.mutation != Mutation::CoverAsksCountedTwice);
+  }
+  void lostToWinner(Attempt& a);                   // S4's cover rule: its position lost to the winner           // the cover rule's room: the winner's next need and its own                     // an edit attempt with a unit not yet admitted or grown
+  bool unitSubmittedOrSubmitting(const Attempt& p, Key key) const;
+  void editClaims();                               // Takeover: an edit takes over a master's unsubmitted claim
+  void takeOver(Attempt& w, AttemptId victim);     // the generation of every claim `w` reads from `victim` moves to `w`
+  bool inFlight() const;                           // a submission of the device not yet final, or one being made
+  void maybeReclaim();
+  void onReclaimed(const Event&);
+  void dropUnit(Attempt& a, std::uint32_t round, std::uint32_t unit);
   void winnerClaims();  // S3 (ruled 2026-12-14): the winner's waits on claims  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
@@ -618,6 +1106,38 @@ class Core {
   void commitHeads();
   void startAttempts();
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
+  bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
+  void coverWinner();  // the winner's outstanding waits, judged again
+  void onLoad(const Event&);
+  FrameId chargedFrame(const Event&) const;
+  void reserveStep();
+  void bindWake(AttemptId except, bool byReclaim = false);
+  void reinstantiate(Attempt& a, Effect::Kind kind);  // after a derived product's Room
+  bool unwindReclaimDue() const;
+  bool parkedBehindBind(const Attempt& a) const;  // a refused bind ahead of `a` waits for the room `a` would take
+  int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
+  // Its admitted units but `refused` replay without a loan (an unwind a sibling's refusal caused).
+  void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
+  static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
+  void selfUnwind(Attempt& w);
+  bool coldWithoutLoans(const Attempt&) const;
+  bool jointLimit(Attempt&, const Unit&, bool reclaimed);
+  void instanceFinal(Attempt&, const Unit&, const std::string&);
+  void placementFinal(Attempt& a, const std::string& text);
+  Req deviceWait() const;
+  const Unit* devicePlacement() const;
+  AttemptId deviceTurn_ = 0;  // from the Device wake until the answer to that retry, not until success
+  void judgeDevice(Req probe, const DeviceRoom& room);
+  bool revokeDeviceHolders(Attempt& winner);
+  void served(AttemptId id);
+  AttemptId readmitting_ = 0;  // one replay between its first ask and service or end
+  std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
+  // (stream, pos) of positions refused at bind and not yet recorded since: an edit's keeps master admission out (S5).
+  std::set<std::pair<std::uint32_t, std::uint32_t>> bindPending_;
+  std::uint64_t masterLimit() const;   // the master class's frame limit now
+  bool winnerRoomWait() const;
+  void poolFallback();
+  void unwindDisplacedWaiters();  // displaced growth or placement waits go cold
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);
@@ -628,6 +1148,8 @@ class Core {
   void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void wakeWaiters(Claim& c);
   void stopJob(Job& j, Failure f, const std::string& text);
+  void stopEnds(const Job& j, Attempt& a);                               // a stop's end of an attempt of its job
+  void stopEnds(const Job& j, std::uint32_t stream, std::uint32_t pos);  // ... and of a position not committed
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
   void readCount();
   void liveUp(JobId);
@@ -635,7 +1157,7 @@ class Core {
   void finishStreams();
 
   // Helpers.
-  Req next() { return ++reqs_; }
+  Req next() { return Req(++reqs_); }
   Attempt* attempt(AttemptId id);
   const Attempt* attempt(AttemptId id) const;
   Round& round(Attempt& a) { return a.rounds.back(); }
@@ -651,7 +1173,7 @@ class Core {
 
   Config config_;
   std::uint64_t processed_ = 0;
-  Req reqs_ = 0;
+  std::uint64_t reqs_ = 0;  // the last token issued (next)
   AttemptId nextAttempt_ = 0;
   std::uint64_t jobOrder_ = 0;
   std::map<JobId, Job> jobs_;
@@ -673,14 +1195,23 @@ class Core {
   std::uint64_t pendingNext_ = 0;  // idle incidents waiting for the next non-mark submission to carry them
   bool countAsked_ = false;
   std::vector<Effect>* out_ = nullptr;
-  Counters counters_;
-  std::map<std::uint64_t, PositionRecord> posRecords_;
+  Tally tally_;
+  std::map<PositionKey, PositionRecord> posRecords_;
   std::map<AttemptId, AttemptRecord> attRecords_;
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out
+  AttemptId productTurn_ = 0;  // protect a revoked product's room through the winner's retry answer
+  std::size_t productWaiters_ = 0;  // pending Instantiate/Retry room tickets, including cancelled attempts'
+  std::uint64_t returnsEpoch_ = 0;  // changes to possible returns invalidate a Device probe
+  bool reclaimOut_ = false;  // a reclaim is out
+  bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
+  bool loadPaused_ = false;  // the load guard pauses master admission and submission
+  bool reserveHeld_ = false;  // the edit reserve lowers the master class's limit
+  bool editLive_ = false;  // an edit job was live at the last reserve step
+  std::uint64_t nowNs_ = 0, lastEditNs_ = 0;  // the latest event's time; the last time an edit job was live
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
-  std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
+  PositionKey pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
   PositionRecord& prec(const Attempt& a) { return posRecords_[pkey(a)]; }
   void note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool done, std::string reason = {});
   void cause(const Attempt& a, Cause c);

@@ -15,7 +15,10 @@ the subject's members with points in Manim's order, each the i-th aligned pair. 
   `TransformMatchingShapes`, its members' in turn, `groups` giving each member's class
   and count); `points`: per member, (frames) x n x 3 (frame k is
   `interpolate(k / frames)`); `style`: frames x pairs x 9 (`_v5.style_of`);
-- `after_points`, `after_style`: the `after` names' members at frame `frames`.
+- `after_points`, `after_style`: the `after` names' members at frame `frames`;
+- with `before` (names of animations, played one after another before the morph's play
+  as `Scene.play` plays each: `begin`, its frames, `finish`, the clean-up), `before` and
+  `before_frames`, each one's frame count; a case without it keeps its fields.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/<generator>.py
 """
@@ -34,13 +37,32 @@ from _v5 import FPS, Namespace, f64, resolve, style_of, write  # noqa: E402
 from _v5 import run_program  # noqa: E402
 
 
+def _play(scene, anim) -> int:
+    """`anim` played as `Scene.play` plays one animation; its frame count."""
+    scene.add_mobjects_from_animations([anim])
+    anim._setup_scene(scene)
+    anim.begin()
+    times = np.arange(0, anim.run_time, 1 / FPS)
+    last = 0.0
+    for t in times:
+        anim.update_mobjects(t - last)
+        anim.interpolate(t / anim.run_time)
+        scene.update_mobjects(t - last)
+        last = t
+    anim.finish()
+    anim.clean_up_from_scene(scene)
+    scene.update_mobjects(0)
+    return len(times)
+
+
 def record(name: str, steps: list, play: str, frames: int, *, add=(), after=(), extra=None,
-           group: bool = False) -> dict:
+           group: bool = False, before=()) -> dict:
     objs = run_program(steps, Namespace(**(extra or {})), manim.ManimColor, lambda step, v: None)
-    anim = manim.animation.animation.prepare_animation(objs[play])
     scene = manim.Scene()
     for n in add:
         scene.add(objs[n])
+    played = [_play(scene, manim.animation.animation.prepare_animation(objs[n])) for n in before]
+    anim = manim.animation.animation.prepare_animation(objs[play])
     times = np.arange(0, anim.run_time, 1 / FPS)
     if len(times) != frames:
         sys.exit(f"{name}: Manim steps a run of {anim.run_time} s at {FPS} fps in {len(times)} frames, not {frames}")
@@ -68,7 +90,8 @@ def record(name: str, steps: list, play: str, frames: int, *, add=(), after=(), 
     family = {id(x) for x in scene.get_mobject_family_members()}
     if not all(id(m) in family for m in arrived):
         sys.exit(f"{name}: an `after` member is not on the scene after the play")
-    return {"name": name, "steps": steps, "play": play, "fps": FPS, "frames": frames, "add": list(add),
+    out = {} if not before else {"before": list(before), "before_frames": played}
+    return {**out, "name": name, "steps": steps, "play": play, "fps": FPS, "frames": frames, "add": list(add),
             "after": list(after), "run_time": float(anim.run_time), "rate_func": anim.rate_func.__name__,
             "lag_ratio": float(anim.lag_ratio), "pairs": len(units),
             "groups": [[type(a).__name__, len(us)] for a, us in zip(members, per, strict=True)],

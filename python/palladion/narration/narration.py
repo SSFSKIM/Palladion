@@ -9,7 +9,8 @@ package's narration clip), and `.cue(word_or_phrase)` is a word's time in it, re
 whose trust is `cue`. When it does not, the scene lists the request as unbound and
 `to_wire()` refuses, so the build stops before anything else and reports it. Bound is
 C6's binding status: the entry was made for this request, its approval names its blob,
-and the blob is in the local store (`scene.blob_store`) at its recorded size.
+and the blob is in the local store (`scene.blob_store`) at its recorded size. A rehearsal
+(`--rehearse`; `rehearsal.py`) gives an unbound narration estimated words over silence.
 
 A narration is placed like any leaf (a parent, `.at`). Its leaf lasts the audio's length
 rounded up to the frame grid. A cue used as an anchor is a constraint from the leaf's
@@ -25,7 +26,7 @@ from palladion.generation.lock import read_lock_entry
 from palladion.generation.lock import relpath as _relpath
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import guards
-from palladion.timeline.animation import Item
+from palladion.timeline.animation import Item, _Anchor
 
 FLICKS_PER_SECOND = 705_600_000
 
@@ -59,10 +60,11 @@ class UnboundSpeech(DiagnosticError, ValueError):
 # The speech duration's guard (C3 AD3): held by the SDK, which raises it where the length
 # of a narration with no bound asset is read as a number.
 SPEECH_DURATION = guards.register(guards.Case(
-    "UNMATERIALIZED_SPEECH_DURATION", lambda c: isinstance(c, Narration) and not c.bound,
+    "UNMATERIALIZED_SPEECH_DURATION", lambda c: isinstance(c, Narration) and c.entry is None,
     "is the length of a narration with no bound speech asset",
     f"{_MATERIALIZE}; or place things by `narration.start`, `narration.end` and `narration.cue(...)` on the "
-    "timeline, which follow the audio once it is bound, instead of reading its length"))
+    "timeline, which follow the audio once it is bound, instead of reading its length; or run the script with "
+    "`--rehearse`, which estimates the speech"))
 
 
 class MalformedLockEntry(DiagnosticError, ValueError):
@@ -77,7 +79,7 @@ class MalformedLockEntry(DiagnosticError, ValueError):
                          "; ".join(f"{n.asset_id} ({n.malformed})" for n in narrations) + ".", file, line)
 
 
-class NarrationCue:
+class NarrationCue(_Anchor):
     """The time of a word of a narration: its first letter's, from the asset's timestamps."""
 
     def __init__(self, narration, phrase: str, occurrence: int, offset: int):
@@ -106,6 +108,7 @@ class Narration(Item):
             self.request["origin"] = {"file": _relpath(file), "line": line}
         from palladion_materializer.formats import binding_status
 
+        self.rehearsed = None  # in a rehearsal, whether its words are `estimated` or `recorded`
         entry, self.malformed = read_lock_entry(scene, asset_id)
         if self.malformed is not None:
             self.status, self.entry = _Malformed(self.malformed), None
@@ -115,10 +118,15 @@ class Narration(Item):
         # the blob is in the local store at its size (C6's binding status).
         self.status = binding_status(self.request, entry, scene.blob_store)
         self.entry = entry if self.status.bound else None
+        if self.entry is None and scene._rehearsing():
+            from .rehearsal import stand_in
+
+            self.entry, self.rehearsed = stand_in(self.request, self.status, scene.blob_store) or (None, None)
 
     @property
     def bound(self) -> bool:
-        return self.entry is not None
+        """Whether the lock directory binds its speech: false for a rehearsal's stand-in."""
+        return self.entry is not None and self.rehearsed is None
 
     @property
     def duration_flicks(self) -> int:

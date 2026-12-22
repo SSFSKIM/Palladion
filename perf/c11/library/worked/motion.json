@@ -1,0 +1,32 @@
+{
+  "name": "worked",
+  "input_sha256": "1e7498479fcd370a27051e463d581f9a3307179cacd537a32f44144cb9b858ca",
+  "movie_sha256": "9b2f549ba90bbf9cb68174c65dbc7bc4f236457e1bde486b01688a51c527127c",
+  "package_hash": "b5036234592bc0724e4cc2e322a72888891f265420571f2da367078b3acf856e",
+  "key_digest": "737f9fce396595b1ba9988514d436f9ee612191895b0f2e87a820bf5a5fc339f",
+  "reference_to_port": [
+    [
+      880,
+      1,
+      0
+    ],
+    [
+      94,
+      824,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [],
+  "ink": {
+    "intersection": 44025335,
+    "union": 46619478,
+    "worst_position": 1125,
+    "worst_iou": 0.9139709404438767
+  }
+}

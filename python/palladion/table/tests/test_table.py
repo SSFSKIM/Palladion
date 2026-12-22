@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion.animation import FadeIn
 from palladion.core import Node
 from palladion.geometry import Square
@@ -320,10 +321,10 @@ def test_under_a_scaled_lifted_owner_the_accessors_are_manims_in_the_plane_and_l
     np.testing.assert_allclose(added[:, 2], 2.0, rtol=0, atol=1e-9)
 
 
-def test_a_table_shifted_by_a_runtime_input_answers_get_cell() -> None:
+def test_a_table_shifted_by_an_expression_answers_get_cell() -> None:
     """Unowned, an accessor reads only the coordinates it uses: x and y stay numbers when
-    the table's z is a runtime input."""
-    z = Scene().core.runtime_input("z", 0.0, min=-1, max=1)
+    the table's z is an expression."""
+    z = X.time()
     ref, t = _squares(), _squares()
     t.shift([0, 0, z])
     for pos in ((1, 1), (2, 2)):
@@ -511,3 +512,25 @@ def _nodes_read(v) -> set:
         elif hasattr(e.owner, "node"):  # a read leaf: its owner is what it reads
             out.add(id(e.owner.node))
     return out
+
+
+def test_ruling_a_table_does_not_snapshot_all_entries_for_each_divider(monkeypatch):
+    """Count actual cell snapshots, not time: a line-by-line add makes
+    building an n by n grid copy n² cell states O(n) times."""
+    from palladion.mobject import membership
+
+    copied = []
+    original = membership._Undo.__init__
+
+    def observe(self, collection, pieces):
+        original(self, collection, pieces)
+        copied.extend(id(h) for h, _ in self.handles if isinstance(h, Text))
+
+    monkeypatch.setattr(membership._Undo, "__init__", observe)
+    table = Table([["a", "b", "c", "d"]] * 6, include_outer_lines=True, key="t")
+    cells = {id(entry) for entry in table.get_entries()}
+    assert len(cells) == 24
+    lines = [*table.get_horizontal_lines(), *table.get_vertical_lines()]
+    assert len(lines) == 12
+    assert [id(m) for m in table.submobjects[1:]] == [id(m) for m in lines]
+    assert sum(k in cells for k in copied) <= 2 * len(cells)

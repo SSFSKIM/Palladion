@@ -89,12 +89,12 @@ def test_a_provider_the_script_set_stays(tmp_path, monkeypatch):
 def test_a_diagnostic_at_the_hand_over_is_the_failed_runs_report(tmp_path, monkeypatch):
 
     s = Scene(fps=30)
-    s.add(MathTex("x", engine="tex", key="eq"))  # refused by the measure provider, before any daemon
+    s.add(MathTex("x", engine="tex", key="eq"))  # no project lock to bind it
     node_line = inspect.currentframe().f_lineno - 1
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
     d = json.loads((out / "report.json").read_text())["diagnostic"]
-    assert d["code"] == "TYPESET_INVALID" and 'engine="tex"' in d["message"], d
+    assert d["code"] == "UNMATERIALIZED_EXTERNAL_TEX" and 'engine="tex"' in d["message"], d
     # Placed at the node's line, which the message names, not at the run() call.
     assert (Path(d["file"]).name, d["line"]) == (Path(__file__).name, node_line), d
     assert f":{node_line}: " in d["message"], d

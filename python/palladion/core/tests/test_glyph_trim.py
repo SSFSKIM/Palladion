@@ -1,8 +1,8 @@
 """A trim on a `Glyph` from Python (C3 AD8, #134): the node states `trim_start` and
 `trim_end` as base values and clips, beside fill and stroke clips at the same time (a
 `Write` draws a glyph's border under its trim, then its fill), and the package the daemon
-builds from it evaluates as #134 defines. A partial trim draws part of the outline, in
-proportion of its curves, evaluated for the frame; exactly [0, 1] draws the item's
+builds from it evaluates as #134 defines. A partial trim draws part of the outline, by
+curve count or arc length, evaluated for the frame; exactly [0, 1] draws the item's
 outline resource itself, as an untrimmed glyph does."""
 
 from __future__ import annotations
@@ -25,13 +25,13 @@ ROOT = Path(__file__).resolve().parents[4]
 P = fb.PropertyId
 
 
-def scene(*, partial: float | None = None) -> Scene:
+def scene(*, partial: float | None = None, **glyph) -> Scene:
     """`x` as a glyph node: revealed over the first beat while its stroke
     widens and its fill fades in, then held whole; or, with `partial`, held at that trim."""
     s = Scene(fps=30)
     a, b = s.beat(1), s.beat(0.5)
     s.timeline = s.seq(a, b)
-    g = Glyph((0, 1), key="g")
+    g = Glyph((0, 1), key="g", **glyph)
     s.add(Equation("x", g, style=TextStyle(font_size=0.8), key="eq"))
     g.stroke_width = 0.04
     if partial is not None:
@@ -58,10 +58,9 @@ def test_a_glyph_states_its_trim_as_base_values_and_clips() -> None:
     assert tracked == {P.TrimEnd, P.StrokeWidth, P.FillOpacity}
 
 
-def test_a_glyph_refuses_a_trim_mode_and_a_dash() -> None:
-    """A glyph's trim is by proportion of curves: it has no mode, and no dash to cut."""
+def test_a_glyph_has_no_dash() -> None:
     g = Glyph((0, 1))
-    for name in ("trim_mode", "dash", "dash_offset"):
+    for name in ("dash", "dash_offset"):
         assert not hasattr(g, name), name
 
 
@@ -159,3 +158,29 @@ def test_a_glyph_held_at_a_trim_ends_at_that_proportion_of_its_curves(tmp_path, 
     points = [float.fromhex(v) for v in drawn["points"]]
     last = (points[-2], points[-1])
     assert abs(last[0] - want[0]) < 1e-9 and abs(last[1] - want[1]) < 1e-9, (last, want, len(curves))
+
+
+def test_a_glyph_travels_equal_outline_lengths_in_equal_time(tmp_path, runtime) -> None:
+    """Measure the evaluated prefixes without using the engine's inverse length table."""
+    import math
+
+    frames, g, resources = evaluated(scene(trim_mode="arc_length"), tmp_path)
+    full = frames[-1][g]["geometry"]
+    assert full["kind"] == "PathResource"
+    curves = curves_of(fb.PathData.GetRootAs(resources[full["resource"]], 0))
+    # Integrate the actual outline by dense chords, not the pen jumps between contours.
+    distances, points = [0.], [curves[0][0]]
+    for curve in curves:
+        last = curve[0]
+        for i in range(1, 1025):
+            pt = point_at(curve, i / 1024)
+            distances.append(distances[-1] + math.dist(last, pt))
+            points.append(pt)
+            last = pt
+    for f in (3, 9, 15, 21, 27):
+        geom = frames[f][g]["geometry"]
+        assert geom["kind"] == "Path"
+        actual = tuple(float.fromhex(v) for v in geom["points"][-2:])
+        target = f / 30 * distances[-1]
+        idx = min(range(len(points)), key=lambda i: abs(distances[i] - target))
+        assert math.dist(actual, points[idx]) <= .001, (f, actual, points[idx])

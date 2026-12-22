@@ -66,12 +66,4 @@ const std::vector<float>* FrameData::leaves(const ir::Hash& h) const {
   return it == leaves_.end() ? nullptr : &it->second;
 }
 
-Counters FrameData::counters() const { return {tape_.load(), kernel_.load(), ns_.load(), bytes_.load()}; }
-
-void FrameData::count(bool kernel, std::uint64_t ns, std::uint64_t bytes) const {
-  ++(kernel ? kernel_ : tape_);
-  ns_ += ns;
-  bytes_ += bytes;
-}
-
 }  // namespace palladion::render::exprnodes

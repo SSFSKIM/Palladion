@@ -70,12 +70,10 @@ struct VerifyResult {
 };
 
 /// Runs `mode` over frames [first, last) of the package (`last` < 0: the scene's duration, at
-/// least frame 0), the frame program opened from one copy of `package`, the oracle from another,
-/// both on the runtime-input values `inputs` (empty: the defaults). Nothing, with the
-/// diagnostics, when either side cannot open the package.
+/// least frame 0), the frame program opened from one copy of `package`, the oracle from another.
+/// Nothing, with the diagnostics, when either side cannot open the package.
 std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const VerifyMode& mode, std::int64_t first,
-                                   std::int64_t last, ir::Diagnostics& diagnostics,
-                                   std::span<const double> inputs = {});
+                                   std::int64_t last, ir::Diagnostics& diagnostics);
 
 /// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, ...".
 std::string summary(const VerifyResult& r);
@@ -97,6 +95,9 @@ struct SheetResult {
   std::uint64_t opened_again = 0, realized_again = 0;
   OpenStages stages;          // the first open's
   double second_verify_ms = 0;  // the full verification the second open still pays
+  /// The sheet itself, untimed figure from a steady clock: the first open and the first worker's
+  /// descriptions of the frames, nothing of the two counts' audit or the second open.
+  double sheet_ms = 0;
   /// Every frame described, and both counts as D8 states them.
   bool ok() const {
     return !frames.empty() && described == frames.size() && realized_draws == referenced_draws &&

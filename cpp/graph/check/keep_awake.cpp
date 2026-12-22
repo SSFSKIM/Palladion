@@ -1,4 +1,6 @@
 #include "palladion/graph/check/keep_awake.h"
+#include "frame_admit.h"
+#include "take.h"
 
 #include <algorithm>
 #include <array>
@@ -13,10 +15,12 @@ namespace palladion::graph::check {
 Preflight judge_preflight(std::span<const AwakeSample> samples) {
   if (samples.size() != kPreflightExecutions) return {"sample-count"};
   Preflight result;
-  result.floor_ns = std::ranges::min_element(samples, {}, &AwakeSample::work_ns)->work_ns;
+  const auto [lo, hi] = std::ranges::minmax_element(samples, {}, &AwakeSample::work_ns);
+  result.floor_ns = lo->work_ns;
+  result.work_spread_ns = hi->work_ns - lo->work_ns;
   std::vector<std::uint64_t> empty;
   for (const auto& s : samples) {
-    if (s.work_ns - result.floor_ns <= 20'000) ++result.within;
+    if (s.work_ns - result.floor_ns <= kAwakeBandNs) ++result.within;
     empty.push_back(s.empty_ns);
   }
   std::ranges::sort(empty);
@@ -53,14 +57,18 @@ static_assert(kSegments * kStamps <= kCalibrationMaxCommits);
 
 // One unbracketed load or the diagnostic's tiny segments. Each segment has private storage, so grouping
 // the segments changes no dependencies. In either mode the caller holds this until every submission settles.
-struct Recorded {
+struct Loaded {
   std::shared_ptr<gpu::Frame> frame;
   std::shared_ptr<gpu::Recording> rec;
-  ~Recorded() {
+  std::uint64_t waits = 0;  // the rounds its admission and record waited for room (frame_admit.h)
+  ~Loaded() {
     rec.reset();
     if (frame) frame->release();
   }
-  bool record(gpu::Device& d, gpu::Pipeline* pipe, std::uint32_t rounds, bool tiny, std::string& error) {
+  // `others`: the frames the caller holds in the root meanwhile (the measured frame, or the tiny one, while the
+  // filler's admission or placement waits: frame_admit.h, HeldOthers).
+  bool make(gpu::Device& d, gpu::Pipeline* pipe, std::uint32_t rounds, bool tiny, HeldOthers others,
+              std::string& error) {
     if (!pipe || !rounds) {
       error = "keep-awake: no filler pipeline or size for this class";
       return false;
@@ -79,18 +87,25 @@ struct Recorded {
       g.passes.push_back({gpu::PassKind::Compute, i, 1});
       if (tiny) g.passes.push_back({gpu::PassKind::Timestamp, i + 1, 0});
     }
-    auto a = d.admit(d.frameBudget(), d.need(g));
+    Admitted a = admitWaiting(d, d.frameBudget(), d.need(g), "keep-awake", others);
+    waits += a.waits;
     if (!a.frame) {
-      error = "keep-awake: admission: " + a.what;
+      error = a.error;
       return false;
     }
     frame = a.frame;
-    rec = d.record(frame, g);
+    const Readmit again{&d.frameBudget(), d.need(g), nullptr, {}};
+    Recorded r = recordWaiting(d, frame, g, {}, {}, "keep-awake", &again, others);
+    waits += r.waits;
+    if (!r.rec) {
+      error = r.error;
+      return false;
+    }
+    rec = std::move(r.rec);
     const auto fail = [&] {
       error = "keep-awake: recording: " + rec->refusal();
       return false;
     };
-    if (rec->state() != gpu::RecordingState::Recording) return fail();
     for (std::uint32_t i = 0; i < n; ++i) {
       auto* list = rec->list(i);
       std::uint32_t p = g.lists[i].firstPass;
@@ -117,9 +132,11 @@ KeepAwake::KeepAwake(gpu::Device& device, std::function<void()> settle)
 }
 
 gpu::Serial KeepAwake::launch(std::span<const gpu::SegmentRef> measured, bool separate, std::uint64_t* wall_ns,
-                              std::string& error) const {
-  Recorded load;
-  if (!load.record(device_, pipeline_.get(), rounds_, false, error)) return 0;
+                              HeldOthers held, std::string& error, std::uint64_t* waits) const {
+  Loaded load;
+  const bool made = load.make(device_, pipeline_.get(), rounds_, false, held, error);
+  if (waits) *waits += load.waits;
+  if (!made) return 0;
   const gpu::SegmentRef f{load.rec, 0};
   const auto first = separate ? measured.first(1) : measured;
   const auto start = Clock::now();
@@ -145,38 +162,47 @@ gpu::Serial KeepAwake::launch(std::span<const gpu::SegmentRef> measured, bool se
   return last;
 }
 
-gpu::Serial KeepAwake::execute(std::span<const gpu::SegmentRef> measured, std::string& error) const {
+gpu::Serial KeepAwake::execute(std::span<const gpu::SegmentRef> measured, HeldOthers held, std::string& error,
+                               std::uint64_t* waits) const {
   if (measured.empty()) {
     error = "keep-awake: no measured segment";
     return 0;
   }
-  return launch(measured, false, nullptr, error);
+  return launch(measured, false, nullptr, held, error, waits);
 }
 
-std::uint64_t KeepAwake::filler_wall_ns(std::string& error) const {
+std::uint64_t KeepAwake::filler_wall_ns(std::string& error, std::uint64_t* waits) const {
   const auto start = Clock::now();
-  return launch({}, false, nullptr, error) ? elapsed_ns(start) : 0;
+  return launch({}, false, nullptr, {}, error, waits) ? elapsed_ns(start) : 0;
 }
 
 SubmissionArm KeepAwake::submission_arm(bool separate, std::string& error) const {
   SubmissionArm out;
-  Recorded tiny;
-  if (!tiny.record(device_, pipeline_.get(), rounds_, true, error)) return out;
+  Loaded tiny;
+  const bool made = tiny.make(device_, pipeline_.get(), rounds_, true, {}, error);
+  out.waits += tiny.waits;
+  if (!made) return out;
   const std::array<gpu::SegmentRef, kSegments> refs{{{tiny.rec, 0}, {tiny.rec, 1}}};
-  if (!launch(refs, separate, &out.wall_ns, error)) return out;
+  if (!launch(refs, separate, &out.wall_ns, HeldOthers{1, tiny.frame->reserved()}, error, &out.waits)) return out;
   out.submissions = separate ? kSegments : 1;
-  out.answered = true;
+  // Every bracket through the shared validator: the first invalid one is the arm's error, by name, and no sum is
+  // kept (a reported sum never holds a zero standing for an invalid bracket).
+  AwakeSample sums;
   for (std::uint32_t i = 0; i < kSegments; ++i) {
-    const auto add = [&](std::uint32_t a, std::uint32_t b, std::uint64_t& sum) {
-      const auto start = tiny.rec->timestamp(i * kPasses + a), end = tiny.rec->timestamp(i * kPasses + b);
-      if (!start || !end || *end < *start || *start == gpu::kTimestampNotYet || *end == gpu::kTimestampNotYet)
-        out.answered = false;
-      else sum += *end - *start;
+    const auto add = [&](std::uint32_t a, std::uint32_t b, const char* what, BracketKind kind, std::uint64_t& sum) {
+      if (!error.empty()) return;
+      const Measured<std::uint64_t> m =
+          readBracket(std::string("keep-awake submission pair (") + (separate ? "separate" : "together") +
+                          "): segment " + std::to_string(i) + "'s " + what + " bracket",
+                      kind, *tiny.rec, i * kPasses + a, i * kPasses + b, gpu::kTimestampNotYet);
+      if (!m.value) error = m.error;
+      else sum += *m.value;
     };
-    add(0, 1, out.sums.handover_ns);
-    add(2, 3, out.sums.empty_ns);
-    add(4, 6, out.sums.work_ns);
+    add(0, 1, "hand-over", BracketKind::Empty, sums.handover_ns);  // nothing between its stamps
+    add(2, 3, "empty", BracketKind::Empty, sums.empty_ns);         // nothing between its stamps
+    add(4, 6, "work", BracketKind::Work, sums.work_ns);            // the tiny dispatch
   }
+  if (error.empty()) out.sums = sums;
   return out;
 }
 

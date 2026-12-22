@@ -4,8 +4,8 @@ A point whose components are numbers is a float64 numpy array, as in Manim. A po
 with an expression among its components is a `Vector`: a numpy array of objects whose
 arithmetic, indexing and numpy ufuncs (those `palladion.expr.UFUNCS` traces) give
 expressions, and whose constant components stay numbers. `float()` of a component
-obeys root I1's escape rule: a constant reads as a number, a time-varying or
-runtime-input value raises its diagnostic.
+obeys root I1's escape rule: a constant reads as a number, a time-varying
+value raises its diagnostic.
 
 Base reads reduce a handle's points plus its translation (AD2, AD4). Inside a
 reduction a value is held as `Lin(c, e)`, the number `c` plus the expression `e`
@@ -26,13 +26,13 @@ from . import guards
 
 
 def fold(v):
-    """A number for a number or a constant expression (one that reads no time, runtime
-    input, domain parameter or loop leaf, however it is built: the core's evaluation of
+    """A number for a number or a constant expression (one that reads no time,
+    domain parameter or loop leaf, however it is built: the core's evaluation of
     it, AD3); the expression otherwise."""
     if isinstance(v, Expr):
         if v.op == ExprOp.Const:
             return v.value
-        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+        if v.has_time or v.has_param or v.has_loop:
             return v
         return float(v)
     if isinstance(v, (bool, np.bool_)):
@@ -91,14 +91,17 @@ class Vector(np.ndarray):
         if kwargs:
             raise TypeError(f"numpy.{ufunc.__name__}(..., {', '.join(kwargs)}=...) has no form on a point of "
                             "expressions: compute without it")
-        fn = X.UFUNCS.get(ufunc)
-        if fn is None:
-            raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
-        arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
-                                       np.array(i, dtype=object) for i in inputs])
-        values = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
-        shape = arrays[0].shape
-        result = point(values) if len(shape) == 1 else np.array(values, dtype=object).reshape(shape).view(Vector)
+        if ufunc is np.matmul:  # `M @ v`, `v @ M`: sums of products, as on a plain object array
+            result = _matmul(*inputs)
+        else:
+            fn = X.UFUNCS.get(ufunc)
+            if fn is None:
+                raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
+            arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
+                                           np.array(i, dtype=object) for i in inputs])
+            values = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
+            shape = arrays[0].shape
+            result = point(values) if len(shape) == 1 else np.array(values, dtype=object).reshape(shape).view(Vector)
         if out is None:
             return result
         target = out[0] if isinstance(out, tuple) else out
@@ -184,6 +187,40 @@ def _apply(ufunc, fn, args):
         if ufunc is np.subtract and num_b and b == 0:
             return a
     return fold(fn(*args))
+
+
+def _matmul(a, b):
+    """`a @ b` where either holds expressions: numpy's matmul rules (a vector is a row on the
+    left and a column on the right; stacks broadcast), each entry the sum of products
+    `_apply` forms, so a product by 0 or 1 adds no node (a rotation's zeros, an identity)."""
+    A, B = np.asarray(a, dtype=object), np.asarray(b, dtype=object)
+    if A.ndim == 0 or B.ndim == 0:
+        raise ValueError("matmul: Input operand does not have enough dimensions (a scalar: use *)")
+    a1, b1 = A.ndim == 1, B.ndim == 1
+    A2 = A[None, :] if a1 else A
+    B2 = B[:, None] if b1 else B
+    if A2.shape[-1] != B2.shape[-2]:
+        raise ValueError(f"matmul: mismatch in its core dimension: {A.shape} @ {B.shape}")
+    mul, add = X.UFUNCS[np.multiply], X.UFUNCS[np.add]
+    stack = np.broadcast_shapes(A2.shape[:-2], B2.shape[:-2])
+    A3 = np.broadcast_to(A2, stack + A2.shape[-2:])
+    B3 = np.broadcast_to(B2, stack + B2.shape[-2:])
+    n, k, m = A2.shape[-2], A2.shape[-1], B2.shape[-1]
+    out = np.empty(stack + (n, m), dtype=object)
+    for idx in np.ndindex(*stack):
+        for i in range(n):
+            for j in range(m):
+                acc = 0.0
+                for t in range(k):
+                    acc = _apply(np.add, add, (acc, _apply(np.multiply, mul, (A3[idx][i, t], B3[idx][t, j]))))
+                out[idx + (i, j)] = acc
+    if a1:
+        out = out[..., 0, :]
+    if b1:
+        out = out[..., 0]
+    if out.ndim == 0:
+        return fold(out.item())
+    return point(list(out)) if out.ndim == 1 else pack(out)
 
 
 def point(components):

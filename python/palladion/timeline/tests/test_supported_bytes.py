@@ -1,15 +1,15 @@
-"""The supported examples' packages (C3 AD17): each scene of examples/SUPPORTED is compiled as
-the examples job builds it (from the repository's root: a wire's sites name files from the
-working directory). Its wire on the tree's presence (`listpresence.TREE`, the default before
-stage C) is byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and,
-by digest, to the one the base f5d13d3a0 wrote (trunk 3e7931fa, which it merged, writes the
-same five; a package is `pld-ir build` of the wire and the blobs it names, so equal wires are
-equal packages); its default wire (the scene-list model's arm since stage C) is compared with
-the digest stage C took. The digests were taken on linux; a platform without its own is
-compared with the tree-only wire alone. Measuring needs `pld-measure`
-(PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local blob store
-(the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why. (The
-docstring's length keeps `_wire`'s call on WIRE_LINE.)"""
+"""The supported examples' packages (C3 AD17): each scene of examples/SUPPORTED is compiled as the
+examples job builds it (from the repository's root: a wire's sites name files from the working
+directory). Its wire on the tree's presence (`listpresence.TREE`, the default before stage C) is
+byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and, by digest, to
+TRUNK's (the base f5d13d3a0's, retaken when Tex glyphs became LaTeX's Computer Modern outlines
+and when Text's default face became Noto Serif; a package is `pld-ir build` of the wire and the
+blobs it names, so equal wires are equal packages); its explicit model wire is compared with the
+digest stage C took. Native builds use the tree. The digests were taken on linux; a
+platform without its own is compared with the tree-only wire alone. Measuring needs
+`pld-measure` (PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local
+blob store (the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why.
+(The docstring's length keeps `_wire`'s call on WIRE_LINE.)"""
 
 from __future__ import annotations
 
@@ -43,14 +43,44 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # between the two under python/, examples/, rust/, deps.lock, tools/env or tools/bootstrap,
 # wrote 1a347eee… and d8fd8ada… for it; on one host its wire is 1a347eee… under OpenBLAS's
 # SkylakeX kernel and d8fd8ada… under its Haswell, Zen, Sandybridge or Prescott one
-# (OPENBLAS_CORETYPE), and the other four examples' wires do not move.
+# (OPENBLAS_CORETYPE), and the other four examples' wires do not move. All four digests here and
+# in MODEL were retaken when MathTex's glyphs became LaTeX's own Computer Modern outlines
+# (rust/palladion_typeset/src/cm.rs), which moved the glyph shapes and ink boxes the wires carry.
+# foundation_seams', vertex_form's and circle_area's were retaken again when Text's default face
+# became Noto Serif (the theme's `font`, written into each Text node): their titles and labels
+# carry the family and Noto Serif's outlines and advances. With no family written, as before, the
+# composed tree gives the digests these replaced, so nothing else moved them.
+# All of them, here and in MODEL, were retaken at schema 36, which has no runtime inputs: the
+# expression ops after the third have lower numbers and the package has no table of inputs. Each
+# wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 TRUNK = {
     "linux": {
-        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
+        "foundation_seams": "5a452ab5b4cf3acb385fd202ab82d1cfadb5e3c39b79958ff4e98bbc81dbcb60",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "79286ebe3bf819973c54d9c741fde84a927687661cd528813858c215cab07144",
-        "circle_area": "f82fcaa82b602ea68a6c02a5e69d3ce990e77d5a87f86f701706413aa80a93f0",
-        "camera_pixels": "1b191fa008d84f75f0efe3561d396dbc22df8dbb753c4c29f1ad13210208780d",
+        # Native expressions stay live through the fades. Compared with the previous wire, the
+        # only tracks removed were the released translation holds for vertex and rider and the
+        # identity warps for drop and tangent. No other track changed on either arm.
+        "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
+        "circle_area": "298e8aaf9e04cc852e003c7f28f50543febcd283f4436a3a03fdccc43c8429e1",
+        "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
+        # The comparison's independent wait and capture add two timing intervals;
+        # all 207 default frames keep their snapshot hashes on both arms.
+        "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
+        "like_terms": "f74490ebe20fc597cf589eb703c0637497710f81b03019efd919de0631bf4e27",
+        "matrix_slot": "2aae195ab228567bdebda52e69a5390be04f39219cb295d8abc8a4a2afd261f8",
+        "ranked_dice": "d13085cd39f2cb46661bad2873dfe5910f1e9cd0955d8b48f4d9fe8bd7f8b733",
+        "line_pencil": "c42725002d230a9d4ccf270a4dd261d9220b122fcdb06dd00f651fd474422d27",
+        "birthday": "0fa966d7afc651481ec34f55e04c7f15e6f8e030468d8cc61fcb2f0bda33b4ae",
+        "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
+        "orbit": "164fb0e363bd32c3e3d633439d37b10a4e433fb4461105ba2fb5eb5e1599ef45",
+        "tangent_zoom": "3a25e993a3bbb0a5e6c3f3694b4f7f4b90b5fdfde1473297cfc8037f806c1d58",
+        "routes": "290a88134dd6f7d7731f78f0e1c6b809a23e6d1b74372b4eca9e0b4846b6e9e6",
+        "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
+        # A strip takes its width from the partition, not the sampled point.
+        # This changes its corner expressions; all 160 frame keys on both
+        # arms match the previous wires (20a1e6614).
+        "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
+        "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
     },
 }
 
@@ -63,11 +93,25 @@ TRUNK = {
 # picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
+        "foundation_seams": "5a452ab5b4cf3acb385fd202ab82d1cfadb5e3c39b79958ff4e98bbc81dbcb60",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "57be7a437d07529c5508042849ca41d80b16e7f3cdf0c2cda59f50741db45442",
-        "circle_area": "80927385dd9917f335c5c4ecaf33cce15d5d19a7934a453c9bcd1597cbb03271",
-        "camera_pixels": "7cde636d02c34eb37b0b2cf2042c8cf36e07054afab04fbadb86525610a1b083",
+        "vertex_form": "dab1652465887d6b4de96f90be08b6ed22dbb9f5ffc9aae4a1b247c4c926ca0a",  # moved as TRUNK's
+        "circle_area": "7c28e4b0f4e45c612313db9fc71d09bdb989d9a7f85d58ef79e6e06ffaf7d093",
+        "camera_pixels": "52e4c3d7eea364401e4b45c9aa4ccda7d37996d5f81ab953d21c7b47d8f58149",
+        # Sequential under Parallel takes the tree arm, dropping redundant PaintRank properties.
+        "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
+        "like_terms": "f74490ebe20fc597cf589eb703c0637497710f81b03019efd919de0631bf4e27",
+        "matrix_slot": "2aae195ab228567bdebda52e69a5390be04f39219cb295d8abc8a4a2afd261f8",
+        "ranked_dice": "f50044443e0c01cc32e9e809511daeb4b5cd3237ba30aa115c4dd6cf75032bf8",
+        "line_pencil": "50674451cfe367dc57c5c21406caf03e4240c8ec8046e7a3d53f2a965b753ae2",
+        "birthday": "0fa966d7afc651481ec34f55e04c7f15e6f8e030468d8cc61fcb2f0bda33b4ae",
+        "one_stroke": "5fc32c94ac28d600705990534d65d77d330e14dc56e528f388ab5c1f296311df",
+        "orbit": "a57f037225a169b88c4f14ffd38770d6bcbfff7f7412399d512a5a66e83dd598",
+        "tangent_zoom": "3a25e993a3bbb0a5e6c3f3694b4f7f4b90b5fdfde1473297cfc8037f806c1d58",
+        "routes": "577867940ddaf4407aaebd8e26ba302c08ba1aea8ce9437d0d034c8897876606",
+        "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
+        "midpoint": "5587ef0bbfd24ae9581c725613c0efc654921ba205cac6c27ba65f0b582286a4",
+        "odd_sum": "584d3fc8f5ddcf27822b0b60f00a72406573cbc125a6eed32283c9645c9b56d6",
     },
 }
 
@@ -114,6 +158,7 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
     except UnboundSpeech as e:
         pytest.skip(f"{name}: its speech is not in the local blob store (ci/blobs/k9.json): {e}")
     tree, only = _wire(_scene(script), LP.TREE), _wire(_scene(script), LP.TREE_ONLY)
+    assert default == only, f"{name}: a historical replay changed the native wire"
     assert tree == only, f"{name}: the model's run changed the tree's wire"
     platform = "linux" if sys.platform.startswith("linux") else sys.platform
     from .base_outcomes import versionless
@@ -123,4 +168,5 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
         assert hashlib.sha256(versionless(tree)).hexdigest() == want, f"{name}: the tree's wire is not trunk's"
     want = MODEL.get(platform, {}).get(name)
     if want is not None:
-        assert hashlib.sha256(versionless(default)).hexdigest() == want, f"{name}: not the model's wire at stage C"
+        model = _wire(_scene(script), LP.MODEL)
+        assert hashlib.sha256(versionless(model)).hexdigest() == want, f"{name}: not the model's wire at stage C"

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,11 +20,9 @@ namespace palladion::eval {
 /// that its node has control points of its own, is check_tracks' (tracks.h).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// What a node's kind declares of its path operations: a Path2D's trim mode and dash, read from
-/// it (the Path2D overload of prepare_path_ops); a Glyph's outline is trimmed by proportion of
-/// curves and has no dash (C3 AD8, package.fbs TrimStart).
+/// A Path2D or Glyph declares how to trim its source. Only a Path2D may have a dash.
 struct PathOpsSpec {
-  curve::TrimMode mode = curve::TrimMode::Proportion;
+  schema::TrimMode mode = schema::TrimMode::Proportion;
   const schema::Dash* dash = nullptr;
 };
 
@@ -89,6 +88,7 @@ struct CurveSampling {
   std::shared_ptr<const EvaluatedPath> path;
   std::shared_ptr<const std::vector<double>> params;  // parallel to the path's vertices
   double t_min = 0, t_max = 0;                        // the curve's range, as authored
+  std::span<const double> cuts;                       // open gaps, ascending even on a descending range
 };
 /// The curve evaluated as its sampling was, at the same shutter step (the same time, runtime
 /// inputs and reads): its point at a parameter, and its sampling of a range at the same tolerance.
@@ -120,7 +120,8 @@ double curve_param(double s, double t_min, double t_max);
 /// dashed curve needs its whole sampling: where that is incomplete, so is the result.
 ///
 /// Where the sampling is incomplete (C3 V7 5.5) and there is no dash, the visible range is
-/// sampled anew (`context.sample`), and its own completeness decides the frame; at equal ends,
+/// sampled anew (`context.sample`), still omitting declared gaps, and its own completeness
+/// decides the frame. Two ends inside one such gap take the preceding point as above; at equal ends elsewhere,
 /// the curve's point there, written twice (nothing where it is not finite). So is a range of one
 /// parameter (t_min == t_max), whose sampling holds no point: every trim but the whole one is the
 /// curve's point there.
@@ -138,11 +139,18 @@ EvaluatedPath evaluated_path(const schema::PathData& data);
 using WarpMap = std::function<std::array<double, 2>(double x, double y)>;
 /// `start` captured at the clip's start in local units, `start_to_embedding` the
 /// node's transform into its embedding's coordinates then; local-unit geometry out.
-/// The points go into the embedding by that transform's 2D affine (its x and y rows),
+/// The points go into the embedding by that transform's 2D affine F0 (its x and y rows),
 /// are warped there under the carried handle rule (curve/warp.h: lines and quadratics
-/// come out as cubics), and come back by the affine's inverse, so the node's transform
-/// at any later time carries the warped shape. Where the affine cannot be inverted (its
-/// determinant m[0] * m[5] - m[1] * m[4] is zero or not finite) the result is empty.
+/// come out as cubics), and come back into local units, so the node's transform at any
+/// later time carries the warped shape. How they come back turns on σ1 ≥ σ2, the singular
+/// values of F0's linear part A (closed form, +, −, ×, ÷ and sqrt only), and τ = 2^-20:
+/// - σ2 > τ σ1, everything finite: by F0's inverse, the warped point itself taken back.
+/// - otherwise, σ1 ≥ 2^-200: as a displacement, q + G (w(F0 q) − F0 q) for each control point q
+///   of the start path raised to cubics in local units as curve::warp raises it, with G the
+///   rank-1 pseudo-inverse of A. The part of the displacement across the collapsed direction is
+///   dropped and none is amplified, so the result stays bounded when the transform reopens.
+/// - otherwise (σ1 < 2^-200, or F0 not finite): the start path raised to cubics (G = 0).
+/// The result is never empty for a start path that has points.
 EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& start_to_embedding, const WarpMap& map,
                          bool smooth_handles);
 

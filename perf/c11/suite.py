@@ -40,6 +40,11 @@ SHOTS = {
                      "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
     "physics": ("illustration", "ap2-u14c01-waves-sound-doppler", "doppler", 1110, 30,
                 "science wavefronts flashes live-tallies text", "walk", "WALK_SPEED = 0.30", "WALK_SPEED = 0.24"),
+    "gears": ("math", "calcab-u3c01-chain-rule", "typeset-shapes", 1606, 30,
+              "gear-train sustained-motion equations transform holds", "spin", "W1 = 0.75", "W1 = 0.5"),
+    "worked": ("math", "calcab-u3c01-chain-rule", "typeset-plots", 1800, 30,
+               "equations plots dashes flash holds", "tag",
+               "derivative of the outside, at the inside", "derivative of the outside, evaluated at the inside"),
     "recap": ("math", "calcab-u7c03-separation", "typeset-text", 1439, 30,
               "badges equations write indicate dim holds", "gloss",
               "taking the branch through that point", "choosing the branch through that point"),
@@ -77,16 +82,32 @@ SHOTS = {
             "radius=0.085, color=INST_C", "radius=0.12, color=INST_C"),
     "area_scale": ("math", "linalg-u4c01-determinants", "typeset-shapes", 625, 30,
                    "plane tiles affine-transform", "square", "fill_opacity=0.25", "fill_opacity=0.45"),
+    "volume": ("mixed", "linalg-u4c01-determinants", "analytic-surfaces", 1103, 30,
+               "perspective orbit deformation transparency equations holds",
+               "base-emphasis", "BASE_ALPHA = 0.35", "BASE_ALPHA = 0.50"),
     "row_swap": ("math", "linalg-u4c01-determinants", "typeset-shapes", 1412, 30,
                  "plane matrix morph arcs live-readouts", "parallelogram",
                  "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
     "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
                    "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+    "impulse": ("illustration", "ap1-u4c01-momentum-impulse", "science-diagrams", 2722, 30,
+                "cart-motion equations morph live-readouts bars flashes holds",
+                "push-force", "PUSH_F = 6.0", "PUSH_F = 5.0"),
+    "squeeze": ("illustration", "apchem-u7c05-le-chatelier-q-vs-k", "science-diagrams", 1933, 30,
+                "baked-collisions reactions compression live-readouts equations flashes",
+                "reaction-halo", "FLASH_LIFE = 0.5", "FLASH_LIFE = 0.8"),
+    "thin_film": ("illustration", "ap2-u14c05-thin-film", "science-diagrams", 1207, 30,
+                  "waves expression-paths refraction morph equations holds",
+                  "inverted-stroke", "FLIP_WIDTH = 7", "FLIP_WIDTH = 10"),
     "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
                       "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
+    "classroom": ("3d", "japanese-classroom", "novazeeke-classroom", 300, 30,
+                  "opaque indexed-mesh dolly occlusion holds", "material",
+                  "classroom(revised=False)", "classroom(revised=True)"),
 }
 
-SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz"}
+SIDECARS = {"squeeze": "checkpoints.json", "flask": "input.json", "discs": "geometry.json.gz",
+            "classroom": "geometry.json.gz"}
 
 
 def _inputs(path):
@@ -101,14 +122,28 @@ def _inputs(path):
     yield from sorted(f for f in (path.parent/"scene.lock").rglob("*") if f.is_file())
 
 
+# Same source movie, frame count and revision, independent staged bytes.
+# Never change the input digest of a historical study when adding a cut.
+NATIVE_CUTS = {name + "_native": name for name in (
+    "recap", "area_scale", "row_swap", "standing_wave", "mvt", "tangent", "linearity",
+    "tetrahedron", "projectile",
+)}
+
+
 def catalog(names):
-    evidence.require(names and len(names) == len(set(names)) and all(n in SHOTS for n in names),
+    timelines = [NATIVE_CUTS.get(name, name) for name in names]
+    evidence.require(names and len(names) == len(set(timelines)) and all(n in SHOTS for n in timelines),
                      "need distinct library shots")
     shots, gaps = [], {}
-    for name in names:
-        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[name]
+    for name, timeline in zip(names, timelines, strict=True):
+        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[timeline]
+        if name == "standing_wave_native":
+            features = "phase-tracker expression-paths interference"
+        elif name == "projectile_native":
+            features = "expression-paths trail vectors replay"
         source = "examples" if project == "examples" else "perf/c11/library"
-        script = ROOT/source/name/"scene.py"
+        folder = ROOT/source/timeline
+        script = (folder/"native" if name in NATIVE_CUTS else folder)/"scene.py"
         try:
             evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
             hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}
@@ -137,16 +172,17 @@ def stage(shot, tmp):
 
 
 def edit(shot, dest):
-    old, new = SHOTS[shot["name"]][-2:]
+    name = shot["name"]
+    old, new = SHOTS[NATIVE_CUTS.get(name, name)][-2:]
     source = dest.read_text()
     evidence.require(source.count(old) == 1, "stale revision fixture")
     dest.write_text(source.replace(old, new))
 
 
-def _build(shot, dest, out, env):
+def _build(shot, dest, out, env, *, args=()):
     from palladion.ir import container, schema_fb as fb
 
-    proc = subprocess.run([sys.executable, str(dest), "--build", "--no-cache", "--out", str(out)],
+    proc = subprocess.run([sys.executable, str(dest), *args, "--build", "--no-cache", "--out", str(out)],
                           env=env, cwd=ROOT, capture_output=True, timeout=180)
     evidence.require(proc.returncode != 4, "missing locked asset")
     evidence.require(proc.returncode == 0, f"scene build exit {proc.returncode}")
@@ -166,7 +202,8 @@ def _build(shot, dest, out, env):
     evidence.require(job["rate"] == [shot["fps"], 1] and job["frames"] == shot["frames"]
                      and [r["frame"] for r in rows] == list(range(shot["frames"])), "wrong timeline")
     keys = [r["frame_key"] for r in rows]
-    return dict(package_hash=job["package_hash"], positions=len(keys), nodes=nodes, blobs=pkg.BlobsLength(),
+    return dict(package_hash=job["package_hash"], schema_version=pkg.SchemaVersion(),
+                positions=len(keys), nodes=nodes, blobs=pkg.BlobsLength(),
                 key_digest=evidence.digest(keys), distinct=len(set(keys)),
                 runs=1+sum(a != b for a, b in zip(keys, keys[1:]))), keys
 

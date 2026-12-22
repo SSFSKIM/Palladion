@@ -17,7 +17,8 @@
 // location, the three codes and the production and control display-linear words, and classed: "contraction" where the
 // codes are adjacent and the control equals the legacy picture at that pixel (the one toggle between them); anything
 // else is unexplained, goes to the coordinator and the advisor, and fails the case. Counts per class per entry.
-// On a device that runs no kernels the flows run and nothing is compared.
+// On a device that runs no kernels the flows run and nothing is compared. PLD_OVERLAY2D_REFERENCE=determinism, and only
+// it, makes the control chain run again the reference (the determinism fallback, said on a line; Frames).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include "check_corpus.h"
 #include "closedform_render.h"
 #include "palladion/render/frame/frame.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 
@@ -179,6 +181,7 @@ struct FrameRun {
     ic.pipelines = pipes;
     ic.device = &dev;
     ic.frame = ctx.context();
+    ic.count_dispatches = true;  // test-only: a record call over its Cost::dispatches fails by name
     const Instantiated in = instantiate(ic);
     if (!in.instance) return fail(in.error), out;
     const std::uint64_t plane = std::uint64_t(width) * height;
@@ -349,10 +352,16 @@ void print_frames(const std::string& entry, const FrameTotals& t, std::uint64_t 
   std::fflush(stdout);
 }
 
-/// The fixed state of a run: the device, the oracle's rhi device, and both registries warmed.
+/// The fixed state of a run: the device, the oracle's rhi device, and both registries warmed. The reference is today's
+/// renderer, and an oracle that cannot open fails the run. Only PLD_OVERLAY2D_REFERENCE=determinism (check.sh sets it
+/// on lavapipe alone, where today's cpp/rhi cannot open) makes it the control chain's own second run instead, said on a
+/// line: the control against its repeat, production run to run, production's ids against the control's, and
+/// production's channels classified against the control by the same rule; nothing is compared with today's renderer.
+/// Never automatic: a device whose oracle failed to open for a new cause would pass with the weaker check unseen.
 struct Frames {
   gpu::Device* dev;
   std::unique_ptr<Oracle> oracle;
+  bool determinism = false;
   std::shared_ptr<const RegistrySnapshot> control, production;
   std::shared_ptr<const graph::Pipelines> control_pipes, production_pipes;
 
@@ -365,13 +374,34 @@ struct Frames {
     control_pipes = graph::Pipelines::warm(*control, *dev, nullptr, &why);
     production_pipes = graph::Pipelines::warm(*production, *dev, nullptr, &why);
     EXPECT_TRUE(control_pipes && production_pipes) << why;
-    if (tk::runsKernels(*dev)) {
-      oracle = Oracle::open(tk::executor(), tk::options().validation, why);
-      EXPECT_TRUE(oracle) << why;
+    const char* v = std::getenv("PLD_OVERLAY2D_REFERENCE");
+    const std::string asked = v ? v : "";
+    if (!asked.empty() && asked != "determinism") {
+      ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is unset or determinism, not '" << asked << "'";
+      return false;
     }
+    if (asked == "determinism") {
+      determinism = true;
+    } else if (tk::runsKernels(*dev)) {
+      std::string reason;
+      oracle = Oracle::open(tk::executor(), tk::options().validation, reason);
+      EXPECT_TRUE(oracle) << reason;
+    }
+    std::printf("{\"reference\": \"%s\"}\n", determinism ? "determinism (asked): control against its repeat and production "
+                                                        "against the control only; not compared with today's renderer"
+                                                      : oracle ? "today's renderer" : "none (no kernels run)");
+    std::fflush(stdout);
     return control_pipes && production_pipes;
   }
-  bool compares() const { return bool(oracle); }
+  bool compares() const { return oracle || determinism; }
+
+  /// The reference frame: today's (the oracle), or the control chain run again (determinism).
+  frame::CpuFrame reference(const schema::PresetSettingsT& settings, const std::shared_ptr<const scene::FrameDescription>& d,
+                            const Entry& e, std::string& error) {
+    if (oracle) return legacy_frame(oracle->device(), settings, *d, e.resources);
+    Picture again = picture(true, d, e, error);
+    return frame::CpuFrame{again.width, again.height, std::move(again.rgba8), std::move(again.ids)};
+  }
 
   Picture picture(bool use_control, const std::shared_ptr<const scene::FrameDescription>& d, const Entry& e,
                   std::string& error, schema::PresetSettingsT* settings = nullptr) {
@@ -408,7 +438,8 @@ TEST(Overlay2dFrames, TheControlEqualsTodaysFrameAndTheProductionChainIsClassifi
       ASSERT_TRUE(error.empty()) << e.name << " frame " << i << ": the production chain again: " << error;
       ++frames_run;
       if (!f.compares()) continue;
-      const frame::CpuFrame legacy = legacy_frame(f.oracle->device(), settings, *d, e.resources);
+      const frame::CpuFrame legacy = f.reference(settings, d, e, error);
+      ASSERT_TRUE(error.empty()) << e.name << " frame " << i << ": the control chain's second run: " << error;
       ASSERT_EQ(legacy.rgba8.size(), control.rgba8.size()) << e.name;
       ASSERT_EQ(legacy.entity.size(), control.ids.size()) << e.name;
       compare_frame(legacy, control, production, repeat, i, t);
@@ -445,7 +476,8 @@ TEST(Overlay2dFrames, TheControlComparisonSeesOneCodeMovedInItsReadback) {
   schema::PresetSettingsT settings;
   Picture control = f.picture(true, one.d, e, error, &settings);
   ASSERT_TRUE(error.empty()) << error;
-  const frame::CpuFrame legacy = legacy_frame(f.oracle->device(), settings, *one.d, e.resources);
+  const frame::CpuFrame legacy = f.reference(settings, one.d, e, error);
+  ASSERT_TRUE(error.empty()) << error;
   const std::uint64_t at = (std::uint64_t(e.height / 2) * e.width + e.width / 2) * 4 + 1;  // the centre's green
   control.rgba8[at] = std::uint8_t(control.rgba8[at] + 1);
   FrameTotals t;
@@ -482,9 +514,11 @@ TEST(Overlay2dFrames, AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKe
     const std::uint32_t w = 160, h = 90;
     const auto run = [&](const std::shared_ptr<const scene::FrameDescription>& d, LocalResolver& r) {
       FrameRun fr;
+      regions::ProducerCounts counts;
+      regions::CounterScope scope(&counts);
       Picture p = fr.run(*f.dev, f.production, f.production_pipes, d, res, steps, w, h, r);
       EXPECT_TRUE(fr.error.empty()) << fr.error;
-      EXPECT_EQ(fr.data->counters().strip_builds, 1u) << "one section, built once";
+      EXPECT_EQ(counts.strip_builds, 1u) << "one section, built once";
       return p;
     };
     LocalResolver kept(*f.dev, f.dev->derivedBudget());
@@ -514,6 +548,7 @@ TEST(Overlay2dFrames, AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKe
     EXPECT_EQ(keep.ids, publish.ids);
     EXPECT_EQ(keep.ids, read.ids) << "a hit's ids are produced in the frame";
     EXPECT_NE(read.ids, opener.ids) << "the fixture's entities differ, so the ids must";
+    if (!f.oracle) continue;  // determinism: the equalities above are the whole check
     schema::PresetSettingsT settings;
     std::string error;
     const Entry e{"held", {second}, {0}, steps, w, h, res, {}};

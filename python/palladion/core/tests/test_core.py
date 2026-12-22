@@ -91,10 +91,9 @@ def test_flicks() -> None:
 
 def test_wire_structure() -> None:
     s = Scene(fps=30)
-    k = s.runtime_input("k", 0.5)
     a = Path([0, 1, 4], [[0, 0], [1, 0]], key="a")
     a.fill_color = (1.0, 0.0, 0.0)
-    a.opacity = E.sin(E.time()) * k
+    a.opacity = E.sin(E.time()) * 0.5
     curve = ParametricCurve(lambda t: (t, t * t), (0, 1))
     s.add(Group(a, curve), Equation(r"\frac{1}{2}"), Surface(lambda u, v: (u, v, 0.0)),
           SampledCurve(lambda x: x ** 3, (0, 1), 5))
@@ -119,12 +118,11 @@ def test_wire_structure() -> None:
     # Resources: the path's data and the sampled curve, hashes left to the build.
     assert pkg.ResourcesLength() == len(c.resources) == 2
     assert all(pkg.Resources(i).Hash().BytesAsNumpy().tobytes() == bytes(32) for i in range(2))
-    # The expression graph is topological; the runtime input is declared.
+    # The expression graph is topological.
     g = comp.Expr()
     for i in range(g.NodesLength()):
         n = g.Nodes(i)
         assert all(x == 0xFFFFFFFF or x < i for x in (n.A(), n.B(), n.C()))
-    assert pkg.RuntimeInputsLength() == 1 and pkg.RuntimeInputs(0).DefaultValue() == 0.5
     # Timing: two beats and their sequence, a constraint to a cue.
     t = comp.Timing()
     assert t.IntervalsLength() == 3 and t.Root() == 2
@@ -165,37 +163,7 @@ def test_an_interval_joins_one_group() -> None:
         s.par(b)
 
 
-@pytest.mark.parametrize("where", ["property", "nested", "curve", "rate"])
-def test_runtime_inputs_of_another_scene_are_refused(where) -> None:
-    other = Scene()
-    k = other.runtime_input("k")  # slot 0 of `other`
-    s = Scene()
-    s.runtime_input("mine")  # slot 0 of `s`: not the same slider
-    g = Path([0, 1], [[0, 0], [1, 1]])
-    beat = s.beat(1)
-    if where == "property":
-        g.opacity = k
-    elif where == "nested":
-        g.opacity = E.sin(E.time() + 2 * k) * 0.5 + 0.5  # the leaf deep inside a larger expression
-    elif where == "curve":
-        s.add(ParametricCurve(lambda t: (t, E.cos(t * k)), (0, 1)))
-    else:
-        g.tween("opacity", to=0.0, during=beat, rate=lambda a: a ** (1 + k))
-    s.add(g)
-    with pytest.raises(ValueError, match="not a runtime input declared by this scene"):
-        s.to_wire()
-    # Undeclared slots and owner-less leaves are refused the same way.
-    t = Scene()
-    h = Group()
-    h.opacity = E.runtime_input(0) * 2
-    t.add(h)
-    with pytest.raises(ValueError, match="not a runtime input declared by this scene"):
-        t.to_wire()
-
-
 def test_vector_properties_guard_concrete_reads() -> None:
-    s = Scene()
-    k = s.runtime_input("k")
     g = Group()
     g.translation = (1.0, E.time(), 0.0)
     assert g.translation[0] == 1.0 and isinstance(g.translation[1], E.Expr)  # components read freely
@@ -203,11 +171,11 @@ def test_vector_properties_guard_concrete_reads() -> None:
         with pytest.raises(DiagnosticError) as info:
             read(g.translation)
         assert info.value.code == "TIME_VARYING_READ" and info.value.file == __file__
-    g.translation = (k, 0.0, 0.0)
+    g.translation = (Tracker().read("value"), 0.0, 0.0)
     for read in (bool, float, int):
         with pytest.raises(DiagnosticError) as info:
             read(g.translation)
-        assert info.value.code == "RUNTIME_INPUT_READ"
+        assert info.value.code == "TIME_VARYING_READ"
     g.translation = (1.0, 2.0, 3.0)
     assert bool(g.translation) and g.translation == (1.0, 2.0, 3.0)
     assert g.translation != (1.0, 2.0, 4.0) and g.translation != None  # noqa: E711 - tuple comparison kept
@@ -415,7 +383,8 @@ def test_a_reads_frame_must_be_in_the_scene() -> None:
     s.add(sq)
     s.timeline = s.beat(1)
     sq.opacity = sq.read_world(12, frame=Group())
-    with pytest.raises(ValueError, match="frame that is not in this scene"):
+    with pytest.raises(ValueError, match="a read, .*, answers in Group, which is not on this scene: a read answers in its "
+                                         "node or one of the node's ancestors"):
         s.to_wire()
 
 
@@ -733,14 +702,12 @@ def test_a_built_package_carries_the_step_clip_and_its_bake(pld_ir, tmp_path) ->
     ev = subprocess.run([pld_ir, "evaluate", str(tmp_path / "scene.pldn")], capture_output=True, text=True)
     assert ev.returncode == 0, ev.stderr
 
-    # A runtime input reaching the step is refused (RUNTIME_INPUT_IN_BAKED_SINK).
-    s2 = Scene(fps=30)
-    a2 = Path([0, 1], [[0, 0], [1, 0]], key="a")
-    s2.add(a2)
-    b = s2.beat(1)
-    s2.timeline = b
-    k = s2.runtime_input("k", 0.5)
-    a2.step("opacity", lambda st: st.value[0] + k * st.dt, during=b)
-    p2 = _built(pld_ir, s2, tmp_path)
-    assert p2.returncode != 0
-    assert "RUNTIME_INPUT_IN_BAKED_SINK" in p2.stderr and "StepClip.step is baked at build" in p2.stderr, p2.stderr
+
+
+def test_a_private_layout_wire_is_not_an_authored_scene():
+    # The exit hook can still see a failed probe through an exception's traceback.
+    from palladion.core.scene import scenes
+
+    authored = Scene(30)
+    carrier = Scene(30, _register=False)
+    assert authored in scenes() and carrier not in scenes()

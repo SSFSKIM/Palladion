@@ -21,13 +21,15 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
 from . import _direct as D
-from ._base import ManimAnimation
+from ._base import ManimAnimation, ScoreValue
 from .growing import STRAIGHT_PATH_THRESHOLD
 from .recorded import Recorded
 
 
 class FadeToColor(Recorded):
     """Blends `mobject`'s fill and stroke to `color` (Manim's `set_color`)."""
+
+    color = ScoreValue()
 
     def __init__(self, mobject, color, **kwargs):
         super().__init__(mobject, **kwargs)
@@ -39,6 +41,8 @@ class FadeToColor(Recorded):
 
 class ScaleInPlace(Recorded):
     """Scales `mobject` by `scale_factor` about its centre."""
+
+    _translation_offset = True
 
     def __init__(self, mobject, scale_factor: float, **kwargs):
         super().__init__(mobject, **kwargs)

@@ -6,10 +6,9 @@
 // its measured linear part, R * Rz(angle) * S in PropertyId's composition order, each of
 // Rotation, Angle and Scale at its base value where that value's binding time is Constant
 // (the validator's analysis of the expression graph, for an expression) and the identity
-// otherwise: a scale or turn that is an expression of time or of a runtime input acts on top of
-// the layout and takes no room. A Constant reached through a scene read cannot be evaluated
+// otherwise: a scale or turn that is an expression of time acts on top of the layout and takes no room. A Constant reached through a scene read cannot be evaluated
 // before layout and is refused, naming the node and the property. The extent is projected onto the container's plane (x and y).
-// Translation is never measured: a base translation offsets the item from its slot. `min` and
+// An item's own translation is never measured: it offsets the item from its slot. `min` and
 // `max` are that box and `origin` is where the item's local origin falls in it, so the
 // evaluator's placement (the parent, a translation by `origin`, then the node's own transform
 // about its local origin) puts the measured extent exactly on the box. (A text's ink is not its
@@ -23,13 +22,17 @@
 //   is a sized box: its typeset box as the typeset stage set it, through the linear part, and
 //   it has no baseline of its own. Either way it keeps the typeset stage's setting unless a width
 //   can reach it (below).
+// - Exception: when a Glyph has a non-identity constant base placement, use the union of
+//   the glyphs' chosen ink boxes through their placements, not the unmodified typeset box.
+//   This includes digits arranged around a number's origin. The first baseline follows
+//   the glyphs if they preserve a common upright baseline; otherwise use the bottom edge.
 // - A Path2D with a PathData source: its control points through the linear part, strokes not
 //   included, as the evaluator's bounds are. Its own points only, as in K9's stage: a path
 //   item's children are drawn but not measured (a Group measures its subtree).
 // - A Group: one box over its subtree. Each node beneath it is taken under its own constant
 //   base transform, translation included (inside the group it is position), composed down the
 //   tree, then under the group's measured linear part. A Path2D with path data contributes its
-//   control points, a Text or Equation its typeset box (its Glyph children draw inside it); a
+//   control points, a Text or Equation the same extent it would alone; a
 //   Group, Glyph, Tracker or audio stem contributes nothing of its own; and every node's
 //   children are walked. Anything else beneath a group (a container, a curve without path
 //   data, 3D content) is refused, naming the group and the node.
@@ -183,9 +186,9 @@
 //
 // Key poses: frame 0, every frame at which a length of the layout (a container's gap, padding,
 // column_gap, row_gap, width or height; an item's basis, width or height) takes a new value, and
-// every declared pose's solved end. The lengths are Values that may depend on time (a runtime input
-// cannot reach them: the validator refuses it at a baked sink), so the stage evaluates them at the
-// start of every frame. Items' extents do not change over time: only constant base values are
+// every declared pose's solved end. The lengths are Values that may depend on time (a read of
+// another node cannot reach them: the validator refuses it at a baked sink), so the stage
+// evaluates them at the start of every frame. Items' extents do not change over time: only constant base values are
 // measured. Each root container is solved at frame 0 and at each key pose where its request changes
 // (a length of its own subtree, its containers' and their items', or a declared pose whose node its
 // tree holds), all in one counted call to the library, so a root whose inputs hold still is solved
@@ -364,7 +367,8 @@ std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool o
 // counterfactual, and solved in one counted call; the boxes written; the travels and their
 // warnings (layout_state.h); the re-set texts' results; then avoidance (layout_avoid.h), which runs
 // also where the package has no container.
-bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
+bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d, LayoutMeasurement* measurement) {
+  S::LayoutBoxT* measure_root = measurement ? &measurement->root : nullptr;
   const S::ScenePackage& pkg = build.view();
   bool avoids = false;  // whether a node states avoid
   const std::optional<layout::Index> index = layout::make_index(pkg, &avoids);
@@ -661,7 +665,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
     if (!ok) return false;
     std::string error;
-    std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, 0, error);
+    std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, error);
     if (!program) {
       at_node(d, pkg, container_nodes.front(), "a length of the layout does not compile: " + error);
       return false;
@@ -673,7 +677,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     if (!ends.empty()) frames = std::max(frames, ends.back() + 1);
     std::vector<double> v(outputs.size());
     for (std::int64_t f = 0; f < frames; ++f) {
-      program->evaluate(eval::Point{eval::FrameGrid::seconds(grid.frame_start(f)), {}, {}, {}}, v);
+      program->evaluate(eval::Point{eval::FrameGrid::seconds(grid.frame_start(f)), {}, {}}, v);
       if (f == 0) {
         values[0] = v;
       } else if (v != values.back() || is_end(f)) {
@@ -922,7 +926,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       e.scale = texts_of(L).leaf_em[std::size_t(item_of[node])];
     } else if (const Extent& x = extent_in(L, node); container_of[node] < 0 && x.baseline) {
       e.baseline = true;
-      e.below = float(x.oy * k);
+      e.below = float(*x.baseline * k);
     }
     dr.push_back(std::move(e));
     return std::uint32_t(dr.size() - 1);
@@ -1288,6 +1292,16 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       ok = false;
     }
     if (!finite) continue;
+    if (measure_root && t.real && t.root == measure_root->node) {
+      // A root is centred on its own origin, with the same first-baseline convention
+      // as a nested container. Capture its solved size, not the union of its items.
+      const PldTsLayoutBox& b = r.boxes[0];
+      const double x = double(b.width) / 2, y = double(b.height) / 2;
+      measure_root->min = std::make_unique<S::Vec2>(-x, -y);
+      measure_root->max = std::make_unique<S::Vec2>(x, y);
+      measure_root->origin = std::make_unique<S::Vec2>(0, 0);
+      measure_root->baseline = std::isnan(b.baseline) ? -y : y - double(b.baseline);
+    }
     origin_of[q].resize(dr.size());
     for (std::size_t k = 1; k < dr.size(); ++k) {
       if (!dr[k].written) continue;
@@ -1369,7 +1383,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       } else {
         const Extent& e = extent_in(states[t.state], node);
         box->origin = std::make_unique<S::Vec2>(x0 + e.ox, top - e.oy);
-        box->baseline = e.baseline ? top - e.oy : y0;
+        box->baseline = e.baseline ? top - *e.baseline : y0;
       }
       origin_of[q][k] = {box->origin->x(), box->origin->y()};
       if (!t.real) continue;
@@ -1455,6 +1469,13 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   for (const std::uint32_t i : reset)
     rewrites.push_back({i, setting[i] == layout::Setting::Leaf ? arena.r : alone.r, content[i], units[i]});
   if (!detail::rewrite_typeset_results(build, rewrites, d)) return false;
+  if (measurement) {
+    for (const std::uint32_t i : reset) {
+      const auto& ink = content[i]->ink;
+      const double u = units[i];
+      measurement->text_ink.push_back({i, u * ink[0], u * ink[1], u * ink[2], u * ink[3]});
+    }
+  }
   return build.laid_out = layout::layout_avoid(build, d, avoids);  // after every container (layout_avoid.h)
 }
 

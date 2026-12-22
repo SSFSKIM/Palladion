@@ -71,17 +71,16 @@ def test_frozen_frame_beside_other_animations_has_no_effect_under_the_option(fro
 
 @pytest.mark.parametrize("frozen", [True, False])
 def test_frozen_frame_under_the_default_clock_is_refused_and_the_remedy_builds(frozen) -> None:
-    """B8: never accepted and ignored. The remedy as worded: the option set, the same timeline."""
+    """Never accept a historical wait option and ignore it on the native timeline."""
     def scene(**kw):
-        s = TL.Scene(fps=30, **kw)
-        s.timeline = TL.Sequential(P.FadeIn(P.Square()), TL.Wait(1, frozen_frame=frozen))
+        s = TL.Scene(fps=30)
+        s.timeline = TL.Sequential(P.FadeIn(P.Square()), TL.Wait(1, **kw))
         return s
 
     with pytest.raises(ValueError, match=r"^Wait\(frozen_frame=" + str(frozen) + r"\) at .*test_frame_clock\.py:\d+: "
-                       + re.escape("`Wait(frozen_frame=...)` takes effect only under Manim's frame clock; this scene "
-                                   "uses the default clock. Set `Scene(frame_clock=\"manim\")`.") + "$"):
-        scene().to_wire()
-    scene(frame_clock="manim").to_wire()
+                       + ".*drop frozen_frame"):
+        scene(frozen_frame=frozen).to_wire()
+    scene().to_wire()
 
 
 # -- B2's counts and B3's declaration pass -------------------------------------------------
@@ -1070,25 +1069,17 @@ def test_pause_is_written_as_a_frozen_wait_of_its_own_length(monkeypatch, d) -> 
     assert _lone_wait_frames(monkeypatch, TL.Wait(d, frozen_frame=True)) == int(d / (1 / 30))
 
 
-def test_the_three_rows_name_the_form_under_the_option() -> None:
-    """compat/table.py's rows for `wait_until`, `pause` and the `Wait` row's `stop_condition`
-    say what a translation writes under the option, one remedy each (the Wait row keeps the
-    default clock's `Hold()` beside it, one per clock); `wait_until` and `pause` raise with it."""
-    from palladion.compat.table import ROWS
+def test_historical_scenes_still_get_their_measured_wait_recipes() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
 
-    clock = "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), "
-    row = {(r.name, r.section): r.form for r in ROWS}
-    assert row["wait_until", "scenes"].endswith(
-        "For example: " + clock + "a `wait_until` that ran F frames is `Wait((F - 0.5) / fps, frozen_frame=False)`")
-    assert row["pause", "scenes"].endswith("For example: " + clock + "`pause(d)` is `Wait(d, frozen_frame=True)`")
-    assert row["Wait", "animations"].endswith(
-        "end an elastic `Hold()` at a cue; " + clock + "a wait with a `stop_condition` that ran F frames is "
-        "`Wait((F - 0.5) / fps, frozen_frame=False)`")
     s = TL.Scene(fps=30, frame_clock="manim")
-    for name, form in (("wait_until", "`Wait((F - 0.5) / fps, frozen_frame=False)`"),
-                       ("pause", "`Wait(d, frozen_frame=True)`")):
-        with pytest.raises(Exception, match=re.escape(form)):
-            getattr(s, name)(1)
+    measured = re.escape("`Wait((F - 0.5) / fps, frozen_frame=False)`")
+    with pytest.raises(DiagnosticError, match=measured):
+        s.wait_until(lambda: True)
+    with pytest.raises(DiagnosticError, match=measured):
+        s.wait(stop_condition=lambda: True)
+    with pytest.raises(DiagnosticError, match=re.escape("`Wait(d, frozen_frame=True)`")):
+        s.pause(1)
 
 
 # -- group timings in the release's float64 (review finding 1), and a Succession whose time
@@ -1291,8 +1282,10 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
 # Runs in docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/: gap_edges.out, writers_partition.out
 # ("wp"), builders_order.out, changespeed_short.out, f1_items_path.out.
 
-_COWRITE = re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
-                     "one frame.")
+_COWRITE = (re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
+                      "one frame.") + r"(?: (?:Manim shows|FadeIn copies).*?)?" +
+            re.escape(" To show both animations, put them in separate plays, one after the other in a root "
+                      "Sequential. This changes the frames."))
 
 
 def _cowrite(a: str, b: str, node: str, why: str = "", rel: str = "", other: str = "") -> str:
@@ -1969,14 +1962,10 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
-@pytest.mark.xfail(strict=True, reason="the remover restored at a Succession hand-off, on the default clock (issue #2, "
-                   "comment 7649985243; AD18's to fix): a remover member's end restore is placed at its own end, its "
-                   "removal at the Succession's clean-up, so the build draws it restored in between where the release "
-                   "keeps its end state. AD18's fix makes this pass: then take the mark off")
 def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
-    frame 10; on the default clock this build draws it at 1 on frames 5-9 (section 10's known differences)."""
+    frame 10. On the default clock removal at frame 5 keeps it out of the picture throughout the wait."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
     assert len(want) == 11
@@ -2405,7 +2394,8 @@ def _exported_fixtures(a, b, line, arrow):
         "FadeTransformPieces": P.FadeTransformPieces(a, b), "TransformFromCopy": P.TransformFromCopy(b, a),
         "ClockwiseTransform": P.ClockwiseTransform(a, b), "CounterclockwiseTransform": P.CounterclockwiseTransform(a, b),
         "TransformMatchingShapes": P.TransformMatchingShapes(a, b),
-        "ReplacementTransform": P.ReplacementTransform(a, b),
+        "TransformMatchingTex": P.TransformMatchingTex(P.MathTex("x"), P.MathTex("y")),
+        "Transform": P.Transform(a, b), "ReplacementTransform": P.ReplacementTransform(a, b),
         "Wait": TL.Wait(1.0), "Hold": TL.Hold(),
         "SmoothedVectorizedHomotopy": P.SmoothedVectorizedHomotopy(lambda x, y, z, t: (x, y, z), a),
         "AnimationGroup": P.AnimationGroup(P.Rotate(a)),
@@ -2413,6 +2403,7 @@ def _exported_fixtures(a, b, line, arrow):
         "LaggedStartMap": P.LaggedStartMap(P.Rotate, P.VGroup(a)),
         "ChangeSpeed": P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}),
         "AnimationBuilder": a.animate.next_to(b, P.LEFT),
+        "Rechoose": P.Rechoose(P.avoid(P.Square(), b, candidates=[(-3, 0), (3, 0)], clearance=.1)),
         "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "ClearUpdaters": P.ClearUpdaters(a),
@@ -2442,6 +2433,7 @@ def _on_a_number(make):
 # reads (a source, a point, a path, a builder's argument) is no write.
 _A_ = ("a",)
 _RECEIVERS = {
+    "Rechoose": ("own",),  # moves only its label, not obstacle b
     **{n: _A_ for n in (
         "AnimationGroup", "ApplyComplexFunction", "ApplyMatrix", "ApplyPointwiseFunction",
         "ApplyPointwiseFunctionToCenter", "ApplyWave", "Blink", "ChangeSpeed", "ComplexHomotopy", "Create",
@@ -2454,6 +2446,8 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    "TransformMatchingTex": ("own",),  # its fixture has a separate equation subject
+    "Transform": ("a",),  # reads b; its private result paths do not exist at the footprint pass
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
     "CounterclockwiseTransform": ("a", "b", "own"),
@@ -2485,7 +2479,11 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
     footprints (`_footprint`), read as the pass reads them, touch exactly the
     declared objects' families (and nodes of its own only where `own` is declared for writes). A
     new class fails until it is declared, whatever objects it takes, directly or in a group."""
+    from contextlib import ExitStack
+
     from palladion.animation.updaters import UpdaterRefused
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
     from palladion.timeline.compile import Compiler
 
     def leaves(x):
@@ -2508,10 +2506,14 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
         a, b, line, arrow = objects()
         x = _exported_fixtures(a, b, line, arrow)[name]
         W: dict = {}
-        with pytest.MonkeyPatch.context() as mp:
+        with pytest.MonkeyPatch.context() as mp, ExitStack() as stack:
+            if name == "TransformMatchingTex":
+                stack.enter_context(using_measure_provider(FakeStructures()))
             mp.setattr(Compiler, "_footprint", staticmethod(lambda leaf: W.update(fp(leaf)) or fp(leaf)))
             s = TL.Scene(fps=10, frame_clock="manim")
             s.add(a, b, line, arrow)
+            if isinstance(x, P.Rechoose):
+                s.add(x.mobject)  # layout never changes scene membership
             s.timeline = TL.Sequential(x)
             try:
                 s.to_wire()
@@ -3027,12 +3029,36 @@ def test_admitted_shapes_build_the_releases_frames_or_are_refused_by_name(pld_ir
     assert not bad, f"{block}: {len(bad)} frames differ, first {bad[0]}"
 
 
+# refused_default.out's digests of the branch's merge base with main (1a07ae137), but for two: a member
+# leaves at its own hand-off, not at the outer end (Circumscribe is itself a Succession; the hand-off
+# test checks that removal against the drawn frames). Retaken at schema 36, which has no runtime
+# inputs: each wire dumps equal to the one before it.
+_REFUSED_DEFAULT = {
+    "Succession in an AnimationGroup":
+        "76f0cf467bca1e57c22734b619da8d5e89acf9775ecaba65b51a22263a391fc5",
+    "AnimationGroup in a Succession":
+        "51c9b63e7ae2a9ef7f72f9452ab538fb4b642d26b456c33b4621a02a2c96ee57",
+    "AnimationGroup in an AnimationGroup":
+        "4ae920ac263e99eb52031667b686a0448eec4242047a2d7d5a2134f298fbebfc",
+    "Succession in a Succession":
+        "c0d987da70997acff42c3cc957432958b5f00b67cfa1617df76707ee30ebc32f",
+    "Circumscribe in an AnimationGroup":
+        "356098c89348760a89518497d8cb1c5b85a1c392e53692fa337ce1a4a09d3692",
+    "a Succession with a remover before its last member":
+        "1ed3128fb567190c8f2bfdfac4f291b8bb99232c5324c8621d3aafd17f418280",
+    "Blink":
+        "cb82cef9d8101dd09c00c3c79a207d36438fd3a447ac143d3ddeb6a87e80e7d3",
+    "a short MoveAlongPath before a writer of its path":
+        "b4848b8834b8c3ed46796dcd5a79218e63f88ac38bbf3ab7d95d160bac159133",
+}
+
+
 def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_the_base() -> None:
     """C3's condition (2026-12-12): part 1's refusals exist under frame_clock="manim" alone. Each refused
     shape and play of refused_default.py (a group in a group, either way and of either kind, a library
     composite in a group, a Succession with a remover before its last member, Blink, a short reader before a
     writer of what it reads) is refused under the option and builds on the default clock a wire equal, schema
-    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137), drawn by
+    version aside, to the base's (`_REFUSED_DEFAULT`), drawn by
     the tree's presence (`listpresence.TREE`: the base's default; since C3 AD17's stage C the default is the
     scene-list model's arm, under which each builds too)."""
     import runpy
@@ -3041,11 +3067,7 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
 
     root = Path(__file__).resolve().parents[4]
     rel = RUNS.relative_to(root) / "refused_default.py"
-    base, here = {}, {}
-    for line in (RUNS / "refused_default.out").read_text().splitlines():
-        if line.startswith("base-1a07ae137 "):
-            name, digest = line[len("base-1a07ae137 "):].rsplit(": ", 1)
-            base[name] = digest
+    here = {}
     # run as the .out was made: the script from the repository's root (a wire's sites name files from there)
     tree = ("import runpy, sys\n"
             "import palladion.timeline.compile as C, palladion.timeline.listpresence as LP\n"
@@ -3058,7 +3080,7 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
-    assert here == base
+    assert here == _REFUSED_DEFAULT
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
         s.to_wire()  # builds on the default clock, on the default arm
         s.frame_clock = "manim"

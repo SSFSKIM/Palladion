@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "frame_admit.h"  // graph/check: HeldOthers
 #include "palladion/eval/expr_graph.h"
 #include "palladion/graph/check/keep_awake.h"
 #include "palladion/graph/graph.h"
@@ -26,6 +27,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/regions/counters.h"
 
 namespace palladion::render::exprnodes::test {
 
@@ -386,8 +388,10 @@ inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph:
       const gpu::SegmentRef seg{rec, s};
       if (awake) {
         std::string e;
-        last = awake->execute({&seg, 1}, e);
+        std::uint64_t waits = 0;
+        last = awake->execute({&seg, 1}, graph::check::HeldOthers{1, a.frame->reserved()}, e, &waits);
         if (!last) out.error = e;
+        else if (waits) out.error = "void: the filler waited for room, so the measured submission ran without it";
       } else {
         last = f.device.submit({&seg, 1});
         if (!last) out.error = "submit refused: " + rec->refusal();

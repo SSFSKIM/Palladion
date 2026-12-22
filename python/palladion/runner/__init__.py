@@ -8,7 +8,7 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
-                     [--no-cache] [--cache-write] [--blob-root DIR]
+                     [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -52,6 +52,12 @@ lock directory does not bind a speech request, the run stops after the manifest,
 unbound requests and exits 4; materializing the manifest and running again builds with the
 bound words, of which only `trust: cue` ones place anything (the narration vocabulary's rule).
 The SDK has no file reference yet: when it gains one, it joins `_scoped`.
+
+`--rehearse` builds and renders such a scene before its speech is bought: each unbound narration
+gets estimated word times (`palladion.narration.rehearsal`), a bound one keeps its recording's.
+The encoded picture has no sound. It writes to `<stem>.rehearsal.out/` unless `--out` says otherwise, names what it
+estimated in the report (`rehearsal`), and changes nothing in the lock directory; without the
+flag the same scene still stops unbound.
 
 Typeset handles measure themselves through the daemon's `measure` job. A scene script that
 reads or places a `MathTex` or `Text` before it calls `palladion.run` gets the daemon's
@@ -155,6 +161,9 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
                    help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
                         "frames read back and encoded losslessly")
+    p.add_argument("--rehearse", action="store_true",
+                   help="play unbound narration as silence with estimated word times, before buying it "
+                        "(default --out <stem>.rehearsal.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -182,7 +191,8 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
               file=sys.stderr)
         raise SystemExit(EXIT_USAGE)
     script_path = found.resolve()
-    out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{script_path.stem}.out")
+    out = Path(flags.out).resolve() if flags.out else script_path.with_name(
+        f"{script_path.stem}{'.rehearsal' if flags.rehearse else ''}.out")
     return flags, script_path, out
 
 
@@ -307,6 +317,9 @@ class Runner:
     peer: Runner | None = None
     handed: int = 0  # how many of the client lines a run's report has taken (`take_lines`)
     provider: DaemonMeasure | None = None  # the default measure provider's, the one made over its client
+    # The usage status of a manifest refused while the body's raise was being reported
+    # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
+    refused: int | None = None
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -574,11 +587,13 @@ def _rebound(scene, store) -> list[str]:
     return out
 
 
-def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None, *, complete: bool = True) -> bool:
+def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None, *, complete: bool = True,
+              rehearse: bool = False) -> bool:
     """Writes the request manifest (or removes a stale one) and reports it. With `blob_root`
     (a `--blob-root` other than the store the scene bound its narrations against), stops with
     the usage status when that store would bind a narration differently. False when the lock
-    directory does not bind every speech request, which is reported."""
+    directory does not bind every speech request, which is reported, and `rehearse` has no
+    stand-in for one."""
     # An earlier run's manifest goes before anything here can raise (a warning the script made
     # an error, below): the materializer spends from that file, so it is only ever this run's.
     (out / "requests.json").unlink(missing_ok=True)
@@ -609,9 +624,17 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
         return True
     why = "; ".join(f"{n.asset_id} ({n.status.status}{': ' + n.status.reason if n.status.reason else ''})"
                     for n in getattr(scene, "narrations", ()) if n.asset_id in unbound)
-    print(f"palladion: speech not bound by its lock directory: {why or ', '.join(unbound)}. Materialize "
-          f"{out / 'requests.json'}, then run again", file=sys.stderr)
     runner.report["unbound"] = unbound
+    played = [n for n in getattr(scene, "narrations", ()) if n.rehearsed is not None]
+    if rehearse and len(played) == len(unbound):
+        if blob_root is not None:  # the build looks for the silence where it looks for every blob
+            for n in played:
+                BlobStore(blob_root).put_file(scene.selected_blob_store.get(n.entry["blob"]))
+        print(f"palladion: rehearsal: silence stands in for {why}", file=sys.stderr)
+        runner.report["rehearsal"] = [{"id": n.asset_id, "seconds": n.duration, "words": n.rehearsed} for n in played]
+        return True
+    print(f"palladion: speech not bound by its lock directory: {why or ', '.join(unbound)}. Materialize "
+          f"{out / 'requests.json'}, then run again; or look at the scene first with --rehearse", file=sys.stderr)
     return False
 
 
@@ -694,8 +717,9 @@ def _generated_keys(wire: bytes) -> list[str]:
 
 
 def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
-    print(f"palladion: {e}", file=sys.stderr)
-    runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
+    said = "\n".join([str(e), *getattr(e, "__notes__", ())])
+    print(f"palladion: {said}", file=sys.stderr)
+    runner.report["diagnostic"] = {"code": e.code, "message": said, "file": e.file, "line": e.line}
 
 
 def _finish(runner: Runner, status: int) -> None:
@@ -868,6 +892,39 @@ def _measure_failed(runner: Runner, e: Exception) -> int:
     return EXIT_ERROR
 
 
+def _construct(scene) -> bool:
+    """Runs the body of a scene class (Manim's `construct`, with `setup` and `tear_down`)
+    where it has not run (`timeline.scene.run_construct`), before anything of the run reads
+    what the scene declares: True when it ran."""
+    from palladion.timeline.scene import run_construct
+
+    return run_construct(scene)
+
+
+def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse.Namespace) -> bool:
+    """`_construct`; where the body raises a diagnostic or a refused measurement, the manifest
+    of what it declared before the raise is written first, as the exit hook (`exit_on_diagnostic`)
+    writes one for a module-level raise (`complete` false): a speech length read on a first run
+    (UNMATERIALIZED_SPEECH_DURATION) leaves the request that materializes it. A manifest the
+    project refuses there sets `runner.refused`, the usage status; the raise is the run's."""
+    from palladion.mobject.typeset import TypesetMeasureError
+
+    try:
+        return _construct(scene)
+    except (DiagnosticError, TypesetMeasureError):
+        try:
+            _requests(runner, scene, script, out, _other_store(flags, scene), complete=False)
+        except _Stop as e:  # a --blob-root that would bind the speech differently
+            runner.refused = e.status
+        except _materializer_error() as e:
+            print(f"palladion: {e}", file=sys.stderr)
+            runner.report["requests_error"] = str(e)
+            runner.refused = EXIT_USAGE
+        except DiagnosticError:  # a request warning made an error: the body's raise is reported
+            pass
+        raise
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
@@ -898,14 +955,42 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     # A provider already in the slot stays: the script's own, or the default the script's
     # first measurement made (`default_measure_provider`), which keeps its own client; this
     # run builds through a second socket to the same daemon beside it, never a second daemon.
-    provide = current_measure_provider() is None
+    provide = False
     measuring = _measuring
     if measuring is not None:  # its daemon starts before this run, and any during it, go in this report
         measuring.attach(runner)
+    # A measurement inside Manim's body (`construct`) answers through a provider of this run,
+    # made from this command line, its client's lines in this report and its build this run's
+    # (`attach`); it keeps no blob root, as the default's keeps none, so the run's own client,
+    # which connects after the body named its store, chooses that root alone. Left in the slot
+    # for the run where the body measured; else taken out, and the run provides as before.
+    early = None
+    if measuring is None and current_measure_provider() is None:
+        early = Runner(out=out, stem=stem, project=runner.project, label="measure provider")
+        early.provider = DaemonMeasure(early.connect)
+        early.attach(runner)
+        set_measure_provider(early.provider)
     try:
         out.mkdir(parents=True, exist_ok=True)
-        with _builder_diagnostics(runner):
-            if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
+        # An earlier run's manifest goes before the author's body runs: the materializer
+        # spends from that file, so it is only ever this run's (`_requests` writes it).
+        (out / "requests.json").unlink(missing_ok=True)
+        if flags.rehearse and getattr(scene, "rehearse", False) is None:
+            scene.rehearse = True  # for what its body declares, when these flags are not the process's own
+        from palladion.core.invocation import building
+        with building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
+            # what Manim's body declares is what the requests and the store read
+            if _constructed(runner, scene, script_path, out, flags):
+                store = scene.selected_blob_store
+                runner.blob_root = flags.blob_root if flags.blob_root is not None else (
+                    store.root if store is not None else None)
+                runner.needs_blobs = bool(core.blobs)
+            if early is not None and early.client is None and current_measure_provider() is early.provider:
+                set_measure_provider(None)  # the body measured nothing: the run provides as before
+                early.detach()
+                early = None
+            provide = current_measure_provider() is None
+            if not _requests(runner, scene, script_path, out, _other_store(flags, scene), rehearse=flags.rehearse):
                 raise _Stop(EXIT_UNBOUND)
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect))
@@ -933,13 +1018,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         status = e.status
     except TypesetMeasureError as e:  # a measurement refused while the scene was handed over
         status = _measure_failed(runner, e)
+        status = status if runner.refused is None else runner.refused
     except _materializer_error() as e:  # C6 refused the project, the manifest or a lock entry
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["requests_error"] = str(e)
         status = EXIT_USAGE
     except DiagnosticError as e:  # raised in the script's own terms while the scene was handed over
         _report_diagnostic(runner, e)
-        status = EXIT_ERROR
+        # A speech length read before its speech was materialized: the exit hook's status, the
+        # manifest of what the body declared so far written (`_constructed`).
+        status = EXIT_UNBOUND if e.code == "UNMATERIALIZED_SPEECH_DURATION" else EXIT_ERROR
+        status = status if runner.refused is None else runner.refused
     except JobFailed as e:  # the daemon answered: the job's error, not an unreachable daemon
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["job_error"] = str(e)
@@ -954,8 +1043,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     finally:
         if provide:
             set_measure_provider(None)
+        if early is not None:
+            if current_measure_provider() is early.provider:
+                set_measure_provider(None)
+            early.detach()
+            if early.client is not None:
+                early.client.close()
         if measuring is not None:
             measuring.detach()
+        from palladion.timeline.scene import let_script_go
+
+        let_script_go(scene)  # a run that stops before its hand-over leaves no script state answering reads
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)

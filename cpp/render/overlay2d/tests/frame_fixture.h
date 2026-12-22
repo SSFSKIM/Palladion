@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fixtures.h"
@@ -62,6 +64,14 @@ inline std::uint64_t& setup_warms() {
   return n;
 }
 
+/// What N3's over-count check (InstanceContext::count_dispatches) counted, one (unit, pass, dispatches) a record call:
+/// FrameSetup's default InstanceContext::recorded_dispatches keeps it, so a test reads it against the declaration
+/// (recorded_against_declared). Told on the recording threads.
+struct RecordedDispatches {
+  std::mutex lock;
+  std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>> calls;
+};
+
 struct FrameSetup {
   gpu::Device& device;
   std::shared_ptr<const graph::RegistrySnapshot> reg;
@@ -76,6 +86,7 @@ struct FrameSetup {
   std::shared_ptr<const graph::Plan> plan;
   std::unique_ptr<graph::LocalResolver> resolver;
   graph::InstanceContext ic;
+  std::shared_ptr<RecordedDispatches> recorded = std::make_shared<RecordedDispatches>();
   std::string error;
 
   /// Everything up to the instance. `answer` is the resolver's answer for every Shared product (the overlay's).
@@ -137,6 +148,11 @@ struct FrameSetup {
     ic.pipelines = pipelines;
     ic.device = &device;
     ic.frame = ctx->context();
+    ic.count_dispatches = true;  // test-only: a record call over its Cost::dispatches fails by name
+    ic.recorded_dispatches = [log = recorded](std::uint32_t u, std::uint32_t p, std::uint64_t n) {
+      std::lock_guard<std::mutex> g(log->lock);
+      log->calls.emplace_back(u, p, n);
+    };
   }
 };
 
@@ -146,6 +162,77 @@ inline std::vector<std::uint32_t> overlay_passes(const graph::Unit& u) {
   for (std::uint32_t p = 0; p < u.labels.passes.size(); ++p)
     if (u.labels.passes[p].find(kResolvePass) != std::string::npos) out.push_back(p);
   return out;
+}
+
+/// The recorded count against the declared one, for every resolve chunk of `unit` that declares a Cost (by name, each
+/// finding): under the fused form and the boundary cut (declared 1) every chunk's record call was counted and made
+/// exactly its declared dispatches, N3's rule for a Calibrated row (the coordinator's rule 17) held of every lowering;
+/// under the Separate comparison arm (declared 2, Provisional, as M3's separate form) one or two, the lists the chunk
+/// reaches. A chunk of an empty list recording 0 is let through by name in `awaiting` where given (the boundary cut's
+/// complementary set emits none, so a case there is a regression the caller fails on). Reads FrameSetup's log (a test
+/// that installs its own recorded_dispatches has none).
+inline std::vector<std::string> recorded_against_declared(FrameSetup& f, const graph::Instance& in, std::uint32_t unit,
+                                                          std::vector<std::string>* awaiting = nullptr) {
+  std::vector<std::string> out;
+  std::map<std::uint32_t, std::uint64_t> counted;
+  {
+    std::lock_guard<std::mutex> g(f.recorded->lock);
+    for (const auto& [u, p, n] : f.recorded->calls)
+      if (u == unit && !counted.emplace(p, n).second) out.push_back("pass " + std::to_string(p) + " counted twice");
+  }
+  const graph::Unit& un = in.units[unit];
+  for (std::uint32_t p : overlay_passes(un)) {
+    const graph::PassSite& s = un.passes[p];
+    const graph::PassCut& cut = in.works[s.work].cuts[s.tmpl];
+    if (!cut.estimated) continue;  // a class with no row: no Cost, so N3's check counts nothing
+    const std::string where = un.labels.passes[p] + " (pass " + std::to_string(p) + ", chunk " +
+                              std::to_string(s.chunk.index) + " of " + std::to_string(s.chunk.count) + ")";
+    const auto it = counted.find(p);
+    if (it == counted.end()) {
+      out.push_back(where + ": not counted");
+      continue;
+    }
+    const std::uint64_t n = it->second;
+    if (n == 0 && cut.extent == 0 && in.works[s.work].fragment->passes[s.tmpl].name != kResolvePass) {
+      if (awaiting) awaiting->push_back(where + ": an empty list's chunk, recorded 0 (the complementary set emits none)");
+      continue;
+    }
+    if (cut.dispatches == 1 ? n != cut.dispatches : (n < 1 || n > cut.dispatches))
+      out.push_back(where + ": recorded " + std::to_string(n) + ", declared " + std::to_string(cut.dispatches));
+  }
+  return out;
+}
+
+// Admits, prepares and records unit `u`, and submits its segments. Returns the recording, or null with the error.
+struct Recorded {
+  std::shared_ptr<gpu::Frame> frame;
+  std::shared_ptr<gpu::Recording> rec;
+  std::string error;
+};
+inline Recorded record_unit(FrameSetup& f, const graph::Instance& in, std::uint32_t u, bool submit = true,
+                            std::vector<std::string>* awaiting = nullptr) {
+  Recorded r;
+  const graph::Unit& unit = in.units[u];
+  auto a = f.device.admit(f.device.frameBudget(), unit.reservation);
+  if (!a.frame) {
+    r.error = "not admitted: " + a.what;
+    return r;
+  }
+  r.frame = a.frame;
+  if (!graph::prepare(in, u, *a.frame, f.ic, &r.error)) return r;
+  r.rec = f.device.record(a.frame, unit.graph, unit.bindings, unit.labels);
+  if (r.rec->state() != gpu::RecordingState::Recording) {
+    r.error = "refused: " + r.rec->refusal();
+    return r;
+  }
+  if (!graph::record(in, u, *r.rec, f.device, f.ic, &r.error)) return r;
+  for (const std::string& why : recorded_against_declared(f, in, u, awaiting)) ADD_FAILURE() << why;
+  if (submit)
+    for (std::uint32_t s = 0; s < unit.graph.segments.size(); ++s) {
+      const gpu::SegmentRef seg{r.rec, s};
+      if (f.device.submit({&seg, 1}) == 0) r.error = "submit refused: " + r.rec->refusal();
+    }
+  return r;
 }
 
 /// The first of them, or none.
@@ -162,9 +249,22 @@ inline constexpr std::uint64_t kStandInBoundNs = 8'000'000;
 inline Options finest_stand_in(Options o = {}) {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kStandInBoundNs * 1'000'000);
-  o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
+  // No fixed term to count; the form sets the declared dispatches (node.h's form_dispatches). The boundary cut's two
+  // rows are the same row.
+  o.costs = {{gpu::DeviceClass::AppleTile, c, c, c}, {gpu::DeviceClass::VulkanCore, c, c, c}};
   return o;
 }
 inline std::pair<std::string, std::uint64_t> stand_in_bound() { return {"dispatch_ns", kStandInBoundNs}; }
+
+// A forced cut of kStraddleGroups groups a chunk (the same STAND-IN row at a k-th of the bound a group, under the same
+// bound): a prime, so on a frame whose simple groups are not a multiple of it one chunk holds the simple list's tail and
+// the complex list's head, which the fused form runs in its one dispatch (node.h's ResolveForm).
+inline constexpr std::uint32_t kStraddleGroups = 7;
+inline Options straddle_stand_in(Options o = {}) {
+  graph::Cost c;
+  c.unit = graph::Cost::Fs::fs(kStandInBoundNs * 1'000'000 / kStraddleGroups);
+  o.costs = {{gpu::DeviceClass::AppleTile, c, c, c}, {gpu::DeviceClass::VulkanCore, c, c, c}};
+  return o;
+}
 
 }  // namespace palladion::render::overlay2d::test

@@ -1,6 +1,13 @@
 """Manim's `TransformFromCopy`, `ClockwiseTransform` and `CounterclockwiseTransform`
 against evaluation of the built package (`morph_golden.py`; V5 M3), and morphs as
-members of a lagged group (`golden.py`)."""
+members of a lagged group (`golden.py`).
+
+A group whose members overlap begins every member at its start, as Manim's does, and
+is compared with Manim's frames whole. A plain group with a lag of at least one is a
+Succession on the native timeline: each member starts from what the one before left and
+hands its subject over at its own end. Manim's group defers that hand-over to its own
+end and begins every member at its start, so those cases are compared with Manim's
+geometry where the two agree and with the native form where they differ."""
 
 from __future__ import annotations
 
@@ -10,7 +17,8 @@ from . import golden, morph_golden
 
 KIN = golden.load("v5_transform_kin")
 WITNESS = "a source moved by an earlier member of the group before its morph begins"
-LAGGED = [c for c in golden.load("v5_transform_lagged") if c["name"] != WITNESS]
+IN_TURN = "two morphs in a LaggedStart, one along an arc, the other lagging its own"
+LAGGED = [c for c in golden.load("v5_transform_lagged") if c["name"] not in (WITNESS, IN_TURN)]
 
 
 @pytest.mark.parametrize("case", KIN, ids=[c["name"] for c in KIN])
@@ -28,39 +36,106 @@ def test_morphs_in_a_lagged_group_equal_manim(case, pld_ir, tmp_path) -> None:
                    drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
 
 
+def _lagged(name: str, extra=None) -> tuple:
+    """The golden's case `name` played after a wait of one frame and before another: the
+    case, its program's objects, the scene, and Manim's points of each watched member per
+    frame."""
+    from palladion.timeline import Scene, Sequential, Wait
+
+    case = next(c for c in golden.load("v5_transform_lagged") if c["name"] == name)
+    objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(**(extra or {})), golden.Color, lambda step, v: None)
+    for n in case["watch"]:
+        objs[n].node.key = n
+    scene = Scene(fps=case["fps"])
+    scene.add(*[objs[n] for n in case["add"]])
+    scene.timeline = Sequential(Wait(1 / case["fps"]), objs[case["play"]], Wait(1 / case["fps"]))
+    manim = [[golden.decode(f) for f in p] if isinstance(p, list) else golden.decode(p) for p in case["points"]]
+    return case, objs, scene, manim
+
+
+def _on(ev, frame: int) -> set:
+    return {k for k in ("a", "b", "c", "d", "r1.morph", "r2.morph") if k in ev.ids and ev.visible(k, frame)}
+
+
+def _same_drawing(got, want) -> bool:
+    """The same curves, whatever their count (Manim's source is aligned to its target)."""
+    return golden.drawn_apart(got.reshape(-1, 4, 3), want.reshape(-1, 4, 3), golden.TOL) <= golden.TOL
+
+
+def test_morphs_in_a_lag_one_group_play_in_turn_each_handing_over_at_its_own_end(pld_ir, tmp_path) -> None:
+    """Lag one: the morph along an arc plays its own half, then its target replaces it and
+    the second morph begins from its untouched source. Each morph's points and opacity are
+    Manim's at every frame it draws (Manim's first member holds the target's shape after its
+    window, which the target now draws), and the second source stands as it was until its
+    morph begins."""
+    import numpy as np
+
+    case, objs, scene, manim = _lagged(IN_TURN)
+    assert case["lag_ratio"] == 1.0
+    objs["r1"].key, objs["r2"].key = "r1", "r2"
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    o, n, join = 1, case["frames"], case["frames"] // 2
+    assert ev.spans["r1"] == (o, o + join) and ev.spans["r2"] == (o + join, o + n), ev.spans
+    style = golden.decode(case["style"])
+    assert _on(ev, o - 1) == {"a", "c"}
+    for k in range(n):
+        f = o + k
+        first, second = ("r1.morph", "c") if k < join else ("b", "r2.morph")
+        assert _on(ev, f) == {first, second}, (k, _on(ev, f))
+        np.testing.assert_allclose(ev.points(first, f), manim[0][k], rtol=0, atol=golden.TOL, err_msg=str(k))
+        np.testing.assert_allclose(ev.style(first, f)[[3, 7]], style[k, 0][[3, 7]], rtol=0, atol=golden.TOL)
+        if k < join:
+            assert _same_drawing(ev.points("c", f), manim[2][k]), k
+        else:
+            np.testing.assert_allclose(ev.points("r2.morph", f), manim[2][k], rtol=0, atol=golden.TOL, err_msg=str(k))
+            np.testing.assert_allclose(ev.style("r2.morph", f)[[3, 7]], style[k, 2][[3, 7]], rtol=0, atol=golden.TOL)
+    # the arc is drawn, not a straight line: halfway, the morph's centre leaves the chord
+    chord = (manim[0][0].mean(axis=0) + manim[1][n].mean(axis=0)) / 2
+    assert np.abs(manim[0][join // 2].mean(axis=0) - chord)[:2].max() > 0.1
+    assert _on(ev, o + n) == {"b", "d"}
+    for i, key in ((1, "b"), (3, "d")):
+        np.testing.assert_allclose(ev.points(key, o + n), manim[i][n], rtol=0, atol=golden.TOL)
+
+
 def mover(a):
     from palladion import RIGHT
 
     return a.animate(run_time=0.5).shift(RIGHT)
 
 
-def test_a_lagged_morph_starts_from_its_source_at_the_groups_start(pld_ir, tmp_path) -> None:
-    """Manim's group begins every member at its start, so the morph copies its source
-    there, before the group's first member moves it: from the morph's own start its frames
-    are Manim's (the source back where it stood). Before it Manim draws the move, and here
-    the drawn node holds the source as it stood (AD5's named difference: two members of a
-    lagged group on one object)."""
+def test_a_morph_after_a_move_in_a_lag_one_group_starts_where_the_move_left_its_source(pld_ir, tmp_path) -> None:
+    """Lag one: the move plays its half (Manim's frames: the source moving), then the morph
+    copies the source where the move left it, one unit right of where it stood at the
+    group's start. Manim's group began the morph at its start and so copied the source
+    before the move: from the morph's start its straight-line frames are Manim's plus what
+    is left of that unit, `(1 - smooth(progress)) · RIGHT`, meeting Manim's at the target."""
     import numpy as np
 
-    from palladion.timeline import Scene, Sequential, Wait
+    from palladion.rate import smooth
 
-    case = next(c for c in golden.load("v5_transform_lagged") if c["name"] == WITNESS)
-    objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(mover=mover), golden.Color, lambda step, v: None)
+    case, objs, scene, manim = _lagged(WITNESS, {"mover": mover})
     objs["r1"].key = "r1"
-    objs["a"].node.key, objs["b"].node.key = "a", "b"
-    scene = Scene(fps=30)
-    scene.add(objs["a"])
-    scene.timeline = Sequential(Wait(1 / 30), objs["f"], Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    manim_a, manim_b = ([golden.decode(f) for f in p] if isinstance(p, list) else golden.decode(p)
-                        for p in case["points"][:2])
-    assert np.abs(manim_a[14] - manim_a[0]).max() > 0.9  # Manim's square moves first
-    for k in range(30):  # before its own start, the source as it stood at the group's (Manim's frame 15)
-        want = manim_a[max(k, 15)]
-        np.testing.assert_allclose(ev.points("r1.morph", 1 + k), want, rtol=0, atol=golden.TOL, err_msg=str(k))
-        assert ev.visible("r1.morph", 1 + k) and not ev.visible("a", 1 + k)
-    np.testing.assert_allclose(ev.points("b", 31), manim_b[30], rtol=0, atol=golden.TOL)
-    assert ev.visible("b", 31) and not ev.visible("r1.morph", 31)
+    manim_a, manim_b = manim[:2]
+    o, n, join = 1, case["frames"], case["frames"] // 2
+    assert ev.spans["r1"] == (o + join, o + n), ev.spans
+    assert np.abs(manim_a[join - 1] - manim_a[0]).max() > 0.9  # Manim's square moves first
+    right = np.array([1.0, 0.0, 0.0])
+    for k in range(n):
+        f = o + k
+        if k < join:  # the move, drawn by the source itself
+            assert _on(ev, f) == {"a"}, (k, _on(ev, f))
+            assert _same_drawing(ev.points("a", f), manim_a[k]), k
+        else:
+            assert _on(ev, f) == {"r1.morph"}, (k, _on(ev, f))
+            left = 1.0 - float(smooth((k - join) / (n - join)))
+            np.testing.assert_allclose(ev.points("r1.morph", f), manim_a[k] + left * right, rtol=0,
+                                       atol=golden.TOL, err_msg=str(k))
+    # the boundary: the morph's first frame is the source as the move left it, a unit right
+    # of where it stood
+    assert _same_drawing(ev.points("r1.morph", o + join), manim_a[0] + right)
+    assert _on(ev, o + n) == {"b"}
+    np.testing.assert_allclose(ev.points("b", o + n), manim_b[n], rtol=0, atol=golden.TOL)
 
 
 def _faded_target(lagged: bool):

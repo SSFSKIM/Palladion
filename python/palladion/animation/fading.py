@@ -22,6 +22,7 @@ from dataclasses import replace
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change, _handles_only
 
+from ._base import ScoreValue
 from .recorded import Recorded
 
 
@@ -38,6 +39,9 @@ class _Fade(Recorded):
     or a mobject (its centre), where no shift is given: the place it fades in from or out
     to; `scale`: the factor of the faded end, about the subject's centre there."""
 
+    shift_vector = ScoreValue(vector=True)
+    target_position = ScoreValue(vector=True)
+
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, fade_in: bool, **kwargs):
         name = type(self).__name__
         if not mobjects:
@@ -52,6 +56,7 @@ class _Fade(Recorded):
         super().__init__(mobject, backwards=fade_in, **kwargs)
         self.fade_in = fade_in
         self.point_target = shift is None and target_position is not None
+        self._translation_offset = not self.point_target
         self.shift_vector, self.target_position, self.scale_factor = shift, target_position, scale
 
     def _record(self, target) -> None:
@@ -185,7 +190,7 @@ def shown(v) -> str:
 def known_number(v) -> float | None:
     """`v` as a number where it is one known when the timeline is built: a Python or
     NumPy real (`np.float32(0)` included), or an expression of no free variable (no time,
-    input, parameter or loop leaf: a constant); else None. Judged the same whether `==` of
+    parameter or loop leaf: a constant); else None. Judged the same whether `==` of
     an expression is identity or a traced condition (C1's K1.j)."""
     import numbers
 
@@ -193,7 +198,7 @@ def known_number(v) -> float | None:
 
     v = unwrapped(v)
     if isinstance(v, X.Expr):
-        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+        if v.has_time or v.has_param or v.has_loop:
             return None
         return float(v)
     if isinstance(v, numbers.Real):

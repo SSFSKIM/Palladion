@@ -598,10 +598,12 @@ def test_tool_letters_of_text_pair_by_letter(tool) -> None:
 
 
 def _rules(order) -> MatchSide:
-    """A node with two rules that differ only in ink, in the given item order."""
+    """A node with two rules that differ only in ink, one above the other, in the given
+    item order. (Rules drawn over each other would keep the typesetter's order, which is
+    the same on both sides of a match, as the same construct is emitted alike.)"""
     src = r"\rules"
     syntax = (SyntaxNode(None, 0, 6, "ScopeRoot"), SyntaxNode(0, 0, 6, "ItemCmd"), SyntaxNode(1, 0, 6, "ClauseCommandName"))
-    inks = [(0.0, 0.0, 1.0, 0.04), (0.0, 0.0, 1.0, 0.08)]
+    inks = [(0.0, 0.0, 1.0, 0.04), (0.0, 0.1, 1.0, 0.18)]
     items = tuple(Item(source=(0, 6), node=1, ink=inks[k], origin=(0.0, 0.0), rule=True) for k in order)
     return MatchSide(Structure(items, syntax), src, ((src, (0, 1)),))
 

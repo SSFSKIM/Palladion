@@ -18,6 +18,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/scene_cache.h"
 #include "palladion/scene/testing/key_contract.h"
 #include "program.h"
@@ -106,15 +107,18 @@ TEST(SceneOpening, ATwelveFrameSheetOfALongSceneRealizesLessThanItsWhole) {
   EXPECT_TRUE(r->ok());
 }
 
-TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
-  Package s;
-  const E lift = s.slider("lift");
-  const auto n = s.path(0, unit_square());
-  styled(s, n);
-  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  s.t().root = s.frames(6);
-  auto b = build(s);
-  ASSERT_TRUE(b);
+/// The cache's key is the package's hash and whether every step is treated as varying: two opens of
+/// one package share one scene, its two modes are two scenes, and another package is a third.
+TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
+  Package s, t;
+  for (Package* p : {&s, &t}) {
+    const auto n = p->path(0, unit_square());
+    styled(*p, n);
+    p->base(n, P::Translation, constant({p == &s ? 0.0 : 0.7, 0, 0}));
+    p->t().root = p->frames(6);
+  }
+  auto b = build(s), another = build(t);
+  ASSERT_TRUE(b && another);
   SceneCache cache(2);
   ir::Diagnostics d;
   std::shared_ptr<const OpenedScene> first;
@@ -130,14 +134,17 @@ TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
   EXPECT_EQ(cache.counts().hits, 1u);
   EXPECT_EQ(cache.counts().last_verify_ms, 0.0);
   OpenOptions other;
-  other.inputs = {0.35};
-  const auto moved = cache.open(b->file, d, other);
-  ASSERT_TRUE(moved) << messages(d);
-  EXPECT_NE(moved, first);
+  other.every_step_varies = true;
+  const auto every = cache.open(b->file, d, other);
+  ASSERT_TRUE(every) << messages(d);
+  EXPECT_NE(every, first);
+  EXPECT_EQ(cache.counts().opened, 2u);
+  EXPECT_EQ(cache.open(b->file, d, other), every);  // each mode is served its own scene from here on
+  EXPECT_EQ(cache.open(b->file, d), first);
   EXPECT_EQ(cache.counts().opened, 2u);
   // Described from the cached scenes, each against its own oracle.
-  for (const auto& [o, inputs] : {std::pair{first, std::vector<double>{}}, std::pair{moved, std::vector<double>{0.35}}}) {
-    const auto oracle = eval::SceneEvaluator::create(*b->container, d, inputs);
+  for (const auto& o : {first, every}) {
+    const auto oracle = eval::SceneEvaluator::create(*b->container, d);
     ASSERT_TRUE(oracle);
     Worker w(o);
     for (std::int64_t f = 0; f < o->duration(); ++f) {
@@ -148,9 +155,7 @@ TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
     }
   }
   // The bound: a third key evicts the least recently used; a held scene stays alive.
-  OpenOptions third;
-  third.inputs = {0.9};
-  ASSERT_TRUE(cache.open(b->file, d, third));
+  ASSERT_TRUE(cache.open(another->file, d));
   EXPECT_EQ(cache.counts().evicted, 1u);
   EXPECT_EQ(cache.counts().entries, 2u);
   cache.clear();
@@ -415,33 +420,6 @@ TEST(SceneOpening, AnOpenWithATestOnlySwitchIsNeverCachedNorServedFromTheCache) 
   EXPECT_EQ(normal->counts().carry, OpenCounts::Carry::On);
 }
 
-/// The cache's key resolves omitted runtime inputs from the package: the defaults given
-/// explicitly and left implicit are one scene, created once.
-TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {
-  Package s;
-  const E lift = s.slider("lift");
-  const auto n = s.path(0, unit_square());
-  styled(s, n);
-  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  s.t().root = s.frames(6);
-  auto b = build(s);
-  ASSERT_TRUE(b);
-  const auto* slots = b->container->package()->runtime_inputs();
-  ASSERT_TRUE(slots && slots->size() == 1);
-  SceneCache cache;
-  ir::Diagnostics d;
-  const auto implicit = cache.open(b->file, d);
-  OpenOptions given;
-  given.inputs = {slots->Get(0)->default_value()};
-  const auto explicit_ = cache.open(b->file, d, given);
-  ASSERT_TRUE(implicit && explicit_) << messages(d);
-  EXPECT_EQ(implicit, explicit_);
-  EXPECT_EQ(cache.counts().opened, 1u);
-  const auto again = cache.open(*b->container, d, given);
-  EXPECT_EQ(again, implicit);
-  EXPECT_EQ(cache.counts().opened, 1u);
-}
-
 /// A draw's place in a description: (overlay step, card (1000 + c) or the 3D section (kScene3),
 /// entity, ordinal among the entity's draws there).
 using DrawAt = std::tuple<std::size_t, std::uint32_t, std::uint32_t>;
@@ -613,6 +591,149 @@ TEST(SceneOpening, AnIdleWorkerHoldsNoEmptiedGeneration) {
   const auto next = w.describe(4, 1, x);
   ASSERT_TRUE(next) << messages(x);
   EXPECT_FALSE(o->realized().draws.empty());
+}
+
+/// C12's rule for a later frame (D7): its description takes one reference, on its worker's own hold
+/// (detail::ResidentHold), and none on what every worker shares: the opened scene's count and the
+/// generation's are what they were before it was made, at 1 and 8 shutter steps. A worker that
+/// ends leaves no hold behind.
+TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
+  for (auto& [name, b] : sheets()) {
+    ASSERT_TRUE(b) << name;
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(b->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      {
+        Worker w(o);
+        ir::Diagnostics x;
+        ASSERT_TRUE(w.describe(3, steps, x)) << name << ": " << messages(x);
+        std::uint64_t epoch = 0;
+        const std::weak_ptr<detail::Resident> generation = o->impl().generation(epoch);
+        const long scene_refs = o.use_count(), generation_refs = generation.use_count();
+        const auto later = w.describe(4, steps, x);
+        ASSERT_TRUE(later) << name << ": " << messages(x);
+        EXPECT_EQ(o.use_count(), scene_refs) << name << " at " << steps << " steps";
+        EXPECT_EQ(generation.use_count(), generation_refs) << name << " at " << steps << " steps";
+        ASSERT_EQ(later->pins.size(), 1u) << name;
+        EXPECT_EQ(later->pins[0].use_count(), 2) << name << ": the hold, kept by the opened scene and the description";
+      }
+      EXPECT_TRUE(o->impl().resident_holds.empty()) << name << ": a worker that ended left its hold";
+      EXPECT_EQ(o.use_count(), 1) << name;
+    }
+  }
+}
+
+/// D7's bound on a worker's hold: past the control that empties the slots, workers that do not
+/// describe again keep no generation alive; a description made from the old one keeps it exactly
+/// until it is dropped. On kept records under a moving view group and on resident records, at 1
+/// and 8 shutter steps.
+TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
+  auto sheet = sheets();
+  for (const std::size_t at : {std::size_t(1), std::size_t(2)}) {
+    const std::string& name = sheet[at].first;
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(sheet[at].second->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      Worker idle(o), holding(o);
+      ir::Diagnostics x;
+      ASSERT_TRUE(idle.describe(3, steps, x)) << name << ": " << messages(x);
+      auto held = holding.describe(4, steps, x);
+      ASSERT_TRUE(held) << name << ": " << messages(x);
+      std::uint64_t epoch = 0;
+      const std::weak_ptr<detail::Resident> old = o->impl().generation(epoch);
+      o->empty_slots();
+      EXPECT_FALSE(old.expired()) << name << " at " << steps << " steps: a held description's generation was freed";
+      held.reset();
+      EXPECT_TRUE(old.expired()) << name << " at " << steps << " steps: kept alive by workers that do not describe";
+      ASSERT_TRUE(holding.describe(5, steps, x)) << name << ": " << messages(x);  // from the new generation
+      EXPECT_EQ(o->impl().resident_holds.size(), 1u) << name;
+    }
+  }
+}
+
+/// NX1's rule for a step (C12's writer, 2026-12-16): a step is readable while its description, or
+/// the current generation, is held, and a worker's steps take no reference of their own to the
+/// resident records they point into. Its positive half: a later frame's description held across
+/// the control that empties the slots, its worker then describing from the new generation and
+/// ending, reads every step's draws and list as made (hashes recomputed equal, the same snapshot
+/// bytes), at 1 and 8 shutter steps that differ: on a package whose whole overlay is resident (a
+/// group drawing nothing moves, so a frame has its steps, each a view of the one realization), and
+/// on one whose resident runs are drawn beside a node fading in. Its pin is the generation's only
+/// owner there: the steps kept alone do not keep it. Under the sanitizer, a read outside live memory
+/// fails here.
+TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
+  struct Case {
+    std::string name;
+    std::vector<std::uint8_t> file;
+    std::int64_t held = 0;  // the frame held; the frame before warms the worker, the one after is made anew
+    bool overlay_resident = false;
+  };
+  std::vector<Case> cases;
+  {
+    Package s;
+    Spans span{s, {}};
+    for (int k = 0; k < 8; ++k) {
+      const auto n = s.path(0, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k * 0.5 - 2, 0, 0}));
+      s.base(n, P::Scale, constant({0.2, 0.2, 1}));
+    }
+    s.tween(s.group(), P::Translation, span(0, 12), constant({0, 0, 0}), constant({1, 0, 0}));
+    span.finish(12);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    cases.push_back({"still squares, a moving empty group", b->file, 4, true});
+  }
+  auto sheet = sheets();
+  cases.push_back({sheet[2].first, sheet[2].second->file, 30, false});  // inside its square's fade, frames 30 to 32
+  for (const Case& c : cases)
+    for (std::uint32_t steps : {1u, 8u}) {
+      const std::string at = c.name + " at " + std::to_string(steps) + " steps";
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(c.file, d);
+      ASSERT_TRUE(o) << messages(d);
+      ASSERT_EQ(o->impl().overlay_resident, c.overlay_resident) << at;
+      std::shared_ptr<const FrameDescription> held;
+      std::vector<std::uint8_t> bytes;
+      std::weak_ptr<detail::Resident> old;
+      {
+        Worker w(o);
+        ir::Diagnostics x;
+        ASSERT_TRUE(w.describe(c.held - 1, steps, x)) << at << ": " << messages(x);
+        const std::uint64_t reads = w.counts().resident_reads;
+        held = w.describe(c.held, steps, x);
+        ASSERT_TRUE(held) << at << ": " << messages(x);
+        if (c.overlay_resident) {  // the one realization read once per shutter step, its one list
+          EXPECT_EQ(w.counts().resident_reads - reads, steps) << at;
+          EXPECT_EQ(held->overlay.size(), 1u) << at;
+        } else {  // a list per shutter step
+          EXPECT_EQ(held->overlay.size(), steps) << at;
+        }
+        bytes = to_snapshot(*held);
+        std::uint64_t epoch = 0;
+        old = o->impl().generation(epoch);
+        o->empty_slots();
+        ASSERT_TRUE(w.describe(c.held + 3, steps, x)) << at << ": " << messages(x);  // realized again, in the new one
+      }  // the worker ends: only the held description keeps the old generation
+      ASSERT_FALSE(old.expired()) << at;
+      ASSERT_EQ(held->pins.size(), 1u) << at;
+      std::size_t draws = 0;
+      for (const auto& step : held->overlay) {
+        ASSERT_TRUE(step) << at;
+        EXPECT_EQ(overlay_list_hash(step->draws), step->list) << at;
+        EXPECT_EQ(overlay_step_hash(step->header, step->list), step->hash) << at;
+        draws += step->draws.size();
+      }
+      EXPECT_GT(draws, 0u) << at;
+      EXPECT_EQ(to_snapshot(*held), bytes) << at;
+      // The steps kept alone own no generation: dropping the description frees it (they are not
+      // read after this).
+      const std::vector<std::shared_ptr<const OverlayStep>> kept = held->overlay;
+      held.reset();
+      EXPECT_TRUE(old.expired()) << at << ": a step owns the generation";
+    }
 }
 
 /// D6: the resident scene is published once and never written; the view a worker and the writer

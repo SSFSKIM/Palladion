@@ -13,7 +13,7 @@ or later (LPPL-1.3c.txt), together with GUST's request that derived fonts and
 their files be renamed. This derived work is distributed under the same terms.
 
 Changes (the only ones; make_palladion_math.py makes them reproducibly). Each of
-1-7 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
+1-7, 11 and 12 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
 in, as TeX reads it: a value of its TFM files (read with tftopl) or a parameter of
 its METAFONT sources.
   1. Four constants of the OpenType MATH table are set to the classic TeX values
@@ -118,12 +118,73 @@ its METAFONT sources.
      same region as before; an assembly drawn as one path, its parts
      overlapping where they join, now fills the union of its parts under the
      non-zero rule instead of leaving the overlaps empty.
-  9. The font is renamed, as the GUST Font License requests: family
+  9. 39 glyphs are added for commands that classic LaTeX sets as characters
+     of their own where New Computer Modern has none of that design or
+     metric, so that the library no longer draws them with another
+     command's glyph. Each has the TeX character's width (CHARWD) as its
+     advance and the ink box of its Type 1 outline (TeX Live 2026's
+     msam10, msbm10, cmex10 and cmsy10, cmsy7, cmsy5, read with
+     fontTools), drawn with the New Computer Modern glyph of the nearest
+     design mapped onto that box:
+       - 18 symbols, at private-use code points U+EB00-U+EB11: \nleqq
+         \ngeqq \nleqslant \ngeqslant \nsubseteqq \nsupseteqq (msbm10's
+         slashed negations, drawn from uni2266_slash and its kin),
+         \varsubsetneq \varsupsetneq \varsubsetneqq \varsupsetneqq
+         (uni228A.alt ...), \preccurlyeq \succcurlyeq (uni227C uni227D),
+         \smallsmile (uni2323), \varpropto (proportional), \thicksim
+         (similar), \thickapprox (approxequal), \varnothing (emptyset.alt)
+         and \hslash (uni210F);
+       - the negation slash of \not (cmsy10 '066, no width: TeX sets it
+         before the relation it negates, its ink over that relation), at
+         U+EB14 (negationslash, drawn from uni0338), with cmsy7's and
+         cmsy5's at script sizes as its ssty alternates (negationslash.st
+         and negationslash.sts, each the 7 pt or 5 pt character's box in
+         its own em, since Typst draws a script glyph scaled down); its box
+         spans the ink across but the TFM height and depth up and down
+         (CHARHT 0.694445-0.694446, CHARDP 0.194443-0.194446), which TeX places by
+         and which the ink overshoots by 0.02 em;
+       - the sizes of / and \backslash that TeX chooses between (cmex10's
+         \big to \Bigg: 1.2, 1.8, 2.4 and 3.0 em), each centred on the
+         axis as TeX centres it; with the text-size glyph they replace the
+         two delimiters' variant lists, as change 4 cuts the others';
+       - the wide hats and tildes: cmex10's three of each, and the two of
+         msbm10 that amsfonts.sty's \widehat and \widetilde take over a
+         base wider than 2 em, the narrowest at U+EB12 and U+EB13 with the
+         others as its size variants. TeX takes the widest of a chain that
+         is no wider than the base and Typst the first variant whose
+         measurement reaches its target, so each is measured at the last
+         1/1000 em below the next one's TFM width (a width a sliver over a
+         whole unit, as 1.000003 em, counting as that unit, as two digits of
+         0.500002 em reach it in TeX), cmex10's widest at 2 em, and the last
+         at its own.
+     The accents' attachments are the centre of their width.
+ 10. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
      names; none of them names the original or its source, which the
      generator checks). The copyright notice (name record 0) and the
      trademark notice (record 7) are unchanged.
+ 11. The italic corrections of the math alphabets' glyphs are their TFM's
+     CHARIC, as change 5 does for the math italic: \mathbf's letters,
+     digits and capital Greek (cmbx10, cmbx7, cmbx5), \boldsymbol's bold
+     math italic (cmmib10, cmmib7, cmmib5), \mathsf's (cmss10; Typst sets
+     its letters at the sans-serif italic code points), \mathtt's (cmtt10)
+     and \mathfrak's (eufm10, eufm7), at each size the font has a variant
+     for. 324 glyphs change, for example bold a 22 -> 0, bold v 0 -> 16,
+     sans B 57 -> 0 (1/1000 em); PalladionMath-metrics.tsv lists them.
+     Their advances already are CHARWD, except \mathsf's capital Greek
+     (sans bold glyphs, 7-12% wider than cmss10's), which keep theirs.
+ 12. Six AMS symbols take, as change 6 does for cmr, cmmi and cmsy, the
+     width and italic correction of the TFM TeX loads at each style size:
+     msam10/msbm10 for text and display, msam7/msbm7 for scripts,
+     msam5/msbm5 for second-level scripts. They are \angle (778 -> 722 at
+     10 pt), \rightleftharpoons (1018 -> 1000), \therefore and \because
+     (516 -> 667) of msam and \nmid (388 -> 278) and \hbar (576 -> 540) of
+     msbm (1/1000 em), each outline centred in its new advance; each gets
+     two script variants (msam7's \angle is 831, msam5's 1014), made as
+     change 6 makes them, after change 9's glyphs, so that every earlier
+     glyph keeps its id. PalladionMath-metrics.tsv lists them (families msam
+     and msbm). The other AMS symbols keep New Computer Modern's advances.
 Every other glyph, metric and table is untouched.
 
 This file is not the original New Computer Modern Math and must not be

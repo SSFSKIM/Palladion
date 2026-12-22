@@ -10,6 +10,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
 
 namespace palladion::render::exprnodes {
@@ -174,7 +175,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     if (!surface) return s;
     if (surface->leaf_count != v.leaf_count) {
       s.error = "engine.expr_surface: leaf_count is " + std::to_string(v.leaf_count) + ", but its kernel has " +
-                std::to_string(surface->leaf_count) + " Time, RuntimeInput and Read nodes";
+                std::to_string(surface->leaf_count) + " Time and Read nodes";
       return s;
     }
     const std::vector<float>* leaves = fd.leaves(v.leaves);
@@ -215,7 +216,9 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c, const Impl& im) {
-  const auto t0 = std::chrono::steady_clock::now();
+  using Clock = std::chrono::steady_clock;
+  regions::ProducerCounts* const counts = regions::CounterScope::current();
+  const Clock::time_point start = counts ? Clock::now() : Clock::time_point{};
   const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
   const FrameData& fd = frame_data(ctx);
   const Values v = values_of(c.nodes.front()->params);
@@ -235,9 +238,11 @@ void cpu(const CpuContext& c, const Impl& im) {
   const std::vector<std::uint32_t>& words = aux_of(im, *surface);
   if (words.empty()) std::memset(aux.data(), 0, 4);
   else std::memcpy(aux.data(), words.data(), words.size() * 4);
-  const std::uint64_t written = kJobBytes + leaves->size() * 4 + std::max<std::size_t>(4, words.size() * 4);
-  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-  fd.count(im.evaluator == Evaluator::Kernel, std::uint64_t(ns), written);
+  if (counts) {  // one evaluation, however its passes are cut, and the bytes written, not the regions' size
+    counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    ++(im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations);
+    counts->expr_stream_bytes += kJobBytes + leaves->size() * 4 + std::max<std::size_t>(4, words.size() * 4);
+  }
 }
 
 // Options::observe's encoder: forwards every call to the one the pass opened (N3's counting encoder under
@@ -274,6 +279,10 @@ class Observed final : public gpu::PassEncoder {
   void drawIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
                     std::uint64_t offset) override {
     inner_.drawIndirect(pl, push, bytes, use, offset);
+  }
+  void drawIndexed(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, const gpu::IndexSource& source,
+                   std::uint32_t indices, std::uint32_t instances) override {
+    inner_.drawIndexed(pl, push, bytes, source, indices, instances);
   }
   void bump(const gpu::BumpPool& pool) override { inner_.bump(pool); }
   void* native() override { return inner_.native(); }

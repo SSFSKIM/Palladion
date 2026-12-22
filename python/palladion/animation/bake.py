@@ -399,8 +399,8 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     if manim and dos:  # its place among the frame's calls is not read under that clock yet
         d = dos[0]
         raise UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
-                             "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do among a "
-                             "frame's updater calls. Build the scene on the default clock.")
+                             "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do "
+                             "among a frame's updater calls. Build the scene on the default clock.")
     sched = Schedule(compiler, items, handles)
     for d in dos:
         _placed(sched.clock, d)
@@ -852,7 +852,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
     from .updaters import _Chain
 
     _refuse_nested()
-    call = Call(_BakesOwn(source), who, _Chain())
+    call = Call(_BakesOwn(source), who, _Chain(), role_change=getattr(source, "role_change", None))
     carried = {} if carried is None else carried
     applied = _carry_in(carried)
     watch.begin(applied)
@@ -1330,18 +1330,13 @@ def _value(c, s, fn_of, node, frame: int) -> tuple:
     out = []
     for k, x in enumerate(vals):
         fn = fn_of(k)
-        if running.varies(x) and x.has_time:
+        if running.varies(x):
             site = _site(fn)
             raise _diagnostic("BAKE_ANIMATED_READ",
                               f"{_who_at(lambda: _updater_name(fn), site)} writes {c.prop} of "
                               f"{_node_text(node)} from {x._shown()}, which reads {_reads_text(x)}, a value another "
                               "clip animates before or within the bake's window; the bake records numbers each "
                               "frame.", site)
-        if running.varies(x):  # a runtime input, which no build gives as a number
-            site = _site(fn)
-            raise _diagnostic("RUNTIME_INPUT_READ",
-                              f"{_updater_name(fn)} writes {c.prop} of {_node_text(node)} from a value that depends "
-                              f"on a runtime input ({x._shown()}); a baked table holds numbers.", site)
         out.append(float(x))
     return tuple(out)
 
@@ -1526,16 +1521,15 @@ def _node_text(node) -> str:
 def _guards(who):
     """What a baked call may not do, each refused at the author's line: make or remove a
     mobject (`BAKE_MAKES_MOBJECT`), edit the updaters' schedule (`BAKE_EDITS_UPDATERS`, raised
-    by `updaters._refuse_in_step`, which reads `_STEP`); and the latch (`_latching`)."""
+    by `updaters._refuse_in_step`, which reads `_STEP`); and the latch (`_latching`). Scene
+    and timeline edits check the active call directly, including previously bound methods."""
     from palladion.mobject.handle import Mobject
-    from palladion.timeline.animation import Item
-    from palladion.timeline.scene import Scene
 
     from .updaters import _internal
 
     saved = [(Mobject, "__init__"), (Mobject, "copy"), (Mobject, "deepcopy"), (Mobject, "__deepcopy__"),
              (Mobject, "__copy__"), (Mobject, "__reduce_ex__"), (Mobject, "__reduce__"), (Mobject, "add"),
-             (Mobject, "add_to_back"), (Mobject, "remove"), (Scene, "add"), (Scene, "remove"), (Item, "__init__")]
+             (Mobject, "add_to_back"), (Mobject, "remove")]
     real = {(c, n): c.__dict__.get(n, _MISSING) for c, n in saved}
 
     def refuse(what):
@@ -1563,19 +1557,6 @@ def _guards(who):
 
         return call
 
-    def listed(name, verb):
-        def call(self, *mobjects, **kwargs):
-            refuse(f"{verb} {', '.join(repr(m) for m in mobjects)} {'to' if verb == 'adds' else 'from'} the scene")
-
-        return call
-
-    def item(self, *args, **kwargs):  # reached through the class's own constructors, whoever calls them
-        site = _author_site()
-        raise UpdaterRefused(f"{_who_at(who, site)} makes a {type(self).__name__} "
-                             "while it runs; the timeline is fixed when the scene is built, and a bake's call or a "
-                             f"Do changes only Python state. Put the {type(self).__name__} on the timeline, between "
-                             "two children of the scene's root Sequential.")
-
     from palladion.mobject import animate as A
 
     membership_error = A._membership
@@ -1600,8 +1581,6 @@ def _guards(who):
     Mobject.__copy__, Mobject.__reduce_ex__, Mobject.__reduce__ = copied, reduced, reduced
     Mobject.add, Mobject.add_to_back, Mobject.remove = (membership("add", "adds"), membership("add_to_back", "adds"),
                                                         membership("remove", "removes"))
-    Scene.add, Scene.remove = listed("add", "adds"), listed("remove", "removes")
-    Item.__init__ = item
     _STEP.who = who
     try:
         with _latching(who):
@@ -1749,6 +1728,45 @@ class _Working:
         self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
         self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
 
+        # A morph changes the drawing without writing any transform
+        # property on the old node, so _first_clip cannot see it.
+        self._roles: dict[int, list[tuple]] = {}
+        if compiler is None:  # standalone calls have no timeline
+            return
+        for item in compiler.items:
+            drawn = getattr(item, "drawn_elsewhere", None)
+            if drawn is None:
+                continue
+            start, end = _frames(compiler, item, f"{type(item).__name__} at {_where(item.site)}")
+            position = _root_index(compiler, item)
+            for role, partner, span in drawn():
+                kept = {id(m) for m in partner.get_family()} if partner is not None and span == "play_and_after" \
+                    and getattr(item, "_result_source", None) is None else set()
+                for member in role.get_family():
+                    until = end if span == "play" or id(member) in kept else None
+                    window = start, until, position
+                    self._roles.setdefault(id(member), []).append(window)
+                    if member.node is not None:
+                        self._roles.setdefault(id(member.node), []).append(window)
+
+    def role_change(self, handle):
+        """First active substitution at this call, not just at its frame."""
+        if not self._roles:
+            return None
+        from palladion.core import Node
+
+        family = (handle,) if isinstance(handle, Node) else handle.get_family()
+        active = []
+        for member in family:
+            for start, end, index in self._roles.get(id(member), ()):
+                if self.frame < start or self.frame == start and _precedes(index, self.side) is False:
+                    continue
+                if end is not None and (self.frame > end or
+                                        self.frame == end and _precedes(index, self.side) is True):
+                    continue
+                active.append(start)
+        return min(active, default=None)
+
     def write(self, node, prop: str, value: tuple, frame: int) -> None:
         key = (id(node), prop)
         self.values[key], self.last[key], self.after[key] = value, frame, self.side
@@ -1773,7 +1791,7 @@ class _Working:
         out = []
         for c in comps:
             if isinstance(c, running.Expr):
-                if c.has_time or c.has_runtime_input:
+                if c.has_time:
                     return None
                 c = float(c)
             out.append(float(c))

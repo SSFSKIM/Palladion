@@ -1,0 +1,44 @@
+{
+  "ap1-u2c03-second-law": {
+    "matched": 18784,
+    "differences": 0,
+    "same_position": 16679,
+    "same_position_outside": 453
+  },
+  "ap1-u3c01-kinetic-energy-work": {
+    "matched": 17105,
+    "differences": 0,
+    "same_position": 16823,
+    "same_position_outside": 168
+  },
+  "ap1-u5c02-torque-rotational-inertia": {
+    "matched": 24634,
+    "differences": 0,
+    "same_position": 9644,
+    "same_position_outside": 12
+  },
+  "ap2-u9c02-heat-specific-heat-conduction": {
+    "matched": 13559,
+    "differences": 0,
+    "same_position": 13565,
+    "same_position_outside": 6
+  },
+  "apchem-u4c05-redox-half-reactions": {
+    "matched": 10604,
+    "differences": 0,
+    "same_position": 1326,
+    "same_position_outside": 380
+  },
+  "calcab-u6c01-accumulation": {
+    "matched": 17409,
+    "differences": 0,
+    "same_position": 1098,
+    "same_position_outside": 1059
+  },
+  "calcab-u6c07-integration-strategy": {
+    "matched": 21403,
+    "differences": 0,
+    "same_position": 21086,
+    "same_position_outside": 160
+  }
+}

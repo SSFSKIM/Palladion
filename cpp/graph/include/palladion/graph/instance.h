@@ -44,13 +44,15 @@
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
-//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
-//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
-//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
-//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
-//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
-//     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent,
+//     no later than a Producer unit's product's last write and each Readback root's last write, so each of those
+//     lies in its unit's last segment; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
+//     inside a run of consecutive render passes on the same colour and depth targets: a list start inside one moves to
+//     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
+//     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
+//     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
+//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
@@ -75,9 +77,10 @@
 //     first.
 // L7. Retry: an instance that overflowed is instantiated again with the demand as the capacity (or more parts where a
 //     split size is reached). The cutoff of a unit is its first segment that failed, was rejected, was invalidated or
-//     was judged to have overflowed; a kept slot whose last write lies before it comes back carried, and everything
-//     at or after it is produced again, kept or not. Products are asked of the resolver again. A retry that cannot be
-//     sized fails the frame by name.
+//     was judged to have overflowed. Whole kept products written before it carry at their original sizes and splits,
+//     except for writes by works with a judgment at or beyond the cutoff and their transitive dependents. This
+//     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
+//     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
 //     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
@@ -86,19 +89,21 @@
 //     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
 //     The band height is the smaller of the bytes rule, `band_bytes` (per class, tuning) over the bytes a row of the
 //     run's products holds, and the time rule, the most rows one dispatch of each stage may compute within
-//     `dispatch_ns` (exec.h, Cost), at least one row; the last band's rectangle of a lagged stage is cut again to the
-//     time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     `dispatch_ns` (exec.h, Cost), rounded down to a multiple of the stages' row quanta and at least one
+//     (Fragment::row_quantum, whose multiples a lagged stage's lag and its rows per dispatch are too); the last band's
+//     rectangle of a lagged stage is cut again to the time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
 //     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
-//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
-//     a compute dispatch above the bound at its finest cut is refused
-//     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
-//     fails the position by name and stops the job); a render pass, or anything on another class, is reported
-//     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
-//     timestamps.
+//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. A
+//     pass above the bound at its finest cut lowers one over-bound chunk per finest unit, on every class, recorded
+//     (PassCut::over, Instance::over_bound_chunks, the print and a named report); a compute dispatch above its class's
+//     hard ceiling (hard_dispatch_ns, registry.h) is refused by name (Refusal::Kind::DispatchBound: cured only by a
+//     finer cut axis or another preset, never by a retry; the loop fails the position by name and stops the job). A
+//     pass with no estimate is reported (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps),
+//     which graph-check compares with its timestamps.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -336,7 +341,10 @@ struct PassCut {
   std::uint64_t extent = 1;
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
-  bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
+  /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk. Whether an emitted chunk
+  /// is itself over the bound (a remainder chunk may be within it) is the per-site check: Instance::over_bound_chunks
+  /// and the print's "chunk over" or "chunk within". Above its class's hard ceiling it is refused (hard_dispatch_ns).
+  bool over = false;
   /// Its coefficients, in femtoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
   /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
   Cost::Fs fixed, unit;
@@ -500,7 +508,8 @@ struct RunSite {
   std::uint32_t run = 0;                // the plan's run, or kAlone
   std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
   std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
-  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
+  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first), a multiple of its quantum
+  std::vector<std::uint32_t> quanta;    // per stage: its row quantum (Fragment::row_quantum); band_rows is a multiple of each
   std::uint32_t width = 0, height = 0;  // the stages' raster
   std::uint32_t band_rows = 0, bands = 0;
   /// Per stage: the most rows one dispatch of it may compute within dispatch_ns (the time rule; the raster's height
@@ -600,9 +609,15 @@ struct Instance {
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
   std::vector<CapacityId> capacities;
-  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
-  /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
+  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or a pass on a class other
+  /// than apple_tile, with no estimate; and each pass over dispatch_ns at the finest cut its axis allows, below its
+  /// class's hard ceiling (hard_dispatch_ns), named "over-bound chunk: kind, node, implementation, pass: units a chunk,
+  /// estimate, dispatch_ns".
   std::vector<std::string> reports;
+  /// The over-bound chunks its units emit: each chunk (each record call of a pass site), per repetition, of a pass over
+  /// dispatch_ns at its finest chunk (PassCut::over) whose own single dispatch is over dispatch_ns; set at lowering.
+  /// Printed where nonzero.
+  std::uint32_t over_bound_chunks = 0;
   /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
   /// the class default where the tuning is absent); 0 where none is held. Not printed.
   std::uint64_t dispatch_bound_ps = 0;
@@ -637,11 +652,26 @@ std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
 /// L5.read: every product the unit reads from the store is complete or being produced: "" or "L5.read: ...".
 std::string check_reads(const Instance& instance, std::uint32_t unit);
 
+/// What a prepare that failed met at a stream region (Frame::StreamAnswer::refused): the layer's refusal, as it
+/// answered it (its state, action, ticket and lineage), and the region asked for (its slot key and bytes). The refusal
+/// is None when prepare failed for another reason (L5.read, a retry's region written at another size).
+struct PrepareRefusal {
+  gpu::Refusal refusal;
+  std::uint32_t key = 0;
+  std::uint64_t bytes = 0;
+};
+
+/// prepare's options: none changes what prepare does, only what it tells its caller.
+struct PrepareOptions {
+  PrepareRefusal* refused = nullptr;  // when set: reset at the call, filled when a stream region is refused
+};
+
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
 /// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
-/// for room); the unit's frame is admitted with its reservation.
+/// for room); the unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in
+/// options.refused (a caller that waits for room retries the whole call).
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
-             std::string* error = nullptr);
+             std::string* error = nullptr, const PrepareOptions& options = {});
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:
@@ -677,6 +707,11 @@ struct Verdict {
   bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
   std::uint8_t count = 0;
   std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
+  /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
+  /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
+  bool stray = false;
+  std::uint32_t stray_work = 0, stray_capacity = 0;
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
@@ -707,7 +742,7 @@ std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
-/// its kept slots last written before the cutoff carried and every demand as the new capacity; a unit with no cutoff is
+/// its accepted products carried whole (L7) and every demand used for new production; a unit with no cutoff is
 /// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
 /// in Instance::demands, for the caller to learn into its table.
 Instantiated retry(const Instance& previous, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx);

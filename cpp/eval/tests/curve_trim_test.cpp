@@ -62,7 +62,7 @@ double tolerance_of(const SceneEvaluator& e, double stretch = 1) {
 XY curve_at(const SceneEvaluator& e, std::uint32_t node, const EvaluatedScene& scene, double t) {
   XY xy{};
   const double param[1] = {t};
-  impl_of(e).nodes[node].curve->evaluate(Point{FrameGrid::seconds(scene.time), {}, param, scene.reads},
+  impl_of(e).nodes[node].curve->evaluate(Point{FrameGrid::seconds(scene.time), param, scene.reads},
                                          std::span<double>(xy.data(), 2));
   return xy;
 }
@@ -158,7 +158,7 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
   auto program_of = [&](E x, E y) {
     std::string error;
     const std::uint32_t out[2] = {x.id, y.id};
-    auto program = Program::compile(b.graph, out, 1, 0, error);
+    auto program = Program::compile(b.graph, out, 1, error);
     EXPECT_TRUE(program) << error;
     return program;
   };
@@ -172,7 +172,7 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
     const auto program = program_of(c.x, c.y);
     ASSERT_TRUE(program);
     std::vector<double> params;
-    const EvaluatedPath p = sample_curve(*program, c.t0, c.t1, 0, {}, {}, 0x1p-10, &params);
+    const EvaluatedPath p = sample_curve(*program, c.t0, c.t1, 0, {}, 0x1p-10, &params);
     ASSERT_EQ(params.size(), p.verbs.size());
     EXPECT_EQ(runs(p), c.pieces);
     EXPECT_EQ(params.front(), c.t0);
@@ -181,12 +181,12 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
       if (k) EXPECT_TRUE(c.t0 < c.t1 ? params[k - 1] < params[k] : params[k - 1] > params[k]) << k;
       XY xy{};
       const double param[1] = {params[k]};
-      program->evaluate(Point{0, {}, param, {}}, std::span<double>(xy.data(), 2));
+      program->evaluate(Point{0, param, {}}, std::span<double>(xy.data(), 2));
       EXPECT_EQ(xy[0], p.points[2 * k]) << k;
       EXPECT_EQ(xy[1], p.points[2 * k + 1]) << k;
     }
     // The same bytes with or without the parameters.
-    const EvaluatedPath plain = sample_curve(*program, c.t0, c.t1, 0, {}, {}, 0x1p-10);
+    const EvaluatedPath plain = sample_curve(*program, c.t0, c.t1, 0, {}, 0x1p-10);
     EXPECT_EQ(plain.points, p.points);
     EXPECT_EQ(plain.verbs, p.verbs);
   }
@@ -387,6 +387,198 @@ TEST(CurveTrim, AnEndInABreakTakesTheNeighbouringPiecesEnd) {
                                       p.verbs.begin());
     EXPECT_EQ(XY({p.points[2 * k - 2], p.points[2 * k - 1]}), end_before);
     EXPECT_EQ(XY({p.points[2 * k], p.points[2 * k + 1]}), start_after);
+  }
+}
+
+// The exact parameter ends of every run on a graph whose x is Param 0.
+std::vector<double> run_ends(const EvaluatedPath& p) {
+  std::vector<double> ends;
+  for (std::size_t k = 0; k < p.verbs.size(); ++k) {
+    if (p.verbs[k] == std::uint8_t(V::MoveTo)) {
+      if (k) ends.push_back(p.points[2 * k - 2]);
+      ends.push_back(p.points[2 * k]);
+    }
+  }
+  if (!p.verbs.empty()) ends.push_back(last_point(p)[0]);
+  return ends;
+}
+
+TEST(CurveCuts, ZoomSeekAndRetrimALiveDescendingGraph) {
+  Package s;
+  const auto iv = s.frames(16);
+  s.t().root = s.seq({iv, s.frames(1)});
+  const auto g = s.group(), w = tracker(s);
+  s.tween(g, P::Scale, iv, constant({1, 1, 1}), constant({32, 32, 1}));
+  s.tween(w, P::Value, iv, constant({1, 0}), constant({3, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(g, t, read(s, w, C::Property, 0, P::Value) * t * t, 1, -1,
+                            {-0.625, -0.375, 0.125, 0.375});
+  s.tween(plot, P::TrimEnd, iv, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (int f : {16, 6, 12, 16}) {
+    SCOPED_TRACE(f);
+    const auto p = path_at(*e, plot, f);
+    ASSERT_TRUE(p && p->complete);
+    std::vector<double> expected{1, 0.375};
+    if (f >= 12) expected.insert(expected.end(), {0.125, -0.375});
+    if (f == 16) expected.insert(expected.end(), {-0.625, -1});
+    EXPECT_EQ(run_ends(*p), expected);
+    EXPECT_EQ(last_point(*p)[1], (1 + f / 8.0) * expected.back() * expected.back());
+    auto fresh = evaluator(*built);
+    ASSERT_TRUE(fresh);
+    EXPECT_EQ(snapshot_of(*e, f), snapshot_of(*fresh, f));
+  }
+}
+
+TEST(CurveCuts, InsideOneGapUsesThePreviousRunElseTheNext) {
+  Package s;
+  s.t().root = s.seq({s.frames(1)});
+  const E t = s.b.param(0);
+  const auto up = s.curve(0, t, t, -1, 1, {-0.5, 0.5});
+  const auto down = s.curve(0, t, t, 1, -1, {-0.5, 0.5});
+  const auto no_before = s.curve(0, t, sqrt(t), -1, 1, {-0.5, 0.5});
+  for (auto n : {up, down, no_before}) {
+    s.base(n, P::TrimStart, constant({0.375}));
+    s.base(n, P::TrimEnd, constant({0.625}));
+  }
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (auto n : {up, down, no_before}) {
+    const auto p = path_at(*e, n, 0);
+    ASSERT_TRUE(p && p->complete);
+    ASSERT_EQ(p->verbs.size(), 2u);
+    EXPECT_EQ(first_point(*p), last_point(*p));
+    EXPECT_EQ(first_point(*p)[0], n == up ? -0.5 : 0.5);
+  }
+}
+
+TEST(CurveCuts, ADeclaredEndThatJumpsFromTheRetainedSideIsADot) {
+  // Mirror the parameter to exercise both sides of a gap in the ascending break search.
+  Package s;
+  const auto iv = s.frames(1);
+  s.t().root = s.seq({iv, s.frames(1)});
+  const E t = s.b.param(0);
+  const auto up = s.curve(0, t, floor(t), 0, 2, {1, 1.5});
+  const auto down = s.curve(0, -t, floor(-t), 0, -2, {-1.5, -1});
+  for (auto n : {up, down}) s.tween(n, P::TrimEnd, iv, constant({1}), constant({0.625}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (auto n : {up, down}) {
+    SCOPED_TRACE(n);
+    const auto whole = path_at(*e, n, 0), trim = path_at(*e, n, 1);
+    ASSERT_TRUE(whole && whole->complete && trim && trim->complete);
+    ASSERT_GE(trim->verbs.size(), 2u);
+    EXPECT_EQ(last_point(*trim), XY({1, 1}));  // trim ends inside the gap
+    const auto ends = run_ends(*whole);
+    ASSERT_EQ(ends.size(), 6u);
+    EXPECT_LT(ends[1], 1);
+    EXPECT_EQ(ends[2], 1);
+    EXPECT_EQ(ends[3], 1);
+    EXPECT_EQ(ends[4], 1.5);
+    EXPECT_LT(ends[5], 2);  // an automatic jump, not a declared endpoint
+    EXPECT_EQ(run_ends(*trim), (std::vector<double>{0, ends[1], 1, 1}));
+    EXPECT_EQ(to_polyline({1, 1}, *whole), 0);
+    EXPECT_GT(to_polyline({1, 0.5}, *whole), 0.4);  // no vertical chord across the jump
+  }
+}
+
+TEST(CurveCuts, AdjacentDeclaredEndsSurviveAnEntirelyUnresolvedSpan) {
+  // There is no double to bisect at. Both sides of the jump are isolated vertices.
+  Package s;
+  s.t().root = s.seq({s.frames(1)});
+  const E t = s.b.param(0);
+  const double before = std::nextafter(1.0, 0.0);
+  const auto plot = s.curve(0, t, floor(t), 0, 2, {0.5, before, 1, 1.5});
+  s.base(plot, P::TrimStart, constant({0.375}));
+  s.base(plot, P::TrimEnd, constant({0.625}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto p = path_at(*e, plot, 0);
+  ASSERT_TRUE(p && p->complete);
+  EXPECT_EQ(p->verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo),
+                                                 std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)}));
+  EXPECT_EQ(p->points, (std::vector<double>{before, 0, before, 0, 1, 1, 1, 1}));
+}
+
+TEST(CurveCuts, ADeclaredEndAtAPoleStaysExcluded) {
+  Package s;
+  s.t().root = s.seq({s.frames(1)});
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, 1.0 / (t - 1), 0, 2, {1, 1.5});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto p = path_at(*e, plot, 0);
+  ASSERT_TRUE(p && p->complete);
+  const auto ends = run_ends(*p);
+  ASSERT_EQ(ends.size(), 4u);
+  EXPECT_LT(ends[1], 1);
+  EXPECT_EQ(ends[2], 1.5);
+  for (double value : p->points) EXPECT_TRUE(std::isfinite(value));
+}
+
+TEST(CurveCuts, OnlyRetainedSpansSpendBreakSearchAndTheyKeepTheirOwnBreaks) {
+  // Thousands of jumps inside the gap would exhaust the break search. One pole outside remains.
+  Package s;
+  s.t().root = s.seq({s.frames(1)});
+  const E t = s.b.param(0);
+  const E stairs = floor(min(max(t, s.b.constant(-0.2)), s.b.constant(0.2)) * 8192.0 + 0.5);
+  const auto plot = s.curve(0, t, stairs / 8192.0 + 1.0 / (t - 0.75), -1, 1, {-0.25, 0.25});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto p = path_at(*e, plot, 0);
+  ASSERT_TRUE(p && p->complete);
+  const auto ends = run_ends(*p);
+  ASSERT_EQ(ends.size(), 6u);
+  EXPECT_EQ(ends[1], -0.25);
+  EXPECT_EQ(ends[2], 0.25);
+  EXPECT_LT(ends[3], 0.75);
+  EXPECT_GT(ends[4], 0.75);
+  EXPECT_LT(ends[4] - ends[3], 1e-8);
+}
+
+TEST(CurveCuts, AnIncompleteWholeResamplesOnlyVisiblePiecesIncludingIsolatedEnds) {
+  // The jumps after t = 1/2 exhaust the whole sampling. Resampling [a,b] must still obey the
+  // gap, even when only a single point is left of either run.
+  Package s;
+  const auto iv = s.frames(8);
+  s.t().root = s.seq({iv, s.frames(1)});
+  const E t = s.b.param(0);
+  const E y = floor(max(t - 0.5, s.b.constant(0)) * 8192.0 + 0.5);
+  const auto plot = s.curve(0, t, y, 0, 1, {0.125, 0.375});
+  s.tween(plot, P::TrimStart, iv, constant({0}), constant({0.25}));
+  s.tween(plot, P::TrimEnd, iv, constant({0.5}), constant({0.25}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto before = curve_samplings();
+  const auto both = path_at(*e, plot, 0);
+  ASSERT_TRUE(both && both->complete);
+  EXPECT_GT(curve_samplings() - before, 1u);  // reached the incomplete-path fallback
+  EXPECT_EQ(run_ends(*both), (std::vector<double>{0, 0.125, 0.375, 0.5}));
+  const auto edges = path_at(*e, plot, 4);
+  ASSERT_TRUE(edges && edges->complete);
+  EXPECT_EQ(edges->verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo),
+                                                     std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)}));
+  EXPECT_EQ(run_ends(*edges), (std::vector<double>{0.125, 0.125, 0.375, 0.375}));
+  for (int f : {6, 8}) {
+    const auto dot = path_at(*e, plot, f);
+    ASSERT_TRUE(dot && dot->complete);
+    EXPECT_EQ(dot->verbs.size(), 2u);
+    EXPECT_EQ(run_ends(*dot), (std::vector<double>{0.125, 0.125})) << f;
   }
 }
 

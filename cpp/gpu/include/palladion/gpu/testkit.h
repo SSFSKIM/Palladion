@@ -137,8 +137,10 @@ const char* hazardProofStateName(HazardProof::State);
 // observer on; the trace device: at once, on a thread of its own). LoseCounterRead: the next read of the device's
 // completion counter outside any wait fails, with nothing outstanding (Vulkan: the stall watchdog's read; the trace
 // device: at once, on a thread of its own), a fault outside a wait or a submission.
+// PoolAllocatorBeforeItsCommandBuffers (Metal): the next submission's completion gives each command allocator back
+// before its command buffers, the order before the allocator's rule, for that rule's check (allocatorRule) to see.
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice, LoseDeviceUnknownResult,
-                            RefuseSubmission, LoseObservedEnd, LoseCounterRead };
+                            RefuseSubmission, LoseObservedEnd, LoseCounterRead, PoolAllocatorBeforeItsCommandBuffers };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
 // The instrumented arm: the device reports when each submission ended on it, in the host's clock, while a hook runs too
 // (Vulkan: a thread of its own that waits on the completion signal and stamps the clock; Metal and the trace device
@@ -250,6 +252,12 @@ struct Instruments {
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
     uint64_t admissions = 0, admissionsWaited = 0;
+    // The frame pool's room (gpu.h, "Release", "Room"): admission tickets called; retries on such a call that waited
+    // again with no batch scheduled; batches scheduled.
+    uint64_t ticketCalls = 0, waitsNothingScheduled = 0, batches = 0;
+    // Placements of a frame admitted without loans (Reservation::noLoan) that waited or scheduled a batch where a
+    // larger idle chunk would have been lent: what binding the rule for the frame's life costs.
+    uint64_t loansDeclined = 0;
     // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
     // what a hold's work grows with, beyond what its call touches.
     uint64_t walkVisits = 0;
@@ -297,6 +305,19 @@ uint64_t submissionTimingWork(Device&);
 // The command buffers the device put back for reuse that were never committed (Metal; 0 elsewhere): a reused one that
 // was never committed runs its next commit zero-length.
 uint64_t commandBuffersRecycledUncommitted(Device&);
+// The command allocator's rule (Metal under validation; zeros elsewhere): an allocator goes back for reuse, which
+// resets it, only once no command buffer begun from it lives (Metal asks each to be complete before the reset; the
+// device waits for each to go). pooledWithLive: allocators put back for reuse while one lived; takenWithLive:
+// allocators taken for reuse while one lived (both 0 but for Hook::PoolAllocatorBeforeItsCommandBuffers); waited:
+// allocators that waited after the device let their command buffers go; waiting: those waiting now, after the device
+// puts back every one whose command buffers have all gone, as its next take would.
+struct AllocatorRule {
+    uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
+};
+AllocatorRule allocatorRule(Device&);
+// Metal under validation: while on, the device keeps a reference of its own to each command buffer it gives back, as
+// Metal may hold one past the completion, so their allocators wait; off lets them go. False elsewhere.
+bool holdCommandBuffers(Device&, bool on);
 // Objects removed from the residency set that the device still holds (Metal, item G; 0 elsewhere): released once the
 // work submitted before their removal's commit has completed, at once when none was in flight.
 uint64_t removalsHeld(Device&);

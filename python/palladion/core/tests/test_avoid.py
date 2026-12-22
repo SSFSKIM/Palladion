@@ -100,7 +100,8 @@ def test_wrong_avoids_and_rechoices_are_refused() -> None:
     with pytest.raises(ValueError, match="the layout pose at author.py:9: Path states no avoid"):
         s.to_wire()
     label.set_avoid([(0, 0)], [Path(*SQUARE)], clearance=0.1)
-    with pytest.raises(ValueError, match="Path's avoid names an obstacle that is not in this scene"):
+    with pytest.raises(ValueError, match=r"an obstacle Path avoids is Path, which is not on this scene: add it, "
+                                         r"`scene\.add\(node\)`"):
         s.to_wire()
 
 
@@ -150,8 +151,7 @@ def test_the_engine_reads_what_the_core_writes(pld_ir, tmp_path) -> None:
     assert p.returncode != 0, p.stdout
     assert "PACKAGE_INVALID" in p.stderr and ("node 4 is placed by the layout stage (it states avoid): no stage of "
                                               "this build laid the scene out") in p.stderr, p.stderr
-    # What only the validator refuses: an obstacle that holds the node, and a runtime input in what the
-    # choice reads.
+    # What only the validator refuses: an obstacle that holds the node.
     s2, obstacle2, _, label2 = labelled()
     holder = Group()
     s2.add(holder)
@@ -162,7 +162,3 @@ def test_the_engine_reads_what_the_core_writes(pld_ir, tmp_path) -> None:
     p = built(pld_ir, s2, tmp_path)
     assert p.returncode != 0 and "PACKAGE_INVALID" in p.stderr and "its ancestor or its descendant" in p.stderr, \
         p.stderr
-    s3, obstacle3, _, _ = labelled()
-    obstacle3.translation = (s3.runtime_input("slider"), 0, 0)
-    p = built(pld_ir, s3, tmp_path)
-    assert p.returncode != 0 and "RUNTIME_INPUT_IN_BAKED_SINK" in p.stderr and "Node.avoid" in p.stderr, p.stderr

@@ -1,5 +1,16 @@
 # C11 math: reference shots to port
 
+**[Finished chapter motion](chapter-motion.md).** A math-only rate
+missed broad transitions in the remaining 104 chapters by 81%.
+The [science draw](science.md) checks which chapters a standard scene
+directory leaves out.
+
+**[Full development motion census](motion.md).** Across all 632 movies,
+the unfiltered chapter draw missed total length by 1.05% but broad motion
+by 46.55%. The 116-movie panel retains all 106 selections. Count the ten
+extremes once, then draw and weight each chapter pair from the remainder.
+This tests reference motion, not engine timings.
+
 [manifest.json](manifest.json) freezes **14 whole Manim scenes from 14 chapters**,
 not Palladion workloads or timing results. The draw covers 7 development shots
 (328.3 s) and 7 holdouts (268.5 s). Keep the narration pauses, ordinary edits
@@ -64,6 +75,10 @@ changes. These are visible-change proxies, not exact holds, dirty regions,
 cache hits, render costs or evidence that the SDK supports the shot.
 
 ## How representative is the draw?
+
+[Whole chapters and actual revisions](masters.md) extend the reference
+evidence beyond individual scenes to published math, physics and chemistry.
+This checks video payloads and edit scope, not Palladion throughput.
 
 **Keep the seven development shots as feature tests, not as an average.**
 In a census of the same 53 development chapters, 248 of 632 scenes
@@ -152,3 +167,65 @@ across the seven movies); matrices include only complete intervals.
 ```sh
 tools/env python3 -I -B perf/c11/panel/cadence.py "$REF" | diff -u perf/c11/panel/cadence.jsonl -
 ```
+
+## Do the executable shots preserve holds?
+
+The original audit uses pre-Noto keys. New [CPU identities](../screen30/noto/README.md)
+do not update this historical join or repeat the source movie decode.
+
+[Hold audit](holds.jsonl), SDK inputs at `82ab68e85`, release tools
+from `353c4da2c` on arm64. Compare adjacent **positions**, never across
+shot boundaries. The port side is a one-step CPU-evaluated frame key. The other
+side is decoded native luma from the matching source movie, including
+compression. Count pixels moving by at least 16 codes in either direction.
+`held` and `changed` classify the **key**. Each histogram splits the
+**movie** into zero such pixels, (0, 0.01%), [0.01%, 1%) and ≥1%.
+Indices are zero-based, naming the second position of a pair. Run
+bounds are inclusive. No chroma test, timing or pixel agreement claim.
+
+| Source group | Port key | Pairs | Quiet | Tiny | Local | Broad |
+|---|---|---:|---:|---:|---:|---:|
+| 12 development shots, 11 chapters | Held | 6,541 | 6,209 | 279 | 53 | 0 |
+| Same | Changed | 13,461 | 655 | 2,130 | 8,203 | 2,473 |
+| 4 anchor excerpts, 3 chapters | Held | 2,621 | 2,426 | 180 | 15 | 0 |
+| Same | Changed | 5,220 | 325 | 1,265 | 3,588 | 42 |
+
+**Every broad change had a key change.** This is weak evidence about
+other styles: physics and standing_wave alone account for 2,189 of
+the 2,473 broad development changes. And held keys do not imply a static
+movie: 53 development pairs changed at least 0.01% of pixels, never
+more than two such pairs in succession. These are candidates for
+inspection, not proven translation errors. Conversely only 54 of the
+655 quiet development pairs with changed keys had byte-identical luma.
+
+### Two long quiet runs with opposite answers
+
+For each of the two longest `longest_quiet_change` runs in development,
+include the preceding position and rasterize the port. Neither the
+movie's threshold nor the key sequence alone tells us what can be reused.
+
+- [mvt](../library/mvt/scene.py), 1139–1198: 60 keys, **60 distinct**
+  1080p CPU Hybrid64 RGB8 images. No adjacent channel changed by more
+  than four codes. Round clipped float RGB with `floor(255*x+0.5)`.
+- [linearity](../library/linearity/scene.py#L258), 621–666: 46 keys,
+  **one image** within each of four checks: CPU exact area and Hybrid64
+  at 1920×1080 and 3840×2160. Every float RGBA byte repeated within
+  each check. Position 620 differs in all four. The zoomed dashed
+  tangent keeps growing past the viewport: the last path's right bound
+  moves from x=2,067 to 23,916 at 1080p. The whole path still crosses
+  the viewport, so discarding entirely off-screen objects is not enough.
+  This is a reuse opportunity for these color outputs, not a claim
+  about IDs, shutter integration, GPU bytes or time saved.
+
+Use the [library release build](../library/README.md), plus `ffmpeg`.
+`REF` is needed only to replay the movie audit. Hashes reject changed
+movies; port key digests can change with the engine or architecture.
+
+```sh
+tools/env python3 -B -m perf.c11.panel.holds "$REF" > "$NEW_AUDIT"
+```
+
+To check the two runs independently, use the display-list export and
+CPU commands in [render_quality.py](../render_quality.py) at every
+position above, one step, `--frames 0 --threads 1` on each list. Compare
+SHA-256 within each size and implementation, not between rasterizers.

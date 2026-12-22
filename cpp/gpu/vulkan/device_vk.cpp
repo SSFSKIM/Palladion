@@ -167,6 +167,7 @@ const Feature kFeatures[] = {
     PLD_F(f11, shaderDrawParameters, true),
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
+    PLD_FE(fullDrawIndexUint32),  // index values up to kMaxDrawIndexValue (DeviceLimits::maxDrawIndexValue)
     PLD_F0(independentBlend, false),
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
@@ -251,7 +252,8 @@ VkImageAspectFlags aspectOf(Format f) { return isDepth(f) ? VK_IMAGE_ASPECT_DEPT
 
 // The layer's stages and access types (derive.h) as synchronization2's (vulkan_core.h: VkPipelineStageFlagBits2,
 // VkAccessFlagBits2). A copy runs at COPY and a fill (vkCmdFillBuffer) at CLEAR, so the layer's copy stage is both;
-// indirect arguments are DRAW_INDIRECT with INDIRECT_COMMAND_READ; a shader read names sampled and storage reads.
+// indirect arguments are DRAW_INDIRECT with INDIRECT_COMMAND_READ; an index fetch is INDEX_INPUT with INDEX_READ; a
+// shader read names sampled and storage reads.
 VkPipelineStageFlags2 vkStages(uint32_t s) {
     VkPipelineStageFlags2 v = 0;
     if (s & kStageCompute) v |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -262,6 +264,7 @@ VkPipelineStageFlags2 vkStages(uint32_t s) {
     if (s & kStageCopy) v |= VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT;
     if (s & kStageIndirect) v |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
     if (s & kStageHost) v |= VK_PIPELINE_STAGE_2_HOST_BIT;
+    if (s & kStageIndex) v |= VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT;
     return v;
 }
 VkAccessFlags2 vkAccess(uint32_t a) {
@@ -276,6 +279,7 @@ VkAccessFlags2 vkAccess(uint32_t a) {
     if (a & kAccCopyWrite) v |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
     if (a & kAccIndirectRead) v |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
     if (a & kAccHostRead) v |= VK_ACCESS_2_HOST_READ_BIT;
+    if (a & kAccIndexRead) v |= VK_ACCESS_2_INDEX_READ_BIT;
     return v;
 }
 // Every access a stage mask can make, so that no access bit names a stage the mask lacks (VUID-VkMemoryBarrier2-*).
@@ -289,6 +293,7 @@ VkAccessFlags2 accessesOf(uint32_t stages, VkAccessFlags2 want) {
     if (stages & kStageCopy) ok |= VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
     if (stages & kStageIndirect) ok |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
     if (stages & kStageHost) ok |= VK_ACCESS_2_HOST_READ_BIT;
+    if (stages & kStageIndex) ok |= VK_ACCESS_2_INDEX_READ_BIT;
     return want & ok;
 }
 
@@ -400,6 +405,7 @@ public:
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void* native() override { return nativeOpen ? reinterpret_cast<void*>(set.cb) : nullptr; }
     void close() override;
     void end() override;
@@ -465,6 +471,7 @@ public:
             case Hook::ThrowSubmission: armThrow = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
+            case Hook::PoolAllocatorBeforeItsCommandBuffers: return false;  // Metal's
         }
         return false;
     }
@@ -951,6 +958,25 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.sampleCounts = 0;
     for (uint32_t b = 0; b < 7; ++b)
         if (props.limits.framebufferColorSampleCounts & (1u << b)) F.sampleCounts |= 1u << b;
+    {
+        // MsaaFacts: one query each, of exactly the image imageInfo makes for that use (VkSampleCountFlagBits are the
+        // masks' bits). A query the driver refuses states nothing.
+        const auto counts = [&](Format f, uint32_t usage) -> uint32_t {
+            TextureDesc d;
+            d.format = f, d.width = d.height = 1, d.usage = usage;
+            const VkImageCreateInfo ci = imageInfo(d);
+            VkImageFormatProperties ip{};
+            if (vkGetPhysicalDeviceImageFormatProperties(phys, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags,
+                                                         &ip) != VK_SUCCESS)
+                return 0;
+            return uint32_t(ip.sampleCounts) & 0x7Fu;
+        };
+        F.msaa.targetDepth32Float = counts(Format::Depth32Float, kTexDepthTarget);
+        F.msaa.sampledTargetRGBA16Float = counts(Format::RGBA16Float, kTexColorTarget | kTexSampled);
+        F.msaa.sampledTargetR32Uint = counts(Format::R32Uint, kTexColorTarget | kTexSampled);
+        F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float, kTexDepthTarget | kTexSampled);
+        F.msaa.standardSampleLocations = props.limits.standardSampleLocations == VK_TRUE;
+    }
     F.encoderInterop = props.vendorID == 0x10DE && hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? kInteropNvenc : 0;
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
@@ -961,6 +987,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
+    F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
+                                     ? kMaxDrawIndexValue
+                                     : std::min(props.limits.maxDrawIndexedIndexValue, kMaxDrawIndexValue);
     F.limits.timestampsPerSubmission = F.timestamps ? kQueriesPerList : 0;
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
     F.limits.memoryBudget = localHeap;
@@ -1002,11 +1031,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
         o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
           << ",\"subgroupSize\":" << p11.subgroupSize << ",\"maxMemoryAllocationSize\":" << p11.maxMemoryAllocationSize
-          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"timestampPeriod\":" << props.limits.timestampPeriod
+          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
+          << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
+          << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
           << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")
           << ",\"shaderDenormPreserveFloat16\":" << (F.denormPreserveFloat16 ? "true" : "false") << "}"
+          << ",\"sampleCounts\":" << F.sampleCounts << ",\"msaa\":{\"targetDepth32Float\":" << F.msaa.targetDepth32Float
+          << ",\"sampledTargetRGBA16Float\":" << F.msaa.sampledTargetRGBA16Float
+          << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
+          << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
+          << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
           << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
         // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
@@ -1285,6 +1321,8 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     bci.size = size;
     bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    // An Index range (ResidentUsage::Index) is a buffer of its own, so the usage lands on no memory another range uses.
+    if (kind == MemKind::ResidentIndex) bci.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
@@ -1300,7 +1338,8 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
         // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
         // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
-        case MemKind::Resident: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        case MemKind::Resident:
+        case MemKind::ResidentIndex: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
         default:
             type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
             break;
@@ -1363,13 +1402,15 @@ Serial VkBackend::free(const Allocation& a) {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
             if (it == textures.end()) return 0;
+            // Pinned: nothing released. The core asks again with the same Allocation (its speculative bit with it)
+            // after the serial is delivered, so the bit is not stored here.
             if (const Serial s = std::max(pinnedImage(it->second->image), pinnedMemory(it->second->own))) return s;
             t = std::move(it->second);
             textures.erase(it);
             std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
         }
         destroyTexture(*t);
-        releasedHere(a.bytes);
+        releasedHere(a.bytes, a.speculative);
         return 0;
     }
     VkBuf b;
@@ -1388,7 +1429,7 @@ Serial VkBackend::free(const Allocation& a) {
         buffers.erase(it);
     }
     destroyBuffer(b);
-    releasedHere(a.bytes);
+    releasedHere(a.bytes, a.speculative);
     return 0;
 }
 
@@ -1580,6 +1621,9 @@ void VkBackend::destroyTexture(VkTex& t) {
 }
 
 TextureFootprint VkBackend::footprint(const TextureDesc& d) {
+    // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
+    // and the recording that binds it is refused by name (msaaRefusal).
+    if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
     const VkImageCreateInfo ci = imageInfo(d);
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
@@ -1779,6 +1823,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    ia.primitiveRestartEnable = VK_FALSE;  // an indexed draw's 0xFFFFFFFF is no restart (gpu.h, drawIndexed)
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     vp.viewportCount = vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -2069,6 +2114,15 @@ void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertic
 void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
+}
+// The offset is a multiple of 4 and the indices lie inside the buffer (the core's checks): VUID-vkCmdBindIndexBuffer-
+// offset-08783 and -08784. No vertex offset, first index or first instance; the pipeline has no primitive restart.
+void VkList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const SlotView& indices, uint64_t offset,
+                         uint32_t count, uint32_t instances) {
+    bind(static_cast<VkPipe&>(p), push, bytes);
+    vkCmdBindIndexBuffer(set.cb, reinterpret_cast<VkBuffer>(indices.buffer), indices.offset + offset,
+                         VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(set.cb, count, instances, 0, 0, 0);
 }
 
 void VkList::close() {

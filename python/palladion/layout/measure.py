@@ -3,9 +3,11 @@
 Python lays out no container (AD11): a read of a bound a finished container places asks
 the measure provider (`palladion.mobject.measure_provider()`) for the layout of the
 item's whole layout tree, `layout_boxes(request)`, beside the `ink_box(request)` a
-typeset handle asks. The default provider is the daemon's `measure` once K9 wires a
-layout request into it (C3 AD9, last bullet); until then, and in unit tests, a
-provider of recorded answers (`RecordedLayout`) stands in.
+typeset handle asks. The daemon provider projects the static tree
+onto the build's own wire for the layout_boxes job. The wire also carries
+declared glyphs' placements, which can change a typeset box without changing
+its source (and so are part of the daemon cache key). A provider of recorded
+answers (`RecordedLayout`) can stand in for unit tests.
 
 **The question** (`LayoutRequest`) is a tree in the build's terms, so the answer is the
 build's own: node 0 is the root container (the outermost flex or grid above the item),
@@ -33,7 +35,9 @@ root's box is centred on its own origin.
 
 What has no one answer is refused, naming the item: a kind of item the request cannot
 describe, a container or item whose sized inputs are expressions (its layout differs from
-frame to frame, so the read is the engine's: `item.live`), and an item out of the flow.
+frame to frame, so the read is the engine's: `item.live`), an item out of the flow, and a
+typeset that refuses to be laid out (`Typeset._check_layout_item`: a number that follows a
+value, whose glyphs change with it).
 
 The request is the base state's: a key pose declared on the timeline (`.animate` on a
 container) changes what the engine draws from its time on, never what Python reads.
@@ -51,7 +55,7 @@ from palladion.core.nodes import ITEM_ALIGN
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import owner_of, reachable
-from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest,
+from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest, node_request,
                                        measure_provider)
 from palladion.mobject.values import fold
 
@@ -153,8 +157,9 @@ class GroupExtent:
     no path has any); `typeset` is each text and equation beneath it as `(request, em,
     affine)`, its 3x4 affine into the frame (rows x, y, z), since its box is the
     provider's to typeset: the corners `(0, -depth)` to `(width, height)` of its typeset
-    box go under that affine. A glyph, a tracker, an audio stem or a group beneath it adds
-    nothing of its own. `extent` is the box the stage computes from them."""
+    box go under that affine. This summary is for recorded providers; like a
+    turned path's rest box it cannot describe every subtree. For placed glyphs
+    the daemon measures the individual ink boxes from the projected wire instead."""
 
     bounds: tuple[float, float, float, float] | None
     typeset: tuple[tuple[TypesetRequest, float, tuple], ...] = ()
@@ -316,13 +321,12 @@ _IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 def _reads_and_varies(v) -> tuple[bool, bool]:
     """Whether expression `v` reads the scene (a node's value), and whether it varies of
-    itself: time, a runtime input, a parameter, or a loop variable free outside its loop
+    itself: time, a parameter, or a loop variable free outside its loop
     (`has_loop` is scoped: a loop binds its own index and state). The stage's facts
-    (layout_items.cpp, `base`: `has_read`; `has_time`, `has_runtime_input`, `free`,
-    `params`)."""
+    (layout_items.cpp, `base`: `has_read`; `has_time`, `free`, `params`)."""
     from palladion.expr import leaves
 
-    varies = v.has_runtime_input or v.has_param or v.has_loop
+    varies = v.has_param or v.has_loop
     reads = False
     for x in leaves(v):
         if x.op == fb.ExprOp.Read:
@@ -407,6 +411,10 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
         c, above = stack.pop()
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))
+            if h is not None:
+                h._check_layout_item(item_of)
+            if h is not None and h.__dict__.get("_external_tex"):
+                h._check_page()
             if h is not None and h._centring_pending():
                 h._hand_over()  # as the hand-over will: centred on its ink, where the stage measures it
         a = _mul(above, _affine(c))
@@ -431,10 +439,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
 def _node_request(n: Node) -> TypesetRequest:
     """A typeset node's request from the node itself, for a node no `Typeset` handle stands
     for (a core node wrapped as a `Mobject`): what `Typeset._request` reads, from the same node."""
-    kind = "math" if isinstance(n, Equation) else "text"
-    engine = "tex" if getattr(n, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
-    st = n.style
-    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic)
+    return node_request(n, "math" if isinstance(n, Equation) else "text")
 
 
 def _describe(root) -> tuple[LayoutRequest, list[Node]]:
@@ -455,7 +460,13 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         me = len(out)
         nodes.append(n)
         out.append(None)  # its place, before its subtree
+        if isinstance(n, (Equation, Text)) and (h := typeset_handles().get(id(n))) is not None:
+            h._check_layout_item(container)
         item = None if parent is None else _item(n, isinstance(container, Grid))
+        if isinstance(n, Equation):
+            h = typeset_handles().get(id(n))
+            if h is not None and h.__dict__.get("_external_tex"):
+                h._check_page()  # a locked page may settle deferred size options
         linear = None if parent is None else measured_linear(n, refuse=True)
         if linear == _IDENTITY:
             linear = None
@@ -494,6 +505,24 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
 
     visit(root.node, None, None)
     return LayoutRequest(tuple(out)), nodes
+
+
+def laid_out_by(node: Node, *, entering: set[int] | None = None) -> Node | None:
+    """The container whose layout measures `node` on the base (or among the items
+    entering flow in one pose, by node id): the nearest container above it, where the
+    item in the flow that holds it is `node` itself or a group (the stage measures a
+    group item as one box over its whole subtree, through equations and paths too);
+    else None."""
+    n = node
+    while n.parent is not None and n.parent.KIND not in _CONTAINERS:
+        n = n.parent
+    if n.parent is None:
+        return None
+    if n is not node and n.KIND != fb.NodeKind.Group:
+        return None  # the item is a text or equation, measured as itself, not over what is inside it
+    if entering is not None:
+        return n.parent if id(n) in entering else None
+    return n.parent if flowing(n) else None
 
 
 def out_of_flow(node: Node, subject: str) -> TypeError:
@@ -537,7 +566,13 @@ def layout_request(container) -> LayoutRequest:
     return _describe(chain(container)[-1])[0]
 
 
-# The last answer per root container: (provider, request, boxes). A tree asks again when
+class LayoutResult(NamedTuple):
+    boxes: tuple
+    # Node-local ink for text that the layout re-set, keyed by request slot.
+    text_ink: dict[int, tuple[float, float, float, float]]
+
+
+# The last answer per root container: (provider, request, result). A tree asks again when
 # its request differs (a member added or removed, an item's geometry edited) or the
 # provider changed. Held beside the handle, so neither a copy nor a pickle carries it.
 _SOLVED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -547,26 +582,48 @@ def solve(container, subject: str) -> dict[int, LayoutBox]:
     """The solved box of every node in `container`'s layout tree, by `id` of the core node,
     asked of the measure provider once per state of the tree. `subject` names what is read,
     for the message when there is no provider to ask."""
+    nodes, result = _solved(container, subject)
+    return {id(n): b for n, b in zip(nodes, result.boxes, strict=True)}
+
+
+def placed_ink(text):
+    """The first-baseline-local ink of text set again at its slot width.
+    Never overwrite its intrinsic ink: a different layout may undo the wrap."""
+    parent = owner_of(text)
+    if not is_container(parent):
+        return None
+    from .reach import width_reaches
+    if width_reaches(text) is None:
+        return None
+    nodes, result = _solved(parent, f"the ink of {label(text.node)}")
+    return result.text_ink.get(nodes.index(text.node))
+
+
+def _solved(container, subject):
     root = chain(container)[-1]
     request, nodes = _describe(root)
     try:
         provider = measure_provider()
     except MeasureProviderUnset:  # neither set nor registered: the refusal names the layout question
         provider = None
+    # A turned path's rest AABB alone is lossy. The daemon needs, and
+    # caches against, the actual wire with every contributing control.
+    prepare = getattr(provider, "_prepare_layout", None)
+    if prepare is not None:
+        request = prepare(request, nodes)
     cached = _SOLVED.get(root)
     if cached is not None and cached[0] is provider and cached[1] == request:
-        boxes = cached[2]
-    else:
-        boxes = _ask(provider, request, root, subject)
-        _SOLVED[root] = (provider, request, boxes)
-    return {id(n): b for n, b in zip(nodes, boxes, strict=True)}
+        return nodes, cached[2]
+    result = _ask(provider, request, root, subject)
+    _SOLVED[root] = (provider, request, result)
+    return nodes, result
 
 
-def _ask(provider, request: LayoutRequest, root, subject: str) -> tuple[LayoutBox, ...]:
+def _ask(provider, request, root, subject: str) -> LayoutResult:
     where = (f"reading {subject} asks the layout measurement of the finished container {label(root.node)} (a layout "
              "container: the build places its items), and ")
-    to_set = ("palladion.mobject.set_measure_provider(provider) (the daemon's measure once K9 wires a layout request "
-              "into it; palladion.layout.measure.RecordedLayout in tests)")
+    to_set = ("palladion.mobject.set_measure_provider(provider) (the daemon provider, or "
+              "palladion.layout.measure.RecordedLayout in tests)")
     if provider is None:
         raise TypeError(where + f"no measure provider is set: set one with {to_set} that answers "
                         "layout_boxes(request)")
@@ -574,11 +631,14 @@ def _ask(provider, request: LayoutRequest, root, subject: str) -> tuple[LayoutBo
     if not callable(ask):
         raise TypeError(where + f"the measure provider {type(provider).__name__} does not answer "
                         f"layout_boxes(request): set one that does with {to_set}")
-    answer = [LayoutBox(*(float(v) for v in b)) for b in ask(request)]
+    raw = ask(request)
+    if not isinstance(raw, LayoutResult):
+        raw = LayoutResult(raw, {})  # an ordinary boxes-only provider
+    answer = [LayoutBox(*(float(v) for v in b)) for b in raw.boxes]
     if len(answer) != len(request.nodes):
         raise ValueError(f"{label(root.node)}: the layout of {len(request.nodes)} nodes was answered with "
                          f"{len(answer)} box{'es' if len(answer) != 1 else ''}")
-    return tuple(answer)
+    return LayoutResult(tuple(answer), raw.text_ink)
 
 
 class RecordedLayout(RecordedBoxes):

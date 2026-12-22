@@ -156,12 +156,16 @@ TEST(ExprNode, RecordsTodaysThreePassesWithTheirDeclaredUsesAndPackedStreams) {
       auto a = dev->admit(dev->frameBudget(), u.reservation);
       ASSERT_TRUE(a.frame) << a.what;
       std::string error;
-      ASSERT_TRUE(prepare(*in.instance, 0, *a.frame, f.ic, &error)) << error;
+      regions::ProducerCounts n;
+      {
+        regions::CounterScope scope(&n);
+        ASSERT_TRUE(prepare(*in.instance, 0, *a.frame, f.ic, &error)) << error;
+      }
       // The CPU work packed today's job record and the leaves, then the tape or the constants.
       for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
         const gpu::SlotDecl& sd = u.graph.slots[s];
         if (sd.memory != gpu::Memory::Stream) continue;
-        const auto region = a.frame->stream(sd.key, sd.bytes);
+        const std::span<std::byte> region = a.frame->stream(sd.key, sd.bytes).bytes;
         ASSERT_GE(region.size(), sd.bytes);
         const std::string& label = u.labels.slots[s];
         if (label.find("input") != std::string::npos) {
@@ -187,10 +191,13 @@ TEST(ExprNode, RecordsTodaysThreePassesWithTheirDeclaredUsesAndPackedStreams) {
           EXPECT_EQ(leaf, 0.6f);
         }
       }
-      const Counters n = f.data->counters();
+      // Counted where the CPU work ran: two evaluations, and every byte written (each region is written whole here).
+      std::uint64_t streams = 0;
+      for (const gpu::SlotDecl& sd : u.graph.slots) streams += sd.memory == gpu::Memory::Stream ? sd.bytes : 0;
       EXPECT_EQ(n.tape_evaluations, ev == Evaluator::Tape ? 2u : 0u);
       EXPECT_EQ(n.kernel_evaluations, ev == Evaluator::Kernel ? 2u : 0u);
-      EXPECT_GT(n.expr_stream_bytes, 2u * 64u);
+      EXPECT_EQ(n.expr_stream_bytes, streams);
+      EXPECT_GT(n.expr_prepare_ns, 0u);
       auto rec = dev->record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
       ASSERT_TRUE(record(*in.instance, 0, *rec, *dev, f.ic, &error)) << error;
@@ -451,16 +458,17 @@ TEST(ExprNode, AHeldSurfaceIsEvaluatedOnceAcrossFrames) {
   LocalResolver store(*dev, dev->derivedBudget());
   store.policy = [](const ProductRequest&) { return Answer::Publish; };
   const auto reg = tape_registry();
-  std::uint64_t evaluations[2] = {};
   for (int frame = 0; frame < 2; ++frame) {
     FrameSetup f(*dev, reg, w.d, w.pkg, w.res, 1, Answer::Publish, {}, {}, &store);
     ASSERT_TRUE(f.error.empty()) << f.error;
+    regions::ProducerCounts n;
+    regions::CounterScope scope(&n);
     const Products got = run_frame(f);
     ASSERT_TRUE(got.error.empty()) << got.error;
-    evaluations[frame] = f.data->counters().tape_evaluations;
+    EXPECT_EQ(n.tape_evaluations, frame == 0 ? 1u : 0u);
+    EXPECT_EQ(n.expr_stream_bytes > 0, frame == 0);
+    EXPECT_EQ(n.expr_prepare_ns > 0, frame == 0);
   }
-  EXPECT_EQ(evaluations[0], 1u);
-  EXPECT_EQ(evaluations[1], 0u);
 }
 
 /// The first error of instantiating a frame of `cases` whose description is `d`, on a trace device.
@@ -525,12 +533,9 @@ TEST(ExprNode, ItsRefusalsAreByName) {
   }
 }
 
-// D21: N3's lowering reads the declaration. A fixture row whose whole pass is over dispatch_ns is cut into the fewest
-// chunks within it, each recorded as the rectangles it covers; one whose finest chunk is over it is refused on apple_tile
-// with a typed DispatchBound naming the evaluate pass, and only reported on vulkan_core.
-// A dispatch lasts at least as long as its deepest thread (kDepth): a tape deep enough that one dispatch alone is over
-// apple_tile's default bound is refused at its finest chunk by name, under the table's own row; the same surface under
-// Kernel, whose depth is cheap, is admitted.
+// A dispatch lasts at least as long as its deepest thread (kDepth): a tape deep enough that one dispatch alone is past
+// apple_tile's hard ceiling (hard_dispatch_ns) is refused at its finest chunk by name, under the table's own row; the
+// same surface under Kernel, whose depth is cheap, is admitted.
 TEST(ExprNode, ADeepTapeIsRefusedAtItsFinestChunk) {
   using E = pe::Builder::E;
   pe::Builder b;
@@ -588,6 +593,10 @@ TEST(ExprNode, ATapeUnderTheBoundInOneDispatchIsAdmitted) {
   EXPECT_TRUE(in.instance) << in.error;
 }
 
+// D21: N3's lowering reads the declaration. A fixture row whose whole pass is over dispatch_ns is cut into the fewest
+// chunks within it, each recorded as one dispatch of its units; one whose finest chunk is over it is lowered there, a
+// unit a chunk, and reported; past apple_tile's hard ceiling it is refused with a typed DispatchBound naming the
+// evaluate pass.
 TEST(ExprNode, TheLoweringReadsTheDeclaration) {
   const auto orders = two_orders();
   World w({orders[0]});  // 24 x 16, one step: 6 groups, and one seam group
@@ -618,25 +627,32 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
       EXPECT_EQ(units[1], 7u);
       EXPECT_EQ(units[2], 7u);
     }
-    {
+    // One evaluate unit over the bound: under the class's hard ceiling each unit is an over-bound chunk of its own,
+    // counted and reported; past the ceiling apple_tile refuses the frame by name, and vulkan_core, which has none, does
+    // not.
+    const std::uint64_t ceiling_ps = hard_dispatch_ns(DeviceClass::AppleTile) * 1000;
+    for (const std::uint64_t unit_ps : {std::uint64_t(2'000'000), ceiling_ps + 1'000'000}) {
+      const bool past = unit_ps > ceiling_ps;
+      SCOPED_TRACE(past ? "past the ceiling" : "over the bound");
       Options o;
       Coefficients c;
       c.name = "over the bound at its finest chunk";
-      c.group_fs[0] = Coefficients::Fs::fs(2'000'000'000);
+      c.group_fs[0] = Coefficients::Fs::fs(unit_ps * 1000);
       o.coefficients = c;
       FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 1, Answer::Keep, {}, tuning);
       ASSERT_TRUE(f.error.empty()) << f.error;
       const Instantiated in = instantiate(f.ic);
-      if (cls == DeviceClass::AppleTile) {
+      if (past && cls == DeviceClass::AppleTile) {
         ASSERT_FALSE(in.instance);
         ASSERT_TRUE(in.refusal);
         EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound) << in.error;
         EXPECT_EQ(in.refusal->pass, 0u);  // the evaluate pass
-        EXPECT_EQ(in.refusal->estimate_ps, 2'000'000u);
-        EXPECT_EQ(in.refusal->bound_ps, 1'000'000u);
+        EXPECT_EQ(in.refusal->estimate_ps, unit_ps);
+        EXPECT_EQ(in.refusal->bound_ps, ceiling_ps);
         EXPECT_NE(in.error.find("expr.evaluate"), std::string::npos) << in.error;
       } else {
         ASSERT_TRUE(in.instance) << in.error;
+        EXPECT_EQ(in.instance->over_bound_chunks, 6u) << "evaluate's six units";
         bool reported = false;
         for (const std::string& r : in.instance->reports) reported |= r.find("expr.evaluate") != std::string::npos;
         EXPECT_TRUE(reported);
@@ -658,9 +674,11 @@ TEST(ExprNode, DrawsDifferingOnlyInASignedZeroAreTwoNodes) {
   ASSERT_EQ(f.data->nodes().size(), 2u);
   EXPECT_NE(std::bit_cast<std::uint32_t>(values_of(f.data->nodes()[0].params).domain[0]),
             std::bit_cast<std::uint32_t>(values_of(f.data->nodes()[1].params).domain[0]));
+  regions::ProducerCounts n;
+  regions::CounterScope scope(&n);
   const Products got = run_frame(f);
   ASSERT_TRUE(got.error.empty()) << got.error;
-  EXPECT_EQ(f.data->counters().tape_evaluations, 2u);
+  EXPECT_EQ(n.tape_evaluations, 2u);
 }
 
 // N3's guard over provisional figures: on apple_tile the plan lists the three expression passes as provisional, and

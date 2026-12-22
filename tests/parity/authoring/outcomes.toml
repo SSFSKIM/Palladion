@@ -151,7 +151,7 @@ text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 [ApplyComplexFunction]
 arrow = "builds"
 
-axes = {gap = "V5", why = "ApplyComplexFunction: <Axes> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the", saw = "NotImplementedError"}
+axes = "builds"
 
 brace = "builds"
 
@@ -159,11 +159,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "ApplyComplexFunction: <Flex> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the", saw = "NotImplementedError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-graph = {gap = "V5", why = "ApplyComplexFunction: <ParametricFunction> is not a VMobject, so Manim's apply_function maps its members' handles as poi", saw = "NotImplementedError"}
+graph = "builds"
 
-"grid layout" = {gap = "V5", why = "ApplyComplexFunction: <Grid> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the", saw = "NotImplementedError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -177,13 +177,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ApplyComplexFunction: <ParametricSurface> is not a VMobject, so Manim's apply_function maps its members' handles as poin", saw = "NotImplementedError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "ApplyComplexFunction: <InWorld> is not a VMobject, so Manim's apply_function maps its members' handles as points, where ", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [ApplyFunction]
@@ -303,7 +303,7 @@ text = {refused = "MANIM_IDIOM"}
 [ApplyPointwiseFunction]
 arrow = "builds"
 
-axes = {gap = "V5", why = "ApplyPointwiseFunction: <Axes> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+axes = "builds"
 
 brace = "builds"
 
@@ -311,11 +311,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "ApplyPointwiseFunction: <Flex> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-graph = {gap = "V5", why = "ApplyPointwiseFunction: <ParametricFunction> is not a VMobject, so Manim's apply_function maps its members' handles as p", saw = "NotImplementedError"}
+graph = "builds"
 
-"grid layout" = {gap = "V5", why = "ApplyPointwiseFunction: <Grid> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -329,13 +329,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ApplyPointwiseFunction: <ParametricSurface> is not a VMobject, so Manim's apply_function maps its members' handles as po", saw = "NotImplementedError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "ApplyPointwiseFunction: <InWorld> is not a VMobject, so Manim's apply_function maps its members' handles as points, wher", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [ApplyPointwiseFunctionToCenter]
@@ -801,7 +801,7 @@ axes = "builds"
 
 brace = {builds = "pixels"}
 
-dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+dashed = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 equation = {builds = "pixels"}
 
@@ -1443,7 +1443,7 @@ text = {refused = "MANIM_IDIOM"}
 [PhaseFlow]
 arrow = "builds"
 
-axes = {gap = "V5", why = "PhaseFlow: <Axes> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carri", saw = "NotImplementedError"}
+axes = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 brace = "builds"
 
@@ -1451,11 +1451,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "PhaseFlow: <Flex> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carri", saw = "NotImplementedError"}
+"flex layout" = {refused = "MANIM_FORM_UNSUPPORTED"}
 
-graph = {gap = "V5", why = "PhaseFlow: <ParametricFunction> is not a VMobject, so Manim's apply_function maps its members' handles as points, where ", saw = "NotImplementedError"}
+graph = {refused = "MANIM_FORM_UNSUPPORTED"}
 
-"grid layout" = {gap = "V5", why = "PhaseFlow: <Grid> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carri", saw = "NotImplementedError"}
+"grid layout" = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 group = "builds"
 
@@ -1469,13 +1469,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "PhaseFlow: <ParametricSurface> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+surface = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "PhaseFlow: <InWorld> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp ca", saw = "NotImplementedError"}
+"world group" = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 
 [RemoveTextLetterByLetter]
@@ -1789,7 +1789,7 @@ axes = "builds"
 
 brace = "builds"
 
-dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+dashed = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 equation = "builds"
 
@@ -1827,7 +1827,7 @@ axes = "builds"
 
 brace = "builds"
 
-dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+dashed = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 equation = "builds"
 
@@ -2087,41 +2087,41 @@ text = "builds"
 
 
 [Transform]
-arrow = {refused = "MANIM_IDIOM"}
+arrow = "builds"
 
-axes = {refused = "MANIM_IDIOM"}
+axes = "builds"
 
-brace = {refused = "MANIM_IDIOM"}
+brace = "builds"
 
-dashed = {refused = "MANIM_IDIOM"}
+dashed = "builds"
 
-equation = {refused = "MANIM_IDIOM"}
+equation = "builds"
 
-"flex layout" = {refused = "MANIM_IDIOM"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-graph = {refused = "MANIM_IDIOM"}
+graph = "builds"
 
-"grid layout" = {refused = "MANIM_IDIOM"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-group = {refused = "MANIM_IDIOM"}
+group = "builds"
 
-"group with text" = {refused = "MANIM_IDIOM"}
+"group with text" = "builds"
 
-letter = {refused = "MANIM_IDIOM"}
+letter = {refused = "MORPH_OWNED_SOURCE"}
 
-number = {refused = "MANIM_IDIOM"}
+number = "builds"
 
-part = {refused = "MANIM_IDIOM"}
+part = {refused = "MORPH_OWNED_SOURCE"}
 
-shape = {refused = "MANIM_IDIOM"}
+shape = "builds"
 
-surface = {refused = "MANIM_IDIOM"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
-table = {refused = "MANIM_IDIOM"}
+table = "builds"
 
-text = {refused = "MANIM_IDIOM"}
+text = "builds"
 
-"world group" = {refused = "MANIM_IDIOM"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [TransformFromCopy]
@@ -2209,7 +2209,7 @@ brace = {manim = "AssertionError"}
 
 dashed = {manim = "AssertionError"}
 
-equation = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+equation = "builds"
 
 "flex layout" = {manim = "AssertionError"}
 
@@ -2283,7 +2283,7 @@ axes = "builds"
 
 brace = "builds"
 
-dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+dashed = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 equation = "builds"
 
@@ -2359,7 +2359,7 @@ axes = "builds"
 
 brace = "builds"
 
-dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+dashed = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 equation = "builds"
 
@@ -2511,7 +2511,7 @@ axes = "builds"
 
 brace = {builds = "pixels"}
 
-dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+dashed = {refused = "MANIM_FORM_UNSUPPORTED"}
 
 equation = {builds = "pixels"}
 

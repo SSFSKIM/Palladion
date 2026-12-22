@@ -1,0 +1,146 @@
+{
+  "shots": [
+    {
+      "name": "gears",
+      "family": "math",
+      "project": "calcab-u3c01-chain-rule",
+      "asset_family": "typeset-shapes",
+      "split": "development",
+      "features": [
+        "gear-train",
+        "sustained-motion",
+        "equations",
+        "transform",
+        "holds"
+      ],
+      "frames": 1606,
+      "fps": 30,
+      "script": "perf/c11/library/gears/scene.py",
+      "inputs": {
+        "perf/c11/library/gears/scene.py": "074dd41c959ef6aaaa27cf06db732757e61e3842efe0b962caaa83f62688ac38"
+      },
+      "input_sha256": "519f73ac48a4f41e3437e259f810351f399c8ab852e1a2b186c8515294f69a84",
+      "edit": "spin",
+      "edit_sha256": "88454170021c25be8cd4efca8892b537662ac8087888d53518e17226f6c8e28c",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "8c5528e7a6cfadba3248a3ab81cc0dfe507d8077ffa8fbd2e51b61daf1010733",
+          "schema_version": 34,
+          "positions": 1606,
+          "nodes": {
+            "Group": 3,
+            "Equation": 16,
+            "Glyph": 74,
+            "Path2D": 86
+          },
+          "blobs": 0,
+          "key_digest": "7cd12d646bb87ea26803c3af03cd64f753631cf24d96b6c109ac18de7403cd18",
+          "distinct": 1340,
+          "runs": 1389
+        },
+        "edit": {
+          "package_hash": "fe9a39ebefe56811179b9fc518e239d223b0d474a443a86dcebee52a27e7b7df",
+          "schema_version": 34,
+          "positions": 1606,
+          "nodes": {
+            "Group": 3,
+            "Equation": 16,
+            "Glyph": 74,
+            "Path2D": 86
+          },
+          "blobs": 0,
+          "key_digest": "e6035dc748beeb67421fe23aa3a47c62b43d87c65b935cddbb255463cd6766eb",
+          "distinct": 1340,
+          "runs": 1389
+        },
+        "revision": {
+          "changed": 972,
+          "first": 634,
+          "last": 1605,
+          "shared_distinct": 420,
+          "new_distinct": 920
+        }
+      }
+    },
+    {
+      "name": "worked",
+      "family": "math",
+      "project": "calcab-u3c01-chain-rule",
+      "asset_family": "typeset-plots",
+      "split": "development",
+      "features": [
+        "equations",
+        "plots",
+        "dashes",
+        "flash",
+        "holds"
+      ],
+      "frames": 1800,
+      "fps": 30,
+      "script": "perf/c11/library/worked/scene.py",
+      "inputs": {
+        "perf/c11/library/worked/scene.py": "f673120f9e669d704afe8f8e1f200bad50cea28e88cd44eff24e5a0c7139e0d8"
+      },
+      "input_sha256": "1e7498479fcd370a27051e463d581f9a3307179cacd537a32f44144cb9b858ca",
+      "edit": "tag",
+      "edit_sha256": "6077fec1c3e2978f5393ddad2115882cc645194a4d241cd6a48014142534d17a",
+      "visual_match": null,
+      "cpu": {
+        "first": {
+          "package_hash": "b5036234592bc0724e4cc2e322a72888891f265420571f2da367078b3acf856e",
+          "schema_version": 34,
+          "positions": 1800,
+          "nodes": {
+            "Group": 3,
+            "Path2D": 28,
+            "Equation": 19,
+            "Glyph": 73
+          },
+          "blobs": 0,
+          "key_digest": "737f9fce396595b1ba9988514d436f9ee612191895b0f2e87a820bf5a5fc339f",
+          "distinct": 860,
+          "runs": 925
+        },
+        "edit": {
+          "package_hash": "85706e7fa1fa6da59fffcbf03df8ff932edc000f6aa7c3f0426d5966d9e19f13",
+          "schema_version": 34,
+          "positions": 1800,
+          "nodes": {
+            "Group": 3,
+            "Path2D": 28,
+            "Equation": 19,
+            "Glyph": 73
+          },
+          "blobs": 0,
+          "key_digest": "cc926fe3d003bc473c8ee8c7abcdf69b70f507d0e3a23f5b835f0801509b1186",
+          "distinct": 860,
+          "runs": 925
+        },
+        "revision": {
+          "changed": 373,
+          "first": 361,
+          "last": 733,
+          "shared_distinct": 737,
+          "new_distinct": 123
+        }
+      }
+    }
+  ],
+  "gaps": {},
+  "projects": 1,
+  "asset_families": 2,
+  "by_family": {
+    "math": 2
+  },
+  "positions": 3406,
+  "missing_families": [
+    "illustration",
+    "3d",
+    "cinematic",
+    "character",
+    "mixed",
+    "production"
+  ],
+  "provenance": "CPU inputs only; no rendering, visual match or delivery timing"
+}

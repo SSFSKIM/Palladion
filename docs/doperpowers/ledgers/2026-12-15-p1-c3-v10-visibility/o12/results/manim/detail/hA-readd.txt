@@ -1,0 +1,6 @@
+case hA-readd row equal frames rel 75 sdk 75 segs [((0, 75), (0, 75))]
+steps [['add', 0, 0], ['play', 0, 30], ['add', 30, 30], ['play', 30, 45], ['wait', 45, 75]]
+rel 30-74 sdk 30-74 (45 fr):
+   first BOX a 675.0px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[-3.000,+1.000,+2.000,+2.000]
+   last  BOX a 675.0px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[-3.000,+1.000,+2.000,+2.000]
+clock manim

@@ -14,17 +14,33 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 23 original timelines here cover **31,668 positions**, and the edits
+The 30 timelines cover **42,339 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The 17 origin groups and eight asset labels
+used by W-illus) visible. The 22 origin groups and nine asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
 certify fidelity.
 
+[Native replacements](native-cuts.md) preserve duration and edit, not
+necessarily every picture. Append `_native` to `area_scale`, `row_swap`,
+`standing_wave`, `recap`, `mvt`, `linearity`, `tangent`, `tetrahedron`
+or `projectile` in place of the original name.
+The historical limitations below refer to the original scores. The native
+row swap restores the white arc and the standing wave keeps arrowheads
+attached through the fades.
+
+The [opaque classroom](classroom/README.md) adds one artist-built set
+and a moving camera. The development subset now covers 26 timelines
+and 1,126.1 seconds. Keep earlier coverage fractions with the inventories
+they measured.
+
 ## What the edits exercise
+
+The [Noto Serif recording](../screen30/noto/README.md) covers both
+versions of the initial 23 shots. The table below is historical.
 
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
 (the two calculus panel shots and the 13 subsequent translations
@@ -72,8 +88,8 @@ the original *at the same position*. A new key can cover many positions.
   geometry, not arbitrary SVG filters, masks or gradients.
 - [The moving listener](physics/source.json) is a complete visual shot
   adapted from an existing AP Physics 2 lesson. All 115 tally increments
-  follow the reference. The visual track is silent and uses a substitute
-  face; neither source pixels nor audio are reproduced exactly.
+  follow the reference. The silent visual track uses Noto Serif at
+  the authored sizes. Ink extents are tested, not pixel identity.
 - [Cube Shell](cube_shell/scene.py) is the original C12 development lesson
   on 6³ − 5³ = 91 (generator blob `d31be965d`, private trial `3ec62bed0`).
   It places 216 translucent copies of one indexed cube. One second each:
@@ -89,7 +105,9 @@ but deliver silent visuals. See each script's docstring for the SDK
 refusals and the clock adaptations. Neither is a new holdout.
 
 - [Five-move recap](recap/source.json) exercises writing text, equations,
-  staggered placement and a group pulse. The substitute face is lighter.
+  staggered placement and a group pulse. Before Noto Serif the
+  substitute face was lighter. The following raster findings are
+  for that earlier build.
   The CPU display-list exporter cannot represent 40 pulse frames with
   fractional colour codes. These have direct CPU raster checks at 1080p,
   not exact-area comparisons. The pixel overlap with the movie is poor
@@ -127,7 +145,13 @@ Keep fidelity issues visible when picking shots:
   electron cloud in Python and samples its tables. [flask](flask/scene.py)
   bakes collisions and drives a trail from a segment pool, with a separate
   pass for the hit counter. Its chaotic simulation diverges between arm64
-  and x86-64; do not pool its pictures across architectures.
+  and x86-64; do not pool its pictures across architectures. The
+  hand-written He/CO₂ fade also accumulates rotation instead of resetting
+  from the initial group on every frame. C3's bake-admission comparison
+  against Manim CE 0.20.1 reported a 39.7 px discrepancy at frame 38 of
+  that fade. This port measures work, **not** visual parity. Replacing
+  the workaround changes the benchmark input; regenerate both packages
+  and frame-key streams before comparing new producer decisions.
 - [discs](discs/scene.py) uses unlit translucent surfaces, tubes for axes
   and projected strokes while the camera is stationary. No checkerboard;
   not a lighting reference. [formula](formula/scene.py) substitutes
@@ -146,6 +170,12 @@ Keep fidelity issues visible when picking shots:
   the originals freeze: the ball can reappear at the opposite end of the
   trajectory, and wave arrowheads can separate from their shafts. Use
   for workload pressure, not equal-picture comparisons with the movies.
+
+### Mixed camera and deformation
+
+[Volume](volume/README.md) adds 1,103 positions. Count the determinant
+origin once across Volume, area_scale and row_swap. The comparisons
+below predate this addition.
 
 ## How much would a retained picture help?
 
@@ -229,3 +259,15 @@ character acting, a lit math surface is not a cinematic environment, and
 a narrated example is not a continuous production. Keep a separate
 development row for each distinct source. Never count the same project's
 edited cuts as holdouts.
+
+## Unfiltered chapter sample
+
+[The chain rule](../panel/chain/README.md) adds two shots chosen without
+filtering for engine support. Its 3,406 positions count as one origin.
+It is development material, not a new holdout.
+
+[The science draw](../panel/science.md) adds three other origins and
+5,862 positions: an impulse derivation and cart, a thin-film optics
+lesson, and a compression experiment with reacting gas. The complete
+motion comparisons concern the originals. The revisions change force,
+line weight and reaction emphasis respectively.

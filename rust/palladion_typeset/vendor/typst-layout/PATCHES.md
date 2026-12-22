@@ -23,6 +23,42 @@ marked `Palladion:` in the source.
   thicknesses), the subscript alone moves down to close the gap, and if the superscript's
   bottom is then below `SuperscriptBottomMaxWithSubscript` (4/5 of the x-height), both
   move up by the difference. Typst moved the superscript first and split the rest.
+- **`src/math/scripts.rs`, `src/math/fragment/mod.rs`, `src/math/text.rs`, `src/lib.rs`,
+  `src/math/radical.rs`, `src/math/line.rs`: rules 18 and 13a on TeX's boxes.** TeX sizes the nucleus and the scripts by their
+  characters' TFM heights and depths, where Typst sizes a fragment by its glyphs' ink:
+  cmsy7's minus is 0.8333 pt deep with no ink below the baseline, so in `E_{21}^{-1}`
+  rule 18e did not fire and the scripts sat 0.015 and 0.019 em off. `tex_box` measures a
+  fragment's box from its frame, each glyph counting the box `TEX_GLYPH_BOX` gives (set by
+  the library that draws Computer Modern; unset, the ink), shapes their extent and a
+  frame that draws nothing its size, and rules 18a–e and 13a read it. `src/math/radical.rs`
+  and `src/math/line.rs` put the clearance TeX keeps beyond a radical's, an overline's and
+  an underline's rule into their frames as such an empty box. σ5 (the x-height) and θ come from the style's fonts (cmex7's θ in both script
+  styles, as amsmath sets it) instead of the MATH table's cmsy10 values, and the limit
+  spacings are cmex10's and cmex7's ξ9–ξ12. Rule 18a's test is TeX's: a nucleus is one
+  character unless it is a text-like frame of several glyphs that is not a number, or
+  draws a shape, or is an accent over several glyphs (`FrameFragment::is_tex_char`), so an
+  operator name, a text, an overline or a wide accent takes its box's height
+  less `sup_drop` and depth plus `sub_drop` (`\log_2` drops its 2 below the g).
+- **`src/math/radical.rs`, `src/math/accent.rs`, `src/math/line.rs`,
+  `src/math/fragment/glyph.rs`, `src/math/fragment/mod.rs`, `src/lib.rs`: rules 9 to 12
+  on TeX's boxes and characters.** `TEX_GLYPH_CHAR` (set beside `TEX_GLYPH_BOX`) gives
+  the Computer Modern character a glyph is drawn as: its TFM width, italic correction,
+  height and depth, where its reference point sits in the glyph, and its skew (its kern
+  with its font's skew character). A radical (rule 11) measures the radicand by
+  `tex_box`, takes the clearance φ (θ + σ5/4 in display style, θ + θ/4 otherwise) and θ
+  from the style's fonts, chooses the first sign of TeX's chain whose TFM height plus
+  depth covers h + d + φ + θ (the face's 1.4 em size, which TeX lacks, is skipped; above
+  3 em, cmex10's recipe in whole repeats), widens φ by half of what the sign's depth
+  exceeds, and sets the rule the sign's TFM height thick on the sign's reference point;
+  an index follows amsmath's `\root` (5 mu, the index raised by 0.6 of the radical box's
+  height less its depth, back 10 mu), where Typst added the index's depth and kept the
+  sign from hanging left. An accent (rule 12) drawn as a Computer Modern character is
+  centred by boxes and moved by the base's skew (tex.web §741), and its box sits on the
+  base's TeX height less min(h, x-height), the accent font's x-height (`TexChar`); Typst centred the faces' attachment points
+  and set it by ink and AccentBaseHeight. An overline (rule 9) sets its rule 3θ above
+  the base's TeX height, an underline (rule 10) 3θ below its TeX depth, across the
+  base's whole width, θ being the style's; Typst read the ink and the MATH table and cut
+  an underline short by the base's italic correction.
 - **`src/math/scripts.rs`: the italic correction and `\scriptspace` (rules 17 and 18;
   tex.web §752, §749, §756).** A character nucleus carries its italic correction δ into
   its width only when no subscript follows, and an operator whose scripts are not limits
@@ -83,5 +119,19 @@ marked `Palladion:` in the source.
   and the loop then added repeats until rounding went its way (38 repeats of a part where
   10 suffice). The loop now also stops when `ratio < 1.0`. The assembly's extent is the
   same; it has fewer, less overlapped parts.
+
+- **`src/math/run.rs`, `src/math/table.rs`: a skip below a row.** A row that holds
+  `metadata(("pldn-rowskip", len))` stacks `len` lower than the rows after it: in a
+  multiline equation its stacking depth grows by it (`row_skip`, `layout_multiline`), in a
+  matrix or `cases` table its row's depth does. The library's emitter writes one for
+  amsmath's `\\[len]` where amsmath adds `\noalign{\vskip len}`; Typst has no per-row
+  gap. Without such an item layout is unchanged.
+
+- **`src/math/cancel.rs`: a cancel's lines before its body.** `layout_cancel` pushed the
+  line (and `xcancel`'s second) after the body's items; cancel.sty's `\cancel`, `\bcancel`
+  and `\xcancel` set an `\ooalign` whose rows are the slashes, then the body, so TeX ships
+  the lines out first. The lines now go into a frame of their own, prepended to the body's.
+  They are drawn over the body, where Palladion's glyph order (`palladion.glyphs.structure`)
+  keeps the library's order of items; the place and size of every line are unchanged.
 
 These apply whatever math font is set; Palladion Math is the only one the library links.

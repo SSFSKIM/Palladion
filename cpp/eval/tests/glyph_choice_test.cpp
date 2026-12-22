@@ -1,6 +1,6 @@
 // A Glyph's alternates and its Choice (C3 AD9, V1): what the build refuses of the selecting value.
 // Choice on any other node kind; a Choice that varies with time on a glyph whose geometry a warp
-// writes; a constant Choice that selects no item. The pick itself is the evaluator's (stage 2).
+// writes; a constant Choice outside the item range other than -1. The pick itself is the evaluator's (stage 2).
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -62,7 +62,7 @@ ir::Diagnostics choices(Package& s) {
   const S::ScenePackage& pkg = s.pack();
   const Graph graph = from_schema(pkg.composition()->expr());
   std::string error;
-  const auto own = validate(graph, std::uint32_t(s.pkg->runtime_inputs.size()), error);
+  const auto own = validate(graph, error);
   EXPECT_TRUE(!own.empty() || graph.nodes.empty()) << error;
   ir::Diagnostics d;
   const auto through = facts_through_reads(pkg, graph, own, d);
@@ -178,9 +178,9 @@ TEST(GlyphChoice, ThatVariesWithTimeUnderAWarpIsRefused) {
 }
 
 TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
-  enum Form { ConstantUnderAWarp, RuntimeInputUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph };
+  enum Form { ConstantUnderAWarp, ExpressionUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph };
   for (Form form :
-       {ConstantUnderAWarp, RuntimeInputUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph}) {
+       {ConstantUnderAWarp, ExpressionUnderAWarp, UnsetUnderAWarp, TimeWithoutAWarp, WarpOfAnotherGlyph}) {
     SCOPED_TRACE(int(form));
     Choosing c;
     switch (form) {
@@ -188,9 +188,9 @@ TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
         c.warp(c.iv);
         c.s.base(c.glyph, P::Choice, constant({1}));
         break;
-      case RuntimeInputUnderAWarp:
+      case ExpressionUnderAWarp:
         c.warp(c.iv);
-        c.s.base(c.glyph, P::Choice, expr({c.s.slider("digit").id}));
+        c.s.base(c.glyph, P::Choice, expr({(c.s.b.constant(1) + 0.0).id}));
         break;
       case UnsetUnderAWarp: c.warp(c.iv); break;
       case TimeWithoutAWarp: c.s.tween(c.glyph, P::Choice, c.iv, constant({0}), constant({2})); break;
@@ -211,7 +211,7 @@ TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
 
 // ------------------------------------------------------------------ a constant
 
-TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
+TEST(GlyphChoice, AConstantMustSelectAnItemOrExplicitlySelectEmpty) {
   const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
   struct Case {
     double v;
@@ -220,7 +220,8 @@ TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
   };
   const Case cases[] = {
       {0, 0, false}, {0, 2, false}, {1, 2, false}, {2, 2, false}, {-0.0, 2, false},
-      {1, 0, true},  {3, 2, true},  {-1, 2, true}, {1.5, 2, true}, {nan, 2, true}, {inf, 2, true}, {-inf, 2, true},
+      {-1, 0, false}, {-1, 2, false}, {-2, 2, true}, {-0.5, 2, true},
+      {1, 0, true},  {3, 2, true},  {1.5, 2, true}, {nan, 2, true}, {inf, 2, true}, {-inf, 2, true},
   };
   for (const Case& k : cases)
     for (bool expression : {false, true}) {
@@ -236,7 +237,7 @@ TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
       if (k.refused)
         EXPECT_TRUE(has(d, ("an integer from 0 to " + std::to_string(k.alternates)).c_str())) << messages(d);
     }
-  // Not constant: a value tracked over time, or given by a runtime input, is the empty choice where
+  // Not constant: a value tracked over time, or an expression of time, is the empty choice where
   // it selects nothing, and no refusal.
   {
     Choosing c;
@@ -246,7 +247,7 @@ TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
   }
   {
     Choosing c;
-    c.s.base(c.glyph, P::Choice, expr({(c.s.slider("digit") - 7.5).id}));
+    c.s.base(c.glyph, P::Choice, expr({(c.s.b.time() - 7.5).id}));
     EXPECT_FALSE(has(choices(c.s), kConstant));
   }
 }

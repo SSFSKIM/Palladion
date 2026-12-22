@@ -1,7 +1,7 @@
 // D21's expression half without a GPU: every cut covers each workgroup of each logical dispatch exactly once, fused as
 // one dispatch a chunk (its workgroups the chunk's units, kFold wide), separate as few rectangles as the chunk needs
-// (one inside a step, at most three across steps per grid), and the bound refuses by name only where its finest chunk
-// is over it.
+// (one inside a step, at most three across steps per grid), and only a finest chunk past the class's hard
+// ceiling is refused, by name.
 #include <gtest/gtest.h>
 
 #include <fstream>

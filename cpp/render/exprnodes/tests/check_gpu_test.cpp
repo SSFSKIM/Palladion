@@ -679,10 +679,11 @@ TEST_F(Check, TwoOrdersAndReuseAcrossFrames) {
       FrameSetup f(*dev_, reg, two->frames[0], two->package, *two->res, 1, Answer::Publish, warmed, {},
                    frame == 2 ? nullptr : &store);
       ASSERT_TRUE(f.error.empty()) << f.error;
+      regions::ProducerCounts n;
+      regions::CounterScope scope(&n);
       const Products got = run_frame(f);
       ASSERT_TRUE(got.error.empty()) << got.error;
       ASSERT_EQ(got.words.size(), 2u);
-      const Counters n = f.data->counters();
       const std::uint64_t evaluated = ev == Evaluator::Tape ? n.tape_evaluations : n.kernel_evaluations;
       // Frame 0 evaluates both; frame 1 reads both from the store; frame 2 (a store of its own) evaluates afresh.
       EXPECT_EQ(evaluated, frame == 1 ? 0u : 2u) << "frame " << frame;
@@ -1529,9 +1530,9 @@ TEST_F(Check, CalibrateStampFree) {
       std::string error;
       const check::SubmissionArm a = aw->submission_arm(separate, error);
       EXPECT_EQ(error, "") << "the submission pair";
-      std::printf("calibrate-expr submission-pair segments=2 submissions=%u answered=%d wall_including_filler_ns=%llu "
+      std::printf("calibrate-expr submission-pair segments=2 submissions=%u waits=%llu wall_including_filler_ns=%llu "
                   "handover_sum_ns=%llu empty_sum_ns=%llu work_sum_ns=%llu (reported, never fitted)\n",
-                  a.submissions, a.answered ? 1 : 0, (unsigned long long)a.wall_ns,
+                  a.submissions, (unsigned long long)a.waits, (unsigned long long)a.wall_ns,
                   (unsigned long long)a.sums.handover_ns, (unsigned long long)a.sums.empty_ns,
                   (unsigned long long)a.sums.work_ns);
     }

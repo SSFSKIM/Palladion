@@ -207,7 +207,7 @@ def test_two_builds(tmp_path, runtime):  # noqa: F811
 def two_narrations(script: Path, store: BlobStore, *, extra: bool = True, cue_always: bool = False, tex: bool = False):
     """`narrating`'s scene, with a second speech request (never materialized) when `extra`, the
     square cued on the narration whatever its binding when `cue_always`, and an external-TeX
-    equation (refused at the hand-over) when `tex`."""
+    equation with a malformed preamble (refused at the hand-over) when `tex`."""
     from palladion.tex import MathTex
 
     s = Scene(fps=30)
@@ -220,7 +220,7 @@ def two_narrations(script: Path, store: BlobStore, *, extra: bool = True, cue_al
     if n.bound or cue_always:
         items.append(FadeIn(sq).at(n.cue("signature")))
     if tex:
-        s.add(MathTex("x", engine="tex", key="eq"))
+        s.add(MathTex("x", engine="tex", tex_template=r"\begin{document}", key="eq"))
     s.timeline = Parallel(*items)
     return s, n
 
@@ -328,3 +328,74 @@ def test_a_blob_root_that_changes_no_binding_builds(tmp_path, recorder):
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
     assert recorder and "blob_root_error" not in report(out)
+
+
+def test_what_a_scene_classs_construct_declares_reaches_the_manifest(tmp_path, recorder):
+    """Manim's body of a scene (`construct`) runs before the run reads the scene's requests:
+    a narration and an image it declares are in the manifest, and the unbound narration
+    stops the run as one declared at module level does."""
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    store = BlobStore(tmp_path / "blobs")
+
+    class Narrated(Scene):
+        def construct(self):
+            self.lock_dir, self.blob_store = script.with_name(script.stem + ".lock"), store
+            self.narrate("narr/seams", TEXT, key="narration", **SPEC)
+            self.image("gen/still", "a still", model="openai/gpt-image-2.6-flare")
+            self.play(FadeIn(Square(side_length=1.0, key="sq")))
+
+    out = tmp_path / "out"
+    assert runner.run(Narrated(fps=30), ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    m = load_manifest(out / "requests.json")
+    assert sorted(r["id"] for r in m["requests"]) == ["gen/still", "narr/seams"]
+    assert report(out)["unbound"] == ["narr/seams"] and not recorder
+
+
+def test_a_first_runs_speech_length_read_leaves_its_request_and_no_earlier_manifest(tmp_path, recorder):
+    """A body that reads its narration's length (`self.wait(n.duration)`) before the speech is
+    materialized stops there, with the unbound status; the manifest of what it declared is
+    written first (`complete` false), so materializing it and running again binds the length,
+    and an earlier run's manifest is never what is left."""
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    store = BlobStore(tmp_path / "blobs")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text('{"stale": true}')  # an earlier run's
+
+    class Paced(Scene):
+        def construct(self):
+            self.lock_dir, self.blob_store = script.with_name(script.stem + ".lock"), store
+            n = self.narrate("narr/seams", TEXT, key="narration", **SPEC)
+            self.wait(n.duration)
+
+    assert runner.run(Paced(fps=30), ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    m = load_manifest(out / "requests.json")
+    assert [r["id"] for r in m["requests"]] == ["narr/seams"]
+    r = report(out)
+    assert r["requests"]["ids"] == ["narr/seams"] and r["requests"]["complete"] is False
+    assert r["diagnostic"]["code"] == "UNMATERIALIZED_SPEECH_DURATION" and not recorder
+
+
+def test_a_second_run_of_a_scene_whose_body_raised_is_refused_before_its_requests_are_published(tmp_path, recorder):
+    """A scene instance whose body raised holds only what it did before the raise: a second
+    run of it is refused (CONSTRUCT_INCOMPLETE) before its requests are written as complete,
+    and the manifest it leaves says it is not (`complete` false)."""
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    store = BlobStore(tmp_path / "blobs")
+    out = tmp_path / "out"
+
+    class Paced(Scene):
+        def construct(self):
+            self.lock_dir, self.blob_store = script.with_name(script.stem + ".lock"), store
+            n = self.narrate("narr/seams", TEXT, key="narration", **SPEC)
+            self.wait(n.duration)
+
+    s = Paced(fps=30)
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_ERROR
+    r = report(out)
+    assert r["diagnostic"]["code"] == "CONSTRUCT_INCOMPLETE" and r["requests"]["complete"] is False, r
+    assert load_manifest(out / "requests.json")["requests"] and not recorder

@@ -51,10 +51,71 @@ from fractions import Fraction
 
 from palladion.compat import idioms
 from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
+from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 
+_IN_CALL = False
+_stepping.register(globals())
 
-class TimePoint:
+
+def _refuse_played_edit() -> None:
+    raise DiagnosticError("PLAY_SCRIPT_EDIT",
+                          "Scene.play has already used this item to answer pose reads.", *call_site())
+
+
+def _list_edit(method):
+    def guarded(self, *args, **kwargs):
+        _guard_score(f"timeline list ({method.__name__})")
+        if self._played:
+            _refuse_played_edit()
+        return method(self, *args, **kwargs)
+
+    return guarded
+
+
+class _ScoreList(list):
+    """Public score lists, including aliases saved before play or before a bake."""
+
+    # A copy is a plain list, not another alias to the score. In particular
+    # the updater tracer can probe copyability without replaying guarded writes.
+    __copy__ = list.copy
+
+    def __deepcopy__(self, memo):
+        detached = memo[id(self)] = []
+        detached.extend(_copy.deepcopy(item, memo) for item in self)
+        return detached
+
+    _played = False
+    __setitem__ = _list_edit(list.__setitem__)
+    __delitem__ = _list_edit(list.__delitem__)
+    __iadd__ = _list_edit(list.__iadd__)
+    __imul__ = _list_edit(list.__imul__)
+    append = _list_edit(list.append)
+    extend = _list_edit(list.extend)
+    insert = _list_edit(list.insert)
+    remove = _list_edit(list.remove)
+    pop = _list_edit(list.pop)
+    clear = _list_edit(list.clear)
+    reverse = _list_edit(list.reverse)
+    sort = _list_edit(list.sort)
+
+
+class _Anchor:
+    """Reading a new anchor is harmless; editing one retained by .at/.until is not."""
+
+    def __setattr__(self, name, value):
+        if name in self.__dict__:
+            _guard_score(f"{type(self).__name__}.{name}")
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        _guard_score(f"{type(self).__name__}.{name}")
+        super().__delattr__(name)
+
+
+class TimePoint(_Anchor):
     """The start or end of a timeline item, to anchor another item to."""
 
     def __init__(self, item, which: str):
@@ -97,13 +158,86 @@ def _point(point, item, what: str):
     return point
 
 
+def _stamping(init):
+    """`init` that gives the item its place in the making order when the outermost
+    constructor of that item returns (`Item`)."""
+
+    @functools.wraps(init)
+    def __init__(self, /, *args, **kwargs):  # `self` positional-only: a keyword may be named "self" (`**extra`)
+        if _IN_CALL and (call := _stepping.CALL.get()) is not None:
+            call.refuse_item(self)  # before even the subclass's own constructor runs
+        if _stepping.TRACING.traces:
+            _guard_score(f"the timeline by making a {type(self).__name__}")
+        d = self.__dict__
+        outer = not d.get("_making")
+        if outer:
+            d["_making"] = True
+        try:
+            init(self, *args, **kwargs)
+        finally:
+            if outer:
+                d.pop("_making", None)
+        if outer:
+            from palladion.mobject import edits
+            from palladion.mobject.plain_reads import SEQ
+
+            d["_made_seq"] = next(SEQ)
+            edits.snapshot(self)
+
+    __init__._stamps = True
+    return __init__
+
+
+_SCORE_LISTS = ("items", "animations", "timings")
+
+
 class Item:
-    """A node of the timeline tree: an animation, a narration, or a group."""
+    """A node of the timeline tree: an animation, a narration, or a group. Each takes its
+    place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
+    its construction ends, so an edit its own constructor makes is before it."""
+
+    def _guard_recording(self, name: str) -> None:
+        _guard_score(f"{type(self).__name__}.{name}")
+        if "_play_site" in self.__dict__:
+            _refuse_played_edit()
+
+    def _mark_played(self, site) -> None:
+        # Freeze in place: a saved list or bound list method is still this score's.
+        self._play_site = site
+        for name in _SCORE_LISTS:
+            values = self.__dict__.get(name)
+            if isinstance(values, _ScoreList):
+                values._played = True
+
+    def _guard_write(self, name):
+        if _IN_CALL or _stepping.TRACING.traces:
+            _guard_score(f"{type(self).__name__}.{name.lstrip('_')}")
+        # Every public parameter can affect the pose already replayed by
+        # ScriptState. The anchors are the private storage of at()/until().
+        # Compile-local results and projected operands go directly in vars(item).
+        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until")):
+            _refuse_played_edit()
+
+    def __setattr__(self, name, value):
+        self._guard_write(name)
+        if name in _SCORE_LISTS and isinstance(value, list) and not isinstance(value, _ScoreList):
+            value = _ScoreList(value)
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        self._guard_write(name)
+        super().__delattr__(name)
 
     def __init__(self):
         self._at = None
         self._until = None
         self.site = call_site()
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        init = cls.__dict__.get("__init__")
+        if init is not None and not getattr(init, "_stamps", False):
+            cls.__init__ = _stamping(init)
 
     def _prepare(self) -> None:
         """Asked of every item at the hand-over, after the scene's tree is settled and
@@ -167,6 +301,7 @@ class Item:
         if id(self) in made:  # reached twice (a wrapper's own copy of what it holds): one copy
             return made[id(self)]
         new = _copy.copy(self)
+        new.__dict__.pop("_play_site", None)  # the copy has not played
         new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
         made[id(self)] = new
         held = self._stands_for()
@@ -259,6 +394,12 @@ class Change:
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
+    # Preserve a conflict hidden by a group's single clip. The compiler lets
+    # more specific checks (e.g. two reveals) give their own remedies first.
+    conflict: DiagnosticError | None = None
+    # A recorded absolute target at full eased progress. Unlike the
+    # interpolant, it doesn't require a known outgoing value at the cut.
+    destination: tuple | None = None
 
 
 class Animation(Item):
@@ -281,11 +422,18 @@ class Animation(Item):
     # changes are composed into its group's one clip (its progress is the group's, mapped).
     during = None
 
-    # Manim's: while it plays, the properties of its subjects' families that follow an
-    # expression stop following it (an AnimationGroup: for the whole group). False where
-    # Manim's class sets it so (UpdateFromFunc, ChangingDecimal, MoveAlongPath, ...): such
-    # an animation releases nothing (AD7; the lowering is V1's `Clip.release`).
+    # The class default is for stepped updaters, the historical clock and whether a
+    # writer may temporarily override a binding. Holding *other* bindings requires
+    # an explicit request on the instance (see _expression_hold_roots).
     suspend_mobject_updating = True
+
+    # A placement effect (e.g. the compensating translation of a scale about the
+    # centre) can travel with a follower instead of replacing its trajectory.
+    _translation_offset = False
+
+    def _local_translation(self, node) -> bool:
+        """Whether this writer supplies a displacement from the subject's own pose."""
+        return self._translation_offset
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
@@ -326,6 +474,7 @@ class Animation(Item):
 
     @classmethod
     def set_default(cls, **kwargs) -> None:
+        _guard_score(f"{cls.__name__}.set_default")
         if kwargs:
             cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
         else:
@@ -442,6 +591,12 @@ class Animation(Item):
         each lagged group and each of its members, in authored order. Does nothing by
         default."""
 
+    def _check_placed(self, compiler) -> None:
+        """Asked by the compile once presence has placed every node, on the tree the wire
+        writes (after `never_on_screen`): what this animation refuses about where its
+        nodes are it refuses here, raising at its own line. Asked as `_check` is. Does
+        nothing by default."""
+
     def _write_clips(self, compiler, interval) -> None:
         """Writes this animation's clips that are not changes of a property (a warp:
         `compiler.warp(node, fn, during=interval)`) over `interval`, its own, on which its
@@ -458,12 +613,20 @@ class Animation(Item):
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
         the start (AD7), then its own clips (`_write_clips`)."""
-        for c in self.changes():
+        changes = self.changes()
+        record = getattr(compiler, "_record_changes", None)
+        if record is not None:
+            record(self, changes)
+        for c in changes:
             compiler.change(c, interval)
         self._write_clips(compiler, interval)
 
     def _handles(self) -> list:
         return list(self.mobjects)
+
+    def _expression_hold_roots(self) -> list:
+        """Subjects whose otherwise unwritten expressions are explicitly held."""
+        return self._suspends_nodes() if self.__dict__.get("suspend_mobject_updating") else []
 
     def _suspends_nodes(self) -> list:
         """The nodes whose followed properties this animation suspends while it plays
@@ -543,6 +706,7 @@ def _stand_in(item, held):
     """A copy of `held` in `item`'s place: its length, anchors, key and line, and the rate
     function it gives (`Item._stand_in_rate`)."""
     stand = _copy.copy(held)
+    stand.__dict__.pop("_play_site", None)  # a compile-local copy receives the wrapper's timing
     stand._copy_of = held  # its provenance (`Compiler._owned_by`)
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
@@ -556,7 +720,9 @@ def _stand_in(item, held):
 
 
 def _handles_only(mobjects, what: str) -> None:
+    """Refuses what is not a handle; an item names the handles it is given (`edits.name`)."""
     from palladion.core import Node
+    from palladion.mobject.edits import name
     from palladion.mobject.handle import Mobject
 
     for m in mobjects:
@@ -564,14 +730,19 @@ def _handles_only(mobjects, what: str) -> None:
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+    name(mobjects)
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
 idioms.install(Animation, "Animation")
 
 
+class _WaitConditionRefused(DiagnosticError, TypeError):
+    """A Python predicate cannot control playback of a closed package."""
+
+
 class Wait(Animation):
-    """Manim's fixed hold: nothing changes for `run_time` seconds.
+    """Advance by `run_time` seconds. Live expressions keep evaluating.
 
     `frozen_frame` is Manim's argument with Manim's meaning (`Wait`'s, which
     `Scene.pause` passes as True): None leaves it to Manim's static test (no time-based
@@ -581,7 +752,12 @@ class Wait(Animation):
     (`Compiler.static`); beside other animations it has none, as in Manim. Under the
     default clock the compile refuses it, naming the option."""
 
-    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None):
+    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None,
+                 stop_condition=None):
+        if stop_condition is not None:
+            file, line = call_site()
+            raise _WaitConditionRefused("MANIM_IDIOM", f"`Wait(stop_condition=...)`: {idioms.row('top', 'Wait').form}.",
+                                        file, line)
         if frozen_frame is not None and not isinstance(frozen_frame, bool):
             raise TypeError(f"Wait(frozen_frame={frozen_frame!r}): True, False or None")
         super().__init__(run_time=run_time, rate_func=linear, key=key)
@@ -599,7 +775,9 @@ class Hold(Animation):
 
 
 class _Group(Item):
-    def __init__(self, *items):
+    def __init__(self, *items, **manim_kwargs):
+        if manim_kwargs:
+            _refuse_group_arguments(type(self).__name__, manim_kwargs)
         super().__init__()
         self.items: list[Item] = []
         self._sites: list = []  # where each item was placed: the group's line, or its .add()'s
@@ -619,6 +797,7 @@ class _Group(Item):
 
     def add(self, *items):
         """Appends `items`; returns the group."""
+        _guard_score(f"{type(self).__name__}.add")
         for it in items:
             if not isinstance(it, Item):
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
@@ -628,6 +807,46 @@ class _Group(Item):
         for it in items:
             _take_tree(it)
         return self
+
+
+class GroupArgumentRefused(DiagnosticError, TypeError):
+    """Manim's play-level arguments given to a `Sequential` or `Parallel` (MANIM_IDIOM); a
+    TypeError too, as any keyword the group does not take."""
+
+
+# What each timeline group is in Manim's vocabulary: the animation group that takes the arguments.
+_GROUP_FORMS = {"Parallel": "AnimationGroup", "Sequential": "Succession"}
+
+
+def _refuse_group_arguments(name: str, kwargs: dict) -> None:
+    """`Parallel(a, b, run_time=2)`: Manim's `play(a, b, run_time=2)` gives every animation of the
+    play that run time; a timeline group takes no arguments. Its animation-group form scales its
+    members (Manim's `AnimationGroup`: the group's run time over the members' own timings)."""
+    known = ("run_time", "rate_func", "lag_ratio")
+    unknown = sorted(k for k in kwargs if k not in known)
+    if unknown:
+        raise TypeError(f"{name}() got unexpected keyword argument(s) {unknown}: it takes animations and groups only")
+
+    def shown(k):
+        v = kwargs[k]
+        return getattr(v, "__name__", None) or repr(v) if k == "rate_func" else repr(v)
+
+    given = ", ".join(f"{k}={shown(k)}" for k in known if k in kwargs)
+    if name == "Parallel":
+        why = (f"a timeline group takes no arguments, and Manim's `play(a, b, {given})`, which it stands for, gives "
+               "each animation of the play those arguments")
+        own = f"`Parallel(FadeIn(a, {given}), FadeIn(b, {given}))`"
+        plays = "together"
+    else:
+        why = "a timeline group takes no arguments: each item keeps its own run time and rate function"
+        own = f"`Sequential(FadeIn(a, {given}), FadeIn(b, {given}))`"
+        plays = "one after another"
+    group = _GROUP_FORMS[name]
+    file, line = call_site()
+    raise GroupArgumentRefused(
+        "MANIM_IDIOM",
+        f"`{name}(..., {given})`: {why}. Write `{group}(..., {given})`, Manim's group that plays its animations "
+        f"{plays} and scales their timings to its run time, or give each animation its own: {own}", file, line)
 
 
 def _take_tree(item: Item) -> None:

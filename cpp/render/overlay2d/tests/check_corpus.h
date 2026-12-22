@@ -213,6 +213,13 @@ std::string grid_shape(const Work& w, bool complex) {
   return grid(l.tiles, w.tiles_per_group).y > 1 ? "2" : "1";
 }
 
+/// The fused form's uncut dispatch (node.h's ResolveForm::Fused): both lists' groups on one grid, 1 or 2 rows by their sum, so
+/// a frame whose complex groups start on the grid's second row is its own class.
+std::string fused_grid_shape(const Work& w) {
+  const std::uint64_t groups = std::uint64_t(w.simple.groups) + w.complex.groups;
+  return groups == 0 ? "-" : groups > 65535 ? "2" : "1";
+}
+
 /// The composite variants today's FrameRenderer records for `d` at `steps` shutter steps (frame.cpp's step_kind: one
 /// step, one[_entity]; several, run_entity or run at step 0, run in the middle, last at the end; 3d where the frame
 /// has 3D), each marked "+o" where the composite has an overlay to read and "-o" where it has none. Today's GpuResolve
@@ -276,7 +283,8 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
     // Forced to the finest chunk, a list records one dispatch per workgroup.
     const auto chunks = [&](bool complex) { return std::size_t(complex ? sec->work.complex.groups : sec->work.simple.groups); };
     sections.push_back(std::string(sec->strips.commands.empty() ? "empty" : "draws") + (k == 0 ? "+ids" : "") +
-                       " grid " + grid_shape(sec->work, false) + "/" + grid_shape(sec->work, true) + " chunks " +
+                       " grid " + grid_shape(sec->work, false) + "/" + grid_shape(sec->work, true) + " fused " +
+                       fused_grid_shape(sec->work) + " chunks " +
                        chunk_class(chunks(false)) + "/" + chunk_class(chunks(true)));
   }
   std::sort(sections.begin(), sections.end());
@@ -447,10 +455,12 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
   return out;
 }
 
-/// The reference a GPU arm compares against: today's GpuResolve (the oracle) on the same physical device; or, where
-/// the oracle cannot open on lavapipe, or PLD_OVERLAY2D_REFERENCE=determinism asks, the production node itself (the
-/// plan's determinism fallback: the node against a second run of itself, the forced cut and the controls against the
-/// production node), said on a line. None on a device that runs no kernels, unless determinism is asked.
+/// The reference a GPU arm compares against: today's GpuResolve (the oracle) on the same physical device, an oracle that
+/// cannot open failing the run; or, only when PLD_OVERLAY2D_REFERENCE=determinism asks (check.sh sets it on lavapipe
+/// alone, where today's cpp/rhi cannot open), the production node itself (the plan's determinism fallback: the node
+/// against a second run of itself, the forced cut and the controls against the production node), said on a line.
+/// Never automatic: a device whose oracle failed to open for a new cause would pass with the weaker check unseen. None
+/// on a device that runs no kernels, unless determinism is asked.
 struct Reference {
   std::unique_ptr<Oracle> oracle;
   bool determinism = false;
@@ -460,21 +470,23 @@ struct Reference {
 Reference reference_for(gpu::Device& d) {
   Reference r;
   const char* v = std::getenv("PLD_OVERLAY2D_REFERENCE");
-  const std::string asked = v && *v ? v : "oracle";
-  if (asked != "oracle" && asked != "determinism") ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is oracle or determinism";
+  const std::string asked = v ? v : "";
+  if (!asked.empty() && asked != "determinism") {
+    ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is unset or determinism, not '" << asked << "'";
+    return r;
+  }
   std::string why;
   if (asked == "determinism") {
     r.determinism = true;
     why = "asked";
   } else if (tk::runsKernels(d)) {
     r.oracle = Oracle::open(tk::executor(), tk::options().validation, why);
-    if (!r.oracle && tk::executor() == "lavapipe") r.determinism = true;
-    else if (!r.oracle) ADD_FAILURE() << why;
+    if (!r.oracle) ADD_FAILURE() << why;
   }
-  if (r.determinism) {
-    std::printf("{\"reference\": \"determinism\", \"why\": \"%s\"}\n", why.c_str());
-    std::fflush(stdout);
-  }
+  std::printf("{\"reference\": \"%s\"}\n", r.determinism ? "determinism (asked): the node against itself only; not "
+                                                          "compared with today's resolve"
+                                                        : r.oracle ? "today's resolve" : "none (no kernels run)");
+  std::fflush(stdout);
   return r;
 }
 

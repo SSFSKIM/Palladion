@@ -40,10 +40,10 @@ def _do(b, case: dict) -> None:
 
 
 # Where this side's pairs are not Manim's, by a named difference (morph/matching.py):
-# what it pairs instead. Text in a script is the face's one glyph here (one signature),
-# where Manim's LaTeX template sets it in another optical design: the raised k goes into
-# the k as a faded copy's partner instead of fading out.
-NAMED = {"text k to the k into text k": {"pairs": [[0, False, 0, False], [1, False, 0, True]], "out": [], "in": []}}
+# what it pairs instead. None now: text in a script was the face's one glyph (one
+# signature) until a run of text took LaTeX's script-size font (cmr7, another optical
+# design, as Manim's), so "text k to the k into text k" pairs and fades as Manim's.
+NAMED: dict = {}
 
 
 def _played(case: dict, cls_name: str = "TransformMatchingShapes"):
@@ -635,51 +635,31 @@ def test_copies_of_one_rule_whose_keys_round_apart_in_one_cell_are_refused(rule,
 
 
 def _scaled_glyph(scale, cls_name: str):
-    """`x^2 + y` into `y + x^2`, the source's first glyph scaled by `scale(scene)` in the
+    """`x^2 + y` into `y + x^2`, the source's first glyph scaled by `scale` in the
     plane, played by `cls_name`."""
     import palladion
 
     scene = Scene(fps=30)
     a, b = signed.make("math", "x^2 + y"), signed.make("math", "y + x^2")
-    a.declare_glyphs()[0].node.scale = (scale(scene), 1.0, 1.0)
+    a.declare_glyphs()[0].node.scale = (scale, 1.0, 1.0)
     scene.add(a)
-    if cls_name == "fade":
-        scene.timeline = Sequential(palladion.FadeOut(a), palladion.FadeIn(b), Wait(1 / 30))
-    else:
-        scene.timeline = Sequential(getattr(palladion, cls_name)(a, b), Wait(1 / 30))
+    scene.timeline = Sequential(getattr(palladion, cls_name)(a, b), Wait(1 / 30))
     return scene
-
-
-def test_a_plane_scale_from_a_runtime_input_is_refused_naming_what_builds(measuring, tmp_path) -> None:
-    """A glyph's scale in the plane that follows a runtime input: no morph bakes it either
-    (`ReplacementTransform` is refused at build, RUNTIME_INPUT_IN_BAKED_SINK), so the
-    message names what builds: the scale made independent of the input, or a fade. Both,
-    as worded, build through the daemon."""
-    def runtime(scene):
-        return scene.core.runtime_input("s", 1.0, min=0.5, max=2.0)
-
-    with using_measure_provider(measuring):
-        with pytest.raises(NotImplementedError, match=r"its node's scale is not a number Python holds .*: make it "
-                                                      r"independent of the runtime input .*, or fade the two objects "
-                                                      r"\(FadeOut of one, FadeIn of the other\)$"):
-            _scaled_glyph(runtime, "TransformMatchingShapes").to_wire()
-        # the input's default as a number: x keeps its key and the four pairs build
-        assert len(_run(_scaled_glyph(lambda scene: 1.0, "TransformMatchingShapes"), tmp_path / "number")) == 4
-        assert _run(_scaled_glyph(runtime, "fade"), tmp_path / "fade") == []
 
 
 def test_a_plane_scale_varying_in_time_is_refused_and_replacement_transform_builds(measuring, tmp_path) -> None:
     """A glyph's scale in the plane that varies in time: refused, naming
-    `ReplacementTransform`, which the daemon's build builds (the package, not the wire
-    only): one morph per pair."""
+    a number in its place and `ReplacementTransform`, each of which the daemon's build
+    builds (the package, not the wire only): one morph per pair."""
     from palladion import expr as X
 
     with using_measure_provider(measuring):
         with pytest.raises(NotImplementedError, match=r"its node's scale is not a number Python holds .*: give it a "
                                                       r"number before the play, or morph the two objects with "
                                                       r"ReplacementTransform$"):
-            _scaled_glyph(lambda scene: X.time() + 1, "TransformMatchingShapes").to_wire()
-        assert len(_run(_scaled_glyph(lambda scene: X.time() + 1, "ReplacementTransform"), tmp_path)) == 4
+            _scaled_glyph(X.time() + 1, "TransformMatchingShapes").to_wire()
+        assert len(_run(_scaled_glyph(1.0, "TransformMatchingShapes"), tmp_path / "number")) == 4
+        assert len(_run(_scaled_glyph(X.time() + 1, "ReplacementTransform"), tmp_path / "replacement")) == 4
 
 
 # -- the key is a value (AD8; C3's ruling of wave 4) ---------------------------------------

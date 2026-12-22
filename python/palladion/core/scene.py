@@ -25,9 +25,10 @@ import flatbuffers
 import numpy as np
 
 from palladion import ir
-from palladion.expr import Expr, Graph, call_site, lift, runtime_input, sampled_function_bytes, trace
+from palladion.expr import Expr, Graph, call_site, lift, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 
 from . import nodes as N
 from . import timing as T
@@ -47,6 +48,27 @@ class Blob(NamedTuple):
     role: str
 
 
+# The code the wire's refusals of what the scene names or holds are raised under: until a code of
+# their own is registered (SCENE_INVALID, with c3.toml's next batch), the closest registered one,
+# whose fix (write the form the message names) each of these messages gives. The switch is this line.
+SCENE_INVALID = "MANIM_FORM_UNSUPPORTED"
+
+
+class SceneInvalid(DiagnosticError, ValueError):
+    """What the scene names or holds that its wire cannot carry (`SCENE_INVALID`): a node,
+    interval or cue that is not this scene's or not on it, or a trail, pose or
+    set of updaters the build cannot take. Raised at the line of what names it, with the form
+    that builds; a ValueError, as the wire's refusals were."""
+
+    def __init__(self, message: str, site=None):
+        known = site is not None and len(site) >= 2 and isinstance(site[1], int) and site[1] > 0
+        super().__init__(SCENE_INVALID, message, *(tuple(site[:2]) if known else (None, None)))
+
+
+def _named(n) -> str:
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
 # The scenes this process made, for the exit hook `import palladion` installs: weak references,
 # so a dropped scene leaves; appended as `__init__`'s last statement, so a scene whose
 # construction raised is not here.
@@ -59,10 +81,10 @@ def scenes() -> list:
 
 
 class Scene:
-    """A scene: a root group, its timing, cues, runtime inputs and blobs."""
+    """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
-                 aspect=Fraction(16, 9), key: str | None = None):
+                 aspect=Fraction(16, 9), key: str | None = None, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -79,8 +101,6 @@ class Scene:
         self._grouped: set[int] = set()
         self._constraints: list[T.Constraint] = []
         self._cues: list[T.Cue] = []
-        self._inputs: list[tuple[str, float, float, float, str]] = []
-        self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
         self._compiling = False
         self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
@@ -89,7 +109,8 @@ class Scene:
         self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
-        _made.append(weakref.ref(self, _made.remove))
+        if _register:  # a private measurement wire is never a script to report or materialize
+            _made.append(weakref.ref(self, _made.remove))
 
     @property
     def frame_rate(self) -> Fraction:
@@ -106,12 +127,6 @@ class Scene:
     def add(self, *nodes: N.Node) -> Scene:
         self.root.add(*nodes)
         return self
-
-    def runtime_input(self, name: str, default: float = 0.0, *, min: float = 0.0, max: float = 1.0,
-                      label: str = "") -> Expr:
-        """Declares a run-time input (root I2: a slider the player sets) and returns its Expr."""
-        self._inputs.append((name, float(default), float(min), float(max), label))
-        return runtime_input(len(self._inputs) - 1, self._input_owner)
 
     def blob(self, sha256: str, *, size: int = 0, role: str = "") -> None:
         """Names an external blob by its SHA-256 digest (C6's blob store) in the
@@ -346,8 +361,8 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_inputs", "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
-    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_saved", "_broken")
+                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
+    _FIXED = ("_frame", "_frame_rate", "root", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
@@ -703,6 +718,22 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
+    """Serialize one projected layout tree for measurement, not publication.
+
+    The inputs are detached nodes. A measurement can happen inside a scene
+    check; re-entering authoring checks here would check the wrong scene.
+    Return wire indices in slot order, including any gaps due to leaf geometry.
+    """
+    scene = Scene(fps=30, _register=False)
+    scene.root.site = slots[0].site
+    scene.timeline = scene.beat(T.Flicks(scene.frame), site=scene.root.site)
+    scene.root.children.append(slots[0])
+    emitter = _Emitter(scene)
+    wire = emitter._emit()
+    return wire, tuple(emitter.node_index[id(n)] for n in slots)
+
+
 # Checks every wire passes, in two stages (`_Emitter.emit`, which `to_wire` and
 # `timing_wire` reach). The SDK registers its own (C3 V3: `mobject.constant_points`).
 # - `WIRE_CHECKS`: `check(scene)` before anything is written, refusing by raising. It may
@@ -802,14 +833,24 @@ class _Emitter:
     # -- node kinds --------------------------------------------------------------
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
-        if isinstance(n, N.Path):
+        # A locked external equation has its ink already. Only the
+        # payload changes: tracks, reads and identity stay on this node.
+        equation = n.parent if isinstance(n, N.Glyph) else n
+        if isinstance(equation, N.Equation) and (page := vars(equation).get("_tex_page")) is not None:
+            n = page.path(equation, n)
+            if n is None:
+                fb.GroupStart(b)
+                return fb.NodeKind.Group, fb.GroupEnd(b)
+        # A timeline can settle a Path to ExprPath's tuple of coordinates
+        # once clips are known. Keep the node (its key, reads and tracks).
+        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
             data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
                                                           (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
-        if isinstance(n, N.ExprPath):
+        if isinstance(n, (N.Path, N.ExprPath)):
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
@@ -818,11 +859,13 @@ class _Emitter:
             fb.ExprPathAddPoints(b, points)
             return self.path2d(fb.PathSource.ExprPath, fb.ExprPathEnd(b), n)
         if isinstance(n, N.Morph):
-            for end in (n.source, n.target):
+            for role, end in (("source", n.source), ("target", n.target)):
                 if id(end) not in self.node_index:
-                    raise ValueError("a morph's source and target are nodes of this scene")
+                    raise SceneInvalid(self._absent(f"{_named(n)}'s {role}", end), n.site)
             if id(n.during) not in self.interval_index:
-                raise ValueError("a morph runs during an interval of this scene")
+                which = "no interval" if n.during is None else "an interval of another scene"
+                raise SceneInvalid(f"{_named(n)} runs during {which}: give it `during=` an interval of this scene "
+                                   "(`scene.beat(...)`, placed on its timeline)", n.site)
             fb.MorphStart(b)
             fb.MorphAddSource(b, self.node_index[id(n.source)])
             fb.MorphAddTarget(b, self.node_index[id(n.target)])
@@ -838,12 +881,19 @@ class _Emitter:
             return self.path2d(fb.PathSource.StepTrail, fb.StepTrailEnd(b), n)
         if isinstance(n, N.ParametricCurve):
             idx = [self.expr_index(e) for e in n.components]
+            if n.cuts:
+                fb.ParametricCurveStartCutsVector(b, len(n.cuts))
+                for t in reversed(n.cuts):
+                    b.PrependFloat64(t)
+                cuts = b.EndVector()
             fb.ParametricCurveStart(b)
             fb.ParametricCurveAddX(b, idx[0])
             fb.ParametricCurveAddY(b, idx[1])
             fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
             fb.ParametricCurveAddTMin(b, n.t_range[0])
             fb.ParametricCurveAddTMax(b, n.t_range[1])
+            if n.cuts:
+                fb.ParametricCurveAddCuts(b, cuts)
             return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.LatticeLines):  # C3 V7: constants only
             fb.LatticeLinesStartRatiosVector(b, len(n.ratios))
@@ -876,10 +926,21 @@ class _Emitter:
                 fb.TextAddSource(b, src)
                 fb.TextAddStyle(b, style)
                 return fb.NodeKind.Text, fb.TextEnd(b)
+            # A math equation writes no paragraph field: its bytes are what they were before them.
+            paragraph = n.mode != fb.EquationMode.Math
+            env = self.string(n.environment) if paragraph and n.environment else None
+            markers = (b.CreateNumpyVector(np.asarray(n.markers, dtype=np.uint32))
+                       if paragraph and n.markers else None)
             fb.EquationStart(b)
             fb.EquationAddSource(b, src)
             fb.EquationAddStyle(b, style)
             fb.EquationAddEngine(b, n.engine)
+            if paragraph:
+                fb.EquationAddMode(b, n.mode)
+                if env is not None:
+                    fb.EquationAddEnvironment(b, env)
+                if markers is not None:
+                    fb.EquationAddMarkers(b, markers)
             return fb.NodeKind.Equation, fb.EquationEnd(b)
         if isinstance(n, N._Container):
             # Every member the container holds; one left None (an optional member unset,
@@ -929,6 +990,9 @@ class _Emitter:
             fb.GlyphAddItem(b, N.Glyph.UNKNOWN)
             if alternates is not None:
                 fb.GlyphAddAlternates(b, alternates)
+            # ForceDefaults is on; don't grow every ordinary glyph.
+            if n.trim_mode != fb.TrimMode.Proportion:
+                fb.GlyphAddTrimMode(b, n.trim_mode)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
@@ -943,22 +1007,31 @@ class _Emitter:
     def trail(self, n: N.StepTrail) -> tuple[int, int]:
         """A StepTrail's track (its holder's property's, by index) and keep (its resolver's at the
         scene's frame rate, when it has one)."""
-        what = f"{n.type_name} traces {n.holder.type_name}.{n.prop}"
+        what = f"{_named(n)} traces {n.holder.type_name}.{n.prop}"
         if id(n.holder) not in self.node_index:
-            raise ValueError(f"{what}, which is not a node of this scene: add the holder (a trail's child, say)")
+            raise SceneInvalid(self._absent(f"the holder {_named(n)} traces", n.holder, child_of=n), n.site)
         track = (self.node_index[id(n.holder)], n.holder._prop(n.prop).pid)
         k = self.track_index.get(track)
         if k is None:
-            raise ValueError(f"{what}, which has no clips: a trail draws the samples of step clips; step it "
-                             f"with {n.holder.type_name}.step({n.prop!r}, ...)")
+            raise SceneInvalid(f"{what}, which has no clips: a trail draws the samples of step clips; step it "
+                               f"with `holder.step({n.prop!r}, fn, during=...)` (holder being {_named(n.holder)})",
+                               n.site)
         kinds = sorted({c.kind for c in self.tracks[track]} - {"step"})
         if kinds:
-            raise ValueError(f"{what}, which has {', '.join(kinds)} clips: a trail's track holds only step clips")
+            first = next(c for c in self.tracks[track] if c.kind != "step")
+            raise SceneInvalid(f"{what}, which has {', '.join(kinds)} clips: a trail's track holds only step clips. "
+                               f"Write that change as a step clip, `holder.step({n.prop!r}, fn, during=...)` "
+                               f"(holder being {_named(n.holder)}), or trace a holder only step clips write",
+                               first.site)
         keep = n.keep
         if n.resolver is not None:
-            keep = n.resolver(self.s.frame_rate)
+            try:
+                keep = n.resolver(self.s.frame_rate)
+            except ValueError as e:  # its refusal of this frame rate (`plot.trail`'s keeps no segment), named here
+                raise SceneInvalid(f"{what}: {e}", n.site) from e
             if isinstance(keep, bool) or not isinstance(keep, (int, np.integer)) or not 0 <= keep < 2**32:
-                raise ValueError(f"{what}: its resolver gave keep {keep!r}, not a whole number from 0 to 2**32 - 1")
+                raise SceneInvalid(f"{what}: its resolver gave keep {keep!r}, not a whole number from 0 to "
+                                   "2**32 - 1: return an `int` in that range (0 keeps every segment)", n.site)
         return k, int(keep)
 
     def path2d(self, source_type: int, source: int, n: N._Path2D) -> tuple[int, int]:
@@ -1025,16 +1098,20 @@ class _Emitter:
         b = self.b
         where = f"the layout pose at {p.site[0]}:{p.site[1]}"
         if id(p.container) not in self.node_index:
-            raise ValueError(f"{where}: its node is not in this scene")
+            raise SceneInvalid(self._absent(f"{where}'s node", p.container), p.site)
         if id(p.during) not in self.interval_index:
-            raise ValueError(f"{where} runs during an interval of another scene")
+            raise SceneInvalid(f"{where} runs during an interval of another scene: declare it with `during=` an "
+                               "interval of this scene (`scene.beat(...)`, placed on its timeline)", p.site)
         if not p.sets and not isinstance(p.container, N._Container) and p.container.avoid is None:
-            raise ValueError(f"{where}: {p.container.type_name} states no avoid, and a re-choice is of a node that "
-                             "does")
+            raise SceneInvalid(f"{where}: {_named(p.container)} states no avoid, and a re-choice is of a node that "
+                               "does: state its avoidance first, `node.set_avoid(candidates, obstacles, "
+                               f"clearance=...)` (node being {_named(p.container)})", p.site)
         sets = []
         for node, table, members in p.sets:
             if not (node is p.container or node.parent is p.container):
-                raise ValueError(f"{where}: {node.type_name} is no longer a child of {p.container.type_name}")
+                raise SceneInvalid(f"{where}: {_named(node)} is no longer a child of {_named(p.container)}: "
+                                   "declare the pose after the container's children last change, or keep "
+                                   f"{_named(node)} in it until then", p.site)
             state = self.layout_table(table, dict(members))
             fields = b.CreateNumpyVector(np.asarray([N.field_id(table, m) for m, _ in members], dtype=np.uint16))
             fb.LayoutSetStart(b)
@@ -1101,8 +1178,7 @@ class _Emitter:
         b, a = self.b, n.avoid
         for o in a.obstacles:
             if id(o) not in self.node_index:
-                raise ValueError(f"{n.type_name}'s avoid names an obstacle that is not in this scene "
-                                 f"({o.type_name})")
+                raise SceneInvalid(self._absent(f"an obstacle {_named(n)} avoids", o), n.site)
         fb.AvoidStartCandidatesVector(b, len(a.candidates))
         for x, y in reversed(a.candidates):
             fb.CreateVec2(b, x, y)
@@ -1132,18 +1208,97 @@ class _Emitter:
             self._shared[key] = off
         return off
 
+    def _absent(self, what: str, node, child_of=None) -> str:
+        """The refusal's words for `what`, which names `node`, a node this wire does not hold:
+        a copy made for this scene where another scene holds it, else adding what holds it
+        (hidden where it should not be drawn), or making it `child_of`'s child."""
+        top = node
+        while top.parent is not None:
+            top = top.parent
+        if top.parent is None and top.type_name == "Scene" and top is not self.s.root and child_of is not None:
+            prop = child_of.prop
+            return (f"{what} is {_named(node)}, which is on another scene: a trail traces a holder stepped on its own "
+                    "scene, and a copy keeps the holder's values but none of its clips. Make one for this scene and "
+                    f"step it over an interval of this scene: `holder = node.copy()`, `holder.step({prop!r}, fn, "
+                    f"during=...)`, traced as `StepTrail(holder, holder, prop={prop!r}, ...)` (node being "
+                    f"{_named(node)}; `holder.visible = 0.0` where it should not be drawn)")
+        if top.parent is None and top.type_name == "Scene" and top is not self.s.root:
+            return (f"{what} is {_named(node)}, which is on another scene: a scene's nodes are its own. Name in its "
+                    "place a copy made for this scene, `node.copy()`, added with `scene.add(...)` (with "
+                    f"`visible = 0.0` where it should not be drawn) (node being {_named(node)})")
+        held = "" if top is node else f", held by {_named(top)}"
+        if child_of is not None and top is node:
+            return (f"{what} is {_named(node)}, which is not on this scene: make it {_named(child_of)}'s child, as "
+                    "`palladion.plot.trail` does (`StepTrail(holder, holder, ...)`), or add it with "
+                    "`scene.add(holder)`")
+        return (f"{what} is {_named(node)}, which is not on this scene{held}: add it, `scene.add(node)` (node being "
+                f"{_named(top)}), with `node.visible = 0.0` where it should not be drawn")
+
+    def _holder_site(self, leaf) -> tuple | None:
+        """The site of what holds an expression reaching `leaf` (a ReadTarget, or an Expr
+        leaf): the first node, in the wire's order, whose property or geometry does, else
+        whose layout does, else the first clip that does, else the first layout pose; None
+        where none does."""
+        from palladion.expr import Expr
+
+        def reaches(values) -> bool:
+            stack, seen = [v for v in values if isinstance(v, Expr)], set()
+            while stack:
+                e = stack.pop()
+                if id(e) in seen:
+                    continue
+                seen.add(id(e))
+                if e is leaf or (e.op == fb.ExprOp.Read and e.owner == leaf):
+                    return True
+                stack.extend(e.args)
+            return False
+
+        def flat(v) -> list:
+            return list(v) if isinstance(v, tuple) else [v]
+
+        def deep(v) -> list:  # a layout member's values: numbers or expressions, nested in tuples and lists
+            if isinstance(v, (tuple, list)):
+                return [x for y in v for x in deep(y)]
+            if isinstance(v, dict):
+                return [x for y in v.values() for x in deep(y)]
+            return [v]
+
+        nodes = [n for n in (self.nodes or [])]
+        for n in nodes:
+            values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
+            values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
+                       for x in getattr(n, attr)]
+            if reaches(values):
+                return n.site
+        for n in nodes:
+            values = deep(n.layout_item or {})
+            if isinstance(n, N._Container):
+                values += deep([getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE]])
+            if reaches(values):
+                return n.site
+        for n in nodes:
+            for c in n._clips:
+                if reaches([*flat(c.start), *flat(c.end), c.rate, *c.expr]):
+                    return c.site
+        for p in self.s._layout_poses:
+            if reaches([p.rate, *deep([members for _, _, members in p.sets])]):
+                return p.site
+        return None
+
     def vector(self, start, offsets: list[int]) -> int:
         start(self.b, len(offsets))
         for o in reversed(offsets):
             self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
-    def anchor_index(self, p: T.TimePoint) -> int:
+    def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
         if p.kind == 0:
             return 0
         table = self.cue_index if p.kind == 3 else self.interval_index
         if id(p.target) not in table:
-            raise ValueError("a constraint names an interval or cue of another scene")
+            what = "cue" if p.kind == 3 else "interval"
+            raise SceneInvalid(f"a constraint names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
+                               f"this scene's (`scene.{'cue' if p.kind == 3 else 'beat'}(...)`)", c.site)
         return table[id(p.target)]
 
     # -- the package ---------------------------------------------------------------
@@ -1172,6 +1327,7 @@ class _Emitter:
             idx = len(order)
             order.append((n, parent))
             stack.extend((c, idx) for c in reversed(n.children))
+        self.nodes = [n for n, _ in order]
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
@@ -1186,16 +1342,20 @@ class _Emitter:
         # numbered densely per scene; one updater's clips share it.
         ups = {id(c.updater): c.updater for clips in tracks.values() for c in clips if c.kind == "step"}
         keyed = [u for u in ups.values() if u.key is not None]
+        def site_of(pick) -> tuple:  # the first step clip, in the wire's order, of an updater `pick` names
+            return next(c.site for _, clips in sorted(tracks.items()) for c in clips if c.kind == "step"
+                        and pick(c.updater))
+
         if keyed and len(keyed) != len(ups):
-            raise ValueError(f"{len(keyed)} of the scene's {len(ups)} step-clip updaters have a key, and the others "
-                             "have none: a scene's updaters are all keyed or none. Give every step() of the scene "
-                             "an updater=Updater(key=...).")
+            raise SceneInvalid(f"{len(keyed)} of the scene's {len(ups)} step-clip updaters have a key, and the "
+                               "others have none: a scene's updaters are all keyed or none. Give every step() of the "
+                               "scene an updater=Updater(key=...).", site_of(lambda u: u.key is None))
         if len({u.key for u in keyed}) != len(keyed):
             dup = sorted(u.key for u in keyed)
             dup = next(a for a, b in zip(dup, dup[1:]) if a == b)
-            raise ValueError(f"two updaters of the scene have the key {dup}, so neither stands before the other. "
-                             "Give one of them another key; for writes that tie on purpose, name one Updater in "
-                             "both step() calls.")
+            raise SceneInvalid(f"two updaters of the scene have the key {dup}, so neither stands before the other. "
+                               "Give one of them another key; for writes that tie on purpose, name one Updater in "
+                               "both step() calls.", site_of(lambda u: u.key == dup))
         ranks = {u: k for k, u in enumerate(sorted(ups, key=lambda u: ups[u].key if keyed else ups[u].seq))}
         self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
                            if c.kind == "step"}
@@ -1241,9 +1401,15 @@ class _Emitter:
         reads = []
         for r in self.graph.reads:
             if id(r.node) not in self.node_index:
-                raise ValueError(f"{r!r} reads a node that is not in this scene")
+                raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
-                raise ValueError(f"{r!r} answers in a frame that is not in this scene")
+                # its parent, where the author made it so (the root and the camera's group are the scene's)
+                above = all(r.node.parent is not x for x in (None, self.s.root, self.s._view_group))
+                raise SceneInvalid(f"a read, {r!r}, answers in {_named(r.frame)}, which is not on this scene: a read "
+                                   f"answers in its node or one of the node's ancestors. Leave out `frame=` for "
+                                   "world coordinates" + (f", or name one of {_named(r.node)}'s ancestors as `frame=` "
+                                                          f"(its parent, {_named(r.node.parent)})" if above else ""),
+                                   self._holder_site(r))
             fb.ReadStart(b)
             fb.ReadAddNode(b, self.node_index[id(r.node)])
             fb.ReadAddChannel(b, N.READ_CHANNELS[r.channel])
@@ -1256,7 +1422,7 @@ class _Emitter:
         view_group = None
         if s._view_group is not None:
             if id(s._view_group) not in self.node_index:
-                raise ValueError(f"the view group {s._view_group.type_name} is not a node of this scene")
+                raise SceneInvalid(self._absent("the view group", s._view_group), s._view_group.site)
             view_group = self.node_index[id(s._view_group)]
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
@@ -1284,17 +1450,6 @@ class _Emitter:
             fb.CompositionAddViewGroup(b, view_group)
         composition = fb.CompositionEnd(b)
 
-        inputs = []
-        for name, default, lo, hi, label in s._inputs:
-            n_off, l_off = self.string(name), self.string(label) if label else None
-            fb.RuntimeInputSlotStart(b)
-            fb.RuntimeInputSlotAddName(b, n_off)
-            fb.RuntimeInputSlotAddDefaultValue(b, default)
-            fb.RuntimeInputSlotAddMin(b, lo)
-            fb.RuntimeInputSlotAddMax(b, hi)
-            if l_off is not None:
-                fb.RuntimeInputSlotAddLabel(b, l_off)
-            inputs.append(fb.RuntimeInputSlotEnd(b))
         entries = []
         for r in self.resources:
             fb.ResourceEntryStart(b)
@@ -1318,7 +1473,6 @@ class _Emitter:
         fb.BuildInfoAddSdk(b, sdk)
         fb.BuildInfoAddScript(b, script)
         info = fb.BuildInfoEnd(b)
-        inputs_vec = self.vector(fb.ScenePackageStartRuntimeInputsVector, inputs)
         res_vec = self.vector(fb.ScenePackageStartResourcesVector, entries)
         blobs_vec = self.vector(fb.ScenePackageStartBlobsVector, blobs)
 
@@ -1326,7 +1480,6 @@ class _Emitter:
         fb.ScenePackageAddSchemaVersion(b, ir.SCHEMA_VERSION)
         fb.ScenePackageAddFrameRate(b, fb.CreateRational(b, s.frame_rate.numerator, s.frame_rate.denominator))
         fb.ScenePackageAddComposition(b, composition)
-        fb.ScenePackageAddRuntimeInputs(b, inputs_vec)
         fb.ScenePackageAddResources(b, res_vec)
         fb.ScenePackageAddBlobs(b, blobs_vec)
         fb.ScenePackageAddBuildInfo(b, info)
@@ -1338,7 +1491,8 @@ class _Emitter:
         offs = []
         for c in clips:
             if id(c.interval) not in self.interval_index:
-                raise ValueError(f"a clip on {c.prop.name} runs during an interval of another scene")
+                raise SceneInvalid(f"a clip on {c.prop.name} runs during an interval of another scene: give it an "
+                                   "interval of this scene (`scene.beat(...)`, placed on its timeline)", c.site)
             if c.kind == "tween":
                 ft, fo = self.value(c.start)
                 tt, to = self.value(c.end)
@@ -1364,6 +1518,7 @@ class _Emitter:
                 fb.StepClipStart(b)
                 fb.StepClipAddStep(b, ref)
                 fb.StepClipAddOrder(b, self.step_order[id(c)])
+                fb.StepClipAddSampleMode(b, fb.SampleMode.Mix)  # stored, as every scalar is (FD4)
                 ct, co = fb.ClipContent.StepClip, fb.StepClipEnd(b)
             elif c.kind == "warp":
                 ref = self.expr_ref(c.expr)
@@ -1408,7 +1563,12 @@ class _Emitter:
         elif not roots:
             root = None
         else:
-            raise ValueError(f"{len(roots)} intervals are in no group: set scene.timeline to the root interval")
+            raise SceneInvalid(f"{len(roots)} intervals are in no group and scene.timeline is not set: set it to the "
+                               "root interval, `scene.timeline = scene.seq(...)` (or `scene.par(...)`) holding the "
+                               "others (this one among them)", roots[0].site)
+        if root is not None and id(root) not in self.interval_index:
+            raise SceneInvalid("scene.timeline is an interval of another scene: set it to one of this scene's "
+                               "(`scene.beat`, `scene.seq`, `scene.par`)", root.site)
         offs = []
         for iv in s._intervals:
             children = b.CreateNumpyVector(np.asarray([self.interval_index[id(c)] for c in iv.children], np.uint32))
@@ -1431,8 +1591,8 @@ class _Emitter:
             label = self.string(c.label) if c.label else None
             prov = self.provenance(c.site)
             fb.ConstraintStart(b)
-            fb.ConstraintAddA(b, fb.CreateTimeAnchor(b, c.a.kind, self.anchor_index(c.a)))
-            fb.ConstraintAddB(b, fb.CreateTimeAnchor(b, c.b.kind, self.anchor_index(c.b)))
+            fb.ConstraintAddA(b, fb.CreateTimeAnchor(b, c.a.kind, self.anchor_index(c.a, c)))
+            fb.ConstraintAddB(b, fb.CreateTimeAnchor(b, c.b.kind, self.anchor_index(c.b, c)))
             fb.ConstraintAddLo(b, c.lo)
             fb.ConstraintAddHi(b, c.hi)
             if label is not None:
@@ -1449,12 +1609,11 @@ class _Emitter:
 
     def expr_graph(self) -> int:
         b = self.b
-        # Every runtime-input leaf reachable from what is emitted is this scene's.
         for e in self.graph.nodes:
-            if e.op == fb.ExprOp.RuntimeInput and (e.owner is not self.s._input_owner
-                                                    or e.index >= len(self.s._inputs)):
-                raise ValueError(f"{e!r} is not a runtime input declared by this scene "
-                                 "(declare it with Scene.runtime_input)")
+            if e.op in (fb.ExprOp.LoopIndex, fb.ExprOp.LoopState) and e.owner is not None:
+                raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
+                                   "use `k` and the state only inside the body, and use what `loop(...)` returns "
+                                   "after it", self._holder_site(e))
         # A Sampled node's table is a resource of the package (K1.h): the same bytes as an
         # equal table's, or a SampledCurve's over the same samples, so stored once.
         tables = {t: self.resource(t.resource_bytes()) for t in self.graph.tables}

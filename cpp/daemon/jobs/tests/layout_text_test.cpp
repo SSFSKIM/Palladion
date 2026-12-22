@@ -165,7 +165,7 @@ TEST(LayoutText, TheSettingOfATypesetItem) {
   auto typeset = [](bool text, bool upright) {
     lc::Extent e;
     e.w = 2, e.h = 1, e.oy = 0.8;
-    e.baseline = upright;
+    if (upright) e.baseline = e.oy, e.scale = 1;
     e.text = text;
     return e;
   };
@@ -265,7 +265,7 @@ std::unique_ptr<detail::Arena> set_alone(const std::string& source, float wrap) 
   q.weight = 400;
   q.wrap_width = wrap;
   auto a = std::make_unique<detail::Arena>();
-  if (pld_typeset(&q, 1, &a->r) != PLD_TS_OK || a->r->results[0].status != PLD_TS_OK) {
+  if (pld_typeset_batch(&q, 1, &a->r) != PLD_TS_OK || a->r->results[0].status != PLD_TS_OK) {
     ADD_FAILURE() << "the library did not set \"" << source << "\" at " << wrap << " em";
     pld_typeset_free(a->r);
     a->r = nullptr;

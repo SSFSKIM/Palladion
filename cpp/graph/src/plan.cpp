@@ -178,12 +178,21 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     for (std::uint32_t r : j.readbacks) o += " own" + std::to_string(r);
     o += "\n";
   }
+  for (const Complement& c : f.complements) {
+    o += indent + "complement";
+    for (std::uint32_t m : c.members) o += " " + std::to_string(m);
+    o += " slots";
+    for (const SlotRef& r : c.slots) o += " " + fmt_ref(r);
+    if (c.disjoint) o += " disjoint";
+    o += "\n";
+  }
   if (!f.capacities.empty()) {
     o += indent + "capacities:";
     for (const std::string& c : f.capacities) o += " " + c;
     o += "\n";
   }
   if (f.cpu) o += indent + "cpu\n";
+  if (f.row_quantum != 1) o += indent + "row-quantum " + std::to_string(f.row_quantum) + "\n";  // only where not 1
 }
 
 // ---- Lowering helpers -----------------------------------------------------------------------------------------
@@ -328,9 +337,15 @@ std::string check_swept(const Cost& c) {
 /// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
 /// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
 /// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
-/// no count twice. On
+/// no count twice; its row quantum is at least 1, and other than 1 only where it is regional. On
 /// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
 std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+  // A row quantum (Fragment::row_quantum) divides the rows the time rule and a run cut, so it is a regional one's.
+  if (f.row_quantum == 0) return "it declares a row quantum of 0 (Fragment::row_quantum): a rectangle holds at least one row";
+  if (f.row_quantum != 1 && !regional)
+    return "it declares a row quantum of " + std::to_string(f.row_quantum) +
+           " (Fragment::row_quantum), and its implementation is not regional: only rows a run or the time rule cuts "
+           "take one";
   std::map<std::uint32_t, std::size_t> combined_by;  // a combine template -> the one pass whose partials it combines
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
@@ -365,6 +380,42 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       if (const auto [it, fresh] = combined_by.emplace(c, p); !fresh)
         return where + "'s combine, template " + std::to_string(c) + " '" + f.passes[c].name + "', is also the combine of " +
                "pass " + std::to_string(it->second) + " '" + f.passes[it->second].name + "': a combine combines one pass";
+    }
+  }
+  // Complementary sets (Fragment::complements): the lowering takes each as one writer of its slots.
+  std::map<std::uint32_t, std::size_t> in_set;  // a member -> its set
+  for (std::size_t k = 0; k < f.complements.size(); ++k) {
+    const Complement& c = f.complements[k];
+    const std::string where = "complementary set " + std::to_string(k);
+    if (c.members.size() < 2) return where + " has " + std::to_string(c.members.size()) + " member(s): a set has two or more";
+    if (c.slots.empty()) return where + " names no slot";
+    for (std::uint32_t m : c.members)
+      if (m >= f.passes.size()) return where + " names member " + std::to_string(m) + ", no template of the fragment";
+    for (std::uint32_t m : c.members) {
+      const PassTemplate& pt = f.passes[m];
+      const std::string who = where + "'s member " + std::to_string(m) + " '" + pt.name + "'";
+      if (std::count(c.members.begin(), c.members.end(), m) > 1) return where + " names member " + std::to_string(m) + " twice";
+      if (const auto [it, fresh] = in_set.emplace(m, k); !fresh)
+        return who + " is also a member of complementary set " + std::to_string(it->second) + ": a template is in two sets";
+      if (combined_by.count(m)) return who + " is a combine, which is handed a count, not cut";
+      if (!pt.cut) return who + " is not cut on an axis of its own";
+      if (pt.repeat != f.passes[c.members.front()].repeat) return who + " repeats on another axis than the set's first";
+      for (const SlotRef& r : c.slots) {
+        const bool writes = std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& u) {
+          return u.slot == r && u.access == gpu::Access::Write && !u.parts && !u.accumulate;
+        });
+        if (!writes) return who + " declares no Write of " + fmt_ref(r) + ", one of the set's slots";
+      }
+      // A member may be the set's first with chunks, its Write the slot's first: it reads no slot of the set (nor any
+      // component of one), which it may have to initialize, or lowering would coalesce the two into a ReadWrite.
+      for (const UseTemplate& u : pt.uses) {
+        if (u.access == gpu::Access::Write) continue;
+        for (const SlotRef& r : c.slots) {
+          const bool same = u.slot.space == r.space && u.slot.index == r.index && u.slot.link == r.link &&
+                            (u.slot.component == SlotRef::kAll || r.component == SlotRef::kAll || u.slot.component == r.component);
+          if (same) return who + " reads " + fmt_ref(u.slot) + ", a slot of the set it may have to initialize";
+        }
+      }
     }
   }
   return {};
@@ -1207,6 +1258,28 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         if (std::string e = check_regional(*f); !e.empty())
           return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e,
                       c.nodes.back());
+  }
+  // A row quantum (Fragment::row_quantum) on a node that writes Records would take no effect: a table has no rows, so it
+  // is never cut by rows (instance.cpp, by_rows), and the quantum could only refuse an odd height. Refused by name, of
+  // an implementation's fragments and a fused form's alike.
+  const auto records_quantum = [](const Fragment& f) {
+    return "it declares a row quantum of " + std::to_string(f.row_quantum) +
+           " (Fragment::row_quantum), and it writes Records: a table has no rows for a quantum to divide";
+  };
+  for (std::uint32_t i = 0; i < N; ++i) {
+    if (s.nodes[i].type.structure != Structure::Records) continue;
+    const PlanNode& pn = P.nodes[i];
+    for (std::size_t m = 0; m < impls[i].size(); ++m)
+      for (const Fragment* f : {&pn.fragments[m], m < pn.ids_fragments.size() ? &pn.ids_fragments[m] : nullptr})
+        if (f && f->row_quantum != 1)
+          return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + records_quantum(*f), i);
+  }
+  for (const PlanChain& c : P.chains) {
+    if (s.nodes[c.nodes.back()].type.structure != Structure::Records) continue;
+    for (const Fragment* f : {&c.fragment, c.with_ids ? &c.ids_fragment : nullptr})
+      if (f && f->row_quantum != 1)
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + records_quantum(*f),
+                    c.nodes.back());
   }
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;

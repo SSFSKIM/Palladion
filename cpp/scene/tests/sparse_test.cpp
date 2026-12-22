@@ -399,68 +399,76 @@ TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
 /// node is tested alone. With D19 off (OpenOptions::carry_off, M3b's analysis) the same frames run
 /// every transform step under the group: the fixture's fail-first. The bytes equal production's and
 /// the oracle's with the self-check on (verify, in order).
-TEST(SceneSparse, ACameraMoveLeavesTheNodesUnderTheViewGroupResident) {
+/// One case per motion (VPan, VZoom): each its own package, setup and checks, so ctest's shards
+/// can run the two apart (CMakeLists.txt).
+class SceneSparseCamera : public ::testing::TestWithParam<Motion> {};
+
+TEST_P(SceneSparseCamera, ACameraMoveLeavesTheNodesUnderTheViewGroupResident) {
   const Typeset ts(kTilingTex);
-  for (const Motion motion : {Motion::VPan, Motion::VZoom}) {
-    std::uint32_t moving = 0;
-    const auto b = sparse(715, ts, moving, motion);
-    ASSERT_TRUE(b);
-    for (const bool off : {false, true}) {
-      struct Quiet {
-        bool was = ir::self_check();
-        Quiet() { ir::set_self_check(false); }
-        ~Quiet() { ir::set_self_check(was); }
-      } quiet;
-      ir::Diagnostics d;
-      OpenOptions options;
-      options.carry_off = off;
-      const auto o = OpenedScene::open(b->file, d, options);
-      ASSERT_TRUE(o) << messages(d);
-      const OpenCounts& c = o->counts();
-      EXPECT_EQ(c.carry, off ? OpenCounts::Carry::Switched : OpenCounts::Carry::On) << c.carry_why;
-      EXPECT_TRUE(c.camera_moves);
-      EXPECT_GT(c.under_group, 10000u);
-      EXPECT_EQ(c.read_nodes, 0u);
-      if (!off) {
-        EXPECT_EQ(c.owned_under_group, 0u);
-        EXPECT_EQ(c.inexact_nodes, c.under_group);
-      } else {
-        EXPECT_EQ(c.owned_under_group, c.under_group);
-      }
-      for (std::uint32_t steps : {1u, 8u}) {
-        Worker w(o);
-        ir::Diagnostics x;
-        ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
-        const WorkerCounts first = w.counts();
-        for (std::int64_t f = 1; f < kFrames; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
-        const WorkerCounts now = w.counts();
-        const std::uint64_t under = now.steps_by_class[0] + now.steps_by_class[1] - first.steps_by_class[0] -
-                                    first.steps_by_class[1];
-        const std::string at = std::string(motion == Motion::VPan ? "vpan" : "vzoom") + (off ? " off" : "") +
-                               " at " + std::to_string(steps) + " steps";
-        if (off) {
-          EXPECT_GE(under, std::uint64_t(kFrames - 1) * c.under_group) << at;
-          continue;
-        }
-        EXPECT_EQ(under, 0u) << at;
-        EXPECT_EQ(now.records_made - first.records_made, 0u) << at;
-        EXPECT_GT(now.stretches_certified - first.stretches_certified, 0u) << at;
-        EXPECT_EQ(now.stretches_tested, 0u) << at;
-        EXPECT_EQ(now.node_bound_tests + now.exact_tests + now.exact_written, 0u) << at;
-        std::printf("%s: %llu steps a frame after the first, worker state %zu bytes\n", at.c_str(),
-                    static_cast<unsigned long long>((now.steps_run - first.steps_run) / std::uint64_t(kFrames - 1)),
-                    w.state_bytes());
-      }
+  const Motion motion = GetParam();
+  std::uint32_t moving = 0;
+  const auto b = sparse(715, ts, moving, motion);
+  ASSERT_TRUE(b);
+  for (const bool off : {false, true}) {
+    struct Quiet {
+      bool was = ir::self_check();
+      Quiet() { ir::set_self_check(false); }
+      ~Quiet() { ir::set_self_check(was); }
+    } quiet;
+    ir::Diagnostics d;
+    OpenOptions options;
+    options.carry_off = off;
+    const auto o = OpenedScene::open(b->file, d, options);
+    ASSERT_TRUE(o) << messages(d);
+    const OpenCounts& c = o->counts();
+    EXPECT_EQ(c.carry, off ? OpenCounts::Carry::Switched : OpenCounts::Carry::On) << c.carry_why;
+    EXPECT_TRUE(c.camera_moves);
+    EXPECT_GT(c.under_group, 10000u);
+    EXPECT_EQ(c.read_nodes, 0u);
+    if (!off) {
+      EXPECT_EQ(c.owned_under_group, 0u);
+      EXPECT_EQ(c.inexact_nodes, c.under_group);
+    } else {
+      EXPECT_EQ(c.owned_under_group, c.under_group);
     }
     for (std::uint32_t steps : {1u, 8u}) {
-      ir::Diagnostics d;
-      VerifyMode m{"camera-715", steps, VerifyMode::Order::InOrder};
-      const auto r = verify(b->file, m, 0, kFrames, d);
-      ASSERT_TRUE(r) << messages(d);
-      EXPECT_TRUE(clean(*r));
+      Worker w(o);
+      ir::Diagnostics x;
+      ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
+      const WorkerCounts first = w.counts();
+      for (std::int64_t f = 1; f < kFrames; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+      const WorkerCounts now = w.counts();
+      const std::uint64_t under = now.steps_by_class[0] + now.steps_by_class[1] - first.steps_by_class[0] -
+                                  first.steps_by_class[1];
+      const std::string at = std::string(motion == Motion::VPan ? "vpan" : "vzoom") + (off ? " off" : "") +
+                             " at " + std::to_string(steps) + " steps";
+      if (off) {
+        EXPECT_GE(under, std::uint64_t(kFrames - 1) * c.under_group) << at;
+        continue;
+      }
+      EXPECT_EQ(under, 0u) << at;
+      EXPECT_EQ(now.records_made - first.records_made, 0u) << at;
+      EXPECT_GT(now.stretches_certified - first.stretches_certified, 0u) << at;
+      EXPECT_EQ(now.stretches_tested, 0u) << at;
+      EXPECT_EQ(now.node_bound_tests + now.exact_tests + now.exact_written, 0u) << at;
+      std::printf("%s: %llu steps a frame after the first, worker state %zu bytes\n", at.c_str(),
+                  static_cast<unsigned long long>((now.steps_run - first.steps_run) / std::uint64_t(kFrames - 1)),
+                  w.state_bytes());
     }
   }
+  for (std::uint32_t steps : {1u, 8u}) {
+    ir::Diagnostics d;
+    VerifyMode m{"camera-715", steps, VerifyMode::Order::InOrder};
+    const auto r = verify(b->file, m, 0, kFrames, d);
+    ASSERT_TRUE(r) << messages(d);
+    EXPECT_TRUE(clean(*r));
+  }
 }
+
+INSTANTIATE_TEST_SUITE_P(Motions, SceneSparseCamera, ::testing::Values(Motion::VPan, Motion::VZoom),
+                         [](const ::testing::TestParamInfo<Motion>& m) {
+                           return std::string(m.param == Motion::VPan ? "VPan" : "VZoom");
+                         });
 
 TEST(SceneSparse, DISABLED_WriteSparsePackages) {
   const char* dir = std::getenv("PLD_SPARSE_WRITE");

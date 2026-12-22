@@ -8,7 +8,6 @@
 // evaluation reads is named by a parameter. The package-level lowering is the Package's, reached through `package()`.
 #pragma once
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -29,16 +28,6 @@ namespace palladion::render::exprnodes {
 /// off, the seam's words where there are cells (always, for a surface's grid).
 std::array<std::uint32_t, expr::abi::kJobWords> job_record(const Values& v);
 
-/// The four counts of the expression node, plain test-visible fields named as regions::ProducerCounts names them (the
-/// advisor's counters.h, not on this line yet; nothing here mirrors it beyond these names). Each is counted once per
-/// surface evaluation where the work ran (the node's CPU work), never per dispatch or per reader.
-struct Counters {
-  std::uint64_t tape_evaluations = 0;    // surfaces evaluated by the Tape evaluator
-  std::uint64_t kernel_evaluations = 0;  // by the Kernel evaluator
-  std::uint64_t expr_prepare_ns = 0;     // steady-clock ns of the CPU work that packed them
-  std::uint64_t expr_stream_bytes = 0;   // stream bytes written (not reserved)
-};
-
 struct FrameData {
   struct Node {
     graph::Params params;
@@ -53,15 +42,10 @@ struct FrameData {
   /// The leaf block whose hash is `leaves`, or null.
   const std::vector<float>* leaves(const ir::Hash& leaves) const;
 
-  Counters counters() const;
-  /// Called by the CPU work, once per surface it packs.
-  void count(bool kernel, std::uint64_t ns, std::uint64_t bytes) const;
-
  private:
   std::shared_ptr<const Package> package_;
   std::vector<Node> nodes_;
   std::map<ir::Hash, std::vector<float>> leaves_;
-  mutable std::atomic<std::uint64_t> tape_{0}, kernel_{0}, ns_{0}, bytes_{0};
 };
 
 }  // namespace palladion::render::exprnodes

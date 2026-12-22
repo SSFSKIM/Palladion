@@ -1,0 +1,35 @@
+{
+  "name": "tetrahedron_native",
+  "input_sha256": "518c1c791ca86aba332e8d9f10582892c68d1a3c0592aaf7152951f4e2f3b5dd",
+  "movie_sha256": "ade1c6a3f9b0581a54de8366a85aebf948ecb30d98825971fc5a7f0fdb272ed3",
+  "package_hash": "4fc2424dfc4a1952163b2f97e0426231d4ad92a1e8b17ff409465963ae8ca1cc",
+  "key_digest": "227317906fdaea707bf69b0886792d5a11e45d298c23ae3eabe98fa9af5aa4a6",
+  "reference_to_port": [
+    [
+      100,
+      2,
+      0
+    ],
+    [
+      59,
+      702,
+      2
+    ],
+    [
+      0,
+      0,
+      6
+    ]
+  ],
+  "only_reference_broad": [],
+  "only_port_broad": [
+    850,
+    851
+  ],
+  "ink": {
+    "intersection": 64388175,
+    "union": 64542738,
+    "worst_position": 855,
+    "worst_iou": 0.2857142857142857
+  }
+}

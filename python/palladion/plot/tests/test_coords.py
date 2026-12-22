@@ -20,21 +20,20 @@ from palladion.plot.numbers import decimal_number, num_string
 from palladion.text import Text
 from palladion.timeline import Scene
 
-S = Scene()
-R = S.core.runtime_input("slider", 0.0, min=-5, max=5)
+R = X.time()
 BOXES = RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b,
-        Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Log: math.log, Op.Pow: lambda a, b: a**b}
+        Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Log: math.log, Op.Sin: math.sin, Op.Pow: lambda a, b: a**b}
 
 
 def ev(e, value: float):
-    """`e` with every leaf that varies (an input, a read, time) at `value`."""
+    """`e` with every leaf that varies (a read, time) at `value`."""
     if not isinstance(e, X.Expr):
         return float(e)
     if e.op == Op.Const:
         return e.value
-    if e.op in (Op.RuntimeInput, Op.Read, Op.Time):
+    if e.op in (Op.Read, Op.Time):
         return value
     return _OPS[e.op](*(ev(a, value) for a in e.args))
 
@@ -55,13 +54,13 @@ def test_a_point_given_in_axis_coordinates_follows_its_tracker() -> None:
     np.testing.assert_allclose(at(q, 2.0), axes.c2p(1.5, 2.0), rtol=0, atol=1e-12)
 
 
-def test_a_runtime_input_converts_to_a_point_that_cannot_be_read_as_a_number() -> None:
+def test_a_value_that_varies_converts_to_a_point_that_cannot_be_read_as_a_number() -> None:
     axes = Axes()
     p = axes.c2p(R, R * 0.5)
     np.testing.assert_allclose(at(p, 3.0), axes.c2p(3.0, 1.5), rtol=0, atol=1e-12)
     with pytest.raises(DiagnosticError) as e:
         float(p[0])
-    assert e.value.code == "RUNTIME_INPUT_READ"
+    assert e.value.code == "TIME_VARYING_READ"
 
 
 def test_the_coordinates_of_a_point_that_varies_with_time_are_never_numbers() -> None:

@@ -51,7 +51,7 @@ from palladion.timeline.composition import AnimationGroup, Succession
 
 from . import _arrow as A
 from . import _direct as D
-from ._base import HandOver, ManimAnimation, ManimGroup
+from ._base import HandOver, ManimAnimation, ManimGroup, ScoreValue
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
 from .recorded import Recorded
@@ -94,6 +94,9 @@ class FocusOn(ManimAnimation):
     A mobject focus is read at each frame as it is drawn. Manim moves the dot's target
     before an animation listed after `FocusOn` (or a scene updater) moves the focus, so
     where one does, Manim's dot is one frame behind it."""
+
+    focus_point = ScoreValue(vector=True)
+    color = ScoreValue()
 
     def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, **kwargs):
         theme = current_theme()
@@ -141,6 +144,10 @@ class Indicate(Recorded):
     and back (Manim's `Transform` to that copy under `there_and_back`). An `Arrow`'s own
     `scale` keeps its tips at their size: each part goes by its own map to the copy that
     `scale` makes (`_arrow.py`)."""
+
+    _translation_offset = True
+
+    color = ScoreValue()
 
     def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
         super().__init__(mobject, rate_func=rate_func, **kwargs)
@@ -238,6 +245,7 @@ class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
     def __init__(self, vmobject, n_segments: int = 10, time_width: float = 0.1, remover: bool = True, *,
                  key: str | None = None, **kwargs):
         _handles_only([vmobject], type(self).__name__)
+        self._copied_source = vmobject
         self.n_segments, self.time_width, self.remover = n_segments, time_width, remover
         max_stroke_width = vmobject.get_stroke_width()
         flashes = []
@@ -287,12 +295,15 @@ class Flash(HandOver, AnimationGroup):
     def _set_up(self):
         return None if self.focus is None else at_start(self.focus).get_center()
 
-    def changes(self) -> list[Change]:
-        out = super().changes()
-        centre = self._ready()
+    def _member_changes(self, k: int, a) -> list[Change]:
+        # Each line's placement about the focus is its own flash's change (k: the line's flash).
+        out = super()._member_changes(k, a)
+        if a.mobjects[0] is not self.lines[k]:  # `_create_line_anims` makes one flash a line, in order
+            raise RuntimeError(f"internal error: Flash's member {k} is not the flash of its line {k}")
         if self.focus is not None:
-            out.extend(Change(line.node, "translation",
-                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))) for line in self.lines)
+            centre = self._ready()
+            out.append(Change(self.lines[k].node, "translation",
+                              lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))))
         return out
 
 
@@ -310,10 +321,14 @@ class Wiggle(ManimAnimation):
     1080p (`read-census/toys4/toys4.jsonl`, the Wiggle runs). A single shape, and points
     given, are Manim's exactly."""
 
+    scale_about_point = ScoreValue(vector=True)
+    rotate_about_point = ScoreValue(vector=True)
+
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
                  scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.scale_value, self.rotation_angle, self.n_wiggles = scale_value, rotation_angle, n_wiggles
+        self._translation_offset = scale_about_point is None and rotate_about_point is None
         self.scale_about_point = None if scale_about_point is None else as_point(scale_about_point, "scale_about_point")
         self.rotate_about_point = None if rotate_about_point is None else as_point(rotate_about_point,
                                                                                    "rotate_about_point")

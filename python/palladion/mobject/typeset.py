@@ -31,6 +31,9 @@ import contextlib
 import itertools
 import math
 import threading
+import uuid
+import weakref
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -40,20 +43,38 @@ from palladion.ir import schema_fb as fb
 from .frame import add, authored, frame_of
 from .membership import scene_linear
 from .handle import Mobject
+from .stepping import guard_score
 from .values import is_expr
 from .vector import VectorFamily
 
 
 @dataclass(frozen=True)
 class TypesetRequest:
-    """What a provider measures: the node's kind, source and face."""
+    """What a provider measures: the node's kind, source and face; for a Tex paragraph
+    (kind "tex", an Equation in paragraph mode) also its environment and markers, which
+    are as much its input as its source."""
 
-    kind: str  # "math" or "text"
+    kind: str  # "math", "text" or "tex"
     source: str
     engine: str = "typst"
     font_family: str = ""
     weight: int = 400
     italic: bool = False
+    environment: str = ""          # "tex": the environment as Manim writes it
+    markers: tuple[int, ...] = ()  # "tex": sorted byte offsets of Manim's group markers
+
+
+def node_request(node, kind: str) -> TypesetRequest:
+    """The request a typeset node is measured by: `kind` ("math" for an Equation, "text" for a
+    Text) and the node's source, engine and face, and an Equation in paragraph mode as a "tex"
+    request with its environment and markers. The one reading of a node every measure makes,
+    so that the build (which reads the same fields from the package) sets what was measured."""
+    engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
+    st = node.style
+    if kind == "math" and getattr(node, "mode", fb.EquationMode.Math) == fb.EquationMode.TexParagraph:
+        return TypesetRequest("tex", node.source, engine, st.font_family, st.weight, st.italic, node.environment,
+                              tuple(node.markers))
+    return TypesetRequest(kind, node.source, engine, st.font_family, st.weight, st.italic)
 
 
 class MeasureProvider:
@@ -114,6 +135,7 @@ def set_measure_provider(provider: MeasureProvider | None) -> MeasureProvider | 
     """Sets the provider typeset handles ask for their ink boxes; returns the previous one.
     A provider set here always wins over the registered default."""
     global _provider
+    guard_score("set_measure_provider")
     if provider is not None:
         _check(provider)
     previous, _provider = _provider, provider
@@ -129,6 +151,7 @@ def register_default_measure_provider(factory):
     clears it). Registering calls nothing. The factory raises MeasureProviderUnavailable
     when it cannot make one; a failure is not kept, and the next need calls it again."""
     global _factory
+    guard_score("register_default_measure_provider")
     previous, _factory = _factory, factory
     return previous
 
@@ -173,7 +196,69 @@ def using_measure_provider(provider: MeasureProvider):
         set_measure_provider(previous)
 
 
+# Each provider a box was measured by, as plain data: this process's nonce and a serial per
+# provider object. A typeset keeps the token beside its box, so a copy and a pickle carry no
+# provider, and a box loaded into another process never matches that process's providers.
+_NONCE = uuid.uuid4().hex
+_SERIALS = itertools.count(1)
+_TOKENS: dict[int, tuple] = {}  # id(provider) -> (reference to it, serial)
+_TOKENS_LOCK = threading.Lock()
+
+
+def _provider_token(provider) -> tuple[str, int]:
+    """The token of `provider`: equal for the same object, in this process only."""
+    entry = _TOKENS.get(id(provider))
+    if entry is not None and entry[0]() is provider:
+        return _NONCE, entry[1]
+    with _TOKENS_LOCK:
+        key = id(provider)
+        entry = _TOKENS.get(key)
+        if entry is not None and entry[0]() is provider:
+            return _NONCE, entry[1]
+        try:
+            ref = weakref.ref(provider, lambda _r, key=key: _TOKENS.pop(key, None))
+        except TypeError:  # not weakly referable: held for the process
+            ref = (lambda p=provider: p)
+        _TOKENS[key] = (ref, next(_SERIALS))
+        return _NONCE, _TOKENS[key][1]
+
+
+_grid = ContextVar("palladion_grid_measure", default=None)
+
+
+def _grid_batch(provider, index):
+    """`provider`'s state for the grid being laid out, `index(rows)` made at its first
+    read; None outside a grid or for another provider."""
+    grid = _grid.get()
+    if grid is None or current_measure_provider() is not provider:
+        return None
+    rows, batches = grid
+    if provider not in batches:
+        batches[provider] = index(rows)
+    return batches[provider]
+
+
+@contextlib.contextmanager
+def _grid_measurements(rows):
+    """Offer co-located requests at the first real ink read. Nothing here
+    creates a provider, centres a cell or forces glyphs to be declared."""
+    token = _grid.set((rows, {}))
+    try:
+        yield
+    finally:
+        _grid.reset(token)
+
+
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+
+
+def _same(a, b) -> bool:
+    """Whether two measurement inputs are equal; one that does not compare (an expression)
+    is not."""
+    try:
+        return bool(a == b)
+    except Exception:
+        return False
 
 
 def refuse_turned(handle, M: np.ndarray, what: str) -> None:
@@ -241,13 +326,10 @@ class Typeset(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _KIND = "math"
-    _READ_SETTLED = ("_correction", "_ink")  # a read centres it at first need, and keeps its ink box
+    _READ_SETTLED = ("_correction", "_centred_ink", "_ink", "_ink_for")
 
     def _request(self) -> TypesetRequest:
-        node = self.node
-        engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
-        st = node.style
-        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic)
+        return node_request(self.node, self._KIND)
 
     def ink_box(self) -> tuple[float, float, float, float]:
         """The ink box in the node's own coordinates, in units (the provider's em box times the em);
@@ -256,27 +338,58 @@ class Typeset(VectorFamily, Mobject):
         return self._ink_box()
 
     def _ink_box(self) -> tuple[float, float, float, float]:
-        """The ink box as measured, whatever edit of the outline followed."""
+        """The ink box as measured, whatever edit of the outline followed. It is kept with
+        what it was measured from (`_ink_for`: the box, the request and em, the provider's
+        token), and measured again once the request or the em differs, or a provider other
+        than the one that answered would answer now (the one set, else the default; with
+        neither, nothing says it is stale). A box with no such record, or another box than
+        the one recorded, was set by hand: it stays."""
         box = self.__dict__.get("_ink")
-        if box is None:
-            em = self.node.style.font_size
-            try:
-                got = measure_provider().ink_box(self._request())
-                if not isinstance(got, (str, bytes)):
-                    got = tuple(itertools.islice(got, 5))  # any iterable of four; a fifth item refuses it
-                if not isinstance(got, tuple) or len(got) != 4:
-                    raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
-                x0, y0, x1, y1 = (float(c) for c in got)
-                if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
-                    raise ValueError(f"the provider gave {got!r}, not an ink box of four finite, ordered coordinates")
-                box = (x0 * em, y0 * em, x1 * em, y1 * em)
-            except Exception as e:
-                site = getattr(self.node, "site", None)
-                where = f"{site[0]}:{site[1]}: " if site else ""
-                raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
-                                          f"{e}", site=tuple(site) if site else None) from e
-            self._ink = box
+        if box is not None and self._ink_current(box):
+            return box
+        em = self.node.style.font_size
+        try:
+            request = self._request()
+            provider = measure_provider()
+            got = provider.ink_box(request)
+            if not isinstance(got, (str, bytes)):
+                got = tuple(itertools.islice(got, 5))  # any iterable of four; a fifth item refuses it
+            if not isinstance(got, tuple) or len(got) != 4:
+                raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
+            x0, y0, x1, y1 = (float(c) for c in got)
+            if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
+                raise ValueError(f"the provider gave {got!r}, not an ink box of four finite, ordered coordinates")
+            box = (x0 * em, y0 * em, x1 * em, y1 * em)
+        except Exception as e:
+            site = getattr(self.node, "site", None)
+            where = f"{site[0]}:{site[1]}: " if site else ""
+            raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
+                                      f"{e}", site=tuple(site) if site else None) from e
+        self._ink = box
+        self._ink_for = (box, (request, em), _provider_token(provider))
         return box
+
+    def _ink_current(self, box) -> bool:
+        """Whether the kept `box` still answers: set by hand, or measured from what holds now."""
+        made = self.__dict__.get("_ink_for")
+        if made is None or made[0] != box:
+            return True
+        try:
+            inputs = (self._request(), self.node.style.font_size)
+        except Exception:
+            return False  # measured again, which reports it
+        provider = current_measure_provider()
+        if provider is None and _factory is not None:  # the default would answer: made as a read makes it
+            try:
+                provider = measure_provider()
+            except (MeasureProviderUnset, MeasureProviderUnavailable):
+                provider = None
+        return _same(made[1], inputs) and (provider is None or made[2] == _provider_token(provider))
+
+    def _check_layout_item(self, container) -> None:
+        """Called before a layout request describes this typeset in `container`'s layout
+        (core node; as an item, or beneath a group item): a typeset no layout can place at
+        build refuses here."""
 
     def _in_container(self) -> bool:
         p = self.node.parent
@@ -315,23 +428,33 @@ class Typeset(VectorFamily, Mobject):
         return vector
 
     def _center_on_ink(self) -> None:
-        """Centres the node on its ink box, once: before any edit it was given (Manim
-        centres at construction), so the centring is composed beneath them. A failed
-        measurement changes nothing, and the next need asks again."""
-        if "_correction" in self.__dict__:
+        """Compose the automatic centring beneath authored edits. A different
+        measurement replaces only the vector we last put there."""
+        if not self._centring_pending():
             return
         from .handle import settling
 
-        x0, y0, x1, y1 = self._ink_box()
+        ink = self._ink_box()
+        previous = self._correction_now()
+        if previous is not None and self.__dict__.get("_centred_ink") == ink:
+            return
+        x0, y0, x1, y1 = ink
         f = frame_of(self)
         vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
         with settling():  # Manim's construction, not an edit of the author's
-            f.edit(np.identity(3), None, vector)
+            f.edit(np.identity(3), None, vector if previous is None else vector - previous)
         self._correction = (vector, self._mark())
+        self._centred_ink = ink
 
     def _centring_pending(self) -> bool:
-        """Whether the node is still to be centred on its ink box (at its first need)."""
-        return "_correction" not in self.__dict__
+        """A first measurement or an automatic correction whose ink has changed."""
+        if "_correction" not in self.__dict__:
+            return True
+        if self._correction_now() is None:  # waived or explicitly positioned
+            return False
+        ink = self.__dict__.get("_ink")
+        return self.__dict__.get("_ink_for") is not None and (
+            self.__dict__.get("_centred_ink") != ink or not self._ink_current(ink))
 
     def _waive_centring(self) -> None:
         """Never centres the node on its ink (Manim's `should_center=False`): what
@@ -370,9 +493,12 @@ class Typeset(VectorFamily, Mobject):
     def _has_own_points(self) -> bool:
         return True
 
+    def _placement_ink(self):
+        return self._ink_box()
+
     def _point_groups(self, anchors: bool) -> list:
         refuse_bent_read(self)
-        x0, y0, x1, y1 = self._ink_box()
+        x0, y0, x1, y1 = self._placement_ink()
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         f = self._typeset_frame()
         self._refuse_turned(f.M)

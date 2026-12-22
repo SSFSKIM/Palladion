@@ -1,0 +1,17 @@
+# D2's tripwire (mirrors_test.cpp): per mirrored region of cpp/eval/, its recorded digest. Edited only
+# after N1's side has read the change to the region (the plan's D2).
+# N1 D2 read (runtime inputs gone, schema 36): a kernel's slice, a read's facts, a curve's sampling and a warp's
+# map lose their input values and nothing else (frame_snapshot.cpp, facts_through_reads, run_geometry, warp).
+frame_snapshot.cpp	3e21e11eb1b219b1dc5e1510bc46e8ac
+static_path.cpp	a06ba6048b4f698d2af65e60dd868798
+read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
+progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9
+facts_through_reads	e263ba77e4044ca561ab6cb44817aed2
+read_graph	c40bf6a1bec50eb125014f5b8eaf4507
+point_frames	9627fd6f8811129b3784611e7effeac3
+subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
+subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
+# N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
+run_geometry	20bc6d8a5b1b8a93bc52a777ca70c5d1
+run_step's geometry case	8105eb7c642fff417379df8211d33115
+warp	4f932bc16783ca59422dd96c69fcdee8

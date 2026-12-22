@@ -1,5 +1,6 @@
 """Optional validation-only check of the actual HEVC against K9's matching NV12 replay."""
 from fractions import Fraction
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,28 +35,73 @@ def match_source(source, video):
 
 
 def compare(source, decoded, extent, rate, pts, reused, out, *, budget=128 << 20):
-    """K4 loads both files in RAM. Overlap one frame and count each residual change once."""
+    """The raw replay has the authored clock. Check both lengths before launching K4."""
+    n = len(pts)
+    require(source.stat().st_size == decoded.stat().st_size == n*extent[0]*extent[1]*3//2,
+            "incomplete NV12 stream")
+    with source.open("rb") as a, decoded.open("rb") as b:
+        return compare_streams(a, b, extent, rate, n, (i/Fraction(*rate) for i in range(n)), pts,
+                               reused, out, budget=budget, scratch=source.parent)
+
+
+def _read_frame(stream, stride):
+    """A blocking pipe may return less than requested, even before EOF."""
+    frame = stream.read(stride)
+    require(frame, "short NV12 stream")
+    if len(frame) == stride:
+        return frame
+    data = bytearray(frame)
+    while len(data) < stride:
+        part = stream.read(stride-len(data))
+        require(part, "short NV12 stream")
+        data.extend(part)
+    return data
+
+
+def compare_streams(source, decoded, extent, rate, n, source_pts, decoded_pts, reused, out,
+                    *, budget=128 << 20, scratch=None):
+    """Compare forward-only tightly packed NV12 streams. Budget is raw bytes per K4 input.
+
+    Read both exact PTS sequences (seconds) before pixels. The caller owns the readers
+    and must check both producers' exit status before accepting the result.
+    Each producer must progress independently: a single writer that blocks on
+    the decoded pipe before finishing a source picture can deadlock this loop.
+    """
     w, h = extent
+    require(all(evidence._positive(v) and v % 2 == 0 for v in extent)
+            and evidence._positive(n) and evidence._positive(budget)
+            and len(rate) == 2 and all(map(evidence._positive, rate)), "bad NV12 grid or budget")
     stride = w*h*3//2
     capacity = budget//stride
-    n = len(pts)
+    require(capacity >= 2, "window too small")
     clock = Fraction(*rate)
-    require(capacity >= 2 and n and source.stat().st_size == decoded.stat().st_size == n*stride,
-            "incomplete NV12 stream or window too small")
-    expected = [i/clock for i in range(n)]
-    require(pts == expected, "decoded presentation times differ")
+    for i, left, right in zip(range(n), source_pts, decoded_pts, strict=True):
+        require(left == right == i/clock, f"presentation times differ at {i}")
     out.mkdir()
     frames, windows = [], []
-    with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
+    digests = [hashlib.sha256(), hashlib.sha256()]
+    pictures = []
+    previous = [b"", b""]
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         a, b, ta, tb = [Path(tmp)/name for name in ("a", "b", "a.pts", "b.pts")]
         while len(frames) < n:
             start = max(0, len(frames)-1)
             end = min(start+capacity, n)
-            for src, dest, times, stamps in ((source, a, expected, ta), (decoded, b, pts, tb)):
-                with src.open("rb") as f:
-                    f.seek(start*stride)
-                    dest.write_bytes(f.read((end-start)*stride))
-                stamps.write_text("".join(f"{t.numerator}/{t.denominator}\n" for t in times[start:end]))
+            # The shared picture must be identical in both windows, but only
+            # contributes once to the full-stream digest and the global metrics.
+            with a.open("wb") as first, b.open("wb") as second:
+                first.write(previous[0])
+                second.write(previous[1])
+                for _ in range(len(frames), end):
+                    for j, (stream, dest) in enumerate(((source, first), (decoded, second))):
+                        previous[j] = _read_frame(stream, stride)
+                        digests[j].update(previous[j])
+                        dest.write(previous[j])
+                    pictures.append([hashlib.sha256(raw).hexdigest() for raw in previous])
+            times = (i/clock for i in range(start, end))
+            stamps = "".join(f"{t.numerator}/{t.denominator}\n" for t in times)
+            ta.write_text(stamps)
+            tb.write_text(stamps)
             path = out/f"{start}.json"
             proc = subprocess.run([suite.BIN/"pld-compare", "yuv", a, b, "--size", f"{w}x{h}",
                                    "--pix-fmt", "nv12", "--timestamps", ta, tb, "--profile", "decode-scene",
@@ -68,12 +114,14 @@ def compare(source, decoded, extent, rate, pts, reused, out, *, budget=128 << 20
             windows.append(dict(start=start, end=end, sha256=delivery._clip_digest(path),
                                 passed=reduced["k4_pass"]))
             frames.extend(report["frames"][1 if frames else 0:])
+        require(source.read(1) == decoded.read(1) == b"", "trailing NV12 data")
     # This is not a new whole-file K4 verdict. Preserve the actual verdicts above.
     minimum = min((v for f in frames for v in f["plane_psnr_db"] if v is not None), default=None)
     merged = dict(tool="pld-compare", mode="yuv", frames=frames, source_frames=n, decoded_frames=n,
                   source_timestamps=n, decoded_timestamps=n, timestamps_equal=True,
                   min_plane_psnr_db=minimum, bit_exact=minimum is None)
-    return dict(metrics=quality.reduce_clip(merged, reused), windows=windows,
+    return dict(source_sha256=digests[0].hexdigest(), decoded_nv12_sha256=digests[1].hexdigest(),
+                pictures=pictures, metrics=quality.reduce_clip(merged, reused), windows=windows,
                 all_windows_pass=all(p["passed"] for p in windows))
 
 
@@ -127,9 +175,7 @@ def capture(folder, rows, out):
                                       env=private, capture_output=True, text=True)
             finally:
                 try:
-                    if any(rt.glob("palladiond-*.sock")):
-                        subprocess.run([cli, "daemon", "stop", "--wait", "30"], env=private,
-                                       capture_output=True, check=True, timeout=60)
+                    executor.stop_private(cli, private)
                 finally:
                     logs = [p.read_text(errors="replace") for p in rt.glob("palladiond-*.sock.log")]
                     text = "\n".join(logs + ([proc.stderr] if proc else []))
@@ -144,7 +190,6 @@ def capture(folder, rows, out):
             reused = match_source(json.loads((root/"source.nv12.json").read_text()), video)
             pts = decode(src/"scene.mp4", video, decoded)
             measurements = compare(raw, decoded, video["extent"], video["rate"], pts, reused, out/phase)
-            result[phase] = dict(clip=video, source_sha256=delivery._clip_digest(raw),
-                                 decoded_nv12_sha256=delivery._clip_digest(decoded), **measurements)
+            result[phase] = dict(clip=video, **measurements)
     require(pin == executor.pin(suite.ROOT), "binary changed during quality capture")
     (out/"pair.json").write_text(json.dumps(result, indent=2)+"\n")

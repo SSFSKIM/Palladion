@@ -14,7 +14,7 @@ ellipsis and the unit one member each, `unit_sign` the unit), as Manim's are.
 point of `edge_to_fix` where it was; as in Manim, what was added to the number is
 dropped, and the new glyphs take the number's own paint.
 
-**A number given an expression** (a tracker's value, time, a runtime input, any F64
+**A number given an expression** (a tracker's value, time, any F64
 `Expr`) is a following number (`following.py`): one equation whose composed source holds
 every glyph its slots can show, typeset once at build, and one glyph node per slot that
 draws the item its `Choice` selects where its `Translation` puts it, both expressions over
@@ -32,10 +32,12 @@ box answers the value as it stands now, as a placement Manim makes when the scen
 reads the number it made (`VGroup(label, number).move_to(p)` does not follow the value); its
 `.live` box, and its own box in a placement that follows something (under `always`, or
 against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
-the start (a run-time input, another node's geometry), the value is laid out about the
+the start (another node's geometry), the value is laid out about the
 origin at every frame and its box reads follow the value. A read of one slot, a turn or
 scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
-placement and a background rectangle are refused by name.
+placement (in its flow, or beneath a group item in it: at a static read of its tree and at
+the hand-over, since the build would lay out every glyph the slots can show) and a
+background rectangle are refused by name.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
@@ -95,6 +97,7 @@ from .digits import (EXPRESSIONS, MAX_DIGITS, NUMBERS, NumberFormat, check_range
 from .following import CHOICE, TEXT, TrackerRegisters, compose, group
 from .mathtex import MathTex, SingleStringMathTex, _part_finder
 from .parts import TexGlyph, TexSelection
+from .resolution import resolve
 from .source import Source
 
 _NAN_BOX = (math.nan, math.nan)
@@ -104,14 +107,14 @@ _PAINT_KEYS = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_o
 
 
 def _constant(value):
-    """The number a value is, or None for an expression that varies (time, a runtime
-    input, a read, a parameter). A value is a real number (Python's or NumPy's) or a
+    """The number a value is, or None for an expression that varies (time, a read, a
+    parameter). A value is a real number (Python's or NumPy's) or a
     numeric expression; anything else is refused by name."""
     if isinstance(value, Expr):
         if value.type != Type.F64:
             raise TypeError(f"a number shows a numeric value, not a boolean expression ({value!r}): give "
                             "where(condition, a, b)")
-        if value.has_time or value.has_runtime_input or value.has_param or value.has_loop:
+        if value.has_time or value.has_param or value.has_loop:
             return None
         return float(value)
     if isinstance(value, (complex, np.complexfloating)):
@@ -282,7 +285,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._become_following(ValueTracker(number), ())
                 self.number = number
                 return
-            # A start Python cannot evaluate (a run-time input, another node's geometry): laid out
+            # A start Python cannot evaluate (another node's geometry): laid out
             # about the origin at every frame, Manim's constructor at each value.
             follow = _Follow(self._following_format(), ValueTracker(number), None, (-1.0, 0.0, 0.0))
             self._PARTS = False  # its members are its glyph nodes, one per slot
@@ -315,7 +318,7 @@ class DecimalNumber(SingleStringMathTex):
     def _start_value(self, number) -> float | None:
         """The value an expression starts from (every read at its base value, time at the
         scene's start), the value Manim's number is made at; None where Python cannot evaluate
-        it (a run-time input, another node's geometry) or it is not one this number shows as a
+        it (another node's geometry) or it is not one this number shows as a
         constant (not finite, or more digits than a number holds)."""
         from palladion.plot.regions import at_base
 
@@ -452,13 +455,17 @@ class DecimalNumber(SingleStringMathTex):
         self._refuse_following(f"select_term({term!r})")
         return super().select_term(term, occurrence)
 
+    def _copy_refusal(self) -> str | None:
+        if self.__dict__.get("_follow") is not None:
+            return (f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
+                    "so an animation of the original's value would move the copy's digits too")
+        return None
+
     def _copied(self) -> None:
         super()._copied()
-        if self.__dict__.get("_follow") is not None:
-            raise NotImplementedError(
-                f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
-                "so an animation of the original's value would move the copy's digits too: make a second number "
-                "of the same value (DecimalNumber(number.get_value()))")
+        if why := self._copy_refusal():
+            raise NotImplementedError(why + ": make a second number of the same value "
+                                      "(DecimalNumber(number.get_value()))")
 
     def _following_box(self) -> tuple:
         """`(left, right, bottom, top)` of the following number, in its own coordinates:
@@ -468,10 +475,35 @@ class DecimalNumber(SingleStringMathTex):
 
     def _ink_box(self):
         if self.__dict__.get("_follow") is not None:
-            raise NotImplementedError(
-                f"{type(self).__name__} following {self._describe()}: its ink changes with the value, so a layout "
-                "container cannot place it at build; place it with next_to or move_to, which follow the value")
+            raise self._unplaceable("a layout container")
         return super()._ink_box()
+
+    def _unplaceable(self, container: str) -> NotImplementedError:
+        """The refusal of a following number as a layout item of `container` (named)."""
+        return NotImplementedError(
+            f"{type(self).__name__} following {self._describe()}: it follows a value, so its ink changes with the "
+            f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
+            "character it can show, not the box of the value shown: a layout cannot place it at build. Place it "
+            "by the container instead with next_to or move_to, which follow the value (`number.next_to(row, "
+            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); a number "
+            "of one value (`DecimalNumber(3.25)`) is an item like any other")
+
+    def _check_layout_item(self, container) -> None:
+        if self.__dict__.get("_follow") is not None:
+            from palladion.layout.measure import label
+
+            raise self._unplaceable(label(container))
+
+    def _hand_over(self) -> None:
+        """A following number a layout would measure is refused here, read or not: the build
+        would lay out every character it can show (`_unplaceable`)."""
+        super()._hand_over()
+        if self.__dict__.get("_follow") is not None:
+            from palladion.layout.measure import label, laid_out_by
+
+            container = laid_out_by(self.node)
+            if container is not None:
+                raise self._unplaceable(label(container))
 
     def _point_groups(self, anchors: bool) -> list:
         """A following number's extent: its box at its value as it stands now (every read at
@@ -699,6 +731,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._revision = old + 1
                 self.number = number
                 self._source = Source(parts, "")
+                self._resolution = resolve(self._source, ())
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)
                 self._structure, self._glyphs = None, None
@@ -778,6 +811,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._follow = _Follow(fmt, tracker, anchor, edge)
                 self._PARTS = False
                 self._source = Source([self._follow.composition.source], "")
+                self._resolution = resolve(self._source, ())
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)
                 self._structure, self._glyphs = None, None
@@ -834,7 +868,7 @@ class DecimalNumber(SingleStringMathTex):
         follow = self.__dict__.get("_follow")
         if follow is not None:
             base = follow.value.node.base("value")[0]
-            if isinstance(base, Expr) and (_reads_live([base]) or base.has_runtime_input):
+            if isinstance(base, Expr) and _reads_live([base]):
                 raise NotImplementedError(
                     f"{type(self).__name__} following {base!r}: {what} would change a value that follows an "
                     "expression at every frame, which holds over it: animate the tracker the expression reads, or "

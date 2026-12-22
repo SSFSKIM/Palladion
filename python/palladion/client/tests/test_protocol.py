@@ -8,7 +8,7 @@ import struct
 import flatbuffers
 import pytest
 
-from palladion.client import Math, ProtocolError, Roots, Text, protocol, regen, verify
+from palladion.client import Math, ProtocolError, Roots, TexParagraph, Text, measure_item, protocol, regen, verify
 from palladion.client import wire_fb as w
 from palladion.client import DaemonError, build_id_of
 from palladion.client.client import _ITEM, _NODE, Item, Structure, SyntaxNode, decode_measure, encode_measure
@@ -236,7 +236,8 @@ def test_the_verifier_reads_every_table_of_the_schema():
     schema = verify.daemon_schema(protocol.SCHEMA_DIR)
     import re
     assert sorted(schema.tables) == sorted(re.findall(r"^table (\w+)", text, re.M))
-    assert schema.structs == {"Ink": (16, 4), "SyntaxNode": (16, 4), "MeasuredItem": (72, 4)}
+    assert schema.structs == {"Ink": (16, 4), "SyntaxNode": (16, 4), "MeasuredItem": (76, 4),
+                              "MeasuredBox": (56, 8), "LayoutInk": (40, 8)}
     assert [f for f, _t in schema.tables["Result"]] == ["request", "status", "message", "payload", "resources"]
 
 
@@ -306,7 +307,8 @@ NONE = 0xFFFFFFFF
 
 def _structured_reply(nodes, items, kinds=("Root", "Char")) -> bytes:
     """A MeasureReply of one successful result whose structure holds `nodes` (parent,
-    start, end, kind) and `items` (node, start, end, x, y, rule, rectangle, inked, ink, signature)."""
+    start, end, kind) and `items` (node, start, end, x, y, rule, rectangle, inked, ink, signature,
+    and optionally line: none when left out)."""
     b = flatbuffers.Builder(256)
     names = [b.CreateString(k) for k in kinds]
     w.MeasureStructureStartKindsVector(b, len(names))
@@ -318,8 +320,8 @@ def _structured_reply(nodes, items, kinds=("Root", "Char")) -> bytes:
         w.CreateSyntaxNode(b, *n)
     nodes_off = b.EndVector()
     w.MeasureStructureStartItemsVector(b, len(items))
-    for node, start, end, x, y, rule, rectangle, inked, ink, sig in reversed(items):
-        w.CreateMeasuredItem(b, node, start, end, x, y, rule, rectangle, inked, *ink, list(sig))
+    for node, start, end, x, y, rule, rectangle, inked, ink, sig, *line in reversed(items):
+        w.CreateMeasuredItem(b, node, start, end, x, y, rule, rectangle, inked, *ink, list(sig), *(line or [NONE]))
     items_off = b.EndVector()
     w.MeasureStructureStart(b)
     w.MeasureStructureAddKinds(b, kinds_off)
@@ -349,6 +351,33 @@ def test_a_measure_request_asks_for_structure_only_when_flagged():
     assert flagged.Items(0).Structure() and flagged.Items(1).Structure()
 
 
+def test_a_tex_paragraph_request_carries_its_source_environment_and_markers():
+    source = "o\u00ef f i"  # markers are byte offsets in its UTF-8
+    item = w.MeasureRequest.GetRootAs(encode_measure([TexParagraph(source, "minipage}{4cm", (0, 4, 6, 7))]), 0).Items(0)
+    assert item.Kind() == w.MeasureKind.TexParagraph == 3
+    assert (item.Source().decode(), item.Environment().decode()) == (source, "minipage}{4cm")
+    assert [item.Markers(k) for k in range(item.MarkersLength())] == [0, 4, 6, 7]
+    assert not item.Structure()
+    # "" (Manim's tex_environment=None) and no markers write no field: the reader's defaults.
+    bare = w.MeasureRequest.GetRootAs(encode_measure([TexParagraph("x", "", (), structure=True)]), 0).Items(0)
+    assert (bare.Environment(), bare.MarkersLength(), bare.Structure()) == (None, 0, True)
+    # The other kinds write neither field.
+    for other in (Math("x"), Text("y")):
+        it = w.MeasureRequest.GetRootAs(encode_measure([other]), 0).Items(0)
+        assert (it.Environment(), it.MarkersLength()) == (None, 0)
+    with pytest.raises(ValueError):
+        encode_measure([TexParagraph("x", "center", (-1,))])
+
+
+def test_a_typeset_request_of_kind_tex_asks_as_a_tex_paragraph():
+    from palladion.mobject.typeset import TypesetRequest
+    req = TypesetRequest("tex", "fi", environment="center", markers=(1,))
+    assert measure_item(req, structure=True) == TexParagraph("fi", "center", (1,), structure=True)
+    assert measure_item(TypesetRequest("math", "fi")) == Math("fi")
+    with pytest.raises(ValueError):
+        measure_item(TypesetRequest("layout", "x"))
+
+
 def test_the_client_reads_structs_as_the_schema_lays_them_out():
     schema = verify.daemon_schema(protocol.SCHEMA_DIR)
     assert (_NODE.size, _ITEM.size) == (schema.structs["SyntaxNode"][0], schema.structs["MeasuredItem"][0])
@@ -360,14 +389,14 @@ def test_a_structure_decodes_as_the_wire_holds_it():
         [(NONE, 0, 5, 0), (0, 0, 1, 1), (0, NONE, NONE, 1)],
         [(1, 0, 1, 0.5, -0.25, False, False, True, (0.125, -0.5, 0.75, 0.625), sig),
          (NONE, NONE, NONE, 1.0, 0.0, True, True, False, (0.0, 0.0, 0.0, 0.0), bytes(32)),
-         (1, 0, 1, 0.0, 0.0, False, True, True, (0.0, 0.0, 1.0, 1.0), sig)])
+         (1, 0, 1, 0.0, 0.0, False, True, True, (0.0, 0.0, 1.0, 1.0), sig, 3)])
     [m] = decode_measure(reply)
     assert m.structure == Structure(
         (SyntaxNode(None, (0, 5), "Root"), SyntaxNode(0, (0, 1), "Char"), SyntaxNode(0, None, "Char")),
         (Item(1, (0, 1), (0.5, -0.25), (0.125, -0.5, 0.75, 0.625), False, sig, False),
          Item(None, None, (1.0, 0.0), None, True, bytes(32), True),
-         # each flag is read from its own byte (rule, rectangle, inked)
-         Item(1, (0, 1), (0.0, 0.0), (0.0, 0.0, 1.0, 1.0), False, sig, True)))
+         # each flag is read from its own byte (rule, rectangle, inked); a paragraph's item, its line
+         Item(1, (0, 1), (0.0, 0.0), (0.0, 0.0, 1.0, 1.0), False, sig, True, 3)))
     # A float goes through as the wire's float32: nothing is rounded again.
     [m] = decode_measure(_structured_reply([], [(NONE, 0, 1, 0.1, 0.0, False, False, False, (0.0,) * 4, bytes(32))]))
     assert m.structure.items[0].origin[0] == struct.unpack("<f", struct.pack("<f", 0.1))[0]

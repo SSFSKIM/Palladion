@@ -406,7 +406,7 @@ class ArcBetweenPoints(Arc):
                 refuse_varying(
                     type(self).__name__, f"{type(self).__name__} is given a `radius` and ends that vary: Manim raises "
                     "where the ends are more than twice the radius apart, and an expression cannot be held to that; "
-                    "give an `angle` (it may vary) instead of the radius", as_point(start), as_point(end))
+                    "give an `angle` (it may vary) instead of the radius")
             self.radius = radius
             if radius < 0:
                 sign = -2

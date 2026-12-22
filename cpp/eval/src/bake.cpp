@@ -29,10 +29,10 @@ struct Failure {
 /// Evaluates the values one track's bakes read. One per track, on one thread.
 class TrackBaker {
  public:
-  TrackBaker(const S::ScenePackage& pkg, const Graph& graph, std::span<const double> inputs,
-             std::span<const S::SolvedInterval> solved, const std::map<std::uint32_t, std::int32_t>& preds,
+  TrackBaker(const S::ScenePackage& pkg, const Graph& graph, std::span<const S::SolvedInterval> solved,
+             const std::map<std::uint32_t, std::int32_t>& preds,
              std::uint32_t track)
-      : pkg_(pkg), graph_(graph), inputs_(inputs), solved_(solved), preds_(preds), t_(track),
+      : pkg_(pkg), graph_(graph), solved_(solved), preds_(preds), t_(track),
         tr_(*pkg.composition()->tracks()->Get(track)), grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()),
         dims_(property_info(tr_.property())->components) {}
 
@@ -55,9 +55,9 @@ class TrackBaker {
 
   Vec evaluate(std::span<const std::uint32_t> outputs, std::int64_t at, std::span<const double> params) const {
     std::string error;
-    const auto program = Program::compile(graph_, outputs, std::uint32_t(params.size()), std::uint32_t(inputs_.size()), error);
+    const auto program = Program::compile(graph_, outputs, std::uint32_t(params.size()), error);
     Vec out(outputs.size());
-    program->evaluate(Point{FrameGrid::seconds(at), inputs_, params}, out);
+    program->evaluate(Point{FrameGrid::seconds(at), params}, out);
     return out;
   }
   Vec value(S::Value type, const void* v, std::int64_t at) const {
@@ -168,14 +168,14 @@ class TrackBaker {
       const auto* o = sp.target_as_ExprRef()->outputs();
       const std::vector<std::uint32_t> outputs(o->begin(), o->end());
       std::string error;
-      target_program = Program::compile(graph_, outputs, 0, std::uint32_t(inputs_.size()), error);
+      target_program = Program::compile(graph_, outputs, 0, error);
     }
     auto target = [&](double seconds, Vec& out) {
       if (!target_program) {
         out = target_constant;
         return;
       }
-      target_program->evaluate(Point{std::min(seconds, end_seconds), inputs_, {}}, out);
+      target_program->evaluate(Point{std::min(seconds, end_seconds), {}}, out);
     };
 
     Vec x = *x0, v(dims_, 0.0), values, derivatives;
@@ -230,7 +230,6 @@ class TrackBaker {
 
   const S::ScenePackage& pkg_;
   const Graph& graph_;
-  std::span<const double> inputs_;
   std::span<const S::SolvedInterval> solved_;
   const std::map<std::uint32_t, std::int32_t>& preds_;
   std::uint32_t t_;
@@ -268,19 +267,24 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
 }
 
 void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
-                 std::span<double> out) {
+                 std::span<double> out, bool hold) {
   sample_step(std::span<const double>(data.values()->data(), data.values()->size()), data.dims(), data.step(),
-              property, local, out);
+              property, local, out, hold);
+}
+
+bool step_copies(const schema::StepClip& clip, schema::PropertyId property) {
+  const PropertyInfo* info = property_info(property);
+  return clip.sample_mode() == schema::SampleMode::Hold || (info && info->discrete);
 }
 
 void sample_step(std::span<const double> values, std::uint32_t dims, std::int64_t step, schema::PropertyId property,
-                 std::int64_t local, std::span<double> out) {
+                 std::int64_t local, std::span<double> out, bool hold) {
   const std::int64_t samples = std::int64_t(values.size() / dims);
   local = std::clamp<std::int64_t>(local, 0, (samples - 1) * step);
   const std::int64_t i = local / step, r = local - i * step;
   const std::size_t a = std::size_t(i) * dims;
   const PropertyInfo* info = property_info(property);
-  if (r == 0 || (info && info->discrete)) {
+  if (r == 0 || hold || (info && info->discrete)) {
     for (std::uint32_t j = 0; j < dims; ++j) out[j] = values[a + j];
     return;
   }
@@ -322,16 +326,13 @@ std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& packa
                                                        " (Sampled) is not bound to a valid sampled function");
       return std::nullopt;
     }
-  std::vector<double> inputs;
-  if (package.runtime_inputs())
-    for (const S::RuntimeInputSlot* s : *package.runtime_inputs()) inputs.push_back(s->default_value());
   std::vector<std::vector<Bake>> results(work.size());
   std::vector<std::vector<Failure>> failures(work.size());
   for (std::uint32_t t : work) preds[t];  // every worked track has an entry, so workers only read the map
   std::atomic<std::size_t> next{0};
   auto worker = [&]() {
     for (std::size_t i; (i = next.fetch_add(1)) < work.size();)
-      TrackBaker(package, graph, inputs, solved, preds.at(work[i]), work[i]).run(results[i], failures[i]);
+      TrackBaker(package, graph, solved, preds.at(work[i]), work[i]).run(results[i], failures[i]);
   };
   const unsigned count =
       std::max(1u, std::min<unsigned>(threads ? threads : std::thread::hardware_concurrency(), unsigned(work.size())));

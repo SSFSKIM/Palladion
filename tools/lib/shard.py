@@ -17,6 +17,13 @@ slices. ctest's slices balance the weights in ci/shards.toml (a test's seconds o
 runner; one not listed weighs `default`), so a stale weight costs balance, never coverage.
 pytest's, over thousands of tests, go by a hash of each test's id.
 
+A ctest slice also seeds ctest's cost data (`Testing/Temporary/CTestCostData.txt` in the test
+preset's build directory) from the same weights, so the slice starts its heaviest tests first: on a
+fresh runner ctest has no cost data and starts tests by number, and a heavy test numbered late
+started hundreds of seconds after its slice did. ctest takes a test's cost from that file only when
+it runs tests in parallel and the test has no COST property (cmCTestMultiProcessHandler::ReadCostData,
+CMake 4.5.1), so a test that sets COST sets it from these weights too (the loop model's shards do).
+
 Each shard writes `shard-<suite id>.json` into $PALLADION_ARTIFACTS: the suite, K, N, the count
 and digest of the whole list, and its own slice. `tools/gate ci-verify` reads every shard's and
 fails unless the slices are disjoint and together are the whole list.
@@ -153,6 +160,47 @@ def ctest_weights(preset: str | None) -> tuple[dict[str, float], float]:
     return dict(table.get("ctest", {}).get(preset or "", {})), float(table.get("default", 1.0))
 
 
+def build_dir(preset: str | None) -> Path | None:
+    """The build directory of a test preset's configure preset in CMakePresets.json (following
+    `inherits` to the `binaryDir` that names it), or None when the presets do not say."""
+    if not preset:
+        return None
+    try:
+        presets = json.loads((ROOT / "CMakePresets.json").read_text())
+    except (OSError, ValueError):
+        return None
+    tests = {p["name"]: p for p in presets.get("testPresets", [])}
+    configs = {p["name"]: p for p in presets.get("configurePresets", [])}
+    config = tests.get(preset, {}).get("configurePreset")
+    name, seen = config, set()
+    while name in configs and name not in seen:
+        seen.add(name)
+        if "binaryDir" in configs[name]:
+            return Path(configs[name]["binaryDir"].replace("${sourceDir}", str(ROOT))
+                        .replace("${presetName}", config))
+        inherits = configs[name].get("inherits")
+        name = inherits[0] if isinstance(inherits, list) and inherits else inherits
+    return None
+
+
+def seed_costs(path: Path, mine: list[str], weights: dict[str, float], default: float) -> None:
+    """Writes ctest's cost data at `path` so the tests `mine` start heaviest first, each costing its
+    weight. The file is `<name> <previous runs> <cost>` lines, `---`, then the tests that failed last
+    (which ctest starts first). A file already there is merged, not overwritten: its line for a test
+    this slice does not run is kept as it was, and so is its list of failed tests."""
+    ours, kept, failed = set(mine), [], []
+    if path.is_file():
+        lines = path.read_text().splitlines()
+        cut = lines.index("---") if "---" in lines else len(lines)
+        kept = [x for x in lines[:cut] if len(x.rsplit(" ", 2)) == 3 and x.rsplit(" ", 2)[0] not in ours]
+        failed = [x for x in lines[cut + 1:] if x]
+    out = kept + [f"{x} 0 {float(weights.get(x, default)):g}" for x in sorted(ours)] + ["---"] + failed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(out) + "\n")
+    os.replace(tmp, path)
+
+
 def preset_of(args: list[str]) -> str | None:
     for i, x in enumerate(args):
         if x == "--preset" and i + 1 < len(args):
@@ -177,6 +225,8 @@ def cmd_ctest(args: list[str]) -> int:
     suite = "ctest " + " ".join(args)
     art = Path(os.environ["PALLADION_ARTIFACTS"]) if os.environ.get("PALLADION_ARTIFACTS") else None
     write_manifest(art, manifest(suite, k, n, names, mine))
+    if (b := build_dir(preset_of(args))) is not None:
+        seed_costs(b / "Testing/Temporary/CTestCostData.txt", mine, weights, default)
     fd, path = tempfile.mkstemp(prefix=f"shard-{suite_id(suite)}-", suffix=".tests")
     with os.fdopen(fd, "w") as f:
         f.write("".join(f"{x}\n" for x in mine))

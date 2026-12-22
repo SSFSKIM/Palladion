@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <mutex>
 #include <sstream>
 
@@ -311,6 +312,7 @@ bool armNext(Device& d, Hook h) {
         case Hook::RefuseSubmission: to = H::RefuseSubmission; break;
         case Hook::LoseObservedEnd: to = H::LoseObservedEnd; break;
         case Hook::LoseCounterRead: to = H::LoseCounterRead; break;
+        case Hook::PoolAllocatorBeforeItsCommandBuffers: to = H::PoolAllocatorBeforeItsCommandBuffers; break;
     }
     return detail::backendOf(d).armNext(to);
 }
@@ -430,6 +432,8 @@ Instruments instruments() {
     o.heldBehindEarlierNs = s.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = s.heldBehindEarlierMaxNs;
     o.hooks = s.hooks, o.hookNs = s.hookNs, o.hookMaxNs = s.hookMaxNs;
     o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited, o.walkVisits = s.walkVisits;
+    o.ticketCalls = s.ticketCalls, o.waitsNothingScheduled = s.waitsNothingScheduled, o.batches = s.batches;
+    o.loansDeclined = s.loansDeclined;
     o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
     o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
     o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;
@@ -472,7 +476,7 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_
         p.kind = SlotKind::Texture;
         p.texture.format = format, p.texture.width = width, p.texture.height = height;
         p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
-        out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)));
+        out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)).surface);
     }
     return out;
 }
@@ -484,6 +488,11 @@ uint64_t removalsHeld(Device& d) { return detail::backendOf(d).removalsHeld(); }
 uint64_t commandBuffersRecycledUncommitted(Device& d) {
     return detail::backendOf(d).commandBuffersRecycledUncommitted();
 }
+AllocatorRule allocatorRule(Device& d) {
+    const auto c = detail::backendOf(d).allocatorRule();
+    return {c.pooledWithLive, c.takenWithLive, c.waited, c.waiting};
+}
+bool holdCommandBuffers(Device& d, bool on) { return detail::backendOf(d).holdCommandBuffers(on); }
 
 const VulkanObjects* vulkanObjects(Device& d) {
     static thread_local VulkanObjects v;
@@ -494,3 +503,243 @@ const VulkanObjects* vulkanObjects(Device& d) {
 }
 
 }  // namespace palladion::gpu::testkit
+
+// The trap reporter (PALLADION_GPU_TRAP_REPORT=1; macOS and Linux): a test process that dies by SIGTRAP, SIGILL, SIGBUS
+// or SIGSEGV prints, first, the faulting PC with its image and symbol, the instruction there (on arm64 a brk's
+// immediate tells a pointer-authentication failure, 0xc470..0xc473, from a __builtin_trap or a libdispatch or
+// libplatform client-bug trap, 0x1; on x86-64 ud2 or int3), on macOS every loaded image's crash-annotation message (the
+// text such a trap leaves only in a crash report, which may not be written), the general registers (an allocator's trap
+// holds the corrupted block's address in one), and the faulting thread's backtrace; with PALLADION_GPU_TRAP_HISTORY=1
+// on macOS, the allocation and free stacks of each block a register points into; then the process ends by the same
+// signal, its exit status unchanged. For a battery process that dies with no text (the gpu-indexed job's Metal trap on
+// the mini, issue #515, wrote neither a line nor a crash report). Proven by pld_gpu_trap_report_test
+// (trap_report_test.sh), with no GPU; the history by hand, `pld-gpu-trap-probe heap` (trap_probe.cpp).
+#if defined(__APPLE__) || defined(__linux__)
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <spawn.h>
+#include <sys/ucontext.h>  // <ucontext.h> wants _XOPEN_SOURCE there
+#else
+#include <ucontext.h>
+#endif
+
+namespace {
+
+// The general registers at the fault (a corrupted block's address, for one, is in one of them at an allocator's trap).
+int faultingRegisters(void* context, uint64_t* out, int max) {
+    if (!context) return 0;
+    auto* uc = static_cast<ucontext_t*>(context);
+    int n = 0;
+#if defined(__APPLE__) && defined(__aarch64__)
+    for (int i = 0; i < 29 && n < max; ++i) out[n++] = uc->uc_mcontext->__ss.__x[i];
+#elif defined(__linux__) && defined(__aarch64__)
+    for (int i = 0; i < 29 && n < max; ++i) out[n++] = uc->uc_mcontext.regs[i];
+#elif defined(__linux__) && defined(__x86_64__)
+    for (int r : {REG_RDI, REG_RSI, REG_RDX, REG_RCX, REG_R8, REG_R9, REG_RAX, REG_RBX, REG_R12, REG_R13, REG_R14,
+                  REG_R15})
+        if (n < max) out[n++] = uint64_t(uc->uc_mcontext.gregs[r]);
+#else
+    (void)uc, (void)out, (void)max;
+#endif
+    return n;
+}
+
+uint64_t faultingPc(void* context) {
+    if (!context) return 0;
+    auto* uc = static_cast<ucontext_t*>(context);
+#if defined(__APPLE__) && defined(__aarch64__)
+    return uc->uc_mcontext->__ss.__pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return uc->uc_mcontext->__ss.__rip;
+#elif defined(__linux__) && defined(__aarch64__)
+    return uc->uc_mcontext.pc;
+#elif defined(__linux__) && defined(__x86_64__)
+    return uint64_t(uc->uc_mcontext.gregs[REG_RIP]);
+#else
+    (void)uc;
+    return 0;
+#endif
+}
+
+bool trapHistory = false;    // PALLADION_GPU_TRAP_HISTORY=1 (macOS)
+char trapMemgraph[512] = {};  // PALLADION_GPU_TRAP_MEMGRAPH (macOS)
+
+void trapReport(int sig, siginfo_t* info, void* context) {
+    // Nothing here allocates (strsignal does: its buffer would take the very block a corrupted heap's trap names).
+    char line[512];
+    auto say = [](const char* s) { (void)!write(2, s, std::strlen(s)); };
+    const uint64_t pc = faultingPc(context);
+    // si_code: an exception's (a brk is 0 on macOS, TRAP_BRKPT on Linux), or SI_USER for a signal another process or
+    // raise() sent, when si_pid names the sender (it means nothing otherwise).
+    char sender[64] = "an exception";
+    if (info && info->si_code == SI_USER) std::snprintf(sender, sizeof sender, "sent by pid %d", int(info->si_pid));
+    const char* name = sig == SIGTRAP ? "SIGTRAP" : sig == SIGILL ? "SIGILL" : sig == SIGBUS ? "SIGBUS" : "SIGSEGV";
+    std::snprintf(line, sizeof line, "\n[trap-report] signal %d (%s), code 0x%x, %s (this pid %d), address %p, pc 0x%llx\n",
+                  sig, name, info ? unsigned(info->si_code) : 0u, sender, int(getpid()), info ? info->si_addr : nullptr,
+                  (unsigned long long)pc);
+    say(line);
+    Dl_info di{};
+    if (pc && dladdr(reinterpret_cast<void*>(pc), &di)) {
+        const uint64_t base = reinterpret_cast<uint64_t>(di.dli_sname && di.dli_saddr ? di.dli_saddr : di.dli_fbase);
+        std::snprintf(line, sizeof line, "[trap-report] pc in %s (%s+0x%llx)\n", di.dli_fname ? di.dli_fname : "?",
+                      di.dli_sname ? di.dli_sname : "?", (unsigned long long)(pc - base));
+        say(line);
+#if defined(__aarch64__)
+        const uint32_t word = *reinterpret_cast<const uint32_t*>(pc);
+        if ((word & 0xFFE0001Fu) == 0xD4200000u)
+            std::snprintf(line, sizeof line, "[trap-report] instruction 0x%08x: brk #0x%x\n", word, (word >> 5) & 0xFFFFu);
+        else
+            std::snprintf(line, sizeof line, "[trap-report] instruction 0x%08x\n", word);
+        say(line);
+#elif defined(__x86_64__)
+        const auto* b = reinterpret_cast<const uint8_t*>(pc);
+        std::snprintf(line, sizeof line, "[trap-report] instruction bytes %02x %02x%s\n", b[0], b[1],
+                      b[0] == 0x0F && b[1] == 0x0B ? ": ud2" : b[0] == 0xCC ? ": int3" : "");
+        say(line);
+#endif
+    }
+#if defined(__APPLE__)
+    // Crash annotations (crashreporter_annotations_t in __DATA,__crash_info: a version, then the message, signature,
+    // backtrace and message2 pointers).
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; ++i) {
+        unsigned long size = 0;
+        const auto* h = reinterpret_cast<const struct mach_header_64*>(_dyld_get_image_header(i));
+        const uint8_t* p = h ? getsectiondata(h, "__DATA", "__crash_info", &size) : nullptr;
+        if (!p || size < 5 * sizeof(uint64_t)) continue;
+        const uint64_t* a = reinterpret_cast<const uint64_t*>(p);
+        for (int k : {1, 4}) {
+            const char* m = reinterpret_cast<const char*>(a[k]);
+            if (!m || !*m) continue;
+            std::snprintf(line, sizeof line, "[trap-report] annotation of %s: %.400s\n", _dyld_get_image_name(i), m);
+            say(line);
+        }
+    }
+#endif
+    uint64_t regs[32];
+    const int nregs = faultingRegisters(context, regs, 32);
+    for (int i = 0; i < nregs; i += 4) {
+        int at = std::snprintf(line, sizeof line, "[trap-report] registers %2d..%2d:", i, std::min(i + 3, nregs - 1));
+        for (int k = i; k < std::min(i + 4, nregs) && at < int(sizeof line); ++k)
+            at += std::snprintf(line + at, sizeof line - size_t(at), " 0x%016llx", (unsigned long long)regs[k]);
+        say(line), say("\n");
+    }
+    void* frames[128];
+    const int depth = backtrace(frames, 128);
+    say("[trap-report] the faulting thread's backtrace:\n");
+    backtrace_symbols_fd(frames, depth, 2);
+#if defined(__APPLE__)
+    // PALLADION_GPU_TRAP_HISTORY=1, with MallocStackLoggingNoCompact=1 from the process's start (MallocStackLogging=1
+    // is lite, live blocks only; =full drops a free that directly follows its block's allocation; and either one set
+    // overrides NoCompact): before it dies, malloc_history on this process for the registers that hold heap addresses
+    // (the allocation and free stacks of the block an allocator's trap names), then, with
+    // PALLADION_GPU_TRAP_MEMGRAPH=<file or directory>, a memgraph with the whole stack history (leaks
+    // -fullStackHistory), which malloc_history reads later for any address (the stack log itself, left on disk by a
+    // trap, no tool reads once the process is gone). By posix_spawn, not fork: fork runs libmalloc's atfork handler,
+    // which takes the zone locks a trap inside malloc may hold. The tools get the environment without Malloc* and
+    // DYLD_INSERT_LIBRARIES, their output goes to stderr, and each is killed after a bound so a stuck one cannot hold
+    // the process past its job's timeout.
+    auto run = [&](const char* tool, char* const argv[], int seconds) {
+        static char* env[1024];
+        int n = 0;
+        for (char** e = *_NSGetEnviron(); *e && n < 1023; ++e)
+            if (std::strncmp(*e, "Malloc", 6) != 0 && std::strncmp(*e, "DYLD_INSERT_LIBRARIES=", 22) != 0)
+                env[n++] = *e;
+        env[n] = nullptr;
+        pid_t child = 0;
+        if (posix_spawn(&child, tool, nullptr, nullptr, argv, env) != 0) {
+            say("[trap-report] could not start the tool\n");
+            return;
+        }
+        int status = 0;
+        for (int tick = 0; tick < seconds * 10; ++tick) {
+            if (waitpid(child, &status, WNOHANG) == child) return;
+            const timespec tenth{0, 100000000};
+            nanosleep(&tenth, nullptr);
+        }
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+        say("[trap-report] the tool ran past its bound, killed\n");
+    };
+    if (trapHistory) {
+        dup2(2, 1);  // the tools' stdout, inherited: this process's last output, so its own stdout no longer matters
+        char pidText[16];
+        std::snprintf(pidText, sizeof pidText, "%d", int(getpid()));
+        // One malloc_history over every register that may hold a heap address (not an image's, not this thread's stack,
+        // above the zero page's 4 GB, below the 47-bit top, 16-byte aligned): it prints each containing block's
+        // allocation and free stacks with the block's range, which the registers lines map back to a register.
+        char addrs[29][24];
+        char* argv[34] = {const_cast<char*>("malloc_history"), pidText, const_cast<char*>("-fullStacks")};
+        int argc = 3;
+        const auto stackTop = uint64_t(reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(pthread_self())));
+        const uint64_t stackBottom = stackTop - pthread_get_stacksize_np(pthread_self());
+        say("[trap-report] malloc_history of registers");
+        for (int i = 0; i < nregs && argc < 32; ++i) {
+            bool seen = false;
+            for (int k = 0; k < i; ++k) seen |= regs[k] == regs[i];
+            Dl_info image{};
+            if (seen || regs[i] < (uint64_t(1) << 32) || regs[i] >= (uint64_t(1) << 47) || regs[i] % 16 ||
+                (regs[i] >= stackBottom && regs[i] < stackTop) || dladdr(reinterpret_cast<void*>(regs[i]), &image))
+                continue;
+            std::snprintf(addrs[argc - 3], sizeof addrs[0], "0x%llx", (unsigned long long)regs[i]);
+            std::snprintf(line, sizeof line, " %d", i);
+            say(line);
+            argv[argc] = addrs[argc - 3];
+            ++argc;
+        }
+        argv[argc] = nullptr;
+        say(argc > 3 ? "\n" : ": none looks like a heap address\n");
+        if (argc > 3) run("/usr/bin/malloc_history", argv, 180);
+        if (trapMemgraph[0]) {
+            std::snprintf(line, sizeof line, "[trap-report] leaks -outputGraph %s -fullStackHistory %s\n", trapMemgraph,
+                          pidText);
+            say(line);
+            char* argv[] = {const_cast<char*>("leaks"), const_cast<char*>("-outputGraph"), trapMemgraph,
+                            const_cast<char*>("-fullStackHistory"), pidText, nullptr};
+            run("/usr/bin/leaks", argv, 240);
+        }
+    }
+#endif
+    say("[trap-report] end\n");
+    // The default action back, the signal unblocked and raised: the process ends by it here, with its status.
+    signal(sig, SIG_DFL);
+    sigset_t only;
+    sigemptyset(&only);
+    sigaddset(&only, sig);
+    pthread_sigmask(SIG_UNBLOCK, &only, nullptr);
+    raise(sig);
+}
+
+struct TrapReport {
+    TrapReport() {
+        const char* v = std::getenv("PALLADION_GPU_TRAP_REPORT");
+        if (!v || std::strcmp(v, "1") != 0) return;
+        static char stack[1 << 16];  // the main thread's: a fault of an overflowed stack still reports
+        stack_t ss{};
+        ss.ss_sp = stack, ss.ss_size = sizeof stack;
+        sigaltstack(&ss, nullptr);
+        struct sigaction sa{};
+        sa.sa_sigaction = trapReport;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        for (int s : {SIGTRAP, SIGILL, SIGBUS, SIGSEGV}) sigaction(s, &sa, nullptr);
+        const char* h = std::getenv("PALLADION_GPU_TRAP_HISTORY");
+        trapHistory = h && std::strcmp(h, "1") == 0;
+        if (const char* g = std::getenv("PALLADION_GPU_TRAP_MEMGRAPH"))
+            std::snprintf(trapMemgraph, sizeof trapMemgraph, "%s", g);
+        std::fprintf(stderr, "[trap-report] armed for SIGTRAP, SIGILL, SIGBUS, SIGSEGV%s\n",
+                     trapHistory ? ", with malloc_history" : "");
+    }
+} trapReportArmed;
+
+}  // namespace
+#endif

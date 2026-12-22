@@ -74,6 +74,36 @@ TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("trim-and-dash", *built);
+  // M3d: the worker writes a frame's steps in order on one scene, so its first step cannot know that
+  // a later one draws the resource cut. Played in order at 8 steps, frame 10 alone is written again
+  // from its first step (Writer::run), once; the frames after take the set from the frame before.
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    std::vector<std::int64_t> again;
+    for (std::int64_t f = 0; f < o->duration(); ++f) {
+      const std::uint64_t before = w.counts().frames_written_again;
+      ASSERT_TRUE(w.describe(f, steps, d)) << messages(d);
+      if (w.counts().frames_written_again != before) again.push_back(f);
+    }
+    EXPECT_EQ(again, steps == 1 ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{10}) << steps << " steps";
+  }  // The guess decides only whether the frame is written again, never what it says: frame 5 (the
+  // resource by its hash at every step) described cold, and after frame 15 (whose set holds it cut, a
+  // larger guess), gives the same sections and the same digest, the second written again.
+  Worker cold(o), warm(o);
+  const auto a = cold.describe(5, 8, d);
+  ASSERT_TRUE(warm.describe(15, 8, d)) << messages(d);
+  const std::uint64_t before = warm.counts().frames_written_again;
+  const auto b = warm.describe(5, 8, d);
+  ASSERT_TRUE(a && b) << messages(d);
+  EXPECT_EQ(warm.counts().frames_written_again, before + 1);
+  EXPECT_EQ(a->digest, b->digest);
+  EXPECT_EQ(a->view->hash, b->view->hash);
+  EXPECT_EQ(a->scene3->hash, b->scene3->hash);
+  ASSERT_EQ(a->overlay.size(), b->overlay.size());
+  for (std::size_t k = 0; k < a->overlay.size(); ++k) EXPECT_EQ(a->overlay[k]->hash, b->overlay[k]->hash) << k;
 }
 
 TEST(SceneCorpus, AGlyphThatChooses) {
@@ -539,7 +569,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
 
 /// Both step clips: all ten modes, the thread deals over 1, 4 and 16 workers in each deal at 1 and 8
 /// steps, and a contact sheet, each equal to production. A discrete step clip holds inside a frame
-/// (D11), so at 8 steps a frame inside it is one scene; a continuous one is eight.
+/// (D11), so at 8 steps a frame inside it is one step; a continuous one is eight (on one scene: M3d).
 TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
   for (bool discrete : {true, false}) {
     const std::string name = discrete ? "step-clip-visible" : "step-clip-translation";
@@ -568,7 +598,8 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
     Worker w(o);
     ir::Diagnostics x;
     ASSERT_TRUE(w.describe(discrete ? 3 : 6, 8, x)) << messages(x);
-    EXPECT_EQ(w.counts().scene_copies, discrete ? 1u : 8u) << name;
+    EXPECT_EQ(w.counts().scene_copies, 1u) << name;  // one scene whatever the steps (M3d)
+    EXPECT_EQ(w.state_parts().kept_steps, discrete ? 1u : 8u) << name;
   }
 }
 
@@ -767,6 +798,27 @@ TEST(SceneCorpus, AFixedWarp) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("fixed-warp", *built);
+}
+
+// An identity warp holds its start path whatever the node's transform at the clip's start: here a
+// scale that opens from zero over the clip (C3's Restore after ShrinkToCenter), active and held.
+TEST(SceneCorpus, AnIdentityWarpOverAScaleThatOpensFromZero) {
+  Package s;
+  Spans span{s, {}};
+  const auto w = s.path(0, unit_square());
+  styled(s, w);
+  s.base(w, P::Scale, constant({0, 0, 1}));
+  s.tween(w, P::Scale, span(2, 8), constant({0, 0, 1}), constant({1, 1, 1}));
+  S::WarpClipT warp;
+  warp.map = std::make_unique<S::ExprRefT>();
+  warp.map->outputs = {s.b.param(1).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(warp));
+  s.clip(w, P::Geometry, span(2, 8), std::move(u));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("identity-warp-from-zero", *built);
 }
 
 TEST(SceneCorpus, ACurvesPartialTrimUnderAWarpIsRefusedByNameInEveryMode) {
@@ -1134,7 +1186,7 @@ TEST(SceneCorpus, AnInWorldCardWhoseContentHoldsWhileItMoves) {
   expect_same("card", *built);
 }
 
-/// A mesh, a kernel surface reading time, a tracker and a runtime input, lights and an
+/// A mesh, a kernel surface reading time and a tracker, lights and an
 /// environment, and a camera of `projection` that moves.
 std::unique_ptr<Built> three_d(Package& s, S::Projection projection) {
   Spans span{s, {}};
@@ -1151,7 +1203,7 @@ std::unique_ptr<Built> three_d(Package& s, S::Projection projection) {
   const auto mesh = s.mesh(0);
   s.tween(mesh, P::Opacity, span(6, 6), constant({1}), constant({0.5}));
   const E u = s.b.param(0), v = s.b.param(1);
-  const E k = read(s, t, C::Property, 0, P::Value) + s.slider("lift");
+  const E k = read(s, t, C::Property, 0, P::Value) + 0.5;
   s.surface(0, u, v, (u * u + v * v) * k * sin(s.b.time()));
   const auto unlit = s.mesh(0);
   s.pkg->composition->nodes[unlit]->domain = S::RadiometricDomain::DisplayReferred;
@@ -1164,7 +1216,6 @@ TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
   auto built = three_d(s, S::Projection::Perspective);
   ASSERT_TRUE(built);
   expect_same("3d-perspective", *built);
-  expect_same("3d-perspective-input", *built, {0.7});
 }
 
 TEST(SceneCorpus, AnOrthographicCamera) {
@@ -1460,39 +1511,37 @@ TEST(SceneCorpus, ManyMoversUnderOneParent) {
   }
 }
 
-/// A rank constant for an opened scene (a runtime input's) is a constant sibling's key, not a
-/// mover: each opened scene, one per input set (the scene cache keys by effective inputs), has its
-/// own skeleton, a static order, and the order its inputs give.
-TEST(SceneCorpus, ARankFromARuntimeInputIsConstantPerOpenedScene) {
-  Package s;
-  const auto a = s.path(0, unit_square());
-  styled(s, a);
-  const E z = s.slider("z");
-  s.base(a, P::ZIndex, expr({(z * 2.0 - 1.0).id}));
-  const auto b = s.path(0, unit_square());
-  styled(s, b);
-  s.base(b, P::Translation, constant({0.5, 0, 0}));
-  s.t().root = s.frames(6);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  expect_same("rank-input-low", *built, {0.0});
-  expect_same("rank-input-high", *built, {1.0});
+/// A rank whose expression is constant is a constant sibling's key, not a mover: each of two
+/// packages that differ in that constant has a static order, and the order its constant gives.
+TEST(SceneCorpus, ARankFromAConstantExpressionIsAStaticOrder) {
+  const auto of = [](double z) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    styled(s, a);
+    s.base(a, P::ZIndex, expr({(s.b.constant(z) * 2.0 - 1.0).id}));
+    const auto b = s.path(0, unit_square());
+    styled(s, b);
+    s.base(b, P::Translation, constant({0.5, 0, 0}));
+    s.t().root = s.frames(6);
+    return build(s);
+  };
   SceneCache cache;
   std::vector<std::uint32_t> first;
-  for (double v : {0.0, 1.0}) {
+  for (double z : {0.0, 1.0}) {
+    const auto built = of(z);
+    ASSERT_TRUE(built);
+    expect_same(z == 0 ? "rank-constant-low" : "rank-constant-high", *built);
     ir::Diagnostics d;
-    OpenOptions options;
-    options.inputs = {v};
-    const auto o = cache.open(built->file, d, options);
+    const auto o = cache.open(built->file, d);
     ASSERT_TRUE(o) << messages(d);
-    EXPECT_TRUE(o->counts().paint_order_static) << v;
+    EXPECT_TRUE(o->counts().paint_order_static) << z;
     Worker w(o);
     const auto desc = w.describe(0, 1, d);
     ASSERT_TRUE(desc) << messages(d);
     ASSERT_EQ(desc->overlay[0]->draws.size(), 4u);  // a fill and a stroke each
     first.push_back(desc->overlay[0]->draws[0]->entity);
   }
-  EXPECT_NE(first[0], first[1]);  // a under b at z = 0, above it at z = 1
+  EXPECT_NE(first[0], first[1]);  // a under b at z = -1, above it at z = 1
   EXPECT_EQ(cache.counts().opened, 2u);
 }
 
@@ -1536,19 +1585,6 @@ TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("spring-steps-release", *built);
-}
-
-TEST(SceneCorpus, RuntimeInputs) {
-  Package s;
-  const auto a = s.path(0, unit_square());
-  styled(s, a);
-  const E lift = s.slider("lift");
-  s.base(a, P::Translation, expr({(lift * 2.0).id, sin(s.b.time()).id, s.b.constant(0).id}));
-  s.t().root = s.frames(12);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  expect_same("inputs-default", *built);
-  expect_same("inputs-set", *built, {0.35});
 }
 
 TEST(SceneCorpus, RefusedFrames) {

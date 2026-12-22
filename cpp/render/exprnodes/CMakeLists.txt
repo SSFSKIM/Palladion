@@ -38,6 +38,7 @@ pld_test(pld_exprnodes_test
        pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate
        pld_exprnodes_calibrate_fit)
 target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+                                                      "${CMAKE_SOURCE_DIR}/cpp/graph/check"
                                                       "${CMAKE_SOURCE_DIR}/cpp/render/expr/src")
 target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\""
                                                       "PLD_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
@@ -49,7 +50,8 @@ add_test(NAME pld_exprnodes_check_calibrate_test COMMAND bash "${CMAKE_CURRENT_S
 # cpp/gpu/testkit/run_battery.sh by the n4-2d job, never a host-default ctest. It alone links today's Prepass (cpp/rhi).
 add_executable(pld-exprnodes-check tests/check_gpu_test.cpp tests/calibrate_sweep.cpp)
 target_compile_options(pld-exprnodes-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
-target_include_directories(pld-exprnodes-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_include_directories(pld-exprnodes-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+                                                       "${CMAKE_SOURCE_DIR}/cpp/graph/check")
 target_link_libraries(pld-exprnodes-check PRIVATE pld_exprnodes pld_exprnodes_control_shaders pld_render_expr_gpu
   pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate pld_exprnodes_calibrate_fit
   GTest::gtest_main

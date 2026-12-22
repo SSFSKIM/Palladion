@@ -20,4 +20,12 @@ case "${PALLADION_SCCACHE_NICE:-}" in
     unset SCCACHE_SERVER_UDS  # it would take precedence over the port
     ;;
 esac
+# The server keeps the TMPDIR of whichever compile starts it, for every later
+# compile from every checkout, so a caller's own temporary directory, removed when
+# its run ends, would leave the server failing every Rust compile. Each server gets
+# a fixed one beside its cache directory instead (not inside it: the cache's size
+# accounting counts and evicts what is there).
+TMPDIR="${SCCACHE_DIR}-tmp"
+[ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"
+export TMPDIR
 exec "$PALLADION_SCCACHE_BIN" "$@"

@@ -102,10 +102,11 @@ CostCalibration as_filter_fit(const std::string& name, CostCalibration c) {
 std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span<const SweepPoint> points,
                                                                        const std::string& run_id,
                                                                        std::optional<gpu::DeviceClass> device_class,
-                                                                       bool defer_checks) {
+                                                                       bool defer_checks,
+                                                                       std::uint64_t preflight_spread_ns) {
   std::vector<std::pair<std::string, CostCalibration>> out;
   for (const NamedSpec& n : calibrate_filter_specs(run_id, device_class)) {
-    CostCalibration c = as_filter_fit(n.name, calibrate_cost(points, n.spec));
+    CostCalibration c = as_filter_fit(n.name, calibrate_cost(points, n.spec, preflight_spread_ns));
     if (!defer_checks) {
       if (n.name == kFilterRowFit) check_filter_row(c, {});
       print_filter_fit(n.name, c);

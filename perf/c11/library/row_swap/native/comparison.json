@@ -1,0 +1,230 @@
+{
+  "versions": {
+    "row_swap": {
+      "edit_sha256": "5077fa454f41e60ef6b1b7c67f44384f8ae3d8d005dfc3bb7035d5ed3bb395e2",
+      "original": {
+        "package_hash": "7e917c91b584b9657f204513499a4e40b400dd3403369a9605e42f17f9702fad",
+        "schema_version": 34,
+        "positions": 1412,
+        "nodes": {
+          "Group": 15,
+          "Path2D": 145,
+          "Equation": 44,
+          "Glyph": 117,
+          "Tracker": 13
+        },
+        "blobs": 0,
+        "key_digest": "c465586b7b4d9a053fae7999e63dea315a3460e5d8ea3a36cc02e073e5d78a63",
+        "distinct": 630,
+        "runs": 685,
+        "eight_step_digest": "9187d48e208980d2e71886daae3df462a4b9e16e4e50353402d86230bc6978de"
+      },
+      "edit": {
+        "package_hash": "c55b7b4e24f3ea242a902025d0b3cd20f15c50084738b6b0dbde5730631c5647",
+        "schema_version": 34,
+        "positions": 1412,
+        "nodes": {
+          "Group": 15,
+          "Path2D": 145,
+          "Equation": 44,
+          "Glyph": 117,
+          "Tracker": 13
+        },
+        "blobs": 0,
+        "key_digest": "5326aca138e3f47a373fcd804039c8496d37ee6eee906eeb13bd52a4f47f5f6f",
+        "distinct": 630,
+        "runs": 685,
+        "eight_step_digest": "32792189cb917e4a7b613cd6a10e83b9771b9b91e184fb8501ce0e5b411b4915"
+      },
+      "revision": {
+        "one": {
+          "changed": 1412,
+          "changed_ranges": [
+            [
+              0,
+              1412
+            ]
+          ],
+          "shared_distinct": 0,
+          "new_distinct": 630
+        },
+        "eight": {
+          "changed": 1412,
+          "changed_ranges": [
+            [
+              0,
+              1412
+            ]
+          ],
+          "shared_distinct": 0,
+          "new_distinct": 688
+        }
+      }
+    },
+    "row_swap_native": {
+      "edit_sha256": "2491eb865fa0a9f1180c36fdf17c343b98530c9c32843fdbd4a84d37d6df3925",
+      "original": {
+        "package_hash": "eca33f1e62baaa54f689f1829d7340a273d3c6b2da3ec56f62debb255262cc19",
+        "schema_version": 34,
+        "positions": 1412,
+        "nodes": {
+          "Group": 15,
+          "Path2D": 145,
+          "Equation": 44,
+          "Glyph": 117,
+          "Tracker": 13
+        },
+        "blobs": 0,
+        "key_digest": "e8678a32ed854df0cbd5c2d108000635f5dfaf6cad4e3072b91c8b8fbe3aeb8c",
+        "distinct": 630,
+        "runs": 685,
+        "eight_step_digest": "fe2fc4a4217a357f06ceab66511a329d50a9c5ab75b3133a2cd23dae47101dd4"
+      },
+      "edit": {
+        "package_hash": "38ab99005e8651c2814598a9e57c44387dd5667c86b6cf27bb9f74dd29f70915",
+        "schema_version": 34,
+        "positions": 1412,
+        "nodes": {
+          "Group": 15,
+          "Path2D": 145,
+          "Equation": 44,
+          "Glyph": 117,
+          "Tracker": 13
+        },
+        "blobs": 0,
+        "key_digest": "63940b926bf9f82faf47a2dff0f94c554a6f0cf485f372d30255335c8fc6375e",
+        "distinct": 630,
+        "runs": 685,
+        "eight_step_digest": "ba83b4e1dfa02b3a896b5f2d364ef0892dfb6be97372c85ab201d54ecd146efb"
+      },
+      "revision": {
+        "one": {
+          "changed": 1412,
+          "changed_ranges": [
+            [
+              0,
+              1412
+            ]
+          ],
+          "shared_distinct": 0,
+          "new_distinct": 630
+        },
+        "eight": {
+          "changed": 1412,
+          "changed_ranges": [
+            [
+              0,
+              1412
+            ]
+          ],
+          "shared_distinct": 0,
+          "new_distinct": 688
+        }
+      }
+    }
+  },
+  "migration": {
+    "original": {
+      "one": {
+        "changed": 223,
+        "changed_ranges": [
+          [
+            712,
+            713
+          ],
+          [
+            1190,
+            1412
+          ]
+        ],
+        "shared_distinct": 517,
+        "new_distinct": 113
+      },
+      "eight": {
+        "changed": 226,
+        "changed_ranges": [
+          [
+            417,
+            418
+          ],
+          [
+            429,
+            430
+          ],
+          [
+            698,
+            699
+          ],
+          [
+            712,
+            713
+          ],
+          [
+            1190,
+            1412
+          ]
+        ],
+        "shared_distinct": 551,
+        "new_distinct": 137
+      },
+      "overlay_1080p_one_step": {
+        "positions": 223,
+        "equal": 1,
+        "pixels": 241149,
+        "cells": 5897
+      },
+      "peak_pixels": 1194
+    },
+    "edit": {
+      "one": {
+        "changed": 223,
+        "changed_ranges": [
+          [
+            712,
+            713
+          ],
+          [
+            1190,
+            1412
+          ]
+        ],
+        "shared_distinct": 517,
+        "new_distinct": 113
+      },
+      "eight": {
+        "changed": 226,
+        "changed_ranges": [
+          [
+            417,
+            418
+          ],
+          [
+            429,
+            430
+          ],
+          [
+            698,
+            699
+          ],
+          [
+            712,
+            713
+          ],
+          [
+            1190,
+            1412
+          ]
+        ],
+        "shared_distinct": 551,
+        "new_distinct": 137
+      },
+      "overlay_1080p_one_step": {
+        "positions": 223,
+        "equal": 1,
+        "pixels": 241149,
+        "cells": 5897
+      },
+      "peak_pixels": 1194
+    }
+  }
+}

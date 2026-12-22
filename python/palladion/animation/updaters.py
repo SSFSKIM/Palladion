@@ -361,6 +361,8 @@ from fractions import Fraction
 import numpy as np
 
 from palladion.expr import Expr, call_site
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.stepping import TRACING as _STEPPING
 
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
@@ -520,7 +522,7 @@ def _takes_dt(fn) -> bool:
 
 # The read refusals a call at the line can meet where its reads need values only the scene's
 # run gives (a box, a world transform): such a call is left pending for the bake (`_call_now`).
-_PENDING_CODES = frozenset({"TIME_VARYING_READ", "RUNTIME_INPUT_READ"})
+_PENDING_CODES = frozenset({"TIME_VARYING_READ"})
 _PENDING = "_pending_calls"  # on a handle: its calls at the line left for the bake (`Pending`)
 _MADE = "_calls_made_at_the_line"  # on a handle: `(n, fn)` of its calls at the line made there
 _UNSET = object()
@@ -639,9 +641,16 @@ def _checked(fn, index, what: str):
 # which keeps it as `.refused`, raised again should the updater catch it)
 _RESUMING = threading.local()
 
-# `.traces`: the `_Capture` of each trace running on this thread, innermost last: the traces whose
-# `_run` is on this thread's call stack now, whatever context the code it calls runs in (`_run`)
-_STEPPING = threading.local()
+
+class _ScoreEdit(DiagnosticError):
+    """A forbidden write, never a request to retry the updater as a Python bake."""
+
+
+def _refuse_edit(error: _ScoreEdit | Inadmissible) -> None:
+    for trace in _STEPPING.traces:  # a nested trace can have its own catch
+        if trace.score_edit is None:
+            trace.score_edit = error
+    raise error
 
 
 def _refuse_in_step(handle, method: str) -> None:
@@ -666,13 +675,14 @@ def _refuse_in_step(handle, method: str) -> None:
         raise _RESUMING.refused
     fam = d.get("_vs")
     view = _Family is not None and isinstance(fam, _Family)
-    stepping = getattr(_STEPPING, "traces", ())
+    stepping = _STEPPING.traces
     if not view and not stepping:
         return
     fn = stepping[-1].current if stepping else fam.current  # the step running, else the view's last
-    raise _inadmissible(3, _updater_name(fn) if fn is not None else "An updater",
-                        f"it calls {method} on {d.get('_real', handle)!r} at {_where(call_site())}, which changes "
-                        "the updaters' schedule, Python state Manim honours from the next call")
+    _refuse_edit(_inadmissible(
+        3, _updater_name(fn) if fn is not None else "An updater",
+        f"it calls {method} on {d.get('_real', handle)!r} at {_where(call_site())}, which changes "
+        "the updaters' schedule, Python state Manim honours from the next call"))
 
 
 def add_updater(handle, update_function, index=None, call_updater=False):
@@ -1154,7 +1164,7 @@ def _reached(t: Trace, run) -> Trace:
 def _reads(w: Write) -> list:
     """`(node, channel, property)` of each Read leaf of `w`'s traced step (the core's
     `ReadTarget`; the property's name on the property channel, else None)."""
-    from palladion.core.nodes import Components, Prop, StepState
+    from palladion.core.nodes import Components, StepState
     from palladion.expr import param
     from palladion.ir.schema_fb import ExprOp as Op
 
@@ -1169,12 +1179,7 @@ def _reads(w: Write) -> list:
         seen.add(id(e))
         t = e.owner
         if e.op == Op.Read and getattr(t, "node", None) is not None:
-            # The property's name as the core's own lookup gives it (`_prop_names().get(pid)`): the
-            # attribute a `Prop` with that pid is bound to, the node's own class first up its MRO and
-            # each class's last binding first, so a subclass's wins as there and an alias does not
-            # rename it (`Prop.name` is shared); None for an id no class defines.
-            prop = next((name for k in type(t.node).__mro__ for name, v in reversed(vars(k).items())
-                         if isinstance(v, Prop) and v.pid == t.property), None) if t.channel == "property" else None
+            prop = t.node.property_names().get(t.property) if t.channel == "property" else None
             found.setdefault((id(t.node), t.channel, prop), (t.node, t.channel, prop))
         stack.extend(x for x in e.args if isinstance(x, Expr))
     return list(found.values())
@@ -1193,7 +1198,7 @@ def _run(fns, handle, dt, split) -> tuple:
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     capture.arg = handle
     arg = arg_family.view(handle)
-    outer = getattr(_STEPPING, "traces", ())
+    outer = _STEPPING.traces
     _STEPPING.traces = (*outer, capture)
     try:
         for fn in fns:
@@ -1211,6 +1216,8 @@ def _run(fns, handle, dt, split) -> tuple:
         raise
     finally:
         _STEPPING.traces = outer
+        if capture.score_edit is not None:  # even if the updater caught it
+            raise capture.score_edit
     return arg_family, cap_family, capture, split
 
 
@@ -1638,6 +1645,12 @@ class _Capture:
     through as it is (a module, a class, a library's object) has its attributes compared
     after the call. What the capture meets that holds Python state, changed or not, is
     listed in `mutables` (clause 3 of the admission)."""
+
+    score_edit: _ScoreEdit | Inadmissible | None = None
+
+    def refuse_timeline_edit(self, what: str) -> None:
+        _refuse_edit(_ScoreEdit("BAKE_EDITS_TIMELINE",
+                                f"{_updater_name(self.current)} edits {what} while the build traces it.", *call_site()))
 
     def __init__(self, family):
         self.family = family
@@ -2159,7 +2172,7 @@ def _refuse_passed_tests(code, callee, first) -> None:
     the author's Python function (whose own calls are watched), or loaded by `code` other than
     to call it (`_passed_tests`). One held under a name of the author's is met by the capture
     (`_Capture.value`)."""
-    caps = getattr(_STEPPING, "traces", ())
+    caps = _STEPPING.traces
     cap = caps[-1] if caps else None
     if cap is None or cap.unclassified is not None:
         return
@@ -2470,7 +2483,8 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
             if e.kind == "add":
                 raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
     for it in items:
-        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {remedy}")
+        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under "
+                             f"{remedy}")
 
 
 # -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
@@ -2661,6 +2675,8 @@ def _admit(compiler, handles) -> _Admission | None:
         for u in ups:
             try:
                 _read_alone(u, dt, tops)
+            except _ScoreEdit:
+                raise
             except Exception as e:  # noqa: BLE001  raised in update order, below
                 u.failed = e
     written = {id(w.node): w.node for u in ups if u.trace is not None for w in u.trace.writes.values()}
@@ -2881,6 +2897,8 @@ def _read_alone(u: _Updater, dt: float, tops: set) -> None:
     try:
         with reads.current():
             run = _run([fn], h, dt, True)
+    except _ScoreEdit:
+        raise
     except Exception as e:
         got = changed()
         if got is not None and got.clause < getattr(e, "clause", 4):
@@ -3408,6 +3426,8 @@ def plan(compiler, handles) -> None:
         return
     try:
         admission = _admit(compiler, handles)
+    except _ScoreEdit:
+        raise
     except Exception as e:
         if bake.takes(compiler, handles, e):  # an updater that does not trace: the bake takes every updater
             return
@@ -3966,7 +3986,7 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
     every planned step clip, whose values the compile does not know yet."""
     if not (pw.stateful or any(d[4] == "play_and_after" for d in drawn)):
         return
-    from palladion.morph import ReplacementTransform, TransformFromCopy
+    from palladion.morph import ReplacementTransform, Transform, TransformFromCopy
 
     reads = _reads(pw.write)
     fn = pw.write.origin if pw.write.origin is not None else pw.fns[0]
@@ -3986,13 +4006,19 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                        for a, b in ivs):
                 continue
             empty = None
-            kept = _family_ids(tgt) if after else set()  # the remedy reads the target after the play
+            persistent = isinstance(it, Transform)
+            kept = _family_ids(tgt) if after and not persistent else set()
             mine = _drawn_nodes(src, tgt, kept)
             if not any(_takes(r, mine) for r in reads):
                 empty = next((m for m in _pointless(src, kept) if id(m) in pw.write.reached), None)
                 if empty is None:
                     continue
             play = f"{_play(it)}({it.mobject!r}, {it.target_mobject!r}) at {_where(it.site)}"
+            if persistent:
+                when = "after" if after else "during"
+                raise UpdaterRefused(
+                    f"{head} {src!r} {when} {play}. In Manim this updater reads the source's "
+                    "morphed shape, not the target object. This build cannot represent this updater read in any form.")
             if empty is not None:
                 if after:
                     raise UpdaterRefused(

@@ -59,8 +59,7 @@ library's providers report one, the daemon's measure and `TypesetToolProvider` (
 `pld-measure`), so neither reaches this refusal: only a provider set by hand does, a
 `RecordedStructure` whose items carry no `shape` (the tests' stand-in) or one of the
 author's own. A frame or owner transform that varies in time, on the plane, is
-refused with its own message (a scale in depth is not read: the outline has none); one
-that follows a runtime input names making it independent of the input, or a fade.
+refused with its own message (a scale in depth is not read: the outline has none).
 A `key_map` entry resolves each key on its own side, and one that names no key of its
 side is refused by name (a named difference, below).
 Refused because the keys may differ: rules of one box as drawn (up to its size) under
@@ -125,7 +124,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion.animation._base import ManimAnimation
+from palladion.animation._base import ManimAnimation, ScoreValue
 from palladion.compat import idioms
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.animation.fading import FadeIn, FadeOut
@@ -217,13 +216,10 @@ def _plane_linear(glyph) -> np.ndarray:
         try:
             return f()
         except (TypeError, ValueError, DiagnosticError) as e:
-            remedy = ("give it a number before the play, or morph the two objects with ReplacementTransform"
-                      if getattr(e, "code", None) != "RUNTIME_INPUT_READ" else  # no morph bakes one either
-                      "make it independent of the runtime input (a number, as a morph's bake needs it too), or "
-                      "fade the two objects (FadeOut of one, FadeIn of the other)")
             raise NotImplementedError(
                 f"TransformMatchingShapes: the key of {glyph!r} is Manim's key of its outline as it is drawn, and "
-                f"{what} is not a number Python holds ({e}): {remedy}") from e
+                f"{what} is not a number Python holds ({e}): give it a number before the play, or morph the two "
+                "objects with ReplacementTransform") from e
 
     R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
     a = read("its node's angle", lambda: float(node.base("angle")))
@@ -279,6 +275,13 @@ class TransformMatchingShapes(ManimAnimation):
     """Transforms the members of `mobject` into the members of `target_mobject` that have
     the same shape, and fades the rest (the module's docstring)."""
 
+    # The inner morphs and copies declare their presence at hand-over.
+    # An item-time re-key would leave that declaration on the old parts.
+    _requires_authored_family = True
+
+    key_map = ScoreValue()
+    _member = ScoreValue()
+
     def __init__(self, mobject, target_mobject, transform_mismatches: bool = False,
                  fade_transform_mismatches: bool = False, key_map: dict | None = None, **kwargs):
         what = type(self).__name__
@@ -295,7 +298,7 @@ class TransformMatchingShapes(ManimAnimation):
         member = {k: v for k, v in kwargs.items() if k in _MEMBER_KEYWORDS}
         run_time = member.get("run_time", 1.0)
         super().__init__(mobject, run_time=run_time, rate_func=linear, lag_ratio=0.0, key=key,
-                         name=kwargs.get("name"), suspend_mobject_updating=kwargs.get("suspend_mobject_updating", True))
+                         name=kwargs.get("name"), suspend_mobject_updating=kwargs.get("suspend_mobject_updating"))
         self.target_mobject = target_mobject
         self.transform_mismatches, self.fade_transform_mismatches = transform_mismatches, fade_transform_mismatches
         self.key_map = dict(key_map or {})
@@ -573,6 +576,11 @@ class TransformMatchingShapes(ManimAnimation):
                 a._check_as(compiler, self)
             elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
                 check_copied(compiler, self, a._originals)
+
+    def _check_placed(self, compiler) -> None:
+        morphed, _ = self._ready()
+        if morphed:
+            self._morph._placed_as(compiler, self)
 
 
 def _unread(h) -> str:

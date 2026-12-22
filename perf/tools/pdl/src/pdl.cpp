@@ -64,7 +64,8 @@ File parse(std::span<const uint8_t> bytes) {
   char magic[4];
   c.bytes(magic, 4);
   if (std::memcmp(magic, "PDL1", 4) != 0) refuse("bad magic");
-  if (c.u32() != 1) refuse("unsupported version");
+  const auto version = c.u32();
+  if (version != 1 && version != 2) refuse("unsupported version");
   File f;
   f.width = c.f32();
   f.height = c.f32();
@@ -123,12 +124,24 @@ File parse(std::span<const uint8_t> bytes) {
     }
   }
   c.off += 8ull * n_stops;
+  constexpr uint32_t kSolid = 0, kFloatSolid = 3;
   std::vector<uint32_t> kind(n_paints);
   f.solid.resize(n_paints);
   for (uint32_t i = 0; i < n_paints; ++i) {
     kind[i] = c.u32();
-    c.bytes(f.solid[i].data(), 4);
-    c.off += 64;  // geometry, gradient transform, stops, spread, pad
+    uint8_t rgba[4];
+    c.bytes(rgba, 4);
+    if (kind[i] == kFloatSolid) {
+      if (version != 2) refuse("float solid requires PDL v2");
+      for (float& channel : f.solid[i]) {
+        channel = c.f32();
+        if (!unit(channel)) refuse("float solid channel outside [0, 1]");
+      }
+      c.off += 48;
+    } else {
+      for (int j = 0; j < 4; ++j) f.solid[i][j] = rgba[j] / 255.f;
+      c.off += 64;  // geometry, gradient transform, stops, spread, pad
+    }
   }
   int depth = 0;
   std::vector<std::pair<uint32_t, float>> layers;  // (group, opacity)
@@ -147,7 +160,8 @@ File parse(std::span<const uint8_t> bytes) {
       d.opacity = c.f32();
       if (d.path >= n_paths || d.paint >= n_paints || d.group >= f.n_groups || rule > 1)
         refuse(at + " refers to a path, paint, group or fill rule that does not exist");
-      if (kind[d.paint] != 0) refuse(at + " draws with a gradient paint, which Tier 0 renders from C2 on");
+      if (kind[d.paint] != kSolid && kind[d.paint] != kFloatSolid)
+        refuse(at + " draws with a gradient paint, which Tier 0 renders from C2 on");
       if (!finite(d.local) || !unit(d.opacity)) refuse(at + " has a non-finite transform or an opacity outside [0, 1]");
       d.rule = rule ? FillRule::EvenOdd : FillRule::NonZero;
       f.draws.push_back(d);
@@ -225,8 +239,8 @@ render::tier0::DisplayList frame(const File& f, uint32_t fr, float scale) {
     out.path = &f.paths[d.path];
     out.transform = curve::Affine::scale(scale) * g[d.group].m * d.local;
     const auto& rgba = f.solid[d.paint];
-    float a = float(rgba[3]) / 255.f * (d.opacity * g[d.group].opacity);
-    out.color = {float(rgba[0]) / 255.f * a, float(rgba[1]) / 255.f * a, float(rgba[2]) / 255.f * a, a};
+    float a = rgba[3] * (d.opacity * g[d.group].opacity);
+    out.color = {rgba[0] * a, rgba[1] * a, rgba[2] * a, a};
     out.rule = d.rule;
     out.entity = d.node + 1;
     dl.draws.push_back(out);

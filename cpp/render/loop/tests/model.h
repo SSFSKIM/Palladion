@@ -22,11 +22,18 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "palladion/render/loop/core.h"
+#include "palladion/render/loop/tally_view.h"
 
 namespace palladion::render::loop::model {
+
+// A frame pool chunk's kind (gpu.h's FrameKind: 0 Scratch, 1 Stream, 2 Readback, 3 Textures) and size class. The
+// model's sizes are already size classes (gpu.h rounds a part to one of eight sizes per doubling above 1 MiB).
+using Part = std::pair<std::uint8_t, std::uint64_t>;
 
 // What one unit of a position's work is in the world: its bytes, segments and GPU estimate, and whether its first try
 // overflows (judged at its last segment with `demand`, the capacity a retry needs).
@@ -41,6 +48,23 @@ struct UnitPlan {
   // reuse and charged to the frame's reservation until the frame goes, so a carried retry's readback on the same
   // frame is refused at record (uncounted) unless the frame has room beyond it (N2's M3d holdReadback).
   std::uint64_t holdChunk = 0;
+  // The layer's charges past the admission's forecast without a growth (N2's exactness condition): `bindCharge`, a
+  // placement past its kind's part (or one fragmentation pushes into a new chunk while the live total still fits) that
+  // the layer places in a new chunk and charges when the budget has room (else the bind is refused, uncounted);
+  // `holdRemainder`, the rest of a larger lent readback chunk holdReadback charges to the frame and its budget.
+  std::uint64_t bindCharge = 0;
+  std::uint64_t holdRemainder = 0;
+  // N2's named exception to a grant's guarantee (#439): a carried retry whose frame had a range returned between its
+  // growth's dry run and its record (its earlier round's recording ending in that window) is refused at record with
+  // the budget kind, carrying this shortfall, at most `returnRefusals` times; `returnPersistent`: whether or not a
+  // range came back (the mutant RegrowUnbounded's world).
+  std::uint64_t returnShortfall = 0;
+  std::uint32_t returnRefusals = 0;
+  bool returnPersistent = false;
+  // The pool's third form: its reservation's parts over several kinds, summing to `bytes` (empty: one Scratch part of
+  // `bytes`). A growth's or a placement's chunk is of its first part's kind. Last, since the worlds build plans by
+  // aggregate.
+  std::vector<Part> parts;
 };
 
 struct PositionPlan {
@@ -55,8 +79,11 @@ enum class Consumer : std::uint8_t { Eager, Withhold, Never };
 
 struct JobPlan {
   JobSpec spec;
-  std::vector<PositionPlan> positions;
+  std::vector<PositionPlan> positions;  // every stream of the job has these positions
   Consumer consumer = Consumer::Eager;
+  // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
+  // in that order (the core numbers streams as jobs arrive).
+  bool late = false;
 };
 
 struct WorldConfig {
@@ -73,7 +100,53 @@ struct WorldConfig {
   std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
+  std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
+  // A split of a world by k, the spikes that fire before its first late job arrives (all of them if it never does), -1
+  // for none: before the arrival a spike may fire only while fewer than k have, and the arrival waits until k have; the
+  // state before the arrival is never final. Every run has one k in 0..loadSpikes, so the sub-worlds cover the world.
+  int spikesBeforeArrival = -1;
+  std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
+  JobId cancelOnly = 0;                // the job such a cancel names (0: any)
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
+  // A growth that would wait refused inside grow, before it returns (the circle rule's synchronous refusal: gpu.h, grow).
+  std::uint32_t syncGrowRefusals = 0;
+  // No pool in credit-only worlds. The physical model is #455 ("Release", "Needs").
+  // Chunks of a kind and a size class; a frame's chunks held apart
+  // from what its budget is charged (a growth's grant is a charge, its chunk is taken at placement; a frame returns the
+  // chunks it holds). An admission takes, per part, an exact idle chunk (same kind and class), else fresh memory under
+  // the root's bound, else (not Effect::noLoan) the smallest larger idle chunk of the kind, lent; all or nothing. A
+  // refusal opens or restates its owner's need (a position-unit's admission, a refused placement's frame, a waiting
+  // growth's frame). The planner runs after every action: a need eligible (its budget has credit, (H - I) + T <= L)
+  // that drives (fresh from its refusal until its projected fit first holds, or while its owner's ticket sleeps, or a
+  // growth while it waits) starts the free of idle chunks not its matches, one matching no other need's part first,
+  // then the least recently used, until H + M <= L. A started free completes at the reclaim step (the reclaim thread,
+  // an action; else Device::reclaim). Room waiters the pool can now serve are called each as its own action (service
+  // in no order). Not modelled, conservatively (fewer frees make the loop's case harder, and the model does not claim
+  // the layer has none): the idle point's trim past its floor, and the frees the device's own refusals cause.
+  bool pooled = false;
+  bool idlePoint = false;  // each reclaim reaches an idle point; a chunk exceeds the 16 MiB floor
+  // Form B: Yield never starts a wait. The one winner's retry can Wait; if a second holder waits on
+  // the same credit the layer answers AHolderEnds. Every model placement checks that never happens.
+  // The device form: frame chunks, resident allocation and staging, products and an asynchronous free share
+  // the device. Worlds size the initial admissions to fit; only an additional placement can hit the device.
+  std::uint64_t deviceLimit = 0, initialPending = 0, productBytes = 0;
+  std::uint64_t derivedLimit = 0;  // productBytes charged when the resolver creates each generation
+  bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
+  std::map<Key, std::uint64_t> productSizes;   // differing whole creation charges, in bytes
+  std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
+  bool delayWorkerReturn = false;  // the worker can pause after posting its result
+  bool splitProducts = false;  // suspend each resolver after its first generation
+  bool delayTrust = false;  // a completed mark's callback races the head's reclaim
+  bool delayFreeCallback = false;  // publish a return immediately before the snapshot, callback still queued
+  bool requireKeptRetry = false;   // that return suffices: the warm placement must not be judged final
+  bool checkReplayOrder = false, checkDeviceTurn = false;
+  // Another source keeps a make or a free outstanding at every snapshot. A maker gives no wake;
+  // each completed non-speculative free does, though a new one has taken its place.
+  bool makerStream = false, freeStream = false;
+  // A physical view refusal after this unit bound its outputs; optionally its first retry also makes
+  // a new chunk, so the gate entry for the view is not held until the next call.
+  enum class PassOpen : std::uint8_t { None, Once, Always, MakeOnRetry } passOpen = PassOpen::None;
+  std::vector<Part> initialIdle;  // the third form: idle chunks at the start, least recently used first
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
@@ -81,15 +154,38 @@ struct WorldConfig {
   // submitted, ends Failed (no incident) instead of Invalidated. The loop must treat the two alike. The model applies
   // it to every dependency stop.
   bool dependencyStopFails = false;
+  // The hang guard: no submission's completion comes (a hung GPU), and with `watchdog` the layer's watchdog ends each
+  // withheld one as device-lost (an incident counted against it, then its delivery), an action that always comes, not
+  // an injection: without it the progress check must report the wait with no exit.
+  bool deliveryWithheld = false;
+  bool watchdog = false;
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
+  // The core's Tally (its counters' bookkeeping) in the state digest. Out of it, two paths to one state merge and a
+  // count is a lower bound that depends on the order of exploration; a world that asserts a count reached on a path
+  // (a directed check) digests it.
+  bool digestTally = false;
+  // The checker's test of its cycle rule: an action always enabled that flips one bit of the world and does nothing
+  // else, so a run can go round two states for ever.
+  bool spin = false;
+  // Under the coverage run (coverageRun()): this world's budget, when the default does not reach its coverage (0: the
+  // default). Raised per world, never the assertion dropped.
+  std::uint64_t coverageStates = 0;
+  std::uint32_t coverageWalks = 0;
 };
 
 struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
-    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt,
+    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm, ReturnInWindow,
+    Wake,      // the third form: the layer calls a room waiter it can now serve (index into ready)
+    FreeDone,  // the third form: the reclaim thread completes the started frees
+    Spin,      // the checker's own test (WorldConfig::spin): flips a bit and nothing else
+    DeviceLost,  // the layer's watchdog (WorldConfig::watchdog): a submission withheld past its deadline ends lost
+    ExpireReserve,  // the linger timer fires once nothing else can end the wait
+    EvictProduct,  // optional store eviction after the last reader
+    WorkerReturn,  // after publishing the answer, no new scheduler event
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -109,7 +205,32 @@ struct Witness {
                 siblingWaits = 0, dependencyStopFailed = 0,
                 cancelledHoldingSurface = 0,  // an attempt cancelled while it held a ring surface
                 ringRace = 0,  // a death while another kind's dead attempt still held a surface, this one holding one
-                mappedFallbacks = 0;
+                mappedFallbacks = 0,
+                // M2
+                editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
+                reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
+                loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
+                reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, recordTooLarge = 0,
+                bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0, revokedForEdit = 0, coverDeferrals = 0, coverEndsRoom = 0, coverEndsNeed = 0,
+                coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0, displacedUnwinds = 0, lossesAtBind = 0, lostReadmitsRevoked = 0, coverStalePasses = 0, staleRecorded = 0, staleRevoked = 0, staleWaited = 0, staleOther = 0, coverExclusionPasses = 0, coverLostAsksTogether = 0,
+                // The pool's third form
+                loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
+                noLoanRefusals = 0, overtakenServed = 0,
+                passOpenRefusals = 0, passOpenRemakes = 0, renewedProducts = 0, layerNever = 0, makeOnRetry = 0,
+                holderEndsAnswers = 0, yieldedBesideWinner = 0, readmittedBesideWinner = 0,
+                deviceRefusals = 0, deviceStanding = 0, deviceWhileDraining = 0, deviceWhileFreeing = 0,
+                admittedBesideDeviceWait = 0, foreignReturns = 0, reopenedOnWait = 0, deviceNonWinner = 0, deviceRevokedRange = 0, productEvictions = 0, deviceWhileLone = 0,
+                freshAfterRevoke = 0, freshAfterCancel = 0, stoppedPastReader = 0,
+                lateTrust = 0, admitAfterCharge = 0, productWaits = 0, pinnedDuringPressure = 0,
+                keptPlacements = 0, placementRetries = 0, evictionOnly = 0, delayedCallbacks = 0,
+                bindWakes = 0, deviceLosts = 0,
+                // A commit's check that ran while the core's stop of its job was queued (the stop came too late).
+                stoppedButCommitted = 0,
+                cancelsLostToCommit = 0,  // the core's count of cancels that lost to their attempt's commit
+                // A Gate answer to an attempt whose cancel is pending, whose count read then stopped its job.
+                cancelGateStops = 0,
+                stopThenCancel = 0,  // a cancel that came after its attempt's job had stopped (too late: the stop decides)
+                editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };
@@ -120,7 +241,25 @@ struct Result {
   std::uint64_t states = 0, unique = 0, finals = 0, maxDepth = 0;  // states: transitions taken
   bool complete = false;  // the reachable space closed within the depth and state bounds
   Witness witness;
+  // The kinds of transition taken (an action's kind with the event or effect it carries: transitionKind).
+  std::set<std::uint32_t> kinds;
+  std::uint32_t walks = 0;  // seeded walks to the end (the coverage run): seeds 1..walks
+  // The rank check (rankCheckRun()): states that reached one digest a second time, each compared with the first; of
+  // them, pairs whose raw tokens differ (merged by the rank alone), those holding a none token beside present ones
+  // (case a), and those whose issue counter is past the tokens present (an id retired, case b).
+  std::uint64_t rankMerges = 0, rankRenamed = 0, rankSentinel = 0, rankRetired = 0;
 };
+
+// The coverage run (PLD_LOOP_MODEL_COVERAGE=1: the sanitizer builds' gate runs). Each world is explored to a budget,
+// breadth first to its state budget and then by seeded walks to the end, and is reported bounded, never closed; its test
+// asserts coverage in place of closure: every transition kind its exhaustive release run takes (the kinds manifest),
+// every named witness and every class of end. Mutants are the release run's (they check the checker, not memory).
+bool coverageRun();
+// PLD_LOOP_MODEL_RANK_CHECK=1: every state that reaches a digest already seen is compared with the first state that
+// reached it, through each enabled action: the effects emitted, every check's verdict and the successor's digest.
+bool rankCheckRun();
+std::uint64_t coverageStates();
+std::uint32_t coverageWalks();
 
 class World {
  public:
@@ -132,8 +271,12 @@ class World {
   std::string check(const Core& core) const;
   // Progress and no leak, at a final state (nothing left but injections).
   std::string checkFinal(const Core& core) const;
+  // A live attempt whose commit was refused at its job's stop (refusedAtStop): its first cause stamped, dead, and its
+  // position abandoned; "" or what broke.
+  std::string refusedEnd(const Core& core, AttemptId att) const;
   bool final(const Core& core) const;
-  void digest(std::vector<std::uint64_t>& w, const Core& core) const;
+  // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
+  void digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const;
   const Witness& witness() const { return witness_; }
   std::string describe(const Core& core) const;  // the state, for a violation's report
 
@@ -141,12 +284,46 @@ class World {
   struct Frame {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
+    bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
+    bool noLoan = false;
+    Core::PositionKey position{};
+    bool master = false;      // a master job's: charged to the master class's child budget too
+    bool window = false;      // a growth's dry run was taken and its record has not come
+    bool returned = false;    // a recording of it ended inside that window (a range came back)
+    bool windowShortfall = false;  // its carried unit plans a budget-kind refusal if a range comes back in the window
+    std::uint32_t returnsUsed = 0;  // budget-kind refusals it has given
     bool released = false, finished = false, fragmented = false;
     std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
     std::uint64_t order = 0;
-    Req growReq = 0;  // a growth waiting
+    Req growReq;  // a growth waiting
     std::uint64_t growBytes = 0;
+    // The third form: the chunks it holds (what Frame::held() sums), and the bytes placed in them per kind.
+    std::vector<Part> phys;
+    std::uint64_t placed[4] = {0, 0, 0, 0};
+    std::uint32_t passOpens = 0;
+    bool deviceEntered = false;  // same-frame lineage; a real return permits another entry
+    bool refused = false;
+    Req placement;  // ticket of this frame's kept placement
+    bool waiting = false;  // a refused Wait placement, never a Yield
+  };
+  // The third form's open needs, by owner: (0, position key, unit role) an admission's handle (the role: the product
+  // the unit publishes, or ~0 for the frame's own), (1, frame, unit) a refused placement's, (2, frame, 0) a waiting
+  // growth's.
+  // Frame-owned needs carry the frame in the third place and an empty position.
+  using NeedKey = std::tuple<std::uint8_t, Core::PositionKey, std::uint64_t>;
+  struct Need {
+    JobId job = 0;
+    std::vector<Part> parts;
+    std::uint64_t charge = 0;  // the budget charge it still needs (0: a placement whose growth was granted)
+    bool master = false;  // on the master class's child budget too
+    bool fresh = true;    // from its refusal until its projected fit first holds
+  };
+  struct Wait3 {  // a third-form room waiter's retry, kept until its call runs
+    std::vector<Part> parts;
+    bool noLoan = false, master = false;
+    NeedKey owner;
+    AttemptId att = 0;
   };
   struct Rec {
     AttemptId att = 0;
@@ -162,6 +339,7 @@ class World {
     bool overflow = false;
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;
+    std::uint64_t holdRemainder = 0;
     std::int32_t surface = -1;
     std::uint32_t stream = 0;
     bool doneSent = false;
@@ -193,7 +371,7 @@ class World {
   struct Range {
     bool allocated = false, staged = false, published = false, failed = false, tainted = false;
     std::uint64_t bytes = 0, staging = 0;
-    Req copy = 0;
+    Req copy;
     Serial carrier = 0;
     bool queued = false;
   };
@@ -206,6 +384,7 @@ class World {
     bool ownersKnown = false;  // the core has processed that submission (its jobs stop there, S7)
   };
   struct Inst {  // what the world instantiated for an attempt's round
+    bool cold = false;
     std::vector<std::optional<Key>> publishes;
     std::vector<UnitPlan> plans;
     std::vector<std::int32_t> continues;
@@ -215,9 +394,9 @@ class World {
   };
   struct Guard {
     bool stopped = false;
-    std::map<std::uint64_t, AttemptId> current;  // position key -> attempt
+    std::map<Core::PositionKey, AttemptId> current;  // position key -> attempt
     std::set<AttemptId> cancelled;
-    std::set<std::uint64_t> committed;
+    std::set<Core::PositionKey> committed;
   };
   struct Commit {
     JobId job = 0;
@@ -234,17 +413,50 @@ class World {
   std::vector<Effect> preparing;  // prepares begun, not ended (their stream spans given)
   std::map<FrameId, Frame> frames;
   FrameId nextFrame = 0;
+  std::map<Core::PositionKey, AttemptId> unserved;  // oldest refused frame, from the history, not the core's order
+  bool splitReturn = false;  // staged allocation retired once with one of its two frees still pending
+  bool waitingForRetryAnswer = false;  // the first retry after the model saw the revoked range return
+  std::uint64_t pendingDevice = 0;  // non-speculative free completing independently of reclaim
   std::uint64_t frameUsed = 0;
-  std::vector<Req> roomWaiters;      // frame-budget admissions waiting
+  // The third form: idle chunks, least recently used first; chunks whose free has started; open needs; room waiters'
+  // retries; waiters the layer calls now (each its own action).
+  std::vector<Part> idle3, freeing;
+  std::map<NeedKey, Need> needs;
+  std::map<Req, Wait3> waits3;
+  std::vector<Req> ready;
+  bool closesStall(FrameId refused) const;
+  void releaseFrame(FrameId id);
+  bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
+  std::set<NeedKey> overtaken;       // owners a younger admission overtook while they waited, not yet served
+  std::uint32_t lateAdded = 0;              // late jobs that have arrived
+  // Frame-budget admissions waiting, with what each asks. The layer calls a waiter only once its retry gets further
+  // (gpu.h, Budget::whenRoom), never on every return.
+  std::vector<std::pair<Req, std::uint64_t>> roomWaiters;
+  std::set<Req> masterWaiters;  // of roomWaiters, a master job's (its class's child budget limits it too)
+  // The placement token (a named cap): per frame, the unit whose placement span is open, from its growth's dry run (the
+  // Grow effect) or its Record's issue to the Record's handling. Two open spans on one frame break "placement".
+  std::map<FrameId, std::tuple<AttemptId, std::uint32_t, std::uint32_t>> placing;
+  std::uint64_t masterLimit = 0;  // the master class's child budget's limit, once set
+  bool masterLimited = false;     // setLimit was called on it (until then, the frame budget's limit)
   std::vector<Req> residentWaiters;  // allocations and stagings waiting
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
   std::map<std::pair<Key, std::uint64_t>, Product> products;
+  using Generation = std::pair<Key, std::uint64_t>;
+  std::map<Req, std::vector<Generation>> workerTails;
+  std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
+  std::set<Req> productWaiters;
+  std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
+  // At device close, a detached callback can run on the last resident
+  // drop after the inbox dies. A weak callback cannot enter then.
+  enum class LateAccess { None, Weak, Borrowed };
+  LateAccess lateAccess = LateAccess::None;
+  std::set<Req> resolving;  // partial insts whose next key has not been asked yet
+  std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream
   std::map<RangeId, Range> ranges;
   std::uint64_t residentUsed = 0;
   std::vector<Req> queuedCopies;
-  std::map<Req, std::uint64_t> copyEstimates;
   std::uint64_t errorCount = 0, injected = 0;
   std::uint32_t idlePending = 0;  // idle errors the next non-mark submission carries
   std::vector<Incident> incidents;
@@ -257,16 +469,59 @@ class World {
   std::map<AttemptId, Inst> insts;  // the latest round's
   std::map<AttemptId, std::uint32_t> roundsOf;
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
-  std::set<std::uint64_t> refusedPositions;
+  std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
+  std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
+  // Cancels the core took while their attempt lived and had not committed. Not digested: while such an attempt lives
+  // the core's state shows the cancel (its death, or its pending cancel), and once its cause is stamped it never changes.
+  std::set<AttemptId> cancelTaken;
+  // Attempts alive when a refusal of their commit came, their job stopped by then (the answer's own count read
+  // included). Not digested, as cancelTaken: each is judged in the step that takes its refusal (refusedEnd), which
+  // stamps its end, and again at quiescence.
+  std::set<AttemptId> refusedAtStop;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
-                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0;
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
+  bool loadHigh = false;  // the last load sample the world gave was above the ceiling
+  bool spun = false;      // WorldConfig::spin's bit
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
+  // The rank check's record, not state (never digested): with recordEffects, every effect the core emitted since
+  // lastEffects was last cleared.
+  bool recordEffects = false;
+  std::vector<Effect> lastEffects;
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
   Witness witness_;
 
  private:
+  // S4 oracle. A scoped frontier is represented by forgetting a served signature:
+  // absolute counts would distinguish equivalent states and hide cycles.
+  enum Scope : std::uint8_t { FrameRoot, MasterChild, Derived, Device };
+  struct Ticket {
+    AttemptId att;
+    NeedKey key;  // scope, position, role (not the transient attempt or request)
+    FrameId frame;
+    std::uint64_t bytes;
+    bool child;
+    bool growth;
+    std::uint64_t generation;
+    Req request;
+  };
+  std::map<Req, Ticket> tickets;
+  std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
+  void acquisition(const Core&, const Effect&, std::optional<std::pair<Key, std::uint64_t>> product = {});
+  void retryTurn(const Core&, const Event&, const std::vector<Effect>&);
+  std::map<NeedKey, unsigned> frontier;
+  void moved(Scope scope, const Core::PositionKey* from = nullptr);
+  std::uint64_t productSize(Key key) const;
+  std::uint64_t productUsed() const;
+  bool workerPin(Generation kg) const;
+  bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
+  bool workerRuns(const Core&, const Effect&) const;
+  void observeWait(const Core&, const Event&);
+  unsigned mode(const Ticket&) const;
+  bool enabled(const Core&, const Ticket&, bool judging) const;
+  std::string returnCheck(const Core&) const;
+  std::string finalError(const Core&, const Ticket&) const;
   void post(Event e);
   void absorb(std::vector<Effect>& out);
   void execSched(Core& core, const Effect& e, bool earlyRoom);
@@ -278,8 +533,27 @@ class World {
   void finalize(Core& core);
   void finishFrame(FrameId f);
   void memoryReturned();
+  void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
+  void creditBound(std::uint64_t work, const char* what);
+  bool lateToCome() const;  // a late job has not arrived yet
+  // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
+  std::uint64_t copyEstimate(Req c) const;
   void residentReturned();
   bool liveAnything() const;
+  std::uint64_t masterUsed() const;
+  std::string coverCheck(const Core& core) const;  // S4's cover sufficiency, after a core step
+  bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)
+  std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
+  std::vector<Part> partsOf(AttemptId att, std::uint32_t unit, std::uint64_t bytes) const;
+  std::uint64_t held3() const;  // held bytes: idle, freeing and every frame's chunks
+  // An admission's dry run: per part, the chunk it takes and the idle index it comes from (-1: fresh); nothing when a
+  // part is not served.
+  std::optional<std::vector<std::pair<Part, int>>> dry3(const std::vector<Part>& parts, bool noLoan) const;
+  bool credit3(std::uint64_t charge, bool master) const;
+  NeedKey ownerOf(AttemptId att, std::uint32_t unit, JobId* job) const;
+  void openNeed(const NeedKey& k, JobId job, std::vector<Part> parts, std::uint64_t charge, bool master);
+  bool place3(Frame& f, Part p);  // a chunk for a placement past what the frame holds: false when refused
+  void planner(const Core& core);
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;
@@ -289,7 +563,16 @@ class World {
 
 // Runs every sequence of the world's actions to its depth (depth-first, each state expanded once at its smallest depth
 // seen), checking the invariants after every step and progress and no leak at every final state.
-Result explore(const WorldConfig& config);
+// With a prefix: the actions are applied first (each checked), and the exploration runs from the state they reach (a
+// named case whose interleaving lies deep in its world's space: the prefix is a directed walk to it).
+Result explore(const WorldConfig& config, const std::vector<Action>& prefix = {});
+
+// A directed walk: at each step `pick` chooses among the enabled actions (an index into them), until `goal` holds or
+// the run ends. Returns the actions taken, or nothing when the goal was not reached.
+using Pick = std::function<std::size_t(const World&, const Core&, const std::vector<Action>&)>;
+using Goal = std::function<bool(const World&, const Core&)>;
+std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& pick, const Goal& goal,
+                                         std::uint32_t maxSteps = 600);
 
 // The trace of one violating run: the actions from the start.
 std::string replay(const WorldConfig& config, const std::vector<Action>& trace);

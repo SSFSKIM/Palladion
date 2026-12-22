@@ -72,7 +72,7 @@ import weakref
 import numpy as np
 
 from palladion.core import Glyph
-from palladion.core.nodes import coerce
+from palladion.core.nodes import TRIM_MODES, coerce
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import _guard_edit, guard_family, is_taken, is_view, settling, take_with
@@ -345,11 +345,14 @@ class GlyphTypeset(Typeset):
     _KEEP_ALL = ("and a typeset draws all of its glyphs or none (C3 AD9): to hide it, set_opacity(0) on it; to leave "
                  "it out of what a later animation acts on, use a VGroup of the glyphs wanted")
 
-    def _init_glyph_typeset(self, node) -> None:
+    def _init_glyph_typeset(self, node, *, glyph_trim_mode: str = "proportion") -> None:
         """Makes the handle of `node` (its paint already applied), lazy: no structure, no
         glyph, and an empty record of its selections' paint."""
         # What a selection made now starts from (`GlyphSelection`), and its selections
         # (`_registry`); the constructor's own paint reaches neither, as in Manim.
+        if glyph_trim_mode not in TRIM_MODES:
+            raise ValueError(f"glyph_trim_mode must be 'proportion' or 'arc_length', not {glyph_trim_mode!r}")
+        self._glyph_trim_mode = glyph_trim_mode
         self._selection_paint = VGroup()
         self._selection_paint._record_of = self  # a copy's names the copy; a view shares the real one
         self._selections = _Selections(self)
@@ -627,12 +630,14 @@ class GlyphTypeset(Typeset):
                 getattr(s, method)(*args, family=False)
 
     def fade_to(self, color, alpha: float, family: bool = True):
+        if family and self._glyphs is None:
+            _guard_edit(self)
+            self._prepare_family_paint()  # may declare differently painted glyphs
         if self._glyphs is None:
             # Manim's parent has no points: its own colour stays, and only its glyphs (the
             # node's paint) and its members blend, each from its own colour.
             if not family:
                 return self
-            _guard_edit(self)
             with self._painting(family), self._whole():
                 if self._has_own_points():
                     self._keep_own("fill_color", "stroke_color")
@@ -657,6 +662,7 @@ class GlyphTypeset(Typeset):
         if not family:
             uniform = True  # Manim's non-recursive match reads only the source's own style
         elif isinstance(vmobject, GlyphTypeset):
+            vmobject._prepare_family_paint()
             uniform = vmobject._glyphs is None and not vmobject._submobjects
         else:
             uniform = not vmobject.submobjects

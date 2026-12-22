@@ -86,7 +86,7 @@ def test_the_writer_refuses_a_trail_whose_track_it_cannot_name() -> None:
     s, a = _scene()
     t = Tracker()
     s.add(StepTrail(t))  # the holder is not in the scene
-    with pytest.raises(ValueError, match="not a node of this scene"):
+    with pytest.raises(ValueError, match="which is not on this scene"):
         s.to_wire()
 
     s, a = _scene()

@@ -1,4 +1,4 @@
-// A frame's evaluated 2D overlay as PDL v1 (tests/reference/PDL-FORMAT.md), so that K4's
+// A frame's evaluated 2D overlay as PDL (tests/reference/PDL-FORMAT.md), so that K4's
 // exact-area reference (`pld-exact`) renders what the renderer was asked to render (C1 G5;
 // FD15's row "the fixture's 2D layer against the exact-area reference"; owner K9).
 //
@@ -9,17 +9,17 @@
 // units with an identity transform; the canvas is the output size at scale 1.
 //
 // Fills keep their curves and fill rule: the reference flattens them itself. A stroke is
-// expanded to its outline here, by cpp/curve's stroker (PDL v1 carries strokes as fills, with
+// expanded to its outline here, by cpp/curve's stroker (PDL carries strokes as fills, with
 // flags bit 0 and the original width), at `stroke_tolerance_px`: the stroker is the
 // renderer's too, so a stroke's outline is not judged by a comparison against this list, only
-// how it is covered and composited. Colour is the paint's: its RGB as 8-bit codes, its alpha
-// times the draw's opacity as the node's opacity (the paint's alpha byte is 255), so no
-// opacity is rounded to a code.
+// how it is covered and composited. RGB stays in byte codes where exact; a paint needing
+// float32 selects PDL v2. The node opacity carries paint alpha times draw opacity, with
+// unit alpha on the exported paint. Neither colour nor opacity is snapped to a code.
 //
 // Refused (std::invalid_argument naming the field): a frame with Tier-1 content (draws or
 // cards: the composite over a 3D backdrop is not 2D), more than one overlay step (PDL has no
-// shutter), a paint other than solid, a colour channel that is not exactly the float32 of an
-// 8-bit code over 255 (PDL v1 stores codes; the background likewise), a path resource the
+// shutter), a paint other than solid, a background channel that is not exactly the float32
+// of an 8-bit code over 255, a channel outside [0, 1], a path resource the
 // lookup lacks, a path that does not begin with a move or whose verbs and points disagree, and
 // a point of a fill or of a stroke's outline more than 2^24 pixels from the origin (pld-exact
 // takes pixel bounds as int).
@@ -49,7 +49,7 @@ struct OverlayPdlStats {
 /// The bytes a snapshot names by hash (SceneEvaluator::resource), or nothing.
 using ResourceLookup = std::function<std::optional<std::span<const std::uint8_t>>(const ir::Hash&)>;
 
-/// The overlay of `snapshot` as one PDL v1 frame. Throws std::invalid_argument on a refusal
+/// The overlay of `snapshot` as one PDL frame. Throws std::invalid_argument on a refusal
 /// (above), std::range_error when a stroke's outline leaves float's range.
 std::vector<std::uint8_t> overlay_pdl(const schema::FrameSnapshot& snapshot, const ResourceLookup& resource,
                                       const OverlayPdlOptions& options, OverlayPdlStats* stats = nullptr);

@@ -30,6 +30,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
+from . import plain_reads
 from .frame import add, affine_vector, matmul3, mul
 from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
 from . import stepping as _stepping
@@ -79,6 +80,10 @@ def plain_scale(scale):
 
 class Placement:
     """Manim's reads and base edits, on the primitives of `handle.Mobject`."""
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        plain_reads.install(cls)  # a subclass's own read is recorded as `Placement`'s are
 
     # -- what reads reduce ---------------------------------------------------------------
     def _has_own_points(self) -> bool:
@@ -476,7 +481,7 @@ class Placement:
         A = scene_linear(self)
         return v if A is None else point(affine_vector(np.linalg.inv(A), v, np.zeros(3)))
 
-    def _affine_in(self, func, L, about):
+    def _affine_in(self, func, L, about, *, local_pivot=False):
         """An edit about a point, in scene coordinates, as the edit of this handle's own
         points: `L` conjugated by the chain's linear part `A`, `about` through its inverse
         affine map, and `func` applied where the points are drawn."""
@@ -495,7 +500,8 @@ class Placement:
         call = CALL.get() if _IN_CALL else None
         if call is None:
             _guard_family(self)
-        if about_point is None:
+        local_pivot = about_point is None  # a recording view needs the intent before we resolve the pivot
+        if local_pivot:
             if about_edge is None:
                 about_edge = C.ORIGIN
             about_point = self.get_critical_point(about_edge)
@@ -513,7 +519,7 @@ class Placement:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
-                m._affine_own(*m._affine_in(func, L, about))
+                m._affine_own(*m._affine_in(func, L, about, local_pivot=local_pivot))
         return self
 
     @plain_scale
@@ -603,6 +609,8 @@ class Placement:
             mob = mobject_or_point
             target_aligner = mob[index_of_submobject_to_align] if index_of_submobject_to_align is not None else mob
             target_point = target_aligner.get_critical_point(np_aligned_edge + np_direction)
+            plain_reads.note(target_aligner, "get_critical_point", (np_aligned_edge + np_direction,), {},
+                             target_point, 2)
         else:
             target_point = as_point(mobject_or_point, "next_to")
         if submobject_to_align is not None:
@@ -679,6 +687,7 @@ class Placement:
         aligned_edge = _direction(aligned_edge)
         if isinstance(point_or_mobject, Placement):
             target = point_or_mobject.get_critical_point(aligned_edge)
+            plain_reads.note(point_or_mobject, "get_critical_point", (aligned_edge,), {}, target, 2)
         else:
             target = as_point(point_or_mobject, "move_to")
         with _own_reads_against(target):
@@ -791,6 +800,7 @@ class Placement:
         direction = _direction(direction)
         if isinstance(mobject_or_point, Placement):
             p = mobject_or_point.get_critical_point(direction)
+            plain_reads.note(mobject_or_point, "get_critical_point", (direction,), {}, p, 2)
         else:
             p = as_point(mobject_or_point, "align_to")
         for dim in range(3):
@@ -989,6 +999,9 @@ class Placement:
             setattr(self, attr, value)
         return self
 
+
+
+plain_reads.install(Placement)
 
 
 class _Empty:

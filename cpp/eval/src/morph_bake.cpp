@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -18,6 +21,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/self_check.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -260,130 +264,6 @@ void each_clip_root(const S::Clip& clip, F&& visit) {
   }
 }
 
-/// The parts of a node's evaluated state a morph's bake holds: an endpoint's points and style,
-/// and the transform that places it or the morph's parent.
-/// A held morph read as an endpoint (C3 AD15) draws its points and style at its progress: that
-/// is a part of what the bake holds too.
-enum : std::uint8_t { kPartTransform = 1, kPartPoints = 2, kPartStyle = 4, kPartProgress = 8 };
-/// The part a property's value goes into; 0 for a property no bake holds (opacity, visibility,
-/// paint order, a tracker's value, an inherited stroke scale, the 3D material).
-std::uint8_t part_of(S::PropertyId p) {
-  switch (p) {
-    case S::PropertyId::Translation:
-    case S::PropertyId::Rotation:
-    case S::PropertyId::Angle:
-    case S::PropertyId::Scale:
-    case S::PropertyId::Choice: return kPartTransform;  // Choice: a glyph's item, its placement and outline
-    case S::PropertyId::TrimStart:
-    case S::PropertyId::TrimEnd:
-    case S::PropertyId::DashOffset:
-    case S::PropertyId::Geometry: return kPartPoints;  // Geometry: a warp's map
-    case S::PropertyId::FillColor:
-    case S::PropertyId::FillOpacity:
-    case S::PropertyId::StrokeColor:
-    case S::PropertyId::StrokeOpacity:
-    case S::PropertyId::StrokeWidth: return kPartStyle;
-    case S::PropertyId::MorphProgress: return kPartProgress;  // a morph's points and style, held
-    default: return 0;
-  }
-}
-
-/// Calls `visit(node, part, expression)` for every ExprGraph node named by a value that goes
-/// into a part of a node (part_of): a property's base value, a clip on its track, and for the
-/// points an expression of the node's geometry.
-template <class F>
-void each_part_root(const S::Composition& comp, F&& visit) {
-  const auto* nodes = comp.nodes();
-  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
-    const S::Node& n = *nodes->Get(i);
-    if (const auto* props = n.properties())
-      for (const S::Property* p : *props)
-        if (const std::uint8_t part = part_of(p->id()); part && p->value_type() == S::Value::ExprRef)
-          if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
-            for (std::uint32_t o : *outputs) visit(i, part, o);
-    if (const S::Path2D* path = n.kind_as_Path2D()) {
-      if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-        for (std::uint32_t o : {c->x(), c->y(), c->z()}) visit(i, kPartPoints, o);
-      } else if (const S::ExprPath* e = path->source_as_ExprPath(); e && e->points() && e->points()->outputs()) {
-        for (std::uint32_t o : *e->points()->outputs()) visit(i, kPartPoints, o);
-      }
-    }
-  }
-  if (const auto* tracks = comp.tracks())
-    for (const S::Track* tr : *tracks) {
-      const std::uint32_t i = tr->node();
-      const std::uint8_t part = part_of(tr->property());
-      if (i >= nodes->size() || !tr->clips() || !part) continue;
-      for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, [&](std::uint32_t o) { visit(i, part, o); });
-    }
-}
-
-/// Per node, the parts (a mask) a runtime input reaches: through a value that goes into the
-/// part, or through what that value reads, since a read carries the binding times of what it
-/// reads, by channel (reads.h). Nothing when the expression graph or a read is malformed:
-/// validate_expressions reports that.
-struct RuntimeParts {
-  std::vector<std::uint8_t> parts;
-  Graph graph;
-  std::vector<NodeFacts> facts;  // through reads
-};
-std::optional<RuntimeParts> parts_with_runtime_input(const S::ScenePackage& pkg, const S::Composition& comp) {
-  RuntimeParts out;
-  out.graph = from_schema(comp.expr());
-  std::string error;
-  const std::vector<NodeFacts> own =
-      validate(out.graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
-  if (own.empty() && !out.graph.nodes.empty()) return std::nullopt;
-  ir::Diagnostics unreported;
-  auto facts = facts_through_reads(pkg, out.graph, own, unreported);
-  if (!facts) return std::nullopt;
-  out.facts = std::move(*facts);
-  out.parts.assign(comp.nodes()->size(), 0);
-  each_part_root(comp, [&](std::uint32_t node, std::uint8_t part, std::uint32_t o) {
-    // Not kNone, and in range (validate_expressions' to report otherwise).
-    if (o < out.facts.size() && out.facts[o].has_runtime_input) out.parts[node] |= part;
-  });
-  return out;
-}
-
-/// The name of the first runtime input that an expression of node `x`'s linear part (Scale,
-/// Angle, Rotation: what changes a stretch, not Translation) names itself, not through a read.
-std::optional<std::string> linear_input(const S::ScenePackage& pkg, const S::Composition& comp, const Graph& g,
-                                        std::uint32_t x) {
-  auto linear = [](S::PropertyId p) {
-    return p == S::PropertyId::Scale || p == S::PropertyId::Angle || p == S::PropertyId::Rotation;
-  };
-  std::optional<std::string> out;
-  auto search = [&](std::uint32_t root) {
-    if (out || root >= g.nodes.size()) return;
-    std::vector<std::uint32_t> stack{root};
-    std::vector<char> seen(g.nodes.size(), 0);
-    while (!stack.empty()) {
-      const std::uint32_t e = stack.back();
-      stack.pop_back();
-      if (seen[e]) continue;
-      seen[e] = 1;
-      if (g.nodes[e].op == ExprOp::RuntimeInput) {
-        const std::uint32_t slot = g.nodes[e].index;
-        if (slot < pkg.runtime_inputs()->size() && pkg.runtime_inputs()->Get(slot)->name())
-          out = pkg.runtime_inputs()->Get(slot)->name()->str();
-        return;
-      }
-      for (std::uint32_t o : g.nodes[e].operands()) stack.push_back(o);
-    }
-  };
-  if (const auto* props = comp.nodes()->Get(x)->properties())
-    for (const S::Property* p : *props)
-      if (linear(p->id()) && p->value_type() == S::Value::ExprRef)
-        if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
-          for (std::uint32_t o : *outputs) search(o);
-  if (const auto* tracks = comp.tracks())
-    for (const S::Track* tr : *tracks)
-      if (tr->node() == x && linear(tr->property()) && tr->clips())
-        for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, search);
-  return out;
-}
-
 /// Each node's children. Parents precede children (facts_through_reads checks it).
 std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
   const std::uint32_t count = comp.nodes()->size();
@@ -448,8 +328,9 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::Morph: return g;
     case S::PathSource::LatticeLines:  // drawn from the view group's world (its levels and window), as a curve's sampling is; unreachable while scene.cpp refuses a lattice endpoint (C3 V7)
     case S::PathSource::StepTrail:  // unreachable while check_morphs refuses a trail endpoint (MORPH_ENDPOINT; C3 V7)
+    case S::PathSource::PathChoice:  // unreachable: validation refuses a redraw slot as an endpoint (check_redraw_slots)
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "bake_stop: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "bake_stop: a new PathSource member");
       return kWorldFrame;
   }
 }
@@ -696,89 +577,6 @@ class SampleReach {
   std::map<State, std::vector<std::uint32_t>> cache_;
 };
 
-/// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake holds a value a runtime input reaches
-/// (root I1): the points or the style of its source or target (a held morph's progress among
-/// them, C3 AD15), or a transform that places one of them or the morph's parent (the node's
-/// own and its ancestors'). A runtime input elsewhere on those nodes is not baked, nor in a
-/// morph's own progress where no other morph names it.
-bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
-                         std::span<const std::uint32_t> morphs, ir::Diagnostics& d) {
-  if (!pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0 || morphs.empty()) return true;
-  // A package whose expressions or reads do not validate is validate_expressions' to refuse,
-  // after this stage: nothing is said of it here.
-  const std::optional<RuntimeParts> runtime = parts_with_runtime_input(pkg, comp);
-  if (!runtime) return true;
-  const std::vector<std::uint8_t>* parts = &runtime->parts;
-  bool ok = true;
-  const std::uint32_t group = comp.view_group();
-  for (std::uint32_t node : morphs) {
-    const auto roots = bake_roots(comp, node);
-    bool found = false;
-    for (std::size_t k = 0; k < roots.size() && !found; ++k) {
-      // An endpoint's points, style and transform; of every node above it, and of the
-      // morph's parent, the transform.
-      // A morph endpoint, held at its end (C3 AD15), is its points and style at its progress;
-      // any other node's progress (a plain path may carry one) is not read.
-      const bool held_morph = k < 2 && roots[k] >= 0 && morph_of(*comp.nodes()->Get(std::uint32_t(roots[k])));
-      std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
-      if (held_morph) held |= kPartProgress;
-      const bool stop = roots[k] >= 0 && bake_stop(comp, std::uint32_t(roots[k]), k) != kWorldFrame;
-      bool past_group = false;  // at the view group or above it
-      for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
-        if (std::uint32_t(x) == group) {
-          if (stop) break;  // the camera's transform is not baked
-          past_group = true;
-        }
-        const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
-        held = kPartTransform;
-        if (!hit) continue;
-        // Nothing below the camera reaches the endpoint, which is a ParametricCurve whose own
-        // function is constant: what the input reaches is its sampling, at the scale the camera
-        // gives it, and the same function sampled at build has points of its own.
-        if (past_group && k < 2) {
-          const S::Path2D* path = comp.nodes()->Get(std::uint32_t(roots[k]))->kind_as_Path2D();
-          const S::ParametricCurve* c = path ? path->source_as_ParametricCurve() : nullptr;
-          // Constant, and of nothing but itself: a function reading another node is not one the
-          // SDK samples at construction (functions.py), so the remedy would not hold for it.
-          auto fixed = [&](std::uint32_t o) {
-            if (o >= runtime->facts.size()) return false;
-            const NodeFacts& f = runtime->facts[o];
-            return !f.has_time && !f.has_runtime_input && !f.has_read;
-          };
-          const std::optional<std::string> input =
-              c && c->z() == kNone && fixed(c->x()) && fixed(c->y())
-                  ? linear_input(pkg, comp, runtime->graph, std::uint32_t(x))
-                  : std::nullopt;
-          if (input) {
-            ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
-                        name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
-                            name_of(comp, std::uint32_t(roots[k])) + ", a ParametricCurve under the camera's group " +
-                            name_of(comp, group) + ", is sampled at the scale the camera's transform gives it, and " +
-                            "runtime input '" + *input + "' enters that transform. Morph the same function sampled at " +
-                            "build (a SampledCurve) in its place: its points do not follow the camera's transform.");
-            found = true;
-            continue;
-          }
-        }
-        const char* what = hit & kPartPoints     ? "points"
-                           : hit & kPartStyle    ? "style"
-                           : hit & kPartProgress ? "progress (a held morph's points and style)"
-                                                 : "transform";
-        const std::string where =
-            x == roots[k] ? std::string("'s ") + what + " depend"
-                          : ", under " + name_of(comp, std::uint32_t(x)) + " whose transform depends,";
-        ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
-                    name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
-                        name_of(comp, std::uint32_t(roots[k])) + where + " on a runtime input. Make the points, " +
-                        "style and transform it morphs " + (k == 0 ? "from" : k == 1 ? "to" : "in") +
-                        " independent of the runtime input.");
-        found = true;  // one diagnostic per morph
-      }
-    }
-  }
-  return ok;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------- validation
@@ -867,7 +665,7 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     ok = no_spring_on_morph_paint(*comp, d) && ok;
   }
   if (!ok) return false;
-  return check_binding_times(pkg, *comp, morphs, d);
+  return ok;
 }
 
 // ---------------------------------------------------------------- springs and morphs
@@ -1298,14 +1096,31 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
   return true;
 }
 
+/// The self-check (ir/self_check.h) of an endpoint taken from a part of the scene (nodes_at): the whole
+/// scene `whole` gives the same endpoint and diagnostics, bit for bit; else it aborts.
+void check_endpoint(const SceneEvaluator& e, const S::Composition& comp, const EvaluatedScene& whole,
+                    std::uint32_t node, std::uint32_t x, const char* which, bool taken, const Endpoint& got,
+                    std::span<const ir::Diagnostic> said) {
+  Endpoint want;
+  ir::Diagnostics d;
+  const bool ok = take_endpoint(e, comp, whole, node, x, which, want, d);
+  const auto same = [](const auto& a, const auto& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) == 0);
+  };
+  if (ok == taken && got.point == want.point && same(got.points, want.points) && same(got.style, want.style) &&
+      std::equal(said.begin(), said.end(), d.items().begin(), d.items().end(),
+                 [](const ir::Diagnostic& a, const ir::Diagnostic& b) { return a.code == b.code && a.message == b.message; }))
+    return;
+  std::fprintf(stderr, "palladion: node %u's morph endpoint, node %u, differs from the whole scene's\n", node, x);
+  std::abort();
+}
+
 }  // namespace
 
 std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package, std::span<const std::uint32_t> level,
                                                    ir::Diagnostics& d) {
   std::vector<MorphBaked> out;
   if (level.empty()) return out;
-  // No runtime input reaches what is sampled (check_morphs, which creating the evaluator runs
-  // again), so the slots' defaults stand for any values.
   const auto e = SceneEvaluator::create(package, d);
   if (!e) return std::nullopt;
   const S::ScenePackage& pkg = *package.package();
@@ -1350,7 +1165,7 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     // morph whose sample depends on it is refused. A tie nothing sampled depends on is not
     // this stage's to judge.
     ir::Diagnostics held;
-    const EvaluatedScene scene = e->evaluate_in(samples[i].t, samples[i].state, held);
+    impl_of(*e).ties_in(samples[i].t, samples[i].state, held);
     std::vector<std::pair<std::uint32_t, const ir::Diagnostic*>> ties;  // the node tied, by index
     for (const ir::Diagnostic& x : held.items()) {
       if (by_id.empty())
@@ -1367,6 +1182,17 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
       reach = SampleReach::of(pkg, d);
       if (!reach) return std::nullopt;
     }
+    // Of the scene in that state, the endpoints and what places them and the morphs alone: a video's
+    // morphs are as many as it is long, and the whole scene at each costs the square of its length.
+    std::vector<std::uint32_t> endpoints, parents;  // what take_endpoint reads
+    for (std::size_t k = i; k < samples.size() && samples[k].t == samples[i].t && samples[k].state == samples[i].state; ++k) {
+      endpoints.push_back(samples[k].node);
+      if (const std::int32_t p = nodes->Get(level[samples[k].k])->parent(); p >= 0) parents.push_back(std::uint32_t(p));
+    }
+    const auto part = impl_of(*e).nodes_at(samples[i].t, samples[i].state, endpoints, parents);
+    const EvaluatedScene& scene = *part;
+    std::optional<EvaluatedScene> whole;
+    if (ir::Diagnostics again; ir::self_check()) whole = e->evaluate_in(samples[i].t, samples[i].state, again);
     std::size_t j = i;
     for (; j < samples.size() && samples[j].t == samples[i].t && samples[j].state == samples[i].state; ++j) {
       const Sample& s = samples[j];
@@ -1407,7 +1233,12 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
         ok = false;
         continue;
       }
-      ok = take_endpoint(*e, comp, scene, node, s.node, kRootNames[s.end], ends[s.k][s.end], d) && ok;
+      const std::size_t said = d.items().size();
+      const bool taken = take_endpoint(*e, comp, scene, node, s.node, kRootNames[s.end], ends[s.k][s.end], d);
+      if (whole)
+        check_endpoint(*e, comp, *whole, node, s.node, kRootNames[s.end], taken, ends[s.k][s.end],
+                       std::span(d.items()).subspan(said));
+      ok = taken && ok;
     }
     i = j;
   }

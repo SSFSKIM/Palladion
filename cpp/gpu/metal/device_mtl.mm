@@ -197,6 +197,12 @@ MTLStages mtlStages(uint32_t s) {
     if (s & kStageCopy) m |= MTLStageBlit | MTLStageDispatch;
     if (s & kStageIndirect) m |= MTLStageDispatch | MTLStageVertex;
     if (s & kStageTile) m |= MTLStageTile;
+    // An index fetch counts as vertex work. MTLStages documents no stage for it: MTLStageVertex is "all vertex shader
+    // stage work in a render pass" (MTLCommandEncoder.h), and MTLRenderStageVertex "all vertex work prior to
+    // rasterization" (MTLRenderCommandEncoder.h); neither names index buffers, and Apple's barrier articles are silent.
+    // The evidence is the validated run and the battery's upload-then-first-command case (Indexed.*) on the mini. It
+    // records no new call: the upload barrier already names the vertex stage.
+    if (s & kStageIndex) m |= MTLStageVertex;
     return m;
 }
 
@@ -317,13 +323,15 @@ public:
     MtlList(MtlBackend& b);
     ~MtlList() override;
     // Its allocator, command buffers, table and push chunks back to the pools, once the device has ended the submission
-    // that ran it (the completion, as on Vulkan): its destruction then gives none of them back.
-    void giveBack();
+    // that ran it (the completion, as on Vulkan): its destruction then gives none of them back. `allocatorFirst`:
+    // testing, the order before the allocator's rule (MtlBackend::poolAllocator).
+    void giveBack(bool allocatorFirst = false);
     void open(const PassOpen&) override;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
     void close() override { nativeOpen = false; }
     void end() override;
@@ -399,6 +407,7 @@ public:
             case Hook::LoseDevice: armLoseDevice = true; return true;
             case Hook::ThrowSubmission: armThrow = Throw::BeforeCommit; return true;
             case Hook::ThrowSubmissionAfterCommit: armThrow = Throw::AfterCommit; return true;
+            case Hook::PoolAllocatorBeforeItsCommandBuffers: armAllocatorFirst = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
             case Hook::LoseDeviceUnknownResult:
             case Hook::RefuseSubmission:
@@ -434,10 +443,14 @@ public:
         return texture ? reinterpret_cast<MtlTex*>(texture)->texture : nil;
     }
     id<MTL4CommandAllocator> takeAllocator();
-    id<MTL4CommandBuffer> takeCommandBuffer();
+    // A command buffer, pooled or new, begun with `a` (and, under validation, recorded as begun from it).
+    id<MTL4CommandBuffer> beginCommandBuffer(id<MTL4CommandAllocator> a);
     id<MTL4ArgumentTable> takeTable(bool render);
     id<MTLBuffer> takeChunk();
-    void giveBack(id<MTL4CommandAllocator>, std::vector<Piece>&, id<MTL4ArgumentTable>, std::vector<id<MTLBuffer>>&);
+    // The pieces' command buffers (each begun from `a`), then `a`, the table and the chunks, back to the pools; the
+    // caller's pieces are emptied. A caller holding another reference to one of them lets it go before it calls.
+    void giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>&, id<MTL4ArgumentTable>, std::vector<id<MTLBuffer>>&,
+                  bool allocatorFirst = false);
     uint32_t takeTimestamp();
     void giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries);  // (pass, entry)
     void countBarrier(const Barrier& br) {
@@ -462,6 +475,23 @@ public:
     uint64_t commandBuffersRecycledUncommitted() const override {
         std::lock_guard<std::mutex> l(m);
         return recycledUncommitted;
+    }
+    AllocatorRuleCounts allocatorRule() override {
+        std::lock_guard<std::mutex> l(m);
+        if (!settling.empty()) settleAllocators();  // as the next take would: `waiting` is those whose buffers live now
+        return {pooledWithLive, takenWithLive, allocatorWaits, settling.size()};
+    }
+    bool holdCommandBuffers(bool on) override {
+        std::vector<id<MTL4CommandBuffer>> go;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (!freeCommandBuffers.keepsNothing()) return false;  // nothing recorded without validation
+            holding = on;
+            if (!on) go.swap(held);
+        }
+        Pool pool;
+        go.clear();  // released outside the lock; the allocators that waited for them go back at the next take
+        return true;
     }
     ValidationState validationRead;
     double nsPerTick = 1.0;
@@ -531,6 +561,7 @@ private:
     // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
     uint64_t removingBytes = 0;
+    uint64_t removingSpeculative = 0;  // of removingBytes, a speculative allocation's (Allocation::speculative)
     uint64_t removingTextures = 0;  // textures among `removing`: Released(Texture) is counted as they are released
     std::vector<FreeKey> removingHeld;
     mutable std::mutex parkM;
@@ -539,6 +570,7 @@ private:
         std::vector<id> objects;
         uint64_t bytes = 0;
         uint64_t textures = 0;  // textures among `objects` (counted as released when they are)
+        uint64_t speculativeBytes = 0;  // of `bytes`, a speculative allocation's (released as such)
     };
     std::vector<Parked> parked;
     std::map<FreeKey, Serial> heldFrees;
@@ -589,14 +621,15 @@ private:
             parked.erase(it, parked.end());
         }
         if (go.empty()) return;
-        uint64_t bytes = 0, textures = 0;
-        for (const Parked& x : go) bytes += x.bytes, textures += x.textures;
+        uint64_t bytes = 0, textures = 0, spec = 0;
+        for (const Parked& x : go) bytes += x.bytes, textures += x.textures, spec += x.speculativeBytes;
         {
             Pool pool;
             go.clear();
         }
         if (textures) countDriver(DriverOp::Released, DriverClass::Texture, textures);  // as on Vulkan: destroyed now
-        releasedHere(bytes);  // after the objects went
+        if (bytes > spec) releasedHere(bytes - spec, false);  // after the objects went
+        if (spec) releasedHere(spec, true);
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
@@ -629,8 +662,8 @@ private:
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
-            parked.push_back({at, std::move(removing), removingBytes, removingTextures});
-            removing.clear(), removingBytes = 0, removingTextures = 0;
+            parked.push_back({at, std::move(removing), removingBytes, removingTextures, removingSpeculative});
+            removing.clear(), removingBytes = 0, removingTextures = 0, removingSpeculative = 0;
         }
         return at;
     }
@@ -670,6 +703,19 @@ private:
     Objects<id<MTL4CommandAllocator>> freeAllocators{"metal command allocators"};
     Objects<id<MTL4CommandBuffer>> freeCommandBuffers{"metal command buffers"};
     uint64_t recycledUncommitted = 0;  // under m
+    // The allocator's rule (poolAllocator), under m: under validation, each allocator's command buffers begun since it
+    // was last taken, weakly (so whether one still lives, whoever holds it); the allocators given back while one did,
+    // which wait to be pooled; its counts (testkit::allocatorRule); and the testing hold (testkit::holdCommandBuffers):
+    // while `holding`, each command buffer given back is kept in `held` too, as Metal may keep one.
+    std::unordered_map<uint64_t, std::vector<__weak id<MTL4CommandBuffer>>> begunFrom;
+    std::vector<id<MTL4CommandAllocator>> settling;
+    uint64_t pooledWithLive = 0, takenWithLive = 0, allocatorWaits = 0;
+    bool holding = false;
+    std::vector<id<MTL4CommandBuffer>> held;
+    bool armAllocatorFirst = false;  // testing (Hook::PoolAllocatorBeforeItsCommandBuffers): the next submission's
+    uint32_t liveFrom(id<MTL4CommandAllocator> a);
+    void poolAllocator(id<MTL4CommandAllocator> a, bool now);
+    void settleAllocators();
     std::vector<uintptr_t> commitCheck;  // submit's (one submitter at a time): a commit's command buffers, sorted
     Objects<id<MTL4ArgumentTable>> freeTables[2] = {Objects<id<MTL4ArgumentTable>>("metal argument tables"),
                                                     Objects<id<MTL4ArgumentTable>>("metal render argument tables")};
@@ -683,6 +729,7 @@ private:
         std::vector<Piece> head;
         uint32_t borrowed = 0;  // the head's first pieces: staged copies' command buffers, which ~MtlUpload gives back
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
+        bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
@@ -838,12 +885,47 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     F.subgroupSize = 32;  // a SIMD group on every Apple GPU
     F.sampleCounts = 1u | ([device supportsTextureSampleCount:2] ? 2u : 0u) |
                      ([device supportsTextureSampleCount:4] ? 4u : 0u) | ([device supportsTextureSampleCount:8] ? 8u : 0u);
+    {
+        // MsaaFacts. Metal has no per-format query, so a format's counts are sampleCounts (supportsTextureSampleCount:,
+        // format-blind) where Apple's pixel-format table gives the format MSAA, and Color for a colour format, in the
+        // device's family: "Metal Feature Set Tables" (developer.apple.com/metal/Metal-Feature-Set-Tables.pdf, the
+        // edition of 2026-10-23), "Texture capabilities by pixel format", read for Apple2 to Apple11. Its rows:
+        //   RGBA16Float   "All" (Color and MSAA among them) from Apple2;
+        //   R32Uint       Color from Apple2, MSAA from Apple7 (Apple6 has none);
+        //   Depth32Float  MSAA from Apple2.
+        // The table states shader reads for every format ("All graphics and compute kernels can read or sample a
+        // texture with any pixel format"), so a sampled target's mask is its target's; and memoryless render targets
+        // from Apple2, so targetDepth32Float holds memoryless too. apple_tile is Apple7 or later, so on every device of
+        // the class all four are sampleCounts; the battery proves each combined creation.
+        constexpr struct {
+            Format format;
+            uint32_t msaaFrom;  // the first Apple family whose row has MSAA (and Color, for a colour format)
+        } kTable[] = {{Format::RGBA16Float, 2}, {Format::R32Uint, 7}, {Format::Depth32Float, 2}};
+        const auto counts = [&](Format f) -> uint32_t {
+            for (const auto& row : kTable)
+                if (row.format == f) return F.appleFamily >= row.msaaFrom ? F.sampleCounts : 1u;
+            return 0;
+        };
+        F.msaa.targetDepth32Float = counts(Format::Depth32Float);
+        F.msaa.sampledTargetRGBA16Float = counts(Format::RGBA16Float);
+        F.msaa.sampledTargetR32Uint = counts(Format::R32Uint);
+        F.msaa.sampledTargetDepth32Float = counts(Format::Depth32Float);
+        // The standard 4x positions (Vulkan's standard sample locations), compared with the default ones as cpp/rhi
+        // compares them; a device without 4x has none to compare and states false.
+        static const float kStd[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
+        MTLSamplePosition pos[4] = {};
+        bool standard = (F.sampleCounts & 4) != 0;
+        if (standard) [device getDefaultSamplePositions:pos count:4];
+        for (int i = 0; i < 4; ++i) standard = standard && pos[i].x == kStd[i][0] && pos[i].y == kStd[i][1];
+        F.msaa.standardSampleLocations = standard;
+    }
     F.encoderInterop = kInteropVideoToolbox;
     F.timestamps = freq != 0;
     F.limits.maxSlotBytes = device.maxBufferLength;
     // Metal has no query for it: Apple's feature set tables give 16384 px for Apple7 to Apple9 (cpp/rhi's reading).
     F.limits.maxTextureExtent = 16384;
     for (auto& d : F.limits.maxDispatch) d = kMetalMaxDispatch;  // device_class.h: none tighter confirmed
+    F.limits.maxDrawIndexValue = kMaxDrawIndexValue;  // device_class.h: no query; one below the restart sentinel
     F.limits.timestampsPerSubmission = F.timestamps ? kHeapEntries : 0;
     F.limits.timestampsInFlight = F.timestamps ? kTimestampsInFlight : 0;
     F.limits.memoryBudget = device.recommendedMaxWorkingSetSize;
@@ -860,7 +942,12 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         o << ",\"Metal4\":true},\"unifiedMemory\":" << (F.unifiedMemory ? "true" : "false")
           << ",\"recommendedMaxWorkingSetSize\":" << device.recommendedMaxWorkingSetSize
           << ",\"maxBufferLength\":" << device.maxBufferLength << ",\"timestampFrequency\":" << freq
-          << ",\"sampleCounts\":" << F.sampleCounts << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
+          << ",\"sampleCounts\":" << F.sampleCounts << ",\"msaa\":{\"targetDepth32Float\":" << F.msaa.targetDepth32Float
+          << ",\"sampledTargetRGBA16Float\":" << F.msaa.sampledTargetRGBA16Float
+          << ",\"sampledTargetR32Uint\":" << F.msaa.sampledTargetR32Uint
+          << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
+          << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
+          << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
           << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
           << ",\"shader\":" << (validationRead.shader ? "true" : "false") << ",\"detail\":\""
           << jsonEscape(validationRead.detail) << "\"}"
@@ -894,11 +981,12 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
-        removing.clear(), removingHeld.clear(), removingBytes = 0;
+        removing.clear(), removingHeld.clear(), removingBytes = 0, removingSpeculative = 0;
         parked.clear(), heldFrees.clear();
         mems.clear();
         textures.clear();
         libraries.clear();
+        held.clear(), settling.clear(), begunFrom.clear();
         freeAllocators.clear();
         freeCommandBuffers.clear();
         freeTables[0].clear();
@@ -1038,6 +1126,7 @@ Serial MtlBackend::free(const Allocation& a) {
             removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
             t.reset();  // its only reference is now `removing`'s, before answerFree can publish the removal
             removingBytes += a.bytes;
+            if (a.speculative) removingSpeculative += a.bytes;
             ++removingTextures;  // Released(Texture) counted when it is released (releaseParked)
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
@@ -1046,7 +1135,7 @@ Serial MtlBackend::free(const Allocation& a) {
         }
         t.reset();  // released at once
         countDriver(DriverOp::Released, DriverClass::Texture);
-        releasedHere(a.bytes);
+        releasedHere(a.bytes, a.speculative);
         return 0;
     }
     MtlMem mem;
@@ -1063,6 +1152,7 @@ Serial MtlBackend::free(const Allocation& a) {
     if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
     if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
     removingBytes += a.bytes;
+    if (a.speculative) removingSpeculative += a.bytes;
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
@@ -1081,6 +1171,9 @@ void MtlBackend::reclaim() {
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
+    // A multisampled description the facts deny never reaches the driver (an assertion under the debug layer): its
+    // plain bytes, and the recording that binds it is refused by name (msaaRefusal).
+    if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
     Pool pool;
     const MTLSizeAndAlign sa = [device heapTextureSizeAndAlignWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     return {sa.size, std::max<uint64_t>(1, sa.align)};
@@ -1350,17 +1443,67 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
 
 id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
     std::lock_guard<std::mutex> l(m);
+    if (!settling.empty()) settleAllocators();
     id<MTL4CommandAllocator> a = freeAllocators.take();
     if (!a) return countDriver(DriverOp::Made, DriverClass::CommandPool), [device newCommandAllocator];
+    // The rule's check at the other door, before the reset: none begun from it lives (testkit::allocatorRule).
+    if (auto it = begunFrom.find(ObjKey{}(a)); it != begunFrom.end()) {
+        takenWithLive += liveFrom(a) != 0;
+        it->second.clear();
+    }
     [a reset];
     return a;
 }
-id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
-    std::lock_guard<std::mutex> l(m);
-    if (id<MTL4CommandBuffer> c = freeCommandBuffers.take()) return c;
-    countDriver(DriverOp::Made,
-                freeCommandBuffers.keepsNothing() ? DriverClass::ValidationCommandBuffer : DriverClass::CommandBuffer);
-    return [device newCommandBuffer];
+id<MTL4CommandBuffer> MtlBackend::beginCommandBuffer(id<MTL4CommandAllocator> a) {
+    id<MTL4CommandBuffer> c;
+    {
+        std::lock_guard<std::mutex> l(m);
+        c = freeCommandBuffers.take();
+        if (!c) {
+            countDriver(DriverOp::Made, freeCommandBuffers.keepsNothing() ? DriverClass::ValidationCommandBuffer
+                                                                          : DriverClass::CommandBuffer);
+            c = [device newCommandBuffer];
+        }
+        if (freeCommandBuffers.keepsNothing()) begunFrom[ObjKey{}(a)].push_back(c);
+    }
+    [c beginCommandBufferWithAllocator:a];
+    return c;
+}
+
+// The allocator's rule. An allocator goes into the pool, whose next take resets it, only once no command buffer begun
+// from it lives: Metal 4 asks that every command buffer with memory from an allocator be complete before its reset
+// (MTL4CommandAllocator reset), and the validation layer keeps state on a command buffer until it goes (as on a reused
+// one, the note at keepNothing above), so here each is gone first. The giver releases its own references before it
+// gives (giveBack); one held past that (Metal's own, or a submit still returning) makes the allocator wait in
+// `settling`, held and looked at again at each take, for as long as it takes: never pooled, nor released, while one
+// lives (testkit::allocatorRule counts the waits). Without validation nothing is recorded: a command
+// buffer goes back to its own pool, complete, and is begun again only from an allocator taken later, as Metal
+// documents. `now`: testing (Hook::PoolAllocatorBeforeItsCommandBuffers), the order before this rule, pooled at once.
+uint32_t MtlBackend::liveFrom(id<MTL4CommandAllocator> a) {
+    auto it = begunFrom.find(ObjKey{}(a));
+    if (it == begunFrom.end()) return 0;
+    uint32_t n = 0;
+    for (const auto& c : it->second) n += c != nil;
+    return n;
+}
+void MtlBackend::poolAllocator(id<MTL4CommandAllocator> a, bool now) {
+    if (!now && liveFrom(a)) {
+        ++allocatorWaits;
+        settling.push_back(a);
+        return;
+    }
+    pooledWithLive += liveFrom(a) != 0;  // testing (testkit::allocatorRule): only the hook
+    freeAllocators.give(a);  // its record stays until its next take, which checks it again
+}
+void MtlBackend::settleAllocators() {
+    for (size_t i = 0; i < settling.size();) {
+        if (liveFrom(settling[i])) {
+            ++i;
+            continue;
+        }
+        freeAllocators.give(settling[i]);
+        settling.erase(settling.begin() + ptrdiff_t(i));
+    }
 }
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
@@ -1391,15 +1534,28 @@ id<MTLBuffer> MtlBackend::takeChunk() {
     return c;
 }
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
-                          std::vector<id<MTLBuffer>>& chunks) {
-    std::lock_guard<std::mutex> l(m);
-    if (a) freeAllocators.give(a);
-    for (Piece& p : pieces) {
-        recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
-        if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
+                          std::vector<id<MTLBuffer>>& chunks, bool allocatorFirst) {
+    bool released = false;  // under validation the pool keeps no command buffer: they go here, before the allocator
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (a && allocatorFirst) poolAllocator(a, true);  // testing: the order before the allocator's rule
+        for (Piece& p : pieces) {
+            recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
+            if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
+            if (holding) held.push_back(p.cmd);  // testing (testkit::holdCommandBuffers): as Metal may keep one
+        }
+        if (t && !apiValidation) freeTables[0].give(t);  // a list's table serves either kind of encoder
+        for (id<MTLBuffer> c : chunks) freeChunks.give(c);
+        released = freeCommandBuffers.keepsNothing();
+        if (a && !allocatorFirst && !released) poolAllocator(a, false);  // its command buffers are in their pool now
     }
-    if (t && !apiValidation) freeTables[0].give(t);  // a list's table serves either kind of encoder
-    for (id<MTLBuffer> c : chunks) freeChunks.give(c);
+    // The caller's last references to the command buffers the pool did not keep: released here, outside the lock,
+    // before the allocator whose memory they were encoded into goes back (poolAllocator).
+    pieces.clear();
+    if (a && !allocatorFirst && released) {
+        std::lock_guard<std::mutex> l(m);
+        poolAllocator(a, false);
+    }
 }
 
 void MtlBackend::giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries) {
@@ -1435,8 +1591,7 @@ uint32_t MtlBackend::takeTimestamp() {
 MtlList::MtlList(MtlBackend& backend) : b(backend) {
     Pool pool;
     allocator = b.takeAllocator();
-    cmd = b.takeCommandBuffer();
-    [cmd beginCommandBufferWithAllocator:allocator];
+    cmd = b.beginCommandBuffer(allocator);
     if (!b.apiValidation) table = b.takeTable(false);
 }
 
@@ -1452,19 +1607,22 @@ MtlList::~MtlList() {
     // only once committed. When this backend reused dropped lists' ended, never committed command buffers, the next
     // list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run 20261212-043330): the
     // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
+    cmd = nil;  // the last piece's, which `pieces` holds: none stays here once the allocator is back
     std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    allocator = nil;
     if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
     // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
     if (!timestamps.empty()) b.giveBackTimestamps(timestamps);
 }
 
-void MtlList::giveBack() {
+void MtlList::giveBack(bool allocatorFirst) {
     if (!ended) return;
     Pool pool;
+    cmd = nil;  // as ~MtlList
     std::erase_if(pieces, [](const Piece& p) { return !p.committed; });  // released, not reused (as ~MtlList)
-    b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks, allocatorFirst);
     if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     allocator = nil, table = nil;
     pieces.clear(), chunks.clear();
@@ -1627,8 +1785,7 @@ void MtlList::writeTimestamp(uint32_t pass) {
     [ce endEncoding];
     [cmd endCommandBuffer];
     pieces.push_back({cmd, true});
-    cmd = b.takeCommandBuffer();
-    [cmd beginCommandBufferWithAllocator:allocator];
+    cmd = b.beginCommandBuffer(allocator);
     encoded = false;
     timestamps.push_back({pass, entry});
 }
@@ -1725,6 +1882,24 @@ void MtlList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const 
     bindPush(push, bytes, mp.slots);
     [re drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:bufferOf(a.buffer).gpuAddress + a.offset + offset];
 }
+// The index buffer is resident from its allocation until the reclaim after its last pin (addResident; reclaim). Its
+// address is 4-aligned and its length holds `count` indices (the core's checks).
+void MtlList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const SlotView& indices, uint64_t offset,
+                          uint32_t count, uint32_t instances) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    if (kind != Encoder::Render) return;
+    id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
+    [re setRenderPipelineState:mp.render];
+    [re setDepthStencilState:mp.depth];
+    bindPush(push, bytes, mp.slots);
+    [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                   indexCount:count
+                    indexType:MTLIndexTypeUInt32
+                  indexBuffer:bufferOf(indices.buffer).gpuAddress + indices.offset + offset
+            indexBufferLength:uint64_t(count) * 4
+                instanceCount:instances];
+}
 
 void MtlList::end() {
     Pool pool;
@@ -1750,17 +1925,21 @@ public:
         Pool pool;
         std::vector<Piece> pieces;
         if (committed) pieces.push_back({cmd, false, false, true});
+        cmd = nil;  // one never committed goes here, before its allocator
         std::vector<id<MTLBuffer>> none;
         b.giveBack(allocator, pieces, nil, none);
+        allocator = nil;
     }
-    void giveBack() {  // as MtlList::giveBack; one never committed stays for the destructor to release
+    void giveBack(bool allocatorFirst = false) {  // as MtlList::giveBack; one never committed stays for the destructor
         if (!committed) return;
         Pool pool;
         std::vector<Piece> pieces{{cmd, false, false, true}};
-        std::vector<id<MTLBuffer>> none;
-        b.giveBack(allocator, pieces, nil, none);
-        allocator = nil, cmd = nil;
+        cmd = nil;
+        id<MTL4CommandAllocator> a = allocator;
+        allocator = nil;
         committed = false;
+        std::vector<id<MTLBuffer>> none;
+        b.giveBack(a, pieces, nil, none, allocatorFirst);
     }
     MtlBackend& b;
     id<MTL4CommandAllocator> allocator;
@@ -1772,8 +1951,7 @@ std::shared_ptr<NativeUpload> MtlBackend::recordUpload(const UploadRec& up, std:
     Pool pool;
     auto u = std::make_shared<MtlUpload>(*this);
     u->allocator = takeAllocator();
-    u->cmd = takeCommandBuffer();
-    [u->cmd beginCommandBufferWithAllocator:u->allocator];
+    u->cmd = beginCommandBuffer(u->allocator);
     id<MTL4ComputeCommandEncoder> ce = [u->cmd computeCommandEncoder];
     recordCopies(ce, lowered, {&up, 1});
     [ce endEncoding];
@@ -1835,8 +2013,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     f.borrowed = uint32_t(f.head.size());
     if (hasHead && rec->nativeUploads.empty()) {
         f.headAllocator = takeAllocator();
-        id<MTL4CommandBuffer> hc = takeCommandBuffer();
-        [hc beginCommandBufferWithAllocator:f.headAllocator];
+        id<MTL4CommandBuffer> hc = beginCommandBuffer(f.headAllocator);
         id<MTL4ComputeCommandEncoder> ce = [hc computeCommandEncoder];
         recordCopies(ce, rec->head, rec->uploads);
         [ce endEncoding];
@@ -1888,6 +2065,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
         throwAt = std::exchange(armThrow, Throw::None);
+        f.allocatorFirst = std::exchange(armAllocatorFirst, false);
         t.sub.serial = rec->serial;
         t.sub.committedAt = committedAt;
         t.sub.doneAtCommit = doneSerial.load();
@@ -1972,6 +2150,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     if (throwAt == Throw::AfterCommit)
         throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
+    commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
     {
         std::lock_guard<std::mutex> l(m);
         flights.push_back(std::move(f));
@@ -2169,12 +2348,13 @@ void MtlBackend::complete() {
                 f->head.clear(), f->borrowed = 0;
             }
             std::vector<id<MTLBuffer>> none;
-            giveBack(headAllocator, head, nil, none);
+            giveBack(headAllocator, head, nil, none, f->allocatorFirst);
+            headAllocator = nil;
             if (f->rec) {
-                for (const auto& n : f->rec->nativeUploads) static_cast<MtlUpload&>(*n).giveBack();
+                for (const auto& n : f->rec->nativeUploads) static_cast<MtlUpload&>(*n).giveBack(f->allocatorFirst);
                 for (const SegmentRec& s : f->rec->segments)
                     for (const auto& n : s.native)
-                        if (n) static_cast<MtlList&>(*n).giveBack();
+                        if (n) static_cast<MtlList&>(*n).giveBack(f->allocatorFirst);
             }
         }
         // What its end releases goes before the core is told: a held free the core asks again after this delivery

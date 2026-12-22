@@ -22,6 +22,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/view3d                                 # N4 3D producer (C12)
   cpp/render/overlay2d                              # N4 2D nodes (C12)
+  cpp/render/coverage2d                             # N5 2D function (C12)
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/expr                                   # K8
   cpp/render/exprnodes                              # N4 expression nodes (C12)
@@ -39,6 +40,7 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/overlay2d                                 # N4 2D nodes (C12)
+  shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
   shaders/exprnodes                                 # N4 expression nodes (C12)
   tests/reference                                   # K4

@@ -67,7 +67,8 @@ class Call:
     """The context of one handle call or admitted `Do` (`mobject.stepping.CALL`), from entry to
     return, refusal or exception. `who()` names the updater (or the `Do`) for refusals."""
 
-    def __init__(self, source: running.Source, who, chain):
+    def __init__(self, source: running.Source, who, chain, *, role_change=None):
+        self.role_change = role_change
         self.reads = running.ConcreteReads(source)
         self.who = who
         self.builder = chain  # the lowering's `Change.chain` (an updater's edit, taken whole)
@@ -96,6 +97,36 @@ class Call:
         if self.latched is None:
             self.latched = error
         raise error
+
+    def refuse_timeline_edit(self, what: str) -> None:
+        """The score was indexed before the first call. Refuse even a prebuilt item."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(bake._diagnostic("BAKE_EDITS_TIMELINE",
+                                     f"{self._at(site)} edits {what} after the timeline was scheduled.", site))
+
+    def refuse_scene_edit(self, method, mobjects) -> None:
+        """Keep the add/remove diagnostic, even for a method bound before the call."""
+        from . import bake
+
+        if method not in ("add", "remove"):
+            self.refuse_timeline_edit(f"Scene.{method}")
+        site = bake._author_site()
+        verb, prep = ("adds", "to") if method == "add" else ("removes", "from")
+        names = ", ".join(repr(m) for m in mobjects)
+        self.refuse(bake._diagnostic("BAKE_MAKES_MOBJECT", f"{self._at(site)} {verb} {names} {prep} the scene "
+                                     "while it steps; a package has a fixed set of nodes.", site))
+
+    def refuse_item(self, item) -> None:
+        from . import bake
+
+        site = bake._author_site()
+        name = type(item).__name__
+        self.refuse(UpdaterRefused(f"{self._at(site)} makes a {name} while it runs; the timeline is fixed when "
+                                   f"the scene is built, and a bake's call or a Do changes only Python state. "
+                                   f"Put the {name} on the timeline, between two children of the scene's root "
+                                   "Sequential."))
 
     def refuse_copy(self, h) -> None:
         """A copy of a handle made in the call, by any route (a saved bound `copy` included): the
@@ -181,6 +212,7 @@ class Call:
         shaped as `Node.base` gives it."""
         from palladion.core.nodes import Components
 
+        self._require_drawing(node, prop)
         comps = self.read(node, prop)
         return comps[0] if len(comps) == 1 else Components(comps)
 
@@ -204,6 +236,7 @@ class Call:
         from palladion.mobject.style import STROKE_WIDTH_UNIT
         from palladion.theme.colors import _computed
 
+        self._require_drawing(h, name)
         r = self.view(h)
         if name in r._paint:
             v = r._paint[name]
@@ -253,6 +286,7 @@ class Call:
         return r.style
 
     def background_of(self, h) -> dict:
+        self._require_drawing(h, "the background stroke")
         r = self.view(h)
         if r.background is None:
             r.background = dict(h.__dict__["_background"])
@@ -270,18 +304,29 @@ class Call:
         self.view(h)._values["value"] = tuple(fold(c) for c in components)
 
     def z_index(self, h):
+        self._require_drawing(h, "z_index")
         if h.node is None:
             return h.__dict__.get("_z_index", 0)
         return self.read(h.node, "z_index")[0]
 
     def visible(self, h):
+        self._require_drawing(h, "visibility")
         if h.node is None:
             return h.__dict__.get("_visible", True)
         return self.read(h.node, "visible")[0] != 0
 
+    def _require_drawing(self, h, what: str) -> None:
+        """The retired node still has readable properties, but none describe the morph."""
+        if self.role_change is not None and (start := self.role_change(h)) is not None:
+            self.refuse(UpdaterRefused(
+                f"{self.who()} reads {what} of {h!r}, whose drawing changed in a Transform at frame {start}. "
+                "Python cannot sample the displayed morph. Use a live attachment outside the step for its box, "
+                "or drive both the drawing and the step from a common tracker."))
+
     def boxes(self, h, which: str) -> list:
         """The box (`"anchor"` or `"points"`) of each carrier of `h` as the call has it: read
         through the source, then the call's journalled edits (`_View._box`)."""
+        self._require_drawing(h, "the box")
         out = []
         for m in h._carriers():
             self._refuse_laid_out(m)
@@ -404,6 +449,7 @@ class Call:
         coordinates)."""
         from palladion.mobject.membership import owner_of
 
+        self._require_drawing(h, "the points")
         node = h.node
         if h._pts.dtype == object:
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, whose points are expressions, "

@@ -7,11 +7,19 @@ if(APPLE)
 else()
   set(_native pthread dl m)
 endif()
+# Under the thread-sanitize preset, typeset_batch runs one batch at a time, on a joined thread
+# of its own, with no shared pool (Cargo.toml's `sequential`): this crate is not built with
+# ThreadSanitizer, which cannot see the pool hand results back and reports them as races.
+set(_features "")
+if(PALLADION_THREAD_SANITIZE)
+  set(_features sequential)
+endif()
 pld_rust_staticlib(pld_typeset
   MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
   CRATE palladion_typeset
   INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/include"
   NATIVE_LIBS ${_native}
+  FEATURES ${_features}
   TESTS)
 
 # The C interface from C++, in every build (the sanitize build runs it under ASan).

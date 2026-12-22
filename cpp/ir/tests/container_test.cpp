@@ -90,13 +90,6 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
   cue->name = "riemann";
   cue->time = kMin + 1;
   comp.cues.push_back(std::move(cue));
-
-  auto slot = std::make_unique<S::RuntimeInputSlotT>();
-  slot->name = "k";
-  slot->default_value = bits(kAwkward[0]);
-  slot->min = -std::numeric_limits<double>::infinity();
-  slot->max = bits(kAwkward[6]);
-  pkg->runtime_inputs.push_back(std::move(slot));
   return pkg;
 }
 
@@ -153,7 +146,6 @@ TEST(Container, RoundTripIsBitExact) {
   EXPECT_EQ(iv->preferred(), 0);
   EXPECT_EQ(iv->weight(), 0x1p-16);
   EXPECT_EQ(comp->cues()->Get(0)->time(), kMin + 1);
-  EXPECT_EQ(bits_of(pkg.runtime_inputs()->Get(0)->default_value()), kAwkward[0]);
   EXPECT_EQ(comp->nodes()->Get(4)->kind_as_Equation()->source()->str(), "e^{i\\pi} + 1 = 0 \xcf\x80");
 
   // Resources: hashed, sorted, the two equal ones merged, references rewritten.
@@ -318,6 +310,24 @@ TEST(Container, RefusesAnEnumValueNoMemberDeclares) {
     EXPECT_NE(refusal(test::wire(*pkg, {})).find("composition.timing.constraints[0].a.kind: 9, not a member of TimeAnchorKind"),
               std::string::npos)
         << refusal(test::wire(*pkg, {}));
+  }
+  // A field of a union's member: a StepClip's sample_mode past Hold (the redraw floor's SampleMode, whose
+  // values are only appended).
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId::Opacity;
+    auto clip = std::make_unique<S::ClipT>();
+    S::StepClipT step;
+    step.sample_mode = S::SampleMode(2);
+    clip->content.Set(std::move(step));
+    track->clips.push_back(std::move(clip));
+    pkg->composition->tracks.push_back(std::move(track));
+    const auto w = test::wire(*pkg, {});
+    EXPECT_NE(refusal(w).find("composition.tracks[0].clips[0].content.sample_mode: 2, not a member of SampleMode"),
+              std::string::npos)
+        << refusal(w);
   }
   // A union's tag naming no member, its value present: a clip tagged 200 in place.
   {

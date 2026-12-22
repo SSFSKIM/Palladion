@@ -251,13 +251,12 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
         params[1 + run.dims] = FrameGrid::seconds(local);
         params[2 + run.dims] = FrameGrid::seconds(F);
         run.clip->expr->evaluate(
-            Point{FrameGrid::seconds(e.grid.frame_start(k)), e.inputs, std::span<const double>(params, 3 + run.dims),
+            Point{FrameGrid::seconds(e.grid.frame_start(k)), std::span<const double>(params, 3 + run.dims),
                   reads},
             std::span<double>(run.out.data(), run.dims));
         if (run.refused) continue;
         // Refusal 2: a value that is not finite, or a change a mix per component overflows on.
-        const PropertyInfo* info = property_info(p.property);
-        const bool mixed = !(info && info->discrete) && p.property != S::PropertyId::Rotation;
+        const bool mixed = !run.clip->copies && p.property != S::PropertyId::Rotation;  // held: never mixed
         for (std::uint32_t c = 0; c < run.dims && !run.refused; ++c) {
           const double v = run.out[c], before = run.prev[c];
           if (std::isfinite(v) && (!mixed || std::isfinite(v - before))) continue;
@@ -330,7 +329,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     EvaluatorOptions options;
     options.defer_missing_bakes = true;
     options.step_stage = true;
-    auto evaluator = SceneEvaluator::create(package, d, {}, options);
+    auto evaluator = SceneEvaluator::create(package, d, options);
     if (!evaluator) return std::nullopt;
     ExternalOutcome o = run_external_steps(*evaluator, xplan, *callout, d, stats);
     if (o.kind != ExternalOutcome::Kind::Baked) {
@@ -345,7 +344,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   EvaluatorOptions options;
   options.defer_missing_bakes = true;
   options.step_stage = true;
-  auto evaluator = SceneEvaluator::create(package, d, {}, options);
+  auto evaluator = SceneEvaluator::create(package, d, options);
   if (!evaluator) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const S::Composition& comp = *e.pkg->composition();

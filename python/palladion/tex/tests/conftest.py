@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 
 from palladion.mobject import using_measure_provider
-from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode, TypesetToolProvider, typeset_tool
+from palladion.tex.structure import (Item, RecordedStructure, Structure, SyntaxNode, TypesetToolProvider, request_key,
+                                     typeset_tool)
 
 ROOT = Path(__file__).resolve().parents[4]
 _TOKEN = re.compile(rb"\\[A-Za-z]+|\\.|[^\s{}^_&]")
@@ -47,6 +48,22 @@ def fake_structure(source: str) -> Structure:
     return Structure(tuple(items), tuple(syntax))
 
 
+def fake_paragraph(source: str) -> Structure:
+    """`fake_structure` of a Tex paragraph: the same items on one line (`$`, `\\(`, `\\)`
+    and `\\\\` draw none), under a `TexParagraph` root."""
+    st = fake_structure(source)
+    src = source.encode()
+    keep = [it for it in st.items if src[it.source[0]:it.source[1]] not in (b"$", rb"\(", rb"\)")]
+    x, items = 0.0, []
+    for it in keep:
+        dx = x - it.origin[0]
+        items.append(Item(source=it.source, node=it.node, ink=(it.ink[0] + dx, it.ink[1], it.ink[2] + dx, it.ink[3]),
+                          origin=(x, it.origin[1]), glyph=it.glyph, font=it.font, line=0))
+        x += it.ink[2] - it.ink[0] + 0.1
+    syntax = (SyntaxNode(None, 0, len(src), "TexParagraph"),) + st.syntax[1:]
+    return Structure(tuple(items), syntax)
+
+
 class FakeStructures(RecordedStructure):
     """A recorded structure for every source asked, composed by `fake_structure` unless
     recorded; `asked` lists the sources whose structure was asked (an ink box is not)."""
@@ -56,8 +73,9 @@ class FakeStructures(RecordedStructure):
         self.asked: list[str] = []
 
     def _get(self, request) -> Structure:
-        if request.source not in self.structures:
-            self.structures[request.source] = fake_structure(request.source)
+        key = request_key(request)
+        if key not in self.structures:
+            self.structures[key] = (fake_paragraph if request.kind == "tex" else fake_structure)(request.source)
         return super().structure(request)
 
     def of(self, source: str) -> Structure:

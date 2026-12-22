@@ -118,6 +118,29 @@ TEST(SceneGenerators, TwoCurvesReadingOneTrackerAreTwoSources) {
   one_input("two-curves-one-read", *b, "geometry");
 }
 
+TEST(SceneGenerators, ProportionalTrimAcrossADeclaredGap) {
+  // Same program, range and trim. Only the second curve lifts its pen.
+  Package s;
+  Spans span{s, {}};
+  const E x = s.b.param(0), y = x * x;
+  const auto solid = s.curve(0, x, y, 0, 1);
+  const auto split = s.curve(0, x, y, 0, 1, {0.25, 0.75});
+  const auto iv = span(0, 16);
+  for (auto n : {solid, split}) {
+    styled(s, n);
+    s.tween(n, P::TrimEnd, iv, constant({0}), constant({1}));
+  }
+  span.finish(20);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_EQ(generated(o, 8).size(), 2u);   // one tip in the gap, the other held at its near end
+  EXPECT_EQ(generated(o, 16).size(), 2u);  // both tips at 1, but different paths
+  one_input("curve-gap-trim", *b, "geometry");
+}
+
 TEST(SceneGenerators, AnExprPathReadingTimeAndOneReadingATracker) {
   for (bool reads : {false, true}) {
     Package s;

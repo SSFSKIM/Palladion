@@ -14,6 +14,13 @@ namespace battery::metal_hooks {
 using namespace palladion::rhi;
 
 size_t commandBuffersHeld(Device&);
+struct AllocatorRule {  // test_hooks.h, metal::test::AllocatorRule
+    bool on = false;
+    uint64_t pooledWithLive = 0, takenWithLive = 0, waited = 0, waiting = 0;
+};
+AllocatorRule allocatorRule(Device&);
+bool holdCommandBuffers(Device&, bool on);
+bool poolAllocatorBeforeItsCommandBuffers(Device&);
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
 double committedAt(Device&, SubmitSerial);
 uint32_t commitsReported(Device&, SubmitSerial);

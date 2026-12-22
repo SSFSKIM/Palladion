@@ -11,6 +11,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
+#include "node_marks.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -43,6 +44,11 @@ constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::Prope
                                               S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
                                               S::PropertyId::StrokeWidth};
 
+/// A redraw slot (C3's redraw floor; package.fbs PathChoice): its Choice selects its points.
+bool is_slot(const S::Node& n) {
+  const S::Path2D* path = n.kind_as_Path2D();
+  return path && path->source_type() == S::PathSource::PathChoice;
+}
 bool is_morph(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
   return path && path->source_type() == S::PathSource::Morph;
@@ -342,12 +348,11 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
 
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots) {
   std::vector<std::uint32_t> out, stack(roots.begin(), roots.end());
-  std::vector<char> seen(graph.nodes.size(), 0);
+  NodeMarks seen(graph.nodes.size());
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
-    if (x >= graph.nodes.size() || seen[x]) continue;
-    seen[x] = 1;
+    if (x >= graph.nodes.size() || !seen.mark(x)) continue;
     const ExprNode& n = graph.nodes[x];
     if (n.op == ExprOp::Read) out.push_back(n.index);
     for (std::uint32_t o : n.operands()) stack.push_back(o);
@@ -423,7 +428,7 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
         for (S::PropertyId p : kGeometryProps) of_property(m, p);
         // A Glyph's outline is its chosen item's, in any frame (of_world takes its Choice
         // only with its placement, which a read in its own frame leaves out).
-        if (is_glyph(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
+        if (is_glyph(*nodes->Get(m)) || is_slot(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
         geometry(m);
         of_world(m, e.frame);
         curve = curve || is_curve(*nodes->Get(m));
@@ -444,18 +449,6 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
 
 }  // namespace
 
-std::vector<ReadSource> read_sources(const S::Composition& comp, std::uint32_t read) {
-  std::vector<ReadSource> out;
-  if (!comp.reads() || read >= comp.reads()->size() || !comp.nodes()) return out;
-  const auto children = children_of(comp);
-  const std::vector<std::uint32_t> warped = warp_frames(comp);
-  each_source(
-      comp, ReadAt::of(*comp.reads()->Get(read)), children, warped,
-      [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
-      [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
-  return out;
-}
-
 std::vector<ReadSource> read_sources(const S::Composition& comp, const ReadAt& read) {
   std::vector<ReadSource> out;
   if (!comp.nodes() || read.node >= comp.nodes()->size()) return out;
@@ -465,39 +458,6 @@ std::vector<ReadSource> read_sources(const S::Composition& comp, const ReadAt& r
       comp, read, children, warped, [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
       [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
   return out;
-}
-
-struct ReadInputs::Impl {
-  const S::Composition* comp = nullptr;
-  std::unique_ptr<Roots> roots;
-  std::vector<std::vector<std::uint32_t>> children;
-  std::vector<std::uint32_t> warped;
-  std::vector<NodeFacts> facts;
-};
-
-ReadInputs::ReadInputs(const S::ScenePackage& pkg, std::vector<NodeFacts> facts) : impl_(std::make_unique<Impl>()) {
-  impl_->comp = pkg.composition();
-  if (!impl_->comp) return;
-  impl_->roots = std::make_unique<Roots>(*impl_->comp);
-  impl_->children = children_of(*impl_->comp);
-  impl_->warped = warp_frames(*impl_->comp);
-  impl_->facts = std::move(facts);
-}
-ReadInputs::~ReadInputs() = default;
-
-bool ReadInputs::carries(const ReadAt& read) const {
-  const Impl& m = *impl_;
-  if (!m.comp || !m.comp->nodes() || read.node >= m.comp->nodes()->size()) return false;
-  // facts_through_reads' taint of a read, its input half: what its sources' expressions carry,
-  // those facts already carrying their own reads' (a placement or a track moves only time).
-  bool input = false;
-  auto of_roots = [&](std::span<const std::uint32_t> rs) {
-    for (std::uint32_t o : rs) input = input || (o < m.facts.size() && m.facts[o].has_runtime_input);
-  };
-  each_source(
-      *m.comp, read, m.children, m.warped, [&](std::uint32_t node, S::PropertyId p) { of_roots(m.roots->of(node, p)); },
-      [&](std::uint32_t node) { of_roots(m.roots->of_geometry(node)); }, [](std::uint32_t) {});
-  return input;
 }
 
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
@@ -532,20 +492,13 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
   const Roots roots(*comp);
   const auto children = children_of(*comp);
   const std::vector<std::uint32_t> warped = warp_frames(*comp);
-  struct Taint {
-    bool time = false, input = false;
-    bool operator==(const Taint&) const = default;
-  };
-  std::vector<Taint> taint(count);
-  auto of_roots = [&](const std::vector<std::uint32_t>& rs, Taint& t) {
+  std::vector<char> timed(count, 0);  // per read: its value varies with time
+  auto of_roots = [&](const std::vector<std::uint32_t>& rs, char& t) {
     for (std::uint32_t o : rs)
-      if (o < facts.size()) {
-        t.time |= facts[o].has_time;
-        t.input |= facts[o].has_runtime_input;
-      }
+      if (o < facts.size() && facts[o].has_time) t = 1;
   };
-  auto of_own = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
-    if (roots.tracked.count(Roots::key(node, p))) t.time = true;
+  auto of_own = [&](std::uint32_t node, S::PropertyId p, char& t) {
+    if (roots.tracked.count(Roots::key(node, p))) t = 1;
     of_roots(roots.of(node, p), t);
   };
   // The nodes a travel places (Baked.layout_travel), and those that state avoid and that a
@@ -563,12 +516,12 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
   // Where the layout may move a node of a world transform the read carries: a travel or a
   // re-choice places it, or a container's key poses (an item of its flow; a node that states
   // avoid is none: validated out of it and set by no pose, its own poses the re-choices above).
-  auto placed = [&](std::uint32_t m, Taint& t) {
-    if (travels[std::size_t(m)]) t.time = true;
+  auto placed = [&](std::uint32_t m, char& t) {
+    if (travels[std::size_t(m)]) t = 1;
     const std::int32_t parent = comp->nodes()->Get(m)->parent();
     if (parent >= 0 && !comp->nodes()->Get(m)->avoid()) {
       const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
-      if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t.time = true;  // key poses
+      if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t = 1;  // key poses
     }
   };
   for (bool changed = true; changed;) {
@@ -577,16 +530,12 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
       const ExprNode& n = graph.nodes[i];
       NodeFacts& f = facts[i];
-      f.has_time = base[i].has_time || (n.op == ExprOp::Read && taint[n.index].time);
-      f.has_runtime_input = base[i].has_runtime_input || (n.op == ExprOp::Read && taint[n.index].input);
-      for (std::uint32_t o : n.operands()) {
-        f.has_time |= facts[o].has_time;
-        f.has_runtime_input |= facts[o].has_runtime_input;
-      }
+      f.has_time = base[i].has_time || (n.op == ExprOp::Read && timed[n.index]);
+      for (std::uint32_t o : n.operands()) f.has_time |= facts[o].has_time;
     }
     changed = false;
     for (std::uint32_t r = 0; r < count; ++r) {
-      Taint t;
+      char t = 0;
       each_source(
           *comp, ReadAt::of(*reads->Get(r)), children, warped,
           [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
@@ -595,11 +544,11 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
             // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
             if (const S::Path2D* path = comp->nodes()->Get(node)->kind_as_Path2D();
                 path && path->source_type() == S::PathSource::StepTrail)
-              t.time = true;
+              t = 1;
           },
           [&](std::uint32_t node) { placed(node, t); });
-      if (!(t == taint[r])) {
-        taint[r] = t;
+      if (t != timed[r]) {
+        timed[r] = t;
         changed = true;
       }
     }
@@ -692,7 +641,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (!unplaced(i)) deps[geometry(i)].push_back(std::uint32_t(transform(i)));
     for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
     // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
-    if (is_glyph(*comp->nodes()->Get(i))) deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
+    // So is a redraw slot's: its Choice selects the alternate drawn.
+    if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
+      deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         deps[prop(i, p)].push_back(std::uint32_t(prop(i, S::PropertyId::MorphProgress)));
@@ -807,7 +758,7 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   // the read entries and Read leaves, and parent order.
   const Graph graph = from_schema(comp->expr());
   std::string error;
-  const std::vector<NodeFacts> facts = validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  const std::vector<NodeFacts> facts = validate(graph, error);
   if (facts.empty() && !graph.nodes.empty()) {
     d.add(ir::code("PACKAGE_INVALID"), error);
     return std::nullopt;

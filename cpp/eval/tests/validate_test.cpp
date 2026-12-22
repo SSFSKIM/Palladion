@@ -1,10 +1,12 @@
 // The build stage that validates expressions and binding times (K1.b): a value that
-// depends on a RuntimeInput is refused in every field marked `baked_sink`, Time x
-// RuntimeInput included, and allowed wherever the value is evaluated at run time;
-// expressions are checked against their consumers' domains.
+// reads another node is refused in every field marked `baked_sink`, where time alone is
+// baked, and allowed wherever the value is evaluated at each frame; expressions are
+// checked against their consumers' domains.
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -13,6 +15,7 @@
 
 #include <flatbuffers/reflection.h>
 
+#include "palladion/eval/properties.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/schema.h"
 
@@ -21,7 +24,7 @@ namespace {
 
 namespace S = palladion::schema;
 
-/// A package whose expression graph is `g`, with one runtime-input slot "slider".
+/// A package whose expression graph is `b.graph`.
 struct Pkg {
   std::unique_ptr<S::ScenePackageT> pkg = std::make_unique<S::ScenePackageT>();
   Builder b;
@@ -30,10 +33,16 @@ struct Pkg {
     pkg->schema_version = ir::kSchemaVersion;
     pkg->frame_rate = std::make_unique<S::Rational>(60, 1);
     pkg->composition = std::make_unique<S::CompositionT>();
-    auto slot = std::make_unique<S::RuntimeInputSlotT>();
-    slot->name = "slider";
-    slot->max = 1;
-    pkg->runtime_inputs.push_back(std::move(slot));
+  }
+
+  /// A read of another node: node 0's angle.
+  E other() {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = 0;
+    r->channel = S::ReadChannel::Property;
+    r->property = S::PropertyId::Angle;
+    pkg->composition->reads.push_back(std::move(r));
+    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
   }
 
   /// A node with provenance at `line`, its id set as the build would.
@@ -105,30 +114,29 @@ const ir::Diagnostic* find(const ir::Diagnostics& d, std::string_view code) {
   return nullptr;
 }
 
-TEST(BakedSinks, RuntimeInputInAFlexGapIsRefused) {
+TEST(BakedSinks, AReadInAFlexGapIsRefused) {
   Pkg p;
   p.node(group(), 1);
-  add_flex(p, p.ref(p.b.runtime_input(0) * 0.5), constant(0), 7);
+  add_flex(p, p.ref(p.other() * 0.5), constant(0), 7);
   const ir::Diagnostics d = p.validate();
-  const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+  const ir::Diagnostic* x = find(d, "SCHEMA_MEMBER_UNIMPLEMENTED");
   ASSERT_NE(x, nullptr);
   EXPECT_EQ(x->node_id, 0x1000u + 7);
   EXPECT_EQ(x->file, "scene.py");
   EXPECT_EQ(x->line, 7u);
   EXPECT_NE(x->message.find("FlexContainer.gap"), std::string::npos) << x->message;
-  EXPECT_NE(x->message.find("'slider'"), std::string::npos) << x->message;
+  EXPECT_NE(x->message.find("reads another node"), std::string::npos) << x->message;
 }
 
-TEST(BakedSinks, TimeTimesRuntimeInputIsRefusedAndTimeAloneIsBaked) {
+TEST(BakedSinks, TimeTimesAReadIsRefusedAndTimeAloneIsBaked) {
   {
     Pkg p;
     p.node(group(), 1);
-    add_flex(p, constant(0), p.ref(p.b.time() * p.b.runtime_input(0)), 3);
+    add_flex(p, constant(0), p.ref(p.b.time() * p.other()), 3);
     const ir::Diagnostics d = p.validate();
-    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+    const ir::Diagnostic* x = find(d, "SCHEMA_MEMBER_UNIMPLEMENTED");
     ASSERT_NE(x, nullptr);
     EXPECT_NE(x->message.find("FlexContainer.padding"), std::string::npos) << x->message;
-    EXPECT_NE(x->message.find("and on time"), std::string::npos) << x->message;
   }
   {
     Pkg p;
@@ -143,18 +151,18 @@ TEST(BakedSinks, GridGapsAndSpringTargetsAreSinks) {
   p.node(group(), 1);
   S::GridContainerT grid;
   grid.columns = 2;
-  grid.column_gap = p.ref(p.b.runtime_input(0));
-  grid.row_gap = p.ref(p.b.runtime_input(0) + 1.0);
+  grid.column_gap = p.ref(p.other());
+  grid.row_gap = p.ref(p.other() + 1.0);
   S::NodeKindUnion k;
   k.Set(std::move(grid));
   p.node(std::move(k), 4);
-  // A spring on node 0's opacity whose target follows the slider.
+  // A spring on node 0's opacity whose target reads its angle.
   auto track = std::make_unique<S::TrackT>();
   track->node = 0;
   track->property = S::PropertyId::Opacity;
   auto clip = std::make_unique<S::ClipT>();
   S::SpringT spring;
-  spring.target = p.ref(p.b.runtime_input(0) * p.b.time());
+  spring.target = p.ref(p.other() * p.b.time());
   spring.stiffness = 100;
   spring.damping = 10;
   clip->content.Set(std::move(spring));
@@ -166,7 +174,7 @@ TEST(BakedSinks, GridGapsAndSpringTargetsAreSinks) {
   const ir::Diagnostics d = p.validate();
   std::set<std::string> fields;
   for (const ir::Diagnostic& x : d.items()) {
-    ASSERT_EQ(x.code->code, "RUNTIME_INPUT_IN_BAKED_SINK") << x.message;
+    ASSERT_EQ(x.code->code, "SCHEMA_MEMBER_UNIMPLEMENTED") << x.message;
     for (const char* f : {"GridContainer.column_gap", "GridContainer.row_gap", "Spring.target"})
       if (x.message.starts_with(f)) fields.insert(f);
     if (x.message.starts_with("Spring.target")) {
@@ -186,7 +194,7 @@ TEST(BakedSinks, EveryMarkedFieldIsCoveredAndWalkable) {
                                    "FlexContainer.height", "GridContainer.column_gap", "GridContainer.row_gap",
                                    "GridContainer.width", "GridContainer.height", "GridContainer.padding",
                                    "LayoutItem.basis", "LayoutItem.width", "LayoutItem.height", "LayoutPose.rate",
-                                   "LayoutTravel.rate", "Spring.target", "StepClip.step"}));
+                                   "LayoutTravel.rate", "Spring.target"}));
   // A sink names expressions in a form the walk reads: a table or union field
   // (holding ExprRefs), or a field naming ExprGraph nodes directly.
   const std::vector<std::string> direct = direct_expression_fields();
@@ -210,14 +218,14 @@ TEST(BakedSinks, EveryMarkedFieldIsCoveredAndWalkable) {
   }
 }
 
-/// Marking ExprRef.outputs itself (only the rule changes) refuses a slider in
+/// Marking ExprRef.outputs itself (only the rule changes) refuses a read in
 /// every ExprRef, a property's included.
 TEST(BakedSinks, MarkingExprRefOutputsReachesEveryReference) {
   Pkg p;
   S::NodeT& n = p.node(group(), 1);
   auto prop = std::make_unique<S::PropertyT>();
   prop->id = S::PropertyId::Opacity;
-  prop->value = p.ref(p.b.runtime_input(0));
+  prop->value = p.ref(p.other());
   n.properties.push_back(std::move(prop));
   EXPECT_TRUE(p.validate().items().empty());
   const SinkRule outputs_marked = [](const reflection::Object& o, const reflection::Field& f) {
@@ -226,35 +234,70 @@ TEST(BakedSinks, MarkingExprRefOutputsReachesEveryReference) {
   };
   const ir::Diagnostics d = p.validate(&outputs_marked);
   ASSERT_EQ(d.items().size(), 1u);
-  EXPECT_EQ(d.items()[0].code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+  EXPECT_EQ(d.items()[0].code->code, "SCHEMA_MEMBER_UNIMPLEMENTED");
   EXPECT_NE(d.items()[0].message.find("ExprRef.outputs is baked"), std::string::npos) << d.items()[0].message;
 }
 
-TEST(BakedSinks, RuntimeInputsAreFineWhereValuesAreEvaluatedAtRunTime) {
+TEST(BakedSinks, AReadIsFineWhereAValueIsEvaluatedAtEachFrame) {
   Pkg p;
   S::NodeT& n = p.node(group(), 1);
   auto prop = std::make_unique<S::PropertyT>();
   prop->id = S::PropertyId::Opacity;
-  prop->value = p.ref(p.b.runtime_input(0) * p.b.time());
+  prop->value = p.ref(p.other() * p.b.time());
   n.properties.push_back(std::move(prop));
   EXPECT_TRUE(p.validate().items().empty());
 }
 
+TEST(ParametricCurveCuts, OnlyDisjointInteriorOpenGapsInParameterOrder) {
+  auto validate = [](std::vector<double> cuts, bool descending) {
+    Pkg p;
+    p.node(group(), 1);
+    S::ParametricCurveT curve;
+    curve.x = curve.y = p.b.param(0).id;
+    curve.t_min = descending ? 1.0 : 0.0;
+    curve.t_max = descending ? 0.0 : 1.0;
+    curve.cuts = std::move(cuts);
+    S::Path2DT path;
+    path.source.Set(std::move(curve));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    p.node(std::move(k), 17);
+    return p.validate();
+  };
+  for (bool descending : {false, true}) {
+    EXPECT_TRUE(validate({}, descending).items().empty());
+    EXPECT_TRUE(validate({.1, .3, .6, .9}, descending).items().empty());
+    const std::vector<std::vector<double>> invalid{
+        {.1}, {.3, .1}, {.1, .1}, {.1, .3, .3, .5}, {.1, .4, .2, .8},
+        {-.1, .1}, {0, .1}, {.8, 1}, {.9, 1.1},
+        {std::numeric_limits<double>::quiet_NaN(), .3}, {.7, std::numeric_limits<double>::infinity()}};
+    for (const auto& cuts : invalid) {
+      const auto d = validate(cuts, descending);
+      ASSERT_EQ(d.items().size(), 1u);
+      const auto& x = d.items()[0];
+      EXPECT_EQ(x.code->code, "PACKAGE_INVALID");
+      EXPECT_EQ(x.line, 17u);
+      EXPECT_NE(x.message.find("ParametricCurve.cuts"), std::string::npos) << x.message;
+      EXPECT_NE(x.message.find("pairs"), std::string::npos) << x.message;
+    }
+  }
+}
+
 /// The walk applies the sink rule to every field that names expressions, a field
 /// naming ExprGraph nodes directly included: marking a curve's y (only the
-/// annotation changes) refuses the slider there.
+/// annotation changes) refuses the read there.
 TEST(BakedSinks, AFieldNamingNodesDirectlyHonoursTheMark) {
   Pkg p;
   p.node(group(), 1);
   S::ParametricCurveT curve;
   curve.x = p.b.param(0).id;
-  curve.y = (p.b.param(0) * p.b.runtime_input(0)).id;
+  curve.y = (p.b.param(0) * p.other()).id;
   S::Path2DT path;
   path.source.Set(std::move(curve));
   S::NodeKindUnion k;
   k.Set(std::move(path));
   p.node(std::move(k), 4);
-  EXPECT_TRUE(p.validate().items().empty());  // unmarked: evaluated at run time
+  EXPECT_TRUE(p.validate().items().empty());  // unmarked: evaluated at each frame
 
   const SinkRule y_marked = [](const reflection::Object& o, const reflection::Field& f) {
     return ir::has_attribute(f, "baked_sink") ||
@@ -263,7 +306,7 @@ TEST(BakedSinks, AFieldNamingNodesDirectlyHonoursTheMark) {
   const ir::Diagnostics d = p.validate(&y_marked);
   ASSERT_EQ(d.items().size(), 1u);
   const ir::Diagnostic& x = d.items()[0];
-  EXPECT_EQ(x.code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+  EXPECT_EQ(x.code->code, "SCHEMA_MEMBER_UNIMPLEMENTED");
   EXPECT_NE(x.message.find("ParametricCurve.y is baked"), std::string::npos) << x.message;
   EXPECT_EQ(x.line, 4u);
 }
@@ -553,10 +596,10 @@ TEST(Layout, APoseNamesAContainerAndAnIntervalAndItsRateIsAProgressFunctionBaked
     EXPECT_TRUE(has(m, "layout_poses[1].rate: expression node 999 does not exist"));
   }
   {
-    LayoutPkg p;  // the travels are baked from the rate: no runtime input
-    p.pose(1).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
+    LayoutPkg p;  // the travels are baked from the rate: no read
+    p.pose(1).rate = (p.b.param(0) * p.other()).id;
     const ir::Diagnostics d = p.validate();
-    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+    const ir::Diagnostic* x = find(d, "SCHEMA_MEMBER_UNIMPLEMENTED");
     ASSERT_NE(x, nullptr);
     EXPECT_NE(x->message.find("LayoutPose.rate is baked at build"), std::string::npos) << x->message;
     EXPECT_EQ(x->line, 40u);
@@ -623,10 +666,10 @@ TEST(Layout, TravelsArePerNodeSortedDisjointSpansBetweenFinitePoints) {
     EXPECT_TRUE(has(m, "layout_travel[1].rate: expression node 999 does not exist"));
   }
   {
-    LayoutPkg p;  // a travel's rate: one parameter, no runtime input
-    p.travel(2, 0, 10, 10).rate = p.b.runtime_input(0).id;
+    LayoutPkg p;  // a travel's rate: one parameter, no read
+    p.travel(2, 0, 10, 10).rate = p.other().id;
     const ir::Diagnostics d = p.validate();
-    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+    const ir::Diagnostic* x = find(d, "SCHEMA_MEMBER_UNIMPLEMENTED");
     ASSERT_NE(x, nullptr);
     EXPECT_NE(x->message.find("LayoutTravel.rate is baked at build"), std::string::npos) << x->message;
   }
@@ -700,27 +743,27 @@ TEST(Layout, AnItemsGrowAndShrinkAreFiniteAndNotNegative) {
 }
 
 /// The new Value members are baked sinks by their schema attribute alone: the reflective walk refuses
-/// a runtime input in each, on a node and in a pose's state, with no code of its own.
-TEST(Layout, ARuntimeInputInAnyLayoutValueIsRefusedByTheWalk) {
+/// a read in each, on a node and in a pose's state, with no code of its own.
+TEST(Layout, AReadInAnyLayoutValueIsRefusedByTheWalk) {
   LayoutPkg p;
-  auto slider = [&] { return p.ref(p.b.runtime_input(0)); };
-  p.flex(1).width = slider();
-  p.flex(1).height = slider();
-  p.grid().width = slider();
-  p.grid().height = slider();
-  p.grid().padding = slider();
-  p.item(2).basis = slider();
-  p.item(2).width = slider();
-  p.item(5).height = slider();
+  auto value = [&] { return p.ref(p.other()); };
+  p.flex(1).width = value();
+  p.flex(1).height = value();
+  p.grid().width = value();
+  p.grid().height = value();
+  p.grid().padding = value();
+  p.item(2).basis = value();
+  p.item(2).width = value();
+  p.item(5).height = value();
   S::FlexContainerT state;
-  state.gap = slider();
+  state.gap = value();
   p.set(p.pose(1), 1, std::move(state), {5});
-  const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
+  const std::vector<std::string> m = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
   for (const char* sink : {"FlexContainer.width", "FlexContainer.height", "GridContainer.width",
                            "GridContainer.height", "GridContainer.padding", "LayoutItem.basis", "LayoutItem.width",
                            "LayoutItem.height"})
     EXPECT_TRUE(has(m, std::string(sink) + " is baked at build")) << sink;
-  EXPECT_TRUE(has(m, "(composition.layout_poses[0].sets[0].state<FlexContainer>.gap<ExprRef>) depends on runtime input"));
+  EXPECT_TRUE(has(m, "(composition.layout_poses[0].sets[0].state<FlexContainer>.gap<ExprRef>) reads another node"));
   EXPECT_EQ(m.size(), 9u);
 }
 
@@ -728,18 +771,18 @@ TEST(Layout, ARuntimeInputInAnyLayoutValueIsRefusedByTheWalk) {
 /// reaches in a set is one the set assigns, and an unnamed one is malformed, not a live baked value.
 TEST(Layout, ASetsStateHoldsOnlyTheMembersItNames) {
   {
-    LayoutPkg p;  // named: a runtime input in a baked sink
+    LayoutPkg p;  // named: a read in a baked sink
     S::FlexContainerT state;
-    state.width = p.ref(p.b.runtime_input(0));
+    state.width = p.ref(p.other());
     p.set(p.pose(1), 1, std::move(state), {9});
     const ir::Diagnostics d = p.validate();
     EXPECT_TRUE(messages(d, "PACKAGE_INVALID").empty());
-    EXPECT_TRUE(has(messages(d, "RUNTIME_INPUT_IN_BAKED_SINK"), "FlexContainer.width is baked at build"));
+    EXPECT_TRUE(has(messages(d, "SCHEMA_MEMBER_UNIMPLEMENTED"), "FlexContainer.width is baked at build"));
   }
   {
     LayoutPkg p;  // the same expression unnamed: refused as unnamed, and not walked
     S::FlexContainerT state;
-    state.width = p.ref(p.b.runtime_input(0));
+    state.width = p.ref(p.other());
     p.set(p.pose(1), 1, std::move(state), {0});
     const ir::Diagnostics d = p.validate();
     const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
@@ -750,7 +793,7 @@ TEST(Layout, ASetsStateHoldsOnlyTheMembersItNames) {
         << x->message;
     EXPECT_EQ(x->node_id, 0x1000u + 11);
     EXPECT_EQ(x->line, 40u);
-    EXPECT_TRUE(messages(d, "RUNTIME_INPUT_IN_BAKED_SINK").empty());
+    EXPECT_TRUE(messages(d, "SCHEMA_MEMBER_UNIMPLEMENTED").empty());
   }
   {
     LayoutPkg p;  // a vector, a string and a scalar off its default, unnamed; a scalar at its default is unread
@@ -905,20 +948,6 @@ struct AvoidPkg : LayoutPkg {
     avoid(6, {{0, 0}, {1, 1}}, {8}, 0.1);
   }
 
-  /// A node of `kind` under `parent`, at line 30 + its index.
-  std::uint32_t add(S::NodeKindUnion kind, std::int32_t parent) {
-    const auto i = std::uint32_t(pkg->composition->nodes.size());
-    node(std::move(kind), 30 + i).parent = parent;
-    return i;
-  }
-  /// A path under `parent`, at line 30 + its index.
-  std::uint32_t path(std::int32_t parent) {
-    const auto i = std::uint32_t(pkg->composition->nodes.size());
-    add_path(*this, 30 + i, [](S::Path2DT&) {});
-    pkg->composition->nodes[i]->parent = parent;
-    return i;
-  }
-
   S::AvoidT& avoid(std::uint32_t n, std::vector<S::Vec2> candidates, std::vector<std::uint32_t> obstacles,
                    double clearance) {
     auto a = std::make_unique<S::AvoidT>();
@@ -937,26 +966,6 @@ struct AvoidPkg : LayoutPkg {
     for (const E& e : outputs) r.outputs.push_back(e.id);
     prop->value.Set(std::move(r));
     pkg->composition->nodes[n]->properties.push_back(std::move(prop));
-  }
-
-  /// A box read of `n` (min x) in the frame of `frame`.
-  E box_in(std::uint32_t n, std::uint32_t frame) {
-    auto r = std::make_unique<S::ReadT>();
-    r->node = n;
-    r->channel = S::ReadChannel::PointsBox;
-    r->frame = frame;
-    pkg->composition->reads.push_back(std::move(r));
-    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
-  }
-
-  /// A read of `n`'s `property` (component 0).
-  E read(std::uint32_t n, S::PropertyId property) {
-    auto r = std::make_unique<S::ReadT>();
-    r->node = n;
-    r->channel = S::ReadChannel::Property;
-    r->property = property;
-    pkg->composition->reads.push_back(std::move(r));
-    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
   }
 };
 
@@ -1114,163 +1123,6 @@ TEST(Avoid, APoseWithNoSetsIsARechoiceOfANodeThatAvoids) {
   }
 }
 
-/// A runtime input that reaches what the choice reads (the geometry, transform and Visible of the node and of each
-/// obstacle with their ancestors; an obstacle's opacity, stroke width and opacity, and fill opacity; a re-choice's
-/// rate) is refused at validation, naming Node.avoid and the chain; elsewhere it stays a run-time value.
-TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
-  using P = S::PropertyId;
-  const auto slider = [](AvoidPkg& p) { return p.b.runtime_input(0); };
-  const auto zero = [](AvoidPkg& p) { return p.b.constant(0); };
-  const std::vector<std::pair<std::function<void(AvoidPkg&)>, std::string>> reached = {
-      {[&](AvoidPkg& p) { p.base(8, P::Translation, {slider(p), zero(p), zero(p)}); },
-       "it reads the translation of its obstacle N (node 8), which depends on runtime input 'slider'"},
-      {[&](AvoidPkg& p) { p.base(7, P::Visible, {slider(p)}); },
-       "it reads the visible of N (node 7), an ancestor of its obstacle N (node 8), which depends on runtime "
-       "input 'slider'"},
-      {[&](AvoidPkg& p) { p.base(9, P::StrokeWidth, {slider(p) * 0.1}); },
-       "it reads the stroke_width of N (node 9), under its obstacle N (node 8), which depends on runtime input"},
-      {[&](AvoidPkg& p) { p.base(9, P::FillOpacity, {slider(p)}); }, "the fill_opacity of N (node 9), under its"},
-      {[&](AvoidPkg& p) { p.base(9, P::StrokeOpacity, {slider(p)}); }, "the stroke_opacity of N (node 9), under its"},
-      {[&](AvoidPkg& p) { p.base(7, P::Opacity, {slider(p)}); }, "the opacity of N (node 7), an ancestor of its"},
-      {[&](AvoidPkg& p) { p.base(6, P::Scale, {slider(p), slider(p), slider(p)}); },
-       "it reads its own scale, which depends on runtime input 'slider'"},
-      {[&](AvoidPkg& p) { p.base(0, P::Angle, {slider(p)}); },
-       "it reads the angle of N (node 0), an ancestor of the node, which depends on runtime input 'slider'"},
-      {[&](AvoidPkg& p) { p.base(6, P::Visible, {slider(p)}); }, "it reads its own visible"},
-      {[&](AvoidPkg& p) {  // through a read of an unrelated node that follows the slider
-         p.base(4, P::Opacity, {slider(p)});
-         p.base(9, P::Translation, {p.read(4, P::Opacity), zero(p), zero(p)});
-       },
-       "it reads the translation of N (node 9), under its obstacle N (node 8), which depends on the opacity of N "
-       "(node 4), which depends on runtime input 'slider'"},
-      {[&](AvoidPkg& p) {  // through a tracker the slider drives, read by the obstacle's translation
-         S::NodeKindUnion k;
-         k.Set(S::TrackerT{});
-         const std::uint32_t tracker = p.add(std::move(k), 0);
-         p.base(tracker, P::Value, {slider(p) * 2.0, zero(p)});
-         p.base(9, P::Translation, {p.read(tracker, P::Value), zero(p), zero(p)});
-       },
-       "it reads the translation of N (node 9), under its obstacle N (node 8), which depends on the value of N "
-       "(node 10), which depends on runtime input 'slider'"},
-      {[&](AvoidPkg& p) { p.base(p.path(6), P::TrimEnd, {slider(p)}); },  // the node's box is its trimmed points
-       "it reads the trim_end of N (node 10), under the node, which depends on runtime input 'slider'"},
-  };
-  for (const auto& [edit, why] : reached) {
-    AvoidPkg p;
-    edit(p);
-    const ir::Diagnostics d = p.validate();
-    ASSERT_EQ(d.items().size(), 1u) << why << ": " + dump(d);
-    const ir::Diagnostic& x = d.items()[0];
-    EXPECT_EQ(std::string_view(x.code->code), "RUNTIME_INPUT_IN_BAKED_SINK") << x.message;
-    EXPECT_NE(x.message.find("N (node 6): Node.avoid chooses the node's place at build, but " ), std::string::npos)
-        << x.message;
-    EXPECT_NE(x.message.find(why), std::string::npos) << x.message;
-    EXPECT_EQ(x.node_id, 0x1000u + 16) << why;
-    EXPECT_EQ(x.line, 16u) << why;
-  }
-  {
-    AvoidPkg p;  // a re-choice's rate makes its travel, baked at build: named as the avoidance's
-    p.pose(6).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
-    const ir::Diagnostics d = p.validate();
-    ASSERT_EQ(d.items().size(), 1u) << dump(d);
-    const ir::Diagnostic& x = d.items()[0];
-    EXPECT_EQ(std::string_view(x.code->code), "RUNTIME_INPUT_IN_BAKED_SINK");
-    EXPECT_NE(x.message.find("N (node 6): Node.avoid chooses the node's place again at this re-choice pose at "
-                             "build, and LayoutPose.rate is baked at build"),
-              std::string::npos)
-        << x.message;
-    EXPECT_NE(x.message.find("'slider'"), std::string::npos) << x.message;
-    EXPECT_EQ(x.line, 40u);
-  }
-  {
-    AvoidPkg p;  // a container's pose keeps its own message
-    p.pose(1).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
-    const ir::Diagnostics d = p.validate();
-    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
-    ASSERT_NE(x, nullptr);
-    EXPECT_EQ(x->message.find("Node.avoid"), std::string::npos) << x->message;
-    EXPECT_EQ(x->message.find("LayoutPose.rate is baked at build"), 0u) << x->message;
-  }
-  {
-    AvoidPkg p;  // what the choice does not read: the node's own opacity, an obstacle's fill colour, another node
-    p.base(6, P::Opacity, {slider(p)});
-    p.base(9, P::FillColor, {slider(p), slider(p), slider(p)});
-    p.base(4, P::Translation, {slider(p), zero(p), zero(p)});
-    const ir::Diagnostics d = p.validate();
-    EXPECT_TRUE(d.items().empty()) << dump(d);
-  }
-}
-
-/// The message follows a read to the value that carries the input as the binding times do: a box read in a
-/// node's own frame carries what is under the node, not what places the node itself.
-TEST(Avoid, TheChainNamesTheInputTheReadCarries) {
-  using P = S::PropertyId;
-  AvoidPkg p;
-  auto slot = std::make_unique<S::RuntimeInputSlotT>();
-  slot->name = "pan";
-  slot->max = 1;
-  p.pkg->runtime_inputs.push_back(std::move(slot));
-  const std::uint32_t g = p.add(group(), 0);
-  const std::uint32_t child = p.path(std::int32_t(g));
-  p.base(g, P::Translation, {p.b.runtime_input(1), p.b.constant(0), p.b.constant(0)});      // B: places g
-  p.base(child, P::Translation, {p.b.runtime_input(0), p.b.constant(0), p.b.constant(0)});  // A: under g
-  p.base(9, P::Visible, {p.box_in(g, g)});
-  const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
-  ASSERT_EQ(m.size(), 1u);
-  EXPECT_TRUE(has(m, "it reads the visible of N (node 9), under its obstacle N (node 8), which depends on the "
-                     "translation of N (node " + std::to_string(child) + "), which depends on runtime input 'slider'"))
-      << m[0];
-  EXPECT_EQ(m[0].find("'pan'"), std::string::npos) << m[0];
-}
-
-/// An obstacle obstructs by the untrimmed segments of what it draws (range.h footprint), so its trim and dash are
-/// not read; nor is anything of a part that draws nothing, but the chain above each part that draws is.
-TEST(Avoid, AnObstacleIsReadOnlyByWhatItsFootprintReads) {
-  using P = S::PropertyId;
-  {
-    AvoidPkg p;  // a slider trims and dashes the obstacle's path: the footprint is its untrimmed hull
-    p.base(9, P::TrimEnd, {p.b.runtime_input(0)});
-    p.base(9, P::DashOffset, {p.b.runtime_input(0)});
-    const ir::Diagnostics d = p.validate();
-    EXPECT_TRUE(d.items().empty()) << dump(d);
-  }
-  {
-    AvoidPkg p;  // a tracker beside the drawn path, in the obstacle's group, draws nothing
-    S::NodeKindUnion k;
-    k.Set(S::TrackerT{});
-    const std::uint32_t tracker = p.add(std::move(k), 8);
-    p.base(tracker, P::Visible, {p.b.runtime_input(0)});
-    p.base(tracker, P::Translation, {p.b.runtime_input(0), p.b.constant(0), p.b.constant(0)});
-    const ir::Diagnostics d = p.validate();
-    EXPECT_TRUE(d.items().empty()) << dump(d);
-  }
-  {
-    // A named obstacle that draws nothing: the pass asks whether it may show before its footprint, so its
-    // Visible and its ancestors' are read.
-    for (const bool above : {false, true}) {
-      AvoidPkg p;
-      const std::uint32_t holder = p.add(group(), 0);
-      const std::uint32_t empty = p.add(group(), std::int32_t(holder));
-      p.avoid(6, {{0, 0}}, {empty}, 0.1);
-      p.base(above ? holder : empty, P::Visible, {p.b.runtime_input(0)});
-      const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
-      ASSERT_EQ(m.size(), 1u) << above;
-      EXPECT_TRUE(has(m, above ? "it reads the visible of N (node 10), an ancestor of its obstacle N (node 11), "
-                                 "which depends on runtime input 'slider'"
-                               : "it reads the visible of its obstacle N (node 11), which depends on runtime "
-                                 "input 'slider'"))
-          << m[0];
-    }
-  }
-  {
-    AvoidPkg p;  // the same input on the drawn path's Visible is read
-    p.base(9, P::Visible, {p.b.runtime_input(0)});
-    const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
-    ASSERT_EQ(m.size(), 1u);
-    EXPECT_TRUE(has(m, "it reads the visible of N (node 9), under its obstacle N (node 8)")) << m[0];
-  }
-}
-
 // ------------------------------------------------- C3 AD13: the step clip's step
 
 /// Node 0 a group, node 1 (line 4) with a StepClip on `property` stepped by `step`
@@ -1323,39 +1175,9 @@ std::string all(const ir::Diagnostics& d) {
   return s;
 }
 
-TEST(StepClip, ARuntimeInputReachingTheStepIsRefused) {
-  // Refusal 3: StepClip.step is a baked sink.
-  {  // directly
-    StepPkg p;
-    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.b.runtime_input(0) * p.b.time()});
-    const ir::Diagnostics d = p.validate();
-    ASSERT_EQ(d.items().size(), 1u) << all(d);
-    const ir::Diagnostic& x = d.items()[0];
-    EXPECT_EQ(std::string_view(x.code->code), "RUNTIME_INPUT_IN_BAKED_SINK");
-    EXPECT_EQ(x.message,
-              "StepClip.step is baked at build, but its value (composition.tracks[0].clips[0].content<StepClip>.step) "
-              "depends on runtime input 'slider' and on time. Make it independent of the runtime input, or drive a "
-              "property evaluated at run time.");
-    EXPECT_EQ(x.node_id, 0x1004u);
-    EXPECT_EQ(x.line, 9u);
-  }
-  {  // through what it reads of another node
-    StepPkg p;
-    p.base_of(2, S::PropertyId::Opacity, p.b.runtime_input(0));
-    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.read(2, S::PropertyId::Opacity)});
-    const ir::Diagnostics d = p.validate();
-    ASSERT_EQ(d.items().size(), 1u) << all(d);
-    EXPECT_EQ(std::string_view(d.items()[0].code->code), "RUNTIME_INPUT_IN_BAKED_SINK");
-    EXPECT_EQ(d.items()[0].message,
-              "StepClip.step is baked at build, but its value (composition.tracks[0].clips[0].content<StepClip>.step) "
-              "depends on a runtime input, through what it reads of another node. Make it independent of the runtime "
-              "input, or drive a property evaluated at run time.");
-  }
-}
-
 TEST(StepClip, AStepMayReadTheSceneLiveOrCaptured) {
-  // D4: the generic refusal of a baked sink that reads (SCHEMA_MEMBER_UNIMPLEMENTED)
-  // exempts StepClip.step by name; a captured read stands in a step (Read.captured).
+  // D4: StepClip.step is no baked sink (SCHEMA_MEMBER_UNIMPLEMENTED), since the step
+  // stage evaluates what it reads; a captured read stands in a step (Read.captured).
   StepPkg p;
   p.step(S::PropertyId::Translation,
          {p.b.param(1) + p.read(2, S::PropertyId::Opacity) * p.b.param(5),
@@ -1364,8 +1186,8 @@ TEST(StepClip, AStepMayReadTheSceneLiveOrCaptured) {
   EXPECT_TRUE(d.items().empty()) << all(d);
 }
 
-TEST(StepClip, EveryOtherBakedSinkThatReadsIsStillRefused) {
-  // The exemption is by name: a spring's target that reads keeps its refusal.
+TEST(StepClip, ABakedSinkOnAnotherClipThatReadsIsRefused) {
+  // A spring's target is one.
   StepPkg p;
   auto track = std::make_unique<S::TrackT>();
   track->node = 1;
@@ -1410,6 +1232,211 @@ TEST(StepClip, AStepDefinesNPlusThreeParameters) {
     EXPECT_NE(d.items()[0].message.find("reads Param 6, but this field defines 6 parameter(s)"), std::string::npos)
         << all(d);
   }
+}
+
+// ------------------------------------------------- C3's redraw floor (package.fbs PathChoice, SampleMode)
+
+/// A redraw slot's geometry (package.fbs PathChoice) of `n` alternates, each resource 0 placed by `place`.
+S::PathChoiceT path_choice(std::uint32_t n = 1, std::array<double, 6> place = {1, 0, 0, 1, 0, 0}) {
+  S::PathChoiceT choice;
+  for (std::uint32_t k = 0; k < n; ++k)
+    choice.alternates.emplace_back(S::ResourceRef(0), S::Affine2d(flatbuffers::span<const double, 6>(place)));
+  return choice;
+}
+
+/// StepPkg with node 1 a redraw slot of three alternates (line 4): a StepClip on its Choice is p.step(Choice, ...).
+struct SlotPkg : StepPkg {
+  explicit SlotPkg(std::function<void(S::Path2DT&)> style = {}) {
+    S::Path2DT path;
+    path.source.Set(path_choice(3));
+    if (style) style(path);
+    pkg->composition->nodes[1]->kind.Set(std::move(path));
+  }
+  S::ClipT& clip(std::uint32_t t = 0) { return *pkg->composition->tracks[t]->clips[0]; }
+  /// Node `n`'s `id` set to the Constant `v`.
+  void set(std::uint32_t n, S::PropertyId id, double v) {
+    auto prop = std::make_unique<S::PropertyT>();
+    prop->id = id;
+    prop->value = constant(v);
+    pkg->composition->nodes[n]->properties.push_back(std::move(prop));
+  }
+};
+
+TEST(RedrawFloor, ASlotWithAChoiceStepValidates) {
+  // Its Choice set (0 to 3) and stepped, read by another node, a StepClip held or mixed: nothing to refuse.
+  for (const S::SampleMode mode : {S::SampleMode::Mix, S::SampleMode::Hold})
+    for (const double base : {0.0, 1.0, 3.0}) {
+      SlotPkg p;
+      p.set(1, S::PropertyId::Choice, base);
+      p.step(S::PropertyId::Choice, {p.b.param(1) + 1.0});
+      p.clip().content.AsStepClip()->sample_mode = mode;
+      p.base_of(2, S::PropertyId::Opacity, p.read(1, S::PropertyId::Choice));
+      const ir::Diagnostics d = p.validate();
+      EXPECT_TRUE(d.items().empty()) << all(d);
+    }
+  // With no Choice at all (the empty choice throughout), and with no alternates.
+  SlotPkg p;
+  EXPECT_TRUE(p.validate().items().empty());
+  SlotPkg none([](S::Path2DT& x) { x.source.Set(path_choice(0)); });
+  EXPECT_TRUE(none.validate().items().empty());
+  // A held StepClip on any other property validates too.
+  StepPkg q;
+  q.step(S::PropertyId::Opacity, {q.b.param(1) + q.b.param(3)});
+  q.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+  EXPECT_TRUE(q.validate().items().empty()) << all(q.validate());
+}
+
+/// The one PACKAGE_INVALID `d` holds, its message.
+std::string refusal(const ir::Diagnostics& d) {
+  EXPECT_EQ(d.items().size(), 1u) << all(d);
+  if (d.items().empty()) return {};
+  EXPECT_EQ(std::string_view(d.items()[0].code->code), "PACKAGE_INVALID");
+  EXPECT_EQ(d.items()[0].node_id, 0x1004u);  // the slot
+  return d.items()[0].message;
+}
+
+TEST(RedrawFloor, APathOperationOrAWarpOnASlotIsRefused) {
+  constexpr const char* kSlot = "N (node 1): a redraw slot's Path2D takes no path operation or warp: ";
+  {
+    SlotPkg p([](S::Path2DT& x) { x.dash = std::make_unique<S::DashT>(); });
+    EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "it has a dash (C3's redraw floor)");
+  }
+  {
+    SlotPkg p([](S::Path2DT& x) { x.trim_mode = S::TrimMode::ArcLength; });
+    EXPECT_EQ(refusal(p.validate()), std::string(kSlot) + "its trim_mode is ArcLength, not Proportion (C3's redraw floor)");
+  }
+  {  // a trim base off its default; at its default it states nothing
+    SlotPkg p;
+    for (const auto& [id, v] : {std::pair{S::PropertyId::TrimStart, 0.0}, std::pair{S::PropertyId::TrimEnd, 1.0}}) {
+      auto prop = std::make_unique<S::PropertyT>();
+      prop->id = id;
+      prop->value = constant(v);
+      p.pkg->composition->nodes[1]->properties.push_back(std::move(prop));
+    }
+    EXPECT_TRUE(p.validate().items().empty()) << all(p.validate());
+    SlotPkg q;
+    q.base_of(1, S::PropertyId::TrimEnd, q.b.constant(0.5));
+    EXPECT_EQ(refusal(q.validate()), std::string(kSlot) + "it sets trim_end (its base is not 1) (C3's redraw floor)");
+  }
+  for (const S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset}) {
+    SlotPkg p;
+    p.step(id, {p.b.param(1)});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_NE(all(d).find(std::string("PACKAGE_INVALID: ") + kSlot + "Composition.tracks[0] animates its " +
+                          std::string(property_info(id)->name) + " (C3's redraw floor)"),
+              std::string::npos)
+        << all(d);
+  }
+  {  // a warp
+    SlotPkg p;
+    auto track = std::make_unique<S::TrackT>();
+    track->node = 1;
+    track->property = S::PropertyId::Geometry;
+    auto clip = std::make_unique<S::ClipT>();
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {p.b.param(1).id, p.b.param(2).id};
+    clip->content.Set(std::move(w));
+    track->clips.push_back(std::move(clip));
+    p.pkg->composition->tracks.push_back(std::move(track));
+    const ir::Diagnostics d = p.validate();
+    EXPECT_NE(all(d).find(std::string(kSlot) + "Composition.tracks[0] animates its geometry (C3's redraw floor)"),
+              std::string::npos)
+        << all(d);
+  }
+}
+
+TEST(RedrawFloor, APlaceThatIsNotFiniteIsRefused) {
+  for (const double v : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    SlotPkg p([&](S::Path2DT& x) { x.source.Set(path_choice(2, {1, 0, 0, 1, v, 0})); });
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 2u) << all(d);  // one per alternate
+    EXPECT_EQ(d.items()[1].message, "N (node 1): a redraw slot's alternates[1].place holds " +
+                                        std::string(std::isnan(v) ? "nan" : "inf") +
+                                        " (term 4), not finite: a placement is finite (C3's redraw floor)");
+  }
+}
+
+TEST(RedrawFloor, AMorphOfASlotIsRefused) {
+  for (const bool target : {false, true}) {
+    SlotPkg p;
+    S::MorphT m;
+    m.source = target ? 2 : 1;
+    m.target = target ? 1 : 2;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    p.node(std::move(k), 8);
+    const ir::Diagnostics d = p.validate();
+    const std::string want = std::string("N (node 3): its morph's ") + (target ? "target" : "source") +
+                             " N (node 1) is a redraw slot, whose points are the alternate its Choice selects at each "
+                             "instant, not a shape a morph can take (C3's redraw floor)";
+    EXPECT_NE(all(d).find("PACKAGE_INVALID: " + want), std::string::npos) << all(d);
+  }
+}
+
+TEST(RedrawFloor, AChoiceClipThatIsNotAStepClipIsRefused) {
+  SlotPkg p;
+  auto track = std::make_unique<S::TrackT>();
+  track->node = 1;
+  track->property = S::PropertyId::Choice;
+  auto clip = std::make_unique<S::ClipT>();
+  S::TweenT tw;
+  tw.from = constant(1);
+  tw.to = constant(2);
+  clip->content.Set(std::move(tw));
+  track->clips.push_back(std::move(clip));
+  p.pkg->composition->tracks.push_back(std::move(track));
+  EXPECT_EQ(refusal(p.validate()), "N (node 1): a redraw slot's Choice takes StepClips only: "
+                                   "Composition.tracks[0].clips[0] is a Tween (C3's redraw floor)");
+}
+
+TEST(RedrawFloor, AChoiceBaseThatIsNotAnIntegerFromZeroToTheAlternatesIsRefused) {
+  const std::string tail = ": it is an integer from 0 (none) to 3, the number of its alternates; a StepClip selects "
+                           "one per frame (C3's redraw floor)";
+  for (const double v : {0.5, 4.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    SlotPkg p;
+    p.set(1, S::PropertyId::Choice, v);
+    EXPECT_EQ(refusal(p.validate()),
+              "N (node 1): a redraw slot's Choice base is " + (std::isnan(v) ? std::string("nan") : [&] {
+                char out[32];
+                return std::string(out, std::to_chars(out, out + sizeof out, v).ptr);
+              }()) + ", which selects no alternate" + tail);
+  }
+  for (const bool varies : {false, true}) {  // an expression, even a constant one, is refused (fails closed)
+    SlotPkg p;
+    p.base_of(1, S::PropertyId::Choice, varies ? floor(p.b.time()) : p.b.constant(1.0) + 1.0);
+    EXPECT_EQ(refusal(p.validate()), "N (node 1): a redraw slot's Choice base is not a constant" + tail);
+  }
+}
+
+TEST(RedrawFloor, ChoiceIsRefusedOnEveryOtherNodeThatIsNotAGlyph) {
+  // On a Path2D of another source, set or read: refused as before, the slot named as the other node it may sit on.
+  Pkg p;
+  p.node(group(), 1);
+  add_path(p, 7, [](S::Path2DT&) {});
+  p.pkg->composition->nodes[1]->properties.push_back(std::make_unique<S::PropertyT>());
+  p.pkg->composition->nodes[1]->properties.back()->id = S::PropertyId::Choice;
+  p.pkg->composition->nodes[1]->properties.back()->value = constant(0);
+  const ir::Diagnostics d = p.validate();
+  EXPECT_NE(all(d).find("node 1 (Path2D): choice selects the item a Glyph draws; this node is not a Glyph or a redraw "
+                        "slot (a PathChoice Path2D) (C3 AD9)"),
+            std::string::npos)
+      << all(d);
+}
+
+TEST(RedrawFloor, ASampleModeTheSchemaDoesNotDeclareIsInvalid) {
+  // The container's load refuses it first (Container.RefusesAnEnumValueNoMemberDeclares); a package
+  // validated without that load is refused here too, never read as Mix.
+  StepPkg p;
+  p.step(S::PropertyId::Opacity, {p.b.param(1)});
+  p.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->sample_mode = S::SampleMode(2);
+  const ir::Diagnostics d = p.validate();
+  ASSERT_EQ(d.items().size(), 1u) << all(d);
+  EXPECT_EQ(std::string_view(d.items()[0].code->code), "PACKAGE_INVALID");
+  EXPECT_EQ(d.items()[0].message,
+            "Composition.tracks[0].clips[0]: a StepClip's sample_mode is 2, not a member of SampleMode");
 }
 
 }  // namespace

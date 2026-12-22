@@ -54,9 +54,17 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/core.h"
+#include "palladion/render/loop/estimates.h"
 #include "palladion/render/loop/sink.h"
 
 namespace palladion::render::loop {
+
+// What admitting `r` charges the frame budget: each part a chunk of the frame pool, exact up to 1 MiB and above it
+// rounded up to one of eight sizes per doubling (gpu.h, Budget "Release"). The core's view of the budget is in these
+// charges, not in what the reservation asks for: a wait the core judged coverable by the free bytes of its view, when
+// the layer charges more, is a wait no return would end while the edit gate holds what could. A mirror of the layer's
+// rule until the layer names it (an R-item); a test holds it to what the trace device's admission reserves.
+std::uint64_t frameCharge(const gpu::Reservation& r);
 
 namespace standin {
 // regions::FrameContext's names (S11): const fields description, settings, resources, producers; context() is what
@@ -103,7 +111,7 @@ struct EngineJob {
   std::shared_ptr<const graph::Pipelines> pipelines;
   ir::Hash renderEpoch;
   std::vector<std::shared_ptr<Sink>> sinks;  // per stream
-  std::uint64_t estimateNs = 100'000;        // each unit's estimated GPU time until estimates are learned (S6, M2)
+  std::uint64_t estimateNs = 0;  // each unit's estimated GPU time, fixed (a test's); 0: learned per (plan, extent) (S6)
 };
 
 // One submitted segment, as a test playing the GPU needs it (EngineOptions::onSubmitted).
@@ -121,6 +129,10 @@ struct EngineOptions {
   std::uint32_t poolThreads = 3;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
+  // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the
+  // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
+  // a thread of the engine's (0: never; a test injects samples with sampleLoad).
+  std::uint32_t loadSampleMs = 1000;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
 };
@@ -136,6 +148,8 @@ class Engine {
 
   void add(EngineJob job);
   void cancel(JobId job);
+  // A load sample, as the sampler takes one (getloadavg's one-minute figure): tests inject them.
+  void sampleLoad(double oneMinute);
   // Blocks until the job finished or failed, at most `bound`; false when the bound passed.
   bool wait(JobId job, std::chrono::milliseconds bound);
   // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
@@ -152,11 +166,44 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
   };
   Holding holding();
+  // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
+  // the placement token's contentions (two placement calls on one frame at once; none by the core's order).
+  struct RecordTimes {
+    std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
+  };
+  RecordTimes recordTimes() const;
+  // How many unit shapes S6's estimates have learned from completions.
+  std::size_t learnedShapes();
 
  private:
+  friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
+  // The refusal text of the last staged copy the layer answered Wait (a test's check of what a retry presented: a
+  // stage's standing Wait names its last attempt only when the retry carries its lineage).
+  std::string lastStageRefusal() const;
+  // Calls that staged copy's room waiter as the layer may spuriously (a test's way to make a retry while no mark the
+  // layer reads has moved: the one retry whose answer the lineage changes).
+  void callLastStageWaiter();
+  // Product subscriptions still waiting for a callback or detachment.
+  std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
+  // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
+  // and the check's result (a schedule that puts a core event between the check and the answer). Set before the first
+  // job is added.
+  std::function<void(std::uint32_t, AttemptId, CommitResult)> onCommitChecked_;
   class Resolver;
   class Capacities;
   struct UnitTrack;
+  // The product conformance driver runs the same worker synchronously;
+  // no thread or scheduler can race a forced resolver interleaving.
+  struct ProductProbe {
+    std::function<void(Key)> before;
+    std::function<void(Key, std::uint64_t, const graph::Resolution&, const ProductWalk&, const gpu::RoomTicket&)> after;
+    std::function<void(const Event&)> posted;
+    std::shared_ptr<gpu::ResidentRange> resident;  // a release deliberately later than engine teardown
+  };
+  Engine(gpu::Device&, EngineOptions, ProductProbe*);
+  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
+  bool takePosted(Event&);
+  ProductProbe* productProbe_ = nullptr;
   struct AttRt;
   struct JobRt;
   struct StreamRt;
@@ -168,6 +215,11 @@ class Engine {
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
 
   void schedulerLoop();
+  void readCharge(Event& e);
+  void learnTiming(const Event& e);
+  Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
+                             std::uint32_t unit);
+  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -176,7 +228,13 @@ class Engine {
   void execStream(StreamRt& s, const Effect& e);
 
   void doInstantiate(const Effect& e, bool retry);
+  gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer);
   void doRecord(const Effect& e);
+  bool remakeForRecord(const Effect&, Event&);
+  std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
+  static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
+  void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   bool dead(AttemptId att) const;
@@ -204,7 +262,7 @@ class Engine {
   std::atomic<std::uint32_t> streamBusy_{0};
   std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
-  std::mutex eM_;  // the engine's state below
+  mutable std::mutex eM_;  // the engine's state below
   std::map<JobId, std::unique_ptr<JobRt>> jobs_;
   std::vector<std::unique_ptr<StreamRt>> streams_;  // by the core's stream index
   std::map<AttemptId, std::unique_ptr<AttRt>> atts_;
@@ -213,6 +271,14 @@ class Engine {
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
+  // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
+  // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
+  // the retry's grant or Never. An admission's by its unit (attempt, round, unit), dropped with its attempt; a resident
+  // range's allocation and staging by the loop's range id (each retry makes a new range object), dropped when the range
+  // retires; a derived product's by its key (each retry makes a new product).
+  std::map<std::tuple<AttemptId, std::uint32_t, std::uint32_t>, gpu::Lineage> admitLineage_;
+  std::map<RangeId, gpu::Lineage> allocLineage_, stageLineage_;
+  std::map<Key, gpu::Lineage> productLineage_;
   std::vector<JobId> accepted_;  // every job add() took
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
@@ -222,6 +288,31 @@ class Engine {
 
   std::thread scheduler_;
   std::vector<std::thread> pool_;
+  // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
+  struct Timing {
+    std::uint64_t submitNs = 0;
+    std::vector<Estimates::Key> units;
+  };
+  std::mutex estM_;
+  Estimates estimates_;
+  std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
+  std::map<gpu::Serial, Timing> timing_;
+  mutable std::mutex placeM_;
+  std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
+  std::uint64_t placeContended_ = 0;
+  RecordTimes recordTimes_;
+  std::string lastStageRefusal_;  // under eM_
+  Req lastStageWait_;             // under eM_
+  // Only an actual callback counts as called. An obsolete subscription can also detach.
+  struct TicketCounts {
+    std::atomic<std::uint64_t> registered{0}, called{0}, detached{0};
+  };
+  std::shared_ptr<TicketCounts> productTickets_ = std::make_shared<TicketCounts>();
+  gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
+  std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
+  std::mutex sM_;
+  std::condition_variable sCv_;
+  bool sStop_ = false;
 };
 
 }  // namespace palladion::render::loop

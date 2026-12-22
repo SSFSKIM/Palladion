@@ -131,19 +131,19 @@ inline std::vector<SurfaceCase> op_surfaces() {
 }
 
 using SeamFn = std::function<std::array<pe::Builder::E, 3>(pe::Builder::E u, pe::Builder::E v, pe::Builder::E t,
-                                                           pe::Builder::E input)>;
+                                                           pe::Builder::E read)>;
 inline SurfaceCase seam_case(const std::string& name, std::uint32_t u, std::uint32_t v, std::array<float, 4> domain,
-                             std::vector<float> leaves, const SeamFn& fn, bool input = false) {
+                             std::vector<float> leaves, const SeamFn& fn, bool reads = false) {
   pe::Builder b;
   const auto pu = b.param(0), pv = b.param(1), t = b.time();
-  const auto o = fn(pu, pv, t, input ? b.runtime_input(0) : t);
+  const auto o = fn(pu, pv, t, reads ? b.read(0) : t);
   SurfaceCase c;
   c.name = "seam " + name;
   c.graph = std::move(b.graph);
   c.outputs = {o[0].id, o[1].id, o[2].id};
   c.u = u, c.v = v, c.domain = domain;
   const std::uint32_t lc = leaf_count_of(c);
-  c.leaves = input ? std::move(leaves) : leaves_at(lc, leaves);
+  c.leaves = reads ? std::move(leaves) : leaves_at(lc, leaves);
   return c;
 }
 
@@ -173,7 +173,7 @@ inline std::vector<SurfaceCase> seam_surfaces() {
                           const auto r = 1.0 + 0.1 * pe::sin(t);
                           return std::array{r * pe::sin(v) * pe::cos(u), r * pe::sin(v) * pe::sin(u), r * pe::cos(v)};
                         }));
-  c.push_back(seam_case("torus driven by a runtime input", 40, 20, {0, 1, 0, 1},
+  c.push_back(seam_case("torus driven by a read", 40, 20, {0, 1, 0, 1},
                         {0.0f, 0.0f, 0.5f, 0.7f, 1.0f, -0.4f, 2.0f, 3.5f},
                         [](auto u, auto v, auto t, auto in) {
                           const auto uu = u * kTau, w = v * kTau, ring = 2.0 + in + 0.1 * t + 0.5 * pe::cos(w);
@@ -252,7 +252,7 @@ inline std::vector<SurfaceCase> corpus_cases() {
   {
     pe::Builder b;
     const auto u = b.param(0), v = b.param(1);
-    const auto z = b.time() + 2.0 * b.runtime_input(0) + u * v;
+    const auto z = b.time() + 2.0 * b.read(0) + u * v;
     SurfaceCase c = make_case("two shutter steps", std::move(b), {u.id, v.id, z.id}, 3, 2, {0, 1, 0, 1}, {});
     c.leaves = {1.0f, 10.0f, 2.0f, 20.0f};
     out.push_back(std::move(c));
