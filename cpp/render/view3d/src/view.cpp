@@ -15,6 +15,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/shaders/pld_view3d_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "pool_bounds.h"
 
@@ -501,6 +502,53 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   return j;
 }
 
+// Prototype switches: 1 the raster read by the output's pass, 2 cull in fixed function, 4 a fragment entry for the light count.
+U trial() {
+  static const U bits = [] { const char* e = std::getenv("PLD_ONESTEP"); return e ? U(std::atoi(e)) : 0u; }();
+  return bits;
+}
+// The opaque raster's pipelines: for each cull (none with the shader's test, none, back, front), any lights, 0, 1, 2.
+std::vector<gpu::RenderPipelineDesc> opaque_pipelines(gpu::RenderPipelineDesc p, bool ids) {
+  using Cull = gpu::RenderPipelineDesc::Cull;
+  std::vector<gpu::RenderPipelineDesc> out;
+  if (!ids) p.colors.resize(1);
+  const auto label = p.label;
+  for (U cull = 0; cull < 4; ++cull)
+    for (U lights = 0; lights < 4; ++lights) {
+      p.module = cull ? shaders::view_opaque_culled() : shaders::view_opaque();
+      p.cull = cull == 2 ? Cull::Back : cull == 3 ? Cull::Front : Cull::None;
+      p.fragment = lights ? "fsOpaqueL" + std::to_string(lights - 1) : "fsOpaque";
+      p.label = label + "." + std::to_string(cull) + std::to_string(lights);
+      out.push_back(p);
+    }
+  return out;
+}
+U opaque_pipeline(const PreparedView& v, U step, U draw) {
+  const U lights = trial() & 4 && v.steps[step].band[1] <= 2 ? v.steps[step].band[1] + 1 : 0;
+  const bool mirrored = v.records[std::size_t(step) * v.record_count + draw].meta[1] != 0;
+  const U cull = !(trial() & 2) ? 0 : v.double_sided[draw] ? 1 : mirrored ? 3 : 2;
+  return cull * 4 + lights;
+}
+void draw_opaque(RecordContext& c, gpu::PassEncoder& e, U step, U first_pipeline, std::uint64_t steps, std::uint64_t draws) {
+  const auto& f = frame(c.frame);
+  const auto& v = f.view3d;
+  auto* counts = regions::CounterScope::current();
+  abi::Raster push{};
+  push.step = steps;
+  push.draws = draws;
+  for (U draw : v.opaque) {
+    const auto& mesh = f.mesh(draw);
+    const auto pin = mesh.entry->pin(c);
+    if (!pin.ok()) return;
+    push.vertices = pin.address;
+    push.indices = pin.address + mesh.index_offset;
+    push.draw = draw;
+    push.double_sided = v.double_sided[draw];
+    e.draw(c.pipelines[first_pipeline + opaque_pipeline(v, step, draw)], &push, sizeof push, mesh.index_count);
+    if (counts) ++counts->view_draws, counts->view_triangles += mesh.index_count / 3;
+  }
+}
+
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4, ListedResolve };
 
 void record(RecordContext& c, bool requested, bool lists, TileResolve choice) {
@@ -667,53 +715,6 @@ static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
   return {shaders::view_tail_32(), "csTail", "view3d.tail0"};
 }
 
-// Prototype switches: 1 the raster read by the output's pass, 2 cull in fixed function, 4 a fragment entry for the light count.
-U trial() {
-  static const U bits = [] { const char* e = std::getenv("PLD_ONESTEP"); return e ? U(std::atoi(e)) : 0u; }();
-  return bits;
-}
-// The opaque raster's pipelines: for each cull (none with the shader's test, none, back, front), any lights, 0, 1, 2.
-std::vector<gpu::RenderPipelineDesc> opaque_pipelines(gpu::RenderPipelineDesc p, bool ids) {
-  using Cull = gpu::RenderPipelineDesc::Cull;
-  std::vector<gpu::RenderPipelineDesc> out;
-  if (!ids) p.colors.resize(1);
-  const auto label = p.label;
-  for (U cull = 0; cull < 4; ++cull)
-    for (U lights = 0; lights < 4; ++lights) {
-      p.module = cull ? shaders::view_opaque_culled() : shaders::view_opaque();
-      p.cull = cull == 2 ? Cull::Back : cull == 3 ? Cull::Front : Cull::None;
-      p.fragment = lights ? "fsOpaqueL" + std::to_string(lights - 1) : "fsOpaque";
-      p.label = label + "." + std::to_string(cull) + std::to_string(lights);
-      out.push_back(p);
-    }
-  return out;
-}
-U opaque_pipeline(const PreparedView& v, U step, U draw) {
-  const U lights = trial() & 4 && v.steps[step].band[1] <= 2 ? v.steps[step].band[1] + 1 : 0;
-  const bool mirrored = v.records[std::size_t(step) * v.record_count + draw].meta[1] != 0;
-  const U cull = !(trial() & 2) ? 0 : v.double_sided[draw] ? 1 : mirrored ? 3 : 2;
-  return cull * 4 + lights;
-}
-void draw_opaque(RecordContext& c, gpu::PassEncoder& e, U step, U first_pipeline, std::uint64_t steps, std::uint64_t draws) {
-  const auto& f = frame(c.frame);
-  const auto& v = f.view3d;
-  auto* counts = regions::CounterScope::current();
-  abi::Raster push{};
-  push.step = steps;
-  push.draws = draws;
-  for (U draw : v.opaque) {
-    const auto& mesh = f.mesh(draw);
-    const auto pin = mesh.entry->pin(c);
-    if (!pin.ok()) return;
-    push.vertices = pin.address;
-    push.indices = pin.address + mesh.index_offset;
-    push.draw = draw;
-    push.double_sided = v.double_sided[draw];
-    e.draw(c.pipelines[first_pipeline + opaque_pipeline(v, step, draw)], &push, sizeof push, mesh.index_count);
-    if (counts) ++counts->view_draws, counts->view_triangles += mesh.index_count / 3;
-  }
-}
-
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
                              TileResolve tiles) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
@@ -817,9 +818,10 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
 namespace {
 namespace step1 = regions::composite_step;
 struct alignas(16) RasterBytes {
-  std::uint64_t bytes, tables, overlay, color;
+  std::uint64_t bytes, tables, overlay;
   loop::abi::Rows rows;
   U extent, chunk, stride, flags;
+  std::uint64_t color;
 };
 static_assert(sizeof(RasterBytes) == loop::shaders::push::raster_bytes::g::size);
 static_assert(offsetof(RasterBytes, rows) == loop::shaders::push::raster_bytes::g::offset::rows);
@@ -863,7 +865,7 @@ FusedForm raster_output(bool linear, const std::string& member) {
     out.uses = {{SlotRef::own(RTables), Read, cs}, {SlotRef::own(RColor), Read, cs},
                 {SlotRef::input(1, 0, SlotRef::kAll, Port::Main, 1), Read, cs}, {SlotRef::output(Port::Main, SlotRef::kAll, 2), Write, cs}};
     out.cost = loop::output_cost(linear ? OutputKind::Nv12 : OutputKind::Rgba8, pc.device_class);
-    out.cost.counts = {{"composed", Cost::Fs::fs(out.cost.counts.front().price.value() + step1::price(pc.device_class).value())}};
+    out.cost->counts = {{"composed", Cost::Fs::fs(out.cost->counts.front().price.value() + step1::price(pc.device_class).value())}};
     out.cut = CutAxis{linear ? "pairs" : "rows", 1, std::nullopt};
     g.passes = {std::move(raster), std::move(out)};
     return g;
@@ -908,9 +910,10 @@ FusedForm raster_output(bool linear, const std::string& member) {
     if (!e) return;
     const U begin = U(c.chunk.begin), units = U(c.chunk.end - c.chunk.begin);
     RasterBytes push{e->address(c.uses[3][0]), e->address(c.uses[0][0]), c.uses[2].empty() ? 0 : e->address(c.uses[2][0]),
-                     e->handle(c.uses[1][0]), loop::abi::video_rows_block(), c.width | c.height << 16, begin | units << 16,
+                     loop::abi::video_rows_block(), c.width | c.height << 16, begin | units << 16,
                      linear ? loop::surface_pitch(c.width) / 4 : 0,
-                     (c.uses[2].empty() ? 0u : 2u) | static_cast<const regions::CompositeFrame*>(c.frame)->view() << 8};
+                     (c.uses[2].empty() ? 0u : 2u) | static_cast<const regions::CompositeFrame*>(c.frame)->view() << 8,
+                     e->handle(c.uses[1][0])};
     if (units) e->dispatch(c.pipelines[0], &push, sizeof push, ((linear ? (c.width + 3) / 4 : c.width) + 31) / 32, (units + 1) / 2);
     e->end();
   };

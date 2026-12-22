@@ -3,12 +3,12 @@ struct RasterBytesPush {
     uint* bytes;
     float* tables;
     uint4* overlay;
-    DescriptorHandle<Texture2DMS<float4>> color;
     VideoRows rows;
     uint extent;
     uint chunk;
     uint stride;
     uint flags;
+    DescriptorHandle<Texture2DMS<float4>> color;
 };
 [[vk::push_constant]] ConstantBuffer<RasterBytesPush> g;
 #include "raster_picture.slang"
