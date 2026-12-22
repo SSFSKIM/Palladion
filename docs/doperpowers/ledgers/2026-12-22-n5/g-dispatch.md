@@ -445,7 +445,7 @@ and what the kernels need besides:
 
 | Stream | Contents | Size |
 |---|---|---|
-| `tiles` | three lists, below | 4 B a tile with nothing in it, 8 B any other, 8 B more if it has complex pixels |
+| `tiles` | three lists, below, each in ascending tile order, and the flat tiles' values | 4 B a tile with nothing in it, 8 B any other, 8 B more if it has complex pixels, 20 B a distinct value |
 | `words` | P's record words, copied as they are | exact |
 | `paints` | per draw: the colour in 2⁻²⁴ fixed point (4 words), 1 − alpha as binary32, entity | 24 B a draw |
 
@@ -467,7 +467,8 @@ and what the kernels need besides:
   work in the kernel, equal to F's because the value never exceeds 2²⁴, where
   binary32 is exact. Only the four point alphas use float arithmetic.
 - **Work counts** come from the same walk: entries, payload words, batches of
-  32 complex pixels, each with its worst tile.
+  32 complex pixels, each with its worst tile. The same figures can be asked for one
+  tile, for the check build to compare with what the kernels found.
 
 ### The passes
 
@@ -519,6 +520,11 @@ worker-pool change in the 44th landing also touches the workers: if the two meet
 in `WorkerScope`, G.1 is based on it.
 
 ### Order of work, each step with its test first
+
+light-transport takes step 1 and the two shared fields; render-research takes
+the rest (agreed 2026-12-22). They meet at one header, the stream layouts and
+the work counts, which light-transport writes first. The frame data also
+takes one `OutlineStore` for the job and one `CpuReuse` for each stream.
 
 1. **The CPU half.** Lists, values, paints and counts against a plain walk of
    the records, over the corpus. Tiles that are flat, have a zero complex block, or
