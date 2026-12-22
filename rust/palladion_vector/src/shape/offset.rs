@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, PathSeg, Point, Shape as _, Vec2};
 
-use super::boolean::{Op, combine, positive};
+use super::boolean::{Op, collapse, combine, positive};
 use super::{Region, Shape, ShapeError};
 
 /// How a corner that opens to the offset's side is filled.
@@ -55,7 +55,8 @@ pub fn offset(region: &Region, distance: f64, join: Join) -> Result<Shape, Shape
     let hand = -distance.signum();
     let mut side = Side { d: distance.abs(), hand, join, error, tips: Tips::default(), far: BezPath::new(), more: BezPath::new() };
     for contour in &solid.contours {
-        side.contour(&contour.path);
+        // Where edges cross at a slant, the sweep may leave a hook of no size, whose turns are not the shape's.
+        side.contour(&collapse(&contour.path, 0.2 * error));
     }
     side.far.extend(side.more);
     let mut shape = positive(&side.far)?;
@@ -104,6 +105,9 @@ struct Stretch {
 impl Side {
     fn contour(&mut self, path: &BezPath) {
         let stretches: Vec<Stretch> = path.segments().flat_map(|s| self.stretches(s)).collect();
+        if stretches.is_empty() {
+            return;
+        }
         for (i, s) in stretches.iter().enumerate() {
             if i == 0 {
                 let m = self.normal(s.from);
@@ -237,7 +241,8 @@ impl Side {
     /// centres, which lies in the triangle its two end normals and their centres make.
     fn fans(&mut self, c: CubicBez, depth: u32) {
         let Some((from, to)) = ends(&c) else { return };
-        if depth < 40 && !(steady(&c, from, FAN) && steady(&c, to, FAN)) {
+        let small = [c.p1, c.p2, c.p3].iter().all(|p| p.distance(c.p0) <= 0.01 * self.error);
+        if depth < 40 && !small && !(steady(&c, from, FAN) && steady(&c, to, FAN)) {
             let (a, b) = c.subdivide();
             self.fans(a, depth + 1);
             self.fans(b, depth + 1);

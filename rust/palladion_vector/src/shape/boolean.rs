@@ -225,7 +225,7 @@ fn area(path: &BezPath) -> f64 {
 }
 
 /// `path` (one closed contour) without edges shorter than `edge`: the edge before one ends where it ended.
-fn collapse(path: &BezPath, edge: f64) -> BezPath {
+pub(super) fn collapse(path: &BezPath, edge: f64) -> BezPath {
     let mut segs: Vec<PathSeg> = Vec::new();
     let mut lead: Option<Point> = None; // where the contour began, when its first edges went
     for seg in path.segments() {
