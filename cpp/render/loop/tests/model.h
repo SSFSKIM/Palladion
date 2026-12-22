@@ -54,6 +54,7 @@ struct UnitPlan {
   // `holdRemainder`, the rest of a larger lent readback chunk holdReadback charges to the frame and its budget.
   std::uint64_t bindCharge = 0;
   std::uint64_t holdRemainder = 0;
+  std::uint64_t carryCharge = 0;  // `bindCharge`, of its carried retry's placement
   // N2's named exception to a grant's guarantee (#439): a carried retry whose frame had a range returned between its
   // growth's dry run and its record (its earlier round's recording ending in that window) is refused at record with
   // the budget kind, carrying this shortfall, at most `returnRefusals` times; `returnPersistent`: whether or not a
@@ -65,11 +66,18 @@ struct UnitPlan {
   // `bytes`). A growth's or a placement's chunk is of its first part's kind. Last, since the worlds build plans by
   // aggregate.
   std::vector<Part> parts{};
+  // The readback holds its hook takes of its output (Recording::holdReadback, at its last segment's completion, a round
+  // that is retried taking none), each (chunk, bytes): the frame's chunk by index, and what the frame is charged for it.
+  // A hold keeps its whole chunk charged past its frame, until its commit's I/O ends or DiscardHold drops it (gpu.h,
+  // ReadbackHold); holds of one chunk share the charge. In the third form the chunk is the frame's part of that index,
+  // which can be lent larger than its charge: the first hold charges the rest, or is refused where that has no room.
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> outputs{};
 };
 
 struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
+  std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // resident ranges it pins
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
@@ -152,6 +160,7 @@ struct WorldConfig {
   std::vector<Part> initialIdle;  // the third form: idle chunks at the start, least recently used first
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
+  bool refuseHolds = false;            // every output's readback hold is refused in its hook: such a job ends by name
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
   // The layer's behaviour found in N2's #408 review: a reader stopped only by its dependency, with a segment not yet
   // submitted, ends Failed (no incident) instead of Invalidated. The loop must treat the two alike. The model applies
@@ -205,7 +214,11 @@ struct Witness {
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
-                donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0, sharedRejections = 0, runnableWaits = 0, parkTakeovers = 0, chainTakeovers = 0,
+                donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
+                // An output's readback holds: refused (in a no-loan frame too), a lent chunk charged whole, discarded
+                holdRefusals = 0, unlentHoldRefusals = 0, holdTopUps = 0, holdsDiscarded = 0,
+                revokedAtFinal = 0,  // ... of an attempt whose trust was still to come
+                sharedRejections = 0, runnableWaits = 0, parkTakeovers = 0, chainTakeovers = 0,
                 siblingWaits = 0, dependencyStopFailed = 0,
                 cancelledHoldingSurface = 0,  // an attempt cancelled while it held a ring surface
                 ringRace = 0,  // a death while another kind's dead attempt still held a surface, this one holding one
@@ -317,6 +330,7 @@ class World {
     // The third form: the chunks it holds (what Frame::held() sums), and the bytes placed in them per kind.
     std::vector<Part> phys;
     std::uint64_t placed[4] = {0, 0, 0, 0};
+    std::uint64_t topped = 0;  // the chunks a hold has charged whole, a bit each
     std::uint32_t passOpens = 0;
     bool deviceEntered = false;  // same-frame lineage; a real return permits another entry
     bool onRoot = false;         // its placement's ticket is the frame root's: a return elsewhere does not call it
@@ -357,6 +371,7 @@ class World {
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;
     std::uint64_t holdRemainder = 0;
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> outputs;
     std::int32_t surface = -1;
     std::uint32_t stream = 0;
     bool doneSent = false;
@@ -424,6 +439,23 @@ class World {
     std::uint64_t step = 0;
   };
 
+  // What an attempt keeps for its output out of one frame (the engine's Kept): the chunks its readback holds keep,
+  // charged by themselves once that frame has finished.
+  struct OutHold {
+    bool finished = false;  // its frame is
+    Core::PositionKey position{};
+    bool master = false;                       // on the master class's child too
+    std::map<std::uint32_t, Part> chunks;      // by the frame's index, whole
+    std::uint32_t holds = 0;
+    bool announced = false;                    // Released told the core their charge
+    bool inIo = false;                         // its commit is done and its sink's I/O is not
+    std::uint64_t charge() const {
+      std::uint64_t b = 0;
+      for (const auto& [at, c] : chunks) b += c.second;
+      return b;
+    }
+  };
+
   WorldConfig cfg;
   std::uint64_t steps = 0;
   std::deque<Event> events;
@@ -431,6 +463,8 @@ class World {
   std::vector<std::vector<Effect>> streamQ;
   std::vector<Effect> preparing;  // prepares begun, not ended (their stream spans given)
   std::map<FrameId, Frame> frames;
+  std::map<std::pair<AttemptId, FrameId>, OutHold> outHolds;
+  bool keepsOutput(AttemptId att) const;
   FrameId nextFrame = 0;
   std::map<Core::PositionKey, AttemptId> unserved;  // oldest refused frame, from the history, not the core's order
   bool splitReturn = false;  // staged allocation retired once with one of its two frees still pending
@@ -575,6 +609,9 @@ class World {
   void deliver(Core& core);
   void finalize(Core& core);
   void finishFrame(FrameId f);
+  bool holdOutputs(const Rec& r, Frame& f);  // the hook's holds; false: one was refused
+  std::uint64_t announcedCharge(const OutHold& h) const;
+  void dropHolds(AttemptId att, std::optional<FrameId> of = {});  // all of them, or one frame's
   void memoryReturned(bool elsewhere = false);  // elsewhere: on the device, not under the frame root
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);

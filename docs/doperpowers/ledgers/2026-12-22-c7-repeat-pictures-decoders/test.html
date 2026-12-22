@@ -1,0 +1,75 @@
+<!doctype html><meta charset=utf-8><title>c7</title><body style="margin:0;background:#222"><video id=v muted playsinline style="width:640px"></video>
+<script type=module>
+// ?files=a,b&tests=wc,seek,play&tag=chrome  -> posts one JSON result per file and test to /result
+const q = new URLSearchParams(location.search), tag = q.get('tag') || 'x', v = document.getElementById('v');
+const post = o => fetch('/result', {method: 'POST', body: JSON.stringify({tag, ua: navigator.userAgent, ...o})});
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const sha = async b => hex(await crypto.subtle.digest('SHA-1', b));
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error('timeout ' + what)), ms))]);
+const tw = new Worker(URL.createObjectURL(new Blob(['onmessage = e => setTimeout(() => postMessage(e.data[0]), e.data[1])']))), tmap = new Map(); let tid = 0;
+tw.onmessage = e => { tmap.get(e.data)(); tmap.delete(e.data); };
+const nap = ms => new Promise(r => { tmap.set(++tid, r); tw.postMessage([tid, ms]); });   // a worker's timer is not slowed down in a background page
+const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080; const cx = cv.getContext('2d', {willReadFrequently: true});
+const sc = document.createElement('canvas'); sc.width = 224; sc.height = 16; const sx = sc.getContext('2d', {willReadFrequently: true});
+const code = src => { sx.drawImage(src, 8, 1008, 896, 64, 0, 0, 224, 16); const d = sx.getImageData(0, 8, 224, 1).data;   // the 14-cell strip
+  let id = 0; const bit = b => d[(16 * b + 8) * 4] > 128 ? 1 : 0; if (!bit(0) || bit(1)) return -1; for (let b = 2; b < 14; b++) id = id * 2 + bit(b); return id; };
+const full = async src => { cx.drawImage(src, 0, 0, 1920, 1080); return sha(cx.getImageData(0, 0, 1920, 1080).data); };
+
+async function webcodecs(f, meta, hw) {
+  if (!('VideoDecoder' in window)) return {unsupported: 'no VideoDecoder'};
+  const desc = meta.description ? Uint8Array.from(atob(meta.description), c => c.charCodeAt(0)) : undefined;
+  const cfg = {codec: meta.codec, codedWidth: 1920, codedHeight: 1080, hardwareAcceleration: hw}; if (desc) cfg.description = desc;
+  let nout = 0; const t9 = performance.now(); let s; try { s = await VideoDecoder.isConfigSupported(cfg); } catch (e) { return {unsupported: String(e)}; }
+  if (!s.supported) return {unsupported: 'isConfigSupported false'};
+  const data = await (await fetch('/files/' + f)).arrayBuffer(); const out = []; let err = null, chain = Promise.resolve(), fmt = null, pend = 0;
+  const dec = new VideoDecoder({error: e => err = String(e), output: fr => { pend++; chain = chain.then(async () => {
+      fmt = fr.format; let h, id;
+      try { const n = fr.allocationSize({rect: {x: 0, y: 0, width: 1920, height: 1080}}); const b = new Uint8Array(n); await fr.copyTo(b, {rect: {x: 0, y: 0, width: 1920, height: 1080}}); id = 0; const bit = c => b[(1920 * 1040 + 40 + 64 * c) * (fmt.length == 4 && /^(RGB|BGR)/.test(fmt) ? 4 : 1)] > 128 ? 1 : 0; for (let c = 2; c < 14; c++) id = id * 2 + bit(c); if (!bit(0) || bit(1)) id = -1; h = await sha(b); }
+      catch (e) { h = 'rgba:' + await full(fr); id = code(fr); }
+      out.push([fr.timestamp, h, id]); fr.close(); pend--; }); }});
+  dec.configure(cfg);
+  for (const [off, size, pts, key] of meta.samples) {
+    if (err) break;
+    dec.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: Math.round(pts * 1e6 / 60), data: new Uint8Array(data, off, size)}));
+    const t0 = performance.now(); while (!err && (dec.decodeQueueSize > 8 || pend > 4)) { await nap(2); if (performance.now() - t0 > 30000) err = `stuck: queue ${dec.decodeQueueSize} pending ${pend} out ${out.length}`; }
+  }
+  if (!err) await withTimeout(dec.flush(), 60000, 'flush').catch(e => err = String(e)); await chain;
+  return {hw, format: fmt, err, frames: out};
+}
+async function load(f) {
+  v.src = '/files/' + f; v.load();
+  await withTimeout(new Promise((r, j) => { v.onloadeddata = r; v.onerror = () => j(new Error('media error ' + v.error.code + ' ' + v.error.message)); }), 30000, 'load');
+}
+async function seekTo(t) {
+  const p = new Promise(r => v.onseeked = r); v.currentTime = t; await withTimeout(p, 20000, 'seek ' + t);
+  if (v.requestVideoFrameCallback) await Promise.race([new Promise(r => v.requestVideoFrameCallback(r)), nap(120)]); if (q.get('settle')) await nap(+q.get('settle'));
+}
+async function seek(f, meta) {
+  try { await load(f); } catch (e) { return {unsupported: String(e)}; }
+  const out = [];
+  for (const n of meta.seeks.slice(+(q.get('from') || 0), +(q.get('from') || 0) + +(q.get('max') || 999))) { const t1 = performance.now(); try { await seekTo((n + 0.5) / 60); out.push([n, code(v), await full(v), v.currentTime, Math.round(performance.now() - t1)]); } catch (e) { out.push([n, -2, String(e), v.currentTime]); } }
+  return {duration: v.duration, w: v.videoWidth, seeks: out};
+}
+async function play(f, meta, rate) {
+  try { await load(f); } catch (e) { return {unsupported: String(e)}; }
+  if (!v.requestVideoFrameCallback) return {unsupported: 'no rVFC'};
+  const out = []; let err = null; const cb = (now, m) => { try { out.push([m.mediaTime, code(v), m.presentedFrames]); } catch (e) { err = String(e); } if (!v.ended) v.requestVideoFrameCallback(cb); };
+  v.requestVideoFrameCallback(cb); v.playbackRate = rate; const end = new Promise(r => v.onended = r);
+  const t0 = performance.now(); try { await v.play(); await withTimeout(end, 1000 * (v.duration / rate * 2 + 30), 'play'); } catch (e) { err = String(e); }
+  const q2 = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
+  return {rate, err, wall: performance.now() - t0, end: v.currentTime, total: q2.totalVideoFrames, dropped: q2.droppedVideoFrames, frames: out};
+}
+const files = q.get('files').split(','), tests = (q.get('tests') || 'wc,seek,play').split(',');
+for (const f of files) {
+  const meta = await (await fetch('/meta/' + f)).json();
+  for (const t of tests) {
+    let r; document.title = f + ' ' + t;
+    try {
+      if (t == 'wc') { for (const hw of (q.get('hw') || 'prefer-hardware,prefer-software,no-preference').split(',')) await post({file: f, test: 'wc-' + hw, r: await webcodecs(f, meta, hw)}); continue; }
+      r = t == 'seek' ? await seek(f, meta) : await play(f, meta, +(q.get('rate') || 1));
+    } catch (e) { r = {exception: String(e) + (e.stack || '')}; }
+    await post({file: f, test: t, r});
+  }
+}
+await post({done: true}); document.title = 'c7 done';
+</script>

@@ -6,7 +6,8 @@ table) and the build's binding-time diagnostics, end to end through `pld-ir`.
 - Every NumPy function the tracer maps onto ops traces faithfully: the C++ evaluator
   (`pld-ir eval`) gives NumPy's value at special and random points.
 - `float()` of a constant agrees with the C++ evaluator for every op.
-- RUNTIME_INPUT_IN_BAKED_SINK names the author's file and line for each baked sink.
+- A read of another node in a baked sink (SCHEMA_MEMBER_UNIMPLEMENTED) names the author's file and
+  line for each.
 
 Run by ctest (`pld_eval_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
 """
@@ -25,7 +26,7 @@ import numpy as np
 import pytest
 
 from palladion import expr as E
-from palladion.core import Flex, Grid, Group, ParametricCurve, Scene
+from palladion.core import Flex, Grid, Group, ParametricCurve, Scene, Tracker
 from palladion.expr import Op
 from palladion.ir import schema_fb as fb
 
@@ -61,7 +62,7 @@ def traced_ops() -> dict[int, E.Expr]:
     c = x < y
     loop_result = E.loop(3, 0.0, lambda k, s: s + k * x)
     loop = loop_result.args[0]
-    built = [E.const(1.0), E.time(), E.runtime_input(0), x, x + y, x - y, x * y, x / y, -x, x ** y,
+    built = [E.const(1.0), E.time(), x, x + y, x - y, x * y, x / y, -x, x ** y,
              np.sin(x), np.cos(x), np.tan(x), np.arcsin(x), np.arccos(x), np.arctan(x), np.arctan2(x, y),
              np.sinh(x), np.cosh(x), np.tanh(x), np.exp(x), np.log(x), np.sqrt(x), abs(x), np.floor(x), np.ceil(x),
              np.minimum(x, y), np.maximum(x, y), c, x <= y, E.eq(x, y), ~c, c & (x > 0), c | (x > 0),
@@ -257,43 +258,45 @@ def here() -> int:
     return inspect.currentframe().f_back.f_lineno
 
 
-@pytest.mark.parametrize("sink", ["flex_gap", "flex_padding", "grid_gap", "spring_target", "time_times_input"])
-def test_a_runtime_input_in_a_baked_sink_is_refused_at_its_line(sink: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("sink", ["flex_gap", "flex_padding", "grid_gap", "spring_target", "time_times_read"])
+def test_a_read_of_another_node_in_a_baked_sink_is_refused_at_its_line(sink: str, tmp_path: Path) -> None:
     scene = Scene()
-    slider = scene.runtime_input("slider", 0.5)
+    other = Tracker()
+    other.value = (0.5, 0.0)
+    scene.add(other)
+    value = other.read("value")
     beat = scene.beat(1.0)
     scene.timeline = beat
     if sink == "flex_gap":
         line = here() + 1
-        node = Flex(gap=slider * 0.1)
+        node = Flex(gap=value * 0.1)
     elif sink == "flex_padding":
         line = here() + 1
-        node = Flex(padding=slider + 0.25)
+        node = Flex(padding=value + 0.25)
     elif sink == "grid_gap":
         line = here() + 1
-        node = Grid(columns=2, row_gap=slider)
-    elif sink == "time_times_input":
+        node = Grid(columns=2, row_gap=value)
+    elif sink == "time_times_read":
         line = here() + 1
-        node = Flex(gap=E.time() * slider)
+        node = Flex(gap=E.time() * value)
     else:
         node = Group()
         line = here() + 1
-        node.spring("opacity", target=slider, during=beat, stiffness=100, damping=20)
+        node.spring("opacity", target=value, during=beat, stiffness=100, damping=20)
     scene.add(node)
     p = build(scene, tmp_path)
     assert p.returncode == 1
-    found = [d for d in diagnostics(p) if d["code"] == "RUNTIME_INPUT_IN_BAKED_SINK"]
+    found = [d for d in diagnostics(p) if d["code"] == "SCHEMA_MEMBER_UNIMPLEMENTED"]
     assert len(found) == 1, p.stderr
     assert found[0]["file"].endswith("test_table_python.py") and found[0]["line"] == line, found[0]
-    assert "'slider'" in found[0]["message"]
+    assert "reads another node" in found[0]["message"]
 
 
-def test_runtime_inputs_and_loops_where_values_are_evaluated_at_run_time_build(tmp_path: Path) -> None:
+def test_time_and_loops_where_values_are_evaluated_at_each_frame_build(tmp_path: Path) -> None:
     scene = Scene()
-    slider = scene.runtime_input("slider", 0.5)
-    curve = ParametricCurve(lambda t: (t, E.summation(20, lambda k: E.sin((2 * k + 1) * t) / (2 * k + 1)) * slider),
+    curve = ParametricCurve(lambda t: (t, E.summation(20, lambda k: E.sin((2 * k + 1) * t) / (2 * k + 1)) * E.time()),
                             (0.0, 6.0))
-    curve.opacity = slider
+    curve.opacity = E.time()
     scene.add(Flex(curve, gap=E.time() * 0.1))  # time alone is baked at its key poses
     p = build(scene, tmp_path)
     assert p.returncode == 0, p.stderr
