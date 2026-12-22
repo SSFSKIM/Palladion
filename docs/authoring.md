@@ -292,7 +292,7 @@ When reviewing a revision, check the mathematics at the cuts, the movement betwe
 Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for each picture the scene comes to rest in, so the number of pages depends on the scene, not on its length alone. Whatever rests for a second or longer is in some still, an equation that comes and goes included; what is there for less may be in none.
 
 - **`<stem>.storyboard.<page>.png`**: the stills, twelve a page, each numbered with its frame and time. Open every page. Contrast, clutter and whether the picture says what the narration says are yours to judge; nothing measures them.
-- **`<stem>.storyboard.md`**: for each still, the words spoken since the last one, the texts that came and those that went. Read it against the script: a wrong digit, a label left from the step before and a formula that arrives after its sentence show up here. Below it is every action with its source line and the word it is pinned to. To go from something wrong on screen to the line that made it, find the frame there.
+- **`<stem>.storyboard.md`**: for each still, the words spoken since the last one, the texts that came and those that went. Read it against the script: a wrong digit, a label left from the step before and a formula that arrives after its sentence show up here. Below it is every action with its source line, the word it is pinned to, or else the action whose end or start holds it. To go from something wrong on screen to the line that made it, find the frame there.
 - **`<stem>.lint.json`**, and the lines printed: text printed over text, a line through letters, text past the frame's edge, and things never seen. Lint looks at the whole film, between the stills too.
 
 A finding can be what you meant. Say so where the script makes the element, with the reason, and `--strict` lets it through:
@@ -304,4 +304,4 @@ one = P.MathTex("1", key="one")  # lint: ok TEXT_STRUCK the needle comes to rest
 
 The comment accepts one finding at that statement. Where a statement makes many elements, name the one you mean by words of the message: `# lint: ok TEXT_STRUCK[mark12] why`. A comment that no longer accepts anything is itself reported.
 
-The stills do not show motion. Watch the encoded film, or a run of consecutive frames, before calling a movement right.
+The stills do not show motion. For a movement, take its frames from the table of actions and run `tools/env python3 scene.py --strip 832-870`: `<stem>.strip.png` holds at most twelve even frames of that run, the first and the last among them, each with its frame and time. An element that jumps, lags behind what it belongs to or passes through a label shows there. Then watch the encoded film.

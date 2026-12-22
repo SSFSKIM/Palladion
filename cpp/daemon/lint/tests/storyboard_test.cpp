@@ -191,6 +191,26 @@ TEST(Storyboard, AnActionIsARowAndWhatTheSdkAddsToItIsNot) {
   EXPECT_FALSE(has(md, "word |")) << md;  // nothing is said
 }
 
+TEST(Storyboard, AnActionNamesTheOneItsStartIsHeldTo) {
+  using K = S::TimeAnchorKind;
+  et::Package p;
+  const std::uint32_t a = p.path(0, et::unit_square()), b = p.path(0, et::unit_square()), c = p.path(0, et::unit_square());
+  const std::uint32_t one = p.frames(30, "one"), wait = p.frames(12), two = p.frames(30, "two"), rest = p.elastic(0);
+  const std::uint32_t before = p.elastic(0), near = p.frames(6, "near"), after = p.elastic(0);
+  for (const auto& [i, line] : {std::pair{one, 10}, std::pair{two, 20}, std::pair{near, 30}}) p.t().intervals[i]->provenance = et::at_line(line);
+  const std::uint32_t group = p.par({p.seq({two, p.frames(kSecond)})});  // the wait before a group is one before what is in it
+  p.t().root = p.par({p.seq({one, wait, group, rest}), p.seq({before, near, after})});
+  p.constrain({K::IntervalEnd, two}, {K::IntervalStart, near}, -palladion::eval::kFlicksPerSecond / 10, -palladion::eval::kFlicksPerSecond / 10);
+  p.tween(a, P::Translation, one, constant({0, 0, 0}), constant({1, 0, 0}));
+  p.tween(b, P::Translation, two, constant({0, 0, 0}), constant({1, 0, 0}));
+  p.tween(c, P::Translation, near, constant({0, 0, 0}), constant({1, 0, 0}));
+  const std::string md = markdown(p);
+  const std::string file = et::at_line(10)->file;
+  const std::string at = file.substr(file.find_last_of('/') + 1) + ":";
+  EXPECT_TRUE(has(md, "| 0.2 s after the end of one " + at + "10 |\n")) << md;
+  EXPECT_TRUE(has(md, "| 0.1 s before the end of two " + at + "20 |\n")) << md;
+}
+
 TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
   for (const bool measured : {true, false}) {
     et::Package p;
@@ -209,18 +229,18 @@ TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
     // The square rests to 3 s, when "quarter" begins, then to the end.
     EXPECT_TRUE(has(md, "s | Half, then a |")) << md;
     EXPECT_TRUE(has(md, "s | quarter. |")) << md;
-    EXPECT_TRUE(has(md, "| \"quarter\" |\n")) << md;
+    EXPECT_TRUE(has(md, "| \"quarter\" |  |\n")) << md;
     EXPECT_EQ(has(md, "times are estimated"), !measured) << md;
-    EXPECT_TRUE(has(md, "| during quarter |\n")) << md;  // `next` follows it unpinned
+    EXPECT_TRUE(has(md, "| during quarter | the end of grow scene.py:")) << md;  // `next` follows it unpinned
   }
 }
 
 TEST(Storyboard, APinNamesEveryWordItMayBeAndTheNarrationsStart) {
   // Offsets into the narration, from "Half" at its start and "a" two thousandths before "quarter" at 2 s.
   constexpr std::int64_t s = palladion::eval::kFlicksPerSecond;
-  for (const auto& [offset, half, cue] : {std::tuple{2 * s, std::int64_t(0), "| \"a\" or \"quarter\" |\n"},
-                                          std::tuple{std::int64_t(0), std::int64_t(0), "| the narration's start (\"Half\") |\n"},
-                                          std::tuple{std::int64_t(0), s / 2, "| the narration's start |\n"}}) {
+  for (const auto& [offset, half, cue] : {std::tuple{2 * s, std::int64_t(0), "| \"a\" or \"quarter\" |  |\n"},
+                                          std::tuple{std::int64_t(0), std::int64_t(0), "| the narration's start (\"Half\") |  |\n"},
+                                          std::tuple{std::int64_t(0), s / 2, "| the narration's start |  |\n"}}) {
     et::Package p;
     const std::uint32_t a = p.path(0, et::unit_square());
     const std::uint32_t lead = p.frames(kSecond), voice = p.fixed(3 * s, "voice"), tail = p.frames(kSecond);
@@ -255,7 +275,7 @@ TEST(Storyboard, WhatIsShownAtACueIsPinnedToIt) {
     lint::test::narrate(p, voice, true);
     const std::string md = markdown(p);
     EXPECT_TRUE(has(md, "| 180 | 0:03.0 | 0.0 s | shown |")) << md;
-    EXPECT_TRUE(has(md, "| \"quarter\" |\n")) << md;
+    EXPECT_TRUE(has(md, "| \"quarter\" |  |\n")) << md;
   }
 }
 
@@ -273,7 +293,7 @@ TEST(Storyboard, WordsWhoseTimesDoNotAscendAreEachSaidOnceWhereTheyBegin) {
   const std::string md = markdown(p);
   EXPECT_TRUE(has(md, "s | Half, a |")) << md;
   EXPECT_TRUE(has(md, "s | then quarter. |")) << md;
-  EXPECT_TRUE(has(md, "| during a |\n")) << md;
+  EXPECT_TRUE(has(md, "| during a |")) << md;
 }
 
 }  // namespace

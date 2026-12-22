@@ -1,8 +1,11 @@
 #include "palladion/daemon/lint/lint.h"
 
+#include <array>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace palladion::daemon::lint {
@@ -44,6 +47,45 @@ std::string num(double v) {
   return b;
 }
 
+std::string rgba(const std::array<double, 4>& c, double opacity) {
+  return "[" + num(c[0]) + ", " + num(c[1]) + ", " + num(c[2]) + ", " + num(opacity) + "]";
+}
+
+// What only some nodes have: the words of a text or a letter of one, and how a node that draws is painted.
+std::string text_and_paint(const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes, const S::Node& n,
+                           const eval::EvaluatedNode& e) {
+  std::string o;
+  auto written = [](const S::Node& x) -> std::pair<std::string_view, const S::TextStyle*> {
+    if (const auto* t = x.kind_as_Text()) return {t->source() ? t->source()->string_view() : "", t->style()};
+    if (const auto* q = x.kind_as_Equation()) return {q->source() ? q->source()->string_view() : "", q->style()};
+    return {"", nullptr};
+  };
+  const S::NodeKind kind = n.kind_type();
+  if (kind == S::NodeKind::Text || kind == S::NodeKind::Equation) {
+    const auto [source, style] = written(n);
+    o += ", \"text\": " + json_string(source);
+    if (style) o += ", \"font_size\": " + num(style->font_size());
+  } else if (const S::Glyph* g = n.kind_as_Glyph(); g && n.parent() >= 0) {
+    // The part of the source it draws now: of a live number's slot, the digit chosen.
+    std::uint32_t from = g->source_start(), to = g->source_end();
+    const double k = e[S::PropertyId::Choice][0];
+    const bool alternate = g->alternates() && k >= 1 && k <= g->alternates()->size() && k == std::floor(k);
+    if (alternate) from = g->alternates()->Get(std::uint32_t(k) - 1)->source_start(), to = g->alternates()->Get(std::uint32_t(k) - 1)->source_end();
+    const std::string_view source = written(*nodes.Get(std::uint32_t(n.parent()))).first;
+    const bool drawn = (alternate || k == 0) && from <= to && to <= source.size();
+    o += ", \"text\": " + json_string(drawn ? source.substr(from, to - from) : std::string_view());
+  } else if (kind != S::NodeKind::Path2D) {
+    return o;
+  }
+  const double width = eval::stroke_width(e);
+  o += ", \"fill\": " + (eval::fill_shows(e[S::PropertyId::FillOpacity][0])
+                            ? rgba(e[S::PropertyId::FillColor], e[S::PropertyId::FillOpacity][0]) : "null");
+  const bool stroke = eval::stroke_shows(width, e[S::PropertyId::StrokeOpacity][0]);
+  o += ", \"stroke\": " + (stroke ? rgba(e[S::PropertyId::StrokeColor], e[S::PropertyId::StrokeOpacity][0]) : "null");
+  if (stroke) o += ", \"stroke_width\": " + num(width);
+  return o;
+}
+
 }  // namespace
 
 std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator& evaluator,
@@ -52,7 +94,7 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
   const Frame f = frame_of(pkg);
   const eval::FrameGrid& grid = evaluator.grid();
-  std::string o = "{\n  \"format\": \"palladion.layout/0\",\n  \"frame_size\": [" + num(2 * f.half_w) + ", " +
+  std::string o = "{\n  \"format\": \"palladion.layout/1\",\n  \"frame_size\": [" + num(2 * f.half_w) + ", " +
                   num(2 * f.half_h) + "],\n  \"frame_rate\": [" + std::to_string(grid.num()) + ", " +
                   std::to_string(grid.den()) + "],\n  \"timestamps\": [";
   for (std::size_t k = 0; k < frames.size(); ++k) {
@@ -82,7 +124,7 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
       o += ", \"visible\": " + std::string(e[S::PropertyId::Visible][0] != 0 ? "true" : "false") +
            ", \"shown\": " + (e.visible ? "true" : "false") + ", \"order\": " + std::to_string(i) +
            ", \"z_index\": " + num(e[S::PropertyId::ZIndex][0]) +
-           ", \"paint_rank\": " + num(e[S::PropertyId::PaintRank][0]) + ", \"opacity\": " + num(e.opacity) + "}";
+           ", \"paint_rank\": " + num(e[S::PropertyId::PaintRank][0]) + ", \"opacity\": " + num(e.opacity) + text_and_paint(*nodes, *n, e) + "}";
     }
     o += "\n    ]}";
   }
