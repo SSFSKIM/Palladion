@@ -11,7 +11,7 @@
 
 namespace palladion::render::coverage2d {
 
-// N3 roundHalf: finite inputs, clamp at ±65504, preserve both zero signs.
+// N3 roundHalf: clamp at ±65504 (including decode overflow), preserve both zero signs. No NaNs.
 uint16_t half_bits(float);
 float from_half(uint16_t);
 float decode(float encoded);

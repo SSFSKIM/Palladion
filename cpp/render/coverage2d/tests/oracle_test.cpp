@@ -1,3 +1,5 @@
+#include "boundary_cases.h"
+#include "palladion/render/coverage2d/key.h"
 #include "palladion/render/coverage2d/oracle.h"
 #include "palladion/render/coverage2d/transfer.h"
 
@@ -186,6 +188,97 @@ TEST(Coverage2d, DeepZoomSharedEdge) {
     if (anchored) EXPECT_EQ(misses,0u);
     else EXPECT_GT(misses,0u);
   }
+}
+
+// Mixing the rank into the same word as x0 lets a pair of ranks cancel a pair of x0 values in every lane, and
+// the terms' sum is then blind to an exchange of the other ends.
+TEST(Coverage2d, ExchangedSegmentEndsChangeTheKey) {
+  constexpr float xa = 4819.f/1024, xb = 10924.f/1024;
+  auto quad = [](float x0, float x1) { return testing::polygon({{-1,-1},{x0,-1},{x1,17},{-1,17}}); };
+  auto frame = [&](float x1a, float x1b) {
+    auto a = quad(xa, x1a), b = quad(xb, x1b);
+    auto da = draw(a), db = draw(b, 1, 2);
+    db.color = {0,1,0,1};
+    return render({16,16,{da,db}});
+  };
+  // The fixture's premise: these two segments do collide when the rank is only XORed into the lane.
+  auto xored = [](int32_t x1a, int32_t x1b) {
+    Key k{};
+    auto segment = [&](uint32_t rank, int32_t x0, int32_t x1) {
+      for (uint32_t l=0;l<4;++l) {
+        uint32_t h = key_detail::lane(l, rank | 0x80000000u);
+        for (int32_t w : {x0,-1024,x1,17408}) h = key_detail::step(h, uint32_t(w));
+        k[l] += key_detail::finish(h);
+      }
+    };
+    segment(0,4819,x1a);
+    segment(1,10924,x1b);
+    return k;
+  };
+  ASSERT_EQ(xored(2048,14336), xored(14336,2048));
+
+  auto base = frame(2,14), now = frame(14,2);
+  EXPECT_NE(canonical(base.view().tile(0)), canonical(now.view().tile(0)));
+  constexpr size_t changed = 15*16 + 8;
+  EXPECT_EQ(base.entity.at(changed), 2u);
+  EXPECT_EQ(now.entity.at(changed), 1u);
+  EXPECT_NE(base.pixels.at(changed), now.pixels.at(changed));
+  EXPECT_NE(base.index[0].key, now.index[0].key);
+  EXPECT_FALSE(rebase(base.view(), now.view(), 0));
+}
+
+TEST(Coverage2d, EdgeOnTheTileBoundaryTouchesThePixelBefore) {
+  auto a = box(-1,16,-1,17), b = box(-1,15+0x1p-8f,-1,17);
+  auto out = render({16,16,{draw(a,.5f),draw(b,.5f)}});
+  EXPECT_EQ(out.pixels.at(8*16+15), (Y5{0x3800,0x38000000,0x38003800,0x38003800}));
+}
+
+TEST(Coverage2d, TileBoundariesDoNotChangeThePicture) {
+  constexpr int size = 48, extent = testing::kBoundaryExtent, at = testing::kBoundaryPixel;
+  for (const auto& pair : testing::boundary_pairs()) {
+    Output home;
+    for (auto [ux,uy] : {std::array{1,0},std::array{0,1},std::array{1,1}}) for (int s=0;s<=24;++s) {
+      const int dx = ux*s, dy = uy*s;
+      auto a = testing::polygon(pair.first,float(dx),float(dy)), b = testing::polygon(pair.second,float(dx),float(dy));
+      auto out = render({size,size,{draw(a,.5f),draw(b,.5f)}});
+      if (!s) {
+        home = out;
+        // No sample lies in the sliver.
+        ASSERT_EQ(home.pixels.at(at*size+at)[1], pair.first_covers ? 0x38000000u : 0u) << pair.name;
+      }
+      size_t differ = 0;
+      for (int y=0;y<extent;++y) for (int x=0;x<extent;++x)
+        differ += out.pixels[size_t((y+dy)*size+x+dx)] != home.pixels[size_t(y*size+x)];
+      EXPECT_EQ(differ, 0u) << pair.name << " moved by " << dx << "," << dy;
+    }
+  }
+}
+
+// One draw whose edge crosses the whole frame and ends in the band beyond it, 16392 px long. Pixel k has the
+// area (k + 4.5) / 16392: in 2^-16, 17.99 in the first pixel and 65518.01 in the last.
+// For the tall case the two binary32 values of F(u) near 0.5 in area_right differ by only ~2^-14.
+// Their rounded difference divided by the narrow x extent gives 65504, not the real-area 65518.
+TEST(Coverage2d, LargestFrameHasBothItsEdges) {
+  const auto across = testing::polygon({{-4,1},{16388,0},{16388,3},{-4,3}});
+  const auto down = testing::polygon({{1,-4},{3,-4},{3,16388},{0,16388}});
+  for (bool tall : {false,true}) {
+    SCOPED_TRACE(tall);
+    auto out = render({tall ? 1 : 16384, tall ? 16384 : 1, {draw(tall ? down : across)}});
+    ASSERT_EQ(out.index.size(), 1024u);
+    // n, flags, one entry, sixteen rows, then a payload for each of the tile's sixteen pixels.
+    auto first = canonical(out.view().tile(0)), last = canonical(out.view().tile(1023));
+    ASSERT_EQ(first.size(), 35u);
+    ASSERT_EQ(last.size(), 35u);
+    EXPECT_EQ(first[19] & 0x1ffff, 18u);
+    EXPECT_EQ(last[34] & 0x1ffff, tall ? 65504u : 65518u);
+  }
+  // Ends far beyond the band are cut to it.
+  auto far = box(16383.25f,1e6f), left = box(-1e6f,.25f);
+  auto out = render({16384,1,{draw(far,.5f),draw(left,.5f)}});
+  EXPECT_EQ(out.pixels.front()[0], 0x3000u);
+  EXPECT_EQ(out.pixels.front()[1], 0x30000000u);
+  EXPECT_EQ(out.pixels.back()[0], 0x3600u);  // .75 * .5
+  EXPECT_EQ(out.pixels[8000], Y5{});
 }
 
 }  // namespace

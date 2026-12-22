@@ -12,6 +12,7 @@
 #include "palladion/curve/flatten.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
+#include "palladion/render/coverage2d/grid.h"
 #include "palladion/render/coverage2d/key.h"
 #include "palladion/render/coverage2d/transfer.h"
 
@@ -21,7 +22,6 @@ namespace {
 namespace curve = palladion::curve;
 
 constexpr int kTileGrid = kTile * kGrid;
-constexpr int kGridLimit = 1 << (24 - kGridBits);
 constexpr int kMaxShortcut = 8;
 constexpr float kInvGrid = 1.f / kGrid;
 constexpr int kAreaUnit = 65536 / kGrid;
@@ -411,9 +411,7 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
   const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
   Grid grid;
   {
-    const float lim = float(kGridLimit - 1);  // FxpBuilder's band: 2^(24 - F) - 1 px
-    const float b = std::min(1024.f, lim - float(std::max(WA, HA)));
-    if (!(b >= 4.f)) throw std::invalid_argument("g2: frame too large for the grid");
+    const float b = guard_band(WA, HA);
     grid.o = curve::Bounds{-b, -b, float(WA) + b, float(HA) + b};
     grid.v = curve::Bounds{-1.f, -1.f, float(WA + 1), float(HA + 1)};
   }
@@ -490,11 +488,11 @@ void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8
       const Edge e = edge_of(w.segs[si]);
       const int64_t ymin = e.yt, ymax = e.yt + e.dy;
       // in-list: every tile whose closed box the segment meets
-      int r0 = int(std::max<int64_t>(fdiv(ymin, kTileGrid), w.ty0)), r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
+      int r0 = int(std::max<int64_t>(first_closed_tile(ymin), w.ty0)), r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
       for (int r = r0; r <= r1; ++r) {
         XRange xr;
         if (!x_in_band(e, int64_t(r) * kTileGrid, int64_t(r + 1) * kTileGrid, xr)) continue;
-        int c0 = int(std::max<int64_t>(fdiv(xr.lo, xr.den * kTileGrid), w.tx0));
+        int c0 = int(std::max<int64_t>(first_closed_tile(xr.lo, xr.den), w.tx0));
         int c1 = int(std::min<int64_t>(fdiv(xr.hi, xr.den * kTileGrid), w.tx1));
         for (int c = c0; c <= c1; ++c) {
           uint32_t pt = uint32_t((r - w.ty0) * bw + (c - w.tx0));

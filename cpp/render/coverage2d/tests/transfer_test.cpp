@@ -121,5 +121,38 @@ TEST(Transfer, RepeatedAndNonconsecutiveRuns) {
   EXPECT_THROW(composite(2,1,steps,{0,0,0}),std::invalid_argument);
 }
 
+// Past every half, where an opaque background may still be: the curve stays finite and accurate for as long as
+// its value fits binary32, then is infinite, and the stored half saturates with the input's sign.
+TEST(Transfer, DecodeToTheEndOfBinary32) {
+  float prev=0;
+  for(int e=16;e<=127;++e) for(int k=0;k<32;++k) {
+    const float x=std::ldexp(1.f+k/32.f,e), y=decode(x);
+    const double ref=exact(x,false);
+    ASSERT_GE(y,prev) << x;
+    if (ref<double(std::numeric_limits<float>::max())) ASSERT_LT(std::abs(y-ref)/ref,2e-6) << x;
+    else ASSERT_EQ(y,std::numeric_limits<float>::infinity()) << x;
+    ASSERT_EQ(decode(-x),-y);
+    ASSERT_EQ(half_bits(y),0x7bff);
+    ASSERT_EQ(half_bits(-y),0xfbff);
+    prev=y;
+  }
+}
+
+TEST(Transfer, HugeSignedBackgroundSaturates) {
+  // Premultiplied (.25,0,0) at alpha .5, then nothing.
+  std::array<Y5,1> half{{{0x3400,0x38000000,0,0}}}, blank{};
+  std::array<std::span<const Y5>,2> steps{half,blank};
+  const float max=std::numeric_limits<float>::max();
+  for (float big : {0x1p54f-0x1p30f,0x1p60f,max}) {
+    auto shown=composite(1,1,std::span(steps).last(1),{big,-big,0});
+    EXPECT_EQ(shown.pixels[0],(std::array{65504.f,-65504.f,0.f,1.f})) << big;
+    auto under=composite(1,1,std::span(steps).first(1),{big,-big,0});
+    const double e=exact(65504,true);
+    const double r=exact(.25+.5*e,false), g=exact(-.5*e,false);
+    EXPECT_NEAR(under.pixels[0][0]/r,1,5e-6) << big;
+    EXPECT_NEAR(under.pixels[0][1]/g,1,5e-6) << big;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::coverage2d

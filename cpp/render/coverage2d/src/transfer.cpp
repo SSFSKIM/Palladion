@@ -23,7 +23,10 @@ struct Curve {
   float scale(int e) const {
     // e >= -9 and decode e >= -4. Bit shift by whole powers of two.
     const int periods = (e + q) / q - 1;
-    return value(factor[e - periods*q] + uint32_t(periods*p)*leading);
+    const uint32_t f = factor[e - periods*q];
+    // Decode passes binary32 at e = 54: infinite, not a carry into the sign.
+    if (int(f >> 23) + periods*p >= 255) return std::numeric_limits<float>::infinity();
+    return value(f + uint32_t(periods*p)*leading);
   }
   float power(float a) const {
     const uint32_t u = bits(a);
