@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -274,24 +275,28 @@ std::shared_ptr<const graph::RegistrySnapshot> world(std::optional<Cost> composi
   register_today_kinds(scratch);
   register_engine_forms(scratch);
   register_composite(scratch);
+  register_composite_views(scratch);
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   for (const char* id : {kOverlay, kPicture, kPicking}) EXPECT_TRUE(r.add_form(*scratch.form(id)));
-  Implementation c = *scratch.implementation("engine.composite", "motion.composite");
-  c.exec.pipelines.clear();
-  c.exec.modules.clear();
-  c.exec.record = nullptr;
-  c.exec.plan = [inner = c.exec.plan, composite, override_composite](std::span<const NodeShape> s, const PlanContext& pc) {
-    Fragment f = inner(s, pc);
-    for (PassTemplate& p : f.passes)
-      if (override_composite || !p.cost) p.cost = composite;
-    return f;
-  };
   std::string e;
-  EXPECT_TRUE(r.add_implementation(c, &e)) << e;
-  for (auto cls : c.classes) EXPECT_TRUE(r.prefer(c.kind, cls, {c.id}, &e)) << e;
+  for (const char* id : {"motion.composite", "motion.composite.views8"}) {
+    Implementation c = *scratch.implementation("engine.composite", id);
+    c.exec.pipelines.clear();
+    c.exec.modules.clear();
+    c.exec.record = nullptr;
+    c.exec.plan = [inner = c.exec.plan, composite, override_composite](std::span<const NodeShape> s, const PlanContext& pc) {
+      Fragment f = inner(s, pc);
+      for (PassTemplate& p : f.passes)
+        if (override_composite || !p.cost) p.cost = composite;
+      return f;
+    };
+    EXPECT_TRUE(r.add_implementation(c, &e)) << e;
+    if (!c.group.empty()) continue;
+    for (auto cls : c.classes) EXPECT_TRUE(r.prefer(c.kind, cls, {c.id}, &e)) << e;
+  }
   Component sink;
   sink.name = "pixels";
   sink.kind = gpu::SlotKind::Bytes;
@@ -331,7 +336,7 @@ struct Lowered {
 };
 
 Lowered lower_today(const graph::RegistrySnapshot& r, U width, U height, U steps,
-                    const std::vector<std::pair<std::string, std::uint64_t>>& tuning) {
+                    const std::vector<std::pair<std::string, std::uint64_t>>& tuning, U member = 0) {
   using namespace graph;
   const auto d = today_scene(width, height, steps);
   auto p = builtin_preset("preview", r);
@@ -364,6 +369,14 @@ Lowered lower_today(const graph::RegistrySnapshot& r, U width, U height, U steps
     Resolution resolve(const ProductRequest&) override { return {}; }
   } keeper;
   InstanceContext ctx;
+  struct Pick : Chooser {
+    U member = 0;
+    U choose(std::string_view kind, std::string_view, std::span<const std::string>) override {
+      return kind == "engine.composite" ? member : 0;
+    }
+  } pick;
+  pick.member = member;
+  ctx.chooser = &pick;
   ctx.resolver = &keeper;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
@@ -425,10 +438,14 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
   if (!probe.instance && probe.error.find("no estimate") != std::string::npos)
     GTEST_SKIP() << "the declarations of motion.composite and the fixtures are not all given: "
                  << probe.error;
-  for (const auto [w, h] : sizes)
-    for (const U steps : {1u, 8u}) {
-      const std::string where = std::to_string(w) + "x" + std::to_string(h) + " steps " + std::to_string(steps);
-      const Lowered cut = lower_today(*acceptance, w, h, steps, {});
+  for (const auto [w, h, steps, member] : [&] {
+         std::vector<std::tuple<U, U, U, U>> all;
+         for (const auto [w, h] : sizes) for (const U steps : {1u, 8u}) for (const U member : {0u, 1u}) all.push_back({w, h, steps, member});
+         return all;
+       }()) {
+      const std::string where = std::to_string(w) + "x" + std::to_string(h) + " steps " + std::to_string(steps) +
+                                " member " + std::to_string(member);
+      const Lowered cut = lower_today(*acceptance, w, h, steps, {}, member);
       ASSERT_TRUE(cut.instance) << where << ": " << cut.error;
       EXPECT_TRUE(cut.instance->reports.empty()) << where << ": " << cut.instance->reports.front();
       {
@@ -450,7 +467,7 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
           std::cout << " " << kind << " x" << f.first << " at most " << f.second / 1000 << " ns;";
         std::cout << "\n";
       }
-      const Lowered whole = lower_today(*acceptance, w, h, steps, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+      const Lowered whole = lower_today(*acceptance, w, h, steps, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}}, member);
       ASSERT_TRUE(whole.instance) << where << ": " << whole.error;
       ASSERT_EQ(cut.instance->units.size(), whole.instance->units.size());
       for (std::size_t k = 0; k < cut.instance->units.size(); ++k) {
