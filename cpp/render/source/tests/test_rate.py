@@ -56,6 +56,10 @@ class RateTest(unittest.TestCase):
         self.assertNotIn("scheduler", today)
         self.assertIsNone(rate.cpu_by_thread(dict(loop, threads=[])))
 
+    def test_a_node_is_one_whatever_its_number_in_the_graph(self):
+        row = dict(node_ns={"engine.composite#0.x": [0, 0, 5], "engine.composite#1.x": [3, 4, 0], "out#2.y": [1, 1, 1]})
+        self.assertEqual(rate.node_ns(row), {"engine.composite.x": [3, 4, 5], "out.y": [1, 1, 1]})
+
     def test_own_validated_stream_only(self):
         reference = {"arm": "legacy", "mode": "verify", "adapter": "gpu", "package": "p",
                      "slots": 3, "workers": 0, "hash": "a", "count": 96, "width": 1920, "height": 1080}
@@ -64,6 +68,14 @@ class RateTest(unittest.TestCase):
         for key in ("arm", "hash", "package", "adapter", "workers", "slots", "count", "width", "height"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 rate.match(reference, dict(measured, **{key: "changed"}))
+
+    def test_a_run_that_kept_a_tail_is_matched_by_it(self):
+        reference = dict(arm="plain", mode="verify", adapter="gpu", package="p", slots=3, workers=3, hash="all", kept=16,
+                         tail="t", sampled="s", count=96, width=1920, height=1080)
+        rate.match(reference, dict(reference, mode="rate", hash=""))
+        for key in ("kept", "tail", "sampled"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                rate.match(reference, dict(reference, mode="rate", hash="", **{key: "changed"}))
 
     def test_regions_must_preserve_plain_pixels_before_timing(self):
         plain = dict(package="p", adapter="gpu", hash="new")
@@ -105,7 +117,7 @@ class RateTest(unittest.TestCase):
         now, wall = time.monotonic_ns(), time.time()
         stamp = lambda s: datetime.fromtimestamp(wall + s).strftime("%Y/%m/%d %H:%M:%S.%f")[:-3]
         # Idle before and after; one sample in the middle where the card had slowed down.
-        lines = [f"0, {stamp(at)}, {state}, {core}, {memory}, 2040, 6251"
+        lines = [f"0, {stamp(at)}, {state}, {core}, {memory}, 2040, 6251, 71.50, 0x4"
                  for at, state, core, memory in ((-5, "P8", 210, 405), (1, "P0", 2040, 6251), (2, "P2", 1200, 6251),
                                                  (3, "P0", 2040, 6251), (9, "P8", 210, 405))]
         def clocks(lines):
@@ -113,7 +125,8 @@ class RateTest(unittest.TestCase):
                 c.process.wait(timeout=30)
             return c.over(dict(began_ns=now, elapsed_ns=4_000_000_000))
         self.assertEqual(clocks(lines + ["0, 2026/12"]),
-                         dict(samples=3, states=dict(P0=2, P2=1), core_mhz=dict(low=1200, median=2040, most=2040),
+                         dict(samples=3, states=dict(P0=2, P2=1), watts=71.5, slowdown_reasons={"0x4": 3},
+                              core_mhz=dict(low=1200, median=2040, most=2040),
                               memory_mhz=dict(low=6251, median=6251, most=6251)))
         self.assertIsNone(clocks(lines + [lines[1].replace("0, ", "1, ", 1)]))  # two GPUs: which one renders?
         with rate.Clocks(["/no/such/tool"]) as absent:

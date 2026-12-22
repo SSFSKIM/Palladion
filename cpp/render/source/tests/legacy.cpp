@@ -349,7 +349,7 @@ int main(int argc, char** argv) try {
       const auto held = row == "reuse" ? Held::Reused : Held::Drawn;
       const media::VideoFormat format{
           width, height, {static_cast<std::uint32_t>(fps->num()), static_cast<std::uint32_t>(fps->den())}};
-      capture.emplace(count, width, height, mode != "verify", row.empty() ? 0 : ring);
+      capture.emplace(count, width, height, mode != "verify", ring);
       rate::Capture warmup(warming, width, height, false);
       std::vector<std::int64_t> preceding(warming);
       std::iota(preceding.begin(), preceding.end(), std::max<std::int64_t>(0, first - warm));

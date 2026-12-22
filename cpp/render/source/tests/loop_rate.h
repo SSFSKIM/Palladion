@@ -27,6 +27,7 @@
 
 namespace palladion::render::source::rate {
 
+inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
 
 // #636 makes register_composite take a second, defaulted ViewReads.
@@ -447,7 +448,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     engine.read([&](const loop::Core& core) { c = loop::counters(core); });
     return c;
   };
-  Capture measured(count, format.width, format.height, mode != "verify");
+  Capture measured(count, format.width, format.height, mode != "verify", kRing);
   Capture priming(warm, format.width, format.height, false);
   submit(1, first - warm, warm, priming, window);
   // One frame by itself, after one that teaches the capacities: what a frame is charged with no other in flight.
