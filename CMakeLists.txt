@@ -13,6 +13,7 @@ include(cmake/Palladion.cmake)
 set(PALLADION_DIRECTORIES
   tools/shaders                                     # K2
   cpp/ir cpp/eval                                   # K1
+  cpp/pywire                                        # the SDK's compiled wire writer (edit-preview)
   cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
