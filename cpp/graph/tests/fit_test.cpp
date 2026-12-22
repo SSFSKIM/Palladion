@@ -1226,6 +1226,13 @@ TEST(NamedMember, AMemberThatDoesNotFitIsNotStoodInFor) {
   Named none({"job.whole", "job.cut"}, no, no);
   Frame h(none, g(none));
   refused(h.make(), Refusal::Kind::DispatchBound, h.node("t.job"), {"implementation 'job.whole'", "implementation 'job.cut'"});
+  // Below a shared product, where the question about that product comes first: each check is still asked once.
+  fused(none.r, "t.fuse.below", {job_link("t.job", "job.cut"), {"t.tint_shared", "t.tint_shared", 0}, {"t.blur", "t.blur", 0}}, true, nullptr,
+        false, false, kAlwaysFits);
+  Frame below(none, chain(*none.snapshot(), {{"t.job", job(1, 1)}, {"t.tint_shared", tint(0.1f)}, {"t.blur", amount(1)}}));
+  refused(below.make(), Refusal::Kind::DispatchBound, below.node("t.job"), {"implementation 'job.whole'", "implementation 'job.cut'"});
+  EXPECT_EQ(elidable(below), (Elidable{{"t.tint_shared", false}}));
+  EXPECT_EQ(none.of("fits"), (Ids{"job.whole", "job.cut"}));
 }
 
 // Every producer of a reduction is its first link: the member it names is each one's pick, or the reduction is not taken.
