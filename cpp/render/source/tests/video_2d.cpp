@@ -19,6 +19,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/today.h"
 #include "palladion/ir/container.h"
 #ifdef PLD_LOOP_ENCODER
 #include "palladion/media/loop_encoder.h"
@@ -259,7 +260,8 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       if (!measured) job.renderEpoch = ir::blake3(base.renderEpoch.bytes);  // as in run()
       std::vector<std::int64_t> frames(n);
       std::iota(frames.begin(), frames.end(), 0);
-      job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store);
+      job.source = std::make_shared<source::PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
+                                                           graph::TodayRoots{{graph::OutputKind::Surface}, false, false});
       media::LoopEncoderSinkOptions file;
       file.output = path.string();
       std::uint64_t spent = 0;
