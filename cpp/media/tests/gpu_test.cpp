@@ -1007,15 +1007,11 @@ TEST_F(Encode, TheLoopsSinkWithoutAPictureLeavesTheSessionUsable) {
 // What the encoder refuses while it opens beside the frames fails the stream by name, and the surface committed comes back.
 TEST_F(Encode, TheLoopsSinkFailsByNameWhenTheEncoderDoesNotOpen) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (g.backend == rhi::Backend::Metal)
+        GTEST_SKIP() << "no size is known that Apple's encoder refuses: an M2 Pro's opens at 16x16 and at 16384x16, as wide as "
+                        "Metal's textures go, and none is documented";
     VideoFormat tiny = kHardware;
     tiny.width = tiny.height = 16;  // under NVENC's smallest picture
-    if (g.backend == rhi::Backend::Metal) {  // the ring is a VideoToolbox session's to make: there is none without it
-        VideoFormat wide = kHardware;
-        wide.width = 16384, wide.height = 16;  // over Apple's widest
-        loopfeed::Feeder feeder(wide, 1, g.validation);
-        EXPECT_NE(feeder.why().find("VTCompressionSession"), std::string::npos) << feeder.why();
-        return;
-    }
     loopfeed::Feeder feeder(tiny, 1, g.validation);
     ASSERT_EQ(feeder.why(), "") << "the ring itself is fine";
     const std::vector<uint8_t> nv12(3 * 16 * 16 * 3 / 2, 128);
