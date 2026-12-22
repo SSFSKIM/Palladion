@@ -134,7 +134,7 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const c
   };
   // On Metal the commits are read from the completed measured submission itself (testkit commitTimes), not only from
   // the plan's sites (run_times' segment_commits): a backend that split it otherwise would show here.
-  const bool metal = awake && gpu::testkit::executor() == "metal";
+  const bool metal = awake && gpu::testkit::executor() == "metal" && gpu::testkit::runsKernels(f.device);  // not a trace device
   gpu::Serial measured = 0;
   const Products got = run_frame(f, [&](const graph::Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
     std::vector<std::uint32_t> recorded(in.units[ui].passes.size(), 0);
