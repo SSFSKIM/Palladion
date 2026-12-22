@@ -55,6 +55,9 @@ using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
 struct CpuProfile {
   uint64_t geometry_ns, lists_ns, tiles_ns, pack_ns;
   uint64_t key_replay_ns;  // wall time to recompute the busy tiles' keys from finished lists; in no phase above
+  // Fine work proxy, incidences of snapped segments in tile lists.
+  uint64_t raw_segments = 0;
+  std::vector<uint64_t> live_segments;
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 

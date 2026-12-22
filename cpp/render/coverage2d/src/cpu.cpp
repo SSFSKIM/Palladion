@@ -1154,10 +1154,16 @@ struct CpuExecutor::Impl {
     else for (int r = 0; r < TY; ++r) pack(r, 0);
     if (profile) {
       profile->pack_ns = nanos(start);
+      profile->raw_segments = 0;
+      profile->live_segments.assign(NT, 0);
+      for (const auto& row : band_ents)
+        for (const auto& e : row) profile->raw_segments += e.cnt;
       start = Clock::now();
       pool.parallel_for(int(busy), [&](int k, int) {  // coverage's own schedule
         const int t = order[k];
-        if (tile_key(seed, t % TX, t / TX, surviving(t, TX)) != out.index_[t].key)
+        const auto active = surviving(t, TX);
+        for (const auto& e : active) profile->live_segments[t] += e.cnt;
+        if (tile_key(seed, t % TX, t / TX, active) != out.index_[t].key)
           throw std::logic_error("coverage2d: key replay differs");
       });
       profile->key_replay_ns = nanos(start);

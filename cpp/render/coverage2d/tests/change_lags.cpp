@@ -54,7 +54,10 @@ struct Tile {
 };
 
 struct Frame {
-  Draws draws;
+  Draws draws, visible, geometry, visible_geometry;
+  std::vector<Draws> lists;
+  std::vector<uint64_t> segments;
+  uint64_t raw = 0, live = 0;
   scene::Vec3 background;
   std::vector<std::shared_ptr<const Tile>> tiles;
   size_t empty = 0, solid = 0;
@@ -70,21 +73,37 @@ Frame count(const std::shared_ptr<const scene::FrameDescription>& desc, int w, i
     throw std::runtime_error("not one 2D step");
   Frame f;
   const auto& step = *desc->overlay.front();
-  for (const auto* d : step.draws)
-    if (const auto draw = scene::composed_draw(*d, step.header)) f.draws.push_back(scene::draw2_hash(*draw));
+  for (const auto* d : step.draws) {
+    auto draw = scene::composed_draw(*d, step.header);
+    if (!draw) continue;
+    f.draws.push_back(scene::draw2_hash(*draw));
+    const float alpha = draw->color[3] * draw->opacity;
+    draw->color = {};
+    draw->opacity = 1;
+    f.geometry.push_back(scene::draw2_hash(*draw));
+    if (alpha != 0) {
+      f.visible.push_back(f.draws.back());
+      f.visible_geometry.push_back(f.geometry.back());
+    }
+  }
   f.background = desc->view->background;
   CpuFrame input(desc, w, h, resources);
-  const auto& result = input.sizes(0, exec);
+  CpuProfile profile{};
+  const auto& result = input.sizes(0, exec, &profile);
+  f.raw = profile.raw_segments;
+  f.segments = std::move(profile.live_segments);
   const auto c = result.view();
   const auto paints = result.paints();
   if (paints.size() != f.draws.size()) throw std::runtime_error("paint order");
   const int cols = (w + 15) / 16;
   f.tiles.resize(c.index.size());
+  f.lists.resize(c.index.size());
   const auto reference = verify ? finish(result.finish(), w, h, f.background) : Bytes{};
   std::shared_ptr<Tile> empty[2];
   std::vector<std::array<float, 4>> colors;
   for (size_t i = 0; i < c.index.size(); ++i) {
     const auto words = c.tile(i);
+    f.live += f.segments.at(i);
     const auto& index = c.index[i];
     auto& slot = f.tiles[i];
     const int x = 16 * (i % cols), y = 16 * (i / cols);
@@ -99,9 +118,12 @@ Frame count(const std::shared_ptr<const scene::FrameDescription>& desc, int w, i
         edge |= (entry & kEdged) != 0;
         const auto draw = entry & kIndexMask;
         if (draw >= paints.size()) throw std::runtime_error("invalid paint index");
+        if (!paints[draw].color[3]) throw std::runtime_error("zero alpha entered list");
         colors.push_back(paints[draw].color);
+        f.lists[i].push_back(f.draws[draw]);
       }
       if (colors.empty()) throw std::runtime_error("noncanonical empty");
+      if (edge != (f.segments[i] != 0)) throw std::runtime_error("segment count disagrees with edge");
       if (!edge) ++f.solid;
     } else {
       ++f.empty;
@@ -140,32 +162,50 @@ void report(int pos, bool held, const Frame& f, const std::array<std::shared_ptr
   const size_t keep = last ? &f == last.get() ? n : retained(last->draws, f.draws) : 0;
   std::cout << pos << ',' << held << ',' << n << ',' << prev << ',' << keep << ',' << f.tiles.size()
             << ',' << f.empty << ',' << f.solid;
+  if (f.raw < f.live) throw std::runtime_error("more live segments than raw");
+  std::cout << ',' << f.visible.size() << ',' << (last ? last->visible.size() : 0)
+            << ',' << (last ? &f == last.get() ? f.visible.size() : retained(last->visible, f.visible) : 0)
+            << ',' << (last && f.geometry == last->geometry)
+            << ',' << (last && f.visible_geometry == last->visible_geometry)
+            << ',' << f.raw << ',' << f.live;
   for (int lag : lags) {
+    size_t lists = 0, list_work = 0, input_work = 0, byte_work = 0, geometry_work = 0;
+    bool allgeo = pos >= lag;
     size_t same = 0, exact = 0, solids = 0, geo = 0;
     if (pos >= lag) {
       const Frame& prior = *ring[(pos-lag) % 17];
       for (size_t i = 0; i < f.tiles.size(); ++i) {
         const auto& tile = *f.tiles[i];
+        if (tile.colors.empty() && !prior.tiles[i]->colors.empty()) allgeo = false;
         if (tile.colors.empty()) continue;  // empty wins before the reuse test
         const auto& other = *prior.tiles[i];
         const bool coverage = !other.colors.empty() && tile.geometry == other.geometry;
         geo += coverage;
+        allgeo &= coverage;
+        const bool list = f.background == prior.background && f.lists[i] == prior.lists[i];
+        lists += list;
+        if (list) list_work += f.segments[i];
+        if (coverage) geometry_work += f.segments[i];
         const bool match = coverage && f.background == prior.background && tile.colors == other.colors;
         same += match;
         const bool equal = tile.bytes == other.bytes;
+        if (list && !equal) throw std::runtime_error("draw match changed pixels");
+        if (match) input_work += f.segments[i];
+        if (equal) byte_work += f.segments[i];
         if (match && !equal) throw std::runtime_error("input hit changed bytes");
         exact += equal;
         solids += !tile.edge && equal;
       }
     }
-    std::cout << ',' << geo << ',' << same << ',' << exact << ',' << solids;
+    std::cout << ',' << geo << ',' << same << ',' << exact << ',' << solids
+              << ',' << lists << ',' << list_work << ',' << geometry_work << ',' << input_work << ',' << byte_work << ',' << allgeo;
   }
   std::cout << '\n';
 }
 }  // namespace
 
 int main(int argc, char** argv) try {
-  if (argc != 5) throw std::runtime_error("usage: pld-n5-change-lags scene.pldn keys width frames");
+  if (argc != 5) throw std::runtime_error("usage: pld-n5-change-lags scene.pldn bare-frame-keys.txt width frames");
   const int width = std::stoi(argv[3]), frames = std::stoi(argv[4]);
   if (width != 1920 && width != 3840) throw std::runtime_error("1080p or UHD only");
   std::ifstream keys(argv[2]);
@@ -178,12 +218,14 @@ int main(int argc, char** argv) try {
   std::array<std::shared_ptr<Frame>,17> ring;
   std::string previous;
   ir::Hash digest{};
-  std::cout << "frame,held,draws,prev,keep,tiles,empty,solid";
-  for (int lag : lags) std::cout << ",geo" << lag << ",input" << lag << ",bytes" << lag << ",solidbytes" << lag;
+  std::cout << "frame,held,draws,prev,keep,tiles,empty,solid,visible,vprev,vkeep,gonly,vgonly,raw,live";
+  for (int lag : lags) std::cout << ",geo" << lag << ",input" << lag << ",bytes" << lag << ",solidbytes" << lag
+      << ",list" << lag << ",listwork" << lag << ",geowork" << lag << ",inputwork" << lag << ",bytework" << lag << ",allgeo" << lag;
   std::cout << '\n';
   for (int i = 0; i < frames; ++i) {
     std::string key;
-    if (!(keys >> key)) throw std::runtime_error("missing key");
+    if (!std::getline(keys, key) || key.size() != 64 || key.find_first_not_of("0123456789abcdef") != std::string::npos)
+      throw std::runtime_error("expected one bare lowercase hex frame_key per line, not pld-ir keys JSON");
     auto desc = worker.describe(i, 1, diag);
     if (!desc || diag.has_errors()) throw std::runtime_error("description failed");
     const bool held = i && previous == key;
