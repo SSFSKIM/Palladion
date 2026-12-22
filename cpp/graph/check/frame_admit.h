@@ -38,7 +38,7 @@
 namespace palladion::graph::check {
 
 // The cap on one call's waiting, every round of it (a LoansEnd redo's readmission included): the reclaim step answers
-// a Bound wait in milliseconds under pressure (its idle trim waits reclaimIdleMs, 250 ms), so 10 s is far past any
+// a Bound wait in milliseconds under pressure (its idle trim waits minutes, reclaimIdleMs), so 10 s is far past any
 // legitimate wait and short against any job's timeout.
 inline constexpr std::chrono::milliseconds kAdmissionWait{10'000};
 

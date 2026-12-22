@@ -556,6 +556,7 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
 TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
     DeviceOptions o = budgetOptions();
     o.reclaimThread = false;
+    o.reclaimIdleMs = 0;  // each reclaim below trims
     PLD_GPU_OPEN(d, o);
     const auto table = chargeTable();
     for (const auto& [name, r] : table) {

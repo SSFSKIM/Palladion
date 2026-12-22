@@ -39,8 +39,8 @@ namespace framepool {
 // same chunks and a steady loop makes none.
 inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
 inline constexpr uint64_t kSizesPerDoubling = 8;
-// At an idle point the reclaim step trims each pool (a root's idle chunks; idle staging and kept ranges) to this many
-// bytes, the most recently used staying.
+// Once the device has been idle for DeviceOptions::reclaimIdleMs, the reclaim step trims to this many bytes each root's
+// idle chunks, the most recently used staying, and the idle staging and kept ranges together.
 inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
 // The size of the chunk a part of `bytes` takes, saturating at UINT64_MAX.
 inline uint64_t chunkSize(uint64_t bytes) {

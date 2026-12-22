@@ -385,7 +385,9 @@ TEST(Uploads, AReaderRecordedWhileItsCopyIsQueuedReadsTheNewBytes) {
 TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDevice) {
     const char* on = std::getenv("PALLADION_GPU_FRAME_CHURN");
     if (!on || std::string(on) != "1") GTEST_SKIP() << "a run of its own: PALLADION_GPU_FRAME_CHURN=1 (gpu-frame-churn)";
-    PLD_GPU_OPEN(d, testkit::options());
+    DeviceOptions o = testkit::options();
+    o.reclaimIdleMs = 0;  // the reclaim after each frame trims: heaps are made and freed all through
+    PLD_GPU_OPEN(d, o);
     if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
         GTEST_SKIP() << testkit::executor() << ": the case is Metal's (its command buffers, under validation and without)";
     if (const char* nv = std::getenv("PALLADION_GPU_NO_VALIDATION"); nv && std::string(nv) == "1")

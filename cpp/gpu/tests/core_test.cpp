@@ -11882,6 +11882,26 @@ TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     f.t->completeAll();
 }
 
+namespace {
+uint64_t backendAllocs() {
+    uint64_t n = 0;
+    for (uint64_t k : detail::instruments().backendAllocs) n += k;
+    return n;
+}
+uint64_t backendFrees() {
+    uint64_t n = 0;
+    for (uint64_t k : detail::instruments().backendFrees) n += k;
+    return n;
+}
+template <class P>
+bool within10s(P pred) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!pred() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return pred();
+}
+}  // namespace
+
 TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
     DeviceOptions o;
     o.budgets.frame = 12 * MiB;
@@ -11932,11 +11952,12 @@ TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
     f.t->completeAll();
 }
 
-// Idle chunks are freed only by the reclaim step: never by a count of submissions, and at an idle point (no frame in
-// flight) down to the 16 MiB floor, the most recently used staying.
+// Idle chunks are freed only by the reclaim step: never by a count of submissions, and once nothing has been in flight
+// for the device's idle time (none here) down to the 16 MiB floor, the most recently used staying.
 TEST(FramePool, AnIdleChunkIsFreedOnlyAtAnIdlePointDownToTheFloor) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
+    o.reclaimIdleMs = 0;
     Fixture f(DeviceClass::VulkanCore, o);
     // Eight frames of 4 MiB at once, then none: 32 MiB idle.
     for (int i = 0; i < 8; ++i) frameOf(f, 4 * MiB);
@@ -11964,6 +11985,201 @@ TEST(FramePool, AnIdleChunkIsFreedOnlyAtAnIdlePointDownToTheFloor) {
     EXPECT_EQ(p.idleBytes, 12 * MiB + 5 * KiB);
     EXPECT_EQ(f.t->liveBytes(), p.bytes);
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
+}
+
+// The same trim, unasked, by the device's own thread once the idle time has passed: the pools and the kept ranges to
+// their floors, and not before. Not set, the time is the device class's.
+TEST(FramePool, TheReclaimThreadTrimsAfterTheIdleTimeAndNotBefore) {
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(c);
+        ASSERT_TRUE(f.d().options().reclaimIdleMs);
+        EXPECT_EQ(*f.d().options().reclaimIdleMs, defaultReclaimIdleMs(c)) << className(c);
+    }
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.reclaimIdleMs = 1500;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    for (int i = 0; i < 8; ++i) frameOf(f, 4 * MiB);
+    const auto t0 = std::chrono::steady_clock::now();
+    f.t->completeAll();
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().freed != 0; })) << "nothing was trimmed once the time passed";
+    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(1500)) << "trimmed before its time";
+    EXPECT_TRUE(within10s([&] { return f.t->framePool().idleBytes == 16 * MiB; }));
+    EXPECT_EQ(f.t->framePool().freed, 4u);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
+}
+
+// Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
+// from the frame pool, so the call an owner makes for it takes nothing from the pool.
+TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    for (int i = 0; i < 8; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    ASSERT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+    Budget& derived = f.d().derivedBudget();  // 64 KiB
+    auto held = f.d().product(derived, {{SlotKind::Bytes, 48 * KiB, {}, "a"}}, "held");
+    ASSERT_EQ(held->state(), ProductState::Empty) << held->refusal();
+    auto refused = f.d().product(derived, {{SlotKind::Bytes, 32 * KiB, {}, "a"}}, "refused");
+    ASSERT_EQ(refused->state(), ProductState::Refused);
+    ASSERT_EQ(refused->refused().ticket().obstacle(), RoomObstacle::Budget);
+    int calls = 0;
+    derived.whenRoom(refused->refused().ticket(), [&] { ++calls; });
+    const Reclaimed idle = f.d().reclaim();
+    ASSERT_TRUE(idle);
+    EXPECT_EQ(idle.freed(), 0u) << "a wait on the derived budget cost the frame pool its chunks";
+    EXPECT_EQ(calls, 0);
+    held.reset();  // the wait's own event: its credit
+    EXPECT_EQ(calls, 1);
+    const Reclaimed dropped = f.d().reclaim();
+    ASSERT_TRUE(dropped);
+    EXPECT_EQ(dropped.retiredBytes, 48 * KiB);
+    EXPECT_EQ(dropped.freed(), 48 * KiB) << "more than what was let go";
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+}
+
+// A batch on a device with nothing in flight frees its shortfall and no more: it is a need, not the idle time passing.
+TEST(FramePool, ABatchOnAnIdleDeviceFreesOnlyItsShortfall) {
+    DeviceOptions o;
+    o.budgets.frame = 40 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    for (int i = 0; i < 8; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    ASSERT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+    Reservation r;
+    r.scratch = 16 * MiB, r.noLoan = true;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame || a.refused.never()) << a.what;
+    std::atomic<int> calls{0};
+    f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++calls; });
+    EXPECT_TRUE(within10s([&] { return calls.load() && f.t->framePool().freed >= 2; }))
+        << "the batch's free did not call its waiter";
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    EXPECT_EQ(f.t->framePool().freed, 2u) << "8 MiB short: two chunks of 4 MiB";
+    EXPECT_EQ(f.t->framePool().idleBytes, 24 * MiB);
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_TRUE(retry.frame) << retry.what;
+    retry.frame->release();
+}
+
+// While a wait on the device stands, a reclaim leaves nothing idle anywhere, whatever the idle time and the floor: the
+// frame loop judges a request the device cannot hold only once nothing idle is left (Outstanding), so memory kept
+// beside the ticket would leave that request waiting for ever. The waiter does what the loop does: it asks again, with
+// its lineage, each time its ticket is called. Everything here goes idle after the refusal's own pressure is spent. On
+// a root nothing credits, the ticket stands and asks for it; on a root whose own memory went idle, the credit calls the
+// ticket first, and the refusal of the retry asks. Either way the request ends as it must: never.
+TEST(FramePool, AReclaimBesideADeviceTicketLeavesNothingIdleOnAnyRoot) {
+    for (bool thread : {false, true})
+        for (int on = 0; on < 4; ++on) {
+            DeviceOptions o;
+            o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = 64 * MiB;
+            Fixture f(DeviceClass::VulkanCore, o, thread);
+            Budget* const roots[4] = {&f.d().surfaceBudget(), &f.d().frameBudget(), &f.d().derivedBudget(),
+                                      &f.d().residentBudget()};
+            Budget& root = *roots[on];
+            SCOPED_TRACE(std::string(thread ? "reclaim thread" : "the owner's calls alone") + ", a ticket on '" +
+                         root.name() + "'");
+            std::vector<std::shared_ptr<Frame>> holders;
+            for (int k = 1; k < 4; ++k) {
+                Reservation r;
+                r.scratch = (k == 1 ? 24 : 1) * MiB, r.textures = (k == 1 ? 2 : 0) * MiB;  // past the floor, and under
+                Admission a = f.d().admit(*roots[k], r);
+                ASSERT_TRUE(a.frame) << a.what;
+                holders.push_back(a.frame);
+            }
+            auto staged = f.d().allocate(f.d().residentBudget(), 4 * KiB, "staged");
+            ASSERT_TRUE(f.d().stage(staged)->commit());
+            f.d().flushUploads();  // in flight: its staging is not idle yet
+            auto range = f.d().allocate(f.d().residentBudget(), 8 * KiB, "kept");
+            ASSERT_EQ(range->state(), RangeState::Allocated);
+            f.t->capMemory(f.t->liveBytes());
+            std::atomic<int> calls{0};
+            Refusal last;
+            const auto ask = [&](Lineage lineage) {
+                auto p = f.d().product(root, {{SlotKind::Bytes, 32 * MiB, {}, "p"}}, "p", lineage);
+                EXPECT_EQ(p->state(), ProductState::Refused);
+                last = p->refused();
+                if (last.waits()) root.whenRoom(last.ticket(), [&] { ++calls; });
+            };
+            // Asks again for each call so far, as the loop does on its Room event. Answers whether the wait is over.
+            int answered = 0;
+            const auto retry = [&] {
+                while (last.waits() && answered < calls.load()) ++answered, ask(last.lineage());
+                return !last.waits();
+            };
+            ask({});
+            ASSERT_FALSE(retry()) << "nothing has come back yet, and everything still can";
+            ASSERT_EQ(last.ticket().obstacle(), RoomObstacle::Device);
+            ASSERT_TRUE(f.d().reclaim());  // the refusals' pressure, spent: nothing is idle yet
+            ASSERT_FALSE(retry());
+            range.reset();  // a frame is in flight: kept for reuse
+            f.t->completeAll();
+            staged.reset();
+            for (auto& h : holders) h->release();
+            holders.clear();
+            if (!thread) {
+                const Outstanding before = f.d().outstanding();
+                EXPECT_EQ(before.idleBytes, 28 * MiB) << "three roots' chunks";
+                EXPECT_GT(before.spareRanges, 0u);
+            }
+            EXPECT_TRUE(within10s([&] {
+                if (!thread) EXPECT_TRUE(f.d().reclaim());
+                return retry();
+            })) << "a request the device can never hold still waits";
+            EXPECT_TRUE(last.never());
+            const Outstanding n = f.d().outstanding();
+            EXPECT_EQ(n.idleBytes, 0u);
+            EXPECT_EQ(n.stagingBytes, 0u);
+            EXPECT_EQ(n.spareRanges, 0u);
+            EXPECT_EQ(n.spareBytes, 0u);
+        }
+}
+
+// The frame loop's self-unwind, with the lent chunk past the 16 MiB floor. A unit is lent the pool's one larger chunk,
+// its sibling waits at the bound, and the owner releases the unit and reclaims. Nothing asks for the chunk then, so it
+// stays; the replay, which takes no loan, is refused, and that refusal is the need that frees it, by the reclaim
+// thread or, without one, by the owner's next reclaim.
+TEST(FramePool, AnUnwoundLoansChunkIsFreedForTheReplayThatTakesNone) {
+    for (bool thread : {false, true}) {
+        SCOPED_TRACE(thread ? "reclaim thread" : "the owner's calls alone");
+        DeviceOptions o;
+        o.budgets.frame = 32 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o, thread);
+        ASSERT_NE(frameOf(f, 32 * MiB), 0u);
+        f.t->completeAll();
+        Reservation unit;
+        unit.scratch = 1 * MiB;
+        Admission lent = f.d().admit(f.d().frameBudget(), unit);
+        ASSERT_TRUE(lent.frame) << lent.what;
+        ASSERT_EQ(lent.frame->held(), 32 * MiB) << "the unit was to be lent the larger chunk";
+        const Admission sibling = f.d().admit(f.d().frameBudget(), unit);
+        ASSERT_TRUE(sibling.refused.waits()) << sibling.what;
+        lent.frame->release();
+        lent.frame.reset();
+        const Reclaimed unwound = f.d().reclaim();
+        ASSERT_TRUE(unwound);
+        EXPECT_EQ(unwound.freed(), 0u) << "no need asked for the chunk";
+        EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+        Reservation cold = unit;
+        cold.noLoan = true;
+        const Admission replay = f.d().admit(f.d().frameBudget(), cold);
+        ASSERT_TRUE(replay.refused.waits()) << replay.what;
+        std::atomic<int> calls{0};
+        f.d().frameBudget().whenRoom(replay.refused.ticket(), [&] { ++calls; });
+        if (!thread) {
+            const Reclaimed freed = f.d().reclaim();
+            ASSERT_TRUE(freed);
+            EXPECT_EQ(freed.frameBytes[size_t(FrameKind::Scratch)], 32 * MiB);
+        }
+        EXPECT_TRUE(within10s([&] { return calls.load() >= 1; })) << "the replay's need freed nothing";
+        const Admission first = f.d().admit(f.d().frameBudget(), cold), second = f.d().admit(f.d().frameBudget(), unit);
+        EXPECT_TRUE(first.frame) << first.what;
+        EXPECT_TRUE(second.frame) << second.what;
+        if (first.frame) first.frame->release();
+        if (second.frame) second.frame->release();
+    }
 }
 
 // The device refusing a frame's chunk: nothing is freed on the admitting thread; the admission waits, the reclaim

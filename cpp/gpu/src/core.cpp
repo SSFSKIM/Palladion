@@ -2638,17 +2638,21 @@ public:
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
     void giveChunk(BudgetImpl* root, const Allocation& a, bool fresh = false);
-    // The reclaim step: retired objects freed; at an idle point the pools trimmed to their floors; under a root's
-    // pressure every idle chunk of its pool, and under the device's every pool's and all idle staging, freed (counted).
-    // Called without the lock. What it freed (gpu.h, Reclaimed).
-    Reclaimed reclaimStep(bool idle);
+    // The reclaim step: what is retired freed (a batch's chunks among it); under the device's pressure every pool's
+    // idle chunks, the idle staging and the kept ranges freed (counted); once the device has been idle for its time,
+    // those trimmed to their floors. The one judgement of when to trim, whoever calls. Called without the lock. What it
+    // freed (gpu.h, Reclaimed).
+    Reclaimed reclaimStep();
     bool idleLocked() const { return framesInFlight_ == 0 && subs_.empty(); }
+    std::chrono::steady_clock::time_point trimDueLocked() const {  // of an idle device
+        return idleSince_ + std::chrono::milliseconds(*opts_.reclaimIdleMs);
+    }
     void becameIdle() {
         idleSince_ = std::chrono::steady_clock::now();
         idleStepDone_ = false;
         reclaimCv_.notify_all();
     }
-    bool reclaimWorkLocked() const;  // something the idle step would free
+    bool reclaimWorkLocked() const;  // something the trim would free
     void reclaimLoop();
     FramePoolStats framePool() const override;
     CompletionStats completions() const override;
@@ -2773,7 +2777,7 @@ public:
     uint32_t framesInFlight_ = 0;
     std::chrono::steady_clock::time_point idleSince_ = std::chrono::steady_clock::now();
     bool pressure_ = false, stopping_ = false;
-    bool idleStepDone_ = false;  // the reclaim step has run in the current idle period
+    bool idleStepDone_ = false;  // the pools have been trimmed in the current idle period
     uint64_t lastDeliveredAtNs_ = 0;  // when the last delivery (its hooks and waiters) was over: Instruments
     uint64_t reclaimRuns_ = 0, pressureFrees_ = 0, idleFrees_ = 0;
     std::condition_variable_any reclaimCv_;
@@ -5453,6 +5457,7 @@ bool ListImpl::end() {
 DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, DeviceFacts f, DeviceClass c)
     : backend_(std::move(b)), opts_(o), facts_(std::move(f)), class_(c), api_(apiOf(c)) {
     backend_->core = this;
+    if (!opts_.reclaimIdleMs) opts_.reclaimIdleMs = defaultReclaimIdleMs(c);
     // The default total is a fraction of what the device reports: a half for frames, an eighth each for the rest.
     const uint64_t total = facts_.limits.memoryBudget ? facts_.limits.memoryBudget : (uint64_t(4) << 30);
     auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
@@ -5848,7 +5853,7 @@ static_assert(size_t(MemKind::Scratch) == size_t(FrameKind::Scratch) &&
                   size_t(MemKind::Textures) == size_t(FrameKind::Textures) && kFrameKinds == 4,
               "a frame pool's chunk's MemKind indexes Reclaimed::frameBytes");
 
-Reclaimed DeviceImpl::reclaimStep(bool idle) {
+Reclaimed DeviceImpl::reclaimStep() {
     RoleScope role_(Role::Reclaiming);
     Reclaimed out;
     out.allowed = true;
@@ -5858,12 +5863,12 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
     // kept; the rest of the retire list as retired.
     enum class From : uint8_t { Retired, Kept };
     std::vector<From> from;
-    bool pressureStep = false;
+    bool pressureStep = false, trim = false;
     Deferred d;
     {
         DeviceLock l(m_);
         const bool pressure = std::exchange(pressure_, false);  // the device's: every pool's, spent by this step
-        idle = idle && idleLocked();
+        trim = idleLocked() && std::chrono::steady_clock::now() >= trimDueLocked();
         poolRetired_ = false;
         // What the backend still holds stays (Retired::after) until its serial is delivered: one pass, which also finds
         // the next serial a held entry waits for (the delivery that reaches it marks the list due again).
@@ -5879,11 +5884,11 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
             todo.push_back(r), from.push_back(From::Retired);
         }
         retired_.swap(stay);
-        // Idle chunks: every one under the device's pressure, at an idle point those beyond the floor (the most
-        // recently used stay). Nothing is protected (gpu.h, "Release", "Room").
+        // Idle chunks: every one under the device's pressure, at the trim those beyond the floor (the most recently
+        // used stay). Nothing is protected (gpu.h, "Release", "Room").
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
             FramePool& p = b->pool;
-            if (!pressure && !idle) continue;
+            if (!pressure && !trim) continue;
             uint64_t kept = 0;
             for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
                 const Allocation a = c.alloc;
@@ -5902,9 +5907,9 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
                 todo.push_back(chunk), from.push_back(From::Retired);
             }
         }
-        // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor at an idle point
-        // (a root's mark is no reason: they are no pool's, and freeing them lifts no bound).
-        if (pressure || idle) {
+        // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor with the pools (a
+        // root's mark is no reason: they are no pool's, and freeing them lifts no bound).
+        if (pressure || trim) {
             uint64_t kept = 0;
             for (auto it = spare_.begin(); it != spare_.end();) {
                 const Allocation a = it->second;
@@ -5966,7 +5971,7 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
         }
         (pressureStep ? pressureFrees_ : idleFrees_) += freed;
         ++reclaimRuns_;
-        if (idle) idleStepDone_ = true;
+        if (trim) idleStepDone_ = true;
         // Device memory came back where the backend released it; a pool's held count fell (decide() answers both).
         if (freed) m_.changed();
         noteReleases();
@@ -5981,28 +5986,19 @@ void DeviceImpl::reclaimLoop() {
     DeviceUniqueLock l(m_);
     while (!stopping_) {
         // A held free that is due runs now, idle or not; a root's held mark only when something under it is idle (a
-        // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread).
-        if (pressure_ || dueHeldLocked() || poolRetired_) {
-            // A due free alone is no idle point: the pools' trim to their floors waits for the idle time, as below.
-            const bool idle = idleLocked() && (pressure_ || poolRetired_ ||
-                                               std::chrono::steady_clock::now() >=
-                                                   idleSince_ + std::chrono::milliseconds(opts_.reclaimIdleMs));
+        // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread). None of these
+        // is a reason to trim: the step judges the idle time itself.
+        const bool trimmable = idleLocked() && (!idleStepDone_ || reclaimWorkLocked());
+        if (pressure_ || dueHeldLocked() || poolRetired_ ||
+            (trimmable && std::chrono::steady_clock::now() >= trimDueLocked())) {
             l.unlock();
             l.runTaken();
-            reclaimStep(idle);
+            reclaimStep();
             l.lock();
             continue;
         }
-        if (idleLocked() && (!idleStepDone_ || reclaimWorkLocked())) {
-            const auto due = idleSince_ + std::chrono::milliseconds(opts_.reclaimIdleMs);
-            if (std::chrono::steady_clock::now() >= due) {
-                l.unlock();
-                l.runTaken();
-                reclaimStep(true);
-                l.lock();
-                continue;
-            }
-            l.waitUntil(reclaimCv_, due);
+        if (trimmable) {
+            l.waitUntil(reclaimCv_, trimDueLocked());
             continue;
         }
         l.waitOn(reclaimCv_);
@@ -6039,12 +6035,7 @@ Reclaimed DeviceImpl::reclaim() {
                             "Device::reclaim called on a thread that is recording, committing, submitting or delivering"));
         return {};
     }
-    bool idle;
-    {
-        DeviceLock l(m_);
-        idle = idleLocked();
-    }
-    return reclaimStep(idle);
+    return reclaimStep();
 }
 
 FramePoolStats DeviceImpl::framePool() const {
