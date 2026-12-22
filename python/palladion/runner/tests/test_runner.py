@@ -96,6 +96,15 @@ def test_typesetting_past_its_bound_ends_the_build_and_names_the_equation(tmp_pa
 
 
 @needs_daemon
+@pytest.mark.parametrize("limit", ["0", "-1", "nan", "inf", "ten"])
+def test_a_build_limit_that_is_no_duration_is_refused_before_the_job(tmp_path, runtime, capsys, monkeypatch, limit):
+    monkeypatch.setenv("PALLADION_BUILD_LIMIT", limit)
+    status = runner.run(scene("a"), ["--build", "--out", str(tmp_path / "out")], script=tmp_path / "probe.py")
+    err = capsys.readouterr().err
+    assert status == runner.EXIT_DAEMON and "PALLADION_BUILD_LIMIT" in err and "killed" not in err
+
+
+@needs_daemon
 def test_build_error_names_the_line(tmp_path, runtime, capsys):
     out = tmp_path / "out"
     status = runner.run(scene("x + \\text{\u4e2d}"), ["--out", str(out)], script=tmp_path / "probe.py")

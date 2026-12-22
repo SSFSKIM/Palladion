@@ -362,22 +362,24 @@ TEST(TypesetCall, ABatchWritesEachTextFromItsOwnArena) {
   }
 }
 
-// A library that never ends on one source: the job is reported for while the call still runs, by the
-// name of the node that does not end, and not for its neighbours.
+// A library that ends only once the report is made, and says what it is setting: the node is named
+// with its source, and the stage goes no further, though the call has returned after all.
 std::atomic<bool> g_release{false};
-std::int32_t hangs_on_hang(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
-  for (std::size_t i = 0; i < count; ++i)
-    while (std::string_view(requests[i].source.ptr, requests[i].source.len) == "hang" && !g_release)
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+std::int32_t held(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
+  while (!g_release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   return pld_typeset_batch(requests, count, out);
 }
+std::size_t the_second(const PldTsRequest*, std::uint32_t* indices, std::size_t) {
+  indices[0] = 1;
+  return 1;
+}
 
-TEST(TypesetCall, ACallThatDoesNotEndIsReportedByTheNodeItIsStuckOn) {
-  ::setenv("PALLADION_TYPESET_LIMIT", "0.2", 1);
+TEST(TypesetCall, ACallThatDoesNotEndIsReportedByWhatItIsSettingAndItsStageStops) {
+  ::setenv("PALLADION_TYPESET_LIMIT", "0.05", 1);
   g_release = false;
-  detail::set_typeset_call(&hangs_on_hang);
+  detail::set_typeset_call(&held, &the_second);
   et::Package p;
-  text(p, true, "a", 1), text(p, true, "hang", 1), text(p, true, "b", 1);
+  text(p, true, "a", 1), text(p, true, "x^2", 1), text(p, true, "b", 1);
   ir::Diagnostics d;
   std::optional<ir::PackageBuild> build = ir::PackageBuild::from_wire(p.wire(), d);
   ASSERT_TRUE(build);
@@ -388,21 +390,20 @@ TEST(TypesetCall, ACallThatDoesNotEndIsReportedByTheNodeItIsStuckOn) {
   };
   {
     const detail::HangReport hang(&report);
-    EXPECT_TRUE(jobs::typeset_stage(*build, d));
+    EXPECT_THROW(jobs::typeset_stage(*build, d), std::runtime_error);
   }
-  EXPECT_NE(said.find("did not end within 0.2 s"), std::string::npos) << said;
-  EXPECT_NE(said.find("hang"), std::string::npos) << said;
-  EXPECT_EQ(said.find(";"), std::string::npos) << "only the one that hangs: " << said;
+  EXPECT_NE(said.find("did not end within 0.05 s"), std::string::npos) << said;
+  EXPECT_NE(said.find("x^2"), std::string::npos) << said;
+  EXPECT_EQ(said.find(";"), std::string::npos) << "only the one it is setting: " << said;
 
-  // One that ends in time is reported by nobody, and outside a report nothing is bounded.
+  // One that ends in time is reported by nobody.
   detail::set_typeset_call(nullptr);
   said.clear();
   std::optional<ir::PackageBuild> again = ir::PackageBuild::from_wire(p.wire(), d);
-  ::setenv("PALLADION_TYPESET_LIMIT", "60", 1);
+  ::unsetenv("PALLADION_TYPESET_LIMIT");
   {
     const detail::HangReport hang(&report);
     EXPECT_TRUE(jobs::typeset_stage(*again, d));
   }
   EXPECT_EQ(said, "");
-  ::unsetenv("PALLADION_TYPESET_LIMIT");
 }

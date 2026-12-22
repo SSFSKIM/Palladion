@@ -3,10 +3,12 @@
 #include "palladion_typeset.h"
 
 #include <gtest/gtest.h>
+#include <atomic>
 
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -284,6 +286,34 @@ TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {
     }
   }
   EXPECT_EQ(leaves_read, 5u);
+  pld_typeset_free(out);
+}
+
+// What a call is setting, asked from another thread: the long equation, by its index in the call,
+// past a request the library refuses; and nothing once the call has returned.
+TEST(TypesetC, ARunningCallSaysWhatItIsSetting) {
+  std::string sum = "a";
+  for (int i = 0; i < 4000; ++i) sum += "+\\frac{a}{b}";
+  PldTsRequest r[3] = {};
+  r[0].kind = 99;
+  r[1].kind = r[2].kind = PLD_TS_MATH;
+  r[1].source = str("x");
+  r[2].source = str(sum);
+  std::atomic<bool> returned{false};
+  PldTsResults* out = nullptr;
+  std::thread call([&] {
+    EXPECT_EQ(pld_typeset_batch(r, 3, &out), PLD_TS_OK);
+    returned = true;
+  });
+  bool seen = false;
+  while (!returned && !seen) {
+    uint32_t setting[2] = {};
+    const size_t n = pld_typeset_running(r, setting, 2);
+    seen = n > 0 && setting[n > 1 ? 1 : 0] == 2;
+  }
+  call.join();
+  EXPECT_TRUE(seen);
+  EXPECT_EQ(pld_typeset_running(r, nullptr, 0), 0u);
   pld_typeset_free(out);
 }
 

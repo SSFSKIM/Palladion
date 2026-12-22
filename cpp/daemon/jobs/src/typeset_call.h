@@ -20,14 +20,16 @@ namespace palladion::daemon::jobs::detail {
 using RequestName = std::function<std::string(std::size_t i)>;
 
 /// pld_typeset, counted. Typst has no time budget and cannot be stopped, so inside a HangReport a call
-/// that runs past its bound is reported, naming the requests that do not end, while it still runs.
+/// that runs past its bound is reported, naming what it is setting, while it still runs; should it
+/// return after that, typeset throws, since the job has been answered for.
 /// The bound is 60 s for each 64 requests or part of them, or $PALLADION_TYPESET_LIMIT seconds a call.
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out,
                      const RequestName& name = {});
 
-/// For tests: what stands in for the library's entry point; null restores it.
+/// For tests: what stands in for the library's two entry points here; null restores each.
 using TypesetCall = std::int32_t (*)(const PldTsRequest*, std::size_t, PldTsResults**);
-void set_typeset_call(TypesetCall call);
+using TypesetRunning = std::size_t (*)(const PldTsRequest*, std::uint32_t*, std::size_t);
+void set_typeset_call(TypesetCall call, TypesetRunning running = nullptr);
 
 /// Owns one call's result arena.
 struct Arena {

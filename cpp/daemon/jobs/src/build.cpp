@@ -22,6 +22,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -53,6 +54,7 @@ std::int32_t library_call(const PldTsRequest* requests, std::size_t count, PldTs
   return pld_typeset_batch(requests, count, out);
 }
 std::atomic<TypesetCall> g_call{&library_call};
+std::atomic<TypesetRunning> g_running{&pld_typeset_running};
 thread_local const std::function<void(std::string)>* t_hang_report = nullptr;
 
 std::chrono::duration<double> call_limit(std::size_t count) {
@@ -61,62 +63,48 @@ std::chrono::duration<double> call_limit(std::size_t count) {
   return std::chrono::seconds(60) * double((count + 63) / 64);
 }
 
-// Watches one call from a thread of its own. The requests belong to the caller, who waits here for
-// that thread before it returns, so nothing outlives them: a call that never returns keeps them.
+// Watches one call from a thread of its own. The requests belong to the caller, whose finish() waits
+// for that thread, so nothing outlives them: a call that never returns keeps them.
 class CallWatch {
  public:
   CallWatch(const PldTsRequest* requests, std::size_t count, const RequestName& name,
             const std::function<void(std::string)>& report)
       : requests_(requests), count_(count), name_(name), report_(report), thread_([this] { watch(); }) {}
-  ~CallWatch() {
+  ~CallWatch() { finish(); }
+
+  // The call has returned. True when it was reported first: the job has then been answered for.
+  bool finish() {
     {
       const std::lock_guard lock(m_);
       returned_ = true;
     }
     cv_.notify_all();
-    thread_.join();
+    if (thread_.joinable()) thread_.join();
+    return reported_;
   }
 
  private:
   void watch() {
     const std::chrono::duration<double> limit = call_limit(count_);
-    std::unique_lock lock(m_);
-    if (cv_.wait_for(lock, limit, [&] { return returned_; })) return;
-    // Which of them it is, the library does not say: each is asked again alone, and those that
-    // end have their answers in its memo by now.
-    std::vector<std::atomic<bool>> ended(count_);
-    std::atomic<std::size_t> next{0};
-    std::atomic<bool> enough{false};
-    lock.unlock();
-    std::vector<std::thread> asking;
-    for (std::size_t k = 0; k < std::min<std::size_t>(count_, 8); ++k)
-      asking.emplace_back([&] {
-        for (std::size_t i; !enough && (i = next.fetch_add(1)) < count_;) {
-          Arena alone;
-          g_call.load()(&requests_[i], 1, &alone.r);
-          ended[i] = true;
-        }
-      });
-    lock.lock();
-    const bool slow = cv_.wait_for(lock, std::min<std::chrono::duration<double>>(limit, std::chrono::seconds(10)),
-                                   [&] { return returned_; });
-    enough = true;
-    lock.unlock();
-    if (!slow) report_(message(limit, ended, std::min(next.load(), count_)));
-    for (std::thread& t : asking) t.join();
+    {
+      std::unique_lock lock(m_);
+      if (cv_.wait_for(lock, limit, [&] { return returned_; })) return;
+      reported_ = true;  // decided here: a return from now on is too late (finish)
+    }
+    report_(message(limit));
   }
 
-  std::string message(std::chrono::duration<double> limit, const std::vector<std::atomic<bool>>& ended,
-                      std::size_t asked) const {
-    std::string which;
-    std::size_t open = 0;
-    for (std::size_t i = 0; i < asked; ++i)
-      if (!ended[i] && ++open <= 3) which += (which.empty() ? "" : "; ") + describe(i);
+  std::string message(std::chrono::duration<double> limit) const {
+    std::array<std::uint32_t, 3> setting{};
+    const std::size_t n = g_running.load()(requests_, setting.data(), setting.size());
     char seconds[32];
     std::snprintf(seconds, sizeof seconds, "%g", limit.count());
-    std::string s = std::string("typesetting did not end within ") + seconds + " s (PALLADION_TYPESET_LIMIT), and only stopping the daemon ends it. ";
-    if (open == 0) return s + "It was setting " + std::to_string(count_) + " requests, the first " + describe(0);
-    return s + "Not ending: " + which + (open > 3 ? "; and " + std::to_string(open - 3) + " more" : "");
+    std::string s = std::string("typesetting did not end within ") + seconds +
+                    " s (PALLADION_TYPESET_LIMIT), and only stopping the daemon ends it. ";
+    if (n == 0) return s + "It was given " + std::to_string(count_) + " requests, the first " + describe(0);
+    s += "It was setting ";
+    for (std::size_t i = 0; i < std::min(n, setting.size()); ++i) s += (i ? "; " : "") + describe(setting[i]);
+    return n > setting.size() ? s + "; and " + std::to_string(n - setting.size()) + " more" : s;
   }
 
   std::string describe(std::size_t i) const {
@@ -136,6 +124,7 @@ class CallWatch {
   std::mutex m_;
   std::condition_variable cv_;
   bool returned_ = false;
+  bool reported_ = false;
   std::thread thread_;  // last: it reads the members above
 };
 }  // namespace
@@ -143,15 +132,21 @@ class CallWatch {
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out, const RequestName& name) {
   g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
   ++t_typeset_calls;
-  std::optional<CallWatch> watch;
-  if (t_hang_report && count > 0) watch.emplace(requests, count, name, *t_hang_report);
-  return g_call.load()(requests, count, out);
+  if (!t_hang_report || count == 0) return g_call.load()(requests, count, out);
+  CallWatch watch(requests, count, name, *t_hang_report);
+  const std::int32_t status = g_call.load()(requests, count, out);
+  // Its client has been told that the job failed: it goes no further, and publishes nothing.
+  if (watch.finish()) throw std::runtime_error("typesetting ended after it was reported as not ending");
+  return status;
 }
 
 HangReport::HangReport(const std::function<void(std::string)>* report) : before_(t_hang_report) { t_hang_report = report; }
 HangReport::~HangReport() { t_hang_report = before_; }
 
-void set_typeset_call(TypesetCall call) { g_call = call ? call : &library_call; }
+void set_typeset_call(TypesetCall call, TypesetRunning running) {
+  g_call = call ? call : &library_call;
+  g_running = running ? running : &pld_typeset_running;
+}
 
 const ir::DiagnosticCode& code_of(std::int32_t status) {
   switch (status) {
