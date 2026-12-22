@@ -1,0 +1,25 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "linearity_native.pldn",
+      "blob": "sha256:45e186677c4e81c9d7282cfd925e0e729531087bd4f1da66ebbcfe51f7578c77",
+      "size": 494056
+    },
+    {
+      "name": "recap_native.pldn",
+      "blob": "sha256:21284f38c2d8f6746e6ec7a7f0e9048391af200ee661783b3674486fd46cdf33",
+      "size": 935040
+    },
+    {
+      "name": "projectile_native.pldn",
+      "blob": "sha256:c12f192a44b687555eba9d4b0815ccf52125284e0bb60b366828861f511b7d1d",
+      "size": 793664
+    },
+    {
+      "name": "illustration.pldn",
+      "blob": "sha256:bdaab177209c3117d92e19ab4697d562b9aef8962bce8aa8579e1317856b95d5",
+      "size": 840856
+    }
+  ]
+}

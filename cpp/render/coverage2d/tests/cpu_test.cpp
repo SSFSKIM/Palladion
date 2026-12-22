@@ -178,6 +178,36 @@ TEST(CoverageCpu, ClearDrawsKeepTheirSlotsWithoutReadingPaths) {
   for (size_t t = 0; t < step.view().index.size(); ++t) EXPECT_EQ(step.view().index[t].key, plain.view().index[t].key);
 }
 
+// Without keys the picture is the same and the step says so: two such
+// frames' equal, empty keys must never pass for a match.
+TEST(CoverageCpu, KeysAreOnlyWrittenOnRequest) {
+  auto a = shape(), b = shape(6);
+  b.transform[4] = 9;
+  DescriptionBuilder db;
+  View view;
+  view.frame_size = {40, 40};
+  db.view(view);
+  db.overlay_step({a, b});
+  auto f = db.finish();
+  CpuExecutor worker(2);
+  CpuFrame keyed(f, 80, 80), plain(f, 80, 80, {}, .05f, Keys::Skip);
+  CpuProfile profile;
+  const auto& k = keyed.sizes(0, worker);
+  const auto& p = plain.sizes(0, worker, &profile);
+  EXPECT_TRUE(k.keyed());
+  EXPECT_FALSE(p.keyed());
+  EXPECT_EQ(profile.key_replay_ns, 0u);
+  compare(k, *f, 0);
+  ASSERT_EQ(k.view().index.size(), p.view().index.size());
+  for (size_t t = 0; t < p.view().index.size(); ++t) {
+    EXPECT_EQ(p.view().index[t].key, Key{});
+    EXPECT_NE(k.view().index[t].key, Key{});
+    EXPECT_TRUE(std::ranges::equal(p.view().tile(t), k.view().tile(t))) << t;
+  }
+  EXPECT_EQ(p.finish().pixels, k.finish().pixels);
+  EXPECT_EQ(p.finish().entity, k.finish().entity);
+}
+
 // Same tile count in another shape, then back: positions, not counts,
 // name the empty tiles, and no list of an earlier frame survives.
 TEST(CoverageCpu, OneWorkerAcrossFrameSizes) {

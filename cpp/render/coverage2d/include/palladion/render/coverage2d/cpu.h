@@ -9,6 +9,10 @@
 
 namespace palladion::render::coverage2d {
 
+// Tile keys serve only a later lookup, and cost a few percent. Skip them
+// for a frame nobody will pin or look up.
+enum class Keys { Write, Skip };
+
 struct CpuBytes {
   size_t index, words, paint;
 };
@@ -19,6 +23,9 @@ class CpuStep {
   Coverage view() const && = delete;
   std::span<const Paint> paints() const & { return paints_; }
   std::span<const Paint> paints() const && = delete;
+  // False: every key is zero, so they equal any other keyless frame's.
+  // Never look up in, or from, such a step.
+  bool keyed() const { return keyed_; }
   CpuBytes bytes() const;
   // One copy in cpu, from the result retained in sizes. A zero-byte
   // stream may have a nonempty sentinel, which remains untouched.
@@ -29,6 +36,7 @@ class CpuStep {
   friend class CpuExecutor;
   friend class CpuFrame;
   int width_ = 0, height_ = 0;
+  bool keyed_ = true;
   std::vector<Index> index_;
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
@@ -54,14 +62,14 @@ using CpuResources = std::function<std::span<const uint8_t>(const ir::Hash&)>;
 // builds. A tile task is not an interruption point of the calling sizes.
 struct CpuProfile {
   uint64_t geometry_ns, lists_ns, tiles_ns, pack_ns;
-  uint64_t key_replay_ns;  // wall time to recompute the busy tiles' keys from finished lists; in no phase above
+  uint64_t key_replay_ns;  // wall time to recompute the busy tiles' keys from finished lists; in no phase above, 0 without keys
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
-           float tolerance = .05f);
+           float tolerance = .05f, Keys keys = Keys::Write);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;

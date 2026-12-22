@@ -474,11 +474,12 @@ struct CpuExecutor::Impl {
     return key;
   }
 
-  void coverage(int ti, int TX, int W, int H, const Key& seed, Scratch& s, Index& index) {
+  // seed: null without keys
+  void coverage(int ti, int TX, int W, int H, const Key* seed, Scratch& s, Index& index) {
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
     const auto entries = surviving(ti, TX);
-    index.key = tile_key(seed, tx, ty, entries);
+    if (seed) index.key = tile_key(*seed, tx, ty, entries);
     // the in-frame pixels of the tile, per row
     const int wcols = std::min(kTile, W - tx * kTile), hrows = std::min(kTile, H - ty * kTile);
     const uint16_t colmask = uint16_t((1u << wcols) - 1);
@@ -1145,19 +1146,22 @@ struct CpuExecutor::Impl {
       profile->tile_ns.assign(NT, 0);
       start = Clock::now();
     }
-    const Key seed = frame_seed(W, H, tolerance, sxq, syq, pos);
+    const bool keyed = out.keyed_;
+    const Key seed = keyed ? frame_seed(W, H, tolerance, sxq, syq, pos) : Key{};
     out.index_.resize(NT);
     owner.resize(NT);
     for (auto& s : scratch) s.region.clear();
-    size_empty_keys(TX, TY);
-    for (size_t t = 0; t < NT; ++t)  // coverage writes the busy tiles' own
-      for (size_t l = 0; l < seed.size(); ++l) out.index_[t].key[l] = seed[l] + empty_keys[t][l];
+    if (keyed) {
+      size_empty_keys(TX, TY);
+      for (size_t t = 0; t < NT; ++t)  // coverage writes the busy tiles' own
+        for (size_t l = 0; l < seed.size(); ++l) out.index_[t].key[l] = seed[l] + empty_keys[t][l];
+    }
     pool.parallel_for(int(busy), [&](int k, int tid) {
       int t = order[k];
       owner[t] = tid;
       Clock::time_point tile;
       if (profile) tile = Clock::now();
-      coverage(t, TX, W, H, seed, scratch[tid], out.index_[t]);
+      coverage(t, TX, W, H, keyed ? &seed : nullptr, scratch[tid], out.index_[t]);
       if (profile) profile->tile_ns[t] = nanos(tile);
     });
 
@@ -1190,6 +1194,8 @@ struct CpuExecutor::Impl {
     if (profile) {
       profile->pack_ns = nanos(start);
       start = Clock::now();
+      profile->key_replay_ns = 0;
+      if (!keyed) return;
       pool.parallel_for(int(busy), [&](int k, int) {  // coverage's own schedule
         const int t = order[k];
         if (tile_key(seed, t % TX, t / TX, surviving(t, TX)) != out.index_[t].key)
@@ -1212,19 +1218,21 @@ struct CpuFrame::Impl {
   std::shared_ptr<const scene::FrameDescription> frame;
   int width, height;
   float tolerance;
+  Keys keys;
   CpuResources resources;
   std::unique_ptr<Slot[]> steps;
   std::atomic<size_t> retained{0};
 };
 
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
-                   CpuResources resources, float tolerance) : impl_(std::make_unique<Impl>()) {
+                   CpuResources resources, float tolerance, Keys keys) : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
   impl_->frame = std::move(f);
   impl_->width = width;
   impl_->height = height;
   impl_->tolerance = tolerance;
+  impl_->keys = keys;
   impl_->resources = std::move(resources);
 }
 
@@ -1237,6 +1245,7 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
   auto& slot = f.steps[step];
   std::call_once(slot.once, [&] {
     CpuStep value;
+    value.keyed_ = f.keys == Keys::Write;
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources, value, profile);
     f.retained += value.index_.capacity()*sizeof(Index) + size_t(value.word_count_)*sizeof(uint32_t)
                   + value.paints_.capacity()*sizeof(Paint);

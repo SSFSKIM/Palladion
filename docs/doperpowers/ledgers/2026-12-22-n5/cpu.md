@@ -97,3 +97,21 @@ prototype at both frames and scales. On 16 threads it is 1.22 to 1.43, 0.06 to 0
 That remainder is mostly wake-up: the prototype's team spins for 2 ms after each call, which P does
 not copy because it takes cores from other loop workers. Eight workers are within about 0.03 to
 0.07 ms of 16 there, so a small frame gains little from a wide team.
+
+## Keys, and the case for reuse
+
+`CpuFrame(..., Keys::Skip)` writes no tile key. Only a later lookup needs one, and the first cost
+run put them at 3 to 7% of coverage. A step built that way answers false to `keyed()`: all its keys
+are zero, so they equal any other such step's, and nothing may look up in it or from it. The
+default still writes them. `n5-cpu-cost` rows carry both (`sizes_ns`, `keyless_ns`).
+
+`n5-cpu-pairs` answers whether tile reuse is worth building on the CPU. It opens the packages of
+three animated videos and one illustration, describes frames i−1 and i as the loop would (strokes,
+resources, one shutter step, 1080p), and builds i on one thread after i−1. The frames are the
+median and 90th percentile by `segments × tiles` among those that differ from the one before.
+
+* `check` runs first: keys, records, Y5 and ids of both frames equal F's, reached through the
+  snapshot and the display list. All 14 frames passed on x86.
+* `same_key_tile_ns / tile_sum_ns` is the share of tile time in tiles whose key the frame before
+  already holds. It bounds the saving. A hit still pays for geometry, lists, its key and a copy.
+* `whole_frame_same=1` marks a frame where every key matches, so one lookup could serve it all.
