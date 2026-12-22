@@ -71,6 +71,9 @@ def check_recycling(refs, views):
     for arm, row in refs.items():
         if not arm.startswith("regions") or views == 1 or row["recycled_views"] == [views, views]:
             continue
+        # A fold that reads several steps' views at once has nothing to reuse between them.
+        if row["recycled_views"] == [0, 0] and (row["recycling_declined"] or "").startswith("a group of "):
+            continue
         raise ValueError(f"{arm} recycled {row['recycled_views']} of {views} views a frame (fewest, most): "
                          f"{row['recycling_declined'] or 'no view is made in the unit that holds the output'}")
 
