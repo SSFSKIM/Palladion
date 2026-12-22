@@ -76,9 +76,9 @@ inline void install(graph::Registry& target, graph::Registry& source, char arm) 
         if (auto* e = c.open()) e->end();
         return;
       }
-      auto original = c;
-      --original.template_index;
-      record_view(original, false, 8, arm == 'I');
+      --c.template_index;
+      record_view(c, false, 8, arm == 'I');
+      ++c.template_index;
     };
   }
   std::string why;

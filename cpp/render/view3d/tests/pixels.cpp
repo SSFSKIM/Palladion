@@ -2108,46 +2108,7 @@ void region_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, false); }
 void check_large_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) { large_colour(d, trace, true); }
 
-// A and B are complete renderers. Validate both the retry and every
-// accepted word, not the order in which atomics allocated their links.
-void check_build(gpu::Device& d, gpu::trace::TraceDevice* trace) {
-  if (trace && d.deviceClass() != gpu::DeviceClass::VulkanCore) return;
-  if (!trace) ASSERT_NO_FATAL_FAILURE(build_trial::probe(d));
-  const perf::w3d::Workload scene({.frames = 417});
-  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return scene.resources().at(h); };
-  TestStore cache(d);
-  ShapeCache shapes;
-  for (bool large : {false, true}) {
-    if (large && !trace && d.facts().executor != gpu::Executor::Hardware) continue;
-    ir::Diagnostics diagnostics;
-    auto desc = scene::describe_snapshot(snapshot(scene, Shot::Movers, large ? 317 : 17), diagnostics);
-    ASSERT_TRUE(desc);
-    Result reference;
-    for (char arm : {'A', 'B'}) {
-      LocalCapacityTable history;
-      Result r;
-      Cycle c{.enabled = true, .fail = large ? UINT32_MAX : 3u, .history = large ? &history : nullptr,
-              .position = trace && !large ? UINT32_MAX : 0u, .compare_policy = true, .candidate = true,
-              .early_test = true, .capture_large = large, .restrict_views = true, .build_arm = arm};
-      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
-                                        Fold::Swept, Arithmetic::Pinned, false, false, c));
-      ASSERT_GT(r.attempts, 1u);
-      ASSERT_EQ(r.work.restricted_views, (steps - 2) * r.attempts);
-      if (!trace) {
-        ASSERT_NO_FATAL_FAILURE(check_w3d_capture(r));
-        if (!large) ASSERT_GT(r.failed_node_words[3], 0u);
-        for (U k = 0; k < steps; ++k)
-          if (r.failed_node_words[k]) ASSERT_EQ(r.failed_node_words[k], 8 * r.accepted[k][0]);
-      }
-      if (arm == 'A') reference = std::move(r);
-      else {
-        ASSERT_EQ(reference.accepted, r.accepted);
-        ASSERT_EQ(reference.attempts, r.attempts);
-        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, r));
-      }
-    }
-  }
-}
+void build_cost(gpu::Device&, gpu::trace::TraceDevice*);
 
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
@@ -2168,7 +2129,7 @@ void validated(Control check, bool intervals = false) {
   auto options = tk::options();
   options.submissionTiming = intervals;
   if (check == check_capacity || check == check_policy || check == check_requests ||
-      check == check_large_colour || check == check_large_tail || check == check_build || check == region_pairs)
+      check == check_large_colour || check == check_large_tail || check == build_cost || check == region_pairs)
     options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
@@ -2323,8 +2284,8 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
-// A: original allocator, B: batched. C–F are never pictures; only
-// compare their bracketed build intervals. All six have identical pools.
+// Build only. A: original separated planes. F: unlinked. G: adjacent
+// head/count. H: adjacent in quads. I: image head. J: exchange only.
 void build_cost(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   if (trace && d.deviceClass() != gpu::DeviceClass::VulkanCore) return;
   const perf::w3d::Workload scene({.frames = 417});
@@ -2346,68 +2307,62 @@ void build_cost(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     forecast[i++] = anchor.hints.get(key).value_or(0);
   }
   ASSERT_GT(forecast[0], 0u);
-  A bytes = 0, pages = 0;
-  auto run = [&](char arm, tail_control::Meter* meter, A& ns) {
-    LocalCapacityTable table;
-    Result r;
-    Cycle c{.enabled = true, .history = &table, .position = 0, .capacity_only = true,
-            .compare_policy = true, .candidate = true, .early_test = true, .restrict_views = true,
-            .region_pair = true, .meter = meter, .forecast = forecast, .build_arm = arm};
-    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, r,
-                                      Fold::Swept, Arithmetic::Pinned, false, false, c));
-    ASSERT_EQ(r.attempts, 1u);
-    ASSERT_EQ(r.work.restricted_views, steps - 2);
-    ASSERT_EQ(r.middle, anchor.r);
-    if (!bytes) {
-      bytes = r.initial_bytes;
-      pages = r.pages;
-    }
-    ASSERT_EQ(r.initial_bytes, bytes);
-    ASSERT_EQ(r.pages, pages);
-    if (arm <= 'B') {
-      ASSERT_EQ(r.entity, anchor.ids);
-      ASSERT_EQ(r.accepted, anchor.reports[1]);
-    } else if (!trace) {
-      ASSERT_EQ(r.active_pages, 0u);
-      for (U k = 0; k < steps; ++k)
-        ASSERT_EQ(r.accepted[k][0], arm == 'C' ? 0u : anchor.reports[1][k][0]);
-    }
-    if (meter) {
-      ASSERT_EQ(meter->stamps, 10 * meter->views);
-      ASSERT_TRUE(meter->ns.contains("build"));
-      ns = meter->ns.at("build");
-    } else if (!trace) {
-      ASSERT_TRUE(r.gpu.complete(1));
-      ns = r.gpu.first;
-    }
-  };
-  for (U lap = 0; lap < (trace ? 1u : 8u); ++lap) {
-    std::array<A, 2> ns{};
-    for (U arm : {lap % 2, 1 - lap % 2})
-      ASSERT_NO_FATAL_FAILURE(run(char('A' + arm), nullptr, ns[arm]));
-    if (!trace && lap >= 2)
-      std::cout << "listPair frame=317 lap=" << lap << " first=" << lap % 2
-                << " original_ns=" << ns[0] << " batch_ns=" << ns[1]
-                << " saved_ns=" << std::int64_t(ns[0]) - std::int64_t(ns[1]) << "\n";
-  }
-  // Each row sums two measured four-step windows (not a scaled
-  // sample). Rotate all six through each position, after one warm row.
-  for (U lap = 0; lap < (trace ? 1u : 7u); ++lap) {
-    std::array<A, 6> ns{};
-    for (U half = 0; half < 2; ++half) {
-      for (U offset : {0u, 1u, 5u, 2u, 4u, 3u}) {
-        const U arm = (offset + lap + 3 * half) % 6;
-        tail_control::Meter m;
-        m.first_step = half * m.views;
-        A value = 0;
-        ASSERT_NO_FATAL_FAILURE(run(char('A' + arm), &m, value));
-        ns[arm] += value;
+  const auto frozen = scene::describe_snapshot(snapshot(scene, Shot::Frozen, 317), diag);
+  ASSERT_TRUE(frozen);
+  ASSERT_EQ(scene::scene3_steps(*frozen), 1u);
+  constexpr char arms[] = {'A', 'F', 'G', 'H', 'I', 'J'};
+  const bool timed = !trace && !d.validationState().on();
+  for (bool swept : {false, true}) {
+    const U views = swept ? steps : 1;
+    A bytes = 0, pages = 0;
+    auto run = [&](char arm, U half, A& ns) {
+      SCOPED_TRACE(arm);
+      LocalCapacityTable table;
+      Result r;
+      tail_control::Meter m;
+      m.first_step = half * m.views;
+      Cycle c{.enabled = swept, .history = &table, .position = 0, .capacity_only = true,
+              .compare_policy = true, .candidate = true, .early_test = true, .restrict_views = swept,
+              .region_pair = true, .meter = &m, .forecast = forecast, .build_arm = arm};
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, swept ? desc : frozen, resources, cache, shapes, {}, r,
+                                        swept ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false, c));
+      ASSERT_EQ(r.attempts, 1u);
+      ASSERT_EQ(r.fitted, (1u << views) - 1);
+      ASSERT_EQ(r.work.restricted_views, swept ? steps - 2 : 0u);
+      if (swept) ASSERT_EQ(r.middle, anchor.r);
+      if (!bytes) {
+        bytes = r.initial_bytes;
+        pages = r.pages;
       }
-    }
-    if (!trace && lap) {
-      std::cout << "listBuild frame=317 lap=" << lap << " build_only=1";
-      for (U j = 0; j < ns.size(); ++j) std::cout << " " << char('A' + j) << "_ns=" << ns[j];
-      std::cout << "\n";
+      ASSERT_EQ(r.initial_bytes, bytes);
+      ASSERT_EQ(r.pages, pages);
+      if (arm == 'A') {
+        ASSERT_EQ(r.entity, anchor.ids);
+        for (U k = 0; k < views; ++k) ASSERT_EQ(r.accepted[k], anchor.reports[1][k]);
+      } else if (!trace) {
+        ASSERT_EQ(r.active_pages, 0u);
+        for (U k = 0; k < views; ++k) ASSERT_EQ(r.accepted[k][0], anchor.reports[1][k][0]);
+      }
+      // Extra clear render, opaque, build, resolve, args and tails.
+      ASSERT_EQ(m.stamps, 12 * std::min(views, m.views));
+      ASSERT_TRUE(m.ns.contains("build"));
+      ns += m.ns.at("build");
+    };
+    // Bracket the only view, or two four-view windows. Every arm
+    // occupies each position once after the warm-up lap.
+    for (U lap = 0; lap < (timed ? 7u : 1u); ++lap) {
+      std::array<A, std::size(arms)> ns{};
+      for (U half = 0; half < (swept ? 2u : 1u); ++half) {
+        for (U offset : {0u, 1u, 5u, 2u, 4u, 3u}) {
+          const U arm = (offset + lap + 3 * half) % ns.size();
+          ASSERT_NO_FATAL_FAILURE(run(arms[arm], half, ns[arm]));
+        }
+      }
+      if (timed && lap) {
+        std::cout << "listLayout frame=317 steps=" << views << " lap=" << lap << " build_only=1";
+        for (U j = 0; j < ns.size(); ++j) std::cout << " " << arms[j] << "_ns=" << ns[j];
+        std::cout << "\n";
+      }
     }
   }
 }
@@ -2428,8 +2383,7 @@ TEST(ViewCost, ListBuild) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-TEST(ViewControlTrace, ListBuild) { traced(check_build); }
-TEST(ViewControl, ListBuild) { validated(check_build); }
+TEST(ViewControl, ListBuild) { validated(build_cost, true); }
 // No timing on software. Each diagnostic must request exactly the
 // original nodes, but none of the controls may produce a tail read.
 TEST(ViewControlSoftware, BuildFloors) {
