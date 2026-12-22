@@ -14,7 +14,7 @@ MEASURE = REPO/"tools/measure"
 def run(tmp_path):
     for name, body in {
         "uname": "echo Linux",
-        "sleep": ":",
+        "sleep": "exec /bin/sleep 0.05",  # short, but no busy loop in the guard
         "flock": 'shift 5; exec "$@"',
         "sudo": 'test "$1" = -n && shift; test -z "$NOSUDO" || exit 1; case "$*" in *"$BROKEN"*) exit 1;; esac; exec "$@"',
         "setsid": 'exec "$@"',
