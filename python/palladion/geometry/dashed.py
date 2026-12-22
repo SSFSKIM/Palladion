@@ -86,13 +86,6 @@ def _subcurve(points: np.ndarray, a: float, b: float) -> np.ndarray:
     return _partial(points, a, b)
 
 
-def _curve_length_pieces(curve: np.ndarray) -> np.ndarray:
-    """Manim's `get_nth_curve_length_pieces`: ten chords of the curve."""
-    f = mm.bezier(curve)
-    sampled = np.array([f(a) for a in np.linspace(0, 1, 10)])
-    return np.linalg.norm(sampled[1:] - sampled[:-1], axis=1)
-
-
 def manim_dash_spans(points: np.ndarray, num_dashes: int, dashed_ratio: float, dash_offset: float = 0
                      ) -> tuple[list[float], list[float]]:
     """Where Manim's dashes start and end, as proportions of the path."""
@@ -138,9 +131,7 @@ def manim_dash_proportions(points: np.ndarray, num_dashes: int, dashed_ratio: fl
     dash_starts, dash_ends = manim_dash_spans(points, num_dashes, dashed_ratio, dash_offset)
     if not equal_lengths:
         return [(float(a), float(b)) for a, b in zip(dash_starts, dash_ends, strict=True)]
-    norms = np.array(0)
-    for k in range(len(points) // 4):
-        norms = np.append(norms, _curve_length_pieces(points[4 * k:4 * (k + 1)]))
+    norms = np.append(0, mm.length_pieces(points[:len(points) // 4 * 4].reshape(-1, 4, 3)))
     length_vals = np.cumsum(norms)
     ref_points = np.linspace(0, 1, length_vals.size)
     curve_length = length_vals[-1]

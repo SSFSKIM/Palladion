@@ -18,13 +18,13 @@ from palladion.timeline.animation import Change
 
 from .frame import add, affine_vector
 from .values import fold, is_expr
+from palladion.core import FROM_CURRENT
+from .membership import owner_of
 
 _TOL = 1e-12
 
 
 def _from_current():
-    from palladion.core import FROM_CURRENT
-
     return FROM_CURRENT
 
 
@@ -105,8 +105,6 @@ def _in_start_frame(v) -> list:
 
 def _owner_ops(v) -> list:
     """`(op, owner)` of the chain's edits of the owners above the view, in the order written."""
-    from .membership import owner_of
-
     prior, h = [], v._real
     while (o := owner_of(h)) is not None:
         ov = v._vs.views.get(id(o))

@@ -77,7 +77,7 @@ _PKG = str(Path(__file__).resolve().parents[1])
 
 @functools.cache
 def _internal(file: str) -> bool:
-    return file.startswith(_PKG) and "tests" not in Path(file).parts[len(Path(_PKG).parts):]
+    return file.startswith(_PKG) and "tests" not in file[len(_PKG):].split("/")
 
 
 def call_site() -> tuple[str, int]:

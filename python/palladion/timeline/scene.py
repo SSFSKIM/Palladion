@@ -994,11 +994,13 @@ class Scene:
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the
         hand-over applies adoptions in."""
+        from .animation import held
+
         out, items = [], [self.timeline] if self.timeline is not None else []
         while items:
             it = items.pop()
             out.append(it)
-            items.extend(reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
+            items.extend(reversed(held(it)))
         return out
 
     def write_wire(self, path) -> None:
