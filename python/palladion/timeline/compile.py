@@ -1834,8 +1834,13 @@ class Compiler(PresenceMixin):
         e = item.entry
         if e is None:
             raise UnboundSpeech([item])
+        speech = e["speech"]
+        # A rehearsal's estimated words place its events; they are no measurement for a check to trust.
+        measured = speech["timestamps"]["trust"] == "cue" and speech["timestamps"]["source"] != "estimate"
         return self.core.narration(e["blob"].removeprefix("sha256:"), size=e["size"],
-                                   duration_flicks=e["media"]["duration_flicks"], key=item.key,
+                                   duration_flicks=e["media"]["duration_flicks"], key=item.key, text=item.text,
+                                   words=[(w["c0"], w["c1"], w["t0"], w["t1"]) for w in speech["words"]],
+                                   cue_grade=measured,
                                    label=item.key or item.asset_id, site=item.site)
 
     def _bind_group(self, g: AnimationGroup, beat: T.Interval) -> None:
