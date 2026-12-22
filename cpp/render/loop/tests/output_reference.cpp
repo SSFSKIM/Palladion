@@ -129,7 +129,7 @@ std::vector<std::uint8_t> nv12(const Picture& p) {
   return out;
 }
 
-std::vector<std::uint16_t> p010(const Picture& p) {
+std::vector<std::uint16_t> p010(const Picture& p, SumOrder order) {
   const std::uint32_t w = p.width + (p.width & 1), h = p.height + (p.height & 1);
   std::vector<std::uint16_t> out(std::size_t(w) * h * 3 / 2);
   for (std::uint32_t y = 0; y < h; ++y)
@@ -139,7 +139,8 @@ std::vector<std::uint16_t> p010(const Picture& p) {
     }
   for (std::uint32_t y = 0; y < h; y += 2)
     for (std::uint32_t x = 0; x < w; x += 2) {
-      const Rgb s = add(add(value10(p, x, y), value10(p, x, y + 1)), add(value10(p, x + 1, y), value10(p, x + 1, y + 1)));
+      const Rgb a0 = value10(p, x, y), a1 = value10(p, x + 1, y), b0 = value10(p, x, y + 1), b1 = value10(p, x + 1, y + 1);
+      const Rgb s = order == SumOrder::Columns ? add(add(a0, b0), add(a1, b1)) : add(add(add(a0, a1), b0), b1);
       const std::size_t at = std::size_t(h + y / 2) * w + x;
       out[at] = sample_of(cb_row(), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
       out[at + 1] = sample_of(cr_row(), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);

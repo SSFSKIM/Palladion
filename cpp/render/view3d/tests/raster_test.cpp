@@ -9,7 +9,7 @@ class RasterOutputs : public ::testing::TestWithParam<gpu::DeviceClass> {
   RasterOutputs() : trace(gpu::trace::TraceDevice::create(GetParam())), store(trace->device()) {}
   /// The implementations that ran for a frame, each once a work.
   std::multiset<std::string> ran(const Scene& scene, const Ask& ask, bool raster = true, regions::ProducerCounts* counts = nullptr) {
-    const auto reg = registry(is_linear(ask.form), raster);
+    const auto reg = registry(linear(ask.form), raster);
     std::string why;
     const auto pl = Pipelines::warm(*reg, trace->device(), nullptr, &why);
     EXPECT_TRUE(pl) << why;
@@ -25,7 +25,7 @@ class RasterOutputs : public ::testing::TestWithParam<gpu::DeviceClass> {
   }
   std::string view() const { return view_implementation(GetParam(), CountLinks::Granted); }
   std::string raster(FusedOutput o) const { return raster_output_id(o, GetParam()); }
-  bool runs(FusedOutput o) const { return !is_linear(o) || GetParam() == gpu::DeviceClass::VulkanCore; }
+  bool runs(FusedOutput o) const { return !linear(o) || GetParam() == gpu::DeviceClass::VulkanCore; }
 
   std::unique_ptr<gpu::trace::TraceDevice> trace;
   Meshes meshes;

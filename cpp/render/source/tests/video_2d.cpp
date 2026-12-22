@@ -27,6 +27,7 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/overlay2d/frame_data.h"
@@ -286,6 +287,8 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
 
+constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
+
 // The same video into a finished file, through the loop's own encoder: no frame passes through the CPU.
 void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::shared_ptr<const scene::OpenedScene>& scene,
             [[maybe_unused]] const media::VideoFormat& format, [[maybe_unused]] U count,
@@ -294,7 +297,6 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
             [[maybe_unused]] U queueMs, [[maybe_unused]] U ahead, [[maybe_unused]] const std::string& overlay,
             [[maybe_unused]] source::Positions positions, [[maybe_unused]] std::span<const ir::Hash> keys, [[maybe_unused]] bool cold, [[maybe_unused]] bool two, [[maybe_unused]] bool strips) {
 #ifdef PLD_LOOP_ENCODER
-  constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
   const loop::EngineJob base = prepare(device, format, build, overlay, false);
@@ -508,6 +510,10 @@ int main(int argc, char** argv) try {
   options.validation = validated;
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (executor == "cpu") options.adapter = "llvmpipe";
+  // Room for the rings by name: the default is a share of what other processes leave of the device's memory.
+  if (encoding)
+    options.budgets.surface = (how.ends_with("two") ? 2ull : 1ull) * (window + kEncoderDepth) *
+                              (loop::linear_surface_bytes(format.width, format.height, format.bits) + (1u << 20));
   rate::name_this_thread("gpu layer");
   auto d = gpu::Device::create(options, &why);
   rate::name_this_thread("main");

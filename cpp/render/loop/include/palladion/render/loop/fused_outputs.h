@@ -17,10 +17,16 @@ namespace palladion::render::loop {
 
 /// One for each output implementation: engine.out.rgba8's, engine.out.nv12's, and engine.out.surface's two planes and
 /// its one linear plane, and engine.out.surface10's.
-enum class FusedOutput : std::uint8_t { Rgba8, Nv12, Planes, Linear, Linear10 };
-inline constexpr FusedOutput kFusedOutputs[] = {FusedOutput::Rgba8, FusedOutput::Nv12, FusedOutput::Planes, FusedOutput::Linear,
-                                                FusedOutput::Linear10};
-/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.planes", "loop.fused.linear", "loop.fused.linear10".
+enum class FusedOutput : std::uint8_t { Rgba8, Nv12, Planes, Linear, Planes10, Linear10 };
+inline constexpr FusedOutput kFusedOutputs[] = {FusedOutput::Rgba8,  FusedOutput::Nv12,     FusedOutput::Planes,
+                                                FusedOutput::Linear, FusedOutput::Planes10, FusedOutput::Linear10};
+/// Whether the form writes a surface's two planes, or its one linear plane (on vulkan_core alone).
+constexpr bool planar(FusedOutput o) { return o == FusedOutput::Planes || o == FusedOutput::Planes10; }
+constexpr bool linear(FusedOutput o) { return o == FusedOutput::Linear || o == FusedOutput::Linear10; }
+/// The bits of a sample of its video, 8 for a form of none.
+constexpr std::uint32_t bits_of(FusedOutput o) { return o == FusedOutput::Planes10 || o == FusedOutput::Linear10 ? 10 : 8; }
+/// "loop.fused.rgba8", "loop.fused.nv12", "loop.fused.planes", "loop.fused.linear", "loop.fused.planes10",
+/// "loop.fused.linear10".
 const char* name(FusedOutput o);
 graph::OutputKind kind_of(FusedOutput o);
 

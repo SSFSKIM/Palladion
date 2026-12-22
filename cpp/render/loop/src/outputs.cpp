@@ -38,18 +38,19 @@ static_assert(offsetof(abi::Planes, picture) == push::gPlanes::offset::picture);
 static_assert(offsetof(abi::Planes, luma) == push::gPlanes::offset::luma);
 static_assert(offsetof(abi::Planes, chroma) == push::gPlanes::offset::chroma);
 
-// The passes: each output kind's, and engine.out.surface's linear one.
-enum class Out : std::uint8_t { Rgba8, Nv12, Planes, Linear, Linear10 };
+// The passes: each output kind's, and the surface kinds' linear ones.
+enum class Out : std::uint8_t { Rgba8, Nv12, Planes, Planes10, Linear, Linear10 };
 constexpr bool linear(Out o) { return o == Out::Linear || o == Out::Linear10; }
-constexpr U bits_of(Out o) { return o == Out::Linear10 ? 10 : 8; }
+constexpr bool planar(Out o) { return o == Out::Planes || o == Out::Planes10; }
+constexpr U bits_of(Out o) { return o == Out::Linear10 || o == Out::Planes10 ? 10 : 8; }
 constexpr Out out_of(OutputKind k) {
-  return k == OutputKind::Rgba8 ? Out::Rgba8 : k == OutputKind::Nv12 ? Out::Nv12 : k == OutputKind::Surface10 ? Out::Linear10 : Out::Planes;
+  return k == OutputKind::Rgba8 ? Out::Rgba8 : k == OutputKind::Nv12 ? Out::Nv12 : k == OutputKind::Surface10 ? Out::Planes10 : Out::Planes;
 }
 constexpr OutputKind kind_of(Out o) {
-  return o == Out::Rgba8 ? OutputKind::Rgba8 : o == Out::Nv12 ? OutputKind::Nv12 : o == Out::Linear10 ? OutputKind::Surface10 : OutputKind::Surface;
+  return o == Out::Rgba8 ? OutputKind::Rgba8 : o == Out::Nv12 ? OutputKind::Nv12 : bits_of(o) == 10 ? OutputKind::Surface10 : OutputKind::Surface;
 }
 const char* implementation_of(Out o) {
-  return o == Out::Linear ? kLinearSurfaceImplementation : output_implementation(kind_of(o));
+  return o == Out::Linear ? kLinearSurfaceImplementation : o == Out::Linear10 ? kLinearSurface10Implementation : output_implementation(kind_of(o));
 }
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -65,7 +66,7 @@ Fragment plan(Out k, const PlanContext& pc) {
   PassTemplate p;
   p.name = k == Out::Rgba8 ? "rgba8" : k == Out::Nv12 ? "nv12" : linear(k) ? "linear" : "planes";
   p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
-  if (k == Out::Planes) {
+  if (planar(k)) {
     p.uses.push_back({SlotRef::output(Port::Main, 0), Write, gpu::kStageCompute});
     p.uses.push_back({SlotRef::output(Port::Main, 1), Write, gpu::kStageCompute});
   } else {
@@ -192,7 +193,7 @@ void check_bound_planes(const RecordContext& c, U luma_use, U chroma_use) {
   const gpu::TextureDesc &luma = texture(luma_use), &chroma = texture(chroma_use);
   const Extent x = even_extent(c.width, c.height);
   if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 || chroma.height != x.height / 2)
-    throw std::runtime_error("engine.out.surface: the surface's planes are " + std::to_string(luma.width) + "x" +
+    throw std::runtime_error("an output of two planes: the surface's planes are " + std::to_string(luma.width) + "x" +
                              std::to_string(luma.height) + " and " + std::to_string(chroma.width) + "x" +
                              std::to_string(chroma.height) + ", not the picture's even extent " +
                              std::to_string(x.width) + "x" + std::to_string(x.height) + " and its half");
@@ -203,7 +204,7 @@ const char* output_implementation(OutputKind k) {
     case OutputKind::Rgba8: return "loop.out.rgba8";
     case OutputKind::Nv12: return "loop.out.nv12";
     case OutputKind::Surface: return "loop.out.surface";
-    case OutputKind::Surface10: return "loop.out.surface10-linear";
+    case OutputKind::Surface10: return "loop.out.surface10";
   }
   return "?";
 }
@@ -213,7 +214,7 @@ const char* output_form(OutputKind k) {
     case OutputKind::Rgba8: return kRgba8Form;
     case OutputKind::Nv12: return kNv12Form;
     case OutputKind::Surface: return kSurfaceForm;
-    case OutputKind::Surface10: return kLinearSurface10Form;
+    case OutputKind::Surface10: return kSurface10Form;
   }
   return "?";
 }
@@ -289,7 +290,8 @@ abi::Rows abi::video_rows_block(std::uint32_t bits) {
 //     For non-word-aligned rows charge 280 ps per texel (word64 0.559 / 2.148 on aligned rows; the
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
-//       linear   pack32's work into device memory instead of Readback: charged as pack32, and so are the 10-bit samples.
+//       linear   pack32's work into device memory instead of Readback: charged as pack32.
+// The 10-bit samples of either surface form are charged as its 8-bit ones.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
 Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
 
@@ -302,7 +304,8 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
     case Out::Nv12:
     case Out::Linear:
     case Out::Linear10: pixel_fs = apple ? 500'000 : 140'000; break;
-    case Out::Planes: pixel_fs = apple ? 300'000 : 140'000; break;
+    case Out::Planes:
+    case Out::Planes10: pixel_fs = apple ? 300'000 : 140'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);
@@ -335,6 +338,9 @@ void register_output_forms(Registry& r) {
   require(r.add_form({kRgba8Form, {rgba8}, "", false}, &error));
   require(r.add_form({kNv12Form, {nv12}, "", false}, &error));
   require(r.add_form({kSurfaceForm, {luma, chroma}, "", true}, &error));
+  luma.format = gpu::Format::R16Unorm;
+  chroma.format = gpu::Format::RG16Unorm;
+  require(r.add_form({kSurface10Form, {luma, chroma}, "", true}, &error));
   Component linear = nv12;
   linear.memory = gpu::Memory::Scratch;  // the surface's own device memory: nothing reads this for a surface form
   require(r.add_form({kLinearSurfaceForm, {linear}, "", true}, &error));
@@ -350,9 +356,9 @@ Implementation make_implementation(Out k) {
   i.id = implementation_of(k);
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (linear(k)) i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {k == Out::Linear ? kLinearSurfaceForm : output_form(kind_of(k)), "", {{regions::kPicture}}};
+  i.forms = {k == Out::Linear ? kLinearSurfaceForm : k == Out::Linear10 ? kLinearSurface10Form : output_form(kind_of(k)), "", {{regions::kPicture}}};
   i.exec.modules = {module};
-  const char* entry = k == Out::Rgba8 ? "csRgba8" : k == Out::Nv12 ? "csNv12" : k == Out::Linear ? "csPack32" : k == Out::Linear10 ? "csPack10" : "csPlanes";
+  const char* entry = k == Out::Rgba8 ? "csRgba8" : k == Out::Nv12 ? "csNv12" : k == Out::Linear ? "csPack32" : k == Out::Linear10 ? "csPack10" : k == Out::Planes10 ? "csPlanes10" : "csPlanes";
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, entry, i.id}};
   if (k == Out::Rgba8 || k == Out::Nv12) {
     const char* wide = k == Out::Rgba8 ? "csRgba32" : "csPack32";
@@ -367,7 +373,7 @@ Implementation make_implementation(Out k) {
 }  // namespace
 
 Implementation output_implementation_of(OutputKind k) { return make_implementation(out_of(k)); }
-Implementation linear_surface_implementation() { return make_implementation(Out::Linear); }
+Implementation linear_surface_implementation(U bits) { return make_implementation(bits > 8 ? Out::Linear10 : Out::Linear); }
 
 std::string surface_refusal(const Form& form, const gpu::Surface& surface, U width, U height) {
   const std::string what = "the sink's surface for form '" + form.id + "'";
@@ -399,7 +405,7 @@ std::string surface_refusal(const Form& form, const gpu::Surface& surface, U wid
       return plane + " has " + std::to_string(p.texture.layers) + " layers, " + std::to_string(p.texture.levels) +
              " levels and " + std::to_string(p.texture.samples) + " samples, not one of each";
   }
-  if (form.id == kSurfaceForm) {
+  if (form.id == kSurfaceForm || form.id == kSurface10Form) {
     const Extent x = even_extent(width, height);
     const gpu::TextureDesc &luma = surface.plane(0).texture, &chroma = surface.plane(1).texture;
     if (luma.width != x.width || luma.height != x.height || chroma.width != x.width / 2 ||
@@ -417,10 +423,11 @@ void register_output_kinds(Registry& r) {
   for (OutputKind k : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10}) {
     Implementation i = output_implementation_of(k);
     bool ok = r.add_implementation(i, &error);
-    if (k == OutputKind::Surface) {
-      ok = ok && r.add_implementation(linear_surface_implementation(), &error);
+    if (k == OutputKind::Surface || k == OutputKind::Surface10) {
+      const Implementation one = linear_surface_implementation(k == OutputKind::Surface10 ? 10 : 8);
+      ok = ok && r.add_implementation(one, &error);
       ok = ok && r.prefer(i.kind, gpu::DeviceClass::AppleTile, {i.id}, &error);
-      ok = ok && r.prefer(i.kind, gpu::DeviceClass::VulkanCore, {kLinearSurfaceImplementation, i.id}, &error);
+      ok = ok && r.prefer(i.kind, gpu::DeviceClass::VulkanCore, {one.id, i.id}, &error);
     } else {
       for (auto cls : i.classes) ok = ok && r.prefer(i.kind, cls, {i.id}, &error);
     }

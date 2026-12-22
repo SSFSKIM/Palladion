@@ -69,10 +69,8 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-bool is_linear(FusedOutput o) { return o == FusedOutput::Linear || o == FusedOutput::Linear10; }
-
-// With engine.out.surface's two planes, or the linear ones; the overlay as motion.overlay.v1, or as v2.
-std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool tiled) {
+// With the surface kinds' two planes, or the linear ones; the overlay as motion.overlay.v1, or as v2.
+std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool tiled) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -88,16 +86,14 @@ std::shared_ptr<const RegistrySnapshot> registry(bool linear, bool tiled) {
   };
   add(output_implementation_of(OutputKind::Rgba8));
   add(output_implementation_of(OutputKind::Nv12));
-  add(linear ? linear_check() : planes_check());
-  if (linear) add(linear_check(OutputKind::Surface10));
-  std::vector<FusedOutput> forms{FusedOutput::Rgba8, FusedOutput::Nv12, FusedOutput::Planes};
-  if (linear) forms = {FusedOutput::Rgba8, FusedOutput::Nv12, FusedOutput::Linear, FusedOutput::Linear10};
-  for (FusedOutput o : forms) {
+  for (OutputKind k : {OutputKind::Surface, OutputKind::Surface10}) add(one_plane ? linear_check(k) : planes_check(k));
+  for (FusedOutput o : kFusedOutputs) {
+    if (one_plane ? planar(o) : linear(o)) continue;
     FusedForm f = fused_output(o);
     f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    if (o == FusedOutput::Planes) f.exec = captured(std::move(f.exec), f.id, 1);
-    if (is_linear(o)) f.chain.back().group = linear_check(kind_of(o)).id;
-    if (o == FusedOutput::Planes) f.chain.back().group = planes_check().id;
+    if (planar(o)) f.exec = captured(std::move(f.exec), f.id, bits_of(o), 1);
+    if (linear(o)) f.chain.back().group = linear_check(kind_of(o)).id;
+    if (planar(o)) f.chain.back().group = planes_check(kind_of(o)).id;
     EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
   }
   producer(r, "engine.view3d", kY10, "csView", [](RecordContext& c, gpu::PassEncoder* e) {
@@ -226,7 +222,7 @@ void frame(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
 // A linear plane without what its rows hold past the even width, which is unspecified.
 std::vector<std::uint8_t> tight(const std::vector<std::uint8_t>& plane, FusedOutput form, U width, U height) {
   const Extent e = even_extent(width, height);
-  const U bits = form == FusedOutput::Linear10 ? 10 : 8, pitch = surface_pitch(width, bits), row = e.width * (bits > 8 ? 2 : 1);
+  const U bits = bits_of(form), pitch = surface_pitch(width, bits), row = e.width * (bits > 8 ? 2 : 1);
   std::vector<std::uint8_t> out;
   for (std::size_t at = 0; at + pitch <= plane.size(); at += pitch)
     out.insert(out.end(), plane.begin() + at, plane.begin() + at + row);
@@ -242,7 +238,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
   constexpr Inputs inputs[] = {{true, true, "AgX"}, {true, false, "AgX"}, {false, true, "AgX"}, {false, false, "AgX"},
                                {true, true, "test:reinhard-w4"}};
   for (FusedOutput form : kFusedOutputs) {
-    const auto reg = registry(is_linear(form), false), tiled = registry(is_linear(form), true);
+    const auto reg = registry(linear(form), false), tiled = registry(linear(form), true);
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why), tiled_pl = Pipelines::warm(*tiled, *dev, nullptr, &why);
     ASSERT_TRUE(pl && tiled_pl) << why;
@@ -256,7 +252,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
           ASSERT_NO_FATAL_FAILURE(frame(*dev, reg, pl, form, in, width, height, ns, false, chain, chunks));
           ASSERT_NO_FATAL_FAILURE(frame(*dev, reg, pl, form, in, width, height, ns, true, fused, chunks));
           ASSERT_FALSE(chain.empty());
-          if (is_linear(form)) chain = tight(chain, form, width, height), fused = tight(fused, form, width, height);
+          if (linear(form)) chain = tight(chain, form, width, height), fused = tight(fused, form, width, height);
           ASSERT_EQ(fused.size(), chain.size());
           EXPECT_EQ(std::memcmp(fused.data(), chain.data(), chain.size()), 0);
           if (in.overlay) {
@@ -264,7 +260,7 @@ TEST(FusedOutputsGpu, EveryFormWritesTheChainsBytes) {
             U same = 0;
             ASSERT_NO_FATAL_FAILURE(frame(*dev, tiled, tiled_pl, form, in, width, height, ns, true, tiles, same));
             EXPECT_EQ(same, chunks);
-            if (is_linear(form)) tiles = tight(tiles, form, width, height);
+            if (linear(form)) tiles = tight(tiles, form, width, height);
             EXPECT_TRUE(tiles == fused) << "from the overlay's tiles";
           }
           if (ns && width >= 1366) EXPECT_GT(chunks, 1u);
